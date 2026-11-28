@@ -104,6 +104,12 @@ call. Event `media:generated` on every logged request.
   - `image_analyze { path, prompt?, provider?, model? }` is **not** a media model call: it is a turn of
     the chat pipeline with the image attached, without tools — the agent's own model by default (it must
     see images), or `provider:model` named in the call. Its usage is a chat's.
+  - **In a task** the agent runs in a separate runner process (any engine: Polpo's, Claude Code, Codex,
+    OpenCode, the CLI engine): the three tools ask the server over the notification socket, which runs
+    the request with the instance's media service as the run's agent (agent, task and mission from the
+    run record; the agent must have the tool). Input images are staged under
+    `.polpo/tmp/media-bridge/<runId>/` for the request; the result is copied to `path` on the run's
+    computer. Generations and edits wait up to 420 s, analyses 180 s.
 - **SDK**: `client.generateImage`, `editImage`, `getMediaLog`, `getMediaEntry`, `getMediaStatus`,
   `getImageNodes`, `mediaImageUrl`; React `useGenerateImage`, `useMediaLog`.
 - **Dashboard**: **Media** (try a prompt with size, variants and seed; the history with previews and

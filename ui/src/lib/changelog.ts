@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-28-media-in-task-runs",
+    date: "2026-11-28",
+    kind: "fixed",
+    title: "Gli agenti generano e modificano immagini anche nelle attività",
+    summary: "image_generate, image_edit e image_analyze ora funzionano anche nelle attività, non solo in chat: niente più «servizio media non disponibile».",
+    body: [
+      "- **Prima**: in un'attività, `image_generate` (e `image_edit`, `image_analyze`) rispondeva che il servizio media non era disponibile, anche con il modello di immagini configurato e funzionante. In chat invece funzionava.",
+      "- **Ora** l'attività chiede le immagini a Polpo, che le genera con il modello e la chiave di Impostazioni → Media come in chat: le immagini sono nella pagina Media con l'agente, l'attività e la missione, e il costo è nei consumi.",
+      "- **Il file** viene salvato nel percorso chiesto dall'agente, anche sul suo computer remoto.",
+      "- Vale per tutti i motori: quello di Polpo, Claude Code, Codex e OpenCode.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-28-decision-log",
     date: "2026-11-28",
     kind: "improved",

@@ -992,6 +992,8 @@ export interface CreateAllToolsOptions {
   runMask?: (text: string) => string;
   /** Where the run comes from, for the media log's provenance (image tools): its task, mission or chat. */
   mediaContext?: { taskId?: string; missionId?: string; sessionId?: string };
+  /** A task run's way to the server's media service (the image tools); unset: the service of this process. */
+  media?: import("../core/media-bridge.js").MediaAccess;
   /**
    * agent.browserHeaded: the browser opens a visible window (the computer's virtual display, or this
    * server's). Unset: headed on a remote computer, headless on this server.
@@ -1076,6 +1078,7 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
   if (categoryRequested(ALL_IMAGE_TOOL_NAMES)) {
     tools.push(...createImageTools(cwd, allowedPaths, allowedTools, options.vault, options.fs, {
       ...(options.polpoDir ? { polpoDir: options.polpoDir } : {}), agent: options.agentName ?? browserSession, ...options.mediaContext,
+      ...(options.media ? { media: options.media } : {}),
     }));
   }
 

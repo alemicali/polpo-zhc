@@ -1245,6 +1245,17 @@ export class Orchestrator extends TypedEmitter {
           agentFor: (run, task) => this.runAgentConfig(run, task),
         });
       },
+      // a task run's image tools (image_generate, image_edit, image_analyze): the server's media service, as the run's agent
+      async (msg) => {
+        const [{ handleMediaWire }, { mediaServiceFor }] = await Promise.all([import("./media-bridge.js"), import("../media/service.js")]);
+        return handleMediaWire(msg, {
+          service: mediaServiceFor(this.polpoDir),
+          polpoDir: this.polpoDir,
+          run: (runId) => this.runStore.getRun(runId),
+          task: (taskId) => this.registry.getTask(taskId),
+          agentFor: (run, task) => this.runAgentConfig(run, task),
+        });
+      },
     );
     // send_notification from agents (chats in this process, task runs over the socket above)
     this.agentNotifier = new AgentNotifier({ router: () => this.notificationRouter });

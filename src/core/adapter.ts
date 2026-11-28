@@ -81,6 +81,12 @@ export interface SpawnContext {
    */
   decide?: import("../tools/decision-tools.js").DecisionAccess;
   /**
+   * The image tools (image_generate, image_edit, image_analyze): task runs ask over the notification
+   * socket (the server's media service, as the run's agent); unset in the server process, where the
+   * instance's service is used directly.
+   */
+  media?: import("./media-bridge.js").MediaAccess;
+  /**
    * Secrets the run learns while it runs (a generated password): the transcript, logs and harness
    * output are masked with them. Created by the runner; an engine without one makes its own.
    */
