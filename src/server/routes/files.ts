@@ -241,7 +241,7 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
         name: storage.name,
         path: rel.startsWith("..") ? toApiPath(storage.path) : rel,
         absolutePath: storage.path,
-        description: `${local ? "Folder on this server" : storage.mounted === false ? "Bucket (not mounted here)" : "Bucket"}${storage.readOnly ? " · read-only" : ""}`,
+        description: `${local ? "Folder on this server" : storage.mounted === false ? "Bucket · not mounted on this server" : "Bucket"}${storage.readOnly ? " · read-only" : ""}`,
         icon: local ? "folder" : "cloud",
         kind: "volume",
         volumeKind: local ? "local" : "bucket",

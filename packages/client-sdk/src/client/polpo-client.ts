@@ -7,7 +7,7 @@ import type {
   BenchmarkCaseComparison, BenchmarkDefinition, BenchmarkEstimate, BenchmarkInput, BenchmarkLeaderboard, BenchmarkMatrix, BenchmarkReport, BenchmarkRun,
   BenchmarkVariantStats, BenchmarkWeights, PlaygroundExchange, PlaygroundPane, PlaygroundPaneInput, PlaygroundSession, PlaygroundStreamEvent, SuiteVariantOverrides,
 } from "./agent-suite-types.js";
-import type { DecideRequest, DecideResult, DecisionCallerKind, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
+import type { DecideRequest, DecideResult, DecisionListQuery, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
 import type { EditImageRequest, GenerateImageRequest, ImageNodeState, MediaCallerKind, MediaLogEntry, MediaLogPage, MediaResult, MediaStatus } from "./media-types.js";
 import type { CodingChatAccountInfo, CodingChatApproval, CodingChatCreateRequest, CodingChatEvent, CodingChatKind, CodingChatSession, CodingChatSummary } from "./coding-types.js";
 import type {
@@ -1092,15 +1092,28 @@ export class PolpoClient {
     return this.post("/decide", req);
   }
 
-  /** The decision log, newest first. */
-  getDecisions(o: { limit?: number; cursor?: string; caller?: DecisionCallerKind; callerId?: string; uncertain?: boolean; status?: "ok" | "error" } = {}): Promise<DecisionLogPage> {
+  /** The decision log, newest first: paginated (limit + offset, or cursor), filtered (lists: any value matches), optionally with counts per filter value. */
+  getDecisions(o: DecisionListQuery = {}): Promise<DecisionLogPage> {
     const q = new URLSearchParams();
+    const many = (key: string, v: string | string[] | undefined) => {
+      const values = v === undefined ? [] : Array.isArray(v) ? v : [v];
+      if (values.length) q.set(key, values.join(","));
+    };
     if (o.limit) q.set("limit", String(o.limit));
+    if (o.offset !== undefined) q.set("offset", String(o.offset));
     if (o.cursor) q.set("cursor", o.cursor);
-    if (o.caller) q.set("caller", o.caller);
-    if (o.callerId) q.set("callerId", o.callerId);
+    many("type", o.type);
+    many("outcome", o.outcome);
+    many("caller", o.caller);
+    many("agent", o.agent);
+    many("model", o.model);
+    many("callerId", o.callerId);
+    if (o.since) q.set("since", o.since);
+    if (o.until) q.set("until", o.until);
+    if (o.q?.trim()) q.set("q", o.q.trim());
     if (o.uncertain !== undefined) q.set("uncertain", String(o.uncertain));
     if (o.status) q.set("status", o.status);
+    if (o.facets) q.set("facets", "true");
     const qs = q.toString();
     return this.get(`/decisions${qs ? `?${qs}` : ""}`);
   }

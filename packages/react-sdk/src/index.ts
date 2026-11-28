@@ -415,6 +415,7 @@ export type {
   TriggerTaskAction, TriggerAgentAction, TriggerNotifyAction, TriggerDeliverTo, TriggerActionLimits, TriggerActionRefs, TriggerActionRun, TriggerActionPreview, WorkOrigin,
   DecisionQuestionType, DecisionQuestion, DecisionFallbackModel, DecisionModelSetting, DecisionSettings, DecideRequest, DecisionAnswer, DecisionUsage, DecideResult,
   DecisionCallerKind, DecisionLogSummary, DecisionLogEntry, DecisionLogPage, DecisionStatus, DecisionNodeState, MissionDecision, TaskSkip,
+  DecisionNodeOutcome, DecisionOutcome, DecisionListQuery, DecisionFacets,
   AgentTalksTo, AgentLinesMode, AgentLines, AgentLinesChart,
   AgentNotifyChannel, AgentNotifyChannels, NotificationOrigin,
   ComputerControlHolder, ComputerTakeoverStatus,

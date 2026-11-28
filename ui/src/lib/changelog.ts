@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-28-decision-log",
+    date: "2026-11-28",
+    kind: "improved",
+    title: "Registro delle decisioni: si legge a colpo d'occhio, con filtri e pagine",
+    summary: "Ogni decisione è una riga con la domanda e la risposta, l'esito, la confidenza rispetto alla soglia e chi l'ha chiesta; filtri e pagine come nelle altre liste.",
+    body: [
+      "- **Una riga per decisione**, come nelle altre tabelle: la domanda e la risposta in una frase (\"Quale team se ne occupa? → billing\"), il tipo (Sì / no, Scelta, Punteggio, Classifica), l'esito (**certa**, **incerta**, **fallita**, **in attesa di una persona**, **risolta da una persona** con il ramo scelto), la confidenza come barretta con il segno della soglia, chi l'ha chiesta (l'agente con il suo avatar e il task, la missione, la chat di Polpo, l'API) con i link, il modello e quando.",
+      "- **Filtri**: tipo, esito, provenienza, agente, modello, periodo e ricerca nel testo. Di default **Tutte**; accanto a ogni valore quante decisioni ci sono; i filtri restano nell'indirizzo della pagina, quindi puoi condividerli.",
+      "- **Pagine** lato server, con il numero di righe per pagina.",
+      "- **Il dettaglio** si apre di lato: le domande con opzioni e livelli, le risposte con le probabilità, cosa ha fatto la missione (ramo preso, quello suggerito, chi ha scelto e perché), l'input, costo, latenza e token; il JSON grezzo solo in **Dettagli tecnici**.",
+      "- **Prova una decisione** ora si apre di lato dal pulsante in alto.",
+      "- Gli stessi filtri e le pagine sono nell'API, nell'SDK e negli strumenti MCP (`polpo_decisions`, `polpo_decision_show`).",
+    ].join("\n"),
+    cta: { label: "Apri le decisioni", to: "/decisions" },
+  },
+  {
     id: "2026-11-28-explanatory-approvals",
     date: "2026-11-28",
     kind: "improved",

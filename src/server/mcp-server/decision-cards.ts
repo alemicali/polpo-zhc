@@ -16,14 +16,20 @@ const key = () => ({ createdAt: Date.now(), seq: ++seq });
 
 type Loaded = { ok: true; card: DecisionCard } | { ok: false; error: string };
 
-export async function loadDecisionCard(deps: McpDeps, args: { id?: string; limit?: number; uncertain?: boolean }): Promise<Loaded> {
+type ListArgs = { limit?: number; offset?: number; uncertain?: boolean; type?: string[]; outcome?: string[]; agent?: string[]; q?: string };
+
+export async function loadDecisionCard(deps: McpDeps, args: { id?: string } & ListArgs): Promise<Loaded> {
   let card: DecisionCard;
   if (args.id) {
     const r = unwrap(await deps.api("GET", `/api/v1/decisions/${enc(args.id)}`));
     if (!r.ok) return { ok: false, error: r.status === 404 ? `There is no decision "${args.id}" (polpo_decisions).` : r.error };
     card = buildDecisionDetailCard({ decision: r.data as DecisionShape, key: key(), link: dashboardLink(deps, `/decisions?decision=${enc(args.id)}`) });
   } else {
-    const q = new URLSearchParams({ limit: String(args.limit ?? 10), ...(args.uncertain !== undefined ? { uncertain: String(args.uncertain) } : {}) });
+    const q = new URLSearchParams({
+      limit: String(args.limit ?? 10), ...(args.offset ? { offset: String(args.offset) } : {}), ...(args.uncertain !== undefined ? { uncertain: String(args.uncertain) } : {}),
+      ...(args.type?.length ? { type: args.type.join(",") } : {}), ...(args.outcome?.length ? { outcome: args.outcome.join(",") } : {}),
+      ...(args.agent?.length ? { agent: args.agent.join(",") } : {}), ...(args.q?.trim() ? { q: args.q.trim() } : {}),
+    });
     const r = unwrap(await deps.api("GET", `/api/v1/decisions?${q.toString()}`));
     if (!r.ok) return { ok: false, error: r.error };
     const p = r.data as { decisions: DecisionShape[]; total: number };
@@ -63,7 +69,12 @@ export function registerDecisionCards(app: AppRegister, deps: McpDeps): void {
     inputSchema: {
       id: z.string().optional().describe("A decision id (dec_…, from polpo_decide or polpo_decisions)"),
       limit: z.number().int().min(1).max(30).optional().describe("Latest decisions shown (default 10)"),
+      offset: z.number().int().min(0).optional().describe("Skip this many of the latest (paging)"),
       uncertain: z.boolean().optional().describe("Only uncertain ones"),
+      type: z.array(z.enum(["predicate", "choice", "score", "rank"])).optional().describe("Only decisions asking these question types"),
+      outcome: z.array(z.enum(["certain", "uncertain", "error", "awaiting", "resolved"])).optional().describe("Only these outcomes (awaiting / resolved: a mission node waiting for, or resolved by, a person)"),
+      agent: z.array(z.string()).optional().describe("Only decisions from these agents"),
+      q: z.string().optional().describe("Text in the questions, answers, caller or model"),
     },
     annotations: { title: "Show decisions", ...READ },
     outputSchema: output,

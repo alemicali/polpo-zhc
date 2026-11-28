@@ -116,6 +116,15 @@ describe("decisions over REST on a real instance", () => {
     const invalid = await json(await api("/decide", { body: { state: "x", questions: [{ name: "q", type: "choice", instructions: "?", choices: [{ value: "a" }] }] } }));
     expect(invalid).toMatchObject({ ok: false, code: "INVALID" });
     expect((await json(await api("/decisions/nodes"))).data).toEqual([]);
+
+    // a mission node's outcome lands on the decision: waiting for a person, then resolved by one
+    orchestrator.emit("decision:node", { group: "run-1", missionId: "m1", node: "triage", status: "awaiting", suggested: "billing", decisionId: r.data.id, reason: "uncertain" });
+    expect((await json(await api("/decisions?outcome=awaiting"))).data.decisions.map((d: any) => d.id)).toEqual([r.data.id]);
+    orchestrator.emit("decision:node", { group: "run-1", missionId: "m1", node: "triage", status: "decided", branch: "support", decidedBy: "ada@example.com", decisionId: r.data.id });
+    const resolved = (await json(await api("/decisions?outcome=resolved&facets=true&limit=1&offset=0"))).data;
+    expect(resolved).toMatchObject({ total: 1, offset: 0, limit: 1, facets: { outcome: { resolved: 1, uncertain: 1 } } });
+    expect(resolved.decisions[0].node).toMatchObject({ node: "triage", status: "decided", branch: "support", suggested: "billing", decidedBy: "ada@example.com" });
+    expect((await json(await api(`/decisions/${r.data.id}`))).data.node).toMatchObject({ status: "decided", reason: "uncertain" });
   }, 30_000);
 });
 
@@ -150,6 +159,12 @@ describe("decisions over MCP and the agents' tool (on the real instance)", () =>
     const read = mcp(["polpo:read"]);
     const log = await read.call("polpo_decisions", {});
     expect(log.content[0].text).toContain(id);
+    // the REST filters and pagination, by name
+    const filtered = await read.call("polpo_decisions", { type: ["predicate"], outcome: ["certain", "uncertain"], caller: ["mcp", "api"], q: "complaint", limit: 1, offset: 0 });
+    expect(filtered.isError).toBeFalsy();
+    expect(filtered.structuredContent).toMatchObject({ offset: 0, decisions: [{ id }] });
+    expect((await read.call("polpo_decisions", { type: ["rank"], q: "complaint" })).structuredContent).toMatchObject({ total: 0 });
+    expect((await read.call("polpo_decision_show", { type: ["predicate"], q: "complaint" })).structuredContent).toMatchObject({ kind: "decisions", decisions: [{ id }] });
     const card = await read.call("polpo_decision_show", { id });
     expect(card.structuredContent).toMatchObject({ kind: "decision", decision: { id, answers: [{ name: "complaint", headline: "yes", bars: [{ label: "yes", value: 0.88, chosen: true }, { label: "no" }] }] } });
     expect(card.content[0].text).toContain("complaint: yes");
