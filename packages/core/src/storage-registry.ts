@@ -17,6 +17,12 @@ import { SANDBOX_VOLUME_NAME_PATTERN, type SandboxVolumeAccess, type SandboxVolu
 export type StorageProvider = "s3" | "local";
 export type StorageDriver = "rclone" | "mountpoint-s3";
 export type StorageAccess = "read" | "write";
+/**
+ * How this server reaches a bucket for Files and the file tools: "auto" mounts it (FUSE) when this
+ * server can and otherwise browses it directly (rclone remote commands, no mount); "direct" never
+ * mounts it on this server. Agents' remote computers mount volumes either way.
+ */
+export type StorageBrowseMode = "auto" | "direct";
 
 /** One agent's access to a storage entry. `agent: "*"` applies to every agent without its own grant. */
 export interface StorageGrant {
@@ -82,8 +88,10 @@ export interface StorageEntry {
    * only in sandboxes on this machine. Absent = defaults (mounted, access from readOnly).
    */
   volume?: StorageVolumeSettings;
-  /** Enabled entries are mounted on the host at server start. */
+  /** Enabled entries are mounted on the host at server start ("Browse in Files"). */
   enabled: boolean;
+  /** How this server browses the bucket (default "auto": mounted when it can, else directly). */
+  browse?: StorageBrowseMode;
   grants: StorageGrant[];
   createdAt: string;
   updatedAt: string;
@@ -223,7 +231,7 @@ export function scopeStorageListing(grantPrefix: string, requested: string | und
 }
 
 /** Validation shared by the API, the tools and the stores' callers. Returns the first problem. */
-export function validateStorageEntry(entry: Pick<StorageEntry, "slug" | "bucket" | "driver" | "readOnly" | "endpoint" | "grants"> & { provider?: StorageProvider; path?: string; temporaryCredentials?: StorageTemporaryCredentials; volume?: StorageVolumeSettings }): string | undefined {
+export function validateStorageEntry(entry: Pick<StorageEntry, "slug" | "bucket" | "driver" | "readOnly" | "endpoint" | "grants"> & { provider?: StorageProvider; path?: string; temporaryCredentials?: StorageTemporaryCredentials; volume?: StorageVolumeSettings; browse?: StorageBrowseMode }): string | undefined {
   if (!STORAGE_SLUG_PATTERN.test(entry.slug)) return "Slug must be lowercase letters, digits and dashes";
   if (!SANDBOX_VOLUME_NAME_PATTERN.test(entry.slug)) return "A volume name must start with a letter (2–63 chars: letters, digits, - and _)";
   const volume = (entry as { volume?: StorageVolumeSettings }).volume;
@@ -232,6 +240,7 @@ export function validateStorageEntry(entry: Pick<StorageEntry, "slug" | "bucket"
     if (volume?.strategy === "hydrated") return "A local volume stays on this server: it cannot be hydrated";
     return validateGrants(entry.grants);
   }
+  if (entry.browse !== undefined && entry.browse !== "auto" && entry.browse !== "direct") return 'Browse mode must be "auto" or "direct"';
   if (!(entry.bucket ?? "").trim() || /[\s/]/.test(entry.bucket)) return "Bucket must be a bucket name (no spaces or slashes)";
   if (entry.driver === "mountpoint-s3" && !entry.readOnly) return 'The "mountpoint-s3" driver is allowed only for read-only storage';
   if (entry.endpoint) {

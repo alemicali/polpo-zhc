@@ -290,7 +290,7 @@ export {
 export type {
   StorageProvider, StorageDriver, StorageAccess, StorageGrant, StorageCacheOptions, StorageEntry, CreateStorageEntry,
   StorageRegistryChangeEvent, StorageRegistryChangeEmitter, StorageRegistryStore, StorageCredentials,
-  StorageCredentialStatus, StorageAccessGrant, StorageVolumeSettings,
+  StorageCredentialStatus, StorageAccessGrant, StorageVolumeSettings, StorageBrowseMode,
 } from "./storage-registry.js";
 export { CHECK_NOTHING_TO_REPORT, MIN_CHECK_INTERVAL_MINUTES, afterCheckRun, todayLine } from "./conversation-checks.js";
 export type {

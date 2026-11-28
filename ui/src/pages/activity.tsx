@@ -339,7 +339,9 @@ function buildNarrative(
         const target = `${data?.host}${data?.port ? `:${data.port}` : ""}`;
         return `Network refused ${target} for ${where}: ${data?.reason === "private-address" ? "local or private address" : "not in the allowlist"}`;
       }
-      case "storage:changed": return `Storage "${data?.name}" ${data?.action}${data?.error ? `: ${data.error}` : ""}`;
+      case "storage:changed": return data?.action === "direct"
+        ? `Storage "${data?.name}" browsed directly (not mounted here)${data?.error ? `: ${data.error}` : ""}`
+        : `Storage "${data?.name}" ${data?.action}${data?.error ? `: ${data.error}` : ""}`;
     }
   }
 

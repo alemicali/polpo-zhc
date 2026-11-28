@@ -106,8 +106,12 @@ interface RootDir {
   volumeKind?: "local" | "bucket";
   /** The volume's id (settings). */
   volumeId?: string;
-  /** False for a bucket not mounted on this server (its files cannot be listed here). */
+  /** False for a bucket whose "Browse in Files" is off (its files are not listed here). */
   browsable?: boolean;
+  /** Buckets: through the mount, or directly (rclone remote commands: not mounted on this server). */
+  browsing?: "mounted" | "direct" | "off";
+  /** Why it is browsed directly (e.g. this server cannot mount). */
+  browsingReason?: string;
   readOnly?: boolean;
 }
 
@@ -624,6 +628,8 @@ function FileThumb({
   category: ReturnType<typeof previewCategory>;
   inView: boolean;
 }) {
+  // a bucket browsed directly serves a small cached webp (other folders ignore thumb=1)
+  const thumbUrl = `${fileReadUrl(path)}&thumb=1`;
   const [errored, setErrored] = useState(false);
   const ext = (entry.name.split(".").pop() ?? "").toLowerCase();
 
@@ -640,7 +646,7 @@ function FileThumb({
       <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-muted/20 to-muted/40">
         {inView && (
           <img
-            src={fileReadUrl(path)}
+            src={thumbUrl}
             alt={entry.name}
             loading="lazy"
             decoding="async"
@@ -790,7 +796,17 @@ function RootItem({
       <button onClick={onClick} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
         <Icon className="h-4 w-4 shrink-0" />
         <div className="min-w-0 flex-1">
-          <div className="font-medium truncate">{root.name}</div>
+          <div className="flex items-center gap-1.5">
+            <span className="font-medium truncate">{root.name}</span>
+            {root.browsing === "direct" && (
+              <span
+                className="shrink-0 rounded-xs border border-border/60 px-1 text-micro font-medium uppercase tracking-wider opacity-70"
+                title={`Browsed directly, not mounted on this server${root.browsingReason ? `: ${root.browsingReason}` : ""}`}
+              >
+                direct
+              </span>
+            )}
+          </div>
           <div className="text-micro opacity-60 truncate">{root.description}</div>
         </div>
       </button>
@@ -973,8 +989,9 @@ export function FilesPage() {
   const storage = useStorage();
   const [volumeDialog, setVolumeDialog] = useState<{ open: boolean; id?: string }>({ open: false });
   const volumeEntry = volumeDialog.id ? storage.entries.find((e) => e.id === volumeDialog.id) : undefined;
-  // A bucket not mounted on this server: the list area explains it, with the mount status and error
-  const unmountedRoot = activeRoot?.browsable === false ? activeRoot : undefined;
+  // A bucket not browsed on this server (Browse in Files off), or browsed directly and failing:
+  // the list area explains it, with the mount status and the error
+  const unmountedRoot = activeRoot?.browsable === false || (activeRoot?.browsing === "direct" && !!error) ? activeRoot : undefined;
   const unmountedEntry = unmountedRoot?.volumeId ? storage.entries.find((e) => e.id === unmountedRoot.volumeId) : undefined;
   const projectRoot = roots.find((r) => r.id === "workspace")?.absolutePath;
   const refreshRoots = useCallback(() => {
@@ -1825,6 +1842,9 @@ export function FilesPage() {
                     name={unmountedRoot.name}
                     state={unmountedEntry?.mount.state}
                     error={unmountedEntry?.mount.error}
+                    directError={unmountedRoot.browsing === "direct" ? error : undefined}
+                    reason={unmountedRoot.browsingReason ?? unmountedEntry?.mount.reason}
+                    onRetry={unmountedRoot.browsing === "direct" ? refresh : undefined}
                     onOpenSettings={unmountedRoot.volumeId ? () => setVolumeDialog({ open: true, id: unmountedRoot.volumeId }) : undefined}
                   />
                 ) : loading ? (

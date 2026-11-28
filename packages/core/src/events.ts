@@ -281,7 +281,7 @@ export interface PolpoEventMap {
   "sandbox:destroyed": { workspaceId: string; provider: string; durationMs: number; reason: "done" | "idle" | "error" | "shutdown" | "expired" | "orphan"; remoteId?: string; outcome?: "pooled" | "destroyed" | "shared" | "kept"; runningMs?: number; agentName?: string; taskId?: string; sessionId?: string };
   /** open Polpo's volume.* events: attached, written back (checkpoint or end), revision conflict. */
   "sandbox:volume": { workspaceId: string; provider: string; step: "prepared" | "checkpointed" | "finalized" | "conflict"; name: string; revision?: number; message?: string; agentName?: string; taskId?: string; sessionId?: string };
-  "storage:changed": { name: string; action: "created" | "updated" | "deleted" | "mounted" | "unmounted" | "mount-failed"; error?: string } & EventOrigin;
+  "storage:changed": { name: string; action: "created" | "updated" | "deleted" | "mounted" | "unmounted" | "mount-failed" | "direct"; error?: string } & EventOrigin;
   /** A connector (MCP server) was added, changed, removed, or its connection status changed. */
   "connector:changed": import("./connectors.js").ConnectorChangedEvent & EventOrigin;
   /** A hosted MCP server changed: created, draft, published, deployed, settings, tests, pending (approval), deleted. */

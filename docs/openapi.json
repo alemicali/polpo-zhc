@@ -39981,6 +39981,14 @@
                     "type": "boolean",
                     "default": true
                   },
+                  "browse": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "direct"
+                    ],
+                    "description": "\"auto\" (default): mounted on this server when it can, otherwise browsed directly; \"direct\": never mounted here, browsed with rclone remote commands. Remote computers mount it either way."
+                  },
                   "grants": {
                     "type": "array",
                     "items": {
@@ -40390,6 +40398,14 @@
                   "enabled": {
                     "type": "boolean",
                     "default": true
+                  },
+                  "browse": {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "direct"
+                    ],
+                    "description": "\"auto\" (default): mounted on this server when it can, otherwise browsed directly; \"direct\": never mounted here, browsed with rclone remote commands. Remote computers mount it either way."
                   },
                   "grants": {
                     "type": "array",
@@ -40826,7 +40842,7 @@
           "Storage"
         ],
         "summary": "Mount a storage bucket",
-        "description": "Mounts (or remounts) the bucket on this server.",
+        "description": "Mounts (or remounts) the bucket on this server. When it is set to browse directly, or this server cannot mount (no /dev/fuse, NoNewPrivileges), the status is \"direct\" with the reason: Files browses it with rclone remote commands.",
         "parameters": [
           {
             "schema": {

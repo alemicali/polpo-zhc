@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-28-storage-direct-browsing",
+    date: "2026-11-28",
+    kind: "improved",
+    title: "I bucket si sfogliano in File anche dove il server non può montarli",
+    summary: "Se il server non può montare un bucket (per esempio per una protezione di sicurezza del servizio), File lo legge e lo scrive direttamente: stesse cartelle, anteprime e azioni.",
+    body: [
+      "- **Niente più tentativi a vuoto**: se questo server non può montare i bucket (FUSE non permesso, per esempio con la protezione NoNewPrivileges del servizio), Polpo se ne accorge una volta sola e smette di riprovare ogni cinque minuti. Il volume risulta **sfogliato direttamente**, non in errore.",
+      "- **File funziona come prima**: cartelle, dimensioni, date, anteprime, miniature delle immagini, download (anche a pezzi, per audio e video), caricamenti, nuove cartelle, rinomina, spostamento ed eliminazione passano direttamente dal bucket, con le stesse chiavi del vault. Accanto al nome del volume c'è una piccola etichetta **direct**.",
+      "- **Veloce come una cartella montata**: le cartelle aperte restano in memoria per qualche secondo (e si aggiornano subito dopo ogni modifica fatta da Polpo), le miniature delle immagini restano su disco.",
+      "- **Stesse regole**: il prefisso del bucket, la sola lettura e i permessi degli agenti valgono anche qui.",
+      "- **Nelle impostazioni del volume** puoi scegliere **Automatico** (montato dove si può, altrimenti diretto) oppure **Diretto** (mai montato su questo server). I computer remoti degli agenti continuano a montare i volumi come sempre.",
+      "- L'avviso \"non si può sfogliare\" compare solo se anche la lettura diretta non riesce, con l'errore (chiavi sbagliate, bucket inesistente, endpoint irraggiungibile).",
+      "- Funziona anche dagli strumenti MCP dei file, dalla chat di Polpo e dall'API; c'è anche lo spostamento di file e cartelle (`POST /files/move`, `polpo_file_manage` con `move`).",
+    ].join("\n"),
+    cta: { label: "Apri i file", to: "/files" },
+  },
+  {
     id: "2026-11-28-decision-log",
     date: "2026-11-28",
     kind: "improved",

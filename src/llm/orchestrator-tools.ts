@@ -3160,10 +3160,11 @@ export async function executeOrchestratorTool(
       case "delete_playbook":        return execDeletePlaybook(polpo, args);
 
       // ── File System ──
-      case "read_file":        return execReadFile(polpo, args);
-      case "write_file":       return execWriteFile(polpo, args);
-      case "edit_file":        return execEditFile(polpo, args);
-      case "list_directory":   return execListDirectory(polpo, args);
+      // a bucket browsed directly (not mounted here) goes through rclone; every other path is local
+      case "read_file":        return (await execDirectFileTool(polpo, toolName, args)) ?? execReadFile(polpo, args);
+      case "write_file":       return (await execDirectFileTool(polpo, toolName, args)) ?? execWriteFile(polpo, args);
+      case "edit_file":        return (await execDirectFileTool(polpo, toolName, args)) ?? execEditFile(polpo, args);
+      case "list_directory":   return (await execDirectFileTool(polpo, toolName, args)) ?? execListDirectory(polpo, args);
       case "grep_files":       return execGrepFiles(polpo, args);
       case "run_command":      return execRunCommand(polpo, args);
 
@@ -6126,7 +6127,73 @@ function execReadFile(polpo: Orchestrator, args: Record<string, unknown>): strin
   const stat = statSync(filePath);
   if (stat.isDirectory()) return `Error: Path is a directory, not a file: ${filePath}. Use list_directory instead.`;
 
-  const content = readFileSync(filePath, "utf-8");
+  return numberedLines(readFileSync(filePath, "utf-8"), args);
+}
+
+/** Largest file the chat file tools read or edit in a bucket browsed directly. */
+const DIRECT_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * read_file, write_file, edit_file and list_directory on a bucket that is browsed directly (not
+ * mounted on this server: its folder under .polpo/mounts is empty): through rclone remote
+ * commands, like Files. Undefined for any other path (the local file system handles it).
+ */
+async function execDirectFileTool(polpo: Orchestrator, tool: string, args: Record<string, unknown>): Promise<string | undefined> {
+  const pathArg = (args.path as string | undefined) ?? ".";
+  if (pathArg.includes("*") || pathArg.includes("?")) return undefined;
+  const filePath = resolve(resolveFilePath(polpo, pathArg));
+  const mounts = join(polpo.getPolpoDir(), "mounts");
+  if (!filePath.startsWith(`${mounts}/`)) return undefined;
+  const { getStorageRuntime } = await import("../storage/runtime.js");
+  const volume = await getStorageRuntime(polpo.getPolpoDir(), polpo.getVaultStore()).directVolume(filePath);
+  if (!volume) return undefined;
+  const shown = relative(polpo.getAgentWorkDir(), filePath);
+  try {
+    const info = await volume.stat(volume.key);
+    if (tool === "list_directory") {
+      if (!info) return `Error: Path not found: ${filePath}`;
+      if (info.type !== "directory") return `Error: Not a directory: ${filePath}`;
+      const items = await volume.list(volume.key);
+      return items.map((item) => (item.type === "directory" ? `${item.name}/` : item.name)).join("\n") || "(empty directory)";
+    }
+    if (tool === "write_file") {
+      if (info?.type === "directory") return `Error: Path is a directory, not a file: ${filePath}`;
+      const content = String(args.content ?? "");
+      await volume.write(volume.key, Buffer.from(content, "utf-8"));
+      return `Wrote ${content.split("\n").length} lines to ${shown}`;
+    }
+    if (!info) return `Error: File not found: ${filePath}`;
+    if (info.type === "directory") return `Error: Path is a directory, not a file: ${filePath}. Use list_directory instead.`;
+    if (tool === "edit_file" && info.size > DIRECT_FILE_MAX_BYTES) return `Error: ${shown} is too large to edit here (over ${DIRECT_FILE_MAX_BYTES / 1024 / 1024} MB)`;
+    const content = (await volume.readBuffer(volume.key, Math.min(info.size, DIRECT_FILE_MAX_BYTES))).toString("utf-8");
+    if (tool === "read_file") return numberedLines(content, args);
+    const edited = applyEdit(content, args, shown);
+    if (edited.error) return edited.error;
+    await volume.write(volume.key, Buffer.from(edited.content!, "utf-8"));
+    return `Edited ${shown}`;
+  } catch (error) {
+    return `Error: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/** The replacement edit_file makes, or the error it reports. */
+function applyEdit(content: string, args: Record<string, unknown>, shown: string): { content?: string; error?: string } {
+  const oldString = args.oldString as string;
+  const newString = args.newString as string;
+  const replaceAll = (args.replaceAll as boolean | undefined) ?? false;
+  if (!content.includes(oldString)) return { error: `Error: oldString not found in ${shown}` };
+  if (!replaceAll) {
+    const firstIdx = content.indexOf(oldString);
+    if (content.indexOf(oldString, firstIdx + 1) !== -1) {
+      return { error: `Error: Found multiple matches for oldString in ${shown}. Use replaceAll=true or provide more context to make the match unique.` };
+    }
+    return { content: content.replace(oldString, () => newString) };
+  }
+  return { content: content.split(oldString).join(newString) };
+}
+
+/** read_file's answer: numbered lines from offset, at most limit. */
+function numberedLines(content: string, args: Record<string, unknown>): string {
   const allLines = content.split("\n");
   const offset = Math.max(1, (args.offset as number | undefined) ?? 1);
   const limit = Math.min(2000, (args.limit as number | undefined) ?? 500);

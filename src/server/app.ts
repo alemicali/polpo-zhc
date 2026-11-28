@@ -2111,10 +2111,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     agentWorkDir: o.getAgentWorkDir(),
     fs: new NodeFileSystem(),
     emit: (event: string, data: any) => o.emit(event as any, data),
-    // Mounted buckets appear as extra roots (their files are browsed through the mount).
-    // every volume (local folders and buckets); buckets are browsable once mounted here
+    // every volume (local folders and buckets) is a root; a bucket is browsed through its mount,
+    // or directly (rclone remote commands) when it is not mounted here
     storageRoots: async () => (await activeStorage().list())
-      .map((entry) => ({ id: entry.id, slug: entry.slug, name: entry.name, path: entry.mount.path, readOnly: entry.readOnly, kind: entry.provider === "local" ? "local" as const : "bucket" as const, mounted: entry.mount.state === "mounted" })),
+      .map((entry) => ({
+        id: entry.id, slug: entry.slug, name: entry.name, path: entry.mount.path, readOnly: entry.readOnly,
+        kind: entry.provider === "local" ? "local" as const : "bucket" as const, mounted: entry.mount.state === "mounted",
+        browsing: entry.browsing, ...(entry.mount.reason ? { reason: entry.mount.reason } : {}),
+      })),
+    directVolume: (absPath: string) => activeStorage().directVolume(absPath),
   })));
 
   authed.route("/audio", audioRoutes());
