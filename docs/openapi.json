@@ -34121,6 +34121,74 @@
         }
       }
     },
+    "/api/v1/approvals/{id}/context": {
+      "get": {
+        "tags": [
+          "Approvals"
+        ],
+        "summary": "Get approval with its context",
+        "description": "The request with what a person needs to decide it: the question (the gate's name), the gate, the task (live, or the payload snapshot when it is gone) with its final message as markdown, the mission, the agent (name, display name, avatar, colour), lead/zone codes in the task title, the decision the agent asked for (options after «SCELTA RICHIESTA:» and the recommended one, or the summary of its result), the task's outcomes as attachments by kind with files API urls (fileUrl, downloadUrl), and the rejections left.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approval context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Approval not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/approvals/{id}/approve": {
       "post": {
         "tags": [

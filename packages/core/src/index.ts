@@ -269,6 +269,7 @@ export * from "./harnesses.js";
 export * from "./gateways.js";
 export * from "./decisions.js";
 export * from "./task-skip.js";
+export * from "./approval-context.js";
 // Media: image generation and editing through the gateway resolver, the media log, image nodes
 export * from "./media.js";
 // The CLI engine: the official Claude Code / Codex programs signed in with a person's own account

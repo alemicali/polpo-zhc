@@ -68,6 +68,7 @@ import {
 import { FilePreviewDialog } from "@/components/shared/file-preview";
 import { fileReadUrl, previewCategory } from "@/components/shared/file-preview-utils";
 import { useFilePreview } from "@/components/shared/use-file-preview";
+import { TaskApprovalPanel } from "@/components/approvals/approval-panels";
 import { ToolResultArtifacts } from "@/components/shared/tool-result-artifacts";
 import {
   DropdownMenu,
@@ -1479,6 +1480,9 @@ export function TaskDetailPage() {
 
               {/* ── Left column (3/5): failure, output, description ── */}
               <div className="lg:col-span-3 space-y-4">
+
+              {/* ── Waiting for approval: what is asked, the material, approve / reject ── */}
+              {task.status === "awaiting_approval" && <TaskApprovalPanel taskId={task.id} />}
 
               {/* ── Not reached: a decision took another branch, the task was closed without running ── */}
               {skip && (

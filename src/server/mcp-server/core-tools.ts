@@ -184,6 +184,9 @@ export function registerAgentTools(tool: Register, deps: McpDeps, app: AppRegist
   });
 }
 
+/** The parts of GET /approvals/:id/context the list reads. */
+type ApprovalContextView = Pick<import("@polpo-ai/core").ApprovalContext, "question" | "task" | "mission" | "agent" | "decision" | "attachments">;
+
 const approvalItem = z.object({ id: z.string(), status: z.string().optional(), gateName: z.string().optional(), taskId: z.string().optional() }).passthrough();
 
 export function registerApprovalTools(tool: Register, deps: McpDeps): void {
@@ -203,8 +206,41 @@ export function registerApprovalTools(tool: Register, deps: McpDeps): void {
     const all = (Array.isArray(r.data) ? r.data : []) as Array<Record<string, unknown>>;
     const p = page(all, limit ?? 20, cursor);
     if (!p) return fail(BAD_CURSOR);
-    const lines = p.items.map((a) => `- ${String(a.id)} [${String(a.status ?? "")}] ${short(a.gateName ?? a.title ?? a.hook, 60)}${a.taskId ? ` (task ${String(a.taskId)})` : ""}${a.reason ? `: ${short(a.reason, 160)}` : ""}`);
-    return ok(`${lines.join("\n") || "No approvals."}${p.next_cursor ? `\n(more: cursor ${p.next_cursor})` : ""}`, p);
+    // Pending requests: what is asked (the question, the options and the recommended one, or the
+    // summary) and the material to decide with, so the person decides without opening the task.
+    const contexts = await Promise.all(p.items.map(async (a) => {
+      if (a.status !== "pending") return undefined;
+      const c = await apiGet(deps, `/approvals/${enc(String(a.id))}/context`);
+      return c.ok && c.data && typeof c.data === "object" ? c.data as ApprovalContextView : undefined;
+    }));
+    const items = p.items.map((a, i) => {
+      const c = contexts[i];
+      if (!c) return a;
+      const { payload: _payload, ...rest } = a;
+      return {
+        ...rest,
+        question: c.question,
+        ...(c.task ? { task: { id: c.task.id, title: c.task.title, status: c.task.status } } : {}),
+        ...(c.mission ? { mission: c.mission } : {}),
+        ...(c.agent ? { agent: c.agent.displayName ?? c.agent.name } : {}),
+        decision: { ...c.decision, summary: c.decision.summary ? short(c.decision.summary, 400) : undefined },
+        attachments: c.attachments.map((x) => ({ label: x.label, kind: x.kind, ...(x.fileName ? { fileName: x.fileName } : {}), ...(x.fileUrl ? { fileUrl: x.fileUrl } : {}), ...(x.size != null ? { size: x.size } : {}) })),
+      };
+    });
+    const lines = p.items.map((a, i) => {
+      const head = `- ${String(a.id)} [${String(a.status ?? "")}] ${short(a.gateName ?? a.title ?? a.hook, 60)}${a.taskId ? ` (task ${String(a.taskId)})` : ""}${a.reason ? `: ${short(a.reason, 160)}` : ""}`;
+      const c = contexts[i];
+      if (!c) return head;
+      const more: string[] = [];
+      if (c.task) more.push(`  task: ${short(c.task.title, 100)}${c.agent ? ` · ${c.agent.displayName ?? c.agent.name}` : ""}${c.mission ? ` · mission ${short(c.mission.name, 60)}` : ""}`);
+      if (c.decision.kind === "choice") {
+        if (c.decision.prompt) more.push(`  asked: ${short(c.decision.prompt, 200)}`);
+        for (const o of c.decision.options) more.push(`  ${o.key} «${short(o.label, 60)}»${o.recommended ? " (recommended)" : ""}${o.detail ? `: ${short(o.detail, 160)}` : ""}`);
+      } else if (c.decision.summary) more.push(`  summary: ${short(c.decision.summary.replace(/\s+/g, " "), 240)}`);
+      if (c.attachments.length) more.push(`  attachments: ${c.attachments.map((x) => `${short(x.label, 50)} (${x.kind})`).join(", ")}`);
+      return [head, ...more].join("\n");
+    });
+    return ok(`${lines.join("\n") || "No approvals."}${p.next_cursor ? `\n(more: cursor ${p.next_cursor})` : ""}`, { ...p, items });
   });
 
   tool("core", "polpo_approval_resolve", {

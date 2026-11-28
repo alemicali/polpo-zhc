@@ -1951,6 +1951,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     approveRequest: (id: string, resolvedBy?: string, note?: string) => o.approveRequest(id, resolvedBy, note),
     rejectRequest: (id: string, feedback: string, resolvedBy?: string) => o.rejectRequest(id, feedback, resolvedBy),
     canRejectRequest: (id: string) => o.canRejectRequest(id),
+    getApprovalContext: (id: string) => o.getApprovalContext(id),
   })));
 
   authed.route("/playbooks", playbookRoutes(() => ({

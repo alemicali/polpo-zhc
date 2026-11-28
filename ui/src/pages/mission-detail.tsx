@@ -86,6 +86,7 @@ import { taskCostSummaryOf } from "@/lib/task-cost";
 import { MissionBudgetBanner, MissionCostButton } from "@/components/missions/mission-cost";
 import { useMissionCost } from "@/hooks/use-mission-cost";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
+import { MissionApprovalsPanel } from "@/components/approvals/approval-panels";
 
 // ── Copyable ID ──
 
@@ -2034,6 +2035,9 @@ export function MissionDetailView({
       </div>
 
       {pausedByBudget && <MissionBudgetBanner cost={cost} budgetUsd={mission.budgetUsd} />}
+
+      {/* Waiting for a person: what its tasks ask (compact), linking to the full card */}
+      <MissionApprovalsPanel missionId={mission.id} />
 
       {/* Scheduling info strip */}
       {hasScheduleInfo && (

@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-28-explanatory-approvals",
+    date: "2026-11-28",
+    kind: "improved",
+    title: "Approvazioni che si spiegano: la domanda, le opzioni, la raccomandazione e i materiali",
+    summary: "Ogni richiesta di approvazione dice subito cosa ti si chiede, chi lo chiede e su quale attività, con le opzioni dell'agente, quella che consiglia e i file per decidere, invece del payload grezzo.",
+    body: [
+      "- **La domanda in alto**: il nome del gate (per esempio «Logo: scegli la proposta o la versione del marchio»), con l'agente che chiede, l'attività e la missione (cliccabili), i codici di lead e zona (LAV-001, TP-91100G) e da quanto aspetta, in arancio dopo un'ora e in rosso dopo un giorno.",
+      "- **Cosa ti si chiede**: se l'agente ha scritto «SCELTA RICHIESTA:» con le opzioni (A «EC», B «MM»…), le vedi come scelte, con quella che **raccomanda** evidenziata e il perché. Altrimenti trovi il riassunto del suo risultato.",
+      "- **I materiali per decidere**, divisi per tipo: immagini in miniatura che si aprono grandi, SVG disegnati, CSV come tabellina ordinabile con le prime righe e il download, documenti markdown già formattati, PDF e altri file con tipo e dimensione.",
+      "- **Approva con una scelta**: scegli A o B e la nota si compila da sola («Scelta: A «EC»»), così l'attività successiva la riceve. Per rifiutare scrivi cosa cambiare: l'agente lo riceve. Ctrl+Invio approva.",
+      "- **Il risultato completo** è in fondo, da aprire, e il payload grezzo resta in **Technical details**.",
+      "- **Ovunque**: nella pagina Approvals, nella pagina dell'attività che aspetta, in quella della missione e in Notifications (versione compatta con domanda, raccomandazione, prima immagine e numero di allegati), nella chat con Polpo quando elenca le approvazioni, nel connettore MCP (`polpo_approvals_list` riporta domanda, opzioni e allegati) e nell'API (`GET /approvals/{id}/context`).",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri le approvazioni", to: "/approvals" },
+  },
+  {
     id: "2026-11-28-per-identity-connectors",
     date: "2026-11-28",
     kind: "new",
