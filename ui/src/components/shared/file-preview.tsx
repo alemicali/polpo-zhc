@@ -1,10 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
   DialogContent,
@@ -19,16 +17,28 @@ import {
   X,
   File,
 } from "lucide-react";
-import { MessageResponse } from "@/components/ai-elements/message";
 import { cn } from "@/lib/utils";
 import { MermaidFilePreview } from "./mermaid-file-preview";
+import type { FileContentViewProps } from "./code-viewer/file-content-view";
 import {
   fileReadUrl,
-  langFromMime,
+  isSvgFile,
   previewCategory,
   type FilePreviewItem,
   type FilePreviewState,
 } from "./file-preview-utils";
+
+// The text viewer (highlighted source, rendered Markdown / CSV / SVG / HTML) loads with the first
+// text file opened; Shiki and each grammar load lazily after it.
+const LazyFileContentView = lazy(() => import("./code-viewer/file-content-view").then((m) => ({ default: m.FileContentView })));
+
+function FileContentView(props: FileContentViewProps) {
+  return (
+    <Suspense fallback={<div className="flex h-full items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>}>
+      <LazyFileContentView {...props} />
+    </Suspense>
+  );
+}
 
 // ── Preview content resolver ──
 // Replaces deeply nested ternary chain with early-return pattern.
@@ -40,6 +50,7 @@ function PreviewContent({
   readUrl,
   downloadUrl,
   content,
+  truncated,
   item: o,
 }: {
   loading: boolean;
@@ -48,6 +59,7 @@ function PreviewContent({
   readUrl?: string;
   downloadUrl?: string;
   content?: string;
+  truncated?: boolean;
   item: FilePreviewItem;
 }) {
   if (loading) {
@@ -76,6 +88,11 @@ function PreviewContent({
 
   if (category === "mermaid" && content !== undefined) {
     return <MermaidFilePreview key={o.path ?? o.label} content={content} />;
+  }
+
+  // SVG: the image and its highlighted source
+  if (content !== undefined && isSvgFile(o.mimeType, o.path ?? o.label)) {
+    return <FileContentView key={o.path ?? o.label} content={content} path={o.path ?? o.label} mimeType={o.mimeType} rawUrl={readUrl} title={o.label} />;
   }
 
   // Media types served directly from URL
@@ -107,75 +124,26 @@ function PreviewContent({
     return <iframe src={readUrl} className="w-full h-full" title={o.label} />;
   }
 
-  // HTML files: dual preview/code tab
-  if ((o.mimeType === "text/html" || /\.html?$/i.test(o.path ?? "")) && (content || readUrl)) {
+  // Code and text files (HTML with its sandboxed preview, Markdown rendered, CSV as a table, SVG as
+  // an image — each with its highlighted source), inline JSON and inline text.
+  const isHtml = o.mimeType === "text/html" || /\.html?$/i.test(o.path ?? "");
+  if (content !== undefined && (category === "code" || category === "text" || isHtml || o.type === "json" || o.text !== undefined)) {
     return (
-      <Tabs defaultValue="preview" className="h-full flex flex-col">
-        <div className="px-4 pt-2 shrink-0">
-          <TabsList className="w-fit">
-            <TabsTrigger value="preview">Preview</TabsTrigger>
-            <TabsTrigger value="code">Code</TabsTrigger>
-          </TabsList>
-        </div>
-        <div className="flex-1 min-h-0">
-          <TabsContent value="preview" className="h-full m-0 p-0">
-            <iframe
-              src={readUrl}
-              className="w-full h-full border-0"
-              title={o.label}
-              sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
-            />
-          </TabsContent>
-          <TabsContent value="code" className="h-full m-0 overflow-auto">
-            <ScrollArea className="h-full">
-              <div className="p-6">
-                <MessageResponse mode="static" className="text-sm">
-                  {content ? `\`\`\`html\n${content}\n\`\`\`` : "Loading..."}
-                </MessageResponse>
-              </div>
-            </ScrollArea>
-          </TabsContent>
-        </div>
-      </Tabs>
+      <FileContentView
+        key={o.path ?? o.label}
+        content={content}
+        path={o.path ?? o.label}
+        mimeType={o.mimeType}
+        lang={o.type === "json" && o.data !== undefined ? "json" : undefined}
+        fallbackMarkdown={o.text !== undefined && !o.path}
+        rawUrl={o.path ? readUrl : undefined}
+        truncated={truncated}
+        title={o.label}
+      />
     );
   }
-
-  // Code and text files
-  if ((category === "code" || category === "text") && content) {
-    const formatted = category === "code"
-      ? `\`\`\`${langFromMime(o.mimeType)}\n${content}\n\`\`\``
-      : o.mimeType === "text/markdown" ? content : `\`\`\`\n${content}\n\`\`\``;
-    return (
-      <ScrollArea className="h-full">
-        <div className="p-6">
-          <MessageResponse mode="static" className="text-sm">{formatted}</MessageResponse>
-        </div>
-      </ScrollArea>
-    );
-  }
-
-  // Inline JSON
-  if (o.type === "json" && content) {
-    return (
-      <ScrollArea className="h-full">
-        <div className="p-6">
-          <MessageResponse mode="static" className="text-sm">
-            {"```json\n" + content + "\n```"}
-          </MessageResponse>
-        </div>
-      </ScrollArea>
-    );
-  }
-
-  // Plain text fallback
-  if (o.text) {
-    return (
-      <ScrollArea className="h-full">
-        <div className="p-6">
-          <MessageResponse mode="static" className="text-sm">{o.text}</MessageResponse>
-        </div>
-      </ScrollArea>
-    );
+  if (isHtml && readUrl) {
+    return <iframe src={readUrl} className="w-full h-full border-0" title={o.label} sandbox="allow-same-origin allow-scripts allow-popups allow-forms" />;
   }
 
   // External URL with no local path — iframe
@@ -211,7 +179,7 @@ export function FilePreviewDialog({
   const [isFullscreen, setIsFullscreen] = useState(true);
 
   if (!preview) return null;
-  const { item: o, content, loading, error } = preview;
+  const { item: o, content, loading, error, truncated } = preview;
   const category = previewCategory(o.mimeType, o.path ?? o.label);
   const readUrl = o.path ? fileReadUrl(o.path) : o.url;
   const downloadUrl = o.path ? fileReadUrl(o.path, true) : o.url;
@@ -274,6 +242,7 @@ export function FilePreviewDialog({
             readUrl={readUrl}
             downloadUrl={downloadUrl}
             content={content}
+            truncated={truncated}
             item={o}
           />
         </div>

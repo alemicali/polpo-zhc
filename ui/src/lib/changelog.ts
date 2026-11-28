@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-28-file-viewer-highlighting",
+    date: "2026-11-28",
+    kind: "improved",
+    title: "Anteprima dei file: codice colorato per ogni linguaggio",
+    summary: "Aprendo un file di codice o di testo lo vedi colorato secondo il suo linguaggio, con numeri di riga, a capo automatico e copia; Markdown, CSV e SVG anche resi.",
+    body: [
+      "- **Colori per ogni linguaggio**: TypeScript e JavaScript, JSON, YAML, TOML, INI e .env, Markdown, HTML, XML e SVG, CSS e SCSS, Python, shell, SQL, Go, Rust, Java, Kotlin, Swift, C e C++, PHP, Ruby, Dockerfile, Makefile, diff e patch, log (livelli e orari evidenziati), GraphQL, Prisma, Lua e molti altri. Il linguaggio si riconosce dal nome del file, dal tipo e, se serve, dal contenuto (per esempio la prima riga `#!/usr/bin/env python3`).",
+      "- **Seguono il tuo aspetto**: i colori vengono dai colori del tema (chiaro o scuro e l'aspetto scelto in Configurazione → Aspetto), niente colori fissi.",
+      "- **Numeri di riga, a capo automatico e copia** in alto nell'anteprima.",
+      "- **Markdown** si apre reso, **CSV e TSV** come tabella, **SVG** come immagine e **HTML** come pagina: con **Source** vedi il sorgente colorato.",
+      "- **File grandi**: oltre 256 KB o 5.000 righe si aprono senza colori e scorrono leggeri; con **Highlight anyway** li colori comunque, senza bloccare la pagina. Non c'è più il limite delle prime 500 righe; se il file è più grande di 512 KB l'anteprima lo dice.",
+      "- File come `Dockerfile`, `.toml` o `.prisma` ora hanno l'anteprima anche quando il server non ne conosce il tipo.",
+      "- Vale per la pagina **File** e per ogni anteprima che usa la stessa finestra (risultati dei task, file aperti dalla chat).",
+    ].join("\n"),
+    cta: { label: "Apri i file", to: "/files" },
+  },
+  {
     id: "2026-11-28-media-in-task-runs",
     date: "2026-11-28",
     kind: "fixed",
