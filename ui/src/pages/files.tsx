@@ -78,6 +78,8 @@ import { toast } from "sonner";
 import { useEvents } from "@polpo-ai/react";
 import { useStorage } from "@/hooks/use-storage";
 import { VolumeDialog } from "@/components/files/volume-dialog";
+import { UnmountedVolumeNotice } from "@/components/files/unmounted-volume";
+import { readFilesSidebarOpen, writeFilesSidebarOpen } from "@/lib/files-sidebar";
 import { productName, useInstanceBranding } from "@/lib/branding";
 
 // ── Types ──
@@ -917,7 +919,14 @@ export function FilesPage() {
   });
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
+  // Volumes sidebar: open by default; the person's choice is kept on this device
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => !readFilesSidebarOpen());
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((collapsed) => {
+      writeFilesSidebarOpen(collapsed);
+      return !collapsed;
+    });
+  }, []);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [renamingEntry, setRenamingEntry] = useState<string | null>(null);
@@ -964,6 +973,9 @@ export function FilesPage() {
   const storage = useStorage();
   const [volumeDialog, setVolumeDialog] = useState<{ open: boolean; id?: string }>({ open: false });
   const volumeEntry = volumeDialog.id ? storage.entries.find((e) => e.id === volumeDialog.id) : undefined;
+  // A bucket not mounted on this server: the list area explains it, with the mount status and error
+  const unmountedRoot = activeRoot?.browsable === false ? activeRoot : undefined;
+  const unmountedEntry = unmountedRoot?.volumeId ? storage.entries.find((e) => e.id === unmountedRoot.volumeId) : undefined;
   const projectRoot = roots.find((r) => r.id === "workspace")?.absolutePath;
   const refreshRoots = useCallback(() => {
     fetch(`${base}/api/v1/files/roots`)
@@ -1738,14 +1750,8 @@ export function FilesPage() {
                   key={root.id}
                   root={root}
                   active={activeRoot?.id === root.id}
-                  onClick={() => {
-                    if (root.browsable === false) {
-                      toast.info(`${root.name} is not mounted on this server: turn on "Browse in Files" in its settings to see its files here`);
-                      if (root.volumeId) setVolumeDialog({ open: true, id: root.volumeId });
-                      return;
-                    }
-                    navigateTo(root.path === "." ? "." : root.path);
-                  }}
+                  // a bucket not mounted here opens too: the list area says why and links its settings
+                  onClick={() => navigateTo(root.path === "." ? "." : root.path)}
                   onSettings={root.volumeId ? () => setVolumeDialog({ open: true, id: root.volumeId }) : undefined}
                 />
               ))}
@@ -1770,7 +1776,9 @@ export function FilesPage() {
 
         {/* Toggle sidebar */}
         <button
-          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+          onClick={toggleSidebar}
+          aria-label={sidebarCollapsed ? "Show volumes" : "Hide volumes"}
+          aria-expanded={!sidebarCollapsed}
           className="shrink-0 w-3 hover:bg-accent/40 transition-colors flex items-center justify-center group"
         >
           <ChevronRight
@@ -1812,7 +1820,14 @@ export function FilesPage() {
           <ContextMenu>
             <ContextMenuTrigger asChild>
               <ScrollArea className="flex-1 min-h-0">
-                {loading ? (
+                {unmountedRoot ? (
+                  <UnmountedVolumeNotice
+                    name={unmountedRoot.name}
+                    state={unmountedEntry?.mount.state}
+                    error={unmountedEntry?.mount.error}
+                    onOpenSettings={unmountedRoot.volumeId ? () => setVolumeDialog({ open: true, id: unmountedRoot.volumeId }) : undefined}
+                  />
+                ) : loading ? (
                   <div className="flex items-center justify-center py-20">
                     <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                   </div>
