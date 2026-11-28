@@ -185,6 +185,49 @@
   --sidebar-backdrop: none;
 }
 
+/*
+ * Syntax highlighting in the file viewer (components/shared/code-viewer): Shiki's css-variables
+ * theme reads these. Every colour comes from the look's tokens, so code follows light / dark and
+ * each palette, and a look that changes the charts or the status colours changes the code too.
+ */
+:root {
+  --code-foreground: var(--foreground);
+  --code-background: transparent;
+  --code-token-keyword: var(--chart-5);
+  --code-token-string: var(--success);
+  --code-token-string-expression: var(--chart-3);
+  --code-token-constant: var(--chart-2);
+  --code-token-function: var(--info);
+  --code-token-parameter: var(--chart-4);
+  --code-token-comment: var(--muted-foreground);
+  --code-token-punctuation: color-mix(in oklab, var(--foreground) 70%, transparent);
+  --code-token-link: var(--primary);
+  --code-token-inserted: var(--success);
+  --code-token-deleted: var(--destructive);
+  --code-token-changed: var(--warning);
+  --code-log-error: var(--destructive);
+  --code-log-warning: var(--warning);
+  --code-log-info: var(--info);
+  --code-log-debug: var(--muted-foreground);
+  --code-log-date: var(--chart-4);
+  --code-ansi-black: var(--foreground);
+  --code-ansi-red: var(--destructive);
+  --code-ansi-green: var(--success);
+  --code-ansi-yellow: var(--warning);
+  --code-ansi-blue: var(--info);
+  --code-ansi-magenta: var(--chart-5);
+  --code-ansi-cyan: var(--chart-1);
+  --code-ansi-white: var(--muted-foreground);
+  --code-ansi-bright-black: var(--muted-foreground);
+  --code-ansi-bright-red: var(--destructive);
+  --code-ansi-bright-green: var(--success);
+  --code-ansi-bright-yellow: var(--warning);
+  --code-ansi-bright-blue: var(--info);
+  --code-ansi-bright-magenta: var(--chart-5);
+  --code-ansi-bright-cyan: var(--chart-1);
+  --code-ansi-bright-white: var(--foreground);
+}
+
 /* The primary button's fill: a colour or a gradient (background, not background-color). */
 @utility bg-button-primary {
   background: var(--button-primary-bg);

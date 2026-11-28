@@ -23,7 +23,8 @@ import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { resolveAllowedPaths, assertPathAllowed, TOOL_PATH_HINT } from "./path-sandbox.js";
 import { readBytes, toolFs, writeBytes } from "./tool-fs.js";
 import type { ResolvedVault } from "../vault/index.js";
-import { mediaServiceFor, type MediaResult, type MediaService } from "../media/service.js";
+import { mediaServiceFor, type MediaResult } from "../media/service.js";
+import type { MediaAccess } from "../core/media-bridge.js";
 import { createVideoGenerateTool } from "./video-tools.js";
 
 type ToolResult = AgentToolResult<any>;
@@ -41,12 +42,19 @@ export interface ImageToolsContext {
   taskId?: string;
   missionId?: string;
   sessionId?: string;
+  /**
+   * A task run's way to the server's media service (core/media-bridge.ts: over the notification
+   * socket, as the run's agent). The runner is a separate process: the service is registered only in
+   * the server process, where it is used directly.
+   */
+  media?: MediaAccess;
 }
 
 const errorResult = (text: string, details: Record<string, unknown> = {}): ToolResult => ({ content: [{ type: "text", text }], details: { error: true, ...details } });
 
-function serviceOf(ctx: ImageToolsContext): MediaService | undefined {
-  return ctx.polpoDir ? mediaServiceFor(ctx.polpoDir) : undefined;
+/** The instance's media service in the server process, else the task run's bridge to it. */
+function serviceOf(ctx: ImageToolsContext): MediaAccess | undefined {
+  return (ctx.polpoDir ? mediaServiceFor(ctx.polpoDir) : undefined) ?? ctx.media;
 }
 
 function callerOf(ctx: ImageToolsContext): MediaCaller {

@@ -73,6 +73,7 @@ import { computerContext, normalizeSandboxSettings, unknownComputersProblem, typ
 import { normalizeConnectorTools, describeTaskToolScope, normalizeTalksTo, talksToProblem, type AgentTalksTo, AGENT_NOTIFY_TOOL, agentNotifyChannelWarnings, agentNotifyChannelsProblems, allowedToolsInclude, describeAgentNotifyAllowlist, normalizeAgentNotifyChannels } from "@polpo-ai/core";
 import { TaskToolScopeError } from "../core/task-tool-scope.js";
 import { TaskComputerError } from "@polpo-ai/core";
+import { approvalContextLine } from "@polpo-ai/core";
 import { loadPolpoConfig, savePolpoConfig } from "../core/config.js";
 import { inkApiUrl, inkRegistry } from "../core/ink-config.js";
 import { clearBrowserProfile, finishProfileLogin, listBrowserProfiles, startProfileLogin } from "../tools/browser-profiles.js";
@@ -4034,9 +4035,13 @@ async function execListApprovals(polpo: Orchestrator, args: Record<string, unkno
     ? await getAllApprovals.call(polpo, args.status as ApprovalStatus)
     : await getAllApprovals.call(polpo);
   if (!approvals || approvals.length === 0) return "No approval requests found.";
-  const lines = approvals.map((a: { id: string; status: string; gateName: string; taskId?: string }) =>
-    `[${a.id}] ${a.status.toUpperCase().padEnd(8)} gate: ${a.gateName}${a.taskId ? ` task: ${a.taskId}` : ""}`
-  );
+  const lines = await Promise.all(approvals.map(async (a: { id: string; status: string; gateName: string; taskId?: string }) => {
+    const head = `[${a.id}] ${a.status.toUpperCase().padEnd(8)} gate: ${a.gateName}${a.taskId ? ` task: ${a.taskId}` : ""}`;
+    // A pending request: what is asked and with what material (the chat shows its card too).
+    if (a.status !== "pending" || typeof polpo.getApprovalContext !== "function") return head;
+    const ctx = await polpo.getApprovalContext(a.id).catch(() => undefined);
+    return ctx ? `${head}\n    ${approvalContextLine(ctx)}` : head;
+  }));
   return `${approvals.length} approval(s):\n${lines.join("\n")}`;
 }
 
