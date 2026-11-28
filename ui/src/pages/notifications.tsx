@@ -54,6 +54,7 @@ import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { StatValue } from "@/components/shared/stat-value";
+import { PendingApprovalsStrip } from "@/components/approvals/approval-panels";
 
 // ── Severity styling ──
 
@@ -430,6 +431,9 @@ export function NotificationsPage() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0 gap-4">
+      {/* ── Waiting for a decision: what is asked, at a glance ── */}
+      <PendingApprovalsStrip max={2} />
+
       {/* ── Stats row ── */}
       <div className="grid grid-cols-2 gap-2 shrink-0 sm:grid-cols-4 sm:gap-3">
         <StatCard

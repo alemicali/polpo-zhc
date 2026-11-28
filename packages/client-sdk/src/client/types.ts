@@ -1132,6 +1132,73 @@ export interface ApprovalRequest {
   note?: string;
 }
 
+/** One choice the agent offers in an approval (A, B, …). Mirrors @polpo-ai/core approval-context. */
+export interface ApprovalOption {
+  key: string;
+  label: string;
+  detail?: string;
+  recommended?: boolean;
+}
+
+/** What an approval asks: a choice between options (with the recommended one) or approve/reject a summary. */
+export interface ApprovalDecision {
+  kind: "choice" | "summary";
+  prompt?: string;
+  options: ApprovalOption[];
+  recommended?: string;
+  recommendationReason?: string;
+  summary?: string;
+}
+
+export type ApprovalAttachmentKind =
+  | "image" | "svg" | "csv" | "markdown" | "pdf" | "html" | "json" | "text" | "audio" | "video" | "url" | "file";
+
+/** A task outcome shown as supporting material of an approval. Files are read through fileUrl / downloadUrl. */
+export interface ApprovalAttachment {
+  id: string;
+  label: string;
+  kind: ApprovalAttachmentKind;
+  path?: string;
+  fileName?: string;
+  mimeType?: string;
+  size?: number;
+  text?: string;
+  data?: unknown;
+  url?: string;
+  /** Files API path (relative to the server root) to read the file inline. */
+  fileUrl?: string;
+  /** Files API path to download the file. */
+  downloadUrl?: string;
+}
+
+/** GET /approvals/:id/context — the request with what a person needs to decide it. */
+export interface ApprovalContext {
+  request: ApprovalRequest;
+  /** The question: the gate's human name. */
+  question: string;
+  gate?: { id: string; name: string; hook: string; handler: string; maxRevisions?: number; includeOutcomes?: boolean };
+  task?: {
+    id: string;
+    title: string;
+    status: TaskStatus;
+    assignTo?: string;
+    group?: string;
+    missionId?: string;
+    revisionCount?: number;
+    /** The agent's final message (markdown); links to its outcome files point at the files API. */
+    resultText?: string;
+  };
+  mission?: { id: string; name: string; status?: string };
+  agent?: { name: string; displayName?: string; title?: string; avatar?: string; color?: string };
+  /** Lead / zone codes in the task title ("LAV-001", "TP-91100G"). */
+  codes: string[];
+  decision: ApprovalDecision;
+  attachments: ApprovalAttachment[];
+  rejections?: { count: number; max: number; allowed: boolean };
+  /** The task came from the request's payload snapshot (it no longer exists). */
+  fromSnapshot?: boolean;
+}
+
 // === Scheduling ===
 
 export interface ScheduleEntry {

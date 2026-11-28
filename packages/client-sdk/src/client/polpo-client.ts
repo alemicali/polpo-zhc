@@ -144,6 +144,7 @@ import type {
   SendNotificationRequest,
   SendNotificationResult,
   ApprovalRequest,
+  ApprovalContext,
   ApprovalStatus,
   ScheduleEntry,
   PlaybookInfo,
@@ -2709,10 +2710,18 @@ export class PolpoClient {
 
   // ── Approvals ───────────────────────────────────────────
 
-  /** List approval requests. */
-  getApprovals(status?: ApprovalStatus): Promise<ApprovalRequest[]> {
-    const qs = status ? `?status=${status}` : "";
-    return this.get<ApprovalRequest[]>(`/approvals${qs}`);
+  /** List approval requests (optionally by status and/or of one task). */
+  getApprovals(status?: ApprovalStatus, opts?: { taskId?: string }): Promise<ApprovalRequest[]> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (opts?.taskId) params.set("taskId", opts.taskId);
+    const qs = params.toString();
+    return this.get<ApprovalRequest[]>(`/approvals${qs ? `?${qs}` : ""}`);
+  }
+
+  /** One request with what a person needs to decide it: task, mission, agent, decision, attachments. */
+  getApprovalContext(requestId: string): Promise<ApprovalContext> {
+    return this.get<ApprovalContext>(`/approvals/${encodeURIComponent(requestId)}/context`);
   }
 
   /** Get pending approval requests. */

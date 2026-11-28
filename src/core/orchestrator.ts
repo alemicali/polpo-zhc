@@ -32,6 +32,7 @@ import { MISSION_EDIT, mayTalk } from "@polpo-ai/core";
 import { agentEngineProblem, HarnessConfigError, parseAgentEngine } from "@polpo-ai/core";
 import { agentHarnessBudgetUsd, computeMissionCost, plannedAgentsOf, summarizeMissionCost, tasksOfMission, type MissionCost, type MissionCostSummary } from "@polpo-ai/core";
 import { taskApprovals, type TaskApproval } from "@polpo-ai/core";
+import { buildApprovalContext, type ApprovalContext } from "@polpo-ai/core";
 import { requireTaskSandbox, taskComputerProblem, TaskComputerError, type SandboxSettings } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
 import { TypedEmitter, currentEventOrigin, withEventOrigin } from "./events.js";
@@ -1873,6 +1874,21 @@ export class Orchestrator extends TypedEmitter {
   }
   async getApprovalRequest(id: string): Promise<ApprovalRequest | undefined> {
     return this.engine.getApprovalRequest(id);
+  }
+  /**
+   * A request with what a person needs to decide it: the live task (or the payload snapshot), its
+   * mission and agent, the decision the agent asked for and its outcomes as attachments.
+   */
+  async getApprovalContext(id: string): Promise<ApprovalContext | undefined> {
+    const request = await this.getApprovalRequest(id);
+    if (!request) return undefined;
+    return buildApprovalContext(request, {
+      getTask: (taskId) => this.registry.getTask(taskId),
+      getMission: (missionId) => this.getMission(missionId),
+      getAgent: async (name) => (await this.getAgents()).find((a) => a.name === name),
+      getGate: (gateId) => this.config?.settings.approvalGates?.find((g) => g.id === gateId),
+      canReject: (requestId) => this.canRejectRequest(requestId),
+    });
   }
 
   // ── Store Accessors ──
