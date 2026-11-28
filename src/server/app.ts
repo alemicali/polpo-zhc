@@ -1788,6 +1788,17 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     return s;
   };
   decisions();
+  // the decision log keeps what a mission's node did with a decision (waiting for a person, the branch, who chose)
+  o.on("decision:node", (e) => {
+    if (!e.decisionId || (e.status !== "awaiting" && e.status !== "decided")) return;
+    try {
+      decisions().store.setNode(e.decisionId, {
+        group: e.group, ...(e.missionId ? { missionId: e.missionId } : {}), node: e.node, status: e.status,
+        ...(e.branch !== undefined ? { branch: e.branch } : {}), ...(e.suggested !== undefined ? { suggested: e.suggested } : {}),
+        ...(e.decidedBy ? { decidedBy: e.decidedBy } : {}), ...(e.reason ? { reason: e.reason } : {}), at: new Date().toISOString(),
+      });
+    } catch { /* the log is best effort */ }
+  });
   o.setMissionDecider(async (req) => {
     const r = await decisions().decide(
       { state: req.state, questions: req.questions, ...(req.model ? { model: req.model } : {}) },
