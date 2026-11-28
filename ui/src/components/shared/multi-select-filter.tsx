@@ -20,6 +20,8 @@ export interface FilterOption {
   icon?: React.ReactNode;
   /** Optional CSS class for the label (e.g. colored text) */
   labelClassName?: string;
+  /** Optional count shown after the label (e.g. matching rows) */
+  count?: number;
 }
 
 export interface MultiSelectFilterProps {
@@ -41,6 +43,8 @@ export interface MultiSelectFilterProps {
   align?: "start" | "center" | "end";
   /** Popover width class (default: "w-56") */
   popoverClassName?: string;
+  /** An "All" row first (checked when nothing is selected; it clears the selection), and the trigger reads "<label>: <allLabel>" */
+  allLabel?: string;
 }
 
 // ── Component ──
@@ -55,6 +59,7 @@ export function MultiSelectFilter({
   isLoading = false,
   align = "start",
   popoverClassName = "w-56",
+  allLabel,
 }: MultiSelectFilterProps) {
   const count = selected.size;
 
@@ -68,6 +73,7 @@ export function MultiSelectFilter({
         >
           {icon ?? <Filter className="h-3.5 w-3.5" />}
           {label}
+          {allLabel && count === 0 && <span className="text-muted-foreground">: {allLabel}</span>}
           {count > 0 && (
             <Badge variant="secondary" className="text-micro ml-1">
               {count}
@@ -77,7 +83,23 @@ export function MultiSelectFilter({
       </PopoverTrigger>
       <PopoverContent className={cn(popoverClassName, "p-2")} align={align}>
         <div className="max-h-64 overflow-y-auto">
-          <div className="space-y-1">
+          <div className="space-y-1" role="group" aria-label={label}>
+            {allLabel && !isLoading && (
+              <button
+                type="button"
+                aria-pressed={count === 0}
+                className={cn(
+                  "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors",
+                  count === 0 ? "bg-accent text-accent-foreground" : "hover:bg-accent hover:text-accent-foreground",
+                )}
+                onClick={onClear}
+              >
+                <div className={cn("flex h-4 w-4 shrink-0 items-center justify-center rounded-xs border", count === 0 ? "bg-primary border-primary" : "border-muted-foreground/30")}>
+                  {count === 0 && <Check className="h-3 w-3 text-primary-foreground" />}
+                </div>
+                <span className="truncate">{allLabel}</span>
+              </button>
+            )}
             {isLoading ? (
               <div className="space-y-2 py-1">
                 <Skeleton className="h-7 w-full rounded-md" />
@@ -94,6 +116,8 @@ export function MultiSelectFilter({
                 return (
                   <button
                     key={opt.value}
+                    type="button"
+                    aria-pressed={isSelected}
                     className={cn(
                       "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors",
                       isSelected
@@ -118,13 +142,16 @@ export function MultiSelectFilter({
                     <span className={cn("truncate", opt.labelClassName)}>
                       {opt.label ?? opt.value}
                     </span>
+                    {opt.count !== undefined && (
+                      <span className="ml-auto pl-2 text-caption tabular-nums text-muted-foreground">{opt.count}</span>
+                    )}
                   </button>
                 );
               })
             )}
           </div>
         </div>
-        {count > 0 && (
+        {count > 0 && !allLabel && (
           <Button
             variant="ghost"
             size="sm"

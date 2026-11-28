@@ -246,23 +246,30 @@ function HeaderLabel({ column }: { column: DataColumn }) {
   );
 }
 
-function DataGridFooter({ paging, rowCount, selectedCount }: { paging: DataGridPaging; rowCount: number; selectedCount: number }) {
+/** The footer: rows per page and the pager (also used on its own under other paginated lists). */
+export function DataGridFooter({ paging, rowCount, selectedCount = 0, noun = "records", pageSizes = PAGE_SIZES, className }: {
+  paging: DataGridPaging; rowCount: number; selectedCount?: number;
+  /** What the rows are ("records", "decisions"…). */
+  noun?: string;
+  pageSizes?: number[];
+  className?: string;
+}) {
   const page = Math.floor(paging.offset / paging.limit) + 1;
   const pages = paging.total !== undefined ? Math.max(1, Math.ceil(paging.total / paging.limit)) : undefined;
   const canNext = paging.total !== undefined ? paging.offset + paging.limit < paging.total : paging.hasMore;
   const from = rowCount ? paging.offset + 1 : 0;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-3 text-xs text-muted-foreground">
+    <nav aria-label="Pagination" className={cn("flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-3 text-xs text-muted-foreground", className)}>
       <div className="flex items-center gap-3">
         <label className="flex items-center gap-2">
           <span className="hidden sm:inline">Rows per page</span>
           <Select value={String(paging.limit)} onValueChange={(value) => paging.onLimit(Number(value))}>
             <SelectTrigger size="sm" className="h-7 w-20 text-xs" aria-label="Rows per page"><SelectValue /></SelectTrigger>
-            <SelectContent>{PAGE_SIZES.map((size) => <SelectItem key={size} value={String(size)}>{size}</SelectItem>)}</SelectContent>
+            <SelectContent>{pageSizes.map((size) => <SelectItem key={size} value={String(size)}>{size}</SelectItem>)}</SelectContent>
           </Select>
         </label>
         <span aria-live="polite">
-          {rowCount ? `${from.toLocaleString()}–${(paging.offset + rowCount).toLocaleString()}` : "0"} of {paging.total !== undefined ? paging.total.toLocaleString() : `${(paging.offset + rowCount).toLocaleString()}${paging.hasMore ? "+" : ""}`} records
+          {rowCount ? `${from.toLocaleString()}–${(paging.offset + rowCount).toLocaleString()}` : "0"} of {paging.total !== undefined ? paging.total.toLocaleString() : `${(paging.offset + rowCount).toLocaleString()}${paging.hasMore ? "+" : ""}`} {noun}
           {selectedCount > 0 && ` · ${selectedCount} selected`}
         </span>
       </div>
@@ -271,7 +278,7 @@ function DataGridFooter({ paging, rowCount, selectedCount }: { paging: DataGridP
         <Button variant="outline" size="icon-sm" aria-label="Previous page" disabled={paging.offset === 0} onClick={() => paging.onPage(Math.max(0, paging.offset - paging.limit))}><ChevronLeft /></Button>
         <Button variant="outline" size="icon-sm" aria-label="Next page" disabled={!canNext} onClick={() => paging.onPage(paging.offset + paging.limit)}><ChevronRight /></Button>
       </div>
-    </div>
+    </nav>
   );
 }
 

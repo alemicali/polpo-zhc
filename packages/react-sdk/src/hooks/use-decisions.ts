@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { useEvents } from "./use-events.js";
-import type { DecideRequest, DecideResult, DecisionCallerKind, DecisionLogPage, DecisionNodeState, DecisionStatus } from "@polpo-ai/sdk";
+import type { DecideRequest, DecideResult, DecisionListQuery, DecisionLogPage, DecisionNodeState, DecisionStatus } from "@polpo-ai/sdk";
 
 export interface UseDecideReturn {
   /** Ask the decision model; resolves with the answers (or rejects: 409 when no decision model is configured). */
@@ -70,41 +70,50 @@ export interface UseDecisionsReturn {
   status: DecisionStatus | undefined;
   /** Missions' decision nodes (deciding, decided, waiting for a person). */
   nodes: DecisionNodeState[];
+  /** The first load. */
   isLoading: boolean;
+  /** Any fetch in flight (a new page or new filters keep the previous page shown meanwhile). */
+  isFetching: boolean;
   error: Error | null;
   refetch: () => Promise<void>;
   /** Choose a waiting node's branch (null: none of its tasks run). */
   resolveNode: (group: string, node: string, branch: string | null) => Promise<DecisionNodeState>;
 }
 
-/** The decision log (newest first, filtered), the configuration status and the mission nodes, live. */
-export function useDecisions(o: { limit?: number; caller?: DecisionCallerKind; callerId?: string; uncertain?: boolean; status?: "ok" | "error" } = {}): UseDecisionsReturn {
+/**
+ * The decision log (newest first; paginated with limit + offset; filtered by type, outcome, caller,
+ * agent, model, time and text; `facets: true` adds counts per filter value), the configuration
+ * status and the mission nodes, live.
+ */
+export function useDecisions(o: DecisionListQuery = {}): UseDecisionsReturn {
   const { client } = usePolpoContext();
   const [page, setPage] = useState<DecisionLogPage | undefined>(undefined);
   const [status, setStatus] = useState<DecisionStatus | undefined>(undefined);
   const [nodes, setNodes] = useState<DecisionNodeState[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isFetching, setIsFetching] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // the query by value: a new object with the same filters does not refetch
+  const key = JSON.stringify(o);
+  const latest = useRef(0);
   const refetch = useCallback(async () => {
+    const query = JSON.parse(key) as DecisionListQuery;
+    const seq = ++latest.current;
+    setIsFetching(true);
     try {
-      const [p, s, n] = await Promise.all([
-        client.getDecisions({
-          ...(o.limit ? { limit: o.limit } : {}), ...(o.caller ? { caller: o.caller } : {}), ...(o.callerId ? { callerId: o.callerId } : {}),
-          ...(o.uncertain !== undefined ? { uncertain: o.uncertain } : {}), ...(o.status ? { status: o.status } : {}),
-        }),
-        client.getDecisionStatus(),
-        client.getDecisionNodes(),
-      ]);
+      const [p, s, n] = await Promise.all([client.getDecisions(query), client.getDecisionStatus(), client.getDecisionNodes()]);
+      if (seq !== latest.current) return; // a newer query answered (or will)
       setPage(p);
       setStatus(s);
       setNodes(n);
       setError(null);
     } catch (err) {
-      setError(err as Error);
+      if (seq === latest.current) setError(err as Error);
+    } finally {
+      if (seq === latest.current) setIsFetching(false);
     }
-  }, [client, o.limit, o.caller, o.callerId, o.uncertain, o.status]);
+  }, [client, key]);
   useEffect(() => {
-    setIsLoading(true);
     refetch().finally(() => setIsLoading(false));
   }, [refetch]);
   useRefetchOn(() => { void refetch(); });
@@ -113,5 +122,5 @@ export function useDecisions(o: { limit?: number; caller?: DecisionCallerKind; c
     await refetch();
     return r;
   }, [client, refetch]);
-  return { page, status, nodes, isLoading, error, refetch, resolveNode };
+  return { page, status, nodes, isLoading, isFetching, error, refetch, resolveNode };
 }
