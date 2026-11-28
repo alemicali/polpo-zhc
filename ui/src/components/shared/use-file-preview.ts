@@ -2,11 +2,16 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import {
   fileReadUrl,
   filePreviewUrl,
+  isSvgFile,
   mimeFromPath,
+  PREVIEW_MAX_LINES,
   previewCategory,
   type FilePreviewItem,
   type FilePreviewState,
 } from "./file-preview-utils";
+
+/** SVG sources above this size are shown only as an image. */
+const SVG_SOURCE_MAX = 2 * 1024 * 1024;
 
 // ── Hook for opening file previews ──
 
@@ -25,8 +30,11 @@ export function useFilePreview() {
       if (!controller.signal.aborted) setPreviewState(state);
     };
 
+    // SVG: the image plus its source (fetched below); beyond 2 MB only the image.
+    const svg = isSvgFile(item.mimeType, item.path ?? item.label) && !!item.path && (item.size ?? 0) <= SVG_SOURCE_MAX;
+
     // Binary-served types: no content fetch needed
-    if (["image", "audio", "video", "pdf"].includes(category)) {
+    if (["image", "audio", "video", "pdf"].includes(category) && !svg) {
       setPreviewState({ item, loading: false });
       return;
     }
@@ -65,6 +73,12 @@ export function useFilePreview() {
 
     try {
       // Mermaid must not be truncated at the preview endpoint's 500-line limit.
+      if (svg) {
+        const resp = await fetch(fileReadUrl(item.path), { signal: controller.signal });
+        const text = resp.ok ? await resp.text() : undefined;
+        update({ item, content: text !== undefined && text.length <= SVG_SOURCE_MAX ? text : undefined, loading: false });
+        return;
+      }
       if (category === "mermaid" || item.mimeType === "text/html" || /\.html?$/i.test(item.path)) {
         if (category === "mermaid" && (item.size ?? 0) > 1024 * 1024) throw new Error("Mermaid file exceeds the 1 MB preview limit. Download it to view the source.");
         const resp = await fetch(fileReadUrl(item.path), { signal: controller.signal });
@@ -77,11 +91,11 @@ export function useFilePreview() {
       }
 
       // Other text/code files: fetch via preview endpoint
-      const resp = await fetch(filePreviewUrl(item.path), { signal: controller.signal });
+      const resp = await fetch(filePreviewUrl(item.path, PREVIEW_MAX_LINES), { signal: controller.signal });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const json = await resp.json();
       if (json.ok && typeof json.data?.content === "string") {
-        update({ item, content: json.data.content, loading: false });
+        update({ item, content: json.data.content, truncated: json.data.truncated === true, loading: false });
       } else {
         update({ item, loading: false, error: json.error || "Preview not available" });
       }

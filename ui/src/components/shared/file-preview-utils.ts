@@ -1,4 +1,5 @@
 import { config } from "@/lib/config";
+import { isKnownTextFile } from "./code-viewer/code-language";
 
 // File preview helpers and state types, shared by the preview dialog and the
 // useFilePreview hook. Kept out of the component module so Fast Refresh works.
@@ -13,15 +14,27 @@ export function fileReadUrl(path: string, download?: boolean): string {
   return `${base}/api/v1/files/read?${params.toString()}`;
 }
 
-/** Build a URL to the files API preview endpoint */
-export function filePreviewUrl(path: string): string {
+/** Build a URL to the files API preview endpoint (maxLines: the server's line cap, 500 by default). */
+export function filePreviewUrl(path: string, maxLines?: number): string {
   const base = config.baseUrl || "";
-  return `${base}/api/v1/files/preview?path=${encodeURIComponent(path)}`;
+  const lines = maxLines ? `&maxLines=${maxLines}` : "";
+  return `${base}/api/v1/files/preview?path=${encodeURIComponent(path)}${lines}`;
+}
+
+/** Lines the viewer asks the preview endpoint for: the server's 512 KB cap is the real limit. */
+export const PREVIEW_MAX_LINES = 100_000;
+
+/** SVG files: shown as an image next to their highlighted source. */
+export function isSvgFile(mime?: string, path?: string): boolean {
+  return mime === "image/svg+xml" || /\.svg$/i.test(path ?? "");
 }
 
 /** Determine the preview category from a MIME type */
 export function previewCategory(mime?: string, path?: string): "image" | "audio" | "video" | "pdf" | "code" | "text" | "mermaid" | "binary" {
   if (/\.(mmd|mermaid)$/i.test(path ?? "") || /^(text\/(vnd\.|x-)?mermaid|application\/mermaid)(;|$)/i.test(mime ?? "")) return "mermaid";
+  // No MIME, or the server's catch-all for extensions it does not know (.toml, Dockerfile, .prisma…):
+  // a text format known by its name is still code.
+  if ((!mime || mime === "application/octet-stream") && isKnownTextFile(path)) return "code";
   if (!mime) return "binary";
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("audio/")) return "audio";
@@ -39,21 +52,6 @@ export function previewCategory(mime?: string, path?: string): "image" | "audio"
   ) return "code";
   if (mime.startsWith("text/")) return "text";
   return "binary";
-}
-
-/** Extract a language hint from MIME type for code blocks */
-export function langFromMime(mime?: string): string {
-  if (!mime) return "";
-  const map: Record<string, string> = {
-    "text/typescript": "typescript", "text/javascript": "javascript",
-    "text/css": "css", "text/html": "html", "text/x-python": "python",
-    "text/x-ruby": "ruby", "text/x-go": "go", "text/x-rust": "rust",
-    "text/x-java": "java", "text/x-c": "c", "text/x-c++": "cpp",
-    "text/x-sql": "sql", "text/x-shellscript": "bash",
-    "text/yaml": "yaml", "text/markdown": "markdown",
-    "application/json": "json", "application/x-ndjson": "json", "application/xml": "xml",
-  };
-  return map[mime] ?? "";
 }
 
 /** Guess MIME type from file extension */
@@ -103,6 +101,8 @@ export interface FilePreviewItem {
 export interface FilePreviewState {
   item: FilePreviewItem;
   content?: string;
+  /** The server sent only the beginning of the file. */
+  truncated?: boolean;
   loading: boolean;
   error?: string;
 }
