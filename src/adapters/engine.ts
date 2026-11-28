@@ -1130,6 +1130,8 @@ export async function buildAgentToolset(o: {
       ...(harnessHost ? { harnessHost: true, runMask: runSecrets.mask } : {}),
       agentName: agentConfig.name,
       ...(o.task ? { mediaContext: { taskId: o.task.id, ...(o.task.missionId ? { missionId: o.task.missionId } : {}) } } : {}),
+      // a task run's image tools reach the server's media service over the socket (this process has none)
+      ...(ctx?.media ? { media: ctx.media } : {}),
       // unset: headed on a remote computer, headless here
       ...(typeof agentConfig.browserHeaded === "boolean" ? { browserHeaded: agentConfig.browserHeaded } : {}),
       // while a person holds the computer's desktop, its browser waits

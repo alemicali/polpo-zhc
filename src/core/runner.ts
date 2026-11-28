@@ -30,6 +30,7 @@ import { socketAgentNotify } from "./agent-notify-bridge.js";
 import { socketComputerTakeover } from "./computer-takeover.js";
 import { socketVaultLogin } from "./vault-login-bridge.js";
 import { socketDecide } from "./decision-bridge.js";
+import { socketMedia } from "./media-bridge.js";
 import { createRunSecrets } from "../vault/env-from-vault.js";
 import { computerControlStore } from "../sandbox/computer-control.js";
 import { sanitizeTranscriptEntry } from "../server/security.js";
@@ -394,6 +395,8 @@ async function main(): Promise<void> {
       ...(config.notifySocket ? { vaultLogin: socketVaultLogin(config.notifySocket, config.runId) } : {}),
       // decide: the orchestrator's decision service decides as this run's agent (this process has none)
       ...(config.notifySocket ? { decide: socketDecide(config.notifySocket, config.runId) } : {}),
+      // image_generate / image_edit / image_analyze: the orchestrator's media service, as this run's agent (this process has none)
+      ...(config.notifySocket ? { media: socketMedia(config.notifySocket, config.runId, config.polpoDir) } : {}),
       runSecrets,
       vaultStore,
       whatsappStore: waStore,
