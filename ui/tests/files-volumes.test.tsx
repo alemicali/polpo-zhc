@@ -113,11 +113,59 @@ describe("Files: Volumes sidebar", () => {
   });
 });
 
-describe("Files: a volume not mounted on this server", () => {
+describe("Files: a bucket browsed directly (not mounted on this server)", () => {
+  const DIRECT_ROOTS = [ROOTS[0], {
+    ...ROOTS[1], description: "Bucket · browsed directly", browsable: true, browsing: "direct",
+    browsingReason: "This server cannot mount buckets: it runs with NoNewPrivileges",
+  }];
+  const DIRECT_ENTRY = { ...ENTRY, browsing: "direct", mount: { ...ENTRY.mount, state: "direct", error: undefined, reason: DIRECT_ROOTS[1].browsingReason } };
+
+  test("lists it like a mounted one, with a small direct mark and thumbnails", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("/api/v1/files/roots")) return json({ roots: DIRECT_ROOTS });
+      if (url.includes("/api/v1/files/list")) return json({ path: ".polpo/mounts/research", entries: [
+        { name: "reports", type: "directory" },
+        { name: "photo.png", type: "file", size: 2048, mimeType: "image/png", modifiedAt: "2026-11-28T10:00:00Z" },
+      ] });
+      if (url.includes("/api/v1/storage")) return json([DIRECT_ENTRY]);
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem("polpo-files-view", "rows");
+    await renderFiles(".polpo/mounts/research");
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    expect(container.textContent).toContain("photo.png");
+    expect(container.textContent).toContain("reports");
+    const mark = [...container.querySelectorAll("span")].find((s) => s.textContent === "direct");
+    expect(mark?.getAttribute("title")).toContain("NoNewPrivileges");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/v1/files/list?path=.polpo%2Fmounts%2Fresearch"))).toBe(true);
+    // image tiles ask for the small cached thumbnail
+    expect(container.querySelector<HTMLImageElement>('img[alt="photo.png"]')?.getAttribute("src")).toContain("thumb=1");
+  });
+
+  test("when browsing it directly fails too, says so with the error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes("/api/v1/files/roots")) return json({ roots: DIRECT_ROOTS });
+      if (url.includes("/api/v1/files/list")) {
+        return new Response(JSON.stringify({ ok: false, error: "Listing research: the bucket refused access (check its keys): AccessDenied" }), { status: 502 });
+      }
+      if (url.includes("/api/v1/storage")) return json([DIRECT_ENTRY]);
+      return json({});
+    }));
+    await renderFiles(".polpo/mounts/research");
+    const notice = container.querySelector('[role="status"]');
+    expect(notice?.textContent).toContain("research could not be browsed");
+    expect(notice?.textContent).toContain("it runs with NoNewPrivileges");
+    expect(notice?.textContent).toContain("the bucket refused access (check its keys): AccessDenied");
+    expect([...container.querySelectorAll("button")].some((b) => b.textContent?.includes("Retry"))).toBe(true);
+  });
+});
+
+describe("Files: a volume not browsed on this server", () => {
   test("says so, shows the mount error and links its storage settings", async () => {
     await renderFiles(".polpo/mounts/research");
     const notice = container.querySelector('[role="status"]');
-    expect(notice?.textContent).toContain("research is not mounted on this server");
+    expect(notice?.textContent).toContain("research is not browsed on this server");
     expect(notice?.textContent).toContain("Mount error: rclone: 403 Forbidden (check the access key)");
     expect(container.textContent).not.toContain("Empty directory");
 
@@ -139,7 +187,7 @@ describe("Files: a volume not mounted on this server", () => {
     }));
     await renderFiles(".polpo/mounts/research");
     const notice = container.querySelector('[role="status"]');
-    expect(notice?.textContent).toContain("research is not mounted on this server");
+    expect(notice?.textContent).toContain("research is not browsed on this server");
     expect(notice?.textContent).toContain("Browse in Files");
     expect(notice?.textContent).not.toContain("Mount error");
   });

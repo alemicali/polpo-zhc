@@ -635,24 +635,28 @@ export function registerFileTools(tool: Register, deps: McpDeps): void {
   });
 
   tool("files", "polpo_file_manage", {
-    title: "Make a folder, rename or delete",
-    description: "Make a folder (mkdir), rename a file or folder in place (rename, with new_name), or delete one (delete, with confirm: true; "
-      + "a folder that is not empty also needs recursive: true). Deleting cannot be undone.",
+    title: "Make a folder, rename, move or delete",
+    description: "Make a folder (mkdir), rename a file or folder in place (rename, with new_name), move one into another folder of the same volume (move, with to), "
+      + "or delete one (delete, with confirm: true; a folder that is not empty also needs recursive: true). Deleting cannot be undone. "
+      + "Works the same on buckets browsed directly (not mounted on the server).",
     inputSchema: {
-      action: z.enum(["mkdir", "rename", "delete"]).describe("mkdir, rename or delete"),
+      action: z.enum(["mkdir", "rename", "move", "delete"]).describe("mkdir, rename, move or delete"),
       path: z.string().min(1).describe("The file or folder"),
       new_name: z.string().optional().describe("For rename: the new name, without folders"),
+      to: z.string().optional().describe("For move: the destination folder (it keeps its name)"),
       recursive: z.boolean().optional().describe("For delete: also a folder with contents"),
       confirm: z.boolean().optional().describe("For delete: must be true, after the person agreed"),
     },
-    outputSchema: { action: z.string(), path: z.string(), new_name: z.string().optional() },
+    outputSchema: { action: z.string(), path: z.string(), new_name: z.string().optional(), to: z.string().optional() },
     annotations: DESTRUCTIVE,
-  }, async ({ action, path, new_name, recursive, confirm }) => {
+  }, async ({ action, path, new_name, to, recursive, confirm }) => {
     if (action === "rename" && !new_name) return fail("rename needs new_name (the new name, without folders).");
+    if (action === "move" && !to) return fail("move needs to (the destination folder).");
     if (action === "delete" && confirm !== true) return fail(`Deleting ${path} cannot be undone: ask the person, then call again with confirm: true.`);
-    const body = action === "mkdir" ? { path } : action === "rename" ? { path, newName: new_name } : { path, recursive: recursive === true };
+    const body = action === "mkdir" ? { path } : action === "rename" ? { path, newName: new_name } : action === "move" ? { path, to } : { path, recursive: recursive === true };
     const r = await apiSend(deps, "POST", `/files/${action}`, body);
     if (!r.ok) return apiError(r, `${action} ${path}`);
-    return ok(`${action}: ${path}${action === "rename" ? ` → ${new_name}` : ""} done.`, { action, path, ...(new_name ? { new_name } : {}) });
+    return ok(`${action}: ${path}${action === "rename" ? ` → ${new_name}` : action === "move" ? ` → ${to}/` : ""} done.`,
+      { action, path, ...(new_name ? { new_name } : {}), ...(action === "move" && to ? { to } : {}) });
   });
 }
