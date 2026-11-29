@@ -48,6 +48,35 @@ describe("usage meter", () => {
     expect(s.end()).toEqual({ inputTokens: 200, outputTokens: 300, cacheReadTokens: 1000, cacheWriteTokens: 0, neurons: 42.5 });
   });
 
+  it("Workers AI SSE: cumulative usage and neurons on every chunk are counted once per response, not summed", () => {
+    // GLM-5.3 on Workers AI (OpenAI-compatible): every chunk repeats the running usage, neurons
+    // included; a 220k-token cached prompt and 400 output tokens, streamed over 200 chunks
+    const s = createUsageScanner("text/event-stream")!;
+    const prompt = 220_000, cached = 219_500;
+    const neuronsAt = (out: number) => (prompt - cached) * 0.12727 + cached * 0.023636 + out * 0.4;
+    for (let i = 1; i <= 200; i++) {
+      const out = i * 2;
+      s.push(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "x" } }], usage: { prompt_tokens: prompt, completion_tokens: out, total_tokens: prompt + out, prompt_tokens_details: { cached_tokens: cached }, neurons: neuronsAt(out) } })}\n\n`));
+    }
+    s.push(enc.encode(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: prompt, completion_tokens: 400, total_tokens: prompt + 400, prompt_tokens_details: { cached_tokens: cached }, neurons: neuronsAt(400) } })}\n\ndata: [DONE]\n\n`));
+    const u = s.end()!;
+    expect(u).toMatchObject({ inputTokens: 500, outputTokens: 400, cacheReadTokens: cached });
+    expect(u.neurons).toBeCloseTo(neuronsAt(400), 6);
+    // the neurons cost what the token price list says (GLM-5.3: $1.4 / $4.4 / $0.26 per M)
+    expect(usdFromNeurons(u.neurons)).toBeCloseTo(usdFromTokens({ ...u, cacheWriteTokens: 0 }, { inputPerM: 1.4, outputPerM: 4.4, cacheReadPerM: 0.26 }), 4);
+  });
+
+  it("the sitoinchat kimi run WKqTVUQFuIJTDqSX56_tX: its neurons and its tokens at the price list agree ($30.30 vs $30.28)", () => {
+    // 12 turns, 452 tool calls: OpenCode resends the whole context (~220k cached tokens) each step
+    const tokens = { inputTokens: 231_125, outputTokens: 313_450, cacheReadTokens: 109_910_080, cacheWriteTokens: 0 };
+    const byNeurons = usdFromNeurons(2_754_246.72);
+    const byPrice = usdFromTokens(tokens, { inputPerM: 1.4, outputPerM: 4.4, cacheReadPerM: 0.26 });
+    expect(byNeurons).toBeCloseTo(30.30, 1);
+    expect(byPrice).toBeCloseTo(30.28, 1);
+    // the cost is the cached input (≈ $28.6), which the run's "tokens" (input + output) leave out
+    expect(tokens.cacheReadTokens * 0.26 / 1e6).toBeGreaterThan(28);
+  });
+
   it("Anthropic SSE: message_start's input and message_delta's output", () => {
     const s = createUsageScanner("text/event-stream")!;
     s.push(enc.encode(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { usage: { input_tokens: 25, output_tokens: 1, cache_read_input_tokens: 900 } } })}\n\n`));

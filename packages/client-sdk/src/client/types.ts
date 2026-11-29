@@ -321,6 +321,8 @@ export interface TaskRunContext {
     harnessUsd?: number;
     modelUsd?: number;
     tokens?: number;
+    /** Cached input tokens (cache read + write), not in tokens. */
+    cachedTokens?: number;
     /** Where harnessUsd comes from (gateway, the runtime's estimate, tokens only). */
     costSource?: "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription";
   };

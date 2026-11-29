@@ -16,6 +16,7 @@ import { createClaudeCode } from "@ai-sdk/harness-claude-code";
 import { createCodex } from "@ai-sdk/harness-codex";
 import { createOpenCode } from "@ai-sdk/harness-opencode";
 import { jsonSchema, tool, type ToolSet } from "ai";
+import { openCodeToolSchema } from "./host-tools.js";
 import type {
   HarnessEvent, HarnessResumeState, HarnessRuntime, HarnessRuntimeSession, HarnessRuntimeSpec, HarnessSandbox, HarnessTurnResult, HarnessUsage,
 } from "./types.js";
@@ -165,13 +166,18 @@ export function buildHarness(spec: HarnessRuntimeSpec): any {
   });
 }
 
-/** Polpo host tools → AI SDK tools (executed here when the runtime calls them). */
-function buildTools(spec: HarnessRuntimeSpec): ToolSet {
+/**
+ * Polpo host tools → AI SDK tools (executed here when the runtime calls them). OpenCode gets its
+ * schemas with map fields left untyped (openCodeToolSchema: else its bridge drops their keys and
+ * the relay refuses the call).
+ */
+export function buildTools(spec: Pick<HarnessRuntimeSpec, "harness" | "tools">): ToolSet {
   const out: ToolSet = {};
   for (const t of spec.tools) {
+    const schema = spec.harness === "opencode" ? openCodeToolSchema(t.inputSchema as Record<string, unknown>) : t.inputSchema;
     out[t.name] = tool({
       description: t.description,
-      inputSchema: jsonSchema(t.inputSchema as any),
+      inputSchema: jsonSchema(schema as any),
       execute: async (input: unknown, opts: { toolCallId: string; abortSignal?: AbortSignal }) =>
         t.execute(input, { toolCallId: opts.toolCallId, abortSignal: opts.abortSignal }),
     } as any);
