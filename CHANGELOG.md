@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Task page → Details: overview on top, description on half the page** (2026-11-29). The Overview card is a full-width strip at the top (label above value, 2–6 columns by width); below, a two-column grid: the description on the left half, and on the right the assessment summary, output, run context, computer, engine, tools, expectations, outcomes, metrics and details. Approval, not-reached and failure notices stay above the overview. One column on phones.
+
 ### Fixed
 - **A task moved to an agent on another harness starts a new conversation** (2026-11-29; #404). Continuing a task reassigned from a Claude Code agent to an OpenCode agent resumed the old harness's lifecycle state, which the harness library rejects (`Lifecycle state was produced by harness 'claude-code' but this agent uses 'opencode'`); each automatic retry failed the same way (~20 runs per task on one instance). The harness engine resumes a stored session only when its harness matches the agent's engine; otherwise it forgets the state and starts a new conversation (task runs and agent-to-agent chats). Test: `src/__tests__/harness-answer-turn.test.ts`.
 - **A settings save reloads the config once and says what changed** (2026-11-29; #401). The `polpo.json` watcher no longer repeats the reload a route already made (an edit on disk outside the API still reloads), reloads are serialized, and `config:reloaded` carries `changed: string[]` (`"providers"`, `"settings.<key>"`). The dashboard's `useProjectInfo` refreshes only on `settings.branding` / `settings.orchestratorName` changes and reads the project from the config (`/state` only as a fallback), so a rename no longer makes every open tab download every task. Tests: `src/__tests__/config-reload-scope.test.ts`, `ui/tests/project-info-config-events.test.tsx`.

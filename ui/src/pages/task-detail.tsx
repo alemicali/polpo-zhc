@@ -1488,10 +1488,7 @@ export function TaskDetailPage() {
 
         <TabsContent value="details" className="mt-4 flex-1 min-h-0" data-testid="task-details-tab">
           <ScrollArea className="h-full">
-            <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 pr-4 pb-6">
-
-              {/* ── Left column (3/5): failure, output, description ── */}
-              <div className="lg:col-span-3 space-y-4">
+            <div className="space-y-4 pr-4 pb-6">
 
               {/* ── Waiting for approval: what is asked, the material, approve / reject ── */}
               {task.status === "awaiting_approval" && <TaskApprovalPanel taskId={task.id} />}
@@ -1525,6 +1522,145 @@ export function TaskDetailPage() {
                   </CardContent>
                 </Card>
               )}
+
+              {/* ── Overview: status & timing, agent, mission, cost, ids (full width, on top) ── */}
+              <Card className="py-0 gap-0" data-testid="task-overview">
+                <CardContent className="pt-4 pb-4">
+                  <p className="text-label text-muted-foreground mb-3">Overview</p>
+                  <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-x-6 gap-y-3 text-sm">
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground mb-0.5">Status</dt>
+                      <dd className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline" className={cn("text-xs border-border/40", cfg.color)}>{cfg.label}</Badge>
+                        {phase && (
+                          <Badge variant="outline" className={cn("text-xs gap-1", phase.color)} data-testid="task-phase">
+                            <phase.icon className="h-3 w-3" />
+                            {phase.label}
+                          </Badge>
+                        )}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground mb-0.5">Agent</dt>
+                      <dd>
+                        <Link to={`/agents/${task.assignTo}`} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground transition-colors" data-testid="task-agent">
+                          <AgentAvatar avatar={identity?.avatar} name={task.assignTo} size="xs" />
+                          {identity?.displayName && <span className="font-medium">{identity.displayName}</span>}
+                          <span className="truncate text-muted-foreground">{identity?.displayName ? `@${task.assignTo}` : task.assignTo}</span>
+                        </Link>
+                      </dd>
+                    </div>
+                    {task.origin && (
+                      <div className="min-w-0">
+                        <dt className="text-xs text-muted-foreground mb-0.5">Started by</dt>
+                        <dd className="min-w-0"><OriginLink origin={task.origin} /></dd>
+                      </div>
+                    )}
+                    {/* what ran last (as recorded), else what its agent is set to */}
+                    {(task.runs?.length || agentConfig) && (
+                      <div className="min-w-0">
+                        <dt className="text-xs text-muted-foreground mb-0.5">Model</dt>
+                        <dd className="flex min-w-0">
+                          {task.runs?.length
+                            ? <RunModelWithEngine run={task.runs[task.runs.length - 1]!} mono size={13} testId="task-model" />
+                            : <AgentModelWithEngine agent={agentConfig} fallback="default" mono size={13} testId="task-model" />}
+                        </dd>
+                      </div>
+                    )}
+                    {task.group && (
+                      <div className="min-w-0">
+                        <dt className="text-xs text-muted-foreground mb-0.5">Mission</dt>
+                        <dd>
+                          <Link to={task.missionId ? `/missions/${task.missionId}` : "/missions"} className="inline-flex items-center gap-1 hover:text-foreground transition-colors break-all" data-testid="task-mission">
+                            <Target className="h-3 w-3 shrink-0" /> {task.group}
+                          </Link>
+                        </dd>
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground mb-0.5">Cost</dt>
+                      <dd data-testid="task-cost">{totalCost ? <TaskCostBadge cost={totalCost} /> : <span className="text-muted-foreground">—</span>}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground mb-0.5">Created</dt>
+                      <dd>{format(new Date(task.createdAt), "MMM d, yyyy HH:mm")}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground mb-0.5">Updated</dt>
+                      <dd>{formatDistanceToNow(new Date(task.updatedAt), { addSuffix: true })}</dd>
+                    </div>
+                    {task.deadline && (
+                      <div className="min-w-0">
+                        <dt className="text-xs text-muted-foreground mb-0.5">Deadline</dt>
+                        <dd>{format(new Date(task.deadline), "MMM d, yyyy HH:mm")}</dd>
+                      </div>
+                    )}
+                    {task.priority != null && task.priority !== 1 && (
+                      <div className="min-w-0">
+                        <dt className="text-xs text-muted-foreground mb-0.5">Priority</dt>
+                        <dd>{task.priority}</dd>
+                      </div>
+                    )}
+                    {task.sideEffects && (
+                      <div className="min-w-0">
+                        <dt className="text-xs text-muted-foreground mb-0.5">Side effects</dt>
+                        <dd className="text-warning">External actions: not retried automatically</dd>
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground mb-0.5">Task ID</dt>
+                      <dd><CopyableId id={task.id} label="Task ID" /></dd>
+                    </div>
+                    {task.sessionId && (
+                      <div className="min-w-0">
+                        <dt className="text-xs text-muted-foreground mb-0.5">Session</dt>
+                        <dd className="font-mono text-micro break-all">{task.sessionId}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </CardContent>
+              </Card>
+
+              {/* ── Description (half the page, left) | runs and everything else (right) ── */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+
+              <div className="space-y-4 min-w-0">
+              {/* ── Description (collapsible, open by default) ── */}
+              <Collapsible defaultOpen>
+              <Card className="py-0 gap-0">
+                <CardContent className="pt-4 space-y-4">
+                  <CollapsibleTrigger className="flex items-center gap-1.5 text-label text-muted-foreground hover:text-foreground transition-colors cursor-pointer group w-full">
+                    <FileText className="h-3 w-3" /> Description
+                    <ChevronDown className="h-3 w-3 ml-auto transition-transform group-data-[state=open]:rotate-180" />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <div className="space-y-4 pt-1">
+                      <div className="rounded-md bg-muted/30 px-4 py-3 text-sm">
+                        <MemoMarkdown>{task.description}</MemoMarkdown>
+                      </div>
+                      {task.originalDescription && task.originalDescription !== task.description && (
+                        <Collapsible>
+                          <CollapsibleTrigger className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer group">
+                            <ChevronDown className="h-3 w-3 transition-transform group-data-[state=open]:rotate-180" />
+                            Original Description
+                          </CollapsibleTrigger>
+                          <CollapsibleContent>
+                            <div className="rounded-md bg-muted/20 px-4 py-3 text-sm opacity-70 mt-2">
+                              <MemoMarkdown>{task.originalDescription}</MemoMarkdown>
+                            </div>
+                          </CollapsibleContent>
+                        </Collapsible>
+                      )}
+                    </div>
+                  </CollapsibleContent>
+                </CardContent>
+              </Card>
+              </Collapsible>
+
+              </div>{/* end left column */}
+
+              {/* ── Right column: assessment, output, runs, computer, engine, tools, expectations, outcomes, details ── */}
+              <div className="space-y-4 min-w-0">
 
               {/* Assessment compact summary (when not in dedicated tab) */}
               {assessment && !showAssessmentTab && (
@@ -1615,129 +1751,6 @@ export function TaskDetailPage() {
                 </Collapsible>
                 );
               })()}
-
-              {/* ── Description (collapsible, open by default) ── */}
-              <Collapsible defaultOpen>
-              <Card className="py-0 gap-0">
-                <CardContent className="pt-4 space-y-4">
-                  <CollapsibleTrigger className="flex items-center gap-1.5 text-label text-muted-foreground hover:text-foreground transition-colors cursor-pointer group w-full">
-                    <FileText className="h-3 w-3" /> Description
-                    <ChevronDown className="h-3 w-3 ml-auto transition-transform group-data-[state=open]:rotate-180" />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <div className="space-y-4 pt-1">
-                      <div className="rounded-md bg-muted/30 px-4 py-3 text-sm">
-                        <MemoMarkdown>{task.description}</MemoMarkdown>
-                      </div>
-                      {task.originalDescription && task.originalDescription !== task.description && (
-                        <Collapsible>
-                          <CollapsibleTrigger className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer group">
-                            <ChevronDown className="h-3 w-3 transition-transform group-data-[state=open]:rotate-180" />
-                            Original Description
-                          </CollapsibleTrigger>
-                          <CollapsibleContent>
-                            <div className="rounded-md bg-muted/20 px-4 py-3 text-sm opacity-70 mt-2">
-                              <MemoMarkdown>{task.originalDescription}</MemoMarkdown>
-                            </div>
-                          </CollapsibleContent>
-                        </Collapsible>
-                      )}
-                    </div>
-                  </CollapsibleContent>
-                </CardContent>
-              </Card>
-              </Collapsible>
-
-              </div>{/* end left column */}
-
-              {/* ── Right column (2/5): overview, runs, tools, expectations, outcomes, details ── */}
-              <div className="lg:col-span-2 space-y-4">
-
-              {/* ── Overview: status & timing, agent, mission, cost, ids ── */}
-              <Card className="py-0 gap-0" data-testid="task-overview">
-                <CardContent className="pt-4 pb-4">
-                  <p className="text-label text-muted-foreground mb-3">Overview</p>
-                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-                    <dt className="text-xs text-muted-foreground">Status</dt>
-                    <dd className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant="outline" className={cn("text-xs border-border/40", cfg.color)}>{cfg.label}</Badge>
-                      {phase && (
-                        <Badge variant="outline" className={cn("text-xs gap-1", phase.color)} data-testid="task-phase">
-                          <phase.icon className="h-3 w-3" />
-                          {phase.label}
-                        </Badge>
-                      )}
-                    </dd>
-                    <dt className="text-xs text-muted-foreground">Agent</dt>
-                    <dd>
-                      <Link to={`/agents/${task.assignTo}`} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground transition-colors" data-testid="task-agent">
-                        <AgentAvatar avatar={identity?.avatar} name={task.assignTo} size="xs" />
-                        {identity?.displayName && <span className="font-medium">{identity.displayName}</span>}
-                        <span className="truncate text-muted-foreground">{identity?.displayName ? `@${task.assignTo}` : task.assignTo}</span>
-                      </Link>
-                    </dd>
-                    {task.origin && (
-                      <>
-                        <dt className="text-xs text-muted-foreground">Started by</dt>
-                        <dd className="min-w-0"><OriginLink origin={task.origin} /></dd>
-                      </>
-                    )}
-                    {/* what ran last (as recorded), else what its agent is set to */}
-                    {(task.runs?.length || agentConfig) && (
-                      <>
-                        <dt className="text-xs text-muted-foreground">Model</dt>
-                        <dd className="flex min-w-0">
-                          {task.runs?.length
-                            ? <RunModelWithEngine run={task.runs[task.runs.length - 1]!} mono size={13} testId="task-model" />
-                            : <AgentModelWithEngine agent={agentConfig} fallback="default" mono size={13} testId="task-model" />}
-                        </dd>
-                      </>
-                    )}
-                    {task.group && (
-                      <>
-                        <dt className="text-xs text-muted-foreground">Mission</dt>
-                        <dd>
-                          <Link to={task.missionId ? `/missions/${task.missionId}` : "/missions"} className="inline-flex items-center gap-1 hover:text-foreground transition-colors break-all" data-testid="task-mission">
-                            <Target className="h-3 w-3 shrink-0" /> {task.group}
-                          </Link>
-                        </dd>
-                      </>
-                    )}
-                    <dt className="text-xs text-muted-foreground">Cost</dt>
-                    <dd data-testid="task-cost">{totalCost ? <TaskCostBadge cost={totalCost} /> : <span className="text-muted-foreground">—</span>}</dd>
-                    <dt className="text-xs text-muted-foreground">Created</dt>
-                    <dd>{format(new Date(task.createdAt), "MMM d, yyyy HH:mm")}</dd>
-                    <dt className="text-xs text-muted-foreground">Updated</dt>
-                    <dd>{formatDistanceToNow(new Date(task.updatedAt), { addSuffix: true })}</dd>
-                    {task.deadline && (
-                      <>
-                        <dt className="text-xs text-muted-foreground">Deadline</dt>
-                        <dd>{format(new Date(task.deadline), "MMM d, yyyy HH:mm")}</dd>
-                      </>
-                    )}
-                    {task.priority != null && task.priority !== 1 && (
-                      <>
-                        <dt className="text-xs text-muted-foreground">Priority</dt>
-                        <dd>{task.priority}</dd>
-                      </>
-                    )}
-                    {task.sideEffects && (
-                      <>
-                        <dt className="text-xs text-muted-foreground">Side effects</dt>
-                        <dd className="text-warning">External actions: not retried automatically</dd>
-                      </>
-                    )}
-                    <dt className="text-xs text-muted-foreground">Task ID</dt>
-                    <dd><CopyableId id={task.id} label="Task ID" /></dd>
-                    {task.sessionId && (
-                      <>
-                        <dt className="text-xs text-muted-foreground">Session</dt>
-                        <dd className="font-mono text-micro break-all">{task.sessionId}</dd>
-                      </>
-                    )}
-                  </dl>
-                </CardContent>
-              </Card>
 
               {/* Where and with what it runs: engine, model, computer, egress, session, cost (and earlier runs) */}
               <RunContextCard runs={task.runs} cost={totalCost} computers={computers} />
@@ -2221,6 +2234,7 @@ export function TaskDetailPage() {
                 </CardContent>
               </Card>
               </div>{/* end right column */}
+              </div>{/* end description | runs grid */}
             </div>
           </ScrollArea>
         </TabsContent>
