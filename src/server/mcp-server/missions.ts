@@ -9,7 +9,7 @@ import {
   limitParam, looseObject, ok, page, pageOutput, progress, short, sleep,
   type McpDeps, type Register,
 } from "./kit.js";
-import { notReachedOf, taskLine, taskSummary, toolScopeFromArgs, toolScopeInput, unknownAgents } from "./tasks.js";
+import { engineOverrideFromArgs, engineOverrideInput, notReachedOf, taskLine, taskSummary, toolScopeFromArgs, toolScopeInput, unknownAgents } from "./tasks.js";
 import type { TaskSkip } from "@polpo-ai/core/task-skip";
 import { describeMissionCost, type MissionCost, type MissionCostSummary } from "@polpo-ai/core/mission-cost";
 
@@ -78,15 +78,22 @@ const planTask = z.object({
   maxRetries: z.number().int().min(0).max(10).optional().describe("Retries after a failure"),
   maxDuration: z.number().positive().optional().describe("Stop it after this many milliseconds"),
   sideEffects: z.boolean().optional().describe("true if it does something irreversible: never retried automatically"),
+  ...engineOverrideInput,
   ...toolScopeInput,
 }).passthrough();
 
-/** A plan task's connectors / connector_tools / allowed_tools become its toolScope (the mission JSON field). */
+/**
+ * A plan task's connectors / connector_tools / allowed_tools become its toolScope, and effort /
+ * model its engineOverride (the mission JSON fields).
+ */
 function planTaskToDoc(t: Record<string, unknown>): Record<string, unknown> {
-  const { connectors, connector_tools, allowed_tools, ...rest } = t as Record<string, unknown> & Parameters<typeof toolScopeFromArgs>[0];
+  const { connectors, connector_tools, allowed_tools, effort, model, ...rest } = t as Record<string, unknown> & Parameters<typeof toolScopeFromArgs>[0] & { effort?: string; model?: string };
   const scope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
-  return scope ? { ...rest, toolScope: scope } : rest;
+  const engineOverride = engineOverrideFromArgs({ effort, model }, rest.engineOverride as Parameters<typeof engineOverrideFromArgs>[1]);
+  return { ...rest, ...(scope ? { toolScope: scope } : {}), ...(engineOverride ? { engineOverride } : {}) };
 }
+
+const ENGINE_OVERRIDE_HINT = "A task's effort is one of low, medium, high, xhigh, max, and its model must be one its agent's engine takes (polpo_agents_get shows the engine and model; \"provider:model\" with credentials on Polpo's engine).";
 
 const flowControl = z.object({
   name: z.string().min(1).describe("Its name"),
@@ -251,7 +258,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
     const missing = await unknownAgents(deps, plan.tasks.map((t) => t.assignTo));
     if (missing) return fail(missing);
     const r = await apiSend(deps, "POST", "/missions", { data: valid.data, name, ...(goal ? { prompt: goal } : {}), status: "draft", ...(budget_usd !== undefined ? { budgetUsd: budget_usd } : {}) });
-    if (!r.ok) return apiError(r, "Creating the mission", r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
+    if (!r.ok) return apiError(r, "Creating the mission", r.code === "INVALID_ENGINE_OVERRIDE" ? ENGINE_OVERRIDE_HINT : r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
     const mission = r.data as Mission;
     if (run) {
       const ex = await apiSend(deps, "POST", `/missions/${enc(mission.id)}/execute`);
@@ -301,7 +308,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
     let mission = m.mission;
     if (Object.keys(body).length) {
       const r = await apiSend(deps, "PATCH", `/missions/${enc(id)}`, body);
-      if (!r.ok) return apiError(r, `Updating mission ${id}`, r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
+      if (!r.ok) return apiError(r, `Updating mission ${id}`, r.code === "INVALID_ENGINE_OVERRIDE" ? ENGINE_OVERRIDE_HINT : r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
       mission = r.data as Mission;
     }
     const { data: _d, ...rest } = mission;

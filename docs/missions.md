@@ -171,6 +171,47 @@ A mission task may carry the same optional `toolScope` as any task (see `connect
 - When the mission runs, each task is created with its `toolScope`; recurring and scheduled runs create their tasks from the same document, so the scope applies to every run.
 - MCP: `connectors`, `connector_tools`, `allowed_tools` on a task of `polpo_mission_create` / `polpo_mission_update` become its `toolScope`. Polpo: `toolScope` on the plan's tasks, `add_mission_task` and `update_mission_task` (`null` clears it).
 
+# Engine of a mission task
+
+A mission task entry may carry the same optional `engineOverride` as any task (see
+[tasks.md](tasks.md#reasoning-effort-and-model-for-one-task-engineoverride)): a reasoning effort
+and/or a model for that task's runs, over its agent's. Without it the task uses its agent's.
+
+```json
+{
+  "tasks": [
+    { "title": "Collect", "assignTo": "researcher", "description": "…" },
+    { "title": "Write the analysis", "assignTo": "writer", "dependsOn": ["Collect"], "description": "…",
+      "engineOverride": { "effort": "xhigh" } }
+  ]
+}
+```
+
+- The shape is checked with the document; when the mission is saved or updated (and when one task
+  is added or changed with `POST` / `PATCH /api/v1/missions/:id/tasks`), each override is checked
+  against its task's agent (its pinned version with `assignTo: "name@1.2.0"`; a volatile team
+  member by its own engine) and refused with `400 INVALID_ENGINE_OVERRIDE`.
+- When the mission runs, each task is created with its `engineOverride`; recurring and scheduled
+  runs create their tasks from the same document.
+- **Playbooks**: either field may be a `{{param}}` placeholder, filled when the playbook runs like
+  every other field. An empty value or `"inherit"` means the agent's own, so a parameter with
+  `"default": "inherit"` makes the override optional:
+
+```json
+{
+  "name": "deep-review",
+  "parameters": [{ "name": "effort", "description": "Reasoning effort", "default": "inherit", "enum": ["inherit", "low", "medium", "high", "xhigh", "max"] }],
+  "mission": { "tasks": [{ "title": "Review", "assignTo": "writer", "description": "…", "engineOverride": { "effort": "{{effort}}" } }] }
+}
+```
+
+  A filled-in value the engine does not accept fails the run with `400 INVALID_ENGINE_OVERRIDE`
+  (nothing is created).
+- MCP: `effort` and `model` on a task of `polpo_mission_create` / `polpo_mission_update` become its
+  `engineOverride`. Polpo: `engineOverride` on the plan's tasks, `add_mission_task` and
+  `update_mission_task` (`null` clears it). Dashboard: the Engine control on the task cards of a
+  mission not yet run and of a playbook (a `{{param}}` entry is shown, not edited).
+
 # Checkpoints
 
 A checkpoint pauses a mission when its `afterTasks` are all finished (done or failed) and holds

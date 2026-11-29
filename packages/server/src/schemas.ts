@@ -59,6 +59,18 @@ export const TaskSandboxSchema = z.object({
     .openapi({ description: "One of the assigned agent's computers (its `computers`, its `defaultComputer`, or \"host\" for this server), or \"ephemeral\" for a fresh sandbox. Absent: the agent's default computer. Any other id: 400 INVALID_COMPUTER." }),
 }).passthrough().openapi("TaskSandbox");
 
+/**
+ * Optional reasoning effort and/or model for a task's runs, on top of its agent's engine settings
+ * (production's, or the pinned agentVersion's). Absent: the agent's (inherit). Checked against the
+ * agent's engine like an agent engine update (400 INVALID_ENGINE_OVERRIDE otherwise).
+ */
+export const TaskEngineOverrideSchema = z.object({
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional()
+    .openapi({ description: "Reasoning effort for this task's runs (Polpo's engine: its thinking level; Claude Code / Codex / OpenCode and the CLI engine: their effort). Absent: the agent's." }),
+  model: z.string().min(1).max(200).optional()
+    .openapi({ description: "Model for this task's runs: a \"provider:model\" spec on Polpo's engine (its provider needs credentials), the runtime's model id on a harness or CLI engine. Absent: the agent's." }),
+}).strict().openapi("TaskEngineOverride");
+
 export const CreateTaskSchema = z.object({
   title: z.string().min(1),
   description: z.string().min(1),
@@ -89,6 +101,8 @@ export const CreateTaskSchema = z.object({
   toolScope: TaskToolScopeSchema.optional(),
   /** Where the task runs: `{ computer: "<id>" }` picks one of the agent's computers. */
   sandbox: TaskSandboxSchema.optional(),
+  /** Reasoning effort and/or model for its runs over the agent's (absent: the agent's). */
+  engineOverride: TaskEngineOverrideSchema.optional(),
 });
 
 export const UpdateTaskSchema = z.object({
@@ -104,6 +118,10 @@ export const UpdateTaskSchema = z.object({
   toolScope: TaskToolScopeSchema.nullable().optional(),
   /** Where the task's next runs execute (`{ computer: "<id>" }`); null clears it (the agent's default computer). */
   sandbox: TaskSandboxSchema.nullable().optional(),
+  /** Reasoning effort and/or model for its next runs over the agent's; null clears it (the agent's again). */
+  engineOverride: TaskEngineOverrideSchema.nullable().optional(),
+  /** true: drop the task's engine override (same as engineOverride: null). */
+  inheritEngine: z.literal(true).optional().openapi({ description: "true drops the task's engine override: its runs use the agent's effort and model again (same as engineOverride: null)." }),
 });
 
 // ── Mission schemas ──────────────────────────────────────────────────
@@ -151,6 +169,8 @@ export const AddMissionTaskSchema = z.object({
   notifications: z.any().optional(),
   sideEffects: z.boolean().optional(),
   toolScope: TaskToolScopeSchema.optional(),
+  /** Reasoning effort and/or model for the task's runs (absent: its agent's). */
+  engineOverride: TaskEngineOverrideSchema.optional(),
 });
 
 export const UpdateMissionTaskSchema = z.object({
@@ -169,6 +189,8 @@ export const UpdateMissionTaskSchema = z.object({
   sideEffects: z.boolean().optional(),
   /** null clears it. */
   toolScope: TaskToolScopeSchema.nullable().optional(),
+  /** Reasoning effort and/or model for the task's runs; null clears it (its agent's). */
+  engineOverride: TaskEngineOverrideSchema.nullable().optional(),
 });
 
 export const ReorderMissionTasksSchema = z.object({

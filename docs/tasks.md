@@ -1,5 +1,60 @@
 # Tasks
 
+## Reasoning effort and model for one task (`engineOverride`)
+
+A task runs with its agent's engine settings: the agent deployed to production, or the published
+version it is pinned to (`agentVersion`). It can override two of them for its own runs only:
+
+```json
+{ "title": "Audit the contract", "assignTo": "writer", "description": "…",
+  "engineOverride": { "effort": "high", "model": "anthropic:claude-opus-4-6" } }
+```
+
+- **Inherit by default.** Without `engineOverride` (or with neither field) the task runs exactly as
+  before, with its agent's effort and model. Each field is optional: `{ "effort": "high" }` keeps the
+  agent's model, `{ "model": "…" }` keeps its effort.
+- **`effort`**: `low`, `medium`, `high`, `xhigh` or `max` (the agent engine enum).
+- **`model`**: the model id the agent's engine takes: a `provider:model` spec on Polpo's own engine
+  (its provider needs credentials: Settings → Providers), the runtime's model id on Claude Code,
+  Codex, OpenCode or the CLI engine.
+- **Every engine.** Polpo's engine: `model` replaces the agent's model and `effort` its reasoning
+  (thinking) level. Harness engines (Claude Code, Codex, OpenCode) and the CLI engine: the engine's
+  `model` and `effort`, passed to the runtime exactly as the agent-level settings are. Everything
+  else (permission mode, budget, the agent's own credential, tools, instructions) stays the agent's.
+- **With `agentVersion`.** The override is applied on top of the pinned version's config: the
+  overridden fields win, the others are the pinned version's.
+- **Validation.** Checked against the engine of the agent config the task resolves (the pinned
+  version's when pinned) with the same rules as an agent engine update; a value the engine does not
+  accept is refused with `400 INVALID_ENGINE_OVERRIDE` and the reason (an unknown provider, a model
+  whose provider has no credentials, an effort outside the enum). If the task is later reassigned
+  to an agent whose engine does not accept a field, that field is dropped at run time with a
+  warning in the log, and the run goes on with the agent's own value.
+- **Retries, fixes and continuations keep it**: it is a field of the task, not of a run. A running
+  task keeps its current run when the override changes; the next run uses it.
+- **Runs record it.** Each entry of `Task.runs` has the effective `model` and `effort` the run used
+  and the `engineOverride` it had, so the run history and the Costs breakdown by model show what
+  really ran.
+
+### Everywhere
+
+- **REST**: `engineOverride` on `POST /api/v1/tasks`; `PATCH /api/v1/tasks/:id` with
+  `engineOverride` (replaces it), `engineOverride: null` or `inheritEngine: true` (clears it).
+- **Missions and playbooks**: each task entry of a mission document may carry `engineOverride`
+  (see [missions.md](missions.md#engine-of-a-mission-task)), with `{{param}}` placeholders in a
+  playbook.
+- **MCP**: `effort` and `model` on `polpo_task_create`; on `polpo_task_update` they change only the
+  field given (the other stays) and `inherit_engine: true` drops the override; `polpo_task_get`
+  shows "engine: effort high (override) · model as the agent", the task card an Engine row.
+- **Polpo's chat**: `effort` / `model` on `create_task`, plus `inheritEngine` on `update_task`;
+  `engineOverride` on `add_mission_task` / `update_mission_task` (`null` clears it).
+- **Dashboard**: the task page's **Engine** control, next to the computer: "Reasoning: as the agent
+  (High)" or "Reasoning: Medium (override)", the model (Polpo's engine: the agent's provider's
+  models; a harness or CLI engine: the runtime's model id) and **Inherit**. The task cards of a
+  mission not yet run and of a playbook have the same control.
+- **SDK**: `CreateTaskRequest.engineOverride`, `UpdateTaskRequest.engineOverride` /
+  `inheritEngine`, `client.setTaskEngineOverride(id, override | null)`, React
+  `useTask(id).setEngineOverride(…)`; types `TaskEngineOverride`, `TaskEngineEffort`.
+
 ## Pausing a task
 
 A single task can be held until someone resumes it, without failing it. A mission has its own

@@ -18,7 +18,8 @@ import {
 import { RunPlaybookDialog } from "@/pages/playbooks";
 import { ReactFlowProvider } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { usePlaybooks } from "@polpo-ai/react";
+import { usePlaybooks, useAgents } from "@polpo-ai/react";
+import { withPlaybookTaskEngineOverride, isTemplatedEngineOverride } from "@/lib/task-engine";
 import type {
   PlaybookDefinition,
   PlaybookParameter,
@@ -70,7 +71,8 @@ function ParamCard({ param }: { param: PlaybookParameter }) {
 export function PlaybookDetailPage() {
   const { name } = useParams<{ name: string }>();
   const navigate = useNavigate();
-  const { getPlaybook, runPlaybook } = usePlaybooks();
+  const { getPlaybook, savePlaybook, runPlaybook } = usePlaybooks();
+  const { agents } = useAgents();
   const [runOpen, setRunOpen] = useState(false);
 
   // Runs the playbook: it becomes a mission, opened right away.
@@ -264,6 +266,13 @@ export function PlaybookDetailPage() {
                     index={i}
                     isLast={i === taskDefs.length - 1}
                     navigate={navigate}
+                    agent={agents.find((a) => a.name === (td.assignTo ?? "").split("@")[0])}
+                    // a {{param}} entry is filled when the playbook runs: shown, not edited here
+                    onEngineOverrideChange={playbook && !isTemplatedEngineOverride(td.engineOverride) ? async (engineOverride) => {
+                      const next = { ...playbook, mission: withPlaybookTaskEngineOverride(playbook.mission, td.title, engineOverride) };
+                      await savePlaybook(next);
+                      setLoaded({ name: playbook.name, playbook: next });
+                    } : undefined}
                   />
                 ))}
               </div>

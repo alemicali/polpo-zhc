@@ -216,6 +216,12 @@ export interface Task {
    * default computer. A mission task without one uses its entry in the mission document.
    */
   sandbox?: import("./sandbox.js").SandboxSettings;
+  /**
+   * Optional reasoning effort and/or model for this task's runs, on top of its agent's engine
+   * settings (production's, or the pinned `agentVersion`'s). Absent: the agent's (inherit). Only
+   * the fields given are overridden; retries and continuations keep it. See task-engine-override.ts.
+   */
+  engineOverride?: import("./task-engine-override.js").TaskEngineOverride;
   /** What started it, when it was not a person: a trigger's delivery (open the delivery from the task). */
   origin?: WorkOrigin;
   /** The current pause (status "paused") or the last one (with resumedAt). See TaskPause. */

@@ -16,6 +16,7 @@ export const STRINGS = {
     askMission: (n: string) => `How is the mission "${n}" going, and what has it cost so far?`,
     ask: "Ask about it", agent: "Agent", failed: "Failed", notRetried: "Not retried", notRetriedWhy: "a re-run would fail the same way",
     tools: "Tools", toolsRestricted: "Tools restricted", staleScope: "the agent no longer has",
+    engine: "Engine", engineOverride: "override", engineEffort: "effort", engineModel: "model",
     lastRun: "Latest run", runs: "Runs", noRuns: "Not run yet", dependsOn: "Depends on", result: "Result", outcomes: "Outcomes",
     cost: "Cost", budget: "Budget", noBudget: "No budget", overBudget: "Over budget", pausedBudget: "Paused: over budget",
     byEngine: "By engine", byAgent: "By agent", tasks: "Tasks", noTasks: "No tasks yet", runsN: (n: number) => `${n} run${n === 1 ? "" : "s"}`,
@@ -36,6 +37,7 @@ export const STRINGS = {
     askMission: (n: string) => `Come sta andando la missione "${n}", e quanto è costata finora?`,
     ask: "Chiedi", agent: "Agente", failed: "Fallito", notRetried: "Non ritentato", notRetriedWhy: "un nuovo tentativo fallirebbe allo stesso modo",
     tools: "Strumenti", toolsRestricted: "Strumenti ristretti", staleScope: "l'agente non ha più",
+    engine: "Motore", engineOverride: "override", engineEffort: "ragionamento", engineModel: "modello",
     lastRun: "Ultima esecuzione", runs: "Esecuzioni", noRuns: "Non ancora eseguito", dependsOn: "Dipende da", result: "Risultato", outcomes: "Risultati",
     cost: "Costo", budget: "Budget", noBudget: "Nessun budget", overBudget: "Oltre il budget", pausedBudget: "In pausa: oltre il budget",
     byEngine: "Per motore", byAgent: "Per agente", tasks: "Task", noTasks: "Ancora nessun task", runsN: (n: number) => `${n} esecuzion${n === 1 ? "e" : "i"}`,
@@ -193,6 +195,10 @@ export function taskView(c: TaskCard, s: Strings, full: boolean): HTMLElement {
   const facts: Array<[string, Node | string]> = [];
   if (tk.assignTo) facts.push([s.agent, tk.assignTo]);
   if (c.toolScope) facts.push([s.tools, h("span", { class: "scope" }, c.toolScope.label, c.toolScope.stale?.length ? h("span", { class: "small danger-text" }, ` · ${s.staleScope}: ${c.toolScope.stale.join("; ")}`) : null)]);
+  if (c.engineOverride) {
+    const parts = [c.engineOverride.effort ? `${s.engineEffort} ${c.engineOverride.effort}` : "", c.engineOverride.model ? `${s.engineModel} ${c.engineOverride.model}` : ""].filter(Boolean).join(" · ");
+    facts.push([s.engine, h("span", {}, parts || c.engineOverride.label, h("span", { class: "chip chip-sm chip-info" }, s.engineOverride))]);
+  }
   facts.push([s.lastRun, last ? runLine(last, s, full) : s.noRuns]);
   if (c.cost) facts.push([s.cost, taskCostLine(c.cost, s)]);
   else if (c.costUsd !== undefined) facts.push([s.cost, `${usd(c.costUsd)} · ${s.runsN(c.runs.length)}`]);

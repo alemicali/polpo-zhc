@@ -216,6 +216,8 @@ export type {
   TaskRunContext,
   TaskToolScope,
   TaskSandbox,
+  TaskEngineOverride,
+  TaskEngineEffort,
   TaskPause,
   ResumeTaskResult,
   TaskRunEngine,

@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `engine_override` text;

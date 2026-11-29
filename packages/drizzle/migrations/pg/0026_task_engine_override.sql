@@ -1,0 +1,1 @@
+ALTER TABLE "tasks" ADD COLUMN "engine_override" jsonb;

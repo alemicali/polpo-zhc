@@ -91,6 +91,29 @@
           "nullable": true
         }
       },
+      "TaskEngineOverride": {
+        "type": "object",
+        "properties": {
+          "effort": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "description": "Reasoning effort for this task's runs (Polpo's engine: its thinking level; Claude Code / Codex / OpenCode and the CLI engine: their effort). Absent: the agent's."
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Model for this task's runs: a \"provider:model\" spec on Polpo's engine (its provider needs credentials), the runtime's model id on a harness or CLI engine. Absent: the agent's."
+          }
+        },
+        "additionalProperties": false
+      },
       "PipelineStep": {
         "anyOf": [
           {
@@ -9435,6 +9458,9 @@
                   },
                   "sandbox": {
                     "$ref": "#/components/schemas/TaskSandbox"
+                  },
+                  "engineOverride": {
+                    "$ref": "#/components/schemas/TaskEngineOverride"
                   }
                 },
                 "required": [
@@ -9469,7 +9495,7 @@
             }
           },
           "400": {
-            "description": "dependsOn names a task that does not exist (UNKNOWN_DEPENDENCY), toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), or sandbox.computer is not one of the agent's computers (INVALID_COMPUTER)",
+            "description": "dependsOn names a task that does not exist (UNKNOWN_DEPENDENCY), toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), sandbox.computer is not one of the agent's computers (INVALID_COMPUTER), or engineOverride sets an effort or model the agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9758,6 +9784,23 @@
                         "nullable": true
                       }
                     ]
+                  },
+                  "engineOverride": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/TaskEngineOverride"
+                      },
+                      {
+                        "nullable": true
+                      }
+                    ]
+                  },
+                  "inheritEngine": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ],
+                    "description": "true drops the task's engine override: its runs use the agent's effort and model again (same as engineOverride: null)."
                   }
                 }
               }
@@ -9787,7 +9830,7 @@
             }
           },
           "400": {
-            "description": "toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), or sandbox.computer is not one of the agent's computers (INVALID_COMPUTER)",
+            "description": "toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), sandbox.computer is not one of the agent's computers (INVALID_COMPUTER), or engineOverride sets an effort or model the agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10987,7 +11030,7 @@
             }
           },
           "400": {
-            "description": "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), or its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER)",
+            "description": "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER), or its engineOverride sets an effort or model its agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11267,7 +11310,7 @@
             }
           },
           "400": {
-            "description": "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), or its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER)",
+            "description": "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER), or its engineOverride sets an effort or model its agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11704,6 +11747,9 @@
                   },
                   "toolScope": {
                     "$ref": "#/components/schemas/TaskToolScope"
+                  },
+                  "engineOverride": {
+                    "$ref": "#/components/schemas/TaskEngineOverride"
                   }
                 },
                 "required": [
@@ -11874,6 +11920,16 @@
                     "allOf": [
                       {
                         "$ref": "#/components/schemas/TaskToolScope"
+                      },
+                      {
+                        "nullable": true
+                      }
+                    ]
+                  },
+                  "engineOverride": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/TaskEngineOverride"
                       },
                       {
                         "nullable": true

@@ -4,6 +4,7 @@
  */
 
 import { taskToolScopeProblems } from "./task-tool-scope.js";
+import { taskEngineOverrideShapeProblems } from "./task-engine-override.js";
 import { z } from "zod";
 import type { TaskExpectation, MissionCheckpoint, MissionQualityGate } from "./types.js";
 import { isValidISO8601Duration } from "./iso-duration.js";
@@ -255,6 +256,13 @@ const missionTaskSchema = z.object({
   /** Narrowing of the run's tools (connectors, their tools, built-in tools); absent: the agent's. */
   toolScope: z.any().optional().superRefine((value, ctx) => {
     for (const message of taskToolScopeProblems(value)) ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+  }),
+  /**
+   * Reasoning effort and/or model for this task's runs ({ effort?, model? }); absent: the agent's.
+   * In a playbook, either may be a {{param}} (filled before this check; "" or "inherit" = the agent's).
+   */
+  engineOverride: z.any().optional().superRefine((value, ctx) => {
+    for (const message of taskEngineOverrideShapeProblems(value)) ctx.addIssue({ code: z.ZodIssueCode.custom, message });
   }),
 });
 

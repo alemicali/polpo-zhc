@@ -106,7 +106,7 @@ const createTaskRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "dependsOn names a task that does not exist (UNKNOWN_DEPENDENCY), toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), or sandbox.computer is not one of the agent's computers (INVALID_COMPUTER)",
+      description: "dependsOn names a task that does not exist (UNKNOWN_DEPENDENCY), toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), sandbox.computer is not one of the agent's computers (INVALID_COMPUTER), or engineOverride sets an effort or model the agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
     },
     409: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -131,7 +131,7 @@ const updateTaskRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), or sandbox.computer is not one of the agent's computers (INVALID_COMPUTER)",
+      description: "toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), sandbox.computer is not one of the agent's computers (INVALID_COMPUTER), or engineOverride sets an effort or model the agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
     },
     404: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -473,6 +473,8 @@ export function taskRoutes(getDeps: () => {
   taskToolScopeStale?: (task: any) => Promise<string[]>;
   /** Set (validated: one of the agent's computers) or clear (null) a task's sandbox. */
   updateTaskSandbox?: (taskId: string, sandbox: unknown) => Promise<any>;
+  /** Set (validated against the agent's engine) or clear (null) a task's engine override. */
+  updateTaskEngineOverride?: (taskId: string, engineOverride: unknown) => Promise<any>;
   /** The task's harness cost from the token-usage records (not capped): fills in runs dropped past the latest 20. */
   getTaskHarnessUsage?: (taskId: string) => Promise<{ usd: number; tokens: number } | undefined>;
   /** The approval gate requests of a task and their resolution (outcome, note, who, when), oldest first. */
@@ -486,6 +488,12 @@ export function taskRoutes(getDeps: () => {
           // connectors the scope names that the agent is not granted: grant them first, then set the scope
           missingGrants: (err as { missingGrants?: Array<{ agent: string; id: string; label: string }> }).missingGrants ?? [],
         }
+      : undefined;
+
+  /** An effort or model the task's agent's engine does not accept: 400 INVALID_ENGINE_OVERRIDE. */
+  const engineOverrideError = (err: unknown) =>
+    err instanceof Error && (err.name === "TaskEngineOverrideError" || (err as { code?: string }).code === "INVALID_ENGINE_OVERRIDE")
+      ? { ok: false as const, error: err.message, code: "INVALID_ENGINE_OVERRIDE" }
       : undefined;
 
   /** A computer the task's agent may not use: 400 INVALID_COMPUTER with the agent's choices. */
@@ -677,9 +685,10 @@ export function taskRoutes(getDeps: () => {
       ...(memberOf(c) ? { requestedBy: memberOf(c) } : {}),
       ...(body.agentVersion ? { agentVersion: body.agentVersion } : {}),
       ...(body.sandbox ? { sandbox: body.sandbox } : {}),
+      ...(body.engineOverride ? { engineOverride: body.engineOverride } : {}),
     });
     } catch (err) {
-      const invalid = toolScopeError(err) ?? computerError(err);
+      const invalid = toolScopeError(err) ?? computerError(err) ?? engineOverrideError(err);
       if (invalid) return c.json(invalid, 400);
       const cancelled = cancelledMissionError(err);
       if (cancelled) return c.json(cancelled, 409) as any;
@@ -752,6 +761,18 @@ export function taskRoutes(getDeps: () => {
         await deps.updateTaskSandbox(taskId, body.sandbox);
       } catch (err) {
         const invalid = computerError(err);
+        if (invalid) return c.json(invalid, 400);
+        throw err;
+      }
+    }
+    // engineOverride: null or inheritEngine: true clears it (the agent's effort and model again)
+    const engineOverride = body.inheritEngine ? null : body.engineOverride;
+    if (engineOverride !== undefined) {
+      if (!deps.updateTaskEngineOverride) return c.json({ ok: false, error: "engineOverride cannot be changed on this server", code: "NOT_SUPPORTED" }, 400);
+      try {
+        await deps.updateTaskEngineOverride(taskId, engineOverride);
+      } catch (err) {
+        const invalid = engineOverrideError(err);
         if (invalid) return c.json(invalid, 400);
         throw err;
       }

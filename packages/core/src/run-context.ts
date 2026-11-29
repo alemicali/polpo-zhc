@@ -14,6 +14,7 @@ import type { AgentHarnessEngine, HarnessId } from "./harnesses.js";
 import type { ComputerConfig, ComputerKind } from "./computers.js";
 import type { SandboxProviderId } from "./sandbox.js";
 import type { TaskToolScope } from "./task-tool-scope.js";
+import type { TaskEngineOverride } from "./task-engine-override.js";
 import { agentCliEngine } from "./cli-engine.js";
 import { engineTypeText, modelWithEngineText } from "./engine-label.js";
 
@@ -106,6 +107,8 @@ export interface TaskRunContext {
   exitCode?: number;
   /** The task's tool scope this run had (absent: everything its agent has). */
   toolScope?: TaskToolScope;
+  /** The task's engine override this run had (absent: its agent's); `model` / `effort` above are the effective ones. */
+  engineOverride?: TaskEngineOverride;
 }
 
 /** Runs kept on a task (newest last). */
@@ -121,7 +124,8 @@ function proxyOnTailnet(url: string | undefined): boolean {
 export interface BuildRunContextInput {
   runId: string;
   startedAt?: string;
-  agent: { name: string; model?: string; engine?: unknown };
+  /** The agent config the run uses (the task's engine override already applied). */
+  agent: { name: string; model?: string; engine?: unknown; reasoning?: unknown };
   settings?: { harnesses?: unknown; sandbox?: unknown; egressProxies?: Record<string, string> } | undefined;
   sandbox?: { provider: SandboxProviderId | string; computer?: Pick<ComputerConfig, "id" | "name" | "kind">; fallback?: { from: string } };
   browserEgress?: { name: string; url: string; tailnet?: unknown };
@@ -130,6 +134,8 @@ export interface BuildRunContextInput {
   toolScope?: TaskToolScope;
   /** The agent's published version the run uses. */
   agentVersion?: string;
+  /** The task's engine override (Task.engineOverride), recorded as the run had it. */
+  engineOverride?: TaskEngineOverride;
 }
 
 /** The agent's harness engine (lenient: the engine was validated when the agent was saved). */
@@ -204,6 +210,7 @@ export function buildRunContext(i: BuildRunContextInput): TaskRunContext {
     sandbox: { provider, ephemeral: !c && remote, ...(i.sandbox?.fallback ? { fallbackFrom: i.sandbox.fallback.from } : {}) },
     egress,
     ...(i.toolScope ? { toolScope: i.toolScope } : {}),
+    ...(i.engineOverride ? { engineOverride: i.engineOverride } : {}),
   };
   if (harness) {
     const h = harnessSetting(i.settings, harness.harness);
@@ -220,8 +227,10 @@ export function buildRunContext(i: BuildRunContextInput): TaskRunContext {
     ctx.permissionMode = cli.permissionMode ?? "allow-all";
     if (cli.effort) ctx.effort = cli.effort;
     if (cli.maxBudgetUsd) ctx.budgetUsd = cli.maxBudgetUsd;
-  } else if (i.agent.model) {
-    ctx.model = i.agent.model;
+  } else {
+    if (i.agent.model) ctx.model = i.agent.model;
+    // Polpo's engine: its thinking level (the agent's, or the task's override)
+    if (typeof i.agent.reasoning === "string" && i.agent.reasoning && i.agent.reasoning !== "off") ctx.effort = i.agent.reasoning;
   }
   return ctx;
 }
@@ -316,6 +325,8 @@ export function describeTaskRun(ctx: TaskRunContext): string {
   const cost = usd !== undefined ? `$${usd.toFixed(4)}${ctx.budgetUsd ? ` of $${ctx.budgetUsd}` : ""}` : ctx.budgetUsd ? `budget $${ctx.budgetUsd}` : "";
   return [
     `${ctx.runId} [${ctx.status}]${ctx.continuation ? " continuation" : ""} ${engine}${auth}`,
+    ctx.effort ? `effort ${ctx.effort}${ctx.engineOverride?.effort ? " (task override)" : ""}` : "",
+    ctx.engineOverride?.model ? "model: task override" : "",
     `on ${where}`, egress, session, cost,
     ctx.toolScope ? `tools ${describeScopeShort(ctx.toolScope)}` : "",
     ctx.durationMs !== undefined ? `${Math.round(ctx.durationMs / 1000)} s` : "",
