@@ -87,6 +87,7 @@ import { AgentModelWithEngine, RunModelWithEngine } from "@/components/shared/mo
 import { taskCostOf } from "@/lib/task-cost";
 import { TaskToolScopeCard } from "@/components/tasks/task-tool-scope";
 import { TaskComputerSelect } from "@/components/tasks/task-computer";
+import { TaskEngineControl } from "@/components/tasks/task-engine";
 import { TaskPauseControl, TaskPausedBanner } from "@/components/tasks/task-pause";
 import { TaskChatView } from "@/components/tasks/task-chat-view";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -837,7 +838,7 @@ export function TaskDetailPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { task, isLoading, error, updateTask, retryTask, killTask, pauseTask, resumeTask, reassessTask, queueTask } = useTask(taskId ?? "");
+  const { task, isLoading, error, updateTask, setEngineOverride, retryTask, killTask, pauseTask, resumeTask, reassessTask, queueTask } = useTask(taskId ?? "");
   const { tasks: allTasks } = useTasks();
   const { processes } = useProcesses();
   const { agents } = useAgents();
@@ -1737,6 +1738,15 @@ export function TaskDetailPage() {
                 computers={computers}
                 disabled={task.status === "done"}
                 onSave={(sandbox) => updateTask({ sandbox })}
+              />
+
+              {/* The reasoning effort and model its runs use: as the agent (default) or for this task only */}
+              <TaskEngineControl
+                key={`${task.id}:${JSON.stringify(task.engineOverride ?? null)}`}
+                override={task.engineOverride}
+                agent={agentConfig}
+                disabled={task.status === "done"}
+                onSave={(engineOverride) => setEngineOverride(engineOverride)}
               />
 
               {/* Tools for this task: inherit from the agent (default) or a narrower scope */}

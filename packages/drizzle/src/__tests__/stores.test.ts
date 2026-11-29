@@ -102,6 +102,21 @@ describe.each(DIALECTS)("%s", (dialect) => {
       expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.runs).toEqual(runs);
     });
 
+    it("keeps a task's engine override, and clears it (back to the agent's effort and model)", async () => {
+      const task = await stores.taskStore.addTask({
+        title: "Deep", description: "x", assignTo: "claude", dependsOn: [], maxRetries: 2, expectations: [], metrics: [],
+        engineOverride: { effort: "high", model: "openai:gpt-5" },
+      });
+      expect((await stores.taskStore.getTask(task.id))!.engineOverride).toEqual({ effort: "high", model: "openai:gpt-5" });
+      await stores.taskStore.updateTask(task.id, { engineOverride: { effort: "max" } });
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.engineOverride).toEqual({ effort: "max" });
+      // another change keeps it (a retry, a status change)
+      await stores.taskStore.updateTask(task.id, { title: "Deep 2", retries: 1 });
+      expect((await stores.taskStore.getTask(task.id))!.engineOverride).toEqual({ effort: "max" });
+      await stores.taskStore.updateTask(task.id, { engineOverride: undefined });
+      expect((await stores.taskStore.getTask(task.id))!.engineOverride).toBeUndefined();
+    });
+
     it("keeps a task's tool scope, and clears it (back to the agent's tools)", async () => {
       const toolScope = { connectors: ["gmail-2"], connectorTools: { "gmail-2": ["send_email"] }, allowedTools: ["read"] };
       const task = await stores.taskStore.addTask({

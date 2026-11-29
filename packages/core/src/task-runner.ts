@@ -7,6 +7,8 @@ import { tailnetEgressFor } from "./tailnet.js";
 import { agentEgressName, computerContext, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
 import type { RunRecord } from "./run-store.js";
 import { buildRunContext, finishRunContext, mergeRunContext, upsertTaskRun } from "./run-context.js";
+import { applyTaskEngineOverride, describeTaskEngineOverride, normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
+import { taskEngineOverrideProblem } from "./task-engine-override-check.js";
 import {
   describeApproval, latestApprovalResolution, normalizeDependencyResultsSettings, renderDependencyResults, resolveDependencies,
   taskApprovals, type TaskApproval,
@@ -605,6 +607,25 @@ export class TaskRunner {
       return;
     }
 
+    // The task's engine override (effort / model) on top of the resolved config (production or the
+    // pinned version): only the overridden fields change, for every engine. It was validated when
+    // set; a field the agent's engine no longer accepts (e.g. the task was reassigned) is dropped.
+    let engineOverride = normalizeTaskEngineOverride(task.engineOverride);
+    if (engineOverride) {
+      if (taskEngineOverrideProblem(agent, engineOverride)) {
+        const kept: TaskEngineOverride = {};
+        for (const k of ["effort", "model"] as const) {
+          if (engineOverride[k] && !taskEngineOverrideProblem(agent, { [k]: engineOverride[k] })) (kept as Record<string, string>)[k] = engineOverride[k]!;
+        }
+        this.ctx.emitter.emit("log", {
+          level: "warn",
+          message: `[${task.id}] engine override ${describeTaskEngineOverride(engineOverride)}: ${taskEngineOverrideProblem(agent, engineOverride)} — running with ${describeTaskEngineOverride(kept) || "the agent's own effort and model"}`,
+        });
+        engineOverride = normalizeTaskEngineOverride(kept);
+      }
+      agent = applyTaskEngineOverride(agent, engineOverride);
+    }
+
     // Fail fast if the agent's model provider has no API key
     if (agent.model && this.ctx.validateProviderKeys) {
       const missing = this.ctx.validateProviderKeys([agent.model]);
@@ -883,6 +904,7 @@ export class TaskRunner {
           browserEgress: runnerConfig.browserEgress, continuation,
           ...(agentVersion ? { agentVersion } : {}),
           ...(task.toolScope ? { toolScope: task.toolScope } : {}),
+          ...(engineOverride ? { engineOverride } : {}),
         });
         const fresh = await this.ctx.registry.getTask(task.id);
         await this.ctx.registry.updateTask(task.id, { runs: upsertTaskRun(fresh?.runs ?? task.runs, runCtx) });

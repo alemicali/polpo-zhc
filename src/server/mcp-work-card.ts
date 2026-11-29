@@ -17,6 +17,7 @@ import { taskFailure, type TaskFailure } from "@polpo-ai/core/task-failure";
 import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip";
 import { computeTaskCost, type TaskCost } from "@polpo-ai/core/task-cost";
 import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-tool-scope";
+import { describeTaskEngineOverride, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import { ENGINE_LABELS, engineMark, formatMs, formatUsd, runView, runViewLine, type BrandMark, type RunView } from "./mcp-run-view.js";
 
@@ -55,6 +56,8 @@ export interface TaskCard {
   };
   /** The tools its runs get, when the task narrows the agent's (Task.toolScope): a label, and what the agent no longer has. */
   toolScope?: { label: string; stale?: string[] };
+  /** The effort / model its runs use over the agent's (Task.engineOverride): a label ("effort high, model …"). */
+  engineOverride?: { label: string; effort?: string; model?: string };
   /** Its runs, newest first (at most 10). */
   runs: RunView[];
   /** Every recorded run's cost, USD (cost.usd). */
@@ -121,6 +124,7 @@ type InTask = {
   notReached?: TaskSkip;
   toolScope?: TaskToolScope;
   toolScopeStale?: string[];
+  engineOverride?: TaskEngineOverride;
   pause?: { at: string; by?: string; reason?: string; takeover?: { requestId: string; computerId: string } };
   /** GET /tasks/:id: every run's cost in all (it recovers runs dropped past the latest 20). */
   cost?: Partial<TaskCost>;
@@ -192,6 +196,7 @@ export function buildTaskCard(input: {
       ...(t.updatedAt ? { updatedAt: t.updatedAt } : {}),
     },
     ...(t.toolScope ? { toolScope: { label: describeTaskToolScope(t.toolScope, input.connectors ?? []), ...(t.toolScopeStale?.length ? { stale: t.toolScopeStale } : {}) } } : {}),
+    ...(describeTaskEngineOverride(t.engineOverride) ? { engineOverride: { label: describeTaskEngineOverride(t.engineOverride), ...(t.engineOverride?.effort ? { effort: t.engineOverride.effort } : {}), ...(t.engineOverride?.model ? { model: t.engineOverride.model } : {}) } } : {}),
     runs,
     ...(cost !== undefined ? { costUsd: cost } : {}),
     ...(tc && cost !== undefined ? {
@@ -280,6 +285,7 @@ export function taskCardText(card: TaskCard): string {
   if (t.notReached) lines.push(`${taskSkipLabel(t.notReached)}${t.notReached.answer ? ` (answer: ${t.notReached.answer})` : ""}: closed without running`);
   if (card.task.failure) lines.push(`Failed: ${failureText(card.task.failure)}`);
   if (card.toolScope) lines.push(`Tools: ${card.toolScope.label}${card.toolScope.stale?.length ? ` (the agent no longer has: ${card.toolScope.stale.join("; ")})` : ""}`);
+  if (card.engineOverride) lines.push(`Engine: ${card.engineOverride.label} (task override; the rest as the agent)`);
   const c = card.cost;
   if (c) {
     lines.push(`Cost: ${formatUsd(c.usd)}${c.partial ? "+" : ""} in all over ${c.runs} run${c.runs === 1 ? "" : "s"}`

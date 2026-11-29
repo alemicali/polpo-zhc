@@ -1579,6 +1579,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     updateTaskExpectations: (id: string, exp: any) => o.updateTaskExpectations(id, exp),
     updateTaskToolScope: (id: string, scope: unknown) => o.updateTaskToolScope(id, scope),
     updateTaskSandbox: (id: string, sandbox: unknown) => o.updateTaskSandbox(id, sandbox),
+    updateTaskEngineOverride: (id: string, engineOverride: unknown) => o.updateTaskEngineOverride(id, engineOverride),
     taskToolScopeStale: (task: any) => o.taskToolScopeStale(task),
     getTaskHarnessUsage: async (id: string) => (await harnessUsageOf([id]))[id],
     getTaskApprovals: async (id: string) => (await o.getTaskApprovals(id)) as unknown as Array<Record<string, unknown>>,

@@ -93,7 +93,7 @@ const createMissionRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), or its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER)",
+      description: "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER), or its engineOverride sets an effort or model its agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
     },
   },
 });
@@ -114,7 +114,7 @@ const updateMissionRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), or its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER)",
+      description: "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER), or its engineOverride sets an effort or model its agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
     },
   },
 });
@@ -386,6 +386,11 @@ function isToolScopeError(err: unknown): err is Error {
   return err instanceof Error && (err.name === "TaskToolScopeError" || (err as { code?: string }).code === "INVALID_TOOL_SCOPE");
 }
 
+/** A mission task whose engine override its agent's engine does not accept (TaskEngineOverrideError). */
+function isEngineOverrideError(err: unknown): err is Error {
+  return err instanceof Error && (err.name === "TaskEngineOverrideError" || (err as { code?: string }).code === "INVALID_ENGINE_OVERRIDE");
+}
+
 /** A mission task naming a computer its agent may not use (TaskComputerError). */
 function isComputerError(err: unknown): err is Error {
   return err instanceof Error && (err.name === "TaskComputerError" || (err as { code?: string }).code === "INVALID_COMPUTER");
@@ -547,6 +552,7 @@ export function missionRoutes(getDeps: () => {
     } catch (err) {
       if (isToolScopeError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_TOOL_SCOPE" }, 400);
       if (isComputerError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_COMPUTER" }, 400);
+      if (isEngineOverrideError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_ENGINE_OVERRIDE" }, 400);
       throw err;
     }
 
@@ -571,6 +577,7 @@ export function missionRoutes(getDeps: () => {
     } catch (err) {
       if (isToolScopeError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_TOOL_SCOPE" }, 400);
       if (isComputerError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_COMPUTER" }, 400);
+      if (isEngineOverrideError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_ENGINE_OVERRIDE" }, 400);
       throw err;
     }
     return c.json({ ok: true, data: mission }, 200);
@@ -639,6 +646,7 @@ export function missionRoutes(getDeps: () => {
       return c.json({ ok: true, data: mission }, 201);
     } catch (e: any) {
       if (isToolScopeError(e)) return c.json({ ok: false, error: e.message, code: "INVALID_TOOL_SCOPE" }, 400 as any);
+      if (isEngineOverrideError(e)) return c.json({ ok: false, error: e.message, code: "INVALID_ENGINE_OVERRIDE" }, 400 as any);
       return c.json({ ok: false, error: e.message, code: "BAD_REQUEST" }, 404);
     }
   });
@@ -653,6 +661,7 @@ export function missionRoutes(getDeps: () => {
       return c.json({ ok: true, data: mission }, 200);
     } catch (e: any) {
       if (isToolScopeError(e)) return c.json({ ok: false, error: e.message, code: "INVALID_TOOL_SCOPE" }, 400 as any);
+      if (isEngineOverrideError(e)) return c.json({ ok: false, error: e.message, code: "INVALID_ENGINE_OVERRIDE" }, 400 as any);
       return c.json({ ok: false, error: e.message, code: "NOT_FOUND" }, 404);
     }
   });

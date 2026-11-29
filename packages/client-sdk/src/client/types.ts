@@ -176,6 +176,8 @@ export interface Task {
   toolScope?: TaskToolScope;
   /** Where its runs execute: `computer` is one of its agent's computers (absent: the agent's default). */
   sandbox?: TaskSandbox;
+  /** Reasoning effort and/or model for its runs over its agent's (absent: the agent's). Retries and continuations keep it. */
+  engineOverride?: TaskEngineOverride;
   /** The member (email) who started it, when known: a CLI engine on a personal sign-in runs only its owner's tasks. */
   requestedBy?: string;
   /** What started it, when not a person: a trigger's delivery (open it from the task). */
@@ -221,6 +223,21 @@ export interface TaskToolScope {
   connectorTools?: Record<string, "*" | string[]>;
   /** Built-in tools or patterns (read, bash, browser_*); not connector tools. */
   allowedTools?: string[];
+}
+
+/** Reasoning efforts a task may ask for (the agent engine enum). */
+export type TaskEngineEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/**
+ * Optional reasoning effort and/or model for one task's runs, on top of its agent's engine settings
+ * (production's, or the pinned agentVersion's). Absent fields: the agent's. Applied on every engine:
+ * Polpo's (model + thinking level), Claude Code / Codex / OpenCode and the CLI engine (their model
+ * and effort). An effort or model the agent's engine does not accept: 400 INVALID_ENGINE_OVERRIDE.
+ */
+export interface TaskEngineOverride {
+  effort?: TaskEngineEffort;
+  /** "provider:model" on Polpo's engine; the runtime's model id on a harness or CLI engine. */
+  model?: string;
 }
 
 /**
@@ -310,6 +327,8 @@ export interface TaskRunContext {
   budgetUsd?: number;
   durationMs?: number;
   exitCode?: number;
+  /** The task's engine override this run had (model / effort above are the effective ones). */
+  engineOverride?: TaskEngineOverride;
 }
 
 /** One run in a task's cost breakdown (oldest first). */
@@ -1541,6 +1560,8 @@ export interface CreateTaskRequest {
   toolScope?: TaskToolScope;
   /** Where it runs: `{ computer: "<id>" }`, one of the agent's computers (else 400 INVALID_COMPUTER). */
   sandbox?: TaskSandbox;
+  /** Reasoning effort and/or model for its runs over the agent's (else 400 INVALID_ENGINE_OVERRIDE). */
+  engineOverride?: TaskEngineOverride;
 }
 
 export interface UpdateTaskRequest {
@@ -1553,6 +1574,10 @@ export interface UpdateTaskRequest {
   toolScope?: TaskToolScope | null;
   /** Where its next runs execute (`{ computer: "<id>" }`); null clears it (the agent's default computer). */
   sandbox?: TaskSandbox | null;
+  /** Reasoning effort and/or model for its next runs (replaces the whole override); null clears it (the agent's). */
+  engineOverride?: TaskEngineOverride | null;
+  /** true: drop the engine override (same as engineOverride: null). */
+  inheritEngine?: true;
 }
 
 export type TaskDirectionMode = "steer" | "follow_up" | "continue";
@@ -1617,6 +1642,8 @@ export interface AddMissionTaskRequest {
   notifications?: ScopedNotificationRules;
   sideEffects?: boolean;
   toolScope?: TaskToolScope;
+  /** Reasoning effort and/or model for the task's runs (absent: its agent's). */
+  engineOverride?: TaskEngineOverride;
 }
 
 export interface UpdateMissionTaskRequest {
@@ -1631,6 +1658,8 @@ export interface UpdateMissionTaskRequest {
   notifications?: ScopedNotificationRules;
   sideEffects?: boolean;
   toolScope?: TaskToolScope | null;
+  /** null clears it (the agent's effort and model). */
+  engineOverride?: TaskEngineOverride | null;
 }
 
 export interface ReorderMissionTasksRequest {

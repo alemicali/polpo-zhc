@@ -15,6 +15,8 @@ export interface UsePlaybooksReturn {
   refetch: () => void;
   /** Get the full definition (including mission body) for a playbook. */
   getPlaybook: (name: string) => Promise<PlaybookDefinition>;
+  /** Save (create or replace) a playbook definition (e.g. a task entry's engineOverride changed). */
+  savePlaybook: (def: PlaybookDefinition) => Promise<{ name: string; path: string }>;
   /** Run a playbook with parameters. */
   runPlaybook: (
     name: string,
@@ -66,6 +68,16 @@ export function usePlaybooks(): UsePlaybooksReturn {
     [client],
   );
 
+  const savePlaybook = useCallback(
+    async (def: PlaybookDefinition) => {
+      if (!client) throw new Error("Client not initialized");
+      const result = await client.savePlaybook(def);
+      refetch();
+      return result;
+    },
+    [client, refetch],
+  );
+
   const runPlaybook = useCallback(
     async (
       name: string,
@@ -81,7 +93,7 @@ export function usePlaybooks(): UsePlaybooksReturn {
   );
 
   return {
-    playbooks, loading, refetch, getPlaybook, runPlaybook,
+    playbooks, loading, refetch, getPlaybook, savePlaybook, runPlaybook,
     // Backward-compat aliases
     templates: playbooks,
     getTemplate: getPlaybook,

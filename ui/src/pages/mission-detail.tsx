@@ -57,7 +57,9 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useMission, useTasks, useSchedules, useActiveDelays, useDecisionNodes } from "@polpo-ai/react";
+import { useMission, useTasks, useSchedules, useActiveDelays, useDecisionNodes, useAgents } from "@polpo-ai/react";
+import { TaskEngineControl, TaskEngineOverrideBadge } from "@/components/tasks/task-engine";
+import type { TaskEngineOverrideValue } from "@/lib/task-engine";
 import type { MissionReport, TaskStatus, Task, ActiveDelay, Mission, ScheduleEntry } from "@polpo-ai/react";
 import { toast } from "sonner";
 import { formatDistanceToNow, format } from "date-fns";
@@ -1371,12 +1373,18 @@ export function TaskStepCard({
   isLast,
   liveTask,
   navigate,
+  agent,
+  onEngineOverrideChange,
 }: {
   taskDef: MissionTaskDef;
   index: number;
   isLast: boolean;
   liveTask?: Task;
   navigate: (path: string) => void;
+  /** The task's agent (for the engine control's "as the agent" values). */
+  agent?: { name: string; model?: string; reasoning?: string; engine?: unknown };
+  /** Editable plan (no live task yet): change the task entry's engine override (null: inherit). */
+  onEngineOverrideChange?: (engineOverride: TaskEngineOverrideValue | null) => Promise<unknown>;
 }) {
   const [expanded, setExpanded] = useState(false);
   // a decision took another branch: "Not reached", never done
@@ -1501,6 +1509,7 @@ export function TaskStepCard({
                 </span>
               )}
               {liveTask && <TaskEngineBadge task={liveTask} size={13} />}
+              <TaskEngineOverrideBadge override={liveTask?.engineOverride ?? taskDef.engineOverride} />
               {liveTask && <TaskCostBadge cost={taskCostSummaryOf(liveTask)} />}
               {taskDef.dependsOn && taskDef.dependsOn.length > 0 && (
                 <span className="flex items-center gap-1">
@@ -1539,6 +1548,17 @@ export function TaskStepCard({
                 <div className="prose prose-sm prose-invert max-w-none [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 text-sm text-muted-foreground leading-relaxed">
                   <Markdown>{taskDef.description}</Markdown>
                 </div>
+              )}
+
+              {/* Engine: the task entry's effort / model over its agent's (editable before it runs) */}
+              {onEngineOverrideChange && !liveTask && (
+                <TaskEngineControl
+                  key={JSON.stringify(taskDef.engineOverride ?? null)}
+                  override={taskDef.engineOverride as TaskEngineOverrideValue | undefined}
+                  agent={agent}
+                  onSave={onEngineOverrideChange}
+                  compact
+                />
               )}
 
               {/* Dependencies */}
@@ -1863,6 +1883,8 @@ export interface MissionDetailViewProps {
   onExecute?: () => Promise<unknown>;
   onResume?: () => Promise<unknown>;
   onAbort?: () => Promise<unknown>;
+  /** Change a task entry of the plan (PATCH /missions/:id/tasks/:title): the engine control uses it. */
+  onUpdateTaskDef?: (taskTitle: string, updates: { engineOverride: TaskEngineOverrideValue | null }) => Promise<unknown>;
 }
 
 export function MissionDetailView({
@@ -1877,8 +1899,10 @@ export function MissionDetailView({
   onExecute,
   onResume,
   onAbort,
+  onUpdateTaskDef,
 }: MissionDetailViewProps) {
   const parsed = useMemo(() => parseMissionData(mission.data), [mission.data]);
+  const { agents } = useAgents();
 
   const findLiveTask = useCallback(
     (title: string) => groupTasks.find(t => t.title === title),
@@ -2239,6 +2263,8 @@ export function MissionDetailView({
                       isLast={idx === parsed.tasks.length - 1}
                       liveTask={isBlueprint ? undefined : findLiveTask(taskDef.title)}
                       navigate={navigate}
+                      agent={agents.find((a) => a.name === (taskDef.assignTo ?? "").split("@")[0])}
+                      onEngineOverrideChange={onUpdateTaskDef ? (engineOverride) => onUpdateTaskDef(taskDef.title, { engineOverride }) : undefined}
                     />
                   ))}
                 </div>
@@ -2449,7 +2475,7 @@ function MissionAppliedRules({ mission }: { mission: Mission }) {
 export function MissionDetailPage() {
   const { missionId } = useParams<{ missionId: string }>();
   const navigate = useNavigate();
-  const { mission, report, isLoading, error, executeMission, resumeMission, abortMission } = useMission(missionId ?? "");
+  const { mission, report, isLoading, error, executeMission, resumeMission, abortMission, updateTask: updateMissionTask } = useMission(missionId ?? "");
   const { tasks: allTasks } = useTasks();
   const { schedules } = useSchedules();
   const { activeDelays: liveDelays } = useActiveDelays();
@@ -2499,6 +2525,7 @@ export function MissionDetailPage() {
       onExecute={executeMission}
       onResume={() => resumeMission()}
       onAbort={abortMission}
+      onUpdateTaskDef={(title, updates) => updateMissionTask(title, updates)}
     />
   );
 }

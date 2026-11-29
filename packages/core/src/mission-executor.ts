@@ -5,6 +5,7 @@ import type { AgentManager } from "./agent-manager.js";
 import type { Mission, MissionStatus, MissionReport, Task, TaskExpectation, ExpectedOutcome, MissionQualityGate, MissionCheckpoint, MissionDelay, ScopedNotificationRules, TaskOutcome, WorkOrigin } from "./types.js";
 import type { QualityController } from "./quality-controller.js";
 import { normalizeTaskToolScope, type TaskToolScope } from "./task-tool-scope.js";
+import { normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
 import { sanitizeExpectations, parseMissionDocument, dependencyOrder, type MissionDocumentParsed } from "./schemas.js";
 import type { CheckpointStore, CheckpointState } from "./checkpoint-store.js";
 import type { DelayStore, DelayState } from "./delay-store.js";
@@ -1141,6 +1142,7 @@ export class MissionExecutor {
         // this run activates the mission itself once its tasks exist (from draft, failed, cancelled...)
         missionRun: true,
         ...(normalizeTaskToolScope(t.toolScope) ? { toolScope: normalizeTaskToolScope(t.toolScope) } : {}),
+        ...(normalizeTaskEngineOverride(t.engineOverride) ? { engineOverride: normalizeTaskEngineOverride(t.engineOverride) } : {}),
         ...(opts.requestedBy ? { requestedBy: opts.requestedBy.toLowerCase() } : {}),
         // what started this run (a trigger's delivery), else what started the mission
         ...((opts.origin ?? mission.origin) ? { origin: opts.origin ?? mission.origin } : {}),
@@ -1324,6 +1326,8 @@ export class MissionExecutor {
     sideEffects?: boolean;
     /** null clears it (back to the agent's tools). */
     toolScope?: TaskToolScope | null;
+    /** null clears it (back to the agent's effort and model). */
+    engineOverride?: TaskEngineOverride | null;
   }): Promise<Mission> {
     const { doc } = await this.parseMissionData(missionId);
     // Enforce unique title
@@ -1348,6 +1352,8 @@ export class MissionExecutor {
     sideEffects?: boolean;
     /** null clears it (back to the agent's tools). */
     toolScope?: TaskToolScope | null;
+    /** null clears it (back to the agent's effort and model). */
+    engineOverride?: TaskEngineOverride | null;
   }): Promise<Mission> {
     const { doc } = await this.parseMissionData(missionId);
     const idx = doc.tasks.findIndex(t => t.title === taskTitle);
@@ -1358,6 +1364,7 @@ export class MissionExecutor {
     }
     doc.tasks[idx] = { ...doc.tasks[idx], ...updates } as MissionDocumentParsed["tasks"][number];
     if (updates.toolScope === null) delete (doc.tasks[idx] as { toolScope?: unknown }).toolScope;
+    if (updates.engineOverride === null) delete (doc.tasks[idx] as { engineOverride?: unknown }).engineOverride;
     // A rename keeps the links to the task: dependsOn of the others and the flow-control lists
     if (updates.title && updates.title !== taskTitle) {
       const rename = (titles: string[]) => titles.map(t => (t === taskTitle ? updates.title! : t));

@@ -39,6 +39,8 @@ export const tasksSqlite = sqliteTable("tasks", {
   sandbox: text("sandbox"),
   /** The current or last pause (why, who, when, the run it stopped), JSON: Task.pause. */
   pause: text("pause"),
+  /** Reasoning effort and/or model for the task's runs over its agent's, JSON: Task.engineOverride. */
+  engineOverride: text("engine_override"),
   /** The member (email) who started the task, when known: Task.requestedBy. */
   requestedBy: text("requested_by"),
   /** The assignee's published version the task is pinned to (absent: production): Task.agentVersion. */
@@ -135,6 +137,8 @@ export const tasksPg = pgTable("tasks", {
   sandbox: jsonb("sandbox"),
   /** The current or last pause (why, who, when, the run it stopped): Task.pause. */
   pause: jsonb("pause"),
+  /** Reasoning effort and/or model for the task's runs over its agent's: Task.engineOverride. */
+  engineOverride: jsonb("engine_override"),
   /** The member (email) who started the task, when known: Task.requestedBy. */
   requestedBy: pgText("requested_by"),
   /** The assignee's published version the task is pinned to (absent: production): Task.agentVersion. */

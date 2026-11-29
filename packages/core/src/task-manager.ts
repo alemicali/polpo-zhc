@@ -10,6 +10,8 @@ import type { TaskDirection } from "./task-control-store.js";
 // via sandbox.js (which re-exports computers.js): loading computers.js first breaks that re-export
 import { requireTaskSandbox } from "./sandbox.js";
 import type { SandboxSettings } from "./sandbox.js";
+import type { TaskEngineOverride } from "./task-engine-override.js";
+import { requireTaskEngineOverride } from "./task-engine-override-check.js";
 
 /**
  * Task CRUD: add, update, retry, reassess, kill, abort, clear.
@@ -139,6 +141,8 @@ export class TaskManager {
     origin?: WorkOrigin;
     /** The task level of the sandbox cascade, above all `computer` (validated against the agent). */
     sandbox?: SandboxSettings | null;
+    /** Reasoning effort and/or model for its runs (validated against the agent's engine); absent: the agent's. */
+    engineOverride?: TaskEngineOverride | null;
     /** Internal: a mission run creating its tasks (it activates the mission itself afterwards). */
     missionRun?: boolean;
   }): Promise<Task> {
@@ -164,6 +168,9 @@ export class TaskManager {
       const agent = await this.ctx.agentStore.getAgent(opts.assignTo).catch(() => undefined);
       sandbox = requireTaskSandbox(agent ?? undefined, opts.sandbox, opts.assignTo);
     }
+    // an effort or model the agent's engine does not accept is refused here (TaskEngineOverrideError)
+    let engineOverride: TaskEngineOverride | undefined;
+    if (opts.engineOverride) engineOverride = await this.checkEngineOverride(opts.assignTo, opts.agentVersion, opts.engineOverride);
 
     // Run before:task:create hook (sync — addTask is synchronous)
     const hookResult = this.ctx.hooks.runBeforeSync("task:create", {
@@ -234,6 +241,7 @@ export class TaskManager {
         ...(opts.agentVersion ? { agentVersion: opts.agentVersion } : {}),
         ...(opts.origin ? { origin: opts.origin } : {}),
         ...(sandbox ? { sandbox } : {}),
+        ...(engineOverride ? { engineOverride } : {}),
         status: hookData.draft ? "draft" : undefined,
       });
       created.id = created.task.id;
@@ -254,6 +262,27 @@ export class TaskManager {
     return task;
   }
 
+
+  /**
+   * A task's engine override validated against the agent config its runs resolve (the pinned
+   * version's, else production's): TaskEngineOverrideError when that engine does not accept it.
+   */
+  async checkEngineOverride(agentName: string, agentVersion: string | undefined, value: unknown): Promise<TaskEngineOverride | undefined> {
+    let agent: import("./types.js").AgentConfig | undefined;
+    if (this.ctx.agentVersions) agent = (await this.ctx.agentVersions.resolve(agentName, agentVersion).catch(() => undefined))?.agent;
+    agent ??= (await this.ctx.agentStore.getAgent(agentName).catch(() => undefined)) ?? undefined;
+    return requireTaskEngineOverride(agent, value, agentName, {
+      ...(this.ctx.validateProviderKeys ? { missingProviderKeys: this.ctx.validateProviderKeys } : {}),
+    });
+  }
+
+  /** Set or clear (null) a task's engine override (validated). A running task keeps its current run. */
+  async updateTaskEngineOverride(taskId: string, value: unknown): Promise<Task> {
+    const task = await this.ctx.registry.getTask(taskId);
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    const engineOverride = value === null || value === undefined ? undefined : await this.checkEngineOverride(task.assignTo, task.agentVersion, value);
+    return this.ctx.registry.updateTask(taskId, { engineOverride });
+  }
 
   async updateTaskDescription(taskId: string, description: string): Promise<void> {
     await this.ctx.registry.updateTask(taskId, { description });

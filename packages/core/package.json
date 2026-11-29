@@ -90,6 +90,10 @@
       "types": "./dist/task-tool-scope.d.ts",
       "import": "./dist/task-tool-scope.js"
     },
+    "./task-engine-override": {
+      "types": "./dist/task-engine-override.d.ts",
+      "import": "./dist/task-engine-override.js"
+    },
     "./mission-cost": {
       "types": "./dist/mission-cost.d.ts",
       "import": "./dist/mission-cost.js"

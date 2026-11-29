@@ -669,6 +669,15 @@ export class PolpoClient {
     return this.patch<Task>(`/tasks/${taskId}`, req);
   }
 
+  /**
+   * Set a task's engine override (reasoning effort and/or model for its next runs, over its agent's),
+   * or clear it with null (the agent's again). 400 INVALID_ENGINE_OVERRIDE when the agent's engine
+   * does not accept it. A running task keeps its current run.
+   */
+  setTaskEngineOverride(taskId: string, engineOverride: UpdateTaskRequest["engineOverride"]): Promise<Task> {
+    return this.patch<Task>(`/tasks/${taskId}`, { engineOverride: engineOverride ?? null });
+  }
+
   deleteTask(taskId: string): Promise<{ removed: boolean }> {
     return this.del<{ removed: boolean }>(`/tasks/${taskId}`);
   }
@@ -2997,6 +3006,18 @@ export class PolpoClient {
   /** Get full playbook definition including the mission body. */
   getPlaybook(name: string): Promise<PlaybookDefinition> {
     return this.get<PlaybookDefinition>(`/playbooks/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * Save (create or replace) a playbook definition: its mission body may carry {{param}}
+   * placeholders, e.g. a task entry's engineOverride { effort: "{{effort}}" }.
+   */
+  savePlaybook(def: PlaybookDefinition): Promise<{ name: string; path: string }> {
+    return this.post<{ name: string; path: string }>("/playbooks", {
+      name: def.name, description: def.description, mission: def.mission,
+      ...(def.missionName !== undefined ? { missionName: def.missionName } : {}),
+      ...(def.parameters ? { parameters: def.parameters } : {}),
+    });
   }
 
   /** Run a playbook with parameters. Returns the created mission + task count. */

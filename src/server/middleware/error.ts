@@ -36,6 +36,11 @@ export function errorMiddleware(): MiddlewareHandler {
         return c.json({ ok: false, error: err.message, code: "INVALID_TOOL_SCOPE", ...(missingGrants.length ? { missingGrants } : {}) }, 400);
       }
 
+      // a task's engine override its agent's engine does not accept (@polpo-ai/core task-engine-override)
+      if (err instanceof Error && err.name === "TaskEngineOverrideError") {
+        return c.json({ ok: false, error: err.message, code: "INVALID_ENGINE_OVERRIDE" }, 400);
+      }
+
       const message = err instanceof Error ? err.message : String(err);
 
       // Map known error patterns to status codes

@@ -41,6 +41,8 @@ export * from "./error-action.js";
 export * from "./dependency-results.js";
 export * from "./task-failure.js";
 export * from "./task-tool-scope.js";
+export * from "./task-engine-override.js";
+export * from "./task-engine-override-check.js";
 export type { ConfigStore } from "./config-store.js";
 export type { MemoryStore } from "./memory-store.js";
 export { agentMemoryScope } from "./memory-store.js";

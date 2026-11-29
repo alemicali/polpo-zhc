@@ -73,6 +73,7 @@ import { computerContext, normalizeSandboxSettings, unknownComputersProblem, typ
 import { normalizeConnectorTools, describeTaskToolScope, normalizeTalksTo, talksToProblem, type AgentTalksTo, AGENT_NOTIFY_TOOL, agentNotifyChannelWarnings, agentNotifyChannelsProblems, allowedToolsInclude, describeAgentNotifyAllowlist, normalizeAgentNotifyChannels } from "@polpo-ai/core";
 import { TaskToolScopeError } from "../core/task-tool-scope.js";
 import { TaskComputerError } from "@polpo-ai/core";
+import { describeTaskEngineOverride, TaskEngineOverrideError, type TaskEngineOverride } from "@polpo-ai/core";
 import { approvalContextLine } from "@polpo-ai/core";
 import { loadPolpoConfig, savePolpoConfig } from "../core/config.js";
 import { inkApiUrl, inkRegistry } from "../core/ink-config.js";
@@ -360,6 +361,29 @@ const getLogsTool: Tool = {
 // ═══════════════════════════════════════════════════════
 
 /** A task's optional tool scope (create_task / update_task / mission tasks). */
+/** Reasoning effort for one task's runs (Task.engineOverride.effort). */
+const effortParam = Type.Union(["low", "medium", "high", "xhigh", "max"].map((e) => Type.Literal(e)), {
+  description: "Reasoning effort for this task's runs only, over its agent's (low, medium, high, xhigh, max). Omit to use the agent's. Use it when the person asks to think more/less for this task.",
+});
+const modelOverrideParam = Type.String({
+  description: "Model for this task's runs only, over its agent's: \"provider:model\" on Polpo's engine (models_list shows the ones with credentials), the runtime's model id on Claude Code / Codex / OpenCode or the CLI engine (get_agent shows the agent's engine and model). Omit to use the agent's.",
+});
+/** A mission task's engine override (the mission document field). */
+const engineOverrideParam = Type.Object({
+  effort: Type.Optional(effortParam),
+  model: Type.Optional(modelOverrideParam),
+}, { description: "Reasoning effort and/or model for this task's runs only, over its agent's. Omit to use the agent's." });
+
+/** Task.engineOverride from create_task / update_task's effort and model (merged over the current one). */
+function engineOverrideFromToolArgs(args: Record<string, unknown>, current?: TaskEngineOverride): TaskEngineOverride | undefined {
+  const effort = typeof args.effort === "string" && args.effort ? args.effort : undefined;
+  const model = typeof args.model === "string" && args.model ? args.model : undefined;
+  if (!effort && !model) return undefined;
+  return { ...current, ...(effort ? { effort: effort as TaskEngineOverride["effort"] } : {}), ...(model ? { model } : {}) };
+}
+
+const ENGINE_OVERRIDE_FIX = "The effort is one of low, medium, high, xhigh, max; the model must be one the agent's engine takes (get_agent shows its engine and model; models_list the models with credentials).";
+
 const toolScopeParam = Type.Object({
   connectors: Type.Optional(Type.Union([Type.Literal("none"), Type.Array(Type.String())], { description: "Connector ids the run may use (each account is its own connector, e.g. gmail-2), or \"none\". Omit: every connector the agent has." })),
   connectorTools: Type.Optional(Type.Record(Type.String(), Type.Union([Type.Literal("*"), Type.Array(Type.String())]), { description: "Per connector id: \"*\" or the raw tool names (connectors_list shows them). Narrows the agent's connectorTools." })),
@@ -387,12 +411,14 @@ const createTaskTool: Tool = {
     draft: Type.Optional(Type.Boolean({ description: "True to create it as a draft (\"in bozza\", \"don't start it yet\"): saved, not started, until update_task start: true starts it — use this, not a mission, for one task to keep as a draft" })),
     toolScope: Type.Optional(toolScopeParam),
     computer: Type.Optional(Type.String({ description: "Which of the agent's computers the task runs on (get_agent shows its computers and defaultComputer; \"host\" is this server, \"ephemeral\" a fresh sandbox). Omit for the agent's default computer. Use it when the person names a computer/machine for the task." })),
+    effort: Type.Optional(effortParam),
+    model: Type.Optional(modelOverrideParam),
   }),
 };
 
 const updateTaskTool: Tool = {
   name: "update_task",
-  description: "Update a task's description, assignment, expectations, computer or tool scope, or start a draft task (start: true).",
+  description: "Update a task's description, assignment, expectations, computer, engine override (effort and/or model for this task only; inheritEngine drops it) or tool scope, or start a draft task (start: true).",
   parameters: Type.Object({
     taskId: Type.String({ description: "Task ID to update" }),
     start: Type.Optional(Type.Boolean({ description: "True to start a draft task (it becomes pending and runs)" })),
@@ -408,6 +434,9 @@ const updateTaskTool: Tool = {
     sideEffects: Type.Optional(Type.Boolean({ description: "True if this task produces irreversible external effects. Blocks automatic retry." })),
     toolScope: Type.Optional(Type.Union([toolScopeParam, Type.Null()], { description: "Narrow the task's tools (see create_task); null goes back to everything the agent has." })),
     computer: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "Which of the agent's computers its next runs use (see create_task); null goes back to the agent's default computer." })),
+    effort: Type.Optional(effortParam),
+    model: Type.Optional(modelOverrideParam),
+    inheritEngine: Type.Optional(Type.Boolean({ description: "True to drop the task's engine override: its runs use the agent's effort and model again." })),
   }),
 };
 
@@ -640,6 +669,7 @@ const addMissionTaskTool: Tool = {
     expectedOutcomes: Type.Optional(Type.Array(Type.Any(), { description: "Expected outcome descriptors" })),
     maxDuration: Type.Optional(Type.Number({ description: "Max duration in seconds" })),
     toolScope: Type.Optional(toolScopeParam),
+    engineOverride: Type.Optional(engineOverrideParam),
   }),
 };
 
@@ -656,6 +686,7 @@ const updateMissionTaskTool: Tool = {
     expectations: Type.Optional(Type.Array(Type.Any(), { description: "New expectations" })),
     expectedOutcomes: Type.Optional(Type.Array(Type.Any(), { description: "New expected outcomes" })),
     toolScope: Type.Optional(Type.Union([toolScopeParam, Type.Null()], { description: "Narrow the task's tools; null goes back to everything the agent has." })),
+    engineOverride: Type.Optional(Type.Union([engineOverrideParam, Type.Null()], { description: "Reasoning effort and/or model for this task's runs only; null goes back to the agent's." })),
   }),
 };
 
@@ -3332,10 +3363,13 @@ export async function formatToolDetails(
       if (args.dependsOn) extra.push(["Depends on", trunc(args.dependsOn)]);
       if (args.draft === true) main.push(["Draft", "yes (not started)"]);
       if (args.toolScope) extra.push(["Tools", describeTaskToolScope(args.toolScope as Parameters<typeof describeTaskToolScope>[0])]);
+      if (args.effort || args.model) main.push(["Engine", describeTaskEngineOverride({ effort: args.effort, model: args.model })]);
       break;
     case "update_task":
       main.push(["Task", await resolveTask(args.taskId)]);
       if (args.assignTo) main.push(["New agent", String(args.assignTo)]);
+      if (args.effort || args.model) main.push(["Engine", describeTaskEngineOverride({ effort: args.effort, model: args.model })]);
+      if (args.inheritEngine === true) main.push(["Engine", "the agent's effort and model"]);
       if (args.description) extra.push(["New description", trunc(args.description, 200)]);
       break;
     case "send_task_direction":
@@ -3938,6 +3972,9 @@ async function execGetTask(polpo: Orchestrator, args: Record<string, unknown>): 
     try { connectors = connectorManagerFor(polpo).store.list(); } catch { /* no connectors file */ }
     summary.push(`Tools: ${describeTaskToolScope(task.toolScope, connectors)}`);
   }
+  summary.push(task.engineOverride
+    ? `Engine override (this task only): ${describeTaskEngineOverride(task.engineOverride)}; the rest as the agent`
+    : "Engine: effort and model as the agent (no override)");
   if (task.runs?.length) {
     summary.push(describeTaskCost(computeTaskCost(task), { perRun: true }));
     summary.push("Runs (where and with what, newest last):", ...task.runs.map((r) => `- ${describeTaskRun(r)}`));
@@ -4111,13 +4148,15 @@ async function execCreateTask(polpo: Orchestrator, args: Record<string, unknown>
     ...(args.draft === true ? { draft: true } : {}),
     ...(args.toolScope !== undefined && args.toolScope !== null ? { toolScope: args.toolScope } : {}),
     ...(typeof args.computer === "string" && args.computer ? { sandbox: { computer: args.computer } } : {}),
-  }).catch((err: unknown) => err instanceof TaskToolScopeError || err instanceof TaskComputerError ? err : Promise.reject(err));
+    ...(engineOverrideFromToolArgs(args) ? { engineOverride: engineOverrideFromToolArgs(args) } : {}),
+  }).catch((err: unknown) => err instanceof TaskToolScopeError || err instanceof TaskComputerError || err instanceof TaskEngineOverrideError ? err : Promise.reject(err));
+  if (task instanceof TaskEngineOverrideError) return `Error: ${task.message} ${ENGINE_OVERRIDE_FIX} The task was NOT created.`;
   if (task instanceof TaskComputerError) return `Error: ${task.message} The task was NOT created: ask the person which computer to use (or add it to the agent with update_agent first).`;
   if (task instanceof TaskToolScopeError) return `Error: ${task.message}. ${toolScopeFix(task, agentName)} The task was NOT created: do not tell the person it was, nor that it is limited.`;
   const scoped = task.toolScope
     ? ` — tools ${describeTaskToolScope(task.toolScope, connectorManagerFor(polpo).store.list())}`
     : " — tools: everything the agent has (no toolScope set)";
-  return `Task created: [${task.id}] "${task.title}" → ${task.assignTo}${task.sandbox?.computer ? ` on computer ${task.sandbox.computer}` : ""}${task.status === "draft" ? " (draft: not started; update_task with start: true starts it)" : ""}${scoped}`;
+  return `Task created: [${task.id}] "${task.title}" → ${task.assignTo}${task.sandbox?.computer ? ` on computer ${task.sandbox.computer}` : ""}${task.engineOverride ? ` — engine override: ${describeTaskEngineOverride(task.engineOverride)}` : ""}${task.status === "draft" ? " (draft: not started; update_task with start: true starts it)" : ""}${scoped}`;
 }
 
 /** How to fix a rejected tool scope: grant the connectors first (a scope never grants), else narrow less. */
@@ -4176,6 +4215,17 @@ async function execUpdateTask(polpo: Orchestrator, args: Record<string, unknown>
       changes.push(`computer → ${updated.sandbox?.computer ?? "the agent's default"}`);
     } catch (err) {
       if (err instanceof TaskComputerError) return `Error: ${err.message} The computer was NOT changed.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
+      throw err;
+    }
+  }
+  // effort / model change only what is given (the other stays); inheritEngine drops both
+  const nextEngine = args.inheritEngine === true ? null : engineOverrideFromToolArgs(args, task.engineOverride);
+  if (nextEngine !== undefined) {
+    try {
+      const updated = await polpo.updateTaskEngineOverride(taskId, nextEngine);
+      changes.push(`engine → ${updated.engineOverride ? describeTaskEngineOverride(updated.engineOverride) : "the agent's effort and model"}`);
+    } catch (err) {
+      if (err instanceof TaskEngineOverrideError) return `Error: ${err.message} ${ENGINE_OVERRIDE_FIX} The engine override was NOT changed.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
       throw err;
     }
   }
@@ -4369,6 +4419,7 @@ async function execAddMissionTask(polpo: Orchestrator, args: Record<string, unkn
       expectedOutcomes: args.expectedOutcomes as unknown[] | undefined,
       maxDuration: args.maxDuration as number | undefined,
       ...(args.toolScope ? { toolScope: args.toolScope as import("@polpo-ai/core").TaskToolScope } : {}),
+      ...(args.engineOverride ? { engineOverride: args.engineOverride as TaskEngineOverride } : {}),
     });
     const parsed = m.data ? JSON.parse(m.data) : {};
     return `Task "${args.title}" added to mission "${m.name}" (${parsed.tasks?.length ?? "?"} tasks total).`;

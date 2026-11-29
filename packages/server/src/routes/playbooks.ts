@@ -55,7 +55,12 @@ export interface PlaybookRunDeps {
 
 /** Why a playbook did not run: 404 (no such playbook) or 400 (parameters, an invalid mission). */
 export class PlaybookRunError extends Error {
-  constructor(message: string, readonly status: 400 | 404, readonly code: "NOT_FOUND" | "VALIDATION_ERROR" | "INVALID_MISSION", readonly details?: string[]) {
+  constructor(
+    message: string,
+    readonly status: 400 | 404,
+    readonly code: "NOT_FOUND" | "VALIDATION_ERROR" | "INVALID_MISSION" | "INVALID_ENGINE_OVERRIDE" | "INVALID_TOOL_SCOPE" | "INVALID_COMPUTER",
+    readonly details?: string[],
+  ) {
     super(message);
   }
 }
@@ -77,7 +82,18 @@ export async function runPlaybook(
   if (!validation.valid) throw new PlaybookRunError("Parameter validation failed", 400, "VALIDATION_ERROR", validation.errors);
   const instance = instantiatePlaybook(playbook, validation.resolved);
   instance.data = withFlowControlDependencies(instance.data);
-  const mission = await deps.saveMission({ data: instance.data, prompt: instance.prompt, name: instance.name, ...(o.missionOpts ?? {}) });
+  let mission;
+  try {
+    mission = await deps.saveMission({ data: instance.data, prompt: instance.prompt, name: instance.name, ...(o.missionOpts ?? {}) });
+  } catch (err) {
+    // the filled-in mission refused by a task check (an engine override, a tool scope, a computer
+    // its agent may not use): a 400 with that code, not a bare 500
+    const code = (err as { code?: unknown })?.code;
+    if (err instanceof Error && (code === "INVALID_ENGINE_OVERRIDE" || code === "INVALID_TOOL_SCOPE" || code === "INVALID_COMPUTER")) {
+      throw new PlaybookRunError(`The playbook cannot run: ${err.message}`, 400, code, [err.message]);
+    }
+    throw err;
+  }
   deps.onRun?.(name, mission.id, Object.keys(params));
   let result;
   try {

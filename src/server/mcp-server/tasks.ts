@@ -6,6 +6,7 @@ import { describeTaskRun, summarizeTaskRun, type TaskRunContext, type TaskRunSum
 import { describeTaskFailure, taskFailure, type TaskFailure } from "@polpo-ai/core/task-failure";
 import { computeTaskCost, describeTaskCost, summarizeTaskCost, usdText, type TaskCost, type TaskCostSummary } from "@polpo-ai/core/task-cost";
 import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-tool-scope";
+import { describeTaskEngineOverride, TASK_ENGINE_EFFORTS, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
 import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip";
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
@@ -65,6 +66,8 @@ type FullTask = TaskRow & {
   toolScope?: TaskToolScope;
   /** The task level of the sandbox cascade: `computer` is the machine it runs on (absent: the agent's default). */
   sandbox?: { computer?: string; [key: string]: unknown };
+  /** Reasoning effort and/or model for its runs over its agent's (absent: the agent's). */
+  engineOverride?: TaskEngineOverride;
   /** What of the tool scope its agent no longer has. */
   toolScopeStale?: string[];
   /** The current pause (status paused) or the last one (resumedAt). */
@@ -108,6 +111,28 @@ export function withComputer(current: Record<string, unknown> | undefined, compu
   if (computer) return { ...others, computer };
   return Object.keys(others).length ? others : null;
 }
+
+/** The MCP `effort` / `model` arguments of polpo_task_create / polpo_task_update (Task.engineOverride). */
+export const engineOverrideInput = {
+  effort: z.enum(TASK_ENGINE_EFFORTS as unknown as [string, ...string[]]).optional()
+    .describe("Reasoning effort for this task's runs only (low, medium, high, xhigh, max), over its agent's. Omit to use the agent's"),
+  model: z.string().min(1).max(200).optional()
+    .describe("Model for this task's runs only, over its agent's: \"provider:model\" on Polpo's engine, the runtime's model id on Claude Code / Codex / OpenCode or the CLI engine (polpo_agents_get shows the agent's engine and model). Omit to use the agent's"),
+};
+
+/** Task.engineOverride from the MCP arguments, merged over the current one (undefined when none is given). */
+export function engineOverrideFromArgs(a: { effort?: string; model?: string }, current?: TaskEngineOverride): TaskEngineOverride | undefined {
+  if (a.effort === undefined && a.model === undefined) return undefined;
+  return { ...current, ...(a.effort !== undefined ? { effort: a.effort as TaskEngineOverride["effort"] } : {}), ...(a.model !== undefined ? { model: a.model } : {}) };
+}
+
+/** "effort high (override) · model as the agent", for task text outputs. */
+export function engineOverrideLine(o: TaskEngineOverride | undefined): string {
+  if (!o || (!o.effort && !o.model)) return "engine: effort and model as the agent";
+  return `engine: ${o.effort ? `effort ${o.effort} (override)` : "effort as the agent"} · ${o.model ? `model ${o.model} (override)` : "model as the agent"}`;
+}
+
+const ENGINE_OVERRIDE_HINT = "The effort is one of low, medium, high, xhigh, max; the model must be one the agent's engine takes: polpo_agents_get shows its engine and model, polpo_models_list the models with credentials (\"provider:model\" on Polpo's engine).";
 
 const COMPUTER_HINT = "A task may only run on one of its agent's computers: polpo_agents_get shows them (computers, defaultComputer), polpo_computers_list every computer; add one to the agent with polpo_agent_update first.";
 
@@ -302,6 +327,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(t.origin ? [`started by trigger ${t.origin.triggerName ?? t.origin.triggerId} [${t.origin.triggerId}], delivery ${t.origin.deliveryId} (polpo_trigger_deliveries)`] : []),
       ...(t.toolScope ? [`tools: ${describeTaskToolScope(t.toolScope)}${t.toolScopeStale?.length ? ` · stale: ${t.toolScopeStale.join("; ")}` : ""}`] : []),
       ...(t.sandbox?.computer ? [`computer: ${t.sandbox.computer} (chosen for this task)`] : []),
+      engineOverrideLine(t.engineOverride),
       `created ${t.createdAt ?? "?"} · updated ${t.updatedAt ?? "?"}`,
       "",
       short(t.description, 2000),
@@ -343,11 +369,13 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       side_effects: z.boolean().optional().describe("true if it does something irreversible (sends, pays, deletes): it is then never retried automatically"),
       draft: z.boolean().optional().describe("true to create it without starting it (polpo_task_update with start: true starts it)"),
       computer: computerInput,
+      ...engineOverrideInput,
       ...toolScopeInput,
     },
     outputSchema: { task: looseObject },
     annotations: WRITE,
-  }, async ({ max_retries, max_duration_minutes, side_effects, computer, connectors, connector_tools, allowed_tools, ...rest }) => {
+  }, async ({ max_retries, max_duration_minutes, side_effects, computer, effort, model, connectors, connector_tools, allowed_tools, ...rest }) => {
+    const engineOverride = engineOverrideFromArgs({ effort, model });
     const toolScope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
     const sandbox = sandboxFromArgs(computer);
     const missing = await unknownAgents(deps, [rest.assignTo]);
@@ -359,22 +387,24 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(side_effects !== undefined ? { sideEffects: side_effects } : {}),
       ...(toolScope ? { toolScope } : {}),
       ...(sandbox ? { sandbox } : {}),
+      ...(engineOverride ? { engineOverride } : {}),
     });
     if (!r.ok) {
       if (r.code === "INVALID_TOOL_SCOPE") return apiError(r, "Creating the task", TOOL_SCOPE_HINT);
       if (r.code === "INVALID_COMPUTER") return apiError(r, "Creating the task", COMPUTER_HINT);
+      if (r.code === "INVALID_ENGINE_OVERRIDE") return apiError(r, "Creating the task", ENGINE_OVERRIDE_HINT);
       if (r.status === 409) return fail(`${r.error}: give it another title, or use the existing task (polpo_tasks_list with text).`);
       if (r.code === "UNKNOWN_DEPENDENCY") return apiError(r, "Creating the task", "Find the ids with polpo_tasks_list; a task waits for every task in dependsOn.");
       if (/agent/i.test(r.error)) return apiError(r, "Creating the task", "Check the agent's name with polpo_agents_list.");
       return apiError(r, "Creating the task");
     }
     const t = r.data as FullTask;
-    return ok(`Created task ${t.id} [${t.status}] ${t.title} → ${t.assignTo}${t.sandbox?.computer ? ` on ${t.sandbox.computer}` : ""}${t.toolScope ? ` (tools ${describeTaskToolScope(t.toolScope)})` : ""}. Follow it with polpo_task_wait.`, { task: r.data as Record<string, unknown> });
+    return ok(`Created task ${t.id} [${t.status}] ${t.title} → ${t.assignTo}${t.sandbox?.computer ? ` on ${t.sandbox.computer}` : ""}${t.engineOverride ? ` (engine override: ${describeTaskEngineOverride(t.engineOverride)})` : ""}${t.toolScope ? ` (tools ${describeTaskToolScope(t.toolScope)})` : ""}. Follow it with polpo_task_wait.`, { task: r.data as Record<string, unknown> });
   });
 
   tool("tasks", "polpo_task_update", {
     title: "Update a task",
-    description: "Change a task's description, agent, retries, side-effects flag, computer (default_computer goes back to the agent's default) or tool scope (connectors, connector_tools, allowed_tools; inherit_tools drops it), or start a draft. Only the fields given change; "
+    description: "Change a task's description, agent, retries, side-effects flag, computer (default_computer goes back to the agent's default), engine override (effort and/or model for this task only; inherit_engine goes back to the agent's) or tool scope (connectors, connector_tools, allowed_tools; inherit_tools drops it), or start a draft. Only the fields given change; "
       + "the result lists what changed. A running task keeps its current run: use polpo_task_direct to steer it.",
     inputSchema: {
       id: z.string().min(1).describe("The task's id"),
@@ -385,12 +415,14 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       start: z.boolean().optional().describe("true to start a draft task (it becomes pending)"),
       computer: computerInput,
       default_computer: z.boolean().optional().describe("true to drop the task's own computer: it runs on its agent's default computer again"),
+      ...engineOverrideInput,
+      inherit_engine: z.boolean().optional().describe("true to drop the task's engine override: its runs use the agent's effort and model again"),
       ...toolScopeInput,
       inherit_tools: z.boolean().optional().describe("true to drop the task's tool scope: it uses everything its agent has again"),
     },
     outputSchema: { task: looseObject, changed: z.array(z.string()) },
     annotations: UPDATE,
-  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, connectors, connector_tools, allowed_tools, inherit_tools }) => {
+  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
     const sandbox = default_computer ? null : sandboxFromArgs(computer);
     // any of connectors / connector_tools / allowed_tools replaces the task's whole tool scope
     const toolScope = inherit_tools ? null : toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
@@ -406,12 +438,14 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(toolScope !== undefined ? { toolScope } : {}),
       // only the computer changes: the task's other sandbox settings stay
       ...(sandbox !== undefined ? { sandbox: withComputer(before.task.sandbox, sandbox?.computer) } : {}),
+      // effort / model change only what is given (the other stays); inherit_engine drops both
+      ...(inherit_engine ? { engineOverride: null } : engineOverrideFromArgs({ effort, model }, before.task.engineOverride) ? { engineOverride: engineOverrideFromArgs({ effort, model }, before.task.engineOverride) } : {}),
     };
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, connectors, connector_tools, allowed_tools, inherit_tools.");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
     const missing = await unknownAgents(deps, [assignTo]);
     if (missing) return fail(missing);
     const r = await apiSend(deps, "PATCH", `/tasks/${enc(id)}`, body);
-    if (!r.ok) return apiError(r, `Updating task ${id}`, r.code === "INVALID_TOOL_SCOPE" ? TOOL_SCOPE_HINT : r.code === "INVALID_COMPUTER" ? COMPUTER_HINT : /agent/i.test(r.error) ? "Check the agent's name with polpo_agents_list." : undefined);
+    if (!r.ok) return apiError(r, `Updating task ${id}`, r.code === "INVALID_TOOL_SCOPE" ? TOOL_SCOPE_HINT : r.code === "INVALID_COMPUTER" ? COMPUTER_HINT : r.code === "INVALID_ENGINE_OVERRIDE" ? ENGINE_OVERRIDE_HINT : /agent/i.test(r.error) ? "Check the agent's name with polpo_agents_list." : undefined);
     const after = (r.data ?? {}) as FullTask;
     const fields: Array<[string, unknown, unknown]> = [
       ["description", before.task.description, after.description], ["assignTo", before.task.assignTo, after.assignTo],
@@ -421,6 +455,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     const changed = fields.filter(([, a, b]) => b !== undefined && JSON.stringify(a) !== JSON.stringify(b)).map(([k]) => k);
     if (toolScope !== undefined && JSON.stringify(before.task.toolScope ?? null) !== JSON.stringify(after.toolScope ?? null)) changed.push("toolScope");
     if (sandbox !== undefined && (before.task.sandbox?.computer ?? null) !== (after.sandbox?.computer ?? null)) changed.push("computer");
+    if (JSON.stringify(before.task.engineOverride ?? null) !== JSON.stringify(after.engineOverride ?? null)) changed.push("engineOverride");
     return ok(changed.length ? `Updated ${id}: ${changed.join(", ")}.` : `Nothing changed on ${id} (the values were the same).`, { task: after as Record<string, unknown>, changed });
   });
 

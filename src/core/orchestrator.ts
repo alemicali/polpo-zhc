@@ -34,6 +34,7 @@ import { agentHarnessBudgetUsd, computeMissionCost, plannedAgentsOf, summarizeMi
 import { taskApprovals, type TaskApproval } from "@polpo-ai/core";
 import { buildApprovalContext, type ApprovalContext } from "@polpo-ai/core";
 import { requireTaskSandbox, taskComputerProblem, TaskComputerError, type SandboxSettings } from "@polpo-ai/core";
+import { applyTaskEngineOverride, requireTaskEngineOverride, taskEngineOverrideProblem, TaskEngineOverrideError, type TaskEngineOverride } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
 import { TypedEmitter, currentEventOrigin, withEventOrigin } from "./events.js";
 
@@ -329,6 +330,8 @@ export class Orchestrator extends TypedEmitter {
     let agent: AgentConfig | undefined = run.config?.agent;
     if (!agent && task) agent = (await this.agentVersions?.resolve(run.agentName, task.agentVersion).catch(() => undefined))?.agent;
     if (!agent) agent = await this.agentStore.getAgent(run.agentName);
+    // the task's engine override (effort / model), like the runner applies it
+    if (agent && task?.engineOverride && !run.config?.agent) agent = applyTaskEngineOverride(agent, task.engineOverride);
     if (!agent || !task?.toolScope || run.config?.agent) return agent;
     const { scopedAgentForRun } = await import("./task-tool-scope.js");
     return scopedAgentForRun({ agent, task, polpoDir: this.polpoDir });
@@ -1700,6 +1703,11 @@ export class Orchestrator extends TypedEmitter {
      * ("host" included) or "ephemeral". TaskComputerError when the agent may not use it.
      */
     sandbox?: SandboxSettings | null;
+    /**
+     * Reasoning effort and/or model for its runs, on top of the agent's engine settings (absent:
+     * the agent's). TaskEngineOverrideError when the agent's engine does not accept it.
+     */
+    engineOverride?: TaskEngineOverride | null;
   }): Promise<Task> {
     const { toolScope, ...given } = opts;
     // the member this work is for: given, or the person whose call (dashboard, API, Polpo's chat) created it
@@ -1755,6 +1763,42 @@ export class Orchestrator extends TypedEmitter {
     const agent = (await this.getAgents()).find((a) => a.name === task.assignTo);
     const sandbox = value === null || value === undefined ? undefined : requireTaskSandbox(agent, value, task.assignTo);
     return this.getStore().updateTask(taskId, { sandbox });
+  }
+
+  /**
+   * Set or clear (null) a task's engine override (reasoning effort and/or model). Validated against
+   * the engine of the agent config its runs resolve (TaskEngineOverrideError). A running task keeps
+   * its current run; the next one (retry, fix, continuation) uses it.
+   */
+  async updateTaskEngineOverride(taskId: string, value: unknown): Promise<Task> {
+    return this.engine.updateTaskEngineOverride(taskId, value);
+  }
+
+  /**
+   * Reject a mission document whose tasks carry an engine override their agent's engine does not
+   * accept (the effort enum, a model id that engine takes). A playbook's {{param}} placeholders are
+   * already filled in here; an empty value or "inherit" means the agent's own.
+   */
+  private async checkMissionEngineOverrides(data: string | undefined): Promise<void> {
+    if (!data) return;
+    let doc: { tasks?: Array<{ title?: string; assignTo?: string; engineOverride?: unknown }>; team?: Array<{ name?: string; engine?: unknown }> };
+    try { doc = JSON.parse(data); } catch { return; }
+    const tasks = Array.isArray(doc?.tasks) ? doc.tasks : [];
+    if (!tasks.some((t) => t?.engineOverride !== undefined && t?.engineOverride !== null)) return;
+    const agents = await this.getAgents();
+    // a mission's own volatile team (created when it runs) counts too
+    const team = Array.isArray(doc.team) ? doc.team.filter((a) => a && typeof a.name === "string") as Array<{ name: string; engine?: unknown }> : [];
+    const problems: string[] = [];
+    for (const t of tasks) {
+      if (t?.engineOverride === undefined || t.engineOverride === null) continue;
+      // a task without assignTo goes to the first agent (see executeMission)
+      const ref: { name: string; ref?: string } = t.assignTo ? parseAgentRef(t.assignTo) : { name: agents[0]?.name ?? "" };
+      let agent: AgentConfig | { name: string; engine?: unknown } | undefined = team.find((a) => a.name === ref.name);
+      if (!agent) agent = (await this.agentVersions?.resolve(ref.name, ref.ref).catch(() => undefined))?.agent ?? agents.find((a) => a.name === ref.name);
+      const p = taskEngineOverrideProblem(agent, t.engineOverride, { agentName: ref.name, missingProviderKeys: (specs) => validateProviderKeys(specs) });
+      if (p) problems.push(`task "${t.title ?? "?"}": ${p}`);
+    }
+    if (problems.length) throw new TaskEngineOverrideError(problems.join("; "));
   }
 
   /** Reject a mission document whose tasks name a computer their agent may not use. */
@@ -2417,6 +2461,7 @@ export class Orchestrator extends TypedEmitter {
   async saveMission(opts: { data: string; prompt?: string; name?: string; status?: MissionStatus; notifications?: ScopedNotificationRules; budgetUsd?: number; owner?: string; origin?: WorkOrigin }): Promise<Mission> {
     await this.checkMissionToolScopes(opts.data);
     await this.checkMissionComputers(opts.data);
+    await this.checkMissionEngineOverrides(opts.data);
     // its owner: the member who creates it (its schedule's runs are their work)
     const owner = opts.owner ?? originMember();
     return this.engine.saveMission({ ...opts, ...(owner ? { owner } : {}) });
@@ -2455,6 +2500,7 @@ export class Orchestrator extends TypedEmitter {
   async updateMission(missionId: string, updates: Partial<Omit<Mission, "id">>): Promise<Mission> {
     await this.checkMissionToolScopes(updates.data);
     await this.checkMissionComputers(updates.data);
+    await this.checkMissionEngineOverrides(updates.data);
     // a schedule belongs to the member who sets it: its runs are their work
     const member = updates.schedule && !("owner" in updates) ? originMember() : undefined;
     return this.engine.updateMission(missionId, member ? { ...updates, owner: member } : updates);
@@ -2463,12 +2509,14 @@ export class Orchestrator extends TypedEmitter {
 
   // ─── Atomic Mission Data Operations (delegates to OrchestratorEngine → MissionExecutor) ──
 
-  async addMissionTask(missionId: string, task: { title: string; description: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("@polpo-ai/core").TaskToolScope | null }): Promise<Mission> {
+  async addMissionTask(missionId: string, task: { title: string; description: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("@polpo-ai/core").TaskToolScope | null; engineOverride?: TaskEngineOverride | null }): Promise<Mission> {
     if (task.toolScope) task = { ...task, toolScope: await requireTaskToolScope(this.toolScopeHost(), task.assignTo, task.toolScope, { live: true }) ?? null };
     if (task.toolScope === null) { const { toolScope: _drop, ...rest } = task; task = rest; }
+    if (task.engineOverride) task = { ...task, engineOverride: await this.missionTaskEngineOverride(missionId, task.assignTo, task.engineOverride) ?? null };
+    if (task.engineOverride === null) { const { engineOverride: _drop, ...rest } = task; task = rest; }
     return this.engine.addMissionTask(missionId, task);
   }
-  async updateMissionTask(missionId: string, taskTitle: string, updates: { title?: string; description?: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("@polpo-ai/core").TaskToolScope | null }): Promise<Mission> {
+  async updateMissionTask(missionId: string, taskTitle: string, updates: { title?: string; description?: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("@polpo-ai/core").TaskToolScope | null; engineOverride?: TaskEngineOverride | null }): Promise<Mission> {
     if (updates.toolScope) {
       // checked against the agent it will have: the new one, else the task's current one
       let agent = updates.assignTo;
@@ -2478,7 +2526,33 @@ export class Orchestrator extends TypedEmitter {
       }
       updates = { ...updates, toolScope: await requireTaskToolScope(this.toolScopeHost(), agent, updates.toolScope, { live: true }) ?? null };
     }
+    if (updates.engineOverride) {
+      // checked against the agent it will have: the new one, else the task's current one
+      let agent = updates.assignTo;
+      if (!agent) {
+        const mission = await this.getMission(missionId);
+        try { agent = (JSON.parse(mission?.data ?? "{}") as { tasks?: Array<{ title?: string; assignTo?: string }> }).tasks?.find((t) => t.title === taskTitle)?.assignTo; } catch { /* checked by the executor */ }
+      }
+      updates = { ...updates, engineOverride: await this.missionTaskEngineOverride(missionId, agent, updates.engineOverride) ?? null };
+    }
     return this.engine.updateMissionTask(missionId, taskTitle, updates);
+  }
+
+  /**
+   * A mission task's engine override checked against its agent (assignTo, "name@1.2.0" pinned;
+   * none: the first agent, as executeMission does; the mission's own volatile team counts too).
+   */
+  private async missionTaskEngineOverride(missionId: string, assignTo: string | undefined, value: unknown): Promise<TaskEngineOverride | undefined> {
+    const agents = await this.getAgents();
+    const ref: { name: string; ref?: string } = assignTo ? parseAgentRef(assignTo) : { name: agents[0]?.name ?? "" };
+    let agent: { name: string; engine?: unknown } | undefined;
+    try {
+      const team = (JSON.parse((await this.getMission(missionId))?.data ?? "{}") as { team?: Array<{ name?: string; engine?: unknown }> }).team;
+      const member = Array.isArray(team) ? team.find((a) => a?.name === ref.name) : undefined;
+      if (member) agent = { name: ref.name, engine: member.engine };
+    } catch { /* no team */ }
+    agent ??= (await this.agentVersions?.resolve(ref.name, ref.ref).catch(() => undefined))?.agent ?? agents.find((a) => a.name === ref.name);
+    return requireTaskEngineOverride(agent, value, ref.name, { missingProviderKeys: (specs) => validateProviderKeys(specs) });
   }
   async removeMissionTask(missionId: string, taskTitle: string): Promise<Mission> {
     return this.engine.removeMissionTask(missionId, taskTitle);

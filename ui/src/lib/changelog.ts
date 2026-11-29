@@ -32,6 +32,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-task-engine-override",
+    date: "2026-11-29",
+    kind: "new",
+    title: "Ragionamento e modello per singolo task",
+    summary: "Un task può usare un ragionamento o un modello diversi da quelli del suo agente; senza scelta resta tutto come l'agente.",
+    body: [
+      "- **Motore del task**: nella pagina del task, accanto al computer, scegli il **ragionamento** (low, medium, high, xhigh, max) e/o il **modello** solo per quel task. «Come l'agente» è il valore predefinito: senza scelta il task usa esattamente le impostazioni del suo agente (o della versione a cui è fissato).",
+      "- Vale per ogni motore: quello di Polpo (modello e livello di ragionamento), Claude Code, Codex e OpenCode, e il motore CLI. Il modello si sceglie tra quelli del provider dell'agente; un valore che il motore dell'agente non accetta viene rifiutato con un messaggio chiaro.",
+      "- **Missioni e playbook**: ogni task del piano può avere il suo `engineOverride`, anche con i parametri del playbook (`{{effort}}`); nelle schede dei task della missione e del playbook c'è lo stesso controllo.",
+      "- I nuovi tentativi e le continuazioni lo mantengono; ogni esecuzione registra il modello e il ragionamento usati davvero, e i costi per modello continuano a funzionare.",
+      "- Anche da API (`engineOverride`, `inheritEngine`), MCP (`effort`, `model`, `inherit_engine` su `polpo_task_create` / `polpo_task_update` e sui task delle missioni), nella chat con Polpo e negli SDK.",
+    ].join("\n"),
+    highlight: true,
+  },
+  {
     id: "2026-11-29-costs",
     date: "2026-11-29",
     kind: "new",

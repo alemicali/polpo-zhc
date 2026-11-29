@@ -21,6 +21,8 @@ export interface MissionTaskDef {
   maxRetries?: number;
   maxDuration?: number;
   retryPolicy?: { escalateAfter?: number; fallbackAgent?: string; escalateModel?: string };
+  /** Reasoning effort and/or model for this task's runs over its agent's (a playbook may use {{param}}). */
+  engineOverride?: { effort?: string; model?: string };
 }
 
 export interface MissionCheckpointDef {
