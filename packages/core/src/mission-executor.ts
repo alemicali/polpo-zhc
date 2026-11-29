@@ -1138,6 +1138,8 @@ export class MissionExecutor {
         retryPolicy: t.retryPolicy,
         notifications: t.notifications,
         sideEffects: t.sideEffects,
+        // this run activates the mission itself once its tasks exist (from draft, failed, cancelled...)
+        missionRun: true,
         ...(normalizeTaskToolScope(t.toolScope) ? { toolScope: normalizeTaskToolScope(t.toolScope) } : {}),
         ...(opts.requestedBy ? { requestedBy: opts.requestedBy.toLowerCase() } : {}),
         // what started this run (a trigger's delivery), else what started the mission

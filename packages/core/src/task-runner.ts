@@ -93,7 +93,9 @@ export class TaskRunner {
       const task = await this.ctx.registry.getTask(run.taskId);
       // A paused task: the run its pause stopped ends as "paused", never as a result (no review,
       // no retry). Its session and outcomes stay: resuming continues it.
-      if (task?.status === "paused") {
+      // The same for the run a pause stopped when the task was resumed before this tick collected
+      // it (its continuation is queued, or it starts fresh): it is not a result of the resumed task.
+      if (task?.status === "paused" || (task?.status === "pending" && task.pause?.runId === run.id)) {
         await this.finishPausedRun(run, task);
         continue;
       }
@@ -637,6 +639,14 @@ export class TaskRunner {
       if ((await this.ctx.registry.getTask(task.id))?.status === "paused") return;
       throw err;
     }
+    // The pause this start began under (if any): preparing the run takes a while (memory, sandbox
+    // volumes, the runner's start), and a pause — even paused and resumed again — meanwhile makes
+    // this start stale. Its run must not go on behind the resumed (pending) task.
+    const startMark = (await this.ctx.registry.getTask(task.id))?.pause?.at;
+    const superseded = async (): Promise<Task | undefined | false> => {
+      const now = await this.ctx.registry.getTask(task.id);
+      return !now || now.status !== "in_progress" || now.pause?.at !== startMark ? now : false;
+    };
 
     // Set phase if not already set (new tasks start in execution phase)
     if (!task.phase) {
@@ -820,6 +830,13 @@ export class TaskRunner {
       ...(await this.agentLinesFor(agent.name)),
     };
 
+    // paused (or paused and resumed) while the run was being prepared: no runner. A paused task
+    // starts fresh on resume (its pause stopped no run); a resumed one is pending for the next tick.
+    if ((await superseded()) !== false) {
+      this.ctx.emitter.emit("log", { level: "info", message: `[${task.id}] Start abandoned: the task was paused while it was starting` });
+      return;
+    }
+
     try {
       const spawnResult = await this.ctx.spawner.spawn(runnerConfig);
 
@@ -840,12 +857,19 @@ export class TaskRunner {
 
       // Paused while the runner was starting (no run to stop yet): stop it now, as the pause would
       // have. The run ends as "paused" and resuming continues it.
-      const now2 = await this.ctx.registry.getTask(task.id);
-      if (now2?.status === "paused") {
+      const now2 = await superseded();
+      if (now2 && now2.status === "paused") {
         if (now2.pause && !now2.pause.runId) {
           await this.ctx.registry.updateTask(task.id, { pause: { ...now2.pause, runId } }).catch(() => undefined);
         }
         try { this.ctx.spawner.kill(spawnResult.pid); } catch { /* already gone */ }
+      } else if (now2 !== false) {
+        // Paused and already resumed (pending again), or killed, while the runner was starting:
+        // this run is stale. Left running it held the task — the tick skips a task with a running
+        // run — so the resumed task stayed pending, never scheduled. Stop it and drop its record:
+        // a pending task is started afresh by the next tick.
+        await this.discardStaleRun(runId, task.id, spawnResult.pid);
+        return;
       }
 
       // where and with what this run executes (no secrets): the task keeps one entry per run
@@ -879,6 +903,27 @@ export class TaskRunner {
       this.ctx.emitter.emit("log", { level: "error", message: `[${task.id}] Failed to spawn runner: ${message}` });
       await this.ctx.registry.transition(task.id, "failed");
     }
+  }
+
+  /**
+   * A run started for a task that was paused and resumed (or killed) while the runner was starting:
+   * stop the runner, give back what it may have claimed (a continuation runs with the next run),
+   * and drop its record so the tick does not see the task as running.
+   */
+  private async discardStaleRun(runId: string, taskId: string, pid: number): Promise<void> {
+    try { this.ctx.spawner.kill(pid); } catch { /* already gone */ }
+    const controls = this.ctx.taskControlStore;
+    if (controls) {
+      try {
+        for (const d of await controls.listDirections(taskId)) {
+          if (d.runId !== runId || (d.status !== "queued" && d.status !== "delivered")) continue;
+          if (d.mode === "continue") await controls.requeueDirection(d.id);
+          else await controls.failDirection(d.id, "Runner stopped before the direction was applied");
+        }
+      } catch { /* best effort */ }
+    }
+    await this.ctx.runStore.deleteRun(runId);
+    this.ctx.emitter.emit("log", { level: "info", message: `[${taskId}] Run ${runId} discarded: the task was paused and resumed while it was starting` });
   }
 
   private killOrphanProcess(pid: number, agentName: string): void {

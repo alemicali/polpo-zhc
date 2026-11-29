@@ -206,6 +206,67 @@ describe("a continuation reopens the task's finished mission", () => {
     expect(await controls.listDirections(task.id)).toEqual([]);
   });
 
+  // Seen live: a "redo" task added to the group of a completed mission stayed pending for ever
+  // (the tick never starts a pending task of a completed mission) and was then failed as a deadlock.
+  it("a task added to a completed mission's group reopens it and runs; the mission completes again after", async () => {
+    const { missionId } = await finishedMission("done");
+    const redo = await orchestrator.addTask({ title: "Redo the hero", description: "Redo it", assignTo: "agent-1", group: "Sito · test" });
+    expect(await missionStatus(missionId)).toBe("active");
+    await orchestrator.tick();
+    expect(spawned.map((s) => s.taskId)).toEqual([redo.id]);
+    expect(await statusOf(redo.id)).toBe("in_progress");
+    await finishRun(spawned[0]!.runId, 0);
+    await tickUntil(async () => (await missionStatus(missionId)) === "completed");
+    expect(await statusOf(redo.id)).toBe("done");
+  });
+
+  it("a draft added to a failed mission does not reopen it until it is started (update_task start: true)", async () => {
+    const { missionId } = await finishedMission("failed");
+    const draft = await orchestrator.addTask({ title: "Later", description: "x", assignTo: "agent-1", group: "Sito · test", draft: true });
+    expect(draft.status).toBe("draft");
+    expect(await missionStatus(missionId)).toBe("failed");
+
+    // starting the draft (update_task start: true) reopens it
+    const out = await executeOrchestratorTool("update_task", { taskId: draft.id, start: true }, orchestrator as never);
+    expect(out).toContain("started (draft → pending)");
+    expect(await statusOf(draft.id)).toBe("pending");
+    expect(await missionStatus(missionId)).toBe("active");
+    await orchestrator.tick();
+    expect(spawned.map((s) => s.taskId)).toEqual([draft.id]);
+  });
+
+  it("starting a draft of a completed mission through the engine reopens it", async () => {
+    const { missionId } = await finishedMission("done");
+    const draft = await orchestrator.addTask({ title: "Later", description: "x", assignTo: "agent-1", group: "Sito · test", draft: true });
+    const started = await orchestrator.startDraftTask(draft.id);
+    expect(started.status).toBe("pending");
+    expect(await missionStatus(missionId)).toBe("active");
+    await orchestrator.tick();
+    expect(spawned.map((s) => s.taskId)).toEqual([draft.id]);
+  });
+
+  it("a cancelled mission refuses a new task and the start of a draft", async () => {
+    const { missionId } = await finishedMission("done");
+    const draft = await orchestrator.addTask({ title: "Later", description: "x", assignTo: "agent-1", group: "Sito · test", draft: true });
+    await orchestrator.updateMission(missionId, { status: "cancelled" });
+    await expect(orchestrator.addTask({ title: "Redo", description: "x", assignTo: "agent-1", group: "Sito · test" }))
+      .rejects.toThrow(/Cannot add a task to mission "Sito · test": the mission was cancelled/);
+    expect((await store.getAllTasks()).some((t) => t.title === "Redo")).toBe(false);
+    await expect(orchestrator.startDraftTask(draft.id)).rejects.toThrow(/cancelled/);
+    expect(await statusOf(draft.id)).toBe("draft");
+    expect(await missionStatus(missionId)).toBe("cancelled");
+  });
+
+  it("running a failed mission again is not a reopen (the run activates it itself)", async () => {
+    const { missionId } = await finishedMission("failed");
+    const updates: string[] = [];
+    orchestrator.on("mission:updated", (e) => updates.push(`${e.prevStatus}→${e.status}`));
+    const { tasks } = await orchestrator.executeMission(missionId);
+    expect(tasks).toHaveLength(1);
+    expect(await missionStatus(missionId)).toBe("active");
+    expect(updates.filter((u) => u.endsWith("→active"))).toHaveLength(1);
+  });
+
   it("the chat tool says the mission was reopened", async () => {
     const { task } = await finishedMission("done");
     const out = await executeOrchestratorTool("send_task_direction", { taskId: task.id, message: "Go on", mode: "continue" }, orchestrator as never);
