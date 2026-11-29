@@ -14,6 +14,7 @@ import { WebhookChannel } from "./channels/webhook.js";
 import { WhatsAppChannel } from "./channels/whatsapp.js";
 import { PushChannel } from "./channels/push.js";
 import { ExpoPushChannel } from "./channels/expo-push.js";
+import type { PushHints } from "./push-payload.js";
 import { WaBusinessChannel } from "./channels/whatsapp-business.js";
 import { waBusinessServiceFor } from "./whatsapp-business-service.js";
 import { slackPosterFor } from "./slack-service.js";
@@ -54,8 +55,15 @@ export class NotificationRouter {
   private scopeResolver?: (data: unknown) => { taskNotifications?: ScopedNotificationRules; missionNotifications?: ScopedNotificationRules } | undefined | Promise<{ taskNotifications?: ScopedNotificationRules; missionNotifications?: ScopedNotificationRules } | undefined>;
 
   private polpoDir?: string;
+  /** Optional callback giving native pushes their badge (pending count) and the options of what is asked. */
+  private pushHintsResolver?: (event: string, data: unknown) => PushHints | undefined | Promise<PushHints | undefined>;
 
   constructor(private emitter: TypedEmitter) {}
+
+  /** Set a callback that resolves push hints (app-icon badge, choices) for native push channels. */
+  setPushHintsResolver(resolver: (event: string, data: unknown) => PushHints | undefined | Promise<PushHints | undefined>): void {
+    this.pushHintsResolver = resolver;
+  }
 
   /** Set a callback that resolves task outcomes by taskId.
    *  Used when the event payload doesn't include outcomes directly (e.g. approval:requested). */
@@ -767,7 +775,10 @@ export class NotificationRouter {
         return new PushChannel(config, this.polpoDir);
       case "expo-push":
         if (!this.polpoDir) throw new Error("Expo push channel requires polpoDir (pass it via init())");
-        return new ExpoPushChannel(expoTokenStoreFor(this.polpoDir));
+        // hints read lazily: the resolver is set after the channels are created
+        return new ExpoPushChannel(expoTokenStoreFor(this.polpoDir), {
+          hints: (n) => this.pushHintsResolver?.(n.sourceEvent, n.sourceData),
+        });
       default:
         throw new Error(`Unknown channel type: ${config.type}`);
     }

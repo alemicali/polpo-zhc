@@ -611,7 +611,7 @@ export class MissionExecutor {
     this.cpState.definitions[group] = [...defs, cp];
     this.cpState.resumed = this.cpState.resumed.filter((k) => k !== `${group}:${cp.name}`);
     await this.cpStore.save(this.cpState);
-    this.ctx.emitter.emit("decision:node", { group, missionId: st.missionId, node: d.name, status: "awaiting", suggested, ...(r.id ? { decisionId: r.id } : {}), reason: unsure });
+    this.ctx.emitter.emit("decision:node", { group, missionId: st.missionId, node: d.name, status: "awaiting", suggested, branches: Object.keys(d.branches), ...(r.id ? { decisionId: r.id } : {}), reason: unsure });
   }
 
   /**

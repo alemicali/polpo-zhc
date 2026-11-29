@@ -46,6 +46,20 @@ export const CHANGELOG: ChangelogEntry[] = [
     ].join("\n"),
   },
   {
+    id: "2026-11-29-mobile-push-actions",
+    date: "2026-11-29",
+    kind: "improved",
+    title: "Notifiche sull'app: approva, rifiuta e scegli dal telefono",
+    summary: "Le notifiche dell'app Polpo aprono la cosa giusta, mostrano quante richieste ti aspettano e, per approvazioni e decisioni, hanno i pulsanti.",
+    body: [
+      "- **Approva o rifiuta dalla notifica**: tieni premuta la notifica di un'approvazione. Approva chiede Face ID o il codice se il telefono è bloccato; Rifiuta apre l'app per scrivere il motivo.",
+      "- **Scegli un'opzione**: se l'agente ti chiede di scegliere (A, B, C) o una missione aspetta una decisione, ogni opzione ha il suo pulsante e il testo le elenca.",
+      "- **Si apre la cosa giusta**: ogni notifica porta al task, alla missione, all'approvazione, al trigger o alla pagina di cui parla.",
+      "- **Il numero sull'icona** è quante approvazioni e decisioni aspettano te.",
+      "- Guida: docs/mobile-push.md.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-computer-images",
     date: "2026-11-29",
     kind: "new",

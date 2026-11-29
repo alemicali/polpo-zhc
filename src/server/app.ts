@@ -2269,6 +2269,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
 
   authed.route("/expo-push", expoPushRoutes(() => ({
     polpoDir: o.getPolpoDir(),
+    pushHints: (event: string, data: unknown) => o.pushHints(event, data),
   })));
 
   authed.route("/whatsapp", whatsappRoutes(() => ({

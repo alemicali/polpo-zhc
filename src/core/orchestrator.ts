@@ -1308,6 +1308,7 @@ export class Orchestrator extends TypedEmitter {
       // Attach persistent notification store
       const notifStore = ctx.notificationStore ?? new FileNotificationStore(this.polpoDir);
       this.notificationRouter.setStore(notifStore);
+      this.notificationRouter.setPushHintsResolver((event, data) => this.pushHints(event, data));
       this.notificationRouter.start();
 
       // Set scope resolver so the router can resolve task/mission-level notification rules
@@ -1889,6 +1890,27 @@ export class Orchestrator extends TypedEmitter {
   async getApprovalRequest(id: string): Promise<ApprovalRequest | undefined> {
     return this.engine.getApprovalRequest(id);
   }
+  /**
+   * What a native push needs besides its text: the app-icon badge (pending approvals plus decision
+   * nodes waiting for a person) and, for an approval that asks to pick an option, its options.
+   */
+  async pushHints(event: string, data: unknown): Promise<{ badge?: number; choices?: Array<{ key: string; label: string; recommended?: boolean }> }> {
+    const out: { badge?: number; choices?: Array<{ key: string; label: string; recommended?: boolean }> } = {};
+    try {
+      const pending = (await this.getPendingApprovals()).length;
+      const awaiting = this.getDecisionNodes().filter((n) => n.status === "awaiting").length;
+      out.badge = pending + awaiting;
+    } catch { /* no badge */ }
+    const requestId = data && typeof data === "object" ? (data as { requestId?: unknown }).requestId : undefined;
+    if (event === "approval:requested" && typeof requestId === "string") {
+      const ctx = await this.getApprovalContext(requestId).catch(() => undefined);
+      if (ctx?.decision.kind === "choice") {
+        out.choices = ctx.decision.options.map((o) => ({ key: o.key, label: o.label, ...(o.recommended ? { recommended: true } : {}) }));
+      }
+    }
+    return out;
+  }
+
   /**
    * A request with what a person needs to decide it: the live task (or the payload snapshot), its
    * mission and agent, the decision the agent asked for and its outcomes as attachments.
@@ -2860,6 +2882,7 @@ export class Orchestrator extends TypedEmitter {
       this.notificationRouter.init(this.config.settings.notifications, this.polpoDir);
       const notifStore = this.drizzleStores?.notificationStore ?? new FileNotificationStore(this.polpoDir);
       this.notificationRouter.setStore(notifStore);
+      this.notificationRouter.setPushHintsResolver((event, data) => this.pushHints(event, data));
       this.notificationRouter.start();
 
       // Restore scope resolver
