@@ -14,7 +14,7 @@
 import { randomBytes } from "node:crypto";
 import {
   CLAUDE_SUBSCRIPTION_REFUSAL, CODEX_AUTH_JSON_FIELD, CREDENTIAL_NAMES, DEFAULT_AI_GATEWAY_BASE_URL, HARNESS_NAMES, OPENCODE_AI_GATEWAY_PROVIDER, OPENCODE_BEDROCK_PROVIDER,
-  OPENCODE_GATEWAY_PROVIDER, OPENCODE_PROVIDERS, harnessCredentialRef, openCodeModelId, pickCredential, resolveVaultRef,
+  OPENCODE_GATEWAY_PROVIDER, OPENCODE_PROVIDERS, harnessCredentialRef, harnessSettingsForEngine, openCodeModelId, pickCredential, resolveVaultRef,
   type AgentHarnessEngine, type GatewayAuthScheme, type HarnessesSettings, type HarnessGatewaySettings, type OpenCodeHarnessSettings, type OpenCodeKeyHeader,
   type OpenCodeWireFormat, type VaultRef, type VaultStore,
 } from "@polpo-ai/core";
@@ -175,7 +175,8 @@ function sendsOf(format: OpenCodeWireFormat): OpenCodeKeyHeader {
  * custom gateway's key. Everything goes in OpenCode's provider config (resolveOpenCodeConfig).
  */
 async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnessSettings, vault: VaultStore | undefined): Promise<ResolvedHarnessAuth> {
-  const w = "settings.harnesses.opencode";
+  // the agent's own upstream (engine.openCode) replaces the instance setting (h is already it)
+  const w = engine.openCode ? "the agent's engine.openCode" : "settings.harnesses.opencode";
   const mainRef = engine.credentialRef ?? harnessCredentialRef(h);
   const refWhere = engine.credentialRef ? "the agent's engine.credentialRef" : h.gateway ? `${w}.gateway.credentialRef` : `${w}.credentialRef`;
   const g = h.gateway;
@@ -312,7 +313,7 @@ export async function resolveHarnessAuth(
   const name = HARNESS_NAMES[engine.harness];
   if (!settings?.enabled.includes(engine.harness)) throw new HarnessCredentialError(`${name} is not enabled on this instance (Settings → Harnesses)`);
   const w = where(engine.harness);
-  const h = settings[engine.harness];
+  const h = harnessSettingsForEngine(engine, settings);
   if (!h) throw new HarnessCredentialError(`${name} has no settings (${w})`);
   if (engine.harness === "opencode") return resolveOpenCodeAuth(engine, h as OpenCodeHarnessSettings, vault);
   if (h.auth === "bedrock" && engine.harness !== "claude-code") throw new HarnessCredentialError(`${name} has no Bedrock authentication`);

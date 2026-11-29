@@ -81,6 +81,35 @@ describe("OpenCode through MCP", () => {
     expect((await tool("polpo_harnesses_update", { enabled: [], opencode: null })).isError).toBeFalsy();
   });
 
+  it("an agent's own upstream (engine.openCode: the Vercel AI Gateway) through MCP and REST; refusals", async () => {
+    expect((await tool("polpo_harnesses_update", {
+      enabled: ["opencode"], allow_host: true,
+      opencode: { auth: "api-key", provider: "moonshotai", credential_ref: { owner: "agent-1", service: "moonshot" }, model: "kimi-k2-0905-preview" },
+    })).isError).toBeFalsy();
+    const vercel = { owner: "polpo-infra", service: "vercel-ai-gateway" };
+    const set = await tool("polpo_agent_update", { name: "agent-1", engine: { harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway", credentialRef: vercel } } });
+    expect(set.isError).toBeFalsy();
+    expect(set.structuredContent.agent.engine).toMatchObject({ harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway" } });
+    expect(text(await tool("polpo_agent_get", { name: "agent-1" }))).toMatch(/own upstream: ai-gateway/);
+    // the instance setting is untouched
+    expect((await settingsFile()).data.settings.harnesses.opencode).toMatchObject({ auth: "api-key", provider: "moonshotai" });
+    // refused: no model for the agent's own upstream
+    const noModel = await tool("polpo_agent_update", { name: "agent-1", engine: { harness: "opencode", openCode: { auth: "ai-gateway", credentialRef: vercel } } });
+    expect(noModel.isError).toBe(true);
+    expect(text(noModel)).toMatch(/needs a model/);
+
+    // REST: the same engine (the schema keeps openCode)
+    const res = await app.request("/api/v1/agents/agent-1", {
+      method: "PATCH", headers: { authorization: `Bearer ${MCP_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ engine: { harness: "opencode", model: "qwen3-coder", openCode: { auth: "gateway", credentialRef: vercel, gateway: { format: "openai-chat", baseUrl: "https://llm.example.com/v1", authScheme: "bearer" } } } }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.engine).toMatchObject({ harness: "opencode", model: "qwen3-coder", openCode: { auth: "gateway", gateway: { baseUrl: "https://llm.example.com/v1" } } });
+    expect((await tool("polpo_agent_update", { name: "agent-1", engine: "polpo" })).isError).toBeFalsy();
+    expect((await tool("polpo_harnesses_update", { enabled: [], opencode: null })).isError).toBeFalsy();
+  });
+
   it("a Workers AI gateway with its pricing (neuron price, per-model prices); null removes it", async () => {
     const base = { auth: "gateway", gateway: {
       preset: "cloudflare", format: "openai-chat", base_url: "https://api.cloudflare.com/client/v4/accounts/acc/ai/v1", auth_scheme: "bearer",

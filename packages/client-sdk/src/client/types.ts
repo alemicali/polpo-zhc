@@ -268,6 +268,46 @@ export interface AgentCliEngine {
   args?: string[];
 }
 
+/** A vault entry (owner + service): where a credential is, never the credential. */
+export interface HarnessVaultRef { owner: string; service: string }
+
+/**
+ * OpenCode: an agent's own upstream (engine.openCode), in place of settings.harnesses.opencode
+ * (same shape, without model: the model is engine.model or gateway.models.main).
+ */
+export interface OpenCodeEngineSettings {
+  auth: "api-key" | "bedrock" | "ai-gateway" | "gateway";
+  /** api-key: OpenCode's provider id (anthropic, openai, google, xai, openrouter…). */
+  provider?: string;
+  /** The key's vault entry (default: engine.credentialRef). */
+  credentialRef?: HarnessVaultRef;
+  /** ai-gateway: { baseUrl? (default https://ai-gateway.vercel.sh), credentialRef?, pricing? }; gateway: { format, baseUrl, authScheme, headers?, models?, pricing? }. */
+  gateway?: {
+    preset?: string;
+    format?: "anthropic" | "openai-responses" | "openai-chat";
+    baseUrl?: string;
+    credentialRef?: HarnessVaultRef;
+    authScheme?: "x-api-key" | "bearer" | "none";
+    headers?: Array<{ name: string; credentialRef?: HarnessVaultRef; field?: string; prefix?: string; value?: string }>;
+    models?: { main: string; haiku?: string; sonnet?: string; opus?: string };
+    pricing?: { neuronUsdPer1k?: number; models?: Record<string, { inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number }> };
+  };
+  bedrock?: { region: string };
+}
+
+/** An agent's harness engine (agent.engine { harness }): Claude Code, Codex or OpenCode in its computer. */
+export interface AgentHarnessEngine {
+  harness: "claude-code" | "codex" | "opencode";
+  model?: string;
+  permissionMode?: "allow-all" | "allow-edits" | "allow-reads";
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  maxBudgetUsd?: number;
+  /** This agent's own key (cost separation): replaces the harness's API key or gateway key. */
+  credentialRef?: HarnessVaultRef;
+  /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */
+  openCode?: OpenCodeEngineSettings;
+}
+
 /** A CLI account (settings.harnesses.cli.accounts; GET /harnesses/cli/accounts adds report, agents, manageable). */
 export interface CliAccount {
   id: string;
@@ -608,6 +648,8 @@ export interface AgentConfig {
   notifyChannels?: AgentNotifyChannels;
   /** send_notification messages per minute (default 5, at most 60). */
   notifyRateLimit?: number;
+  /** Its engine: "polpo" (default), an official harness, or a CLI on a person's plan. */
+  engine?: "polpo" | AgentHarnessEngine | AgentCliEngine;
 }
 
 /** A notification channel an agent may post to, and the targets it may pick with `to`. */

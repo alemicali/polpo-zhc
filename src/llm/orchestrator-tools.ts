@@ -1017,6 +1017,15 @@ const agentEngineParam = Type.Optional(Type.Union([
     credentialRef: Type.Optional(Type.Object({ owner: Type.String(), service: Type.String() }, {
       description: "This agent's own key (cost separation): a vault entry (owner + service, never the key) that replaces the harness's API key or gateway key",
     })),
+    openCode: Type.Optional(Type.Object({
+      auth: Type.Union([Type.Literal("api-key"), Type.Literal("bedrock"), Type.Literal("ai-gateway"), Type.Literal("gateway")], { description: "ai-gateway: the Vercel AI Gateway; gateway: any gateway; api-key: a provider's key; bedrock: a Bedrock API key" }),
+      provider: Type.Optional(Type.String({ description: "api-key: OpenCode's provider id (anthropic, openai, google, xai, openrouter…)" })),
+      credentialRef: Type.Optional(Type.Object({ owner: Type.String(), service: Type.String() }, { description: "The key's vault entry (default: engine.credentialRef)" })),
+      gateway: Type.Optional(Type.Object({}, { additionalProperties: true, description: "As the harness setting's gateway: ai-gateway { baseUrl? }, gateway { format, baseUrl, authScheme?, headers?, models?, pricing? }" })),
+      bedrock: Type.Optional(Type.Object({ region: Type.String() })),
+    }, {
+      description: "OpenCode only: this agent's own upstream instead of the instance's OpenCode setting (other agents keep theirs). E.g. { auth: \"ai-gateway\", credentialRef: { owner, service } } with model \"moonshotai/kimi-k3\" for the Vercel AI Gateway",
+    })),
   }),
 ], {
   description: "Its engine: \"polpo\" (Polpo's own, the default) or { harness: \"claude-code\" | \"codex\" | \"opencode\", ... }: an official harness that runs the agent's TASKS "

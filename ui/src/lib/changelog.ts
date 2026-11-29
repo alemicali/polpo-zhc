@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-opencode-agent-upstream",
+    date: "2026-11-29",
+    kind: "new",
+    title: "OpenCode: un upstream per ogni agente",
+    summary: "Un agente su OpenCode può usare un suo upstream (per esempio Vercel AI Gateway) senza cambiare quello dell'istanza e degli altri agenti.",
+    body: [
+      "- **Upstream dell'agente**: nella scheda Motore di un agente su OpenCode scegli **Upstream: Own …** (Vercel AI Gateway, un gateway, la chiave di un provider, Bedrock) con la sua chiave dal vault; gli altri agenti restano sull'impostazione dell'istanza.",
+      "- La chiave resta sul server (relay di Polpo), il test di connessione usa l'upstream dell'agente, e i costi vanno al provider giusto (`vercel-ai-gateway`).",
+      "- **Vercel AI Gateway**: Polpo legge dalle sue risposte i token e il costo che il gateway riporta, e lo usa come costo dell'esecuzione.",
+      "- Anche da API (`engine.openCode` su `PATCH /api/v1/agents/:name`), MCP (`polpo_agent_update`), nella chat con Polpo e negli SDK.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-costs-by-provider",
     date: "2026-11-29",
     kind: "new",

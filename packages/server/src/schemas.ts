@@ -610,6 +610,40 @@ const AgentDriveSchema = z.object({
   dayStartsAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
 }).strict();
 
+const HarnessVaultRefSchema = z.object({ owner: z.string().min(1), service: z.string().min(1) });
+
+/**
+ * OpenCode: an agent's own upstream (engine.openCode), in place of settings.harnesses.opencode (same
+ * shape without model; validated by @polpo-ai/core parseAgentEngine). Secrets only as vault references.
+ */
+export const OpenCodeEngineSettingsSchema = z.object({
+  auth: z.enum(["api-key", "bedrock", "ai-gateway", "gateway"]),
+  /** api-key: OpenCode's provider id (anthropic, openai, google, xai, openrouter...). */
+  provider: z.string().optional(),
+  /** The key's vault entry (default: engine.credentialRef). */
+  credentialRef: HarnessVaultRefSchema.optional(),
+  /** ai-gateway: { baseUrl?, credentialRef?, pricing? }; gateway: { format, baseUrl, credentialRef?, authScheme, headers?, models?, pricing? }. */
+  gateway: z.object({
+    preset: z.enum(["vercel", "cloudflare", "openrouter", "litellm", "portkey", "kong", "custom"]).optional(),
+    format: z.enum(["anthropic", "openai-responses", "openai-chat"]).optional(),
+    baseUrl: z.string().optional(),
+    credentialRef: HarnessVaultRefSchema.optional(),
+    authScheme: z.enum(["x-api-key", "bearer", "none"]).optional(),
+    headers: z.array(z.object({
+      name: z.string().min(1), credentialRef: HarnessVaultRefSchema.optional(), field: z.string().optional(), prefix: z.string().optional(), value: z.string().optional(),
+    })).optional(),
+    models: z.object({ main: z.string(), haiku: z.string().optional(), sonnet: z.string().optional(), opus: z.string().optional() }).optional(),
+    pricing: z.object({
+      neuronUsdPer1k: z.number().nonnegative().optional(),
+      models: z.record(z.string(), z.object({
+        inputPerM: z.number().nonnegative(), outputPerM: z.number().nonnegative(),
+        cacheReadPerM: z.number().nonnegative().optional(), cacheWritePerM: z.number().nonnegative().optional(),
+      })).optional(),
+    }).optional(),
+  }).optional(),
+  bedrock: z.object({ region: z.string() }).optional(),
+});
+
 /** An agent's engine: "polpo" or an official agent harness (see @polpo-ai/core harnesses.ts). */
 export const AgentEngineSchema = z.union([
   z.literal("polpo"),
@@ -621,6 +655,8 @@ export const AgentEngineSchema = z.union([
     maxBudgetUsd: z.number().positive().max(10000).optional(),
     /** This agent's own credential (cost separation): a vault reference that replaces the harness's API key or gateway key. */
     credentialRef: z.object({ owner: z.string().min(1), service: z.string().min(1) }).optional(),
+    /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */
+    openCode: OpenCodeEngineSettingsSchema.optional(),
   }),
   /** The CLI engine: the official Claude Code / Codex program signed in with a person's own plan (settings.harnesses.cli.accounts). */
   z.object({

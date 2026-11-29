@@ -84,7 +84,11 @@ export interface AgentHarnessEngine {
   maxBudgetUsd?: number;
   /** This agent's own key (cost separation): replaces the harness's API key or gateway key. */
   credentialRef?: VaultRef;
+  /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */
+  openCode?: OpenCodeEngineSetting;
 }
+/** An agent's own OpenCode upstream: the OpenCode setting without its model (engine.model is the model). */
+export type OpenCodeEngineSetting = Omit<OpenCodeSetting, "model">;
 
 /** The CLI engine: the official Claude Code / Codex program signed in with a person's own plan. */
 export type CliId = "claude" | "codex";

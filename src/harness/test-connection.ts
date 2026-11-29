@@ -18,7 +18,7 @@
  * protocol, configuration) with every secret scrubbed.
  */
 import { createHash, createHmac, createSign } from "node:crypto";
-import { HARNESS_NAMES, type AgentHarnessEngine, type HarnessesSettings, type HarnessId, type VaultStore } from "@polpo-ai/core";
+import { HARNESS_NAMES, harnessSettingsForEngine, type AgentHarnessEngine, type HarnessesSettings, type HarnessId, type VaultStore } from "@polpo-ai/core";
 import { resolveHarnessAuth, scrubSecrets, type ResolvedHarnessAuth } from "./credentials.js";
 import { classifyHarnessError, type HarnessProvider } from "./errors.js";
 
@@ -368,9 +368,10 @@ export async function testHarnessConnection(o: {
 }): Promise<HarnessTestResult> {
   const t0 = Date.now();
   const f = o.fetch ?? fetch;
-  const h = o.settings[o.harness];
-  const base = { harness: o.harness, ...(h?.auth ? { auth: h.auth } : {}) };
   const engine: AgentHarnessEngine = { ...(o.agentEngine ?? {}), harness: o.harness };
+  // the agent's own upstream (engine.openCode) when it has one
+  const h = harnessSettingsForEngine(engine, o.settings);
+  const base = { harness: o.harness, ...(h?.auth ? { auth: h.auth } : {}) };
   // the test works for a harness that is not enabled yet
   const settings: HarnessesSettings = { ...o.settings, enabled: [...new Set([...o.settings.enabled, o.harness])] };
   let a: ResolvedHarnessAuth;

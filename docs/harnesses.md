@@ -44,6 +44,35 @@ Authentication is always **explicit**: Polpo hands the adapter an authentication
 never looks at this server's `process.env`, `~/.claude/settings.json` (`apiKeyHelper`), the native
 subscription store or `~/.codex/auth.json`.
 
+#### An OpenCode agent's own upstream
+
+`engine.openCode` gives one OpenCode agent its own upstream in place of `settings.harnesses.opencode`
+(OpenCode must still be enabled): the same shape as the setting — `auth` (`api-key`, `bedrock`,
+`ai-gateway`, `gateway`), `provider`, `credentialRef`, `gateway`, `bedrock` — **without `model`**: the
+model is the agent's `engine.model` (or `gateway.models.main`), and it is required. Nothing is
+inherited from the instance setting. The credential is `openCode.credentialRef` (for gateways, the
+gateway key; `gateway.credentialRef` works too) or the agent's `engine.credentialRef`; `ai-gateway`
+may omit `gateway` (the base URL defaults to `https://ai-gateway.vercel.sh`).
+
+For example, a test agent on the Vercel AI Gateway with Kimi K3 while the instance (and the
+production agents) stay on a Cloudflare gateway:
+
+```json
+"engine": {
+  "harness": "opencode",
+  "model": "moonshotai/kimi-k3",
+  "openCode": { "auth": "ai-gateway", "credentialRef": { "owner": "polpo-infra", "service": "vercel-ai-gateway" } }
+}
+```
+
+Everything else works as for the instance setting: the key is read from the vault (`apiKey` or
+`AI_GATEWAY_API_KEY` for the AI Gateway), brokered by Polpo's relay (the VM gets a placeholder; the
+upstream is `https://ai-gateway.vercel.sh/v1/ai`), errors and the connection test name the agent's
+`engine.openCode`, the run records `auth: ai-gateway` (costs by provider: `vercel-ai-gateway`), and
+`gateway.pricing` applies when the gateway reports no cost. Saved through the agent's Engine card
+(**Upstream: Own …**), `PATCH /api/v1/agents/:name` (`engine.openCode`), MCP `polpo_agent_update`
+(`engine.openCode`) or Polpo's chat (`update_agent`).
+
 ### Codex: authentication
 
 `auth: "api-key"` with an OpenAI API key (`apiKey` or `OPENAI_API_KEY` in the entry), `"ai-gateway"`
@@ -133,6 +162,8 @@ Claude models, Codex for OpenAI's.
   empty, explicit authentication (`auth: {}`), so it never reads this server's environment,
   `~/.local/share/opencode/auth.json` or a subscription; the computer's own provider variables
   (`OPENAI_API_KEY`, `AWS_*`, `AI_GATEWAY_API_KEY`…) are blanked for OpenCode's processes.
+- **An agent's own upstream** (`engine.openCode`): one agent can use a different upstream than the
+  instance's OpenCode setting, without touching the other agents (see [below](#an-opencode-agents-own-upstream)).
 - Effort maps to OpenCode's reasoning variant (`low`, `medium`, `high`; `xhigh` / `max` → `high`).
   `maxBudgetUsd` is not enforced by OpenCode. OpenCode compacts the conversation by itself when it
   nears the model's context window and resumes from its saved session state (the bridge keeps it in
@@ -162,7 +193,9 @@ Claude models, Codex for OpenAI's.
 }
 ```
 
-- `engine`: `"polpo"` (default) or `{ harness, model?, permissionMode?, effort?, maxBudgetUsd?, credentialRef? }`.
+- `engine`: `"polpo"` (default) or `{ harness, model?, permissionMode?, effort?, maxBudgetUsd?, credentialRef?, openCode? }`.
+  `openCode` (OpenCode only) is the agent's own upstream: see
+  [An OpenCode agent's own upstream](#an-opencode-agents-own-upstream).
   `credentialRef` (a vault reference, never the key) is the agent's **own key** for cost separation:
   it replaces the harness's API key or gateway key for this agent's runs (not with Bedrock / Vertex,
   nor with a gateway that takes no key).
@@ -506,7 +539,10 @@ sessions that are live and sessions updated in the last 10 minutes.
   reports it on the step (`opencode.cost`, not cumulative); a turn's cost is the sum of its steps
   (`costSource: "runtime"`, `"runtime-estimate"` through the AI Gateway). A model its catalog has no
   price for (a custom gateway's) reports 0: Polpo records tokens only. A gateway that reports its cost
-  in a response header still wins.
+  in a response header still wins, and so does the **Vercel AI Gateway's own cost**: through the relay,
+  Polpo reads the usage (AI SDK `inputTokens` / `outputTokens`, cached tokens) and the cost
+  (`providerMetadata.gateway.cost`, or `marketCost` when Vercel bills nothing, e.g. BYOK) from its
+  responses (`costSource: "gateway"`).
 - Claude Code sends its own system prompt and tool catalog (about 47k tokens) with every request;
   prompt caching makes later requests cheap (measured on Bedrock: $0.023 for a first 5-tool turn on
   Haiku 4.5, $0.007 for the next). Budget runs with `maxBudgetUsd`.

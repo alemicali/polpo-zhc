@@ -22,7 +22,7 @@
  */
 import { join } from "node:path";
 import {
-  agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, HARNESS_NAMES, harnessesSettingsOf, isRemoteComputer,
+  agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, HARNESS_NAMES, harnessesSettingsOf, harnessSettingsForEngine, isRemoteComputer,
   type AgentHarnessEngine, type PolpoSettings, type VaultRef,
 } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
@@ -737,7 +737,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       // then neurons the relay read from Workers AI's responses (at the gateway's neuron price), then
       // the tokens at the model's price (the gateway's pricing, else the model catalog), else tokens
       // only: the cost stays unknown (no harnessUsd), never a made-up 0
-      const pricing: GatewayPricing | undefined = harnessesSettingsOf(settings)?.[engine.harness]?.gateway?.pricing;
+      const pricing: GatewayPricing | undefined = harnessSettingsForEngine(engine, harnessesSettingsOf(settings))?.gateway?.pricing;
       let leaseCostSeen = 0;
       let meteredSeen: MeteredUsage = lease ? { ...lease.metered } : { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, neurons: 0 };
       /** What the relay metered since the previous turn. */
