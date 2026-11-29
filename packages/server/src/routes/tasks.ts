@@ -458,6 +458,8 @@ export function taskRoutes(getDeps: () => {
   pauseTask?: (taskId: string, opts: { reason?: string }) => Promise<any>;
   /** Resume a paused task. */
   resumeTask?: (taskId: string, opts: { message?: string }) => Promise<{ task: any; continued: boolean; direction?: any }>;
+  /** Start a draft (pending), reopening its finished mission; absent: a plain status change. */
+  startDraftTask?: (taskId: string) => Promise<any>;
   sendDirection: (taskId: string, message: string, opts?: any) => Promise<any>;
   listDirections: (taskId: string) => Promise<any[]>;
   reassessTask: (taskId: string) => Promise<any>;
@@ -491,6 +493,10 @@ export function taskRoutes(getDeps: () => {
     err instanceof Error && (err.name === "TaskComputerError" || (err as { code?: string }).code === "INVALID_COMPUTER")
       ? { ok: false as const, error: err.message, code: "INVALID_COMPUTER", allowed: (err as { allowed?: string[] }).allowed ?? [] }
       : undefined;
+
+  /** A task of a cancelled mission (added, started or continued): the mission is run again instead. */
+  const cancelledMissionError = (err: unknown) =>
+    err instanceof Error && err.name === "CancelledMissionError" ? { ok: false as const, error: err.message, code: "INVALID_STATE" } : undefined;
 
   /** A pause/resume error as 404 (no task) or 409 (its state does not allow it). */
   const pauseError = (c: any, error: unknown) => {
@@ -675,6 +681,8 @@ export function taskRoutes(getDeps: () => {
     } catch (err) {
       const invalid = toolScopeError(err) ?? computerError(err);
       if (invalid) return c.json(invalid, 400);
+      const cancelled = cancelledMissionError(err);
+      if (cancelled) return c.json(cancelled, 409) as any;
       // a pinned version that does not exist ("writer@9.9.9")
       if (err instanceof Error && /has no published version|is not a version of/.test(err.message)) {
         return c.json({ ok: false, error: err.message, code: "VALIDATION_ERROR" }, 400);
@@ -702,6 +710,9 @@ export function taskRoutes(getDeps: () => {
       try { await deps.pauseTask(taskId, {}); } catch (error) { return pauseError(c, error) as any; }
     } else if (task.status === "paused" && body.status === "pending" && deps.resumeTask) {
       try { await deps.resumeTask(taskId, {}); } catch (error) { return pauseError(c, error) as any; }
+      deps.wakeSupervisor?.();
+    } else if (task.status === "draft" && body.status === "pending" && deps.startDraftTask) {
+      try { await deps.startDraftTask(taskId); } catch (error) { return pauseError(c, error) as any; }
       deps.wakeSupervisor?.();
     } else if (body.status !== undefined) {
       await deps.taskStore.unsafeSetStatus(taskId, body.status as any, "manual status update via API");
@@ -862,7 +873,11 @@ export function taskRoutes(getDeps: () => {
     if (task.status !== "draft") {
       return c.json({ ok: false, error: `Task is not in draft state (current: ${task.status})`, code: "INVALID_STATE" }, 404);
     }
-    await deps.taskStore.transition(taskId, "pending");
+    if (deps.startDraftTask) {
+      try { await deps.startDraftTask(taskId); } catch (error) { return pauseError(c, error) as any; }
+    } else {
+      await deps.taskStore.transition(taskId, "pending");
+    }
     deps.wakeSupervisor?.();
     return c.json({ ok: true, data: { queued: true } }, 200);
   });

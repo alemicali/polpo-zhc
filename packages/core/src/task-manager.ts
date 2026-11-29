@@ -48,6 +48,14 @@ export function resumeMessage(pause: TaskPause | undefined, o: { by?: string; me
   return lines.join("\n");
 }
 
+/** A task cannot run in a cancelled mission (it is not reopened: the mission is run again instead). */
+export class CancelledMissionError extends Error {
+  constructor(readonly missionName: string, action: string) {
+    super(`Cannot ${action} mission "${missionName}": the mission was cancelled (run the mission again)`);
+    this.name = "CancelledMissionError";
+  }
+}
+
 /** Mission states a human continuation or retry reopens: the mission runs again while its task does. */
 const REOPENABLE_MISSION_STATES: ReadonlySet<MissionStatus> = new Set<MissionStatus>(["completed", "failed"]);
 
@@ -62,7 +70,7 @@ export class TaskManager {
     this.missionReopenListeners.push(listener);
   }
 
-  private async missionOfTask(task: Task): Promise<Mission | undefined> {
+  private async missionOfTask(task: Pick<Task, "missionId" | "group">): Promise<Mission | undefined> {
     if (task.missionId) return this.ctx.registry.getMission?.(task.missionId);
     if (task.group) return this.ctx.registry.getMissionByName?.(task.group);
     return undefined;
@@ -79,7 +87,7 @@ export class TaskManager {
    * the mission only AFTER (an active mission whose tasks all ended would be closed again at once).
    */
   private async reopeningMissionOf(
-    task: Task,
+    task: { readonly id: string; readonly title: string },
     mission: Mission | undefined,
     makePending: () => Promise<void>,
   ): Promise<ReopenedMission | undefined> {
@@ -131,6 +139,8 @@ export class TaskManager {
     origin?: WorkOrigin;
     /** The task level of the sandbox cascade, above all `computer` (validated against the agent). */
     sandbox?: SandboxSettings | null;
+    /** Internal: a mission run creating its tasks (it activates the mission itself afterwards). */
+    missionRun?: boolean;
   }): Promise<Task> {
     if (!this.ctx.registry) throw new Error("Orchestrator not initialized");
     // "writer@1.2.0": the agent and the version it is pinned to
@@ -194,28 +204,41 @@ export class TaskManager {
     const rawExps = hookData.expectations ?? [];
     const { valid: expectations, warnings } = sanitizeExpectations(rawExps);
     for (const w of warnings) this.ctx.emitter.emit("log", { level: "warn", message: `[addTask "${hookData.title}"] ${w}` });
-    const task = await this.ctx.registry.addTask({
-      title: hookData.title,
-      description: hookData.description,
-      assignTo: hookData.assignTo,
-      group: hookData.group,
-      missionId: hookData.missionId ?? opts.missionId,
-      dependsOn: hookData.dependsOn ?? [],
-      expectations,
-      expectedOutcomes: hookData.expectedOutcomes,
-      metrics: [],
-      maxRetries: opts.maxRetries ?? this.ctx.config.settings.maxRetries,
-      maxDuration: hookData.maxDuration,
-      retryPolicy: hookData.retryPolicy,
-      notifications: hookData.notifications,
-      sideEffects: hookData.sideEffects,
-      ...(normalizeTaskToolScope(opts.toolScope) ? { toolScope: normalizeTaskToolScope(opts.toolScope) } : {}),
-      ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}),
-      ...(opts.agentVersion ? { agentVersion: opts.agentVersion } : {}),
-      ...(opts.origin ? { origin: opts.origin } : {}),
-      ...(sandbox ? { sandbox } : {}),
-      status: hookData.draft ? "draft" : undefined,
+
+    // A task added to a finished mission (a redo after it completed or failed) runs with it: the
+    // mission is reopened, else the tick never starts a pending task of a completed mission and
+    // fails it as a deadlock. A draft does not run yet: its mission is reopened when it is started.
+    const missionId = hookData.missionId ?? opts.missionId;
+    const mission = hookData.draft || opts.missionRun ? undefined : await this.missionOfTask({ missionId, group: hookData.group });
+    if (mission?.status === "cancelled") throw new CancelledMissionError(mission.name, "add a task to");
+
+    const created: { id: string; title: string; task?: Task } = { id: "", title: hookData.title };
+    await this.reopeningMissionOf(created, mission, async () => {
+      created.task = await this.ctx.registry.addTask({
+        title: hookData.title,
+        description: hookData.description,
+        assignTo: hookData.assignTo,
+        group: hookData.group,
+        missionId: hookData.missionId ?? opts.missionId,
+        dependsOn: hookData.dependsOn ?? [],
+        expectations,
+        expectedOutcomes: hookData.expectedOutcomes,
+        metrics: [],
+        maxRetries: opts.maxRetries ?? this.ctx.config.settings.maxRetries,
+        maxDuration: hookData.maxDuration,
+        retryPolicy: hookData.retryPolicy,
+        notifications: hookData.notifications,
+        sideEffects: hookData.sideEffects,
+        ...(normalizeTaskToolScope(opts.toolScope) ? { toolScope: normalizeTaskToolScope(opts.toolScope) } : {}),
+        ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}),
+        ...(opts.agentVersion ? { agentVersion: opts.agentVersion } : {}),
+        ...(opts.origin ? { origin: opts.origin } : {}),
+        ...(sandbox ? { sandbox } : {}),
+        status: hookData.draft ? "draft" : undefined,
+      });
+      created.id = created.task.id;
     });
+    const task = created.task!;
     this.ctx.emitter.emit("task:created", { task });
 
     // Fire after:task:create hook (async, fire-and-forget)
@@ -230,6 +253,7 @@ export class TaskManager {
 
     return task;
   }
+
 
   async updateTaskDescription(taskId: string, description: string): Promise<void> {
     await this.ctx.registry.updateTask(taskId, { description });
@@ -270,6 +294,28 @@ export class TaskManager {
       await this.ctx.registry.transition(taskId, "pending");
     });
     this.ctx.emitter.emit("task:retried", { taskId, title: task.title });
+  }
+
+  /**
+   * Start a draft task (draft -> pending). Like a task added to a finished mission, a draft of a
+   * mission that has completed or failed meanwhile reopens it (else it would never be scheduled);
+   * a cancelled mission refuses it.
+   */
+  async startDraftTask(taskId: string): Promise<Task> {
+    const task = await this.ctx.registry.getTask(taskId);
+    if (!task) throw new Error("Task not found");
+    if (task.status !== "draft") throw new Error(`Task is ${task.status}, not a draft: only drafts can be started`);
+    const mission = await this.missionOfTask(task);
+    if (mission?.status === "cancelled") throw new CancelledMissionError(mission.name, "start a task of");
+    let started: Task | undefined;
+    await this.reopeningMissionOf(task, mission, async () => {
+      started = await this.ctx.registry.transition(taskId, "pending");
+    });
+    // The shell's registry announces every field change; a bare store does not
+    if (!(this.ctx.registry as TaskStore & { __emitsTaskTransitionEvents?: boolean }).__emitsTaskTransitionEvents) {
+      this.ctx.emitter.emit("task:updated", { taskId, task: started!, fields: ["status"] });
+    }
+    return started!;
   }
 
   async sendDirection(
@@ -323,9 +369,7 @@ export class TaskManager {
       throw new Error(`Cannot continue task in "${task.status}" state`);
     }
     const mission = await this.missionOfTask(task);
-    if (mission?.status === "cancelled") {
-      throw new Error(`Cannot continue a task of mission "${mission.name}": the mission was cancelled (run the mission again)`);
-    }
+    if (mission?.status === "cancelled") throw new CancelledMissionError(mission.name, "continue a task of");
 
     const direction = await store.enqueueDirection({
       taskId,
@@ -406,7 +450,6 @@ export class TaskManager {
     const task = await this.ctx.registry.getTask(taskId);
     if (!task) throw new Error("Task not found");
     if (task.status !== "paused") throw new Error(`Task is ${task.status}, not paused`);
-    const before = task.pause ? { ...task.pause } : undefined;
     const message = opts.message?.trim().slice(0, PAUSE_TEXT_MAX);
 
     // the run the pause stopped must have ended: its continuation could otherwise go to it
@@ -417,6 +460,14 @@ export class TaskManager {
       if (Date.now() >= deadline) throw new Error("The paused run is still stopping: resume it again in a moment");
       await sleep(250);
     }
+    // The pause as it is now: a task paused in its first seconds had no run yet, and the runner
+    // that started meanwhile records itself on the pause (runId) when it sees it — possibly while
+    // this resume waited. Read before the wait, that run was missed: no continuation, and its end
+    // was later taken for the resumed task's result.
+    const current = await this.ctx.registry.getTask(taskId);
+    if (!current) throw new Error("Task not found");
+    if (current.status !== "paused") throw new Error(`Task is ${current.status}, not paused`);
+    const before = current.pause ? { ...current.pause } : undefined;
 
     const store = this.ctx.taskControlStore;
     const continued = !!before?.runId && !!store;

@@ -55,7 +55,8 @@ export function PolpoProvider({
     };
 
     const es = new EventSourceManager({
-      url: client.getEventsUrl(stableEventFilter),
+      // URL + auth headers (an API key goes in a header, never in the URL) + the client's fetch
+      ...client.getEventsConnection(stableEventFilter),
       onEvent: (event) => {
         pendingEvents.push(event);
         if (!batchScheduled) {

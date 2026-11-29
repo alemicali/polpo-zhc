@@ -18,6 +18,11 @@ const WORK_DIR = "/tmp/polpo-test-task-pause";
 /** The in-memory task store with missions (copies out, as a real store). */
 class MissionTaskStore extends InMemoryTaskStore {
   private missions = new Map<string, Mission>();
+  // a copy, as the real stores read it: a task read earlier does not see later changes
+  async getTask(id: string): Promise<Task | undefined> {
+    const t = await super.getTask(id);
+    return t ? structuredClone(t) : undefined;
+  }
   async saveMission(m: Omit<Mission, "id" | "createdAt" | "updatedAt">): Promise<Mission> {
     const now = new Date().toISOString();
     const saved: Mission = { ...m, id: `m${this.missions.size + 1}`, createdAt: now, updatedAt: now };
@@ -51,6 +56,9 @@ describe("pausing a task", () => {
   let spawned: Array<{ taskId: string; runId: string; pid: number }>;
   let assessed: string[];
   let children: ChildProcess[];
+  let killed: number[];
+  /** Set to hold the runner's start (spawn) until released: the first seconds of a run. */
+  let startGate: { entered: () => void; release: Promise<void> } | undefined;
 
   beforeEach(async () => {
     store = new MissionTaskStore();
@@ -59,6 +67,8 @@ describe("pausing a task", () => {
     spawned = [];
     assessed = [];
     children = [];
+    killed = [];
+    startGate = undefined;
     orchestrator = new Orchestrator({
       workDir: WORK_DIR,
       store,
@@ -67,13 +77,14 @@ describe("pausing a task", () => {
       spawner: {
         // a real (harmless) process stands for the runner: the pause's SIGTERM must reach it
         spawn: async (config: { taskId: string; runId: string }) => {
+          if (startGate) { const gate = startGate; startGate = undefined; gate.entered(); await gate.release; }
           const child = spawn("sleep", ["30"], { stdio: "ignore" });
           children.push(child);
           spawned.push({ taskId: config.taskId, runId: config.runId, pid: child.pid! });
           return { pid: child.pid!, configPath: "/tmp/run.json" };
         },
         isAlive: () => true,
-        kill: () => {},
+        kill: (pid: number) => { killed.push(pid); },
       } as never,
       assessFn: async (task: Task) => {
         assessed.push(task.id);
@@ -192,6 +203,98 @@ describe("pausing a task", () => {
     const r = await orchestrator.resumeTask(task.id);
     expect(r.continued).toBe(true);
     expect(await statusOf(task.id)).toBe("pending");
+  }, 15_000);
+
+  /** Hold the next runner start: resolves once the runner is starting; `release()` lets it finish. */
+  function holdNextStart(): { starting: Promise<void>; release: () => void } {
+    let entered!: () => void;
+    let release!: () => void;
+    const starting = new Promise<void>((r) => { entered = r; });
+    startGate = { entered: () => entered(), release: new Promise<void>((r) => { release = r; }) };
+    return { starting, release };
+  }
+
+  // Seen live (29/11): a task paused in its first seconds (picked up, its runner still starting on
+  // a Daytona computer) went back to pending on resume but was never scheduled again, until kill +
+  // retry. The start in flight finished after the resume: its run, "running", held the pending task
+  // (the tick skips a task with a running run) while nothing ran it.
+  it("paused and resumed while its runner is starting: the late runner is stopped and the task runs again", async () => {
+    const task = await orchestrator.addTask({ title: "Boot", description: "x", assignTo: "agent-1" });
+    const hold = holdNextStart();
+    const ticking = orchestrator.tick();
+    await hold.starting;
+    expect(await statusOf(task.id)).toBe("in_progress");
+
+    const paused = await orchestrator.pauseTask(task.id, { reason: "wrong brief" });
+    expect(paused.pause!.runId).toBeUndefined();
+    const r = await orchestrator.resumeTask(task.id);
+    expect(r.continued).toBe(false);
+    expect(await statusOf(task.id)).toBe("pending");
+
+    // the runner's start completes now, after the resume
+    hold.release();
+    await ticking;
+    const late = spawned[0]!;
+    expect(killed).toContain(late.pid);
+    expect(await runStore.getRun(late.runId)).toBeUndefined();
+    expect(await statusOf(task.id)).toBe("pending");
+
+    // the resumed task is scheduled again (before the fix: skipped for ever, "already running")
+    await orchestrator.tick();
+    expect(spawned).toHaveLength(2);
+    expect(await statusOf(task.id)).toBe("in_progress");
+    await endRun(spawned[1]!.runId, "completed");
+    await tickUntil(async () => (await statusOf(task.id)) === "done");
+  });
+
+  it("paused while its runner is starting: the runner is stopped once started, and resume continues it", async () => {
+    const task = await orchestrator.addTask({ title: "Boot", description: "x", assignTo: "agent-1" });
+    const hold = holdNextStart();
+    const ticking = orchestrator.tick();
+    await hold.starting;
+    await orchestrator.pauseTask(task.id);
+    hold.release();
+    await ticking;
+    const late = spawned[0]!;
+    // the start respects the pause: the runner is stopped and recorded as the run the pause stopped
+    expect(killed).toContain(late.pid);
+    expect((await store.getTask(task.id))!.pause?.runId).toBe(late.runId);
+    expect(await statusOf(task.id)).toBe("paused");
+
+    await endRun(late.runId, "killed");
+    const r = await orchestrator.resumeTask(task.id);
+    expect(r.continued).toBe(true);
+    await tickUntil(async () => spawned.length === 2);
+    expect(assessed).toEqual([]);
+    expect(await statusOf(task.id)).toBe("in_progress");
+  });
+
+  it("resume sees the run a starting runner recorded on the pause while resume waited for it", async () => {
+    const task = await orchestrator.addTask({ title: "Boot", description: "x", assignTo: "agent-1" });
+    await orchestrator.pauseTask(task.id);
+    // the runner of a start in flight: running, not yet on the pause
+    const now = new Date().toISOString();
+    await runStore.upsertRun({
+      id: "late-run", taskId: task.id, pid: 0, agentName: "agent-1", status: "running", startedAt: now, updatedAt: now,
+      activity: { filesCreated: [], filesEdited: [], toolCalls: 0, totalTokens: 0, lastUpdate: now },
+    } as never);
+    // it records itself on the pause and is stopped while resume waits
+    setTimeout(() => void (async () => {
+      const t = (await store.getTask(task.id))!;
+      await store.updateTask(task.id, { pause: { ...t.pause!, runId: "late-run" } });
+      await endRun("late-run", "killed");
+    })(), 300);
+    const r = await orchestrator.resumeTask(task.id);
+    expect(r.continued).toBe(true);
+    expect(r.task.pause?.runId).toBe("late-run");
+
+    // the stopped run is closed as paused, not taken for the resumed task's result
+    await orchestrator.tick();
+    expect(await runStore.getRun("late-run")).toBeUndefined();
+    expect(assessed).toEqual([]);
+    expect((await store.getTask(task.id))!.retries).toBe(0);
+    await tickUntil(async () => spawned.length === 1);
+    expect(await statusOf(task.id)).toBe("in_progress");
   }, 15_000);
 
   it("dependents wait while a dependency is paused (no deadlock), and run after it is resumed", async () => {

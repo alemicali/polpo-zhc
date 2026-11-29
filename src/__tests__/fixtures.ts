@@ -25,7 +25,8 @@ export class InMemoryTaskStore implements TaskStore {
     const newTask: Task = {
       ...task,
       id: nanoid(),
-      status: "pending",
+      // a draft is created as such (as the real stores do), everything else pending
+      status: (task as { status?: Task["status"] }).status ?? "pending",
       retries: 0,
       createdAt: now,
       updatedAt: now,

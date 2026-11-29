@@ -1564,6 +1564,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     killTask: (id: string) => o.killTask(id),
     pauseTask: (id: string, pauseOpts: { reason?: string }) => o.pauseTask(id, pauseOpts),
     resumeTask: (id: string, resumeOpts: { message?: string }) => o.resumeTask(id, resumeOpts),
+    startDraftTask: (id: string) => o.startDraftTask(id),
     sendDirection: (id: string, message: string, directionOpts?: any) => o.sendDirection(id, message, directionOpts),
     listDirections: (id: string) => o.listDirections(id),
     reassessTask: (id: string) => o.reassessTask(id),

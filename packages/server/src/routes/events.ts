@@ -45,7 +45,9 @@ export function eventRoutes(bridge: EventBridge): OpenAPIHono {
   const app = new OpenAPIHono();
 
   app.get("/", (c) => {
-    const lastEventId = c.req.header("last-event-id");
+    // the header (fetch streams, a native EventSource's own retry) or ?lastEventId= (the SDK's
+    // EventSource reconnecting with a new EventSource, which cannot set the header)
+    const lastEventId = c.req.header("last-event-id") ?? c.req.query("lastEventId");
     const filterParam = c.req.query("filter");
     const filters = filterParam ? filterParam.split(",").map(f => f.trim()) : null;
 

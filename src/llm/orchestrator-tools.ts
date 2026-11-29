@@ -4181,8 +4181,12 @@ async function execUpdateTask(polpo: Orchestrator, args: Record<string, unknown>
   }
   if (args.start === true) {
     if (task.status !== "draft") return `Error: Task ${taskId} is ${task.status}, not a draft: only drafts can be started.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
-    const started = await polpo.getStore().transition(taskId, "pending");
-    polpo.emit("task:updated", { taskId, task: started, fields: ["status"] });
+    try {
+      // a draft of a finished mission reopens it (else it is never scheduled); a cancelled one refuses
+      await polpo.startDraftTask(taskId);
+    } catch (err) {
+      return `Error: ${err instanceof Error ? err.message : String(err)}${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
+    }
     changes.push("started (draft → pending)");
   }
   if (changes.length === 0) return "No changes specified.";
