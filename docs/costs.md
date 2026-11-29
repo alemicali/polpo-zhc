@@ -163,7 +163,7 @@ Invalid parts are left out with a warning at load; the API answers 400 with the 
 | Number | Exact or estimate |
 |---|---|
 | Polpo's engine runs, chats, decisions, search answers | the provider's reported cost |
-| Harness runs (Claude Code, Codex, OpenCode) | the runtime's own estimate at list prices (`runtime`), a gateway's reported cost (`gateway`), or an approximation behind a gateway (`runtime-estimate`, flagged); `tokens-only` runs have no USD |
+| Harness runs (Claude Code, Codex, OpenCode) | the runtime's own estimate at list prices (`runtime`), a gateway's reported cost (`gateway`), an approximation behind a gateway (`runtime-estimate`, flagged), Workers AI's neurons at the gateway's neuron price (`neurons`), or the tokens at the model's price from the gateway's pricing or the model catalog (`price-list`); `tokens-only` runs have no USD (unpriced, not $0) |
 | Media | the gateway's reported cost per request |
 | External costs | what was reported (flagged when `estimated`) |
 | Subscriptions | **estimate**: tokens × list price |

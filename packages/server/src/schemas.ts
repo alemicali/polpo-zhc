@@ -376,7 +376,8 @@ export const UpdateSettingsSchema = z.object({
    * anthropic, openai, google, xai, mistral, groq, deepseek, openrouter, moonshotai, zai), credentialRef | gateway, bedrock?: { region },
    * model } }. gateway: ai-gateway → { baseUrl?, credentialRef }; gateway → { format: "anthropic" | "openai-responses" | "openai-chat"
    * (OpenCode), baseUrl, credentialRef?, authScheme: "x-api-key" | "bearer" | "none", headers?: [{ name, credentialRef?,
-   * field?, prefix?, value? }], models?: { main, haiku?, sonnet?, opus? }, nonClaude? }.
+   * field?, prefix?, value? }], models?: { main, haiku?, sonnet?, opus? }, nonClaude?, pricing?: { neuronUsdPer1k?,
+   * models?: { "<model id>": { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } } } }.
    * Credentials are vault references only (a Claude subscription and OpenCode logins are refused). cli?: { accounts: [{ id, cli: "claude" | "codex",
    * computer?, configDir?, owner, label? }], allowInstanceCodex? } (the CLI engine: config directories, never tokens). Replaces it; null removes it.
    */

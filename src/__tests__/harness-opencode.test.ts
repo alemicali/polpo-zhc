@@ -348,12 +348,18 @@ describe("OpenCode SDK wrapper", () => {
 describe("OpenCode engine run", () => {
   const task = { id: "t-oc", title: "Notes", description: "x", expectations: [], status: "in_progress" } as any;
 
-  function run(o: { publicUrl?: string; turnCost?: number }) {
+  type Usage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; totalTokens: number };
+  function run(o: {
+    publicUrl?: string; turnCost?: number; harnesses?: Record<string, unknown>; usage?: Usage;
+    modelPrice?: (model: string | undefined, prices: Record<string, any> | undefined) => Promise<any>;
+    /** During the turn (the relay meters, the runtime reports steps). */
+    duringTurn?: (x: { lease?: InstanceType<typeof HarnessRelayLease>; onEvent: (e: any) => void }) => void;
+  }) {
     const root = tmp("polpo-oc-");
     const polpoDir = join(root, ".polpo");
     mkdirSync(polpoDir, { recursive: true });
     writeFileSync(join(root, "AGENTS.md"), "x");
-    const vault = memoryVault({ "ops/bedrock": { apiKey: BEDROCK_KEY } });
+    const vault = memoryVault({ "ops/bedrock": { apiKey: BEDROCK_KEY }, "ops/cf": { apiKey: "cf-workers-ai-token-REAL" } });
     let spec: any;
     let sandbox: any;
     const leases: InstanceType<typeof HarnessRelayLease>[] = [];
@@ -368,13 +374,18 @@ describe("OpenCode engine run", () => {
     };
     const transcript: any[] = [];
     const handle = spawnHarnessEngine({ name: "kim", role: "dev", engine: { harness: "opencode" } } as any, task, root, { polpoDir, outputDir: join(polpoDir, "output", "t-oc"), vaultStore: vault } as any, {
-      settings: () => ({ harnesses: { ...bedrock, allowHost: true } }) as any,
+      settings: () => ({ harnesses: { ...(o.harnesses ?? bedrock), allowHost: true } }) as any,
       publicUrl: () => o.publicUrl,
       openRelayLease: async (x) => { const l = new HarnessRelayLease({ ...x, listen: false }); leases.push(l); return l; },
       openMachine: async () => ({ machine: machine as any, computerId: "nina", hold: () => () => {} }),
+      // no model catalog in these tests unless one is given
+      modelPrice: o.modelPrice ?? (async () => undefined),
       runtimeFactory: (s) => { spec = s; return { harness: "opencode", createSession: async (x: any) => { sandbox = x.sandbox; return {
         sessionId: "hs", workDir: root, isResume: false, steer: async () => {}, detach: async () => ({}), stop: async () => ({}), destroy: async () => {},
-        turn: async () => ({ text: "done", finishReason: "stop", usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 120 }, ...(o.turnCost !== undefined ? { costUsd: o.turnCost } : {}) }),
+        turn: async (_p: string, t: { onEvent: (e: any) => void }) => {
+          o.duringTurn?.({ lease: leases[0], onEvent: t.onEvent });
+          return { text: "done", finishReason: "stop", usage: o.usage ?? { inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 120 }, ...(o.turnCost !== undefined ? { costUsd: o.turnCost } : {}) };
+        },
       }; } } as any; },
       recordUsage: async (r) => { usage.push(r); },
     });
@@ -407,6 +418,79 @@ describe("OpenCode engine run", () => {
     await env.handle.done;
     expect(env.transcript.find((e) => e.type === "usage")).toMatchObject({ costSource: "tokens-only" });
     expect(env.transcript.find((e) => e.type === "usage").costUsd).toBeUndefined();
+    // the cost is unknown on the run (no harnessUsd), not 0
+    expect(env.handle.activity.runContext?.cost).toMatchObject({ tokens: 120, costSource: "tokens-only" });
+    expect(env.handle.activity.runContext?.cost?.harnessUsd).toBeUndefined();
+  });
+
+  // Cloudflare Workers AI's OpenAI-compatible endpoint, as on the live instances
+  const workersAi = (pricing?: Record<string, unknown>) => ({
+    enabled: ["opencode"],
+    opencode: { auth: "gateway", gateway: {
+      preset: "cloudflare", format: "openai-chat", baseUrl: "https://api.cloudflare.com/client/v4/accounts/acc/ai/v1", authScheme: "bearer",
+      credentialRef: ref("cf"), models: { main: "@cf/zai-org/glm-5.3" }, ...(pricing ? { pricing } : {}),
+    } },
+  });
+  const glmUsage = { inputTokens: 170_303, outputTokens: 177_692, cacheReadTokens: 33_348_672, cacheWriteTokens: 0, totalTokens: 347_995 };
+
+  it("a gateway model OpenCode has no price for: its tokens at the model's price (the gateway's pricing passed to the lookup)", async () => {
+    const asked: any[] = [];
+    const env = run({
+      publicUrl: PUBLIC, turnCost: 0, usage: glmUsage, harnesses: workersAi({ models: { "@cf/zai-org/glm-5.3": { inputPerM: 1.4, outputPerM: 4.4, cacheReadPerM: 0.26 } } }),
+      modelPrice: async (model, prices) => { asked.push({ model, prices }); return prices?.["@cf/zai-org/glm-5.3"]; },
+    });
+    expect((await env.handle.done).exitCode).toBe(0);
+    expect(asked[0]).toEqual({ model: "polpo-gateway/@cf/zai-org/glm-5.3", prices: { "@cf/zai-org/glm-5.3": { inputPerM: 1.4, outputPerM: 4.4, cacheReadPerM: 0.26 } } });
+    const usd = 170_303 * 1.4e-6 + 177_692 * 4.4e-6 + 33_348_672 * 0.26e-6;
+    const u = env.transcript.find((e) => e.type === "usage");
+    expect(u).toMatchObject({ costSource: "price-list", totalTokens: 347_995 });
+    expect(u.costUsd).toBeCloseTo(usd, 5);
+    expect(env.usage[0].cost).toBeCloseTo(usd, 5);
+    // the run's cost (task cost, Costs page) and its tokens
+    expect(env.handle.activity.runContext?.cost).toMatchObject({ tokens: 347_995, costSource: "price-list" });
+    expect(env.handle.activity.runContext?.cost?.harnessUsd).toBeCloseTo(usd, 5);
+  });
+
+  it("neurons the relay metered win over token prices, at the gateway's neuron price (default 0.011 per 1,000)", async () => {
+    const meter = (n: number) => ({ lease }: { lease?: InstanceType<typeof HarnessRelayLease> }) => { lease!.metered.neurons += n; lease!.metered.inputTokens += 10; };
+    const priced = async () => ({ inputPerM: 100, outputPerM: 100 });
+    const a = run({ publicUrl: PUBLIC, turnCost: 0, usage: glmUsage, harnesses: workersAi(), modelPrice: priced, duringTurn: meter(20_000) });
+    await a.handle.done;
+    expect(a.transcript.find((e) => e.type === "usage")).toMatchObject({ costSource: "neurons", neurons: 20_000, costUsd: 0.22 });
+    expect(a.handle.activity.runContext?.cost?.harnessUsd).toBeCloseTo(0.22);
+    // the runtime's own token count stays (the relay's is not added to it)
+    expect(a.transcript.find((e) => e.type === "usage").totalTokens).toBe(347_995);
+    const b = run({ publicUrl: PUBLIC, turnCost: 0, usage: glmUsage, harnesses: workersAi({ neuronUsdPer1k: 0.02 }), modelPrice: priced, duringTurn: meter(20_000) });
+    await b.handle.done;
+    expect(b.transcript.find((e) => e.type === "usage").costUsd).toBeCloseTo(0.4);
+  });
+
+  it("the runtime reported no tokens: the relay's metered usage stands in (priced, marked)", async () => {
+    const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 };
+    const env = run({
+      publicUrl: PUBLIC, usage: zero, harnesses: workersAi(), modelPrice: async () => ({ inputPerM: 1, outputPerM: 2, cacheReadPerM: 0.5 }),
+      duringTurn: ({ lease }) => { Object.assign(lease!.metered, { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 2_000_000 }); },
+    });
+    await env.handle.done;
+    const u = env.transcript.find((e) => e.type === "usage");
+    expect(u).toMatchObject({ usageFrom: "relay", inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 2_000_000, totalTokens: 2_000_000, costSource: "price-list" });
+    expect(u.costUsd).toBeCloseTo(1 + 2 + 1);
+  });
+
+  it("the activity's tokens grow with each finished step, and the turn's total replaces them", async () => {
+    let live = -1;
+    let env: ReturnType<typeof run>;
+    env = run({
+      publicUrl: PUBLIC, turnCost: 0.001,
+      duringTurn: ({ onEvent }) => {
+        onEvent({ type: "step-finish", usage: { inputTokens: 40, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 50 } });
+        onEvent({ type: "step-finish", usage: { inputTokens: 50, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 70 } });
+        live = env.handle.activity.totalTokens;
+      },
+    });
+    await env.handle.done;
+    expect(live).toBe(120);
+    expect(env.handle.activity.totalTokens).toBe(120);
   });
 
   it("without POLPO_PUBLIC_URL: the key in OpenCode's config (warned), no rules", async () => {

@@ -322,7 +322,7 @@ export interface TaskRunContext {
     modelUsd?: number;
     tokens?: number;
     /** Where harnessUsd comes from (gateway, the runtime's estimate, tokens only). */
-    costSource?: "gateway" | "runtime" | "runtime-estimate" | "tokens-only" | "subscription";
+    costSource?: "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription";
   };
   budgetUsd?: number;
   durationMs?: number;

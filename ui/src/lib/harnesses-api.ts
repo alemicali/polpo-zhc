@@ -60,6 +60,9 @@ export interface GatewayHeader {
   credentialFound?: boolean;
 }
 
+/** A model's price on a gateway, USD per million tokens (cache prices default to the input price). */
+export interface GatewayModelPrice { inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number }
+
 export interface HarnessGateway {
   preset?: GatewayPreset;
   format?: GatewayFormat;
@@ -69,6 +72,8 @@ export interface HarnessGateway {
   headers?: GatewayHeader[];
   models?: { main: string; haiku?: string; sonnet?: string; opus?: string };
   nonClaude?: boolean;
+  /** How runs are priced when the gateway reports no cost: neurons (Workers AI) at neuronUsdPer1k (default 0.011), else per-model prices, else the catalog's. */
+  pricing?: { neuronUsdPer1k?: number; models?: Record<string, GatewayModelPrice> };
 }
 
 export interface AgentHarnessEngine {
@@ -355,11 +360,24 @@ export const TEST_ERROR_LABELS: Record<NonNullable<HarnessTestResult["errorKind"
 
 export const isGatewayAuth = (auth: string | undefined): auth is "ai-gateway" | "gateway" => auth === "ai-gateway" || auth === "gateway";
 
-/** A gateway as the server takes it: empty headers and model slots dropped; the AI Gateway keeps its two fields. */
+/** Pricing as the server takes it: model rows without an id dropped; empty: none. */
+function cleanPricing(p: HarnessGateway["pricing"]): HarnessGateway["pricing"] {
+  if (!p) return undefined;
+  const models = Object.fromEntries(Object.entries(p.models ?? {}).filter(([id]) => id.trim()));
+  const out: NonNullable<HarnessGateway["pricing"]> = {
+    ...(p.neuronUsdPer1k !== undefined ? { neuronUsdPer1k: p.neuronUsdPer1k } : {}),
+    ...(Object.keys(models).length ? { models } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A gateway as the server takes it: empty headers and model slots dropped; the AI Gateway keeps its two fields (and pricing). */
 function cleanGateway(auth: "ai-gateway" | "gateway", g: HarnessGateway | undefined): HarnessGateway | undefined {
   if (!g) return undefined;
-  if (auth === "ai-gateway") return { ...(g.baseUrl ? { baseUrl: g.baseUrl } : {}), ...(g.credentialRef ? { credentialRef: g.credentialRef } : {}) };
+  const pricing = cleanPricing(g.pricing);
+  if (auth === "ai-gateway") return { ...(g.baseUrl ? { baseUrl: g.baseUrl } : {}), ...(g.credentialRef ? { credentialRef: g.credentialRef } : {}), ...(pricing ? { pricing } : {}) };
   const out: HarnessGateway = { ...g };
+  if (pricing) out.pricing = pricing; else delete out.pricing;
   const headers = (g.headers ?? []).filter((h) => h.name).map(({ credentialFound: _f, ...h }) => h);
   if (headers.length) out.headers = headers; else delete out.headers;
   if (g.models) {

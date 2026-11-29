@@ -63,10 +63,12 @@ export interface RunCostContext {
   /**
    * Where harnessUsd comes from: "gateway" (the gateway reported it), "runtime" (Claude Code's own
    * estimate, Anthropic prices), "runtime-estimate" (that estimate for a model behind a gateway:
-   * approximate), "tokens-only" (no reliable price: non-Claude models; only tokens are recorded),
+   * approximate), "neurons" (the neurons Cloudflare Workers AI reported, at the gateway's neuron
+   * price), "price-list" (the tokens at the model's price: the gateway's pricing or the model
+   * catalog), "tokens-only" (no known price: only tokens are recorded, the cost is unknown),
    * "subscription" (a CLI signed in with a person's plan: tokens only, no USD billed by Polpo).
    */
-  costSource?: "gateway" | "runtime" | "runtime-estimate" | "tokens-only" | "subscription";
+  costSource?: "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription";
 }
 
 /** What the engine reports while the run goes (AgentActivity.runContext). */

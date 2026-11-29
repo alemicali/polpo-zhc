@@ -123,10 +123,27 @@ export interface GatewayHeader {
 /** Model ids on a gateway: the main one, and what Claude Code's haiku / sonnet / opus aliases become. */
 export interface GatewayModels { main: string; haiku?: string; sonnet?: string; opus?: string }
 
+/** A model's price on a gateway, USD per million tokens (cache prices default to the input price). */
+export interface GatewayModelPrice { inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number }
+
+/**
+ * How runs through a gateway are priced when it reports no cost in a response header: neurons
+ * (Cloudflare Workers AI's billing unit, read from the responses by Polpo's model relay) at
+ * `neuronUsdPer1k` (default DEFAULT_NEURON_USD_PER_1K in costs.ts), else the tokens at the
+ * model's price (`models`, by the gateway's model id, over the model catalog's), else tokens only
+ * (cost unknown).
+ */
+export interface GatewayPricing {
+  /** USD per 1,000 neurons (default 0.011). */
+  neuronUsdPer1k?: number;
+  /** Per-model prices by the gateway's model id (e.g. "@cf/zai-org/glm-5.3"). */
+  models?: Record<string, GatewayModelPrice>;
+}
+
 /**
  * A gateway between the runtime and the model provider.
- * - auth "ai-gateway" (Vercel AI Gateway): { baseUrl? (default https://ai-gateway.vercel.sh), credentialRef }.
- * - auth "gateway" (any gateway): { format, baseUrl, credentialRef?, authScheme, headers?, models?, nonClaude? }.
+ * - auth "ai-gateway" (Vercel AI Gateway): { baseUrl? (default https://ai-gateway.vercel.sh), credentialRef, pricing? }.
+ * - auth "gateway" (any gateway): { format, baseUrl, credentialRef?, authScheme, headers?, models?, nonClaude?, pricing? }.
  */
 export interface HarnessGatewaySettings {
   preset?: GatewayPreset;
@@ -138,6 +155,8 @@ export interface HarnessGatewaySettings {
   models?: GatewayModels;
   /** Non-Claude models behind the Anthropic format: no experimental betas, no adaptive thinking or effort. */
   nonClaude?: boolean;
+  /** How runs are priced when the gateway reports no cost (neuron price, per-model prices). */
+  pricing?: GatewayPricing;
 }
 
 /** Auth values people try that are refused, with the reason. */
@@ -368,20 +387,56 @@ function parseGatewayModels(raw: unknown, where: string, harness: HarnessId): Ga
   return out;
 }
 
+const PRICE_KEYS = ["inputPerM", "outputPerM", "cacheReadPerM", "cacheWritePerM"] as const;
+const usdPrice = (v: unknown, where: string): number => {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1_000_000) throw new HarnessConfigError(`${where} must be a price in USD (a number from 0)`);
+  return v;
+};
+
+/** gateway.pricing: { neuronUsdPer1k?, models?: { [model id]: { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } } }. */
+export function parseGatewayPricing(raw: unknown, where: string): GatewayPricing | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be { neuronUsdPer1k?, models? }`);
+  const r = raw as Record<string, unknown>;
+  for (const k of Object.keys(r)) if (k !== "neuronUsdPer1k" && k !== "models") throw new HarnessConfigError(`${where}.${k} is not a pricing setting (neuronUsdPer1k, models)`);
+  const out: GatewayPricing = {};
+  if (r.neuronUsdPer1k !== undefined && r.neuronUsdPer1k !== null) out.neuronUsdPer1k = usdPrice(r.neuronUsdPer1k, `${where}.neuronUsdPer1k`);
+  if (r.models !== undefined && r.models !== null) {
+    if (typeof r.models !== "object" || Array.isArray(r.models)) throw new HarnessConfigError(`${where}.models must be { "<model id>": { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } }`);
+    const models: Record<string, GatewayModelPrice> = {};
+    for (const [id, p] of Object.entries(r.models as Record<string, unknown>)) {
+      const modelId = id.trim();
+      const w = `${where}.models["${modelId}"]`;
+      if (!modelId || modelId.length > 200) throw new HarnessConfigError(`${where}.models: a model id is required`);
+      if (!p || typeof p !== "object" || Array.isArray(p)) throw new HarnessConfigError(`${w} must be { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } (USD per million tokens)`);
+      const q = p as Record<string, unknown>;
+      for (const k of Object.keys(q)) if (!(PRICE_KEYS as readonly string[]).includes(k)) throw new HarnessConfigError(`${w}.${k} is not a price (${PRICE_KEYS.join(", ")})`);
+      const mp: GatewayModelPrice = { inputPerM: usdPrice(q.inputPerM, `${w}.inputPerM`), outputPerM: usdPrice(q.outputPerM, `${w}.outputPerM`) };
+      if (q.cacheReadPerM !== undefined && q.cacheReadPerM !== null) mp.cacheReadPerM = usdPrice(q.cacheReadPerM, `${w}.cacheReadPerM`);
+      if (q.cacheWritePerM !== undefined && q.cacheWritePerM !== null) mp.cacheWritePerM = usdPrice(q.cacheWritePerM, `${w}.cacheWritePerM`);
+      models[modelId] = mp;
+    }
+    if (Object.keys(models).length) out.models = models;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** gateway for auth "ai-gateway" / "gateway" of one harness. */
 function parseGateway(raw: unknown, auth: "ai-gateway" | "gateway", harness: HarnessId, where: string, harnessModel: string | undefined): HarnessGatewaySettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new HarnessConfigError(auth === "ai-gateway"
       ? `${where} must be { baseUrl?, credentialRef } (the Vercel AI Gateway key's vault entry)`
-      : `${where} must be { format, baseUrl, credentialRef?, authScheme, headers?, models?, nonClaude? }`);
+      : `${where} must be { format, baseUrl, credentialRef?, authScheme, headers?, models?, nonClaude?, pricing? }`);
   }
   const r = raw as Record<string, unknown>;
   refuseSecrets(r, where);
   const preset = str(r.preset);
   if (preset && !(GATEWAY_PRESETS as string[]).includes(preset)) throw new HarnessConfigError(`${where}.preset must be one of ${GATEWAY_PRESETS.join(", ")}`);
   if (auth === "ai-gateway") {
-    for (const k of Object.keys(r)) if (!["baseUrl", "credentialRef", "preset"].includes(k)) throw new HarnessConfigError(`${where}.${k} is not an AI Gateway setting (baseUrl, credentialRef): use auth "gateway" for a custom gateway`);
+    for (const k of Object.keys(r)) if (!["baseUrl", "credentialRef", "preset", "pricing"].includes(k)) throw new HarnessConfigError(`${where}.${k} is not an AI Gateway setting (baseUrl, credentialRef, pricing): use auth "gateway" for a custom gateway`);
     const out: HarnessGatewaySettings = { credentialRef: parseRef(r.credentialRef, `${where}.credentialRef`) };
+    const pricing = parseGatewayPricing(r.pricing, `${where}.pricing`);
+    if (pricing) out.pricing = pricing;
     if (r.baseUrl !== undefined && r.baseUrl !== null && r.baseUrl !== "") {
       const url = parseGatewayBaseUrl(r.baseUrl, `${where}.baseUrl`);
       if (/\/v1\/messages$/.test(url)) throw new HarnessConfigError(`${where}.baseUrl must be the gateway's base URL, without /v1/messages`);
@@ -424,6 +479,8 @@ function parseGateway(raw: unknown, auth: "ai-gateway" | "gateway", harness: Har
       out.nonClaude = true;
     }
   }
+  const pricing = parseGatewayPricing(r.pricing, `${where}.pricing`);
+  if (pricing) out.pricing = pricing;
   if ((out.nonClaude || format !== "anthropic" || harness === "opencode") && !models?.main && !harnessModel) {
     throw new HarnessConfigError(`${where}.models.main is required ${out.nonClaude ? "for non-Claude models" : harness === "opencode" ? "for OpenCode" : "for the OpenAI Responses format"} (the gateway's model id)`);
   }

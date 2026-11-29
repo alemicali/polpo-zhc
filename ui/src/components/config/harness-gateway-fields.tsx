@@ -4,7 +4,8 @@
  * base URL, auth scheme, key, extra headers (secret ones from the vault, literal ones that are not
  * secrets), model ids and the non-Claude switch. OpenCode also picks the gateway's wire format
  * (Anthropic Messages, OpenAI Responses or OpenAI Chat Completions). Keys and secret headers are vault references:
- * Polpo's model relay injects them outside the computer.
+ * Polpo's model relay injects them outside the computer. Pricing: how runs are priced when the
+ * gateway reports no cost (Workers AI neurons at a neuron price, per-model token prices).
  */
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { VaultRefPicker } from "@/components/vault/vault-ref-picker";
 import {
   cloudflareIds, GATEWAY_PRESET_INFO,
-  type GatewayAuthScheme, type GatewayFormat, type GatewayHeader, type GatewayPreset, type HarnessGateway, type HarnessId,
+  type GatewayAuthScheme, type GatewayFormat, type GatewayHeader, type GatewayModelPrice, type GatewayPreset, type HarnessGateway, type HarnessId,
 } from "@/lib/harnesses-api";
 
 const FORMAT_LABELS: Record<GatewayFormat, string> = {
@@ -46,6 +47,7 @@ export function HarnessGatewayFields({ harness, auth, value, onChange }: {
           <Input className="h-8 text-xs" placeholder="https://ai-gateway.vercel.sh" value={g.baseUrl ?? ""} onChange={(e) => set({ baseUrl: e.target.value.trim() || undefined })} aria-label={`${id} AI Gateway base URL`} />
         </label>
         <p className="text-micro text-muted-foreground sm:col-span-2">Model ids are the gateway's: {harness === "codex" ? "openai/gpt-5" : harness === "opencode" ? "moonshotai/kimi-k2, zai/glm-4.6, anthropic/claude-sonnet-4.5" : "anthropic/claude-sonnet-4.5"}.</p>
+        <div className="sm:col-span-2"><GatewayPricingFields id={id} value={g.pricing} onChange={(pricing) => set({ pricing })} /></div>
       </div>
     );
   }
@@ -168,7 +170,71 @@ export function HarnessGatewayFields({ harness, auth, value, onChange }: {
           Non-Claude models (no experimental betas, adaptive thinking or effort; every alias goes to the model above unless set)
         </label>
       )}
+      <GatewayPricingFields id={id} value={g.pricing} onChange={(pricing) => set({ pricing })} />
       <p className="text-micro text-muted-foreground">{preset.hint}</p>
+    </div>
+  );
+}
+
+const PRICE_FIELDS: Array<{ key: keyof GatewayModelPrice; label: string }> = [
+  { key: "inputPerM", label: "input" }, { key: "outputPerM", label: "output" }, { key: "cacheReadPerM", label: "cached input" }, { key: "cacheWritePerM", label: "cache write" },
+];
+
+const priceNumber = (s: string): number | undefined => {
+  const v = Number(s.trim().replace(",", "."));
+  return s.trim() && Number.isFinite(v) && v >= 0 ? v : undefined;
+};
+
+/**
+ * How runs through the gateway are priced when it reports no cost: Workers AI's neurons at the
+ * neuron price (default $0.011 per 1,000), else the tokens at the model's price (these rows, else
+ * the model catalog's), else the cost stays unknown.
+ */
+function GatewayPricingFields({ id, value, onChange }: { id: string; value: HarnessGateway["pricing"]; onChange: (p: HarnessGateway["pricing"]) => void }) {
+  const p = value ?? {};
+  const rows = Object.entries(p.models ?? {});
+  const emit = (next: NonNullable<HarnessGateway["pricing"]>) => {
+    const clean: NonNullable<HarnessGateway["pricing"]> = {};
+    if (next.neuronUsdPer1k !== undefined) clean.neuronUsdPer1k = next.neuronUsdPer1k;
+    if (next.models && Object.keys(next.models).length) clean.models = next.models;
+    onChange(Object.keys(clean).length ? clean : undefined);
+  };
+  const setRows = (list: Array<[string, GatewayModelPrice]>) => emit({ ...p, models: Object.fromEntries(list) });
+  return (
+    <div className="space-y-1.5" data-testid={`${id}-gateway-pricing`}>
+      <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+        Pricing
+        <label className="flex items-center gap-1.5">
+          <span>USD per 1,000 neurons</span>
+          <Input className="h-8 w-24 text-xs" placeholder="0.011" inputMode="decimal" defaultValue={p.neuronUsdPer1k ?? ""} aria-label={`${id} neuron price`}
+            onBlur={(e) => emit({ ...p, neuronUsdPer1k: priceNumber(e.target.value) })} />
+        </label>
+        <Button type="button" size="sm" variant="ghost" className="h-6 px-1.5 text-xs" onClick={() => setRows([...rows, ["", { inputPerM: 0, outputPerM: 0 }]])} aria-label={`${id} add model price`}>
+          <Plus className="h-3 w-3" /> Model price
+        </Button>
+      </div>
+      {rows.map(([model, price], i) => (
+        <div key={`${i}-${model}`} className="grid items-center gap-1.5 sm:grid-cols-[1fr_repeat(4,6rem)_auto]" data-testid={`${id}-model-price-${i}`}>
+          <Input className="h-8 text-xs" placeholder="model id (e.g. @cf/zai-org/glm-5.3)" defaultValue={model} aria-label={`${id} model price ${i + 1} model`}
+            onBlur={(e) => setRows(rows.map((r, j) => (j === i ? [e.target.value.trim(), r[1]] : r)))} />
+          {PRICE_FIELDS.map((f) => (
+            <Input key={f.key} className="h-8 text-xs" inputMode="decimal" placeholder={`$/M ${f.label}`} defaultValue={price[f.key] ?? ""} aria-label={`${id} model price ${i + 1} ${f.label}`}
+              onBlur={(e) => {
+                const v = priceNumber(e.target.value);
+                const nextPrice: GatewayModelPrice = { ...price, [f.key]: v ?? (f.key === "inputPerM" || f.key === "outputPerM" ? 0 : undefined) };
+                if (nextPrice.cacheReadPerM === undefined) delete nextPrice.cacheReadPerM;
+                if (nextPrice.cacheWritePerM === undefined) delete nextPrice.cacheWritePerM;
+                setRows(rows.map((r, j) => (j === i ? [r[0], nextPrice] : r)));
+              }} />
+          ))}
+          <Button type="button" size="icon" variant="ghost" className="h-7 w-7 text-destructive" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`${id} remove model price ${i + 1}`}>
+            <Trash2 className="h-3 w-3" />
+          </Button>
+        </div>
+      ))}
+      <p className="text-micro text-muted-foreground">
+        When the gateway reports no cost: Cloudflare Workers AI's neurons at this price (default $0.011 per 1,000), else the tokens at the model's price (USD per million tokens: these, else the model catalog's), else the cost stays unknown.
+      </p>
     </div>
   );
 }

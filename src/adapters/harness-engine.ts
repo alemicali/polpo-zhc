@@ -49,6 +49,9 @@ import type {
   HarnessEvent, HarnessResumeState, HarnessRuntime, HarnessRuntimeFactory, HarnessRuntimeSession, HarnessSandbox, HarnessSkill, HarnessTurnResult,
 } from "../harness/types.js";
 import type { TokenUsageRecord } from "@polpo-ai/core/token-usage";
+import { DEFAULT_NEURON_USD_PER_1K, usdFromNeurons, usdFromTokens, type ModelListPrice } from "@polpo-ai/core/costs";
+import type { GatewayModelPrice, GatewayPricing } from "@polpo-ai/core/harnesses";
+import type { MeteredUsage } from "../harness/usage-meter.js";
 
 /** pnpm the harness bootstrap needs (lockfile v9 with allowBuilds): baked in polpo-runner-vm-3, else activated here. */
 export const HARNESS_PNPM_VERSION = "10.30.1";
@@ -70,6 +73,8 @@ export interface HarnessEngineDeps {
   publicUrl?: () => string | undefined;
   /** Opens the run's model relay lease (tests inject one). */
   openRelayLease?: (o: RelayLeaseOptions) => Promise<HarnessRelayLease>;
+  /** A model's price for runs through a gateway (default: the gateway's pricing, then the model catalog). */
+  modelPrice?: (model: string | undefined, gatewayPrices: Record<string, GatewayModelPrice> | undefined) => Promise<ModelListPrice | undefined>;
   /**
    * How long a computer that stopped answering (the provider's "sandbox not available", a bridge
    * whose connection could not be re-established) is waited for before the run fails (default 5 min).
@@ -230,6 +235,11 @@ export const OPENCODE_BLANK_ENV: Readonly<Record<string, string>> = Object.freez
 async function defaultRuntimeFactory(spec: Parameters<HarnessRuntimeFactory>[0]): Promise<HarnessRuntime> {
   const { createSdkHarnessRuntime } = await import("../harness/sdk.js");
   return createSdkHarnessRuntime(spec);
+}
+
+async function defaultModelPrice(model: string | undefined, gatewayPrices: Record<string, GatewayModelPrice> | undefined): Promise<ModelListPrice | undefined> {
+  const { gatewayModelPriceOf } = await import("../costs/prices.js");
+  return gatewayModelPriceOf(model, gatewayPrices);
 }
 
 async function defaultRecordUsage(polpoDir: string, r: TokenUsageRecord): Promise<void> {
@@ -657,6 +667,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         const release = opened!.hold?.();
         turnRunning = true;
         turnOutcome = { errors: [], outputAfterError: false, output: false, totalTokens: 0 };
+        turnTokensBase = activity.totalTokens;
         await status({ state: "running", pid: process.pid });
         try {
           return await s.turn(prompt, {
@@ -674,6 +685,8 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         }
       };
 
+      /** The run's tokens before the current turn: steps add to it live, the turn's total replaces them. */
+      let turnTokensBase = activity.totalTokens;
       const onEvent = (e: HarnessEvent) => {
         if (e.type === "text" || e.type === "tool-call") {
           turnOutcome.output = true;
@@ -709,6 +722,10 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           case "error":
             transcript({ type: "error", message: scrub(e.message) });
             break;
+          case "step-finish":
+            // live tokens while the turn goes (the turn's own total replaces them when it ends)
+            if (e.usage && e.usage.totalTokens > 0) activity.totalTokens += e.usage.totalTokens;
+            break;
           default:
             break;
         }
@@ -717,24 +734,59 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       // cost: what a gateway reports (relay, response headers) beats the runtime's estimate, which
       // uses Anthropic's list prices: right for Anthropic, approximate through a gateway, wrong for
       // non-Claude models (then only tokens are recorded)
+      // then neurons the relay read from Workers AI's responses (at the gateway's neuron price), then
+      // the tokens at the model's price (the gateway's pricing, else the model catalog), else tokens
+      // only: the cost stays unknown (no harnessUsd), never a made-up 0
+      const pricing: GatewayPricing | undefined = harnessesSettingsOf(settings)?.[engine.harness]?.gateway?.pricing;
       let leaseCostSeen = 0;
-      const turnCost = (r: HarnessTurnResult): { usd?: number; source: "gateway" | "runtime" | "runtime-estimate" | "tokens-only" | "subscription" } => {
+      let meteredSeen: MeteredUsage = lease ? { ...lease.metered } : { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, neurons: 0 };
+      /** What the relay metered since the previous turn. */
+      const meteredDelta = (): MeteredUsage => {
+        if (!lease) return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, neurons: 0 };
+        const m = lease.metered;
+        const d = {
+          inputTokens: m.inputTokens - meteredSeen.inputTokens, outputTokens: m.outputTokens - meteredSeen.outputTokens,
+          cacheReadTokens: m.cacheReadTokens - meteredSeen.cacheReadTokens, cacheWriteTokens: m.cacheWriteTokens - meteredSeen.cacheWriteTokens,
+          neurons: m.neurons - meteredSeen.neurons,
+        };
+        meteredSeen = { ...m };
+        return d;
+      };
+      type CostSource = "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription";
+      const turnCost = async (r: HarnessTurnResult, metered: MeteredUsage, fromRelay: boolean): Promise<{ usd?: number; source: CostSource }> => {
         const gateway = lease ? lease.costUsd - leaseCostSeen : 0;
         if (lease) leaseCostSeen = lease.costUsd;
         if (gateway > 0) return { usd: gateway, source: "gateway" };
         // a ChatGPT plan pays: tokens only, no USD billed by Polpo
         if (resolved.chatgpt) return { source: "subscription" };
-        if (creds.nonClaude || (resolved.route && resolved.route.mode !== "direct" && engine.harness === "codex")) return { source: "tokens-only" };
-        if (r.costUsd === undefined) return { source: "tokens-only" };
-        // OpenCode prices steps from its model catalog: a model it has no price for costs "0"
-        if (engine.harness === "opencode" && r.costUsd === 0 && r.usage.totalTokens > 0) return { source: "tokens-only" };
+        if (metered.neurons > 0) return { usd: usdFromNeurons(metered.neurons, pricing?.neuronUsdPer1k ?? DEFAULT_NEURON_USD_PER_1K), source: "neurons" };
+        const noRuntimePrice = creds.nonClaude || (resolved.route && resolved.route.mode !== "direct" && engine.harness === "codex") || r.costUsd === undefined
+          // OpenCode prices steps from its model catalog: a model it has no price for costs "0"
+          || (engine.harness === "opencode" && r.costUsd === 0 && r.usage.totalTokens > 0);
+        if (noRuntimePrice) {
+          if (!(r.usage.totalTokens > 0)) return { source: "tokens-only" };
+          const price = await (deps.modelPrice ?? defaultModelPrice)(creds.model, pricing?.models).catch(() => undefined);
+          if (!price) return { source: "tokens-only" };
+          // OpenCode and Claude Code report the uncached input; Codex counts the cached tokens in it (OpenAI)
+          const cache = r.usage.cacheReadTokens + r.usage.cacheWriteTokens;
+          const inputIncludesCache = !fromRelay && engine.harness === "codex" && cache <= r.usage.inputTokens;
+          return { usd: usdFromTokens(r.usage, price, { inputIncludesCache }), source: "price-list" };
+        }
         return { usd: r.costUsd, source: resolved.route && resolved.route.mode !== "direct" ? "runtime-estimate" : "runtime" };
       };
       const account = async (r0: HarnessTurnResult) => {
-        const c = turnCost(r0);
-        const r: HarnessTurnResult = { ...r0 };
+        const metered = meteredDelta();
+        // the runtime reported no tokens but the upstream did (through the relay): the upstream's count
+        const meteredTotal = metered.inputTokens + metered.outputTokens;
+        const fromRelay = !(r0.usage.totalTokens > 0) && meteredTotal > 0;
+        const r: HarnessTurnResult = fromRelay
+          ? { ...r0, usage: { inputTokens: metered.inputTokens, outputTokens: metered.outputTokens, cacheReadTokens: metered.cacheReadTokens, cacheWriteTokens: metered.cacheWriteTokens, totalTokens: meteredTotal } }
+          : { ...r0 };
+        const c = await turnCost(r, metered, fromRelay);
         if (c.usd === undefined) delete r.costUsd; else r.costUsd = c.usd;
-        activity.totalTokens += r.usage.totalTokens;
+        // the live step counts (onEvent) are replaced by the turn's own total
+        activity.totalTokens = turnTokensBase + r.usage.totalTokens;
+        turnTokensBase = activity.totalTokens;
         const prevCost = activity.runContext?.cost;
         activity.runContext = {
           ...activity.runContext,
@@ -759,7 +811,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, cacheReadTokens: r.usage.cacheReadTokens,
           cacheWriteTokens: r.usage.cacheWriteTokens, totalTokens: r.usage.totalTokens, cost: r.costUsd ?? 0,
         }).catch(() => undefined);
-        transcript({ type: "usage", harness: engine.harness, ...r.usage, ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}), costSource: c.source });
+        transcript({ type: "usage", harness: engine.harness, ...r.usage, ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}), costSource: c.source, ...(metered.neurons > 0 ? { neurons: metered.neurons } : {}), ...(fromRelay ? { usageFrom: "relay" } : {}) });
       };
 
       // ── the turns: the task, then queued follow-ups ──

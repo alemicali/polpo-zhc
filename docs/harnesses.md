@@ -226,6 +226,7 @@ routing, fallbacks or other models. Two auth types:
 | `headers` | extra headers on every model request: `{ name, credentialRef, field?, prefix? }` for a secret (from the vault; `field` defaults to the entry's apiKey / key / token; `prefix` e.g. `"Bearer "`), `{ name, value }` for a literal that is not a secret (a value that looks like a key is refused). Names are HTTP tokens; `host`, `content-length`, `authorization`, `x-api-key`, `cookie`, `anthropic-*` and hop-by-hop headers are refused. Secret header entries must exist in the vault to save |
 | `models` | `{ main, haiku?, sonnet?, opus? }`: the gateway's model ids; Claude Code's aliases map to them (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_`, `ANTHROPIC_SMALL_FAST_MODEL`). Required with `openai-responses` or `nonClaude` (or a harness `model`) |
 | `nonClaude` | Claude Code on non-Claude models (GLM, Kimi, Qwen, DeepSeek… behind the Anthropic format): sets `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`, `CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1`, maps every alias to `models.main` unless set, and sends no adaptive thinking or effort |
+| `pricing` | how runs are priced when the gateway reports no cost (also for auth `ai-gateway`): `{ neuronUsdPer1k?, models? }`. `neuronUsdPer1k`: USD per 1,000 neurons, Cloudflare Workers AI's billing unit (default `0.011`); `models`: `{ "<model id>": { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } }` in USD per million tokens (cache prices default to the input price), over the model catalog's |
 
 Presets in Settings → Harnesses (a label: the URL, scheme and headers are what count):
 
@@ -240,11 +241,23 @@ Presets in Settings → Harnesses (a label: the URL, scheme and headers are what
 | Custom | any | any | any |
 
 Costs through a gateway: Claude Code's own estimate uses Anthropic's prices. Polpo records every
-turn's tokens and marks the cost's source on the run (`runContext.cost.costSource`): `gateway` when
-the gateway reports a cost in a response header (best effort: `x-litellm-response-cost` and similar),
-`runtime` (Anthropic directly), `runtime-estimate` (Claude models through a gateway: approximate),
-`tokens-only` (non-Claude models and Codex through a gateway: no reliable price, the cost is not
-recorded).
+turn's tokens and marks the cost's source on the run (`runContext.cost.costSource`), first match wins:
+
+1. `gateway`: the gateway reported a cost in a response header (best effort: `x-litellm-response-cost` and similar);
+2. `neurons`: Polpo's model relay read the neurons Cloudflare Workers AI reports in its responses
+   (`usage.neurons`), priced at `pricing.neuronUsdPer1k` (default $0.011 per 1,000 neurons);
+3. `runtime` (Anthropic directly) / `runtime-estimate` (Claude models through a gateway: approximate);
+4. `price-list`: the runtime has no reliable price (OpenCode on a model its catalog does not know,
+   non-Claude models, Codex through a gateway): the turn's tokens at the model's price, from
+   `pricing.models` (by the gateway's model id) or else Polpo's model catalog (input, output and
+   cached input prices; Workers AI models are in it);
+5. `tokens-only`: no price known: only tokens are recorded and the run's cost stays unknown (it
+   counts as an unpriced run, never as $0).
+
+The relay also meters the tokens the upstream reports (Chat Completions, Responses, Anthropic
+Messages; JSON or SSE, the body unchanged): they stand in for the runtime's count only when the
+runtime reported none for a turn, so nothing is counted twice. While a turn runs, the activity's
+token count grows with each step the runtime finishes; the turn's own total replaces it at the end.
 
 ## Credential brokering
 
