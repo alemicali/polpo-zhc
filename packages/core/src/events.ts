@@ -214,7 +214,8 @@ export interface PolpoEventMap {
   "notification:failed": { ruleId: string; channel: string; error: string };
 
   // Config
-  "config:reloaded": { timestamp: string };
+  /** `changed`: the parts that differ from before the reload ("providers", "settings.<key>"); empty when nothing did. */
+  "config:reloaded": { timestamp: string; changed?: string[] };
 
   // Channel gateway & peers
   "gateway:started": { channels: ChannelType[] };
