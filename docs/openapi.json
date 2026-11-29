@@ -34552,9 +34552,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "pending, approved, rejected or timeout; absent or \"all\": every status"
             },
             "required": false,
+            "description": "pending, approved, rejected or timeout; absent or \"all\": every status",
             "name": "status",
             "in": "query"
           },
