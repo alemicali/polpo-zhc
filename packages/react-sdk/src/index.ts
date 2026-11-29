@@ -31,6 +31,8 @@ export { useComputerImages, useComputerImage } from "./hooks/use-computer-images
 export type { UseComputerImagesReturn, UseComputerImageReturn } from "./hooks/use-computer-images.js";
 export { useDecide, useDecisions, useDecisionNodes } from "./hooks/use-decisions.js";
 export type { UseDecideReturn, UseDecisionsReturn } from "./hooks/use-decisions.js";
+export { useCostSummary, useCostBreakdown, useExternalCosts, useCostBudget } from "./hooks/use-costs.js";
+export type { UseCostSummaryReturn, UseCostBreakdownReturn, UseExternalCostsReturn, UseCostBudgetReturn } from "./hooks/use-costs.js";
 export { useGenerateImage, useMediaLog } from "./hooks/use-media.js";
 export type { UseGenerateImageReturn, UseMediaLogReturn } from "./hooks/use-media.js";
 export { useCodingChats, useCodingChat } from "./hooks/use-coding-chats.js";
@@ -437,6 +439,9 @@ export type {
   ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
+  CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,
+  ExternalCost, ExternalCostReport, ExternalCostList, ExternalCostQuery, MissionBudget, CostBudget, ComputeRate, CostSettings, CostSettingsView,
+  CostSettingsUpdate, CostBudgetThresholdEvent, CostReportedEvent,
   CodingChatKind, CodingChatStatus, CodingChatErrorKind, CodingRiskCategory, CodingChatToolCall, CodingChatSegment, CodingChatUsage, CodingChatMessage,
   CodingChatApproval, CodingChatSession, CodingChatSummary, CodingChatCreateRequest, CodingChatAccountInfo, CodingChatEvent,
 } from "@polpo-ai/sdk";

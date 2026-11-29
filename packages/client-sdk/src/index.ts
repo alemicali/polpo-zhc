@@ -408,6 +408,11 @@ export type {
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
 } from "./client/media-types.js";
 export type {
+  CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,
+  ExternalCost, ExternalCostReport, ExternalCostList, ExternalCostQuery, MissionBudget, CostBudget, ComputeRate, CostSettings, CostSettingsView,
+  CostSettingsUpdate, CostBudgetThresholdEvent, CostReportedEvent,
+} from "./client/cost-types.js";
+export type {
   CodingChatKind, CodingChatStatus, CodingChatErrorKind, CodingRiskCategory, CodingChatToolCall, CodingChatSegment, CodingChatUsage, CodingChatMessage,
   CodingChatApproval, CodingChatSession, CodingChatSummary, CodingChatCreateRequest, CodingChatAccountInfo, CodingChatEvent,
 } from "./client/coding-types.js";
