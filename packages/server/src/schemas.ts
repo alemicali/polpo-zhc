@@ -313,6 +313,8 @@ export const UpdateSettingsSchema = z.object({
     .regex(/^[^\r\n]*$/, "a single line").nullable().optional(),
   /** The image generation model (the media primitive): "gateway:provider/model", e.g. "vercel-ai-gateway:openai/gpt-image-2"; null removes it. */
   imageModel: z.string().nullable().optional(),
+  /** The vision model for image analysis (image_analyze) when the agent's own model does not see images: "provider:model"; null removes it. */
+  visionModel: z.string().trim().max(200).nullable().optional(),
   /** Media: the image fallback model, the gateway key's vault entry, limits and the media log's retention; null removes it. */
   media: z.object({
     fallbackModel: z.string().min(1).optional(),

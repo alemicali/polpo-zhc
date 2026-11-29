@@ -30,6 +30,38 @@ Every image is kept on the instance with its **provenance**, and every request i
 `settings.imageModel` used to be listed in Settings as a vision model but was never used; it is now
 the image generation model. A request may pass its own `model` (the configured key is used for it).
 
+### The vision model (image_analyze)
+
+`settings.visionModel` (Settings → **Media** → Vision model, `PATCH /api/v1/config/settings`
+`{ visionModel }`, MCP `polpo_config_update { vision_model }`) is the model that looks at an image
+for `image_analyze` when the agent's own model cannot:
+
+```jsonc
+"visionModel": "amazon-bedrock:global.anthropic.claude-sonnet-5-5"   // a Polpo provider:model whose input includes images; null removes it
+```
+
+The model that answers an `image_analyze` call, in order (`src/media/vision-model.ts`):
+
+1. the `model` named in the call (`provider:model`; a bare Bedrock id such as `global.anthropic.…` is
+   read as `amazon-bedrock:`), or a clear error when it cannot be used;
+2. the agent's own model, when it is a Polpo `provider:model` that takes images and can be called. A
+   harness or CLI agent (OpenCode, Claude Code, Codex) skips this step: its model is the harness's,
+   e.g. `@cf/zai-org/glm-5.3`;
+3. `settings.visionModel`;
+4. Polpo's own model (`settings.orchestratorModel`), when it takes images;
+5. the first connected provider with a vision model. Providers with a key or ambient credentials
+   come before OAuth-only ones, because an OAuth login can expire. Bedrock only uses `global.*`
+   inference profiles, and `us.*`, `eu.*`… are rewritten to `global.*`.
+
+When none of these works, the error names `settings.visionModel`. The image goes as an image part,
+and Claude on Bedrock receives it as bytes (Converse `image` block). An image counts as a fixed
+~1,600 tokens in the context budget, whatever the size of its base64. Before this, a photo of a few MB
+looked like a million tokens, and compaction replaced it with the text "[image]".
+
+A `/volumes/<name>/…` path that the tools' file system cannot read is read through the volume
+layer instead (the bucket's API, with no mount needed; in a task, by the server for the run). An unreadable, empty or non-image file is an
+error that names the path, and the model is never called with an empty image.
+
 ### The gateway and the endpoint
 
 Images go through the **shared gateway resolver** (`@polpo-ai/core` `gateways.ts`), like decisions:
@@ -102,12 +134,15 @@ call. Event `media:generated` on every logged request.
     `num_inference_steps` and `guidance_scale` are ignored. Several images: `path`, `path-2`, `path-3`…
   - `image_edit { image (or a list), prompt, path, mask?, size?, n?, model? }` (workspace files).
   - `image_analyze { path, prompt?, provider?, model? }` is **not** a media model call: it is a turn of
-    the chat pipeline with the image attached, without tools — the agent's own model by default (it must
-    see images), or `provider:model` named in the call. Its usage is a chat's.
+    the chat pipeline with the image attached, without tools: the agent's own model when it sees
+    images, else `settings.visionModel`, else a connected vision model (see *The vision model* above),
+    or `provider:model` named in the call. Its usage is a chat's.
   - **In a task** the agent runs in a separate runner process (any engine: Polpo's, Claude Code, Codex,
     OpenCode, the CLI engine): the three tools ask the server over the notification socket, which runs
     the request with the instance's media service as the run's agent (agent, task and mission from the
-    run record; the agent must have the tool). Input images are staged under
+    run record; the agent must have the tool). `image_analyze` picks its model there, with the run's
+    agent (see *The vision model*). A `/volumes/<name>/…` file that the run's computer cannot read is
+    read by the server through the volume layer, as the run's agent, and staged the same way. Input images are staged under
     `.polpo/tmp/media-bridge/<runId>/` for the request; the result is copied to `path` on the run's
     computer. Generations and edits wait up to 420 s, analyses 180 s.
 - **SDK**: `client.generateImage`, `editImage`, `getMediaLog`, `getMediaEntry`, `getMediaStatus`,

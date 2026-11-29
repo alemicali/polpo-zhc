@@ -412,6 +412,10 @@ export function configRoutes(getDeps: () => {
         return c.json({ ok: false, error: `${field}: ${err instanceof Error ? err.message : String(err)}` }, 400);
       }
     }
+    // the vision model (image_analyze): a Polpo "provider:model" (whether it sees images is checked where it is used)
+    if (body.visionModel && !/^[^\s:]+:\S+$/.test(body.visionModel)) {
+      return c.json({ ok: false, error: `visionModel: write it as "provider:model", e.g. "amazon-bedrock:global.anthropic.claude-sonnet-5-5"` }, 400);
+    }
     // the decision model: "gateway:model" or the object, on a gateway that offers decisions
     if (body.decisionModel) {
       try {
@@ -435,6 +439,7 @@ export function configRoutes(getDeps: () => {
         else delete settings.orchestratorName;
       }
       if (body.imageModel !== undefined) settings.imageModel = body.imageModel === null ? undefined : body.imageModel;
+      if (body.visionModel !== undefined) settings.visionModel = body.visionModel ? body.visionModel : undefined;
       if (body.media !== undefined) settings.media = body.media === null || Object.keys(body.media).length === 0 ? undefined : body.media;
       if (body.decisionModel !== undefined) settings.decisionModel = body.decisionModel === null ? undefined : body.decisionModel;
       if (body.decisions !== undefined) settings.decisions = body.decisions === null || Object.keys(body.decisions).length === 0 ? undefined : body.decisions;

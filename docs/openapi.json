@@ -38541,6 +38541,11 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "visionModel": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 200
+                  },
                   "media": {
                     "type": "object",
                     "nullable": true,

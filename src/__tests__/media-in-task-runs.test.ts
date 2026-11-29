@@ -23,6 +23,7 @@ import { buildAgentToolset } from "../adapters/engine.js";
 import { toHarnessHostTools } from "../harness/host-tools.js";
 import { createImageTools } from "../tools/image-tools.js";
 import { setProtectedPaths } from "../tools/path-sandbox.js";
+import { resolveVisionModel, type VisionModelDeps } from "../media/vision-model.js";
 
 /** A 1×1 PNG. */
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -57,13 +58,13 @@ function mediaService(polpoDir: string, opts: { fail?: boolean } = {}) {
 }
 
 /** The orchestrator's notification server with the media handler. */
-async function orchestrator(polpoDir: string, service: MediaService | undefined, agent: AgentConfig = ADA) {
+async function orchestrator(polpoDir: string, service: MediaService | undefined, agent: AgentConfig = ADA, extra: Partial<Parameters<typeof handleMediaWire>[1]> = {}) {
   const runs: Record<string, unknown> = {
     "run-1": { agentName: "ada", taskId: "task-1", status: "running" },
     "run-old": { agentName: "ada", taskId: "task-1", status: "completed" },
   };
   const server = startNotificationServer(polpoDir, () => {}, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-    (msg) => handleMediaWire(msg, { service, polpoDir, run: async (id) => runs[id] as never, task: async () => TASK, agentFor: async () => agent }));
+    (msg) => handleMediaWire(msg, { service, polpoDir, run: async (id) => runs[id] as never, task: async () => TASK, agentFor: async () => agent, ...extra }));
   await new Promise((r) => server.once("listening", r));
   return { socket: join(polpoDir, "orchestrator.sock"), close: () => new Promise((r) => server.close(r)) };
 }
@@ -191,6 +192,72 @@ describe("image tools in a task run (over the notification socket)", () => {
       await noTool.close();
     }
     await expect(socketMedia(join(polpoDir, "nobody.sock"), "run-1", polpoDir).generateImage({ prompt: "x" }, { kind: "agent" })).rejects.toThrow(/Polpo cannot be reached/);
+  });
+
+  it("image_analyze of a /volumes file the run's computer cannot read: the server reads it through the volume layer as the run's agent", async () => {
+    const { work, polpoDir } = instance();
+    const m = mediaService(polpoDir);
+    const reads: string[] = [];
+    const readVolumeFile = vi.fn(async (agent: string, volume: string, key: string, saveDir: string) => {
+      reads.push(`${agent}:${volume}:${key}`);
+      const f = join(saveDir, "storage", "x.png");
+      mkdirSync(join(f, ".."), { recursive: true });
+      writeFileSync(f, PNG);
+      return f;
+    });
+    const orch = await orchestrator(polpoDir, m.service, ADA, { readVolumeFile });
+    try {
+      const [look] = createImageTools(work, ["/volumes", work], ["image_analyze"], undefined, undefined,
+        { polpoDir, agent: "ada", taskId: "task-1", media: socketMedia(orch.socket, "run-1", polpoDir) });
+      const out = await look.execute("c1", { path: "/volumes/research/lead/gm-05.png", prompt: "What is it?" });
+      expect(text(out)).toBe("saw image/png");
+      expect(reads).toEqual(["ada:research:lead/gm-05.png"]);
+      expect(m.visionTurn).toHaveBeenLastCalledWith({ prompt: "What is it?", image: { data: PNG.toString("base64"), mimeType: "image/png" }, agent: "ada" });
+      // the staged copy is gone
+      const staging = mediaStagingDir(polpoDir, "run-1");
+      expect(existsSync(staging) ? readdirSync(staging) : []).toEqual([]);
+      // a volume the agent cannot read: the error names the path and the volume
+      readVolumeFile.mockRejectedValueOnce(new Error('volume "secret" is not granted to ada'));
+      const denied = await look.execute("c2", { path: "/volumes/secret/x.png" });
+      expect(text(denied)).toMatch(/Error reading image file: cannot read \/volumes\/secret\/x\.png: .*through the volume "secret": volume "secret" is not granted to ada/);
+      expect(existsSync(staging) ? readdirSync(staging) : []).toEqual([]);
+    } finally {
+      await orch.close();
+    }
+    // an agent without image tools cannot read volumes over the bridge
+    const deps = { service: m.service, polpoDir, run: async () => ({ agentName: "ada", taskId: "task-1", status: "running" }) as never, task: async () => TASK,
+      agentFor: async () => ({ name: "ada", allowedTools: ["read"] }), readVolumeFile };
+    expect(await handleMediaWire({ type: "media", runId: "run-1", op: "volume", volume: "research", key: "a.png" }, deps))
+      .toEqual({ ok: false, error: "no image tool among this agent's tools" });
+  });
+
+  it("image_analyze from a harness agent's run: the server resolves the vision model with the run's agent (settings.visionModel)", async () => {
+    const { work, polpoDir } = instance();
+    const visionDeps: VisionModelDeps = {
+      settings: () => ({ visionModel: "amazon-bedrock:global.anthropic.claude-sonnet-5-5" }) as PolpoSettings,
+      agents: () => [{ name: "ada", engine: "claude-code", allowedTools: ["image_*"] } as AgentConfig],
+      resolveModel: (spec) => ({ provider: spec.slice(0, spec.indexOf(":")), id: spec.slice(spec.indexOf(":") + 1), input: ["text", "image"] }),
+      hasCredentials: () => true, connectedProviders: () => ["amazon-bedrock"], providerModels: () => [],
+    };
+    const turns: unknown[] = [];
+    const service = new MediaService({
+      polpoDir: () => polpoDir, settings: () => ({}) as PolpoSettings, vault: () => undefined, env: () => ({}), inspect: async () => undefined,
+      visionTurn: async (req) => {
+        const choice = await resolveVisionModel({ ...(req.model ? { model: req.model } : {}), ...(req.agent ? { agent: req.agent } : {}) }, visionDeps);
+        turns.push(choice);
+        return { text: "ok", model: choice.model };
+      },
+    });
+    const orch = await orchestrator(polpoDir, service);
+    try {
+      writeFileSync(join(work, "in.png"), PNG);
+      const tools = await runnerTools(polpoDir, { media: socketMedia(orch.socket, "run-1", polpoDir), runId: "run-1" });
+      const out = await tools.find((t) => t.name === "image_analyze")!.execute("c1", { path: "in.png" });
+      expect(text(out)).toBe("ok");
+      expect(turns).toEqual([{ model: "amazon-bedrock:global.anthropic.claude-sonnet-5-5", source: "setting" }]);
+    } finally {
+      await orch.close();
+    }
   });
 
   it("the server reads input images only from the run's staging folder", async () => {

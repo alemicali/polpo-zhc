@@ -1427,6 +1427,8 @@ export interface PolpoSettings {
   /** The orchestrator's display name (default "Polpo"). */
   orchestratorName?: string;
   imageModel?: string;
+  /** Vision model for image analysis (image_analyze) when the agent's own model does not see images: "provider:model". */
+  visionModel?: string;
   /** Decision model for decide(): "vercel-ai-gateway:typesafe-ai/jev" or the object form. */
   decisionModel?: import("./decision-types.js").DecisionModelSetting;
   /** Decisions: the policy without a decision model, the log's retention. */
@@ -2049,6 +2051,8 @@ export interface UpdateSettingsRequest {
   /** The orchestrator's display name (default "Polpo"); in an update, null or "" restores the default. */
   orchestratorName?: string | null;
   imageModel?: string | null;
+  /** The vision model for image analysis ("provider:model"); null removes it (the first connected vision model is used). */
+  visionModel?: string | null;
   /** The decision model for decide(); null removes it. */
   decisionModel?: import("./decision-types.js").DecisionModelSetting | null;
   /** Decisions settings; null removes them. */

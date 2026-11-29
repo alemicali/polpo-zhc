@@ -28,7 +28,7 @@ export function MediaSection() {
     try {
       const [config, s] = await Promise.all([client.getConfig(), client.getMediaStatus()]);
       setStatus(s);
-      setForm(mediaFormFrom(config.settings.imageModel, config.settings.media));
+      setForm(mediaFormFrom(config.settings.imageModel, config.settings.media, config.settings.visionModel));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -76,7 +76,20 @@ export function MediaSection() {
             : status.key?.ok ? <><CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" /><span>{status.model} · key from {status.key.detail}</span></>
             : <><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" /><span className="text-warning">{status.key?.detail ?? status.error}</span></>}
         </p>
-        <p className="text-caption text-muted-foreground">Image analysis (image_analyze) is not a model of its own: it is a chat turn with the image, with the agent&apos;s (or Polpo&apos;s) model, which must see images.</p>
+      </section>
+
+      <section className="space-y-3 border-t pt-4">
+        <div>
+          <h2 className="text-h3 font-heading">Vision model</h2>
+          <p className="text-caption text-muted-foreground">
+            Image analysis (image_analyze) is a chat turn with the image. It uses the agent&apos;s own model when that model sees images.
+            Otherwise it uses this model, for example with harness agents (OpenCode, Claude Code, Codex) or text-only models.
+            Leave it empty to use the first connected provider with a vision model. Bedrock always uses a global.* profile.
+          </p>
+        </div>
+        <label className="block max-w-xl space-y-1"><span className="text-xs font-medium">Model (provider:model)</span>
+          <Input className="h-8 font-mono" value={form.visionModel} onChange={(e) => set({ visionModel: e.target.value })}
+            placeholder="amazon-bedrock:global.anthropic.claude-sonnet-5-5" aria-label="Vision model" data-testid="vision-model" /></label>
       </section>
 
       <section className="space-y-3 border-t pt-4">

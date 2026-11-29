@@ -131,6 +131,7 @@ import { agentBenchmarksFor, agentDeployGatesFor, agentSuiteRunnerFor } from "./
 import { DecisionService, decisionServiceFor, registerDecisionService } from "../decisions/service.js";
 import { decideRoutes, decisionRoutes } from "./routes/decisions.js";
 import { MediaService, mediaServiceFor, registerMediaService } from "../media/service.js";
+import { resolveVisionModel, visionModelDeps } from "../media/vision-model.js";
 import { mediaRoutes } from "./routes/media.js";
 import { costRoutes } from "./routes/costs.js";
 import { costServiceFor } from "./costs-host.js";
@@ -407,6 +408,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         if (typeof om === "string") specs.push(om);
         else if (om) specs.push(...[om.primary, ...(om.fallbacks ?? [])].filter((x): x is string => !!x));
         if (settings?.imageModel) specs.push(settings.imageModel);
+        if (settings?.visionModel) specs.push(settings.visionModel);
         for (const agent of await orchestrator.getAgents()) if (agent.model) specs.push(agent.model);
         return specs;
       },
@@ -486,9 +488,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     },
     resolveAgentModel: async (agentConfig: any, reasoning?: string) => {
       const { resolveModel, buildStreamOpts } = await import("../llm/pi-client.js");
+      const { agentChatModelSpec } = await import("../llm/orchestrator-model.js");
       let m: any;
       try {
-        m = resolveModel(agentConfig.model);
+        // a harness / CLI agent's model is its harness's, and an agent may have none: its chat turns
+        // (web chat, ask_agent from another agent, channels) use the instance's model instead
+        m = resolveModel(agentChatModelSpec(agentConfig, o.getConfig()?.settings?.orchestratorModel));
       } catch (err) {
         // a suite case that scripts the model runs offline: no provider needed
         if (!currentSuiteCase()?.mocksModel) throw err;
@@ -1857,9 +1862,14 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         workDir: () => o.getWorkDir(),
         settings: () => o.getConfig()?.settings,
         vault: () => o.getVaultStore?.(),
-        visionTurn: (req) => agentSuites().playRole("viewer", req.model ? { model: req.model } : req.agent ? { agent: req.agent } : undefined, req.prompt, {
-          images: [`data:${req.image.mimeType};base64,${req.image.data}`],
-        }),
+        // the model that looks: the one asked for, the agent's own (Polpo provider:model that sees
+        // images), settings.visionModel, Polpo's, else the first connected vision model (vision-model.ts)
+        visionTurn: async (req) => {
+          const choice = await resolveVisionModel({ ...(req.model ? { model: req.model } : {}), ...(req.agent ? { agent: req.agent } : {}) }, visionModelDeps(o));
+          return agentSuites().playRole("viewer", choice.model ? { model: choice.model } : { agent: choice.agent! }, req.prompt, {
+            images: [`data:${req.image.mimeType};base64,${req.image.data}`],
+          });
+        },
         recordUsage: async (u) => {
           await (databaseStoresFor(polpoDir)?.tokenUsageStore ?? new FileTokenUsageStore(polpoDir)).record({
             timestamp: new Date().toISOString(), source: "image", provider: u.provider, model: u.model,

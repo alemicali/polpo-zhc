@@ -1128,6 +1128,11 @@ export interface PolpoSettings {
   /** Image generation model for the media primitive (generateImage / editImage, the image_generate tool,
    *  image nodes): "gateway:provider/model", e.g. "vercel-ai-gateway:openai/gpt-image-2" (see media.ts). */
   imageModel?: string;
+  /** Vision model for image analysis (the image_analyze tool) when the agent's own model does not see
+   *  images (harness / CLI agents, text-only models): a Polpo "provider:model" whose input includes
+   *  images, e.g. "amazon-bedrock:global.anthropic.claude-sonnet-5-5". Unset: the first connected
+   *  vision-capable provider's model. */
+  visionModel?: string;
   /** Media: the image fallback model, the gateway key (vault entry), limits and the media log's retention. */
   media?: import("./media.js").MediaSettings;
   /** Costs: the monthly budget and its alert thresholds, compute rates per provider and computer (estimates), subscription estimates (see costs.ts). */

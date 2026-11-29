@@ -452,6 +452,7 @@ function parseSettings(raw: any): PolpoSettings {
     else console.warn(`[polpo] Ignoring invalid settings.orchestratorName in polpo.json (1–${ORCHESTRATOR_NAME_MAX_LENGTH} characters): the default "Polpo" applies`);
   }
   if (raw?.imageModel && typeof raw.imageModel === "string") settings.imageModel = raw.imageModel;
+  if (raw?.visionModel && typeof raw.visionModel === "string" && raw.visionModel.trim()) settings.visionModel = raw.visionModel.trim();
   // the decision model (decide()): kept as written; an invalid one is reported where it is used (Settings → Decisions, decide's error)
   if (raw?.decisionModel && (typeof raw.decisionModel === "string" || typeof raw.decisionModel === "object")) settings.decisionModel = raw.decisionModel;
   const decisionSettings = normalizeDecisionSettings(raw?.decisions);

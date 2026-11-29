@@ -12,6 +12,10 @@
  * are staged as files under .polpo/tmp/media-bridge/<runId>/ and the server reads only from there;
  * the reply carries the result's asset files (.polpo/media/images/<id>/), which the tool copies to
  * the requested path through the run's file system (this machine or the run's remote computer).
+ *
+ * A volume file ("/volumes/<name>/<key>") that the run's file system cannot read (a bucket this
+ * machine does not mount) is read by the server through its volume layer, as the run's agent, and
+ * staged in the same folder for the runner to read (op "volume").
  */
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -40,8 +44,8 @@ export type MediaToolName = "image_generate" | "image_edit" | "image_analyze";
 export interface MediaWireRequest {
   type: "media";
   runId: string;
-  op: "generate" | "edit" | "analyze";
-  prompt: string;
+  op: "generate" | "edit" | "analyze" | "volume";
+  prompt?: string;
   model?: string;
   size?: string;
   n?: number;
@@ -51,11 +55,15 @@ export interface MediaWireRequest {
   mask?: StagedImage;
   /** analyze: the image to look at. */
   image?: StagedImage;
+  /** volume: the volume (name or id) and the file's key in it. */
+  volume?: string;
+  key?: string;
 }
 
 export type MediaWireReply =
   | { ok: true; result: MediaResult }
   | { ok: true; analysis: { text: string; model?: string; costUsd?: number } }
+  | { ok: true; staged: StagedImage }
   | { ok: false; error: string };
 
 /** How the image tools reach the media primitive: the server's MediaService, or a task run's way to it. */
@@ -63,10 +71,12 @@ export interface MediaAccess {
   generateImage(input: Record<string, unknown>, caller: MediaCaller): Promise<MediaResult>;
   editImage(input: Record<string, unknown>, caller: MediaCaller): Promise<MediaResult>;
   analyzeImage(req: VisionTurnRequest): Promise<{ text: string; model?: string; costUsd?: number }>;
+  /** A task run only: a volume file through the server's volume layer, as the run's agent. */
+  readVolumeFile?(volume: string, key: string): Promise<Buffer>;
 }
 
 /** The tool a request needs among the agent's tools. */
-function toolOf(op: MediaWireRequest["op"]): MediaToolName {
+function toolOf(op: Exclude<MediaWireRequest["op"], "volume">): MediaToolName {
   return op === "generate" ? "image_generate" : op === "edit" ? "image_edit" : "image_analyze";
 }
 
@@ -158,6 +168,20 @@ export function socketMedia(socketPath: string, runId: string, polpoDir: string)
       if (!("analysis" in reply)) throw new Error("malformed reply from Polpo");
       return reply.analysis;
     },
+    readVolumeFile: async (volume, key) => {
+      const reply: MediaWireReply = await requestOverSocket(socketPath, { type: "media", runId, op: "volume", volume, key }, MEDIA_ANALYZE_TIMEOUT_MS);
+      if (!reply.ok) throw new Error(reply.error === "no reply from Polpo in time" ? "the volume layer did not answer in time" : reply.error);
+      if (!("staged" in reply)) throw new Error("malformed reply from Polpo");
+      const root = resolve(mediaStagingDir(polpoDir, runId));
+      const rel = relative(root, resolve(reply.staged.file));
+      if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new Error("the volume layer returned a file outside this run's staging folder");
+      try {
+        return readFileSync(join(root, rel));
+      } finally {
+        // the server stages each read in a folder of its own
+        rmSync(join(root, rel.split(sep)[0]), { recursive: true, force: true });
+      }
+    },
   };
 }
 
@@ -178,6 +202,50 @@ function readStaged(polpoDir: string, runId: string, s: unknown): { base64: stri
   return { base64: bytes.toString("base64"), mimeType: sniffImageMime(new Uint8Array(bytes)) ?? (typeof given === "string" ? given : "image/png") };
 }
 
+/** A volume file read through the server's storage runtime, saved under saveDir. */
+async function storageRuntimeRead(polpoDir: string, agent: string, volume: string, key: string, saveDir: string): Promise<string> {
+  const { existingStorageRuntime } = await import("../storage/runtime.js");
+  const runtime = existingStorageRuntime(polpoDir);
+  if (!runtime) throw new Error("the volume layer is not available on this server");
+  const r = await runtime.readObject(agent, volume, key, { saveDir, maxBytes: 1 });
+  if (r.kind === "file") return r.savedTo;
+  const file = join(saveDir, "text");
+  writeFileSync(file, r.text, "utf8");
+  return file;
+}
+
+/**
+ * Server side: a volume file for a run's image tools (the agent must have one of them), read as the
+ * run's agent (its volume grants apply) and staged in a folder of its own under the run's staging folder.
+ */
+async function volumeWire(
+  msg: MediaWireRequest,
+  deps: Pick<Parameters<typeof handleMediaWire>[1], "polpoDir" | "run" | "task" | "agentFor" | "readVolumeFile">,
+): Promise<MediaWireReply> {
+  if (typeof msg.volume !== "string" || !msg.volume || typeof msg.key !== "string" || !msg.key) return { ok: false, error: "a volume and a file are required" };
+  const run = typeof msg.runId === "string" ? await deps.run(msg.runId) : undefined;
+  if (!run || run.status !== "running") return { ok: false, error: "this run is not running" };
+  const task = await deps.task(run.taskId).catch(() => undefined);
+  const agent = await deps.agentFor(run, task);
+  if (!agent || agent.name !== run.agentName) return { ok: false, error: `agent "${run.agentName}" not found` };
+  if (!(["image_generate", "image_edit", "image_analyze"] as const).some((t) => agentHasMediaTool(agent, t))) {
+    return { ok: false, error: "no image tool among this agent's tools" };
+  }
+  const dir = join(mediaStagingDir(deps.polpoDir, msg.runId), `v-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const read = deps.readVolumeFile ?? ((a: string, v: string, k: string, d: string) => storageRuntimeRead(deps.polpoDir, a, v, k, d));
+    const file = resolve(await read(run.agentName, msg.volume, msg.key, dir));
+    const rel = relative(resolve(dir), file);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new Error("the volume file was not saved in the staging folder");
+    if (lstatSync(file).size > MEDIA_LIMITS.maxInputBytes) throw new Error(`The file is larger than ${MEDIA_LIMITS.maxInputBytes / 1024 / 1024} MB`);
+    return { ok: true, staged: { file } };
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /** Server side: one media request of a task run, as the run's agent. */
 export async function handleMediaWire(
   msg: MediaWireRequest,
@@ -188,8 +256,14 @@ export async function handleMediaWire(
     task(taskId: string): Promise<Task | undefined>;
     /** The agent config the run uses (its version and the task's tool scope). */
     agentFor(run: Pick<RunRecord, "agentName" | "config">, task: Task | undefined): Promise<AgentConfig | undefined>;
+    /**
+     * A volume file through the instance's volume layer, as `agent`, saved under `saveDir` (returns
+     * the file). Default: the server's storage runtime (src/storage/runtime.ts).
+     */
+    readVolumeFile?(agent: string, volume: string, key: string, saveDir: string): Promise<string>;
   },
 ): Promise<MediaWireReply> {
+  if (msg.op === "volume") return volumeWire(msg, deps);
   if (!deps.service) return { ok: false, error: "the media service is not available on this server" };
   if (msg.op !== "generate" && msg.op !== "edit" && msg.op !== "analyze") return { ok: false, error: "unknown media request" };
   const run = typeof msg.runId === "string" ? await deps.run(msg.runId) : undefined;
