@@ -118,6 +118,9 @@ export function notificationLink(event: string, sourceData: unknown): string | u
       return event === "notification:test" ? undefined : "notifications";
     case "benchmark":
       return "benchmarks";
+    case "costs":
+      // a mission's budget alert or a report linked to a mission / task opens it
+      return missionId ? `mission/${seg(missionId)}` : taskId ? `task/${seg(taskId)}` : undefined;
     case "connector":
       return "connectors";
     case "data-source": {

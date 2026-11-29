@@ -154,6 +154,7 @@ describe("Polpo MCP server", () => {
       "polpo_triggers_list", "polpo_trigger_get", "polpo_trigger_deliveries", "polpo_trigger_create", "polpo_trigger_update", "polpo_trigger_delete", "polpo_trigger_test", "polpo_trigger_run_actions", "polpo_trigger_auth", "polpo_trigger_show", "polpo_computer_show",
       "polpo_decide", "polpo_decisions", "polpo_decision_resolve", "polpo_decision_show",
       "polpo_image_generate", "polpo_image_edit", "polpo_media_log", "polpo_media_status", "polpo_image_show",
+      "polpo_costs_summary", "polpo_costs_breakdown", "polpo_costs_external", "polpo_cost_report", "polpo_costs_budget_get", "polpo_costs_budget_set", "polpo_costs_settings_update", "polpo_costs_show",
       "polpo_coding_chats_list", "polpo_coding_chat_get", "polpo_coding_chat_start", "polpo_coding_chat_send", "polpo_coding_chat_control", "polpo_coding_chat_show",
       "polpo_connectors_list", "polpo_connector_catalog", "polpo_connector_add", "polpo_connector_update", "polpo_connector_test", "polpo_connector_connect", "polpo_connector_disconnect", "polpo_connector_remove",
       "polpo_connector_accounts", "polpo_connector_account_add", "polpo_connector_account_update", "polpo_connector_account_connect", "polpo_connector_account_disconnect",

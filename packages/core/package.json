@@ -94,6 +94,10 @@
       "types": "./dist/mission-cost.d.ts",
       "import": "./dist/mission-cost.js"
     },
+    "./costs": {
+      "types": "./dist/costs.d.ts",
+      "import": "./dist/costs.js"
+    },
     "./error-action": {
       "types": "./dist/error-action.d.ts",
       "import": "./dist/error-action.js"

@@ -13,6 +13,10 @@ import type {
 } from "./agent-suite-types.js";
 import type { DecideRequest, DecideResult, DecisionListQuery, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
 import type { EditImageRequest, GenerateImageRequest, ImageNodeState, MediaCallerKind, MediaLogEntry, MediaLogPage, MediaResult, MediaStatus } from "./media-types.js";
+import type {
+  ComputerCostEstimate, CostBreakdown, CostBudget, CostDimension, CostRangeQuery, CostSettingsUpdate, CostSettingsView, CostSummary,
+  ExternalCost, ExternalCostList, ExternalCostQuery, ExternalCostReport,
+} from "./cost-types.js";
 import type { CodingChatAccountInfo, CodingChatApproval, CodingChatCreateRequest, CodingChatEvent, CodingChatKind, CodingChatSession, CodingChatSummary } from "./coding-types.js";
 import type {
   Connector,
@@ -1300,6 +1304,70 @@ export class PolpoClient {
     if (opts.download) q.set("download", "1");
     const qs = q.toString();
     return this.apiUrl(`/media/images/${encodeURIComponent(id)}/${index}${qs ? `?${qs}` : ""}`);
+  }
+
+  // ── Costs (where the money goes: spend, breakdowns, external costs, compute estimates, budgets) ──
+
+  private costQuery(o: Record<string, string | number | undefined>): string {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== "") q.set(k, String(v));
+    const s = q.toString();
+    return s ? `?${s}` : "";
+  }
+
+  /** A period's metered spend with its daily trend, top rows, subscriptions and compute estimates apart, and the monthly budget. */
+  getCostSummary(range: CostRangeQuery = {}): Promise<CostSummary> {
+    return this.get(`/costs/summary${this.costQuery({ ...range })}`);
+  }
+
+  /** A period's spend grouped by agent, mission, group (mission name prefix), playbook, phase, engine, model, computer… */
+  getCostBreakdown(by: CostDimension, range: CostRangeQuery = {}, limit?: number): Promise<CostBreakdown> {
+    return this.get(`/costs/breakdown${this.costQuery({ ...range, by, limit })}`);
+  }
+
+  /** Compute estimates per remote computer (uptime × rate): estimates, not invoices. */
+  getComputerCosts(range: CostRangeQuery = {}): Promise<{ computers: ComputerCostEstimate[]; totalUsd: number }> {
+    return this.get(`/costs/computers${this.costQuery({ ...range })}`);
+  }
+
+  /** External costs reported by agents, scripts and people, newest first. */
+  getExternalCosts(q: ExternalCostQuery = {}): Promise<ExternalCostList> {
+    return this.get(`/costs/external${this.costQuery({ ...q })}`);
+  }
+
+  /** Report an external cost (an API call, a lookup, a generated asset…). */
+  reportCost(report: ExternalCostReport): Promise<ExternalCost> {
+    return this.post("/costs/external", report);
+  }
+
+  /** Remove a mistaken external cost report. */
+  deleteExternalCost(id: string): Promise<{ id: string; removed: true }> {
+    return this.del(`/costs/external/${encodeURIComponent(id)}`);
+  }
+
+  /** The monthly budget and every mission budget, with the thresholds reached. */
+  getCostBudget(): Promise<CostBudget> {
+    return this.get("/costs/budget");
+  }
+
+  /** Set or clear (null) the monthly budget and the alert thresholds. */
+  setCostBudget(b: { monthlyBudgetUsd?: number | null; thresholds?: number[] | null }): Promise<CostBudget> {
+    return this.put("/costs/budget", b);
+  }
+
+  /** Set or clear (null) a mission's budget. */
+  setMissionBudget(missionId: string, budgetUsd: number | null): Promise<CostBudget> {
+    return this.put(`/costs/budget/missions/${encodeURIComponent(missionId)}`, { budgetUsd });
+  }
+
+  /** settings.costs with the defaults (estimates). */
+  getCostSettings(): Promise<CostSettingsView> {
+    return this.get("/costs/settings");
+  }
+
+  /** Change settings.costs (null clears a field). */
+  updateCostSettings(change: CostSettingsUpdate): Promise<CostSettingsView> {
+    return this.put("/costs/settings", change);
   }
 
   // ── Triggers (POST /hooks/{id}: forms and webhooks, with actions on accepted deliveries) ──

@@ -24,6 +24,8 @@ Decisions — `decide()`: typed judgments with probabilities (yes/no, choice, sc
 
 Media — image generation and editing as a primitive (`generateImage` / `editImage`) through Vercel AI Gateway and the shared gateway resolver, every image an asset with its provenance in the media log, the agents' `image_generate` / `image_edit` / `image_analyze`, mission and playbook image nodes — is documented in [media.md](media.md).
 
+Costs — where the money goes: totals per period with a daily trend, breakdowns by agent, mission, mission group (cost per lead / site), playbook, phase, engine, model and computer, subscriptions (estimated list price, not billed) and compute estimates apart, external costs agents report (`report_cost`), monthly and mission budgets with threshold alerts — are documented in [costs.md](costs.md).
+
 Triggers — public endpoints (`POST /hooks/{id}`) that receive form submissions and webhooks: secret / HMAC / IP authentication, a versioned contract, filter, dedupe, rate limit, mapping, the delivery log and test tools, and the Tailscale Funnel path — are documented in [triggers.md](triggers.md). Actions on deliveries arrive later with the action engine.
 
 The official WhatsApp Business channel (Meta Cloud API: setup, the 24-hour window, templates, approvals, the Funnel command, retention) is documented in [whatsapp-business.md](whatsapp-business.md).

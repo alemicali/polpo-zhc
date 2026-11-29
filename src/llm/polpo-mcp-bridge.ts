@@ -31,6 +31,7 @@ import { registerAutomationTools } from "../server/mcp-server/automation.js";
 import { registerTriggerTools } from "../server/mcp-server/triggers.js";
 import { registerDecisionTools } from "../server/mcp-server/decisions.js";
 import { registerMediaTools } from "../server/mcp-server/media.js";
+import { registerCostTools } from "../server/mcp-server/costs.js";
 import { registerCodingTools } from "../server/mcp-server/coding.js";
 import { registerMissionTools } from "../server/mcp-server/missions.js";
 import { registerDataTools } from "../server/mcp-server/data.js";
@@ -220,6 +221,14 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_image_edit", name: "image_edit", group: "media" },
   { mcp: "polpo_media_log", name: "media_log", group: "media" },
   { mcp: "polpo_media_status", name: "media_status", group: "media" },
+  // Costs: where the money goes (summary, breakdowns, external costs reported, budgets, compute rates)
+  { mcp: "polpo_costs_summary", name: "costs_summary", group: "costs" },
+  { mcp: "polpo_costs_breakdown", name: "costs_breakdown", group: "costs" },
+  { mcp: "polpo_costs_external", name: "costs_external", group: "costs" },
+  { mcp: "polpo_cost_report", name: "cost_report", group: "costs" },
+  { mcp: "polpo_costs_budget_get", name: "costs_budget_get", group: "costs" },
+  { mcp: "polpo_costs_budget_set", name: "costs_budget_set", group: "costs" },
+  { mcp: "polpo_costs_settings_update", name: "costs_settings_update", group: "costs" },
   // Coding chats: Claude Code / Codex sessions in a worktree on the person's own CLI account
   { mcp: "polpo_coding_chats_list", name: "coding_chats_list", group: "coding" },
   { mcp: "polpo_coding_chat_get", name: "coding_chat_get", group: "coding" },
@@ -329,6 +338,8 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_decision_show: "decisions",
   // the media card (an MCP App): image_generate and media_log answer with the same (the images, their provenance)
   polpo_image_show: "media_log",
+  // the costs card (an MCP App): costs_summary answers with the same (totals, trend, top rows, budget)
+  polpo_costs_show: "costs_summary",
   // the coding chat card (an MCP App): coding_chat_get has the same transcript as text
   polpo_coding_chat_show: "coding_chat_get",
   // the WhatsApp Business card (an MCP App): wabiz_status, wabiz_conversation and wabiz_approval have the same
@@ -482,7 +493,7 @@ function capture(): Map<string, Captured> {
   };
   for (const register of [
     registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerComputerTools, registerComputerImageTools, registerConfigTools,
-    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools,
+    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools, registerCostTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,
   ]) register(tool, deps);

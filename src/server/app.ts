@@ -131,6 +131,8 @@ import { DecisionService, decisionServiceFor, registerDecisionService } from "..
 import { decideRoutes, decisionRoutes } from "./routes/decisions.js";
 import { MediaService, mediaServiceFor, registerMediaService } from "../media/service.js";
 import { mediaRoutes } from "./routes/media.js";
+import { costRoutes } from "./routes/costs.js";
+import { costServiceFor } from "./costs-host.js";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
   SUITE_PLACEHOLDER_MODEL, applySuiteOverrides, currentSuiteCase, suiteCompleteLLM, suiteStreamLLM, suiteToolExecutor,
@@ -677,6 +679,9 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const { createDecisionTools } = await import("../tools/decision-tools.js");
       if (agentConfig.allowedTools?.includes("decide")) decisions(); // the service for this .polpo directory
       tools.push(...createDecisionTools(polpoDir, agentConfig.name, agentConfig.allowedTools));
+      // report_cost: external spend (an API call, a lookup) recorded on the Costs page (allowedTools "report_cost")
+      const { createCostTools } = await import("../tools/cost-tools.js");
+      tools.push(...createCostTools(polpoDir, agentConfig.name, agentConfig.allowedTools));
       // send_notification: post to the channels its owner allows (allowedTools + notifyChannels), as the agent
       {
         const notifier = o.getAgentNotifier();
@@ -1876,6 +1881,34 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     service: () => (o.isInitialized ? media() : undefined),
     nodes: () => (o.isInitialized ? o.getImageNodes() : []),
   }));
+  // Costs: where the money goes — runs, chats, media, external costs, compute estimates, budgets (docs/costs.md)
+  authed.route("/costs", costRoutes({
+    service: () => costServiceFor(o),
+    settings: () => o.getConfig()?.settings?.costs,
+    saveSettings: async (costs) => {
+      const { savePolpoSettingsKey } = await import("../core/config.js");
+      savePolpoSettingsKey(o.getPolpoDir(), "costs", costs);
+      await o.reloadConfig();
+    },
+    setMissionBudget: async (id, budgetUsd) => {
+      if (!(await o.getMission(id))) return undefined;
+      const m = await o.updateMission(id, { budgetUsd });
+      return { id: m.id, name: m.name, ...(m.budgetUsd !== undefined ? { budgetUsd: m.budgetUsd } : {}) };
+    },
+    reportedBy: (c) => requestAuthor(c),
+  }));
+  // budget alerts (costs:budget-threshold): checked every few minutes and after spend lands
+  {
+    let checking = false;
+    const checkBudgets = () => {
+      if (checking || !o.isInitialized) return;
+      checking = true;
+      void costServiceFor(o).checkBudgets().catch(() => undefined).finally(() => { checking = false; });
+    };
+    const budgetTimer = setInterval(checkBudgets, 5 * 60_000);
+    budgetTimer.unref?.();
+    o.on("agent:finished", () => { costServiceFor(o).invalidate(); checkBudgets(); });
+  }
   // phase 5 (docs/agent-suites.md): benchmarks (suites × variants × repetitions, compared) and the Playground
   const benchmarks = () => agentBenchmarksFor({
     orchestrator: o, completions: (req) => completionApp.request(req),

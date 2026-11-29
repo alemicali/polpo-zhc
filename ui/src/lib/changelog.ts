@@ -32,6 +32,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-costs",
+    date: "2026-11-29",
+    kind: "new",
+    title: "Costi: dove vanno i soldi",
+    summary: "Una pagina sola per la spesa: per periodo, per agente, missione, lead, playbook, fase, modello e computer, con budget e avvisi.",
+    body: [
+      "- **Costi** nel menu: la spesa a consumo di oggi, 7 giorni, 30 giorni, del mese o di un periodo a scelta, con l'andamento giorno per giorno (task, chat, immagini, servizi esterni).",
+      "- **Dove va**: per agente, missione, gruppo (il codice prima di « · » nel nome della missione: il costo per lead o per sito, con quante missioni e quanto costa ciascuna), playbook, fase del task («04 logo», «05 sito»), motore, modello e computer.",
+      "- **Abbonamenti a parte**: le esecuzioni su un piano personale (Codex con ChatGPT, account CLI) mostrano i token e una **stima** a prezzo di listino, ma non entrano nella spesa.",
+      "- **Computer a parte**: una **stima** del calcolo (ore accese × tariffa per provider e dimensione, modificabile per ogni computer).",
+      "- **Servizi esterni**: agenti (strumento `report_cost`), script e persone registrano le spese che Polpo non vede, come le chiamate a Google Places; le immagini generate ci sono già.",
+      "- **Budget e avvisi**: budget mensile e per missione, con soglie (80% e 100%) che arrivano dove vuoi tramite le regole di notifica.",
+      "- Anche da API, MCP (`polpo_costs_*`, `polpo_cost_report` e la scheda `polpo_costs_show`), nella chat con Polpo e nell'SDK React. Guida: docs/costs.md.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i costi", to: "/costs" },
+  },
+  {
     id: "2026-11-29-pause-resume-search-fixes",
     date: "2026-11-29",
     kind: "fixed",
