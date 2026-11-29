@@ -385,6 +385,12 @@ export type {
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
 } from "./client/computer-types.js";
 export type {
+  ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
+  ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,
+  ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,
+  ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
+} from "./client/computer-image-types.js";
+export type {
   DecisionQuestionType, DecisionQuestion, DecisionFallbackModel, DecisionModelSetting, DecisionSettings, DecideRequest, DecisionAnswer, DecisionUsage, DecideResult,
   DecisionCallerKind, DecisionLogSummary, DecisionLogEntry, DecisionLogPage, DecisionStatus, DecisionNodeState, MissionDecision,
   DecisionNodeOutcome, DecisionOutcome, DecisionListQuery, DecisionFacets,

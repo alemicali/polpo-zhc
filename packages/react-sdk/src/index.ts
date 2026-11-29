@@ -27,6 +27,8 @@ export { useTriggers, useTriggerDeliveries, useTriggerDelivery } from "./hooks/u
 export type { UseTriggersReturn, UseTriggerDeliveriesReturn, UseTriggerDeliveryReturn } from "./hooks/use-triggers.js";
 export { useComputerDesktop, useComputerTakeovers } from "./hooks/use-computer-desktop.js";
 export type { UseComputerDesktopReturn, UseComputerTakeoversReturn } from "./hooks/use-computer-desktop.js";
+export { useComputerImages, useComputerImage } from "./hooks/use-computer-images.js";
+export type { UseComputerImagesReturn, UseComputerImageReturn } from "./hooks/use-computer-images.js";
 export { useDecide, useDecisions, useDecisionNodes } from "./hooks/use-decisions.js";
 export type { UseDecideReturn, UseDecisionsReturn } from "./hooks/use-decisions.js";
 export { useGenerateImage, useMediaLog } from "./hooks/use-media.js";
@@ -421,6 +423,10 @@ export type {
   ComputerControlHolder, ComputerTakeoverStatus,
   ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
+  ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
+  ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,
+  ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,
+  ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
   CodingChatKind, CodingChatStatus, CodingChatErrorKind, CodingRiskCategory, CodingChatToolCall, CodingChatSegment, CodingChatUsage, CodingChatMessage,
