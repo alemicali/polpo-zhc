@@ -16,6 +16,8 @@ const AgentsPage = lazy(() => import("@/pages/agents").then(m => ({ default: m.A
 const ConnectorsPage = lazy(() => import("@/pages/connectors").then(m => ({ default: m.ConnectorsPage })));
 const ComputersPage = lazy(() => import("@/pages/computers").then(m => ({ default: m.ComputersPage })));
 const ComputerDetailPage = lazy(() => import("@/pages/computer-detail").then(m => ({ default: m.ComputerDetailPage })));
+const ComputerImagesPage = lazy(() => import("@/pages/computer-images").then(m => ({ default: m.ComputerImagesPage })));
+const ComputerImageDetailPage = lazy(() => import("@/pages/computer-image-detail").then(m => ({ default: m.ComputerImageDetailPage })));
 const AgentDetailPage = lazy(() => import("@/pages/agent-detail").then(m => ({ default: m.AgentDetailPage })));
 const AgentTalkPage = lazy(() => import("@/pages/agent-talk").then(m => ({ default: m.AgentTalkPage })));
 const BenchmarksPage = lazy(() => import("@/pages/benchmarks").then(m => ({ default: m.BenchmarksPage })));
@@ -202,6 +204,8 @@ export function App() {
           <Route path="agents/:name" element={<Suspense fallback={<PageLoader />}><AgentDetailPage /></Suspense>} />
           <Route path="connectors" element={<Suspense fallback={<PageLoader />}><ConnectorsPage /></Suspense>} />
           <Route path="computers" element={<Suspense fallback={<PageLoader />}><ComputersPage /></Suspense>} />
+          <Route path="computers/images" element={<Suspense fallback={<PageLoader />}><ComputerImagesPage /></Suspense>} />
+          <Route path="computers/images/:id" element={<Suspense fallback={<PageLoader />}><ComputerImageDetailPage /></Suspense>} />
           <Route path="computers/:id" element={<Suspense fallback={<PageLoader />}><ComputerDetailPage /></Suspense>} />
           <Route path="agent-talk" element={<Suspense fallback={<PageLoader />}><AgentTalkPage /></Suspense>} />
           <Route path="benchmarks" element={<Suspense fallback={<PageLoader />}><BenchmarksPage /></Suspense>} />

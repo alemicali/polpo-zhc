@@ -7,7 +7,7 @@
  */
 import { apiUrl, config } from "@/lib/config";
 import type { HarnessSession } from "@/lib/harnesses-api";
-import type { ComputerDesktopView, ComputerWebhookEvent, ComputerWebhookEventPage, ComputerWebhookOutcome, ComputerWebhookStatus } from "@polpo-ai/react";
+import type { ComputerDesktopView, ComputerRegistryImage, ComputerWebhookEvent, ComputerWebhookEventPage, ComputerWebhookOutcome, ComputerWebhookStatus } from "@polpo-ai/react";
 
 // ── Types (mirror @polpo-ai/core computers.ts and src/server/routes/computers.ts) ──
 
@@ -28,6 +28,12 @@ export interface Computer {
   image?: string;
   snapshot?: string;
   template?: string;
+  /** A computer image of the registry (Computers → Images): its id and a version (none: the image's production). */
+  imageRef?: { image: string; version?: string };
+  /** Its registry image as the server resolves it: the version, the build on its provider, a newer version, a warning. */
+  registryImage?: ComputerRegistryImage;
+  /** After a save: its registry image is not ready on its provider (it is saved anyway). */
+  warning?: string;
   resources?: { cpus?: number; memoryMb?: number; diskMb?: number };
   lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number };
   network?: ComputerNetwork;
@@ -128,7 +134,7 @@ export interface ComputerEgress {
   note?: string;
 }
 
-export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "resources" | "lifecycle" | "network" | "egress" | "desktop">> & { start?: boolean };
+export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "desktop">> & { start?: boolean };
 
 /** "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image). */
 export type ComputerAction = "start" | "stop" | "restart" | "reset" | "recreate";
@@ -183,6 +189,8 @@ export const computersApi = {
   create: (input: ComputerInput) => request<Computer>("/computers", json("POST", input)),
   update: (id: string, patch: Record<string, unknown>) => request<Computer>(at(id), json("PATCH", patch)),
   remove: (id: string) => request<{ deleted: string }>(at(id), json("DELETE", { confirm: true })),
+  /** The computer images a computer can be created from (Computers → Images), for the dialog's picker. */
+  images: () => request<{ images: Array<{ id: string; name: string; description: string; production?: string; latest?: string }> }>("/computer-images").then((d) => d.images),
   /**
    * Stop answers at once with status "stopping" (it goes on in the background). Stop and Restart
    * are refused while tasks or sessions run on it (ComputerRequestError COMPUTER_BUSY, computerBusyOf)
@@ -278,7 +286,7 @@ export function sortComputers(list: Computer[], key: ComputerSortKey): Computer[
 export function matchesComputer(c: Computer, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [c.name, c.id, kindLabel(c), c.image, c.snapshot, c.template, c.egress, c.description, ...c.agents.map((a) => a.name)]
+  return [c.name, c.id, kindLabel(c), c.image, c.snapshot, c.template, c.imageRef?.image, c.registryImage?.name, c.egress, c.description, ...c.agents.map((a) => a.name)]
     .some((v) => v?.toLowerCase().includes(q));
 }
 
@@ -330,6 +338,10 @@ export interface ComputerForm {
   /** Daytona snapshot, Daytona image or E2B template, by kind ("" = the instance's default). */
   image: string;
   imageKind: "snapshot" | "image";
+  /** A computer image of the registry ("" = none: the image / snapshot / template above). */
+  imageRef: string;
+  /** Its version ("" = latest: the image's production version). */
+  imageRefVersion: string;
   idleStopMinutes: string;
   autoArchiveDays: string;
   egress: string;
@@ -347,7 +359,7 @@ export interface ComputerForm {
 }
 
 export const EMPTY_COMPUTER_FORM: ComputerForm = {
-  id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", idleStopMinutes: "15", autoArchiveDays: "", egress: "", desktopSize: "",
+  id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", desktopSize: "",
   networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", start: false,
 };
 
@@ -358,6 +370,7 @@ export function formFromComputer(c: Computer): ComputerForm {
     id: c.id, name: c.name, kind: c.kind,
     image: c.snapshot ?? c.image ?? c.template ?? "",
     imageKind: c.image ? "image" : "snapshot",
+    imageRef: c.imageRef?.image ?? "", imageRefVersion: c.imageRef?.version ?? "",
     idleStopMinutes: c.lifecycle?.idleStopMinutes ? String(c.lifecycle.idleStopMinutes) : "15",
     autoArchiveDays: c.lifecycle?.autoArchiveDays ? String(c.lifecycle.autoArchiveDays) : "",
     egress: c.egress ?? "",
@@ -373,7 +386,7 @@ export function allowEntries(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
 }
 
-const RESERVED_COMPUTER_IDS = ["host", "ephemeral", "webhooks"];
+const RESERVED_COMPUTER_IDS = ["host", "ephemeral", "webhooks", "images"];
 
 /** A free computer id from an agent's name ("Nina Bot" → "nina-bot", "nina-bot-2" if taken). */
 export function suggestComputerId(name: string, taken: string[]): string {
@@ -409,6 +422,7 @@ export function validateComputerForm(form: ComputerForm, existingIds: string[] =
       const days = Number(form.autoArchiveDays);
       if (!Number.isInteger(days) || days < 1 || days > 30) errors.autoArchiveDays = "Whole days, 1 to 30";
     }
+    if (form.imageRef && form.imageRefVersion.trim() && !/^v?\d+\.\d+\.\d+$/.test(form.imageRefVersion.trim())) errors.imageRefVersion = "A published version, e.g. 1.2.0 (empty: latest)";
     if (form.desktopSize.trim() !== "" && !desktopSizeValid(form.desktopSize)) errors.desktopSize = "WIDTHxHEIGHT from 800x600 to 3840x2160, e.g. 1600x900";
     if (form.networkMode === "allowlist" && allowEntries(form.networkAllow).length === 0) errors.networkAllow = "Add at least one host (e.g. github.com)";
     for (const key of ["cpus", "memoryGb", "diskGb"] as const) {
@@ -422,12 +436,17 @@ export function validateComputerForm(form: ComputerForm, existingIds: string[] =
 export function computerInput(form: ComputerForm, editing = false): Record<string, unknown> {
   const out: Record<string, unknown> = { name: form.name.trim() || form.id };
   if (!editing) { out.id = form.id; out.kind = form.kind; }
-  const image = form.image.trim();
+  // a registry image replaces the image / snapshot / template by name
+  const image = form.imageRef ? "" : form.image.trim();
   if (form.kind === "daytona") {
     out.snapshot = form.imageKind === "snapshot" && image ? image : editing ? null : undefined;
     out.image = form.imageKind === "image" && image ? image : editing ? null : undefined;
   }
   if (form.kind === "e2b") out.template = image || (editing ? null : undefined);
+  if (form.kind !== "host") {
+    const version = form.imageRefVersion.trim().replace(/^v/, "");
+    out.imageRef = form.imageRef ? { image: form.imageRef, ...(version ? { version } : {}) } : editing ? null : undefined;
+  }
   // remote computers reach their egress proxy through Tailscale in their VM (settings.tailscale)
   out.egress = form.egress.trim() || (editing ? null : undefined);
   if (form.kind !== "host") {
