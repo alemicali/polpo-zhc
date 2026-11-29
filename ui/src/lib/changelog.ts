@@ -44,6 +44,19 @@ export const CHANGELOG: ChangelogEntry[] = [
     ].join("\n"),
   },
   {
+    id: "2026-11-29-opencode-provider-options",
+    date: "2026-11-29",
+    kind: "new",
+    title: "OpenCode: opzioni del provider",
+    summary: "Un agente su OpenCode può mandare le sue opzioni al provider, per esempio scegliere chi serve il modello su Vercel AI Gateway.",
+    body: [
+      "- **Opzioni del provider (JSON)**: nella scheda Motore di un agente con un suo upstream, e in Impostazioni → Harness → OpenCode, un campo JSON che OpenCode manda a ogni richiesta come `providerOptions`. Per esempio `{ \"gateway\": { \"only\": [\"moonshotai\"] } }` fa servire Kimi K3 solo da Moonshot AI su Vercel AI Gateway.",
+      "- Niente segreti: chiavi, token e credenziali BYOK vengono rifiutati (restano nel vault).",
+      "- **Corretto**: quando il gateway rifiuta per budget o credito (HTTP 402, «API key budget exceeded») l'errore dice quale gateway e come rimediare, invece di parlare del limite di spesa del motore.",
+      "- Anche da API (`engine.openCode.providerOptions`), MCP (`polpo_agent_update`, `polpo_harnesses_update`), nella chat con Polpo e negli SDK.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-opencode-agent-upstream",
     date: "2026-11-29",
     kind: "new",

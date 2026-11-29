@@ -1023,6 +1023,7 @@ const agentEngineParam = Type.Optional(Type.Union([
       credentialRef: Type.Optional(Type.Object({ owner: Type.String(), service: Type.String() }, { description: "The key's vault entry (default: engine.credentialRef)" })),
       gateway: Type.Optional(Type.Object({}, { additionalProperties: true, description: "As the harness setting's gateway: ai-gateway { baseUrl? }, gateway { format, baseUrl, authScheme?, headers?, models?, pricing? }" })),
       bedrock: Type.Optional(Type.Object({ region: Type.String() })),
+      providerOptions: Type.Optional(Type.Object({}, { additionalProperties: true, description: `The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { "gateway": { "only": ["moonshotai"] } } (also order, models...); an OpenAI-compatible gateway: keys merged into the request body` })),
     }, {
       description: "OpenCode only: this agent's own upstream instead of the instance's OpenCode setting (other agents keep theirs). E.g. { auth: \"ai-gateway\", credentialRef: { owner, service } } with model \"moonshotai/kimi-k3\" for the Vercel AI Gateway",
     })),

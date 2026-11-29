@@ -73,6 +73,53 @@ upstream is `https://ai-gateway.vercel.sh/v1/ai`), errors and the connection tes
 (**Upstream: Own …**), `PATCH /api/v1/agents/:name` (`engine.openCode`), MCP `polpo_agent_update`
 (`engine.openCode`) or Polpo's chat (`update_agent`).
 
+#### OpenCode provider options
+
+`providerOptions` (on `engine.openCode` and on `settings.harnesses.opencode`) is a JSON object that
+Polpo writes into OpenCode's config as the model's options —
+`provider.<provider>.models.<model>.options` — and OpenCode sends it as the AI SDK `providerOptions`
+of every model request (main and small model). In OpenCode (v1.19.5, the version the adapter pins) a
+config model's `options` become the model's options (`provider/provider.ts`), are merged into the
+request options (`session/llm/request.ts`), and `ProviderTransform.providerOptions()`
+(`provider/transform.ts`) namespaces them:
+
+- **Vercel AI Gateway** (`auth: "ai-gateway"`, OpenCode's `vercel` provider, `@ai-sdk/gateway`): the
+  `gateway` key is kept as it is and every other key goes under the model's upstream slug
+  (`moonshotai/kimi-k3` → `moonshotai`). `@ai-sdk/gateway` posts the call options, so
+  `{ "gateway": { "only": ["moonshotai"] } }` reaches the gateway as `providerOptions.gateway.only`
+  in the request body ([provider options](https://vercel.com/docs/ai-gateway/models-and-providers/provider-options):
+  `only`, `order`, `models`…).
+- **A custom gateway in Chat Completions** (`@ai-sdk/openai-compatible`): the options go under the
+  provider id, and that SDK merges their keys into the request body. For the AI Gateway's
+  OpenAI-compatible endpoint, nest them: `{ "providerOptions": { "gateway": { "only": ["moonshotai"] } } }`.
+- **Anthropic Messages / OpenAI Responses gateways** (`@ai-sdk/anthropic`, `@ai-sdk/openai`): the
+  options are that SDK's provider options (`anthropic` / `openai`); keys it does not know are dropped.
+
+The kimi-k3 test agent on the Vercel AI Gateway, served by Moonshot AI only:
+
+```json
+"engine": {
+  "harness": "opencode",
+  "model": "moonshotai/kimi-k3",
+  "openCode": {
+    "auth": "ai-gateway",
+    "credentialRef": { "owner": "polpo-infra", "service": "vercel-ai-gateway" },
+    "providerOptions": { "gateway": { "only": ["moonshotai"] } }
+  }
+}
+```
+
+Validation: a plain JSON object (or its JSON text), at most 4 KB and 8 levels, and **no secrets**:
+keys such as `apiKey`, `token`, `secret`, `password`, `authorization`, `headers`, `credentials` and
+`byok` are refused at any depth, and so are values that look like keys (`sk-…`, `vck_…`, `Bearer …`).
+BYOK credentials never go here: keys stay in the vault (and gateway headers in `gateway.headers`).
+An agent's `engine.openCode` replaces the instance setting, its `providerOptions` included (nothing
+is merged). Saved through the agent's Engine card (**Own upstream · provider options (JSON)**),
+Settings → Harnesses → OpenCode (**Provider options (JSON)**), REST (`engine.openCode.providerOptions`,
+`settings.harnesses.opencode.providerOptions`), MCP `polpo_agent_update` / `polpo_agent_create`
+(`engine.openCode.providerOptions`) and `polpo_harnesses_update` (`opencode.provider_options`; `null`
+clears it), and Polpo's chat (`create_agent` / `update_agent`, `harnesses_update`).
+
 ### Codex: authentication
 
 `auth: "api-key"` with an OpenAI API key (`apiKey` or `OPENAI_API_KEY` in the entry), `"ai-gateway"`
@@ -164,6 +211,12 @@ Claude models, Codex for OpenAI's.
   (`OPENAI_API_KEY`, `AWS_*`, `AI_GATEWAY_API_KEY`…) are blanked for OpenCode's processes.
 - **An agent's own upstream** (`engine.openCode`): one agent can use a different upstream than the
   instance's OpenCode setting, without touching the other agents (see [below](#an-opencode-agents-own-upstream)).
+- **Provider options** (`providerOptions`): the model's AI SDK providerOptions, e.g. the Vercel AI
+  Gateway's routing (`{ "gateway": { "only": ["moonshotai"] } }`; see [below](#opencode-provider-options)).
+- **Budget errors**: an upstream that refuses for money (HTTP 402, "API key budget exceeded", no
+  credits) fails the task with the upstream's name and words and how to fix it ("Vercel AI Gateway:
+  API key budget exceeded — raise it in AI Gateway → Budgets…"), not retried; the engine's own
+  `maxBudgetUsd` stop is reported as such only for agents that have one.
 - Effort maps to OpenCode's reasoning variant (`low`, `medium`, `high`; `xhigh` / `max` → `high`).
   `maxBudgetUsd` is not enforced by OpenCode. OpenCode compacts the conversation by itself when it
   nears the model's context window and resumes from its saved session state (the bridge keeps it in
