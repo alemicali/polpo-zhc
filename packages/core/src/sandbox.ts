@@ -10,7 +10,9 @@
  */
 import { resolveRuntimeSandboxOptions, type RuntimeSandboxLifecycleOptions, type RuntimeSandboxOptions, type RuntimeSandboxVolumeSelection, type SandboxIsolation, type SandboxVolumeAccess, type SandboxVolumeWriteBack } from "./runtime-sandbox.js";
 import type { SandboxVolumeStrategy } from "./sandbox-provider.js";
-import { EPHEMERAL_COMPUTER, HOST_COMPUTER_ID, isRemoteComputer, type ComputerConfig, type ComputerContext } from "./computers.js";
+import {
+  EPHEMERAL_COMPUTER, HOST_COMPUTER_ID, computerImageField, computerImageTarget, isRemoteComputer, resolveComputerImageRef, type ComputerConfig, type ComputerContext,
+} from "./computers.js";
 
 // ── Workspace ────────────────────────────────────────────────────────────
 
@@ -596,6 +598,16 @@ function remoteComputerSandbox(
   if (computer.image) { providerOptions.image = computer.image; delete providerOptions.snapshot; }
   if (computer.snapshot) { providerOptions.snapshot = computer.snapshot; delete providerOptions.image; }
   if (computer.template) providerOptions.template = computer.template;
+  // a registry image: the provider name of its version for this computer's kind (and Daytona service)
+  if (computer.imageRef) {
+    const target = computerImageTarget(computer.kind, daytonaApiVersion(instance.providers?.daytona as Record<string, unknown> | undefined));
+    const name = resolveComputerImageRef(computer.imageRef, target);
+    if (target && name) {
+      const field = computerImageField(target);
+      if (field !== "template") { delete providerOptions.image; delete providerOptions.snapshot; }
+      providerOptions[field] = name;
+    }
+  }
   const runtime = resolveRuntimeLevels(cascade);
   const timeoutMin = cascade.task?.resources?.timeoutMin ?? cascade.mission?.resources?.timeoutMin ?? agent.resources?.timeoutMin ?? instance.resources?.timeoutMin;
   return {
