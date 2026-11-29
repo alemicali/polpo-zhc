@@ -2159,6 +2159,43 @@
           }
         }
       },
+      "ComputerImagePackage": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The package, optionally pinned: apt name=version, pip name==version, npm name@version",
+            "example": "ffmpeg"
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it is in the image",
+            "example": "Agents cut and convert videos"
+          }
+        },
+        "required": [
+          "name",
+          "why"
+        ]
+      },
+      "ComputerImageStep": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "A shell command",
+            "example": "curl -fsSL https://deno.land/install.sh | sh"
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it is in the image"
+          }
+        },
+        "required": [
+          "run",
+          "why"
+        ]
+      },
       "ComputerWebhookProviderStatus": {
         "type": "object",
         "properties": {
@@ -46617,6 +46654,1589 @@
                     },
                     "details": {
                       "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images": {
+      "get": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "List computer images",
+        "description": "The registry: each image with its name, what it is for, the production version (what computers without a pinned version get), the latest version, whether the draft has unpublished changes, and production's build status per provider. `targets`: the providers this instance can build on (its sandbox providers: Daytona v2 or v0, E2B), with why not when it cannot.",
+        "responses": {
+          "200": {
+            "description": "The images",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Create a computer image",
+        "description": "A new image: its draft (published as 1.0.0 at once with publish: true). It always includes the Polpo runner recipe (Chrome, the desktop, rclone, Tailscale, node, pnpm…); its layers add apt, pip and global npm packages and extra shell steps. Every package and step needs `why`.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Slug (lowercase letters, digits and -, up to 32)",
+                    "example": "python-data"
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Display name",
+                    "example": "Python data"
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "What the image is for",
+                    "example": "Data analysis: pandas, Jupyter and DuckDB preinstalled"
+                  },
+                  "apt": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImagePackage"
+                    },
+                    "description": "Debian packages (apt-get install)"
+                  },
+                  "pip": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImagePackage"
+                    },
+                    "description": "Python packages (pip install, system-wide)"
+                  },
+                  "npm": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImagePackage"
+                    },
+                    "description": "Global npm packages (npm install -g)"
+                  },
+                  "rootSteps": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImageStep"
+                    },
+                    "description": "Extra shell steps as root, after the packages"
+                  },
+                  "userSteps": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImageStep"
+                    },
+                    "description": "Extra shell steps as the user commands run as (E2B: user; Daytona: root)"
+                  },
+                  "publish": {
+                    "type": "boolean",
+                    "description": "Publish at once as a new version in production (default: leave it in the draft)"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Release note (with publish)"
+                  },
+                  "bump": {
+                    "type": "string",
+                    "enum": [
+                      "major",
+                      "minor",
+                      "patch"
+                    ],
+                    "description": "With publish: how to number the version (default: suggested)"
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "With publish: an explicit version above the latest"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "description"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}": {
+      "get": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Get a computer image",
+        "description": "The draft (name, description, layers with their notes), its state against production (changes in short, suggested bump, next version, stale after a rollback), the versions newest first, the lifecycle events and the builds per version and provider.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Change a computer image's draft",
+        "description": "Fields left out stay as they are; a list given replaces that list (null empties it). The change stays in the draft until it is published (publish: true publishes at once). Computers keep the version they run until a new machine (reset).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Display name",
+                    "example": "Python data"
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "What the image is for",
+                    "example": "Data analysis: pandas, Jupyter and DuckDB preinstalled"
+                  },
+                  "apt": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImagePackage"
+                    },
+                    "description": "Debian packages (apt-get install)"
+                  },
+                  "pip": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImagePackage"
+                    },
+                    "description": "Python packages (pip install, system-wide)"
+                  },
+                  "npm": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImagePackage"
+                    },
+                    "description": "Global npm packages (npm install -g)"
+                  },
+                  "rootSteps": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImageStep"
+                    },
+                    "description": "Extra shell steps as root, after the packages"
+                  },
+                  "userSteps": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/ComputerImageStep"
+                    },
+                    "description": "Extra shell steps as the user commands run as (E2B: user; Daytona: root)"
+                  },
+                  "publish": {
+                    "type": "boolean",
+                    "description": "Publish at once as a new version in production (default: leave it in the draft)"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Release note (with publish)"
+                  },
+                  "bump": {
+                    "type": "string",
+                    "enum": [
+                      "major",
+                      "minor",
+                      "patch"
+                    ],
+                    "description": "With publish: how to number the version (default: suggested)"
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "With publish: an explicit version above the latest"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Delete a computer image",
+        "description": "Deletes the image and its history (needs confirm: true). Refused (409 IN_USE) while a computer references it. The images already built at the providers stay there (delete them in the provider's dashboard).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Confirm required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "In use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}/versions": {
+      "get": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "A computer image's versions",
+        "description": "The versions newest first (semver, date, author, release note, the version it was edited from, the runner base, counts per layer), `production`, the draft's `state` and the `events` (created, publish, rollback, restore, discard: who, when, from → to, note).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The versions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}/versions/{version}": {
+      "get": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "One version of a computer image",
+        "description": "Its spec (layers with their notes), the composed steps every provider builds (runner base + layers), the equivalent Dockerfile, its provider-side name (the same on Daytona v2, Daytona v0 and E2B) and its builds. `version`: a semver, production or latest.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "1.2.0"
+            },
+            "required": true,
+            "name": "version",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image or version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}/diff": {
+      "get": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Diff two versions of a computer image",
+        "description": "What changed from `from` to `to` (each a version, draft, production or latest; default production → draft): name and description, per layer the packages added, removed and changed (a new version pin, a new note) and the steps added, removed or with a new note; `text` says it in plain words.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The diff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image or version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}/publish": {
+      "post": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Publish a computer image's draft",
+        "description": "The draft becomes a new immutable version (its spec and composed steps) and production points at it: computers without a pinned version get it on their next new machine. The number: the latest bumped by `bump` (default suggested: major when packages or steps are removed, minor when added or re-pinned, patch for notes) or `version`. 400 NO_CHANGES when the draft equals production. Build it on the providers next.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bump": {
+                    "type": "string",
+                    "enum": [
+                      "major",
+                      "minor",
+                      "patch"
+                    ],
+                    "description": "With publish: how to number the version (default: suggested)"
+                  },
+                  "version": {
+                    "type": "string",
+                    "description": "With publish: an explicit version above the latest"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "Release note (with publish)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No changes or invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version not above the latest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}/rollback": {
+      "post": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Roll a computer image back",
+        "description": "Production points back at an earlier version (`to`, default the one before): computers without a pinned version get it on their next new machine. A draft without changes follows; a pending draft is kept (stale).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rolled back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Already there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image or version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}/restore": {
+      "post": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Restore a version of a computer image",
+        "description": "Puts a version's spec back into the draft (publish: true publishes it at once as a new version).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "publish": {
+                    "type": "boolean"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image or version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}/discard": {
+      "post": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Discard a computer image's draft",
+        "description": "The draft becomes production's spec again. `discarded: false` when there was nothing to discard.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Discarded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computer-images/{id}/builds": {
+      "get": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "A computer image's builds",
+        "description": "The latest build per version and provider, newest first: status (queued, building, ready, failed), when it was queued, started and finished, who asked, the provider-side name, the last lines of its log and the error. `?version` filters one version.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "version",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The builds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Computer images"
+        ],
+        "summary": "Build a computer image version on a provider",
+        "description": "Builds a published version (default: production) on daytona-v2 (an image), daytona-v0 (a snapshot) or e2b (a template), with the instance's provider key. Asynchronous: answers 202 with the build (queued); follow it with GET /{id}/builds or computer-image:changed events. Idempotent: an image the provider already has is kept (force: true rebuilds it). 409 PROVIDER_UNAVAILABLE when this instance cannot build there.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "python-data"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "enum": [
+                      "daytona-v2",
+                      "daytona-v0",
+                      "e2b"
+                    ],
+                    "description": "daytona-v2 (an image), daytona-v0 (a snapshot) or e2b (a template)"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such image or version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Provider unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
                     }
                   },
                   "required": [

@@ -339,6 +339,20 @@ export interface PolpoEventMap {
     eventType?: string;
     computerId?: string;
   };
+  /**
+   * A computer image (the registry in .polpo/computer-images) was created, its draft saved, a
+   * version published, production rolled back, a version restored, the draft discarded, the image
+   * deleted, or a build of a version for a provider changed status (queued, building, ready, failed).
+   */
+  "computer-image:changed": {
+    id: string;
+    action: "created" | "draft" | "published" | "rolled-back" | "restored" | "discarded" | "deleted" | "build";
+    /** The version (semver) published, rolled back to, restored or built. */
+    version?: string;
+    /** build: where (daytona-v2, daytona-v0, e2b) and the build's status. */
+    target?: string;
+    status?: "queued" | "building" | "ready" | "failed";
+  } & EventOrigin;
 
   /** A trigger (POST /hooks/{id}) was created, changed, deleted, or its secret rotated / HMAC secret set. */
   "trigger:changed": {

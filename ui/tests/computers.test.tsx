@@ -222,7 +222,15 @@ test("actions by status, labels, sort and search, form validation and body", () 
     .toEqual({ id: "nina", name: "Nina", kind: "daytona", snapshot: "polpo-runner-1", lifecycle: { idleStopMinutes: 15, autoArchiveDays: 7 }, start: true });
   // editing clears what was emptied
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina" }, true))
-    .toEqual({ name: "Nina", snapshot: null, image: null, egress: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+  // a registry image replaces the image by name (cleared), and the other way round
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", image: "polpo-runner-1", imageRef: "python-data", imageRefVersion: "v1.2.0" }, true))
+    .toMatchObject({ snapshot: null, image: null, imageRef: { image: "python-data", version: "1.2.0" } });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "box", kind: "e2b", imageRef: "python-data" })).toMatchObject({ imageRef: { image: "python-data" } });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "box", kind: "e2b", imageRef: "python-data" })).not.toHaveProperty("template");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", imageRef: "python-data", imageRefVersion: "next" })).toHaveProperty("imageRefVersion");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "images" })).toMatchObject({ id: "This id is reserved" });
+  expect(formFromComputer(nina({ imageRef: { image: "python-data", version: "1.2.0" } }))).toMatchObject({ imageRef: "python-data", imageRefVersion: "1.2.0" });
   // network and size
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", networkMode: "allowlist", networkAllow: "github.com\n*.npmjs.org, github.com", cpus: "2", memoryGb: "4" }, true))
     .toMatchObject({ network: { mode: "allowlist", allow: ["github.com", "*.npmjs.org"] }, resources: { cpus: 2, memoryMb: 4096 } });
@@ -538,6 +546,23 @@ test("an E2B computer's page has no live view", async () => {
   server.computers = [HOST, box()];
   await render("/computers/box");
   expect($('[data-testid="computer-live-section"]')).toBeNull();
+});
+
+test("a computer on a registry image: its page shows the image and version, a newer published one and the warning", async () => {
+  installFetch();
+  server.computers = [HOST, nina({
+    imageRef: { image: "python-data", version: "1.0.0" },
+    registryImage: {
+      image: "python-data", name: "Python data", requested: "1.0.0", version: "1.0.0", target: "daytona-v0", providerName: "polpo-img-python-data-1-0-0-abcdef",
+      newer: "1.1.0", warning: "Version 1.0.0 of image \"python-data\" is not ready on Daytona v0: it was never built there",
+    },
+  })];
+  await render("/computers/nina");
+  const image = $('[data-testid="computer-registry-image"]')!;
+  expect(image.textContent).toMatch(/Python data\s*1\.0\.0 \(pinned\)/);
+  expect(image.querySelector('a[href="/computers/images/python-data"]')).not.toBeNull();
+  expect($('[data-testid="computer-image-newer"]')!.textContent).toContain("Version 1.1.0 is published");
+  expect($('[data-testid="computer-image-warning"]')!.textContent).toContain("not ready on Daytona v0");
 });
 
 test("an unknown computer's page says so", async () => {

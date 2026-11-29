@@ -58,6 +58,13 @@ export interface ComputerConfig {
   snapshot?: string;
   /** E2B template. */
   template?: string;
+  /**
+   * A computer image from the registry (.polpo/computer-images): its id and a published version
+   * ("1.2.0"; absent: the image's production version, "latest published"). It resolves to the
+   * provider name of that version for the computer's kind (Daytona v2 → image, Daytona v0 →
+   * snapshot, E2B → template); not combined with image / snapshot / template. Applies to a new machine.
+   */
+  imageRef?: ComputerImageRef;
   /** CPU, memory, disk (Daytona with an image; E2B and snapshots have a fixed size). */
   resources?: Pick<SandboxResources, "cpus" | "memoryMb" | "diskMb">;
   lifecycle?: ComputerLifecycle;
@@ -73,6 +80,49 @@ export interface ComputerConfig {
   volumes?: SandboxVolumeSelection[];
   /** Its desktop (remote computers): the screen the live view shows and headed browsers open on. */
   desktop?: ComputerDesktopConfig;
+}
+
+/** A computer's registry image: { image: "<registry id>", version?: "1.2.0" } (no version: the production one). */
+export interface ComputerImageRef {
+  image: string;
+  version?: string;
+}
+
+/** Where a registry image is built: Daytona v2 (an image), Daytona v0 (a snapshot), E2B (a template). */
+export type ComputerImageTarget = "daytona-v2" | "daytona-v0" | "e2b";
+export const COMPUTER_IMAGE_TARGETS: readonly ComputerImageTarget[] = ["daytona-v2", "daytona-v0", "e2b"];
+/** A registry image id: a slug (part of the provider-side names, which have length limits). */
+export const COMPUTER_IMAGE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const IMAGE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+/** The target a computer's machine is made on: its kind, and for Daytona the service (providers.daytona.api). */
+export function computerImageTarget(kind: ComputerKind, daytonaApi: string | undefined): ComputerImageTarget | undefined {
+  if (kind === "e2b") return "e2b";
+  if (kind === "daytona") return daytonaApi === "v2" ? "daytona-v2" : "daytona-v0";
+  return undefined;
+}
+
+/** The provider option a target's name goes in: Daytona v2 → image, Daytona v0 → snapshot, E2B → template. */
+export function computerImageField(target: ComputerImageTarget): "image" | "snapshot" | "template" {
+  return target === "e2b" ? "template" : target === "daytona-v0" ? "snapshot" : "image";
+}
+
+/**
+ * The registry's resolver (installed by the server, which knows the instance's .polpo): the
+ * provider name of a registry image version on a target, or undefined when the image or the
+ * version does not exist. Synchronous: it runs while a run's sandbox is resolved.
+ */
+export type ComputerImageResolver = (ref: ComputerImageRef, target: ComputerImageTarget) => string | undefined;
+let imageResolver: ComputerImageResolver | undefined;
+
+export function setComputerImageResolver(resolver: ComputerImageResolver | undefined): void {
+  imageResolver = resolver;
+}
+
+/** The provider name a computer's registry image resolves to on a target (undefined: none, or no resolver installed). */
+export function resolveComputerImageRef(ref: ComputerImageRef | undefined, target: ComputerImageTarget | undefined): string | undefined {
+  if (!ref || !target || !imageResolver) return undefined;
+  try { return imageResolver(ref, target); } catch { return undefined; }
 }
 
 export interface ComputerDesktopConfig {
@@ -141,7 +191,8 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
   const r = raw as Record<string, unknown>;
   const id = str(r.id);
   if (!id || !COMPUTER_ID_PATTERN.test(id)) throw new ComputerConfigError(`${where}.id must be a slug of lowercase letters, digits and - (up to 40), e.g. "nina"`);
-  if (id === HOST_COMPUTER_ID || id === EPHEMERAL_COMPUTER || id === "webhooks") throw new ComputerConfigError(`${where}.id "${id}" is reserved`);
+  // "images": the dashboard's Computers → Images page (/computers/images)
+  if (id === HOST_COMPUTER_ID || id === EPHEMERAL_COMPUTER || id === "webhooks" || id === "images") throw new ComputerConfigError(`${where}.id "${id}" is reserved`);
   const kind = r.kind;
   if (typeof kind !== "string" || !(COMPUTER_KINDS as string[]).includes(kind)) throw new ComputerConfigError(`${where}.kind must be one of ${COMPUTER_KINDS.join(", ")}`);
   const out: ComputerConfig = { id, name: str(r.name) ?? id, kind: kind as ComputerKind };
@@ -156,6 +207,19 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
   if (out.kind !== "daytona" && (out.image || out.snapshot)) throw new ComputerConfigError(`${where}: image and snapshot are Daytona options`);
   if (out.kind !== "e2b" && out.template) throw new ComputerConfigError(`${where}: template is an E2B option`);
   if (out.image && out.snapshot) throw new ComputerConfigError(`${where}: give an image or a snapshot, not both`);
+  if (r.imageRef !== undefined && r.imageRef !== null) {
+    const ref = r.imageRef as Record<string, unknown>;
+    if (typeof ref !== "object" || Array.isArray(ref)) throw new ComputerConfigError(`${where}.imageRef must be { image: "<computer image id>", version?: "1.2.0" | "latest" }`);
+    const image = str(ref.image);
+    if (!image || !COMPUTER_IMAGE_ID_PATTERN.test(image)) throw new ComputerConfigError(`${where}.imageRef.image must be a computer image id (lowercase letters, digits and -, up to 32)`);
+    const version = ref.version === undefined || ref.version === null || ref.version === "" ? undefined : str(ref.version)?.replace(/^v/, "");
+    if (version !== undefined && version !== "latest" && !IMAGE_VERSION_PATTERN.test(version)) {
+      throw new ComputerConfigError(`${where}.imageRef.version must be a published version (e.g. "1.2.0") or "latest"`);
+    }
+    if (out.kind === "host") throw new ComputerConfigError(`${where}: a computer on this server ("host") has no image`);
+    if (out.image || out.snapshot || out.template) throw new ComputerConfigError(`${where}: give a registry image (imageRef) or an image / snapshot / template by name, not both`);
+    out.imageRef = { image, ...(version && version !== "latest" ? { version } : {}) };
+  }
   if (r.resources !== undefined && r.resources !== null) {
     if (typeof r.resources !== "object") throw new ComputerConfigError(`${where}.resources must be an object`);
     const res: Record<string, number> = {};

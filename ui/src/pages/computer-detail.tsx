@@ -415,6 +415,18 @@ export function ComputerDetailPage() {
             <Section title="Machine" action={editButton} testId="computer-machine">
               <Rows rows={[
                 ["Provider", kindLabel(c)],
+                !!c.imageRef && ["Computer image", (
+                  <span className="flex flex-col gap-0.5" data-testid="computer-registry-image">
+                    <span>
+                      <Link className="underline" to={`/computers/images/${encodeURIComponent(c.imageRef.image)}`}>{c.registryImage?.name ?? c.imageRef.image}</Link>
+                      {" "}<span className="font-mono">{c.registryImage?.version ?? c.imageRef.version ?? "?"}</span>
+                      {c.imageRef.version ? " (pinned)" : " (latest)"}
+                      {c.registryImage?.build ? ` · ${c.registryImage.build.status}` : ""}
+                    </span>
+                    {c.registryImage?.newer && <span className="text-info" data-testid="computer-image-newer">Version {c.registryImage.newer} is published: point the computer at it and Reset to use it</span>}
+                    {c.registryImage?.warning && <span className="text-warning" data-testid="computer-image-warning">{c.registryImage.warning}</span>}
+                  </span>
+                )],
                 ["Made from", c.machine?.snapshot ? `snapshot ${c.machine.snapshot}` : c.machine?.image ? `image ${c.machine.image}` : c.machine?.template ? `template ${c.machine.template}` : "the provider's default"],
                 !!c.machine?.region && ["Region", c.machine.region],
                 ["Size", c.machine?.resources && (c.machine.resources.cpus || c.machine.resources.memoryMb || c.machine.resources.diskMb)

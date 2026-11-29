@@ -1,4 +1,8 @@
 import type { ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerTakeoverRequest } from "./computer-types.js";
+import type {
+  ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
+  ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
+} from "./computer-image-types.js";
 import { PolpoApiError } from "./errors.js";
 import type { DataTransactionRequest, DataTransactionResult } from "./data-types.js";
 import type {
@@ -1083,6 +1087,79 @@ export class PolpoClient {
   /** Every agent waiting for a person (open takeover requests of all computers), oldest first. */
   getComputerTakeovers(): Promise<ComputerTakeoverRequest[]> {
     return this.get<{ requests: ComputerTakeoverRequest[] }>("/computer-takeovers").then((d) => d.requests);
+  }
+
+  // ── Computer images (the versioned registry of ready-made machine images) ──
+
+  /** The images (production, draft changes, production's builds) and the providers this instance can build on. */
+  getComputerImages(): Promise<ComputerImageList> {
+    return this.get("/computer-images");
+  }
+
+  /** One image: the draft, its state against production, versions, events, builds. */
+  getComputerImage(id: string): Promise<ComputerImage> {
+    return this.get(`/computer-images/${encodeURIComponent(id)}`);
+  }
+
+  /** Create an image (its draft; publish: true publishes 1.0.0 at once). Every package and step needs why. */
+  createComputerImage(input: { id: string; name: string; description: string } & ComputerImageSpecInput & { publish?: boolean; note?: string }): Promise<ComputerImage> {
+    return this.post("/computer-images", input);
+  }
+
+  /** Change the draft (fields left out stay); publish: true publishes at once (bump, version, note). */
+  updateComputerImage(id: string, input: ComputerImageSpecInput & { publish?: boolean; note?: string; bump?: ComputerImageBump; version?: string }): Promise<ComputerImage> {
+    return this.patch(`/computer-images/${encodeURIComponent(id)}`, input);
+  }
+
+  /** Delete an image and its versions (refused while a computer uses it: IN_USE). */
+  deleteComputerImage(id: string): Promise<{ deleted: string }> {
+    return this.del(`/computer-images/${encodeURIComponent(id)}?confirm=true`);
+  }
+
+  /** Versions newest first, production, the draft's state, the events. */
+  getComputerImageVersions(id: string): Promise<ComputerImageVersionList> {
+    return this.get(`/computer-images/${encodeURIComponent(id)}/versions`);
+  }
+
+  /** One version in full: spec, composed steps, Dockerfile, provider name, builds (a semver, production or latest). */
+  getComputerImageVersion(id: string, version: string): Promise<ComputerImageVersionDetail> {
+    return this.get(`/computer-images/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`);
+  }
+
+  /** What changed from one side to the other (each a version, draft, production or latest; default production → draft). */
+  diffComputerImage(id: string, o: { from?: string; to?: string } = {}): Promise<ComputerImageDiff> {
+    const q = new URLSearchParams({ ...(o.from ? { from: o.from } : {}), ...(o.to ? { to: o.to } : {}) });
+    return this.get(`/computer-images/${encodeURIComponent(id)}/diff${q.size ? `?${q}` : ""}`);
+  }
+
+  /** Publish the draft as a new version in production. */
+  publishComputerImage(id: string, o: { bump?: ComputerImageBump; version?: string; note?: string } = {}): Promise<{ version: ComputerImageVersion; image: ComputerImage }> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/publish`, o);
+  }
+
+  /** Production back to an earlier version (default: the one before). */
+  rollbackComputerImage(id: string, o: { to?: string; note?: string } = {}): Promise<{ from?: string; to: ComputerImageVersion; draftReset: boolean; image: ComputerImage }> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/rollback`, o);
+  }
+
+  /** A version's spec back into the draft (publish: true publishes it at once). */
+  restoreComputerImageVersion(id: string, version: string, o: { publish?: boolean; note?: string } = {}): Promise<{ restored: ComputerImageVersion; published?: ComputerImageVersion; image: ComputerImage }> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/restore`, { version, ...o });
+  }
+
+  /** Throw the draft away. */
+  discardComputerImageDraft(id: string): Promise<{ discarded: boolean; image: ComputerImage }> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/discard`);
+  }
+
+  /** The builds per version and provider (newest first), and the providers this instance can build on. */
+  getComputerImageBuilds(id: string, o: { version?: string } = {}): Promise<{ builds: ComputerImageBuild[]; targets: ComputerImageTargetInfo[] }> {
+    return this.get(`/computer-images/${encodeURIComponent(id)}/builds${o.version ? `?version=${encodeURIComponent(o.version)}` : ""}`);
+  }
+
+  /** Build a published version (default production) on a provider: the queued build (it goes on in the background). */
+  buildComputerImage(id: string, target: ComputerImageTarget, o: { version?: string; force?: boolean } = {}): Promise<ComputerImageBuild> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/builds`, { target, ...o });
   }
 
   // ── Decisions (decide(): typed judgments with probabilities from the decision model) ──

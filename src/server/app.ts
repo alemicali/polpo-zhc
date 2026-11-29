@@ -78,6 +78,9 @@ import { computerControlStore } from "../sandbox/computer-control.js";
 import { computerDesktopsFor } from "../sandbox/desktop.js";
 import { harnessUsageByTask } from "@polpo-ai/core/task-cost";
 import { computerRoutes, egressRoutes, type ComputerRouteDeps } from "./routes/computers.js";
+import { computerImageRoutes } from "./routes/computer-images.js";
+import { computerImageInfo } from "../sandbox/computer-images.js";
+import { computerImageTarget } from "@polpo-ai/core";
 import { harnessRoutes } from "./routes/harnesses.js";
 import { harnessSessionViews } from "../harness/control.js";
 import { forwardToRelay, HARNESS_RELAY_PATH } from "../harness/relay.js";
@@ -2175,8 +2178,18 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     desktops: () => computerDesktopsFor(o.getPolpoDir(), { manager: computerDeps.manager, sandboxFor: computerDeps.sandboxFor, vault: () => o.getVaultStore(), agents: () => o.getAgents() }),
     takeover: () => (orchestrator?.isInitialized ? o.getComputerTakeover() : undefined),
     member: (c) => c.get("polpoUserEmail" as never) as string | undefined,
+    // its registry image: the version it resolves to on its provider (Daytona v2 / v0, E2B), the build there, a newer version
+    imageInfo: (computer) => computer.imageRef
+      ? computerImageInfo(o.getPolpoDir(), computer.imageRef, computerImageTarget(computer.kind, o.getConfig()?.settings?.sandbox?.providers?.daytona?.api as string | undefined))
+      : undefined,
   };
   authed.route("/computers", computerRoutes(computerDeps));
+  // Computer images: the versioned registry of ready-made machine images, built per provider (docs/computer-images.md)
+  authed.route("/computer-images", computerImageRoutes({
+    polpoDir: () => o.getPolpoDir(),
+    computers: () => o.getConfig()?.settings?.computers ?? [],
+    author: (c) => requestAuthor(c),
+  }));
   // every open takeover request (an agent waiting for a person), all computers
   authed.get("/computer-takeovers", (c) => c.json({ ok: true, data: { requests: (orchestrator?.isInitialized ? o.getComputerTakeover()?.pending() : undefined) ?? [] } }));
   authed.route("/computer-webhooks", computerWebhookAdminRoutes({ webhooks: computerWebhooks }));

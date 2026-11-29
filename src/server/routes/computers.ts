@@ -5,10 +5,13 @@
  *   GET    /computers                 list, with live status (?live=0: the last known status; the providers' answers are
  *                                     reused for 15 s, ?fresh=1 asks again) and the agents using each. Status "deleted":
  *                                     its machine (and snapshots) were deleted at the provider, outside Polpo
- *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, resources?, lifecycle?, network?, egress?, volumes?, desktop?, start? }
+ *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, volumes?, desktop?, start? }
+ *                                     imageRef { image, version? }: a computer image of the registry (/computer-images); the answer's
+ *                                     `warning` says when that version is not built (ready) on the computer's provider
  *   GET    /computers/:id             one computer (?detail=1: also its snapshots, activity, harness sessions, recent
- *                                     task runs on it and their cost, the image and region a new machine gets)
- *   PATCH  /computers/:id             change name, description, image/snapshot/template, resources, lifecycle, network, egress, volumes, desktop { size } (id and kind stay)
+ *                                     task runs on it and their cost, the image and region a new machine gets); registryImage:
+ *                                     its registry image, the version it resolves to, the build on its provider, a newer version
+ *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, volumes, desktop { size } (id and kind stay)
  *   DELETE /computers/:id             { confirm: true }: deletes the machine and its disk (Daytona v2: and its snapshots), and the computer
  *   POST   /computers/:id/start       start, resume, or wake it from its snapshot (Daytona v2); created if it has no machine yet
  *   POST   /computers/:id/stop        { force? }: stop (Daytona v0 container), pause (E2B, Daytona v0 VM) or hibernate (Daytona v2:
@@ -46,6 +49,7 @@ import { desktopUnsupported, type ComputerDesktops, type DesktopStatus } from ".
 import { ComputerControlError, type ComputerControlView } from "../../sandbox/computer-control.js";
 import { computerBusy, computerBusyMessage, isComputerBusy } from "../../sandbox/computer-busy.js";
 import type { ComputerTakeoverService } from "../../core/computer-takeover.js";
+import type { ComputerImageInfo } from "../../sandbox/computer-images.js";
 export type { ComputerBusy } from "../../sandbox/computer-busy.js";
 
 export interface ComputerRouteDeps {
@@ -72,6 +76,8 @@ export interface ComputerRouteDeps {
   takeover?: () => ComputerTakeoverService | undefined;
   /** The signed-in person (member email), when members sign in. */
   member?: (c: Context) => string | undefined;
+  /** A computer's registry image (imageRef): the version it resolves to on its provider, the build there, a newer version, a warning. */
+  imageInfo?: (computer: ComputerConfig) => ComputerImageInfo | undefined;
 }
 
 /** GET /computers/:id/desktop: the live view, who holds it, and (viewer=1) this viewer's access. */
@@ -135,6 +141,8 @@ type View = ComputerConfig & ComputerLive & {
   agents: { name: string; isDefault: boolean }[];
   /** Daytona: the service its machines run on ("v2": Linux VMs that hibernate). */
   providerApi?: "v0" | "v2";
+  /** Its registry image (imageRef): resolved version, provider name, build status on its provider, a newer version, a warning. */
+  registryImage?: ComputerImageInfo;
 };
 
 function fail(c: Context, status: 400 | 404 | 409 | 500 | 502, error: string, code?: string) {
@@ -167,6 +175,13 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     }
   };
 
+  /** registryImage for a computer with imageRef. */
+  const imageOf = (computer: ComputerConfig): { registryImage?: ComputerImageInfo } => {
+    if (!computer.imageRef) return {};
+    const info = deps.imageInfo?.(computer);
+    return info ? { registryImage: info } : {};
+  };
+
   const view = async (computer: ComputerConfig, live = true, agents?: AgentConfig[], fresh = false): Promise<View> => {
     const all = agents ?? await deps.agents();
     const users = computer.id === HOST_COMPUTER_ID
@@ -175,7 +190,7 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     const api = computer.kind === "daytona" ? (deps.settings()?.sandbox?.providers?.daytona?.api === "v2" ? "v2" : "v0") : undefined;
     return {
       ...computer, ...(await liveOf(computer, live, fresh)), ...(computer.id === HOST_COMPUTER_ID ? { builtin: true } : {}),
-      ...(api ? { providerApi: api } : {}), agents: users,
+      ...(api ? { providerApi: api } : {}), ...imageOf(computer), agents: users,
     } as View;
   };
 
@@ -278,7 +293,10 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
       try { await deps.manager().start(computer, s); }
       catch (err) { return operationError(c, `Starting computer "${computer.id}"`, err); }
     }
-    return c.json({ ok: true, data: await view(computer, false) }, 201);
+    const created = await view(computer, false);
+    // a registry image not built (ready) on its provider: saved, with a warning
+    const imageWarning = created.registryImage?.warning;
+    return c.json({ ok: true, data: { ...created, ...(imageWarning ? { warning: imageWarning } : {}) } }, 201);
   });
 
   app.patch("/:id", async (c) => {
@@ -297,6 +315,9 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
       if (v === null) delete merged[k];
       else merged[k] = v;
     }
+    // a registry image replaces an image / snapshot / template by name, and the other way round
+    if (patch.imageRef) for (const k of ["image", "snapshot", "template"]) { if (patch[k] === undefined) delete merged[k]; }
+    if (["image", "snapshot", "template"].some((k) => patch[k]) && patch.imageRef === undefined) delete merged.imageRef;
     let next: ComputerConfig;
     try {
       next = parseComputer(merged);
@@ -309,9 +330,11 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     deps.emit({ id, action: "updated" });
     // image and size are fixed when the machine is created; the network too, except on Daytona
     // v2, where the rule is applied again whenever its VM starts or wakes
-    const fixed = ["image", "snapshot", "template", "resources", "network"].filter((k) => JSON.stringify((current as unknown as Record<string, unknown>)[k]) !== JSON.stringify((next as unknown as Record<string, unknown>)[k]));
+    const fixed = ["image", "snapshot", "template", "imageRef", "resources", "network"].filter((k) => JSON.stringify((current as unknown as Record<string, unknown>)[k]) !== JSON.stringify((next as unknown as Record<string, unknown>)[k]));
     const note = isRemoteComputer(next) && deps.manager().live(id).status !== "missing" ? computerChangeNote(next, fixed, deps.settings()) : undefined;
-    return c.json({ ok: true, data: { ...(await view(next, false)), ...(note ? { note } : {}) } });
+    const updated = await view(next, false);
+    const imageWarning = updated.registryImage?.warning;
+    return c.json({ ok: true, data: { ...updated, ...(note ? { note } : {}), ...(imageWarning ? { warning: imageWarning } : {}) } });
   });
 
   app.delete("/:id", async (c) => {

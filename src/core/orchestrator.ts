@@ -148,6 +148,7 @@ import {
   assignSkillToAgent, createAgentSkill, loadSkillIndex, removeSkill, removeSkillFromIndex, unassignSkillFromAgent, updateSkillIndex,
 } from "../llm/skills.js";
 import { listSkillVersions, migrateSkillVersions, onSkillLifecycle, skillVersionLabel, withSkillVersion } from "../llm/skill-versions.js";
+import { installComputerImageResolver, onComputerImageChange } from "../sandbox/computer-images.js";
 import type { ApprovalRequest, ApprovalStatus, ChannelReplyTarget, NotificationAction } from "./types.js";
 import { EncryptedVaultStore } from "../vault/encrypted-store.js";
 import type { VaultStore } from "./vault-store.js";
@@ -275,6 +276,8 @@ export class Orchestrator extends TypedEmitter {
   private agentVersions!: AgentVersioning;
   /** Unsubscribes the skill lifecycle listener (skill:published / skill:rolled-back events). */
   private skillLifecycleOff?: () => void;
+  /** Unsubscribes the computer image listener (computer-image:changed events). */
+  private computerImagesOff?: () => void;
   /** The deploy gate (required agent suites), set by the server: absent, deploys are immediate. */
   private agentDeployGate?: AgentDeployGateHook;
   private agentStore!: AgentStore;
@@ -2322,6 +2325,16 @@ export class Orchestrator extends TypedEmitter {
         });
       }
     });
+    // computer images: computers with imageRef resolve to this instance's registry; changes (any
+    // caller: routes, MCP, Polpo, builds) → computer-image:changed
+    installComputerImageResolver(this.polpoDir);
+    this.computerImagesOff?.();
+    this.computerImagesOff = onComputerImageChange((n) => {
+      if (n.polpoDir !== this.polpoDir) return;
+      this.emit("computer-image:changed", {
+        id: n.id, action: n.action, ...(n.version ? { version: n.version } : {}), ...(n.target ? { target: n.target } : {}), ...(n.status ? { status: n.status } : {}),
+      });
+    });
     this.agentVersionStore = (this.drizzleStores as { agentVersionStore?: AgentVersionStore } | undefined)?.agentVersionStore
       ?? new FileAgentVersionStore(this.polpoDir);
     this.agentVersions = new AgentVersioning(this.agentVersionStore, {
@@ -2652,6 +2665,8 @@ export class Orchestrator extends TypedEmitter {
     this.stopped = true;
     this.skillLifecycleOff?.();
     this.skillLifecycleOff = undefined;
+    this.computerImagesOff?.();
+    this.computerImagesOff = undefined;
     this.backgroundWaitMgr?.dispose();
     this.conversationCheckMgr?.dispose();
     this.driveMgr?.dispose();
@@ -2668,6 +2683,8 @@ export class Orchestrator extends TypedEmitter {
     this.stopped = true;
     this.skillLifecycleOff?.();
     this.skillLifecycleOff = undefined;
+    this.computerImagesOff?.();
+    this.computerImagesOff = undefined;
     this.backgroundWaitMgr?.dispose();
     this.conversationCheckMgr?.dispose();
     this.driveMgr?.dispose();
