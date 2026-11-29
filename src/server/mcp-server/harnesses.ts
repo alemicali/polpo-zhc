@@ -39,7 +39,7 @@ import { engineTypeText } from "@polpo-ai/core/engine-label";
 type HarnessItem = {
   id: string; name: string; enabled: boolean; auth?: string; credentialRef?: { owner: string; service: string }; credentialFound?: boolean;
   model?: string; provider?: string; bedrock?: { region: string }; vertex?: { region: string; projectId: string }; agents: string[];
-  gateway?: { preset?: string; format?: string; baseUrl?: string; authScheme?: string; headers?: Array<{ name: string; credentialRef?: { owner: string; service: string }; credentialFound?: boolean; value?: string }>; models?: { main: string }; nonClaude?: boolean };
+  gateway?: { preset?: string; format?: string; baseUrl?: string; authScheme?: string; headers?: Array<{ name: string; credentialRef?: { owner: string; service: string }; credentialFound?: boolean; value?: string }>; models?: { main: string }; nonClaude?: boolean; pricing?: { neuronUsdPer1k?: number; models?: Record<string, unknown> } };
   brokering?: "relay" | "in-vm" | "not-brokered";
   /** Codex signed in with ChatGPT: whether the vault entry holds a login (never its content). */
   chatgpt?: { signedIn: boolean; lastRefresh?: string };
@@ -85,6 +85,16 @@ const gatewayInput = z.object({
   models: z.object({ main: z.string(), haiku: z.string().optional(), sonnet: z.string().optional(), opus: z.string().optional() }).optional()
     .describe("Gateway model ids: main, and what Claude Code's haiku / sonnet / opus aliases map to"),
   non_claude: z.boolean().optional().describe("Claude Code on non-Claude models (Anthropic format): no experimental betas, no adaptive thinking or effort; models.main required"),
+  pricing: z.object({
+    neuron_usd_per_1k: z.number().min(0).nullable().optional().describe("USD per 1,000 neurons (Cloudflare Workers AI's billing unit, read from the responses by Polpo's relay; default 0.011). null: the default"),
+    models: z.array(z.object({
+      model: z.string().describe("The gateway's model id, e.g. @cf/zai-org/glm-5.3"),
+      input_per_m: z.number().min(0).describe("USD per million uncached input tokens"),
+      output_per_m: z.number().min(0).describe("USD per million output tokens"),
+      cache_read_per_m: z.number().min(0).optional().describe("USD per million cached input tokens (default: the input price)"),
+      cache_write_per_m: z.number().min(0).optional().describe("USD per million cache-write tokens (default: the input price)"),
+    })).optional().describe("Per-model prices, over the model catalog's (replaces the list; [] removes it)"),
+  }).nullable().optional().describe("How runs are priced when the gateway reports no cost: neurons (Workers AI) at the neuron price, else tokens at the model's price (these, else the catalog's), else the cost stays unknown. null removes it"),
 }).nullable().optional();
 
 function gatewaySettings(g: z.infer<typeof gatewayInput>, cur: Record<string, any> | undefined): Record<string, any> | undefined {
@@ -99,6 +109,22 @@ function gatewaySettings(g: z.infer<typeof gatewayInput>, cur: Record<string, an
   if (g.headers) out.headers = g.headers.map((h) => ({ name: h.name, ...(h.credential_ref ? { credentialRef: h.credential_ref } : {}), ...(h.field ? { field: h.field } : {}), ...(h.prefix ? { prefix: h.prefix } : {}), ...(h.value !== undefined ? { value: h.value } : {}) }));
   if (g.models) out.models = Object.fromEntries(Object.entries(g.models).filter(([, v]) => !!v));
   if (g.non_claude !== undefined) { if (g.non_claude) out.nonClaude = true; else delete out.nonClaude; }
+  if (g.pricing === null) delete out.pricing;
+  else if (g.pricing) {
+    const p: Record<string, any> = { ...(out.pricing ?? {}) };
+    if (g.pricing.neuron_usd_per_1k === null) delete p.neuronUsdPer1k;
+    else if (g.pricing.neuron_usd_per_1k !== undefined) p.neuronUsdPer1k = g.pricing.neuron_usd_per_1k;
+    if (g.pricing.models) {
+      if (g.pricing.models.length) {
+        p.models = Object.fromEntries(g.pricing.models.map((m) => [m.model.trim(), {
+          inputPerM: m.input_per_m, outputPerM: m.output_per_m,
+          ...(m.cache_read_per_m !== undefined ? { cacheReadPerM: m.cache_read_per_m } : {}),
+          ...(m.cache_write_per_m !== undefined ? { cacheWritePerM: m.cache_write_per_m } : {}),
+        }]));
+      } else delete p.models;
+    }
+    if (Object.keys(p).length) out.pricing = p; else delete out.pricing;
+  }
   return out;
 }
 
@@ -114,7 +140,8 @@ export const harnessLine = (h: HarnessItem) => `- ${h.name} (${h.id}): ${h.enabl
   + (h.auth ? `, auth ${h.auth}${h.provider ? ` (${h.provider})` : ""}${h.bedrock ? ` (${h.bedrock.region})` : ""}${h.vertex ? ` (${h.vertex.projectId}, ${h.vertex.region})` : ""}` : ", not configured")
   + (h.gateway ? `, gateway ${h.gateway.preset ? `${h.gateway.preset} ` : ""}${h.gateway.baseUrl ?? "(Vercel AI Gateway)"}${h.gateway.authScheme ? ` [${h.gateway.authScheme}]` : ""}`
     + `${h.gateway.headers?.length ? `, headers ${h.gateway.headers.map((x) => `${x.name}${x.credentialRef ? `=${x.credentialRef.owner}/${x.credentialRef.service}${x.credentialFound === false ? " (MISSING)" : ""}` : ""}`).join(", ")}` : ""}`
-    + `${h.gateway.nonClaude ? ", non-Claude models" : ""}` : "")
+    + `${h.gateway.nonClaude ? ", non-Claude models" : ""}`
+    + `${h.gateway.pricing ? `, pricing${h.gateway.pricing.neuronUsdPer1k !== undefined ? ` $${h.gateway.pricing.neuronUsdPer1k}/1k neurons` : ""}${h.gateway.pricing.models ? ` (${Object.keys(h.gateway.pricing.models).length} model price(s))` : ""}` : ""}` : "")
   + (h.chatgpt ? `, ChatGPT sign-in in ${h.credentialRef ? `${h.credentialRef.owner} / ${h.credentialRef.service}` : "the vault"}: ${h.chatgpt.signedIn ? `signed in${h.chatgpt.lastRefresh ? ` (refreshed ${h.chatgpt.lastRefresh})` : ""}` : "NOT signed in (polpo_harnesses_update codex_chatgpt_login)"}`
     : h.credentialRef ? `, credential ${h.credentialRef.owner} / ${h.credentialRef.service} ${h.credentialFound ? "(found in the vault)" : "(MISSING in the vault)"}` : "")
   + (h.model ? `, model ${h.model}` : h.gateway?.models?.main ? `, model ${h.gateway.models.main}` : "")

@@ -83,10 +83,37 @@ export interface CostMissionInput {
   status?: string;
 }
 
-/** List price of a model, USD per million tokens. */
-export interface ModelListPrice { inputPerM: number; outputPerM: number }
+/** List price of a model, USD per million tokens (cache prices: undefined means the input price). */
+export interface ModelListPrice { inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number }
 /** The list price of a model (undefined: unknown). */
 export type ListPriceOf = (model: string | undefined, engine?: string) => ModelListPrice | undefined;
+
+/** Cloudflare Workers AI: USD per 1,000 neurons (its billing unit), unless the gateway's pricing says otherwise. */
+export const DEFAULT_NEURON_USD_PER_1K = 0.011;
+
+/** USD of `neurons` at `usdPer1k` per 1,000 (default DEFAULT_NEURON_USD_PER_1K). */
+export function usdFromNeurons(neurons: number, usdPer1k: number = DEFAULT_NEURON_USD_PER_1K): number {
+  if (!(neurons > 0) || !(usdPer1k >= 0)) return 0;
+  return roundUsd((neurons * usdPer1k) / 1_000);
+}
+
+/**
+ * USD of a call's tokens at a model's price. `inputIncludesCache`: the input count includes the
+ * cached tokens (OpenAI's prompt_tokens) and they are taken out of it; false (Anthropic, OpenCode):
+ * the input is the uncached part. Cache reads and writes without a price of their own cost the input price.
+ */
+export function usdFromTokens(
+  u: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number },
+  price: ModelListPrice,
+  opts: { inputIncludesCache?: boolean } = {},
+): number {
+  const cacheRead = fin(u.cacheReadTokens);
+  const cacheWrite = fin(u.cacheWriteTokens);
+  const input = opts.inputIncludesCache ? Math.max(0, fin(u.inputTokens) - cacheRead - cacheWrite) : fin(u.inputTokens);
+  const usd = input * price.inputPerM + fin(u.outputTokens) * price.outputPerM
+    + cacheRead * (price.cacheReadPerM ?? price.inputPerM) + cacheWrite * (price.cacheWritePerM ?? price.inputPerM);
+  return roundUsd(usd / 1_000_000);
+}
 
 /** A blended list price when the input/output split is unknown: `inputShare` of the tokens at the input price. */
 export function estimateListUsd(tokens: number, price: ModelListPrice | undefined, inputShare = DEFAULT_SUBSCRIPTION_INPUT_SHARE): number | undefined {
