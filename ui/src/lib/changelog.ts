@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-task-details-layout",
+    date: "2026-11-29",
+    kind: "improved",
+    title: "Dettagli del task: panoramica in testa, descrizione a metà pagina",
+    summary: "Nella scheda Details la panoramica (stato, agente, modello, missione, costo, date) è una striscia in alto; sotto, la descrizione occupa metà pagina e a destra ci sono le run e il resto.",
+    body: [
+      "- **Panoramica in testa**: le informazioni del task sono in una striscia orizzontale a tutta larghezza, leggibili a colpo d'occhio.",
+      "- **Descrizione a metà pagina**: a sinistra, con più spazio per leggerla.",
+      "- **A destra**: valutazione, output, run (motore, modello, computer, costo), computer, motore, strumenti, aspettative, risultati e dettagli.",
+      "- Su telefono tutto resta in una colonna.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-harness-switch-new-conversation",
     date: "2026-11-29",
     kind: "fixed",
