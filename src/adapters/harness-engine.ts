@@ -788,11 +788,13 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         activity.totalTokens = turnTokensBase + r.usage.totalTokens;
         turnTokensBase = activity.totalTokens;
         const prevCost = activity.runContext?.cost;
+        const cached = (prevCost?.cachedTokens ?? 0) + r.usage.cacheReadTokens + r.usage.cacheWriteTokens;
         activity.runContext = {
           ...activity.runContext,
           cost: {
             ...prevCost,
             tokens: activity.totalTokens,
+            ...(cached > 0 ? { cachedTokens: cached } : {}),
             costSource: c.source,
             ...(r.costUsd !== undefined ? { harnessUsd: (prevCost?.harnessUsd ?? 0) + r.costUsd } : {}),
           },

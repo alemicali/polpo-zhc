@@ -71,3 +71,31 @@ export function toHarnessHostTools(
   }
   return out;
 }
+
+/**
+ * A host tool's input schema as OpenCode's bridge needs it. The bridge serves host tools from an
+ * MCP server in the VM that rebuilds each schema as zod (`jsonSchemaToZodShape`) and only knows
+ * `properties`: a map field (`{ type: "object", additionalProperties | patternProperties }`, e.g.
+ * run_with_vault's env_from_vault) becomes `z.object({})`, which strips every key. The relay then
+ * gets `env_from_vault: {}` while the call OpenCode authorized carried the keys: the two never
+ * match and the relay answers 401 "unauthorized tool relay request" after its 10 s wait. Without
+ * `type`, the bridge makes such a field `z.any()` and passes it through as the model wrote it.
+ * Claude Code and Codex get the schema unchanged.
+ */
+export function openCodeToolSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const visit = (s: unknown, root: boolean): unknown => {
+    if (Array.isArray(s)) return s.map((x) => visit(x, false));
+    if (!s || typeof s !== "object") return s;
+    const o = { ...(s as Record<string, unknown>) };
+    const props = o.properties && typeof o.properties === "object" ? (o.properties as Record<string, unknown>) : undefined;
+    if (props) o.properties = Object.fromEntries(Object.entries(props).map(([k, v]) => [k, visit(v, false)]));
+    if (o.items) o.items = visit(o.items, false);
+    for (const k of ["anyOf", "oneOf", "allOf"]) if (Array.isArray(o[k])) o[k] = visit(o[k], false);
+    const isObject = o.type === "object" || (Array.isArray(o.type) && o.type.includes("object"));
+    const noProps = !props || !Object.keys(props).length;
+    const isMap = !root && isObject && noProps && (o.additionalProperties !== undefined || o.patternProperties !== undefined);
+    if (isMap) delete o.type;
+    return o;
+  };
+  return visit(schema, true) as Record<string, unknown>;
+}

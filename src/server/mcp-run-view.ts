@@ -37,6 +37,8 @@ export interface RunView {
   /** USD: the harness estimate, else the model cost. */
   costUsd?: number;
   tokens?: number;
+  /** Cached input tokens, not in tokens (most of an OpenCode run's cost on Workers AI). */
+  cachedTokens?: number;
   budgetUsd?: number;
   durationMs?: number;
 }
@@ -167,6 +169,7 @@ export function runView(run: TaskRunContext): RunView {
     ...(run.session ? { session: { resumed: run.session.resumed, ...(run.session.bootstrapMs !== undefined ? { bootstrapMs: run.session.bootstrapMs } : {}) } } : {}),
     ...(cost !== undefined ? { costUsd: cost } : {}),
     ...(run.cost?.tokens !== undefined ? { tokens: run.cost.tokens } : {}),
+    ...(run.cost?.cachedTokens ? { cachedTokens: run.cost.cachedTokens } : {}),
     ...(run.budgetUsd !== undefined ? { budgetUsd: run.budgetUsd } : {}),
     ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
   };

@@ -59,7 +59,14 @@ export interface RunCostContext {
   harnessUsd?: number;
   /** The model cost reported by the provider (Polpo's engine), USD. */
   modelUsd?: number;
+  /** Input + output tokens (the cached input is apart: cachedTokens). */
   tokens?: number;
+  /**
+   * Cached input tokens (cache read + cache write) the harness runs reported, not in `tokens`. A
+   * runtime that resends its whole context each step (OpenCode) reads it from the cache every
+   * time: through Workers AI it is most of a long run's cost.
+   */
+  cachedTokens?: number;
   /**
    * Where harnessUsd comes from: "gateway" (the gateway reported it), "runtime" (Claude Code's own
    * estimate, Anthropic prices), "runtime-estimate" (that estimate for a model behind a gateway:

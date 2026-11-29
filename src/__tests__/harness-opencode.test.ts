@@ -447,7 +447,8 @@ describe("OpenCode engine run", () => {
     expect(u.costUsd).toBeCloseTo(usd, 5);
     expect(env.usage[0].cost).toBeCloseTo(usd, 5);
     // the run's cost (task cost, Costs page) and its tokens
-    expect(env.handle.activity.runContext?.cost).toMatchObject({ tokens: 347_995, costSource: "price-list" });
+    // the cached input is recorded apart: it is most of the cost, and not in `tokens`
+    expect(env.handle.activity.runContext?.cost).toMatchObject({ tokens: 347_995, cachedTokens: 33_348_672, costSource: "price-list" });
     expect(env.handle.activity.runContext?.cost?.harnessUsd).toBeCloseTo(usd, 5);
   });
 
