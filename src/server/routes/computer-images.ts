@@ -55,11 +55,11 @@ const stepSchema = z.object({
 const specShape = {
   name: z.string().openapi({ description: "Display name", example: "Python data" }),
   description: z.string().openapi({ description: "What the image is for", example: "Data analysis: pandas, Jupyter and DuckDB preinstalled" }),
-  apt: z.array(packageSchema).optional().openapi({ description: "Debian packages (apt-get install)" }),
-  pip: z.array(packageSchema).optional().openapi({ description: "Python packages (pip install, system-wide)" }),
-  npm: z.array(packageSchema).optional().openapi({ description: "Global npm packages (npm install -g)" }),
-  rootSteps: z.array(stepSchema).optional().openapi({ description: "Extra shell steps as root, after the packages" }),
-  userSteps: z.array(stepSchema).optional().openapi({ description: "Extra shell steps as the user commands run as (E2B: user; Daytona: root)" }),
+  apt: z.array(packageSchema).nullable().optional().openapi({ description: "Debian packages (apt-get install)" }),
+  pip: z.array(packageSchema).nullable().optional().openapi({ description: "Python packages (pip install, system-wide)" }),
+  npm: z.array(packageSchema).nullable().optional().openapi({ description: "Global npm packages (npm install -g)" }),
+  rootSteps: z.array(stepSchema).nullable().optional().openapi({ description: "Extra shell steps as root, after the packages" }),
+  userSteps: z.array(stepSchema).nullable().optional().openapi({ description: "Extra shell steps as the user commands run as (E2B: user; Daytona: root)" }),
 };
 const changeShape = {
   publish: z.boolean().optional().openapi({ description: "Publish at once as a new version in production (default: leave it in the draft)" }),
