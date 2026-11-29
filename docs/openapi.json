@@ -14195,6 +14195,11 @@
                             "exclusiveMinimum": true,
                             "maximum": 10000
                           },
+                          "loopGuardSteps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100
+                          },
                           "credentialRef": {
                             "type": "object",
                             "properties": {
@@ -15175,6 +15180,11 @@
                             "minimum": 0,
                             "exclusiveMinimum": true,
                             "maximum": 10000
+                          },
+                          "loopGuardSteps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 100
                           },
                           "credentialRef": {
                             "type": "object",

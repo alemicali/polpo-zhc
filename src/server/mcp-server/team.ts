@@ -106,7 +106,9 @@ const agentFields = {
       model: z.string().max(200).optional().describe("Model id for the runtime (Bedrock: an inference profile id; OpenCode: the provider's id, e.g. global.moonshotai.kimi-k3.1); omit for the harness setting's"),
       permissionMode: z.enum(["allow-all", "allow-edits", "allow-reads"]).optional().describe("What the runtime may do without asking (default allow-all: it works unattended in its computer)"),
       effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional().describe("Reasoning effort"),
-      maxBudgetUsd: z.number().positive().max(10000).optional().describe("Stop a run when its estimated spend passes this (USD)"),
+      maxBudgetUsd: z.number().positive().max(10000).optional().describe("Stop a run when its estimated spend passes this (USD), checked after every model step"),
+      loopGuardSteps: z.number().int().min(0).max(100).optional()
+        .describe("Loop guard: close a turn after this many model steps in a row without a tool call (the model repeating its final answer); the run completes with the last answer. 0: off. Default 3 for OpenCode, off for the others"),
       credentialRef: z.object({ owner: z.string().min(1), service: z.string().min(1) }).optional()
         .describe("This agent's own key (cost separation): a vault entry (owner + service, never the key) that replaces the harness's API key or gateway key"),
       openCode: openCodeEngineParam.optional()
