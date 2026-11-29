@@ -1,12 +1,14 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { CreateTaskSchema, UpdateTaskSchema } from "../schemas.js";
-import { buildETag, contentFingerprint, handleConditional } from "../etag.js";
+import { createHash } from "node:crypto";
+import { buildETag, buildWeakETag, contentFingerprint, handleConditional } from "../etag.js";
 import { compareKeys, decodeCursor, encodeCursor } from "../pagination.js";
 import { summarizeTaskRun } from "@polpo-ai/core/run-context";
 import { taskFailure } from "@polpo-ai/core/task-failure";
 import { taskSkip } from "@polpo-ai/core/task-skip";
 import { computeTaskFacets, parseListParam, taskMatchesFilter, type TaskFacets, type TaskListFilter } from "@polpo-ai/core/task-facets";
 import { parseSince } from "@polpo-ai/core/iso-duration";
+import { MAX_TASKS_PAGE, taskStampOf } from "@polpo-ai/core/task-store";
 import { computeTaskCost, summarizeTaskCost, taskMayHaveDroppedRuns } from "@polpo-ai/core/task-cost";
 
 // ── Route definitions ─────────────────────────────────────────────────
@@ -35,19 +37,19 @@ const listTasksRoute = createRoute({
           + "`total` applies every filter. `byStatus.done` includes the not-reached tasks. Ask for it with the first page only.",
       }),
       summary: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "If `true`, returns a slim projection: drops `outcomes`, `result.stdout/stderr` (keeps `result.assessment`; a failed task gets `failure`: its reason in a line, `retryable`, `kind`), `expectations`, `metrics`, `maxRetries`, `runs` (replaced by `lastRun`: engine, model, computer of the latest run, and `cost`: the total of every run `{ usd, tokens, runs, partial? }`), and truncates `description` to 200 chars. Default `false` — full record for backwards compat with the SDK and web UI. Bandwidth-sensitive clients (mobile) should opt in.",
+        description: "If `true`, returns a slim projection: drops `outcomes`, `result.stdout/stderr` (keeps `result.assessment`; a failed task gets `failure`: its reason in a line, `retryable`, `kind`), `expectations` (replaced by `expectationsCount`), `metrics`, `maxRetries`, `runs` (replaced by `lastRun`: engine, model, computer of the latest run, and `cost`: the total of every run `{ usd, tokens, runs, partial? }`), and truncates `description` to 200 chars. Default `false` (the full record, for backwards compat). The web UI Tasks page and other bandwidth-sensitive clients (mobile) opt in. Bandwidth-sensitive clients (mobile) should opt in.",
       }),
       // `slim` is an alias for `summary` — the web UI uses `slim=true`
       // by convention (matches `/agents?slim=true`). Either flag triggers
       // the same projection; kept distinct so docs can keep both names.
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope).",
+        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause).",
       }),
       // Cursor pagination. Activating `limit` or `cursor` switches the
       // response envelope from `{ tasks: Task[] }` to
       // `{ tasks, nextCursor, hasMore }`.
       limit: z.string().optional().openapi({
-        description: "Page size (default 50, max 200). Presence triggers the paginated response shape `{ tasks, nextCursor, hasMore }`.",
+        description: `Page size (default 50, max ${MAX_TASKS_PAGE}). Presence triggers the paginated response shape \`{ tasks, nextCursor, hasMore }\`.`,
       }),
       cursor: z.string().optional().openapi({
         description: "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped; with `q`, the position in the ranked results). A bare ISO timestamp (the older cursor form) is still accepted. 400 INVALID_CURSOR when it is neither.",
@@ -415,6 +417,9 @@ function projectSlim(t: any): any {
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
     descriptionPreview: desc.length > 200 ? desc.slice(0, 200) : desc,
+    // what the list views sort and badge by (priority sort, the expectations count on cards)
+    ...(t.priority !== undefined ? { priority: t.priority } : {}),
+    expectationsCount: Array.isArray(t.expectations) ? t.expectations.length : 0,
     ...(slimAssessment ? { result: { assessment: slimAssessment } } : {}),
     // where and with what the latest run executed (engine, model, computer): list badges
     ...(Array.isArray(t.runs) && t.runs.length ? { lastRun: summarizeTaskRun(t.runs[t.runs.length - 1]) } : {}),
@@ -456,6 +461,27 @@ function withNotReachedTask(t: any): any {
 export function withFailure(t: any): { failure?: NonNullable<ReturnType<typeof taskFailure>> } {
   const f = t && typeof t === "object" ? taskFailure(t) : undefined;
   return f ? { failure: f } : {};
+}
+
+/** Changes on every server start: a deploy that changes what a list returns never revalidates an old copy. */
+const LIST_ETAG_EPOCH = Date.now().toString(36);
+
+/**
+ * A cheap validator for a task list, computed BEFORE projecting and serializing it: the tasks'
+ * store stamps (version + updatedAt, see TASK_STAMP; every write moves them) and ids in order,
+ * plus whatever else the response carries (`extra`: the query, cursor, aggregates). Everything a
+ * list row shows (notReached, failure, cost, lastRun...) is derived from the task alone, so equal
+ * stamps mean an equal body. Undefined when some task has no stamp (a store without one): the
+ * caller then hashes the content.
+ */
+function taskListETag(tasks: readonly unknown[], extra: string): string | undefined {
+  const h = createHash("md5").update(LIST_ETAG_EPOCH).update("|").update(extra).update("|");
+  for (const t of tasks) {
+    const stamp = taskStampOf(t);
+    if (stamp === undefined) return undefined;
+    h.update((t as { id?: string }).id ?? "").update(":").update(stamp).update(";");
+  }
+  return buildWeakETag(h.digest("hex").slice(0, 20));
 }
 
 /**
@@ -568,7 +594,7 @@ export function taskRoutes(getDeps: () => {
     // store and tests keep working.
     const usePagination = limit !== undefined || cursor !== undefined || q !== undefined;
     if (usePagination) {
-      const parsedLimit = limit ? Math.max(1, Math.min(200, parseInt(limit, 10) || 50)) : 50;
+      const parsedLimit = limit ? Math.max(1, Math.min(MAX_TASKS_PAGE, parseInt(limit, 10) || 50)) : 50;
       // Cursor: opaque [updatedAt, id] (newest first, id breaks ties), or a bare ISO timestamp
       // from before the id tiebreak (`updated_at < cursor`, as it used to page).
       // A search (`q`) is ranked, not time-ordered: its cursor is the position ["q", offset];
@@ -648,16 +674,20 @@ export function taskRoutes(getDeps: () => {
           : computeTaskFacets(await deps.taskStore.getAllTasks(), filter);
       }
 
-      // Same slim projection used in the legacy path.
+      // Conditional GET on a page too: a client re-polling page one gets 304 while nothing moved.
+      // The validator comes from the rows' store stamps, before projecting and serializing, so a
+      // 304 costs the query and nothing else; stores without stamps hash the content (below).
       const wantSlim = summary === "true" || slim === "true";
+      const stampTag = taskListETag(page.tasks, JSON.stringify([new URL(c.req.url).search, wantSlim, page.nextCursor, page.hasMore, facets ?? null]));
+      if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
+
+      // Same slim projection used in the legacy path.
       const projected = wantSlim ? page.tasks.map((t: any) => projectSlim(t)) : page.tasks.map((t: any) => withNotReachedTask(t));
       const data = {
         tasks: projected, nextCursor: page.nextCursor, hasMore: page.hasMore,
         ...(facets ? { total: facets.total, counts: facets } : {}),
       };
-      // Conditional GET on a page too: a client re-polling page one gets 304 while nothing moved.
-      const etag = buildETag(contentFingerprint(data));
-      if (handleConditional(c, etag)) return c.body(null, 304);
+      if (!stampTag && handleConditional(c, buildETag(contentFingerprint(data)))) return c.body(null, 304);
       return c.json({ ok: true, data });
     }
 
@@ -669,13 +699,16 @@ export function taskRoutes(getDeps: () => {
     // only when the client opts in. Keeps every field the list rows render;
     // drops the heavy tail (outcomes, stdout/stderr, expectations, metrics).
     const wantSlim = summary === "true" || slim === "true";
-    tasks = wantSlim ? tasks.map((t: any) => projectSlim(t)) : tasks.map((t: any) => withNotReachedTask(t));
 
-    // Conditional GET — return 304 if the client already has this exact list.
-    // Fingerprint runs on the (possibly filtered & slimmed) array so different
-    // query combinations get distinct ETags.
-    const etag = buildETag(contentFingerprint(tasks));
-    if (handleConditional(c, etag)) return c.body(null, 304);
+    // Conditional GET: 304 if the client already has this exact list. The validator comes from
+    // the filtered rows' store stamps before projecting and serializing (the full list is
+    // megabytes: hashing its JSON cost more than the query); stores without stamps hash the
+    // (possibly filtered & slimmed) content, so different query combinations get distinct ETags.
+    const stampTag = taskListETag(tasks, JSON.stringify([new URL(c.req.url).search, wantSlim]));
+    if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
+
+    tasks = wantSlim ? tasks.map((t: any) => projectSlim(t)) : tasks.map((t: any) => withNotReachedTask(t));
+    if (!stampTag && handleConditional(c, buildETag(contentFingerprint(tasks)))) return c.body(null, 304);
 
     return c.json({ ok: true, data: tasks });
   });

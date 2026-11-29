@@ -26,6 +26,7 @@ import {
   playbookRoutes,
   stateRoutes,
   conditionalGet,
+  compressJson,
   completionRoutes,
   peerRoutes,
   scheduleRoutes,
@@ -259,6 +260,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       credentials: true,
     }));
   }
+
+  // Compress finished JSON bodies (brotli/gzip, off the event loop): the lists are large and
+  // repetitive (missions ≈ 1 MB, a task page ≈ 140 KB uncompressed). Streams (SSE), files and the
+  // model relay (upstream bodies) pass through. Registered before conditionalGet so it wraps it:
+  // 304s go out untouched, 200s compressed.
+  app.use("/api/v1/*", compressJson({ skip: (path) => path.startsWith(HARNESS_RELAY_PATH) }));
 
   // Conditional GET on the main list/detail reads: a weak ETag (hash of the JSON body) and 304 when
   // If-None-Match names it. Routes with their own ETag keep it; streams and files pass through.

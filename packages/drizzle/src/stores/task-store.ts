@@ -1,6 +1,6 @@
 import { inArray, eq, desc, asc, lt, gte, isNull, and, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import type { TaskStore } from "@polpo-ai/core/task-store";
+import { MAX_TASKS_PAGE, withTaskStamp, type TaskStore } from "@polpo-ai/core/task-store";
 import type {
   Task, TaskStatus, Mission, PolpoState, AgentProcess,
 } from "@polpo-ai/core/types";
@@ -380,7 +380,8 @@ export class DrizzleTaskStore implements TaskStore {
     }
     return heads.flatMap((h) => {
       const entry = this.cache.get(h.id);
-      return entry ? [copyJson(entry.task)] : [];
+      // the stamp (version + updatedAt) lets the list routes validate without hashing the content
+      return entry ? [withTaskStamp(copyJson(entry.task), entry.stamp)] : [];
     });
   }
 
@@ -414,7 +415,7 @@ export class DrizzleTaskStore implements TaskStore {
     updatedSince?: string | null;
     createdSince?: string | null;
   }): Promise<{ tasks: Task[]; nextCursor: string | null; hasMore: boolean }> {
-    const limit = Math.min(Math.max(1, opts.limit ?? 50), 200);
+    const limit = Math.min(Math.max(1, opts.limit ?? 50), MAX_TASKS_PAGE);
     const fetchLimit = limit + 1;
     const offset = Math.max(0, Math.floor(opts.offset ?? 0));
     const t = this.schema.tasks;
@@ -480,7 +481,12 @@ export class DrizzleTaskStore implements TaskStore {
 
     const hasMore = rows.length > limit;
     const data = hasMore ? rows.slice(0, limit) : rows;
-    const tasks = data.map((r) => this.rowToTask(r));
+    // the stamp (version + updatedAt) lets the list routes validate without hashing the content;
+    // a row read without its version gets none (the route then hashes the content)
+    const tasks = data.map((r) => {
+      const task = this.rowToTask(r);
+      return r.version != null ? withTaskStamp(task, stampOf(r)) : task;
+    });
     const nextCursor = hasMore && tasks.length > 0 ? tasks[tasks.length - 1].updatedAt : null;
     return { tasks, nextCursor, hasMore };
   }
@@ -660,6 +666,7 @@ export class DrizzleTaskStore implements TaskStore {
       origin: r.origin,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
+      version: r.version,
     };
   }
 

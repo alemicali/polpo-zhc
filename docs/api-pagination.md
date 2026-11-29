@@ -6,7 +6,7 @@ the new query parameters every endpoint answers exactly as before.
 
 ## Cursor pages
 
-Send `limit` (1–200, default 50) and/or `cursor` and the endpoint returns a page instead of the
+Send `limit` (1–200, default 50; `GET /tasks` up to 500) and/or `cursor` and the endpoint returns a page instead of the
 whole list:
 
 ```json
@@ -121,6 +121,15 @@ templates, approvals, decisions, chat sessions and messages, notifications, memo
 - Responses carry `Cache-Control: private, must-revalidate`. CORS exposes `ETag`, so a page on
   another configured origin can read it.
 - Streams, file downloads, errors and bodies over 8 MB are never tagged.
+- `GET /tasks` (paged and full) on the SQL stores builds its tag (`W/"…"`) from the rows' store
+  stamps (`version` + `updatedAt`, moved by every write) and the query, before projecting and
+  serializing the tasks: a 304 costs the query only. Stores without stamps hash the content.
+
+## Compression
+
+Finished `application/json` responses of 1 KB or more under `/api/v1` are compressed (brotli,
+else gzip, per `Accept-Encoding`); a list is typically 8–20× smaller on the wire. Event streams,
+file downloads and the model relay are never compressed. A compressed response's ETag is weak.
 
 ## SDK
 
