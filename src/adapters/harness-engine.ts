@@ -410,6 +410,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
     const label = (raw: string): HarnessFailure =>
       classifyHarnessError(raw, {
         harnessName, ...(auth ? { provider: auth.provider } : {}), ...(auth?.providerLabel ? { providerLabel: auth.providerLabel } : {}), ...(auth?.model ? { model: auth.model } : {}),
+        ...(agentHarness(agentConfig)?.maxBudgetUsd ? { maxBudgetUsd: agentHarness(agentConfig)!.maxBudgetUsd } : {}),
       });
     try {
       const settings = deps.settings ? deps.settings() : loadPolpoConfig(polpoDir)?.settings;

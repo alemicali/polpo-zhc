@@ -204,6 +204,14 @@ export interface OpenCodeHarnessSettings {
   bedrock?: { region: string };
   /** Default model id (the provider's id, e.g. "claude-sonnet-4-5", "global.moonshotai.kimi-k3.1"; an agent may choose its own). */
   model?: string;
+  /**
+   * The model's options in OpenCode's config (provider.<id>.models.<model>.options): OpenCode sends
+   * them as the request's AI SDK providerOptions. Vercel AI Gateway: the "gateway" key stays as it is
+   * ({ gateway: { only: ["moonshotai"] } } → providerOptions.gateway.only), any other key goes under
+   * the model's upstream slug; OpenAI-compatible gateways: the keys are merged into the request body.
+   * Plain JSON, no secrets (BYOK credentials never go here).
+   */
+  providerOptions?: Record<string, unknown>;
 }
 
 export interface HarnessesSettings {
@@ -313,6 +321,63 @@ function parseModel(raw: unknown, where: string): string | undefined {
 
 /** Secret-looking fields that never belong in the settings. */
 const SECRET_KEYS = /^(api[-_]?key|apikey|key|token|secret|password|accessKey|secretAccessKey|bearer|oauthToken)$/i;
+
+/** providerOptions: at most this many bytes of JSON and this depth. */
+export const PROVIDER_OPTIONS_MAX_BYTES = 4096;
+const PROVIDER_OPTIONS_MAX_DEPTH = 8;
+/** Keys that carry credentials (normalized: lower case, no - or _): never in providerOptions. */
+const PROVIDER_OPTIONS_SECRET_KEY = /apikey|secret|passw|bearer|byok|credential|privatekey|authorization|cookie|signature/;
+const PROVIDER_OPTIONS_SECRET_EXACT = new Set(["key", "token", "auth", "headers", "accesskey", "accesskeyid", "sessiontoken", "accesstoken", "refreshtoken", "idtoken", "authtoken"]);
+/** A string value that is a credential (known key prefixes, an auth scheme). */
+const PROVIDER_OPTIONS_SECRET_VALUE = /^(bearer|basic|token)\s+\S|^(sk|pk|rk)[-_]|^(xox[abpr]-|ghp_|gho_|ghs_|github_pat_|glpat-|AKIA|ASIA|AIza|ya29\.|eyJ)|^sk-ant-|^vck_|^cfut_/i;
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+
+/**
+ * OpenCode's providerOptions (a model's options in its config): a plain JSON object (or its JSON
+ * text), small, with no credential in it (no apiKey / token / byok / headers… key, no value that
+ * looks like a key). Undefined when empty.
+ */
+export function parseProviderOptions(raw: unknown, where: string): Record<string, unknown> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const example = `e.g. { "gateway": { "only": ["moonshotai"] } }`;
+  if (typeof raw === "string") {
+    if (!raw.trim()) return undefined;
+    try { raw = JSON.parse(raw); } catch { throw new HarnessConfigError(`${where} must be a JSON object, ${example}`); }
+  }
+  if (!isPlainObject(raw)) throw new HarnessConfigError(`${where} must be a JSON object, ${example}`);
+  const walk = (v: unknown, path: string, depth: number): unknown => {
+    if (depth > PROVIDER_OPTIONS_MAX_DEPTH) throw new HarnessConfigError(`${where}: nested deeper than ${PROVIDER_OPTIONS_MAX_DEPTH} levels`);
+    if (v === null || typeof v === "boolean") return v;
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) throw new HarnessConfigError(`${path} must be a finite number`);
+      return v;
+    }
+    if (typeof v === "string") {
+      if (PROVIDER_OPTIONS_SECRET_VALUE.test(v.trim())) throw new HarnessConfigError(`${path} looks like a credential: secrets never go in providerOptions (keys and BYOK credentials stay in the vault)`);
+      return v;
+    }
+    if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}[${i}]`, depth + 1));
+    if (isPlainObject(v)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") throw new HarnessConfigError(`${path}.${k} is not allowed`);
+        const n = k.toLowerCase().replace(/[-_]/g, "");
+        if (PROVIDER_OPTIONS_SECRET_EXACT.has(n) || PROVIDER_OPTIONS_SECRET_KEY.test(n)) {
+          throw new HarnessConfigError(`${path}.${k}: secrets never go in providerOptions (keys, headers and BYOK credentials stay in the vault and the gateway settings)`);
+        }
+        if (x === undefined) continue;
+        out[k] = walk(x, `${path}.${k}`, depth + 1);
+      }
+      return out;
+    }
+    throw new HarnessConfigError(`${path} must be JSON (string, number, boolean, null, array or object)`);
+  };
+  const out = walk(raw, where, 1) as Record<string, unknown>;
+  const bytes = new TextEncoder().encode(JSON.stringify(out)).length;
+  if (bytes > PROVIDER_OPTIONS_MAX_BYTES) throw new HarnessConfigError(`${where} is too large (${bytes} bytes of JSON; at most ${PROVIDER_OPTIONS_MAX_BYTES})`);
+  return Object.keys(out).length ? out : undefined;
+}
 
 function refuseSecrets(r: Record<string, unknown>, where: string): void {
   for (const k of Object.keys(r)) {
@@ -587,7 +652,7 @@ export function openCodeProviderOf(h: Pick<OpenCodeHarnessSettings, "auth" | "pr
 }
 
 function parseOpenCode(raw: unknown, where: string, fallbackModel?: string): OpenCodeHarnessSettings {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef | gateway, bedrock?, model? }`);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef | gateway, bedrock?, model?, providerOptions? }`);
   const r = raw as Record<string, unknown>;
   refuseSecrets(r, where);
   const auth = str(r.auth)?.toLowerCase();
@@ -626,6 +691,8 @@ function parseOpenCode(raw: unknown, where: string, fallbackModel?: string): Ope
     throw new HarnessConfigError(`${where}.bedrock is only for auth "bedrock"`);
   }
   if (r.vertex !== undefined && r.vertex !== null) throw new HarnessConfigError(`${where}.vertex: OpenCode does not run on Vertex AI here (use a provider API key, Bedrock or a gateway)`);
+  const providerOptions = parseProviderOptions(r.providerOptions, `${where}.providerOptions`);
+  if (providerOptions) out.providerOptions = providerOptions;
   if (model) {
     const p = openCodeProviderOf(out);
     // "anthropic/claude-…" with provider anthropic: keep the provider's own id
@@ -734,11 +801,11 @@ export function parseAgentEngine(raw: unknown, where = "engine"): AgentHarnessEn
 }
 
 /**
- * engine.openCode: { auth, provider?, credentialRef?, gateway?, bedrock? } (settings.harnesses.opencode
+ * engine.openCode: { auth, provider?, credentialRef?, gateway?, bedrock?, providerOptions? } (settings.harnesses.opencode
  * without model). The credential may be engine.credentialRef; auth "ai-gateway" may omit gateway.
  */
 function parseOpenCodeEngineSettings(raw: unknown, where: string, engine: AgentHarnessEngine): OpenCodeEngineSettings {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef?, gateway?, bedrock? }`);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef?, gateway?, bedrock?, providerOptions? }`);
   const r = { ...(raw as Record<string, unknown>) };
   refuseSecrets(r, where);
   if (r.model !== undefined && r.model !== null && r.model !== "") throw new HarnessConfigError(`${where}.model: the agent's model is engine.model`);

@@ -376,7 +376,7 @@ export const UpdateSettingsSchema = z.object({
    * bedrock?: { region }, vertex?: { region, projectId }, gateway?: {...}, model? }, codex?: { auth: "api-key" | "ai-gateway" | "gateway",
    * credentialRef | gateway, model? }, opencode?: { auth: "api-key" | "bedrock" | "ai-gateway" | "gateway", provider? (api-key:
    * anthropic, openai, google, xai, mistral, groq, deepseek, openrouter, moonshotai, zai), credentialRef | gateway, bedrock?: { region },
-   * model } }. gateway: ai-gateway → { baseUrl?, credentialRef }; gateway → { format: "anthropic" | "openai-responses" | "openai-chat"
+   * model, providerOptions? (the model's AI SDK providerOptions, plain JSON without secrets, e.g. { gateway: { only: ["moonshotai"] } }) } }. gateway: ai-gateway → { baseUrl?, credentialRef }; gateway → { format: "anthropic" | "openai-responses" | "openai-chat"
    * (OpenCode), baseUrl, credentialRef?, authScheme: "x-api-key" | "bearer" | "none", headers?: [{ name, credentialRef?,
    * field?, prefix?, value? }], models?: { main, haiku?, sonnet?, opus? }, nonClaude?, pricing?: { neuronUsdPer1k?,
    * models?: { "<model id>": { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } } } }.
@@ -642,6 +642,9 @@ export const OpenCodeEngineSettingsSchema = z.object({
     }).optional(),
   }).optional(),
   bedrock: z.object({ region: z.string() }).optional(),
+  /** The model's AI SDK providerOptions (OpenCode config provider.<id>.models.<model>.options). */
+  providerOptions: z.record(z.string(), z.unknown()).optional()
+    .openapi({ description: `The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { "gateway": { "only": ["moonshotai"] } } (also order, models...); an OpenAI-compatible gateway: keys merged into the request body` }),
 });
 
 /** An agent's engine: "polpo" or an official agent harness (see @polpo-ai/core harnesses.ts). */

@@ -14405,6 +14405,13 @@
                                 "required": [
                                   "region"
                                 ]
+                              },
+                              "providerOptions": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "nullable": true
+                                },
+                                "description": "The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { \"gateway\": { \"only\": [\"moonshotai\"] } } (also order, models...); an OpenAI-compatible gateway: keys merged into the request body"
                               }
                             },
                             "required": [
@@ -15379,6 +15386,13 @@
                                 "required": [
                                   "region"
                                 ]
+                              },
+                              "providerOptions": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "nullable": true
+                                },
+                                "description": "The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { \"gateway\": { \"only\": [\"moonshotai\"] } } (also order, models...); an OpenAI-compatible gateway: keys merged into the request body"
                               }
                             },
                             "required": [

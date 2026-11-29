@@ -34,6 +34,7 @@ import { HarnessGatewayFields } from "./harness-gateway-fields";
 import { HarnessTestLine } from "./harness-test-line";
 import { CliAccountsSection } from "./cli-accounts-section";
 import { CodexChatgptBadge, CodexChatgptLoginDialog } from "./codex-chatgpt-login";
+import { ProviderOptionsField } from "@/components/shared/provider-options-field";
 
 const selectClass = "h-8 rounded-md border bg-transparent px-2 text-xs";
 
@@ -330,6 +331,8 @@ export function HarnessesSection() {
             <Input className="h-8 text-xs" placeholder={openCodeModelExample(oc)} value={oc?.model ?? ""} onChange={(e) => setOc({ model: e.target.value.trim() || undefined })} aria-label="OpenCode gateway model" />
           </label>
         )}
+        <ProviderOptionsField className="max-w-md" value={oc?.providerOptions} testId="harness-opencode-provider-options"
+          onChange={(providerOptions) => setOc({ providerOptions })} />
         {brokeringNote("opencode")}
         <div className="flex flex-wrap items-center gap-2">{testButton("opencode")}<HarnessTestLine result={tests.opencode} /></div>
         {item("opencode")?.credentialRef && item("opencode")?.credentialFound === false && (

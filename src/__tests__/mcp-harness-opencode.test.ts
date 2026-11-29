@@ -91,6 +91,19 @@ describe("OpenCode through MCP", () => {
     expect(set.isError).toBeFalsy();
     expect(set.structuredContent.agent.engine).toMatchObject({ harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway" } });
     expect(text(await tool("polpo_agent_get", { name: "agent-1" }))).toMatch(/own upstream: ai-gateway/);
+    // providerOptions: the model's AI SDK providerOptions (Vercel AI Gateway routing); secrets refused
+    const po = await tool("polpo_agent_update", { name: "agent-1", engine: { harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway", credentialRef: vercel, providerOptions: { gateway: { only: ["moonshotai"] } } } } });
+    expect(po.isError).toBeFalsy();
+    expect(po.structuredContent.agent.engine.openCode.providerOptions).toEqual({ gateway: { only: ["moonshotai"] } });
+    expect(text(await tool("polpo_agent_get", { name: "agent-1" }))).toMatch(/providerOptions \{"gateway":\{"only":\["moonshotai"\]\}\}/);
+    const byok = await tool("polpo_agent_update", { name: "agent-1", engine: { harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway", credentialRef: vercel, providerOptions: { gateway: { byok: { moonshotai: [{ apiKey: "x" }] } } } } } });
+    expect(byok.isError).toBe(true);
+    expect(text(byok)).toMatch(/secrets never go in providerOptions/);
+    // the instance setting too (provider_options)
+    expect((await tool("polpo_harnesses_update", { opencode: { provider_options: { gateway: { order: ["moonshotai"] } } } })).isError).toBeFalsy();
+    expect((await settingsFile()).data.settings.harnesses.opencode.providerOptions).toEqual({ gateway: { order: ["moonshotai"] } });
+    expect((await tool("polpo_harnesses_update", { opencode: { provider_options: null } })).isError).toBeFalsy();
+    expect((await settingsFile()).data.settings.harnesses.opencode.providerOptions).toBeUndefined();
     // the instance setting is untouched
     expect((await settingsFile()).data.settings.harnesses.opencode).toMatchObject({ auth: "api-key", provider: "moonshotai" });
     // refused: no model for the agent's own upstream

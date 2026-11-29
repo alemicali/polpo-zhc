@@ -233,6 +233,8 @@ export function registerHarnessTools(tool: Register, deps: McpDeps): void {
         bedrock_region: z.string().optional().describe("AWS region for Bedrock, e.g. us-east-1"),
         gateway: gatewayInput.describe("For auth ai-gateway / gateway (null removes it)"),
         model: z.string().nullable().optional().describe("Default model, the provider's id (e.g. claude-sonnet-4-5, gpt-5, global.moonshotai.kimi-k3.1 on Bedrock, moonshotai/kimi-k2 on the AI Gateway or OpenRouter); null clears it"),
+        provider_options: z.record(z.string(), z.unknown()).nullable().optional()
+          .describe("The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { \"gateway\": { \"only\": [\"moonshotai\"] } }; an OpenAI-compatible gateway: keys merged into the request body. null clears it"),
       }).nullable().optional().describe("OpenCode's settings (null removes them)"),
       cli: z.object({
         add_account: z.object({
@@ -366,6 +368,7 @@ export function registerHarnessTools(tool: Register, deps: McpDeps): void {
       if (opencode.credential_ref) c.credentialRef = opencode.credential_ref;
       if (opencode.bedrock_region) c.bedrock = { region: opencode.bedrock_region };
       if (opencode.model === null) delete c.model; else if (opencode.model) c.model = opencode.model;
+      if (opencode.provider_options === null) delete c.providerOptions; else if (opencode.provider_options) c.providerOptions = opencode.provider_options;
       const g = gatewaySettings(opencode.gateway, c.gateway);
       if (g) c.gateway = g; else delete c.gateway;
       if (c.auth !== "bedrock") delete c.bedrock;

@@ -20,7 +20,7 @@ export interface TaskFailure {
 
 const MODEL_ACCESS = /model[^\n]{0,120}not enabled for this account|not available for this account|model access/i;
 const AUTH = /authentication failed|invalid (?:x-)?api[ -]?key|credentials? (?:are |were )?(?:invalid|expired|missing)/i;
-const BUDGET = /spend limit|maxBudgetUsd|over budget/i;
+const BUDGET = /spend limit|maxBudgetUsd|over budget|budget (?:has been )?exceeded|insufficient credits|payment required|add credits/i;
 const KILLED = /killed by sigterm|timed? ?out|was killed|stopped by/i;
 
 /** The kind of a failure message (the labels harness errors carry; see src/harness/errors.ts). */

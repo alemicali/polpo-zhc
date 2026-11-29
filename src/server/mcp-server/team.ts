@@ -70,6 +70,7 @@ const openCodeEngineParam = z.object({
     }).optional().describe("Prices when the gateway reports no cost (USD per million tokens by model id)"),
   }).optional(),
   bedrock: z.object({ region: z.string() }).optional().describe("bedrock: the AWS region"),
+  providerOptions: z.record(z.string(), z.unknown()).optional().describe(`The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { "gateway": { "only": ["moonshotai"] } } (also order, models...); an OpenAI-compatible gateway: keys merged into the request body`),
 });
 
 const agentFields = {
@@ -235,7 +236,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
       ...(a.engine && typeof a.engine === "object"
         ? [(a.engine as { type?: string }).type === "cli"
           ? `engine: ${(a.engine as { cli?: string }).cli} CLI${(a.engine as { account?: string }).account ? ` (account ${(a.engine as { account?: string }).account})` : ""}${(a.engine as { model?: string }).model ? ` (${(a.engine as { model?: string }).model})` : ""}`
-          : `engine: ${(a.engine as { harness?: string }).harness} harness${(a.engine as { model?: string }).model ? ` (${(a.engine as { model?: string }).model})` : ""}${(a.engine as { openCode?: { auth?: string } }).openCode?.auth ? ` · own upstream: ${(a.engine as { openCode: { auth: string } }).openCode.auth}` : ""}`]
+          : `engine: ${(a.engine as { harness?: string }).harness} harness${(a.engine as { model?: string }).model ? ` (${(a.engine as { model?: string }).model})` : ""}${(a.engine as { openCode?: { auth?: string } }).openCode?.auth ? ` · own upstream: ${(a.engine as { openCode: { auth: string } }).openCode.auth}` : ""}${(a.engine as { openCode?: { providerOptions?: unknown } }).openCode?.providerOptions ? ` · providerOptions ${JSON.stringify((a.engine as { openCode: { providerOptions: unknown } }).openCode.providerOptions)}` : ""}`]
         : []),
       ...(a.systemPrompt ? ["", short(a.systemPrompt, 3000)] : []),
     ].join("\n");
