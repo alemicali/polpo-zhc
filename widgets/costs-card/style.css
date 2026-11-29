@@ -1,0 +1,18 @@
+/* The costs card: on top of the cards' common look (agent-card/style.css); tokens only. */
+.section-title { font-size: var(--t-xs); font-weight: var(--w-medium); color: var(--fg2); margin-bottom: 4px; }
+.tiles { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.tile { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--fill); }
+.tile-value { font-size: var(--t-sm); font-weight: var(--w-semibold); color: var(--fg); }
+.tile-muted .tile-value { color: var(--fg2); }
+.cost-row { padding: 4px 0; }
+.cost-row-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.cost-row-label { min-width: 0; overflow-wrap: anywhere; }
+.cost-row-value { flex: none; color: var(--fg2); font-size: var(--t-xs); }
+.bar-warn { background: var(--w-warning); }
+.bar-over { background: var(--w-danger); }
+.spark { display: flex; align-items: flex-end; gap: 2px; height: 64px; }
+.spark-col { flex: 1; min-width: 2px; height: 100%; display: flex; flex-direction: column-reverse; }
+.spark-metered { background: var(--w-accent); border-radius: var(--r-xs) var(--r-xs) 0 0; }
+.spark-compute { background: var(--fill2); }
+.spark-axis { display: flex; justify-content: space-between; margin-top: 2px; }
+.notes { margin: 0; padding-inline-start: 16px; }
