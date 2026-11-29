@@ -248,6 +248,41 @@ describe("OpenCode adapter in the VM (real @ai-sdk/harness-opencode)", () => {
     expect((await lease.handle(new Request(`${lease.baseUrl}/model/x/converse`, { method: "POST", headers: { authorization: "Bearer polpo-placeholder-old" }, body: "{}" }), "/model/x/converse")).status).toBe(401);
   });
 
+  it("relay: an OpenAI-format gateway with a Bearer key (Cloudflare Workers AI) gets the key upstream, not an empty Bearer", async () => {
+    const CF_KEY = "cf-token-0123456789abcdefghijklmnopqrstuvwxyz";
+    const vault = memoryVault({ "polpo-infra/cloudflare-workers-ai": { apiKey: CF_KEY } });
+    const baseUrl = "https://api.cloudflare.com/client/v4/accounts/0e6e/ai/v1";
+    const settings = { enabled: ["opencode"], opencode: { auth: "gateway", gateway: { preset: "cloudflare", format: "openai-chat", baseUrl, authScheme: "bearer", credentialRef: { owner: "polpo-infra", service: "cloudflare-workers-ai" }, models: { main: "@cf/zai-org/glm-5.3" } }, model: "@cf/zai-org/glm-5.3" } };
+    const upstream: Array<{ url: string; authorization: string | null; xApiKey: string | null }> = [];
+    // the mock upstream answers like Cloudflare: 401 unless Authorization carries the key
+    const f = (async (url: string | URL, init: RequestInit = {}) => {
+      const h = new Headers(init.headers);
+      upstream.push({ url: String(url), authorization: h.get("authorization"), xApiKey: h.get("x-api-key") });
+      return h.get("authorization") === `Bearer ${CF_KEY}`
+        ? new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 })
+        : new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: "Authentication error" }] }), { status: 401 });
+    }) as unknown as typeof fetch;
+    const a = await resolveHarnessAuth({ harness: "opencode", model: "@cf/deepseek-ai/deepseek-v4.1-flash-1017" }, parseHarnessesSettings(settings), vault);
+    expect(a.route).toMatchObject({ format: "openai-chat", mode: "gateway", upstream: baseUrl, scheme: "bearer" });
+    // as the engine opens it: the gateway's scheme goes to the lease
+    const lease = new HarnessRelayLease({ polpoDir: "/nowhere", publicUrl: PUBLIC, upstream: a.route!.upstream, headers: a.route!.headers, scheme: a.route!.scheme, fetch: f, listen: false });
+    const b = brokeredHarnessAuth(a, "relay", lease.baseUrl);
+    const provider = (b.openCodeConfig as any).provider["polpo-gateway"];
+    expect(provider).toMatchObject({ npm: "@ai-sdk/openai-compatible", options: { baseURL: lease.baseUrl } });
+    // a model id with "@" and slashes stays whole after the provider prefix
+    expect(provider.models).toEqual({ "@cf/deepseek-ai/deepseek-v4.1-flash-1017": {} });
+    expect((b.openCodeConfig as any).model).toBe("polpo-gateway/@cf/deepseek-ai/deepseek-v4.1-flash-1017");
+    const placeholder: string = provider.options.apiKey;
+    expect(placeholder).toMatch(/^polpo-placeholder-/);
+    createHarnessSandboxSession(remoteHarnessMachine({ driver: async () => vmDriver([]), workDir: "/work", label: "kimi" }), { port: 4012, broker: { lease, scheme: a.route!.scheme, credentialRules: b.credentialRules } });
+    expect(JSON.stringify(lease.registeredRules)).toContain(`Bearer ${CF_KEY}`);
+
+    // @ai-sdk/openai-compatible → relay with Authorization: Bearer <placeholder> → Cloudflare with the key
+    const res = await lease.handle(new Request(`${lease.baseUrl}/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${placeholder}`, "content-type": "application/json" }, body: "{}" }), "/chat/completions");
+    expect(upstream[0]).toEqual({ url: `${baseUrl}/chat/completions`, authorization: `Bearer ${CF_KEY}`, xApiKey: null });
+    expect(res.status).toBe(200);
+  });
+
   it("a provider with a native egress transformer gets Polpo's rule before the bridge starts", async () => {
     const native: any[][] = [];
     const spawned: Array<{ command: string; env?: Record<string, string> }> = [];
