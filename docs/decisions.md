@@ -129,7 +129,8 @@ node); `callerId`, `uncertain`, `status` as before. `facets=true` adds counts pe
   mission node's branch and who chose it, the input, cost and latency, the raw record under
   "Technical details"); **Try a decision** (questions on a state). Settings → **Decisions**.
 - Events: `decision:made` (every logged decision), `decision:node` (a mission node deciding, decided
-  or waiting).
+  or waiting; a waiting node's event carries its `branches`, which the mobile push turns into
+  buttons, see [mobile-push.md](mobile-push.md)).
 
 ## Decision nodes in missions and playbooks
 

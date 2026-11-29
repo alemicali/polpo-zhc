@@ -427,6 +427,8 @@ export interface PolpoEventMap {
     status: "deciding" | "decided" | "awaiting";
     branch?: string | null;
     suggested?: string | null;
+    /** The node's branches (on "awaiting"): what a person can choose from. */
+    branches?: string[];
     decidedBy?: string;
     decisionId?: string;
     reason?: string;
