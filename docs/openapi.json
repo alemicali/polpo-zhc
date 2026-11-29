@@ -1981,6 +1981,22 @@
                   "entries"
                 ]
               },
+              "unpriced": {
+                "type": "object",
+                "properties": {
+                  "tokens": {
+                    "type": "number"
+                  },
+                  "entries": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "tokens",
+                  "entries"
+                ],
+                "description": "Metered entries without a known price (in tokens and entries, $0 in the spend): cost unknown"
+              },
               "computeEstimateUsd": {
                 "type": "number"
               },
@@ -1997,6 +2013,7 @@
               "estimatedUsd",
               "tokens",
               "subscription",
+              "unpriced",
               "computeEstimateUsd",
               "entries"
             ]
@@ -2067,12 +2084,26 @@
                 "items": {
                   "$ref": "#/components/schemas/CostBreakdownRow"
                 }
+              },
+              "engines": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CostBreakdownRow"
+                }
+              },
+              "providers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CostBreakdownRow"
+                }
               }
             },
             "required": [
               "agents",
               "missions",
-              "sources"
+              "sources",
+              "engines",
+              "providers"
             ]
           },
           "computers": {
@@ -2136,11 +2167,45 @@
           "subscriptionListUsd": {
             "type": "number"
           },
+          "subscriptionEntries": {
+            "type": "number"
+          },
+          "unpricedTokens": {
+            "type": "number",
+            "description": "Metered tokens without a known price (part of tokens): their cost is unknown, not $0"
+          },
+          "unpricedEntries": {
+            "type": "number"
+          },
           "entries": {
             "type": "number"
           },
+          "billing": {
+            "type": "string",
+            "enum": [
+              "metered",
+              "subscription",
+              "unpriced",
+              "mixed"
+            ],
+            "description": "metered (priced), subscription (a personal plan: not billed per call), unpriced (tokens, no price) or mixed"
+          },
           "share": {
             "type": "number"
+          },
+          "engines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "by-provider: the engines a provider's or a model's spend ran on"
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "by-provider: the providers that billed an engine's or a model's spend"
           },
           "missions": {
             "type": "number"
@@ -2169,7 +2234,11 @@
           "tokens",
           "subscriptionTokens",
           "subscriptionListUsd",
+          "subscriptionEntries",
+          "unpricedTokens",
+          "unpricedEntries",
           "entries",
+          "billing",
           "share"
         ]
       },
@@ -2284,6 +2353,82 @@
           "thresholds",
           "reached",
           "over"
+        ]
+      },
+      "CostProviderBreakdown": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "meteredUsd": {
+                "type": "number"
+              },
+              "tokens": {
+                "type": "number"
+              },
+              "subscriptionTokens": {
+                "type": "number"
+              },
+              "subscriptionListUsd": {
+                "type": "number"
+              },
+              "subscriptionEntries": {
+                "type": "number"
+              },
+              "unpricedTokens": {
+                "type": "number"
+              },
+              "unpricedEntries": {
+                "type": "number"
+              },
+              "entries": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "meteredUsd",
+              "tokens",
+              "subscriptionTokens",
+              "subscriptionListUsd",
+              "subscriptionEntries",
+              "unpricedTokens",
+              "unpricedEntries",
+              "entries"
+            ]
+          },
+          "engines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostBreakdownRow"
+            }
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostBreakdownRow"
+            }
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostBreakdownRow"
+            }
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "totals",
+          "engines",
+          "providers",
+          "models"
         ]
       },
       "ExternalCost": {
@@ -26283,6 +26428,7 @@
                 "playbook",
                 "phase",
                 "engine",
+                "provider",
                 "model",
                 "computer",
                 "kind",
@@ -26345,6 +26491,155 @@
                         "to",
                         "rows"
                       ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/by-provider": {
+      "get": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Costs by engine, provider and model",
+        "description": "The period's spend split by engine (Polpo, Claude Code, Codex, OpenCode, the CLIs), by provider — who bills it: the API key's provider (anthropic, openai…), amazon-bedrock, google-vertex, vercel-ai-gateway, cloudflare-workers-ai, a custom gateway, a personal plan (openai-codex, claude-subscription), the image gateway, an external service (google-places…) — and by model, with totals. Subscription runs count tokens and an estimated list price (not billed); runs without a known price count their tokens as unpriced (cost unknown, never $0).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "today",
+                "7d",
+                "30d",
+                "month",
+                "custom"
+              ],
+              "description": "today, 7d, 30d (default), month, custom (from/to)"
+            },
+            "required": false,
+            "description": "today, 7d, 30d (default), month, custom (from/to)",
+            "name": "range",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the first day, YYYY-MM-DD (local)",
+              "example": "2026-11-01"
+            },
+            "required": false,
+            "description": "custom: the first day, YYYY-MM-DD (local)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+              "example": "2026-11-29"
+            },
+            "required": false,
+            "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The most expensive rows of each split (default all)"
+            },
+            "required": false,
+            "description": "The most expensive rows of each split (default all)",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The split",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CostProviderBreakdown"
                     }
                   },
                   "required": [

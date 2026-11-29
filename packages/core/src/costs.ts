@@ -21,6 +21,7 @@
  */
 import { MAX_TASK_RUNS, type TaskRunContext } from "./run-context.js";
 import { roundUsd, runUsd } from "./task-cost.js";
+import { engineMarkLabel } from "./engine-label.js";
 
 // ── Entries ──────────────────────────────────────────────────────────
 
@@ -53,6 +54,14 @@ export interface CostEntry {
   phase?: string;
   engine?: string;
   model?: string;
+  /**
+   * Who bills it: the model provider or gateway (anthropic, openai, amazon-bedrock, google-vertex,
+   * vercel-ai-gateway, cloudflare-workers-ai, gateway…), the personal plan (openai-codex,
+   * claude-subscription), the image gateway, or an external service (google-places…). See costProviderOf.
+   */
+  provider?: string;
+  /** Metered tokens without a known price (costSource "tokens-only", no USD recorded): the cost is unknown, not $0. */
+  unpriced?: boolean;
   /** The computer a run was on ("host", a computer id, "ephemeral"). */
   computer?: string;
   /** Chats: the usage source (orchestrator_chat…); external: the service; media: "image". */
@@ -62,7 +71,7 @@ export interface CostEntry {
 
 /** What a run must carry to be priced (Task.runs entries; the SDK's TaskRunContext fits too). */
 export type CostRunInput = Pick<TaskRunContext, "runId" | "startedAt" | "endedAt" | "status" | "agent" | "engine" | "model" | "cost"> & {
-  auth?: { kind: string };
+  auth?: { kind: string; provider?: string };
   computer?: { id: string };
 };
 
@@ -122,9 +131,91 @@ export function estimateListUsd(tokens: number, price: ModelListPrice | undefine
   return roundUsd((tokens * (share * price.inputPerM + (1 - share) * price.outputPerM)) / 1_000_000);
 }
 
+// ── Providers ────────────────────────────────────────────────────────
+
+/** Model providers that are a person's plan signed in with OAuth (Polpo's engine): nothing billed per call. */
+export const SUBSCRIPTION_PROVIDERS: ReadonlySet<string> = new Set(["openai-codex", "github-copilot", "claude-subscription"]);
+
+/** Readable names of the providers the costs group by (others show as they are). */
+export const COST_PROVIDER_LABELS: Record<string, string> = {
+  anthropic: "Anthropic API",
+  openai: "OpenAI API",
+  "openai-codex": "OpenAI Codex (ChatGPT plan)",
+  "claude-subscription": "Claude plan",
+  "github-copilot": "GitHub Copilot plan",
+  "amazon-bedrock": "Amazon Bedrock",
+  "google-vertex": "Google Vertex AI",
+  google: "Google AI",
+  "vercel-ai-gateway": "Vercel AI Gateway",
+  "cloudflare-workers-ai": "Cloudflare Workers AI",
+  gateway: "Custom gateway",
+  openrouter: "OpenRouter",
+  "google-places": "Google Places",
+};
+
+/** "amazon-bedrock" → "Amazon Bedrock"; unknown ids as they are; none → "(unknown provider)". */
+export function costProviderLabel(provider: string | undefined): string {
+  if (!provider) return "(unknown provider)";
+  return COST_PROVIDER_LABELS[provider] ?? provider;
+}
+
+/** The engine of an entry as the costs name it: "Polpo", "Claude Code Harness", "Codex CLI"; media and external costs by kind. */
+export function costEngineLabel(engine: string | undefined, kind?: CostKind): string {
+  if (engine) return engineMarkLabel(engine);
+  return kind === "media" ? "Image generation" : kind === "external" ? "External services" : "(none)";
+}
+
+const OPENCODE_PROVIDER_ALIASES: Record<string, string> = { vercel: "vercel-ai-gateway", "polpo-gateway": "gateway", bedrock: "amazon-bedrock" };
+const CLI_PROVIDERS: Record<string, string> = { "claude-cli": "claude-subscription", "codex-cli": "openai-codex" };
+
+/** The provider of a Polpo-engine model id: "anthropic:claude-…", "amazon-bedrock/…", "claude-…" (inferred). */
+export function modelProviderOf(model: string | undefined): string | undefined {
+  const s = model?.trim();
+  if (!s) return undefined;
+  const colon = s.indexOf(":");
+  if (colon > 0 && !s.slice(0, colon).includes("/")) return s.slice(0, colon).toLowerCase();
+  const slash = s.indexOf("/");
+  if (slash > 0) return s.slice(0, slash).toLowerCase();
+  const m = s.toLowerCase();
+  if (m.startsWith("claude-")) return "anthropic";
+  if (/^(gpt-|o\d|chatgpt-|codex-)/.test(m)) return "openai";
+  if (m.startsWith("gemini-")) return "google";
+  return undefined;
+}
+
+/** A Cloudflare Workers AI model ("@cf/meta/…", "polpo-gateway/@cf/…") or a run priced in neurons. */
+const isWorkersAi = (model: string | undefined, costSource: string | undefined) => costSource === "neurons" || /(^|\/)@cf\//.test(model ?? "");
+
+/**
+ * Who bills a run: the official CLIs → the person's plan (claude-subscription, openai-codex);
+ * Workers AI models or neuron pricing → cloudflare-workers-ai; a harness by its authentication
+ * (api-key → anthropic / openai / OpenCode's provider, bedrock → amazon-bedrock, vertex →
+ * google-vertex, ai-gateway → vercel-ai-gateway, gateway → gateway, subscription → the plan);
+ * Polpo's engine by the model id's provider ("anthropic:…", "openai-codex:…").
+ */
+export function costProviderOf(run: { engine?: string; model?: string; auth?: { kind: string; provider?: string }; cost?: { costSource?: string } }): string | undefined {
+  const engine = run.engine ?? "polpo";
+  if (CLI_PROVIDERS[engine]) return CLI_PROVIDERS[engine];
+  if (isWorkersAi(run.model, run.cost?.costSource)) return "cloudflare-workers-ai";
+  if (engine === "polpo") return modelProviderOf(run.model);
+  const own = run.auth?.provider ? (OPENCODE_PROVIDER_ALIASES[run.auth.provider] ?? run.auth.provider) : undefined;
+  const byHarness = engine === "claude-code" ? "anthropic" : engine === "codex" ? "openai" : undefined;
+  switch (run.auth?.kind ?? (run.cost?.costSource === "subscription" ? "subscription" : undefined)) {
+    case "bedrock": return "amazon-bedrock";
+    case "vertex": return "google-vertex";
+    case "ai-gateway": return "vercel-ai-gateway";
+    case "gateway": return own ?? "gateway";
+    case "subscription": return engine === "codex" ? "openai-codex" : engine === "claude-code" ? "claude-subscription" : own;
+    default: return own ?? byHarness ?? (engine === "opencode" ? modelProviderOf(run.model) : undefined);
+  }
+}
+
 /** A run or a chat turn paid by a personal plan (nothing billed to Polpo). */
-export function isSubscriptionRun(run: Pick<CostRunInput, "engine" | "cost"> & { auth?: { kind: string } }): boolean {
-  return run.cost?.costSource === "subscription" || run.auth?.kind === "subscription" || run.engine === "claude-cli" || run.engine === "codex-cli";
+export function isSubscriptionRun(run: Pick<CostRunInput, "engine" | "cost"> & { model?: string; auth?: { kind: string } }): boolean {
+  if (run.cost?.costSource === "subscription" || run.auth?.kind === "subscription" || run.engine === "claude-cli" || run.engine === "codex-cli") return true;
+  // Polpo's engine on a plan signed in with OAuth ("openai-codex:gpt-…")
+  const p = (run.engine ?? "polpo") === "polpo" ? modelProviderOf(run.model) : undefined;
+  return !!p && SUBSCRIPTION_PROVIDERS.has(p);
 }
 
 const fin = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -152,9 +243,13 @@ export function runCostEntries(tasks: CostTaskInput[], opts: RunEntryOptions = {
       const sub = isSubscriptionRun(run);
       if (engine !== "polpo") { harnessUsd += fin(run.cost?.harnessUsd); harnessTokens += tokens; lastHarness = run; }
       const listUsd = sub ? (usd !== undefined && usd > 0 ? roundUsd(usd) : estimateListUsd(tokens, opts.listPrice?.(run.model, engine), opts.inputShare)) : undefined;
+      const provider = costProviderOf(run);
+      // tokens without a price: the cost is unknown, not $0
+      const unpriced = !sub && tokens > 0 && !(usd !== undefined && usd > 0);
       out.push({
         at: run.endedAt ?? run.startedAt, kind: "run", billing: sub ? "subscription" : "metered",
         usd: sub ? 0 : roundUsd(usd ?? 0), ...(listUsd !== undefined ? { listUsd } : {}), tokens,
+        ...(unpriced ? { unpriced: true } : {}), ...(provider ? { provider } : {}),
         ...(run.cost?.costSource === "runtime-estimate" ? { estimated: true } : {}),
         ...(run.agent ?? task.assignTo ? { agent: run.agent ?? task.assignTo } : {}),
         taskId: task.id, taskTitle: task.title, ...(task.missionId ? { missionId: task.missionId } : {}),
@@ -170,6 +265,7 @@ export function runCostEntries(tasks: CostTaskInput[], opts: RunEntryOptions = {
         ...(lastHarness.agent ?? task.assignTo ? { agent: lastHarness.agent ?? task.assignTo } : {}),
         taskId: task.id, taskTitle: task.title, ...(task.missionId ? { missionId: task.missionId } : {}),
         engine: lastHarness.engine, ...(lastHarness.model ? { model: lastHarness.model } : {}), source: "recovered",
+        ...(costProviderOf(lastHarness) ? { provider: costProviderOf(lastHarness) } : {}),
       });
     }
   }
@@ -191,6 +287,8 @@ export interface CostUsageInput {
 
 /** Usage sources priced elsewhere: harness turns are in their runs, images in the media log. */
 const USAGE_ELSEWHERE = new Set(["agent_harness", "image"]);
+/** Usage providers that are an engine of their own (a harness or a CLI), not a model provider. */
+const ENGINE_PROVIDERS = new Set(["claude-code", "codex", "opencode", "claude-cli", "codex-cli"]);
 
 /** Chat turns and other model calls outside task runs (Polpo's chat, agent chats, decisions, search answers…). */
 export function usageCostEntries(records: CostUsageInput[], opts: { listPrice?: ListPriceOf; inputShare?: number } = {}): CostEntry[] {
@@ -200,8 +298,11 @@ export function usageCostEntries(records: CostUsageInput[], opts: { listPrice?: 
     const tokens = fin(r.totalTokens);
     const usd = fin(r.cost);
     if (!tokens && !usd) continue;
-    // a CLI account's chat (claude-cli / codex-cli): the person's plan pays
-    const sub = typeof r.provider === "string" && r.provider.endsWith("-cli");
+    // a CLI account's chat (claude-cli / codex-cli) or a plan signed in with OAuth (openai-codex): the person's plan pays
+    const sub = typeof r.provider === "string" && (r.provider.endsWith("-cli") || SUBSCRIPTION_PROVIDERS.has(r.provider));
+    // the usage provider is a model provider (Polpo's engine) or an engine of its own (a harness, a CLI)
+    const engine = r.provider && ENGINE_PROVIDERS.has(r.provider) ? r.provider : "polpo";
+    const provider = engine === "polpo" ? (r.provider ?? modelProviderOf(r.model)) : costProviderOf({ engine, ...(r.model ? { model: r.model } : {}) });
     let listUsd: number | undefined;
     if (sub) {
       const price = opts.listPrice?.(r.model, r.provider);
@@ -214,7 +315,8 @@ export function usageCostEntries(records: CostUsageInput[], opts: { listPrice?: 
     out.push({
       at: r.timestamp, kind: "chat", billing: sub ? "subscription" : "metered", usd: sub ? 0 : roundUsd(usd),
       ...(listUsd !== undefined ? { listUsd } : {}), tokens, source: r.source,
-      ...(r.provider ? { engine: r.provider } : {}), ...(r.model ? { model: r.model } : {}),
+      ...(!sub && tokens > 0 && !(usd > 0) ? { unpriced: true } : {}),
+      engine, ...(provider ? { provider } : {}), ...(r.model ? { model: r.model } : {}),
     });
   }
   return out;
@@ -224,14 +326,24 @@ export function usageCostEntries(records: CostUsageInput[], opts: { listPrice?: 
 export interface CostMediaInput {
   id: string;
   at: string;
+  /** "gateway:provider/model" that answered. */
   model: string;
+  /** The image gateway (vercel-ai-gateway…); else the model's prefix. */
+  gateway?: string;
   costUsd: number;
   caller: { kind: string; id?: string; taskId?: string; missionId?: string };
 }
 
+/** The gateway of an image model "gateway:provider/model" (none: Vercel AI Gateway, media.ts's default). */
+function imageGatewayOf(e: Pick<CostMediaInput, "model" | "gateway">): string {
+  if (e.gateway) return e.gateway;
+  const i = e.model.indexOf(":");
+  return i > 0 && !e.model.slice(0, i).includes("/") ? e.model.slice(0, i) : "vercel-ai-gateway";
+}
+
 export function mediaCostEntries(entries: CostMediaInput[]): CostEntry[] {
   return entries.filter((e) => fin(e.costUsd) > 0).map((e) => ({
-    at: e.at, kind: "media" as const, billing: "metered" as const, usd: roundUsd(e.costUsd), tokens: 0, source: "image", model: e.model,
+    at: e.at, kind: "media" as const, billing: "metered" as const, usd: roundUsd(e.costUsd), tokens: 0, source: "image", model: e.model, provider: imageGatewayOf(e),
     ...(e.caller.kind === "agent" && e.caller.id ? { agent: e.caller.id } : {}),
     ...(e.caller.taskId ? { taskId: e.caller.taskId } : {}),
     ...(e.caller.missionId ? { missionId: e.caller.missionId } : e.caller.kind === "mission" && e.caller.id ? { missionId: e.caller.id } : {}),
@@ -355,7 +467,7 @@ export function validateExternalCost(raw: ExternalCostInput): Omit<ExternalCostR
 
 export function externalCostEntries(records: ExternalCostRecord[]): CostEntry[] {
   return records.map((r) => ({
-    at: r.at, kind: "external" as const, billing: "metered" as const, usd: roundUsd(fin(r.amountUsd)), tokens: 0, source: r.source,
+    at: r.at, kind: "external" as const, billing: "metered" as const, usd: roundUsd(fin(r.amountUsd)), tokens: 0, source: r.source, provider: r.source,
     ...(r.estimated ? { estimated: true } : {}), ...(r.agent ? { agent: r.agent } : {}),
     ...(r.taskId ? { taskId: r.taskId } : {}), ...(r.missionId ? { missionId: r.missionId } : {}),
   }));
@@ -728,6 +840,8 @@ export interface CostTotals {
   tokens: number;
   /** Personal plans: tokens and an estimated list-price equivalent (not billed, not in meteredUsd). */
   subscription: { tokens: number; listUsd: number; entries: number };
+  /** Metered entries without a known price (in `tokens` and `entries`, $0 in the spend): their cost is unknown. */
+  unpriced: { tokens: number; entries: number };
   /** Compute estimate (uptime × rate), shown apart. */
   computeEstimateUsd: number;
   entries: number;
@@ -766,8 +880,8 @@ export interface CostSummary {
   to: string;
   totals: CostTotals;
   daily: CostDay[];
-  /** The top agents, missions and sources (5 each), for a glance. */
-  top: { agents: CostBreakdownRow[]; missions: CostBreakdownRow[]; sources: CostBreakdownRow[] };
+  /** The top agents, missions, sources, engines and providers (5 each), for a glance. */
+  top: { agents: CostBreakdownRow[]; missions: CostBreakdownRow[]; sources: CostBreakdownRow[]; engines: CostBreakdownRow[]; providers: CostBreakdownRow[] };
   computers: ComputerCostEstimate[];
   /** The instance's monthly budget against this month's metered spend. */
   budget?: BudgetStatus;
@@ -777,7 +891,7 @@ export interface CostSummary {
 
 const emptyTotals = (): CostTotals => ({
   meteredUsd: 0, runsUsd: 0, chatUsd: 0, mediaUsd: 0, externalUsd: 0, estimatedUsd: 0, tokens: 0,
-  subscription: { tokens: 0, listUsd: 0, entries: 0 }, computeEstimateUsd: 0, entries: 0,
+  subscription: { tokens: 0, listUsd: 0, entries: 0 }, unpriced: { tokens: 0, entries: 0 }, computeEstimateUsd: 0, entries: 0,
 });
 
 function addEntry(t: CostTotals, e: CostEntry): void {
@@ -790,6 +904,7 @@ function addEntry(t: CostTotals, e: CostEntry): void {
   }
   t.meteredUsd += e.usd;
   t.tokens += e.tokens;
+  if (e.unpriced) { t.unpriced.tokens += e.tokens; t.unpriced.entries++; }
   if (e.estimated) t.estimatedUsd += e.usd;
   if (e.kind === "run") t.runsUsd += e.usd;
   else if (e.kind === "chat") t.chatUsd += e.usd;
@@ -801,7 +916,7 @@ function roundTotals(t: CostTotals): CostTotals {
   return {
     ...t, meteredUsd: roundUsd(t.meteredUsd), runsUsd: roundUsd(t.runsUsd), chatUsd: roundUsd(t.chatUsd), mediaUsd: roundUsd(t.mediaUsd),
     externalUsd: roundUsd(t.externalUsd), estimatedUsd: roundUsd(t.estimatedUsd), computeEstimateUsd: roundUsd(t.computeEstimateUsd),
-    subscription: { ...t.subscription, listUsd: roundUsd(t.subscription.listUsd) },
+    subscription: { ...t.subscription, listUsd: roundUsd(t.subscription.listUsd) }, unpriced: { ...t.unpriced },
   };
 }
 
@@ -860,6 +975,7 @@ export function summarizeCosts(all: CostEntry[], range: CostRange, opts: Summari
   if (totals.subscription.entries) notes.push("Subscription runs (personal plans) show an estimated list-price equivalent: not billed, not in the metered spend.");
   if (computers.length) notes.push("Compute is an estimate (running hours × a rate per provider and size), not a provider invoice; not in the metered spend.");
   if (computers.some((c) => c.partial)) notes.push("Some computers' older running periods are no longer in their activity: their hours may be higher.");
+  if (totals.unpriced.entries) notes.push(`${totals.unpriced.tokens.toLocaleString("en-US")} tokens have no known price (unpriced: no cost recorded, e.g. a gateway model outside the price list): their cost is unknown, not $0.`);
   if (totals.estimatedUsd > 0) notes.push("Part of the metered spend is itself an estimate (runtime estimates behind a gateway, external costs reported as estimates).");
   const settings = opts.settings;
   const now = opts.now ?? Date.now();
@@ -869,13 +985,19 @@ export function summarizeCosts(all: CostEntry[], range: CostRange, opts: Summari
   return {
     currency: "USD", range: range.range, from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(),
     totals: roundTotals(totals), daily,
-    top: { agents: breakdownCosts(entries, "agent", { limit: 5 }), missions: breakdownCosts(entries, "mission", { limit: 5 }), sources: breakdownCosts(entries, "source", { limit: 5 }) },
+    top: {
+      agents: breakdownCosts(entries, "agent", { limit: 5 }), missions: breakdownCosts(entries, "mission", { limit: 5 }), sources: breakdownCosts(entries, "source", { limit: 5 }),
+      engines: breakdownCosts(entries, "engine", { limit: 5 }), providers: breakdownCosts(entries, "provider", { limit: 5 }),
+    },
     computers, ...(budget ? { budget } : {}), notes,
   };
 }
 
-export type CostDimension = "agent" | "mission" | "group" | "playbook" | "phase" | "engine" | "model" | "computer" | "kind" | "source" | "task" | "day";
-export const COST_DIMENSIONS: readonly CostDimension[] = ["agent", "mission", "group", "playbook", "phase", "engine", "model", "computer", "kind", "source", "task", "day"];
+export type CostDimension = "agent" | "mission" | "group" | "playbook" | "phase" | "engine" | "provider" | "model" | "computer" | "kind" | "source" | "task" | "day";
+export const COST_DIMENSIONS: readonly CostDimension[] = ["agent", "mission", "group", "playbook", "phase", "engine", "provider", "model", "computer", "kind", "source", "task", "day"];
+
+/** How a breakdown row is billed: metered (priced), a personal plan, tokens without a price, or a mix of them. */
+export type CostRowBilling = "metered" | "subscription" | "unpriced" | "mixed";
 
 export interface CostBreakdownRow {
   /** The group's key ("" for entries without one: "(none)"). */
@@ -889,9 +1011,19 @@ export interface CostBreakdownRow {
   tokens: number;
   subscriptionTokens: number;
   subscriptionListUsd: number;
+  subscriptionEntries: number;
+  /** Metered tokens without a known price (part of `tokens`): their cost is unknown, not $0. */
+  unpricedTokens: number;
+  unpricedEntries: number;
   entries: number;
+  /** metered (priced), subscription (a personal plan), unpriced (tokens, no price) or mixed. */
+  billing: CostRowBilling;
   /** Share of the period's metered spend, 0..1. */
   share: number;
+  /** provider / model rows of costsByProvider: the engines (labels) they ran on. */
+  engines?: string[];
+  /** engine / model rows of costsByProvider: the providers (labels) that billed them. */
+  providers?: string[];
   /** mission / group / playbook: how many missions, and the metered spend per mission (cost per outcome). */
   missions?: number;
   perMissionUsd?: number;
@@ -910,7 +1042,8 @@ function keyOf(e: CostEntry, by: CostDimension): [string, string] {
     case "group": return [e.group ?? "", e.group ?? "(no group)"];
     case "playbook": return [e.playbook ?? "", e.playbook ?? "(not from a playbook)"];
     case "phase": return [e.phase ?? "", e.phase ?? "(no phase)"];
-    case "engine": return [e.engine ?? "", e.engine ?? "(none)"];
+    case "engine": return [e.engine ?? (e.kind === "media" || e.kind === "external" ? e.kind : ""), costEngineLabel(e.engine, e.kind)];
+    case "provider": return [e.provider ?? "", costProviderLabel(e.provider)];
     case "model": return [e.model ?? "", e.model ?? "(unknown model)"];
     case "computer": return [e.computer ?? "", e.computer ?? "(no computer)"];
     case "kind": return [e.kind, e.kind];
@@ -931,21 +1064,27 @@ export interface BreakdownOptions {
 
 /** The period's entries grouped by a dimension, the most expensive first (subscription tokens alongside). */
 export function breakdownCosts(entries: CostEntry[], by: CostDimension, opts: BreakdownOptions = {}): CostBreakdownRow[] {
-  const rows = new Map<string, CostBreakdownRow & { missionSet: Set<string> }>();
+  type Acc = CostBreakdownRow & { missionSet: Set<string> };
+  const rows = new Map<string, Acc>();
+  const emptyRow = (key: string, label: string): Acc => ({
+    key, label, meteredUsd: 0, runsUsd: 0, chatUsd: 0, mediaUsd: 0, externalUsd: 0, tokens: 0, subscriptionTokens: 0, subscriptionListUsd: 0,
+    subscriptionEntries: 0, unpricedTokens: 0, unpricedEntries: 0, entries: 0, billing: "metered", share: 0, missionSet: new Set(),
+  });
   let metered = 0;
   for (const e of entries) {
     const [key, label] = keyOf(e, by);
     let row = rows.get(key);
     if (!row) {
-      row = { key, label, meteredUsd: 0, runsUsd: 0, chatUsd: 0, mediaUsd: 0, externalUsd: 0, tokens: 0, subscriptionTokens: 0, subscriptionListUsd: 0, entries: 0, share: 0, missionSet: new Set() };
+      row = emptyRow(key, label);
       rows.set(key, row);
     }
     row.entries++;
     if (e.missionId) row.missionSet.add(e.missionId);
-    if (e.billing === "subscription") { row.subscriptionTokens += e.tokens; row.subscriptionListUsd += e.listUsd ?? 0; continue; }
+    if (e.billing === "subscription") { row.subscriptionTokens += e.tokens; row.subscriptionListUsd += e.listUsd ?? 0; row.subscriptionEntries++; continue; }
     metered += e.usd;
     row.meteredUsd += e.usd;
     row.tokens += e.tokens;
+    if (e.unpriced) { row.unpricedTokens += e.tokens; row.unpricedEntries++; }
     if (e.kind === "run") row.runsUsd += e.usd; else if (e.kind === "chat") row.chatUsd += e.usd; else if (e.kind === "media") row.mediaUsd += e.usd; else row.externalUsd += e.usd;
   }
   // computers: their compute estimate too (also the ones nothing ran on in the period)
@@ -953,7 +1092,7 @@ export function breakdownCosts(entries: CostEntry[], by: CostDimension, opts: Br
     for (const c of opts.computers ?? []) {
       let row = rows.get(c.id);
       if (!row) {
-        row = { key: c.id, label: c.name, meteredUsd: 0, runsUsd: 0, chatUsd: 0, mediaUsd: 0, externalUsd: 0, tokens: 0, subscriptionTokens: 0, subscriptionListUsd: 0, entries: 0, share: 0, missionSet: new Set() };
+        row = emptyRow(c.id, c.name);
         rows.set(c.id, row);
       }
       row.label = c.name;
@@ -965,6 +1104,7 @@ export function breakdownCosts(entries: CostEntry[], by: CostDimension, opts: Br
     const row: CostBreakdownRow = {
       ...r, meteredUsd: roundUsd(r.meteredUsd), runsUsd: roundUsd(r.runsUsd), chatUsd: roundUsd(r.chatUsd), mediaUsd: roundUsd(r.mediaUsd),
       externalUsd: roundUsd(r.externalUsd), subscriptionListUsd: roundUsd(r.subscriptionListUsd), share: metered > 0 ? Math.round((r.meteredUsd / metered) * 10_000) / 10_000 : 0,
+      billing: rowBilling(r),
     };
     if ((by === "group" || by === "playbook") && missionSet.size) {
       row.missions = missionSet.size;
@@ -981,6 +1121,79 @@ export function breakdownCosts(entries: CostEntry[], by: CostDimension, opts: Br
   return opts.limit ? out.slice(0, opts.limit) : out;
 }
 
+/** metered (only priced entries), subscription (only a plan), unpriced (only tokens without a price), else mixed. */
+function rowBilling(r: Pick<CostBreakdownRow, "entries" | "subscriptionEntries" | "unpricedEntries">): CostRowBilling {
+  const priced = r.entries - r.subscriptionEntries - r.unpricedEntries;
+  const kinds = [priced > 0, r.subscriptionEntries > 0, r.unpricedEntries > 0].filter(Boolean).length;
+  if (kinds > 1) return "mixed";
+  return r.subscriptionEntries > 0 ? "subscription" : r.unpricedEntries > 0 ? "unpriced" : "metered";
+}
+
+// ── By engine, provider and model ────────────────────────────────────
+
+export interface CostProviderTotals {
+  meteredUsd: number;
+  /** Metered tokens (unpriced included). */
+  tokens: number;
+  subscriptionTokens: number;
+  /** Estimated list-price equivalent of the subscription tokens (not billed, not in meteredUsd). */
+  subscriptionListUsd: number;
+  subscriptionEntries: number;
+  unpricedTokens: number;
+  unpricedEntries: number;
+  entries: number;
+}
+
+/** Spend split by engine (Polpo, Claude Code, Codex, OpenCode, CLIs), provider or gateway, and model. */
+export interface CostProviderBreakdown {
+  totals: CostProviderTotals;
+  engines: CostBreakdownRow[];
+  providers: CostBreakdownRow[];
+  models: CostBreakdownRow[];
+}
+
+/**
+ * The period's entries by engine, by provider (who bills: an API key's provider, Bedrock, Vertex,
+ * a gateway, a personal plan, an image gateway, an external service) and by model, with
+ * subscription tokens (not billed) and unpriced tokens (cost unknown) kept apart from the spend.
+ * Provider and model rows list the engines they ran on; engine and model rows the providers.
+ */
+export function costsByProvider(entries: CostEntry[], opts: { limit?: number } = {}): CostProviderBreakdown {
+  const totals: CostProviderTotals = { meteredUsd: 0, tokens: 0, subscriptionTokens: 0, subscriptionListUsd: 0, subscriptionEntries: 0, unpricedTokens: 0, unpricedEntries: 0, entries: 0 };
+  const related = { engines: new Map<string, Set<string>>(), providers: new Map<string, Set<string>>(), models: new Map<string, Set<string>>() };
+  const relate = (m: Map<string, Set<string>>, key: string, label: string) => {
+    let s = m.get(key);
+    if (!s) m.set(key, (s = new Set()));
+    s.add(label);
+  };
+  for (const e of entries) {
+    totals.entries++;
+    if (e.billing === "subscription") { totals.subscriptionTokens += e.tokens; totals.subscriptionListUsd += e.listUsd ?? 0; totals.subscriptionEntries++; }
+    else {
+      totals.meteredUsd += e.usd;
+      totals.tokens += e.tokens;
+      if (e.unpriced) { totals.unpricedTokens += e.tokens; totals.unpricedEntries++; }
+    }
+    const [engineKey, engineLabel] = keyOf(e, "engine");
+    const [providerKey, providerLabel] = keyOf(e, "provider");
+    const [modelKey] = keyOf(e, "model");
+    relate(related.engines, engineKey, providerLabel);
+    relate(related.providers, providerKey, engineLabel);
+    relate(related.models, modelKey, `${engineLabel}\u0000${providerLabel}`);
+  }
+  const lim = opts.limit ? { limit: opts.limit } : {};
+  const engines = breakdownCosts(entries, "engine", lim).map((r) => ({ ...r, providers: [...(related.engines.get(r.key) ?? [])].sort() }));
+  const providers = breakdownCosts(entries, "provider", lim).map((r) => ({ ...r, engines: [...(related.providers.get(r.key) ?? [])].sort() }));
+  const models = breakdownCosts(entries, "model", lim).map((r) => {
+    const pairs = [...(related.models.get(r.key) ?? [])].map((p) => p.split("\u0000") as [string, string]);
+    return { ...r, engines: [...new Set(pairs.map((p) => p[0]))].sort(), providers: [...new Set(pairs.map((p) => p[1]))].sort() };
+  });
+  return {
+    totals: { ...totals, meteredUsd: roundUsd(totals.meteredUsd), subscriptionListUsd: roundUsd(totals.subscriptionListUsd) },
+    engines, providers, models,
+  };
+}
+
 /** A dollar amount for texts: $0, $0.0042, $12.30. */
 export const costUsdText = (v: number): string => (v === 0 ? "$0" : Math.abs(v) < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
 
@@ -993,6 +1206,7 @@ export function describeCostSummary(s: CostSummary): string {
       + ` · ${t.tokens.toLocaleString("en-US")} tokens`,
   ];
   if (t.subscription.entries) lines.push(`subscriptions (not billed): ${t.subscription.tokens.toLocaleString("en-US")} tokens ≈ ${costUsdText(t.subscription.listUsd)} at list price (estimate)`);
+  if (t.unpriced?.entries) lines.push(`unpriced: ${t.unpriced.tokens.toLocaleString("en-US")} tokens without a known price (cost unknown, not $0)`);
   if (s.computers.length) lines.push(`compute (estimate): ${costUsdText(t.computeEstimateUsd)} — ${s.computers.map((c) => `${c.name} ${c.hours} h × ${costUsdText(c.ratePerHourUsd)}/h`).join(", ")}`);
   if (s.budget) lines.push(`monthly budget ${s.budget.period}: ${costUsdText(s.budget.spentUsd)} of ${costUsdText(s.budget.budgetUsd)} (${Math.round(s.budget.used * 100)}%)${s.budget.over ? " · OVER BUDGET" : ""}`);
   if (s.top.agents.length) lines.push(`top agents: ${s.top.agents.map((r) => `${r.label} ${costUsdText(r.meteredUsd)}`).join(", ")}`);
@@ -1002,9 +1216,33 @@ export function describeCostSummary(s: CostSummary): string {
 
 /** Breakdown rows as text lines. */
 export function describeCostRows(rows: CostBreakdownRow[]): string {
-  return rows.map((r) => `- ${r.label}: ${costUsdText(r.meteredUsd)}${r.share ? ` (${Math.round(r.share * 100)}%)` : ""}`
-    + (r.missions ? ` · ${r.missions} mission${r.missions === 1 ? "" : "s"}, ${costUsdText(r.perMissionUsd ?? 0)} each` : "")
-    + (r.computeEstimateUsd ? ` · compute ≈ ${costUsdText(r.computeEstimateUsd)}` : "")
-    + (r.subscriptionTokens ? ` · subscription ${r.subscriptionTokens.toLocaleString("en-US")} tokens ≈ ${costUsdText(r.subscriptionListUsd)} (not billed)` : "")
-    + (r.budgetUsd ? ` · budget ${costUsdText(r.budgetUsd)}` : "")).join("\n");
+  const tok = (n: number) => n.toLocaleString("en-US");
+  return rows.map((r) => {
+    // a row billed only by a plan or only unpriced: never "$0"
+    const amount = r.billing === "subscription" ? "subscription (not billed)" : r.billing === "unpriced" ? "unpriced (cost unknown)" : costUsdText(r.meteredUsd);
+    return `- ${r.label}: ${amount}${r.share ? ` (${Math.round(r.share * 100)}%)` : ""}`
+      + (r.tokens && r.billing !== "unpriced" ? ` · ${tok(r.tokens)} tokens` : "")
+      + (r.providers?.length ? ` · via ${r.providers.join(", ")}` : "")
+      + (r.engines?.length ? ` · on ${r.engines.join(", ")}` : "")
+      + (r.missions ? ` · ${r.missions} mission${r.missions === 1 ? "" : "s"}, ${costUsdText(r.perMissionUsd ?? 0)} each` : "")
+      + (r.computeEstimateUsd ? ` · compute ≈ ${costUsdText(r.computeEstimateUsd)}` : "")
+      + (r.subscriptionTokens ? ` · subscription ${tok(r.subscriptionTokens)} tokens ≈ ${costUsdText(r.subscriptionListUsd)} at list price (not billed)` : "")
+      + (r.unpricedTokens ? ` · unpriced ${tok(r.unpricedTokens)} tokens (no price: cost unknown)` : "")
+      + (r.budgetUsd ? ` · budget ${costUsdText(r.budgetUsd)}` : "");
+  }).join("\n");
+}
+
+/** The split by engine, provider and model as text (MCP, Polpo's tools). */
+export function describeCostsByProvider(b: CostProviderBreakdown): string {
+  const t = b.totals;
+  if (!t.entries) return "No spend in this period.";
+  const head = [`metered spend ${costUsdText(t.meteredUsd)} · ${t.tokens.toLocaleString("en-US")} metered tokens`];
+  if (t.subscriptionEntries) head.push(`subscription (not billed): ${t.subscriptionTokens.toLocaleString("en-US")} tokens ≈ ${costUsdText(t.subscriptionListUsd)} at list price`);
+  if (t.unpricedEntries) head.push(`unpriced: ${t.unpricedTokens.toLocaleString("en-US")} tokens without a known price (cost unknown, not $0)`);
+  return [
+    head.join("\n"),
+    "by engine:", describeCostRows(b.engines),
+    "by provider:", describeCostRows(b.providers),
+    "by model:", describeCostRows(b.models),
+  ].join("\n");
 }

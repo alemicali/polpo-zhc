@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-costs-by-provider",
+    date: "2026-11-29",
+    kind: "new",
+    title: "Costi per motore, provider e modello",
+    summary: "Nella pagina Costi vedi quanto spendi con ogni motore, provider e modello; gli abbonamenti e i token senza prezzo restano a parte. E la pagina ora scorre.",
+    body: [
+      "- **Motori, provider e modelli**: una nuova scheda nella pagina **Costi** divide la spesa del periodo per motore (Polpo, Claude Code, Codex, OpenCode, CLI), per provider — chi fattura: la chiave API del provider, Amazon Bedrock, Google Vertex, Vercel AI Gateway (anche le immagini), Cloudflare Workers AI, un gateway personalizzato, un piano personale (ChatGPT, Claude), un servizio esterno come Google Places — e per modello, con i totali, un grafico compatto e una tabella.",
+      "- **Abbonamento**: le esecuzioni su un piano personale (Codex con ChatGPT, il motore di Polpo su `openai-codex`, gli account CLI) compaiono come «subscription» con i loro token e una stima a prezzo di listino, mai come $0 di spesa.",
+      "- **Non prezzato**: le esecuzioni senza un prezzo noto compaiono come «unpriced» con i loro token: il costo è sconosciuto, non $0.",
+      "- Anche da API (`GET /api/v1/costs/by-provider`, `by=provider`), MCP (`polpo_costs_by_provider` e la scheda dei costi), nella chat con Polpo e negli SDK (`useCostsByProvider`).",
+      "- **Corretto**: la pagina Costi ora scorre, su computer e su telefono.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i costi", to: "/costs" },
+  },
+  {
     id: "2026-11-29-task-engine-override",
     date: "2026-11-29",
     kind: "new",

@@ -224,6 +224,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   // Costs: where the money goes (summary, breakdowns, external costs reported, budgets, compute rates)
   { mcp: "polpo_costs_summary", name: "costs_summary", group: "costs" },
   { mcp: "polpo_costs_breakdown", name: "costs_breakdown", group: "costs" },
+  { mcp: "polpo_costs_by_provider", name: "costs_by_provider", group: "costs" },
   { mcp: "polpo_costs_external", name: "costs_external", group: "costs" },
   { mcp: "polpo_cost_report", name: "cost_report", group: "costs" },
   { mcp: "polpo_costs_budget_get", name: "costs_budget_get", group: "costs" },

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { useEvents } from "./use-events.js";
 import type {
-  CostBreakdown, CostBudget, CostDimension, CostRangeQuery, CostSettingsUpdate, CostSettingsView, CostSummary,
+  CostBreakdown, CostBudget, CostDimension, CostProviderBreakdown, CostRangeQuery, CostSettingsUpdate, CostSettingsView, CostSummary,
   ExternalCost, ExternalCostList, ExternalCostQuery, ExternalCostReport,
 } from "@polpo-ai/sdk";
 
@@ -88,6 +88,37 @@ export function useCostBreakdown(by: CostDimension, range: CostRangeQuery = {}, 
   }, [refetch]);
   useCostEventRefetch(refetch);
   return { breakdown, isLoading, error, refetch };
+}
+
+export interface UseCostsByProviderReturn {
+  split: CostProviderBreakdown | undefined;
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+}
+
+/** A period's spend by engine, provider (who bills) and model, subscription and unpriced tokens apart, live. */
+export function useCostsByProvider(range: CostRangeQuery = {}, limit?: number): UseCostsByProviderReturn {
+  const { client } = usePolpoContext();
+  const [split, setSplit] = useState<CostProviderBreakdown | undefined>(undefined);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const key = rangeKey(range);
+  const refetch = useCallback(async () => {
+    try {
+      setSplit(await client.getCostsByProvider(range, limit));
+      setError(null);
+    } catch (err) {
+      setError(err as Error);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the range by value
+  }, [client, key, limit]);
+  useEffect(() => {
+    setIsLoading(true);
+    refetch().finally(() => setIsLoading(false));
+  }, [refetch]);
+  useCostEventRefetch(refetch);
+  return { split, isLoading, error, refetch };
 }
 
 export interface UseExternalCostsReturn {

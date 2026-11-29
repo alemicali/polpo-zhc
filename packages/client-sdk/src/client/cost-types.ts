@@ -6,7 +6,10 @@
  */
 
 export type CostRangePreset = "today" | "7d" | "30d" | "month" | "custom";
-export type CostDimension = "agent" | "mission" | "group" | "playbook" | "phase" | "engine" | "model" | "computer" | "kind" | "source" | "task" | "day";
+export type CostDimension = "agent" | "mission" | "group" | "playbook" | "phase" | "engine" | "provider" | "model" | "computer" | "kind" | "source" | "task" | "day";
+
+/** How a breakdown row is billed: metered (priced), subscription (a personal plan: not billed per call), unpriced (tokens without a price), or mixed. */
+export type CostRowBilling = "metered" | "subscription" | "unpriced" | "mixed";
 
 /** A period: a preset, or custom from..to (local days, YYYY-MM-DD, `to` included). */
 export interface CostRangeQuery {
@@ -26,6 +29,8 @@ export interface CostTotals {
   tokens: number;
   /** Personal plans: tokens and an estimated list-price equivalent (not billed, not in meteredUsd). */
   subscription: { tokens: number; listUsd: number; entries: number };
+  /** Metered entries without a known price (in tokens and entries, $0 in the spend): their cost is unknown. */
+  unpriced: { tokens: number; entries: number };
   /** Compute estimate (uptime × rate), not in meteredUsd. */
   computeEstimateUsd: number;
   entries: number;
@@ -54,9 +59,18 @@ export interface CostBreakdownRow {
   tokens: number;
   subscriptionTokens: number;
   subscriptionListUsd: number;
+  subscriptionEntries: number;
+  /** Metered tokens without a known price (part of `tokens`): their cost is unknown, not $0. */
+  unpricedTokens: number;
+  unpricedEntries: number;
   entries: number;
+  billing: CostRowBilling;
   /** Share of the period's metered spend, 0..1. */
   share: number;
+  /** by-provider: the engines (labels) a provider's or a model's spend ran on. */
+  engines?: string[];
+  /** by-provider: the providers (labels) that billed an engine's or a model's spend. */
+  providers?: string[];
   /** group / playbook: how many missions and the spend per mission (cost per outcome). */
   missions?: number;
   perMissionUsd?: number;
@@ -101,7 +115,7 @@ export interface CostSummary {
   to: string;
   totals: CostTotals;
   daily: CostDay[];
-  top: { agents: CostBreakdownRow[]; missions: CostBreakdownRow[]; sources: CostBreakdownRow[] };
+  top: { agents: CostBreakdownRow[]; missions: CostBreakdownRow[]; sources: CostBreakdownRow[]; engines?: CostBreakdownRow[]; providers?: CostBreakdownRow[] };
   computers: ComputerCostEstimate[];
   budget?: BudgetStatus;
   notes: string[];
@@ -112,6 +126,29 @@ export interface CostBreakdown {
   from: string;
   to: string;
   rows: CostBreakdownRow[];
+}
+
+export interface CostProviderTotals {
+  meteredUsd: number;
+  /** Metered tokens (unpriced included). */
+  tokens: number;
+  subscriptionTokens: number;
+  /** Estimated list-price equivalent of the subscription tokens (not billed). */
+  subscriptionListUsd: number;
+  subscriptionEntries: number;
+  unpricedTokens: number;
+  unpricedEntries: number;
+  entries: number;
+}
+
+/** GET /costs/by-provider: the spend by engine, provider (who bills) and model. */
+export interface CostProviderBreakdown {
+  from: string;
+  to: string;
+  totals: CostProviderTotals;
+  engines: CostBreakdownRow[];
+  providers: CostBreakdownRow[];
+  models: CostBreakdownRow[];
 }
 
 export interface ExternalCost {

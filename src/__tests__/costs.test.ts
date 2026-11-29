@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  breakdownCosts, budgetStatus, computerCostEstimates, computerHourlyRate, enrichCostEntries, estimateListUsd, externalCostEntries, harnessChatCostEntries,
+  breakdownCosts, budgetStatus, computerCostEstimates, computerHourlyRate, costProviderLabel, costProviderOf, costsByProvider, describeCostsByProvider, enrichCostEntries, estimateListUsd, externalCostEntries, harnessChatCostEntries,
   mediaCostEntries, missionGroup, missionPlaybook, newThresholds, normalizeCostSettings, resolveCostRange, runCostEntries, runningIntervals, summarizeCosts,
   taskPhase, usageCostEntries, validateExternalCost,
   type CostMissionInput, type CostTaskInput,
@@ -184,7 +184,7 @@ describe("summary and breakdowns", () => {
     // "05 sito" and the entries without a phase both spent 3: the subscription estimate breaks the tie
     expect(breakdownCosts(inRange, "phase").map((r) => r.key)).toEqual(["05 sito", "", "04 logo"]);
     expect(breakdownCosts(inRange, "mission", { missions }).find((r) => r.key === "m1")).toMatchObject({ budgetUsd: 10, status: "active", meteredUsd: 3 });
-    expect(breakdownCosts(inRange, "engine").slice(0, 2).map((r) => [r.key, r.meteredUsd])).toEqual([["polpo", 3.5], ["claude-code", 3]]);
+    expect(breakdownCosts(inRange, "engine").slice(0, 2).map((r) => [r.key, r.meteredUsd])).toEqual([["polpo", 3.75], ["claude-code", 3]]);
     expect(breakdownCosts(inRange, "source").map((r) => r.key).sort()).toEqual(["google-places", "media", "orchestrator_chat", "runs"]);
     const shares = breakdownCosts(inRange, "agent").reduce((s, r) => s + r.share, 0);
     expect(shares).toBeCloseTo(1, 3);
@@ -197,6 +197,109 @@ describe("summary and breakdowns", () => {
     expect(rows.find((r) => r.key === "nina")).toMatchObject({ meteredUsd: 2, computeEstimateUsd: 0 });
     expect(rows.find((r) => r.key === "ivo")).toMatchObject({ label: "Ivo", meteredUsd: 0 });
     expect(rows.find((r) => r.key === "ivo")!.computeEstimateUsd).toBeCloseTo(2 * (2 * 0.0504 + 0.5 * 0.0162), 6);
+  });
+});
+
+describe("by engine, provider and model", () => {
+  const prun = (o: Record<string, unknown>) => run({ endedAt: at(28, 10), ...o });
+  const ptasks: CostTaskInput[] = [{
+    id: "p1", title: "providers", assignTo: "dev", runs: [
+      prun({ engine: "claude-code", model: "claude-sonnet-4-6", auth: { kind: "api-key" }, cost: { harnessUsd: 2, tokens: 1000, costSource: "runtime" } }),
+      prun({ engine: "claude-code", model: "global.anthropic.claude-sonnet-4-6", auth: { kind: "bedrock", region: "eu-west-1" }, cost: { harnessUsd: 1, tokens: 400, costSource: "runtime" } }),
+      prun({ engine: "codex", model: "gpt-6", auth: { kind: "subscription" }, cost: { tokens: 50_000, costSource: "subscription" } }),
+      prun({ engine: "opencode", model: "polpo-gateway/@cf/meta/llama-4", auth: { kind: "gateway", provider: "polpo-gateway" }, cost: { harnessUsd: 0.02, tokens: 3000, costSource: "neurons" } }),
+      // OpenCode on a gateway model without a price: tokens, no USD
+      prun({ engine: "opencode", model: "polpo-gateway/mystery-model", auth: { kind: "gateway", provider: "polpo-gateway" }, cost: { tokens: 7000, costSource: "tokens-only" } }),
+      prun({ engine: "opencode", model: "amazon-bedrock/global.moonshotai.kimi-k3.1", auth: { kind: "bedrock", provider: "amazon-bedrock" }, cost: { harnessUsd: 0.5, tokens: 900, costSource: "price-list" } }),
+      prun({ model: "anthropic:claude-haiku-4-5", cost: { modelUsd: 0.25, tokens: 600 } }),
+      // Polpo's engine on a ChatGPT plan signed in with OAuth: a subscription, not $0 of spend
+      prun({ model: "openai-codex:gpt-6-luna", cost: { modelUsd: 0, tokens: 8000 } }),
+      prun({ engine: "claude-cli", model: "claude-opus-5", cost: { tokens: 20_000, costSource: "subscription" } }),
+    ],
+  }];
+  const entries = [
+    ...runCostEntries(ptasks, { listPrice: price }),
+    ...usageCostEntries([
+      { timestamp: at(28), source: "orchestrator_chat", provider: "anthropic", model: "claude-sonnet-4-6", totalTokens: 100, cost: 0.1 },
+      { timestamp: at(28), source: "agent_chat", provider: "openai-codex", model: "gpt-6-luna", totalTokens: 500, cost: 0 },
+    ]),
+    ...mediaCostEntries([{ id: "img", at: at(28), model: "vercel-ai-gateway:openai/gpt-image-2", costUsd: 0.04, caller: { kind: "agent", id: "dev" } }]),
+    ...externalCostEntries([{ id: "c1", at: at(28), source: "google-places", amountUsd: 0.17 }]),
+  ];
+
+  it("who bills each run: the authentication, the gateway, the plan, the model id's provider", () => {
+    expect(costProviderOf({ engine: "claude-code", auth: { kind: "api-key" } })).toBe("anthropic");
+    expect(costProviderOf({ engine: "codex", auth: { kind: "api-key" } })).toBe("openai");
+    expect(costProviderOf({ engine: "codex", auth: { kind: "subscription" } })).toBe("openai-codex");
+    expect(costProviderOf({ engine: "claude-code", auth: { kind: "vertex" } })).toBe("google-vertex");
+    expect(costProviderOf({ engine: "codex", auth: { kind: "ai-gateway" } })).toBe("vercel-ai-gateway");
+    expect(costProviderOf({ engine: "opencode", auth: { kind: "ai-gateway", provider: "vercel" } })).toBe("vercel-ai-gateway");
+    expect(costProviderOf({ engine: "opencode", model: "polpo-gateway/x", auth: { kind: "gateway", provider: "polpo-gateway" } })).toBe("gateway");
+    expect(costProviderOf({ engine: "claude-code", model: "@cf/qwen/qwen3", auth: { kind: "gateway" } })).toBe("cloudflare-workers-ai");
+    expect(costProviderOf({ engine: "opencode", auth: { kind: "api-key", provider: "openrouter" } })).toBe("openrouter");
+    expect(costProviderOf({ engine: "codex-cli" })).toBe("openai-codex");
+    expect(costProviderOf({ engine: "claude-cli" })).toBe("claude-subscription");
+    expect(costProviderOf({ model: "amazon-bedrock/global.anthropic.claude-sonnet-4-6" })).toBe("amazon-bedrock");
+    expect(costProviderOf({ model: "claude-sonnet-4-6" })).toBe("anthropic");
+    expect(costProviderOf({ model: "gpt-6" })).toBe("openai");
+    expect(costProviderOf({ engine: "polpo" })).toBeUndefined();
+    expect(costProviderLabel("amazon-bedrock")).toBe("Amazon Bedrock");
+    expect(costProviderLabel(undefined)).toBe("(unknown provider)");
+  });
+
+  it("subscriptions are tokens on a plan (never $0 of spend); runs without a price are unpriced with their tokens", () => {
+    const polpoPlan = entries.find((e) => e.model === "openai-codex:gpt-6-luna")!;
+    expect(polpoPlan).toMatchObject({ billing: "subscription", usd: 0, tokens: 8000, provider: "openai-codex" });
+    expect(entries.find((e) => e.source === "agent_chat")).toMatchObject({ billing: "subscription", provider: "openai-codex", engine: "polpo" });
+    const mystery = entries.find((e) => e.model === "polpo-gateway/mystery-model")!;
+    expect(mystery).toMatchObject({ billing: "metered", usd: 0, unpriced: true, tokens: 7000, provider: "gateway" });
+    expect(entries.find((e) => e.kind === "media")).toMatchObject({ provider: "vercel-ai-gateway" });
+    expect(entries.find((e) => e.kind === "external")).toMatchObject({ provider: "google-places" });
+    const s = summarizeCosts(entries, resolveCostRange({ range: "7d" }, NOW), { now: NOW });
+    expect(s.totals.unpriced).toEqual({ tokens: 7000, entries: 1 });
+    expect(s.notes.join(" ")).toMatch(/no known price/);
+  });
+
+  it("totals and the split by engine, provider and model, with the engines and providers each row ran on", () => {
+    const b = costsByProvider(entries);
+    expect(b.totals).toMatchObject({ meteredUsd: 4.08, subscriptionTokens: 78_500, subscriptionEntries: 4, unpricedTokens: 7000, unpricedEntries: 1, entries: 13 });
+    expect(b.totals.tokens).toBe(1000 + 400 + 3000 + 7000 + 900 + 600 + 100);
+
+    const engine = (k: string) => b.engines.find((r) => r.key === k)!;
+    expect(engine("claude-code")).toMatchObject({ label: "Claude Code Harness", meteredUsd: 3, billing: "metered", providers: ["Amazon Bedrock", "Anthropic API"] });
+    expect(engine("codex")).toMatchObject({ label: "Codex Harness", meteredUsd: 0, billing: "subscription", subscriptionTokens: 50_000 });
+    expect(engine("opencode")).toMatchObject({ meteredUsd: 0.52, billing: "mixed", unpricedTokens: 7000, unpricedEntries: 1 });
+    expect(engine("claude-cli")).toMatchObject({ label: "Claude Code CLI", billing: "subscription", subscriptionTokens: 20_000 });
+    expect(engine("polpo")).toMatchObject({ label: "Polpo", meteredUsd: 0.35, billing: "mixed", subscriptionTokens: 8500 });
+    expect(engine("media")).toMatchObject({ label: "Image generation", meteredUsd: 0.04 });
+    expect(engine("external")).toMatchObject({ label: "External services", meteredUsd: 0.17 });
+    expect(b.engines[0]!.key).toBe("claude-code");
+
+    const provider = (k: string) => b.providers.find((r) => r.key === k)!;
+    expect(provider("anthropic")).toMatchObject({ label: "Anthropic API", meteredUsd: 2.35, engines: ["Claude Code Harness", "Polpo"] });
+    expect(provider("amazon-bedrock")).toMatchObject({ meteredUsd: 1.5, engines: ["Claude Code Harness", "OpenCode Harness"] });
+    expect(provider("openai-codex")).toMatchObject({ label: "OpenAI Codex (ChatGPT plan)", billing: "subscription", subscriptionTokens: 58_500, meteredUsd: 0 });
+    expect(provider("cloudflare-workers-ai")).toMatchObject({ meteredUsd: 0.02, billing: "metered" });
+    expect(provider("gateway")).toMatchObject({ label: "Custom gateway", billing: "unpriced", unpricedTokens: 7000, meteredUsd: 0 });
+    expect(provider("claude-subscription")).toMatchObject({ billing: "subscription", subscriptionTokens: 20_000 });
+    expect(provider("vercel-ai-gateway")).toMatchObject({ meteredUsd: 0.04, mediaUsd: 0.04 });
+    expect(provider("google-places")).toMatchObject({ meteredUsd: 0.17, externalUsd: 0.17 });
+    expect(b.providers.reduce((s, r) => s + r.share, 0)).toBeCloseTo(1, 3);
+
+    const model = b.models.find((r) => r.key === "claude-sonnet-4-6")!;
+    expect(model).toMatchObject({ meteredUsd: 2.1, engines: ["Claude Code Harness", "Polpo"], providers: ["Anthropic API"] });
+    expect(b.models.find((r) => r.key === "polpo-gateway/mystery-model")).toMatchObject({ billing: "unpriced", unpricedTokens: 7000 });
+    expect(costsByProvider(entries, { limit: 2 }).providers).toHaveLength(2);
+    expect(costsByProvider([]).totals.entries).toBe(0);
+  });
+
+  it("as text: subscriptions and unpriced rows never read as $0", () => {
+    const text = describeCostsByProvider(costsByProvider(entries));
+    expect(text).toMatch(/by engine:/);
+    expect(text).toMatch(/OpenAI Codex \(ChatGPT plan\): subscription \(not billed\)/);
+    expect(text).toMatch(/Custom gateway: unpriced \(cost unknown\)/);
+    expect(text).toMatch(/unpriced: 7,000 tokens/);
+    expect(describeCostsByProvider(costsByProvider([]))).toBe("No spend in this period.");
   });
 });
 

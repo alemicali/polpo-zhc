@@ -5,7 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { CostBreakdownRow, CostSummary } from "@polpo-ai/react";
+import type { CostBreakdownRow, CostProviderBreakdown, CostSummary } from "@polpo-ai/react";
 
 const state = vi.hoisted(() => ({
   calls: [] as Array<{ fn: string; args: unknown[] }>,
@@ -13,12 +13,13 @@ const state = vi.hoisted(() => ({
 }));
 
 const row = (o: Partial<CostBreakdownRow> & { key: string; meteredUsd: number }): CostBreakdownRow => ({
-  label: o.key, runsUsd: o.meteredUsd, chatUsd: 0, mediaUsd: 0, externalUsd: 0, tokens: 0, subscriptionTokens: 0, subscriptionListUsd: 0, entries: 1, share: 0.5, ...o,
+  label: o.key, runsUsd: o.meteredUsd, chatUsd: 0, mediaUsd: 0, externalUsd: 0, tokens: 0, subscriptionTokens: 0, subscriptionListUsd: 0, subscriptionEntries: 0,
+  unpricedTokens: 0, unpricedEntries: 0, entries: 1, billing: "metered", share: 0.5, ...o,
 });
 
 const SUMMARY: CostSummary = {
   currency: "USD", range: "30d", from: "2026-10-31T00:00:00Z", to: "2026-11-30T00:00:00Z",
-  totals: { meteredUsd: 12.5, runsUsd: 10, chatUsd: 1.5, mediaUsd: 0.5, externalUsd: 0.5, estimatedUsd: 0, tokens: 12000, subscription: { tokens: 50000, listUsd: 3.25, entries: 2 }, computeEstimateUsd: 4.2, entries: 9 },
+  totals: { meteredUsd: 12.5, runsUsd: 10, chatUsd: 1.5, mediaUsd: 0.5, externalUsd: 0.5, estimatedUsd: 0, tokens: 12000, subscription: { tokens: 50000, listUsd: 3.25, entries: 2 }, unpriced: { tokens: 7000, entries: 1 }, computeEstimateUsd: 4.2, entries: 9 },
   daily: [
     { date: "2026-11-28", meteredUsd: 5, runsUsd: 5, chatUsd: 0, mediaUsd: 0, externalUsd: 0, computeUsd: 1, subscriptionListUsd: 0, tokens: 10 },
     { date: "2026-11-29", meteredUsd: 7.5, runsUsd: 5, chatUsd: 1.5, mediaUsd: 0.5, externalUsd: 0.5, computeUsd: 3.2, subscriptionListUsd: 3.25, tokens: 10 },
@@ -29,11 +30,30 @@ const SUMMARY: CostSummary = {
   notes: ["Subscription runs (personal plans) show an estimated list-price equivalent: not billed, not in the metered spend."],
 };
 
+const SPLIT: CostProviderBreakdown = {
+  from: "", to: "",
+  totals: { meteredUsd: 12.5, tokens: 12000, subscriptionTokens: 50000, subscriptionListUsd: 3.25, subscriptionEntries: 2, unpricedTokens: 7000, unpricedEntries: 1, entries: 9 },
+  engines: [
+    row({ key: "claude-code", label: "Claude Code Harness", meteredUsd: 10, tokens: 5000, providers: ["Amazon Bedrock", "Anthropic API"] }),
+    row({ key: "codex", label: "Codex Harness", meteredUsd: 0, share: 0, billing: "subscription", subscriptionTokens: 50000, subscriptionListUsd: 3.25, subscriptionEntries: 2, providers: ["OpenAI Codex (ChatGPT plan)"] }),
+  ],
+  providers: [
+    row({ key: "anthropic", label: "Anthropic API", meteredUsd: 8, engines: ["Claude Code Harness"] }),
+    row({ key: "openai-codex", label: "OpenAI Codex (ChatGPT plan)", meteredUsd: 0, share: 0, billing: "subscription", subscriptionTokens: 50000, subscriptionEntries: 2 }),
+    row({ key: "gateway", label: "Custom gateway", meteredUsd: 0, share: 0, billing: "unpriced", tokens: 7000, unpricedTokens: 7000, unpricedEntries: 1, engines: ["OpenCode Harness"] }),
+  ],
+  models: [row({ key: "claude-sonnet-4-6", meteredUsd: 8, engines: ["Claude Code Harness"], providers: ["Anthropic API"] })],
+};
+
 vi.mock("@polpo-ai/react", () => ({
   useCostSummary: (range: unknown) => { state.calls.push({ fn: "summary", args: [range] }); return { summary: SUMMARY, isLoading: false, error: null, refetch: async () => {} }; },
   useCostBreakdown: (by: string, range: unknown) => {
     state.calls.push({ fn: "breakdown", args: [by, range] });
     return { breakdown: { by, from: "", to: "", rows: state.rows[by] ?? [] }, isLoading: false, error: null, refetch: async () => {} };
+  },
+  useCostsByProvider: (range: unknown) => {
+    state.calls.push({ fn: "byProvider", args: [range] });
+    return { split: SPLIT, isLoading: false, error: null, refetch: async () => {} };
   },
   useCostBudget: () => ({
     budget: { instance: SUMMARY.budget, thresholds: [0.8, 1], missions: [{ id: "m1", name: "RM-014 · Rossi · sito", budgetUsd: 10, spentUsd: 9, used: 0.9, reached: [0.8], over: false }] },
@@ -53,7 +73,7 @@ vi.mock("@polpo-ai/react", () => ({
 
 import { MemoryRouter } from "react-router-dom";
 import { CostsPage } from "../src/pages/costs";
-import { costUsd, parseUsdInput } from "../src/lib/costs";
+import { costUsd, parseUsdInput, rowAmount, tokensText } from "../src/lib/costs";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -97,6 +117,36 @@ describe("Costs page", () => {
     expect(table.textContent).toContain("(no group)");
   });
 
+  test("the page scrolls itself (its outlet is a fixed, overflow-hidden box)", async () => {
+    await render();
+    const page = container.querySelector('[data-testid="costs-page"]')!;
+    expect(page.className).toMatch(/\bh-full\b/);
+    expect(page.className).toMatch(/\bmin-h-0\b/);
+    expect(page.className).toMatch(/\boverflow-y-auto\b/);
+  });
+
+  test("engines, providers and models: totals, subscriptions as tokens on a plan, unpriced tokens — never $0", async () => {
+    await render("/costs?range=7d");
+    expect(state.calls.find((c) => c.fn === "byProvider")!.args[0]).toEqual({ range: "7d" });
+    const split = container.querySelector('[data-testid="costs-split"]')!;
+    expect(split.querySelector('[data-testid="costs-split-totals"]')!.textContent).toMatch(/Metered \$12\.50 · 12\.0k tok.*Subscription 50\.0k tok ≈ \$3\.25 list price · not billed.*Unpriced 7,000 tok · cost unknown/);
+    const engines = split.querySelector('[data-testid="costs-split-table"]')!;
+    expect(engines.querySelector('[data-row="claude-code"]')!.textContent).toMatch(/Claude Code Harness.*Amazon Bedrock · Anthropic API\$10\.00/);
+    const codex = engines.querySelector('[data-row="codex"]')!;
+    expect(codex.querySelector('[data-billing="subscription"]')).not.toBeNull();
+    expect(codex.textContent).toMatch(/subscription.*50\.0k tok ≈ \$3\.25/);
+    expect(codex.textContent).not.toContain("$0");
+    await click(split.querySelector('[data-testid="costs-split-providers"]'));
+    const providers = split.querySelector('[data-testid="costs-split-table"]')!;
+    const gateway = providers.querySelector('[data-row="gateway"]')!;
+    expect(gateway.querySelector('[data-billing="unpriced"]')).not.toBeNull();
+    expect(gateway.textContent).toMatch(/Custom gateway.*unpriced.*7,000.*7,000 tok/);
+    expect(gateway.textContent).not.toContain("$0");
+    await click(split.querySelector('[data-testid="costs-split-models"]'));
+    expect(split.querySelector('[data-row="claude-sonnet-4-6"]')!.textContent).toMatch(/Claude Code Harness · Anthropic API/);
+    expect(container.querySelector('[data-testid="costs-metered"]')!.textContent).toMatch(/7,000 tok unpriced/);
+  });
+
   test("budgets: set the monthly budget with thresholds, clear a mission's", async () => {
     await render();
     const budgets = container.querySelector('[data-testid="costs-budgets"]')!;
@@ -121,5 +171,11 @@ describe("Costs page", () => {
     expect(parseUsdInput("0")).toBeUndefined();
     expect(parseUsdInput("0", { allowZero: true })).toBe(0);
     expect(parseUsdInput("abc")).toBeUndefined();
+    expect(rowAmount({ billing: "subscription", meteredUsd: 0 })).toBe("subscription");
+    expect(rowAmount({ billing: "unpriced", meteredUsd: 0 })).toBe("unpriced");
+    expect(rowAmount({ billing: "mixed", meteredUsd: 1.5 })).toBe("$1.50");
+    expect(tokensText(950)).toBe("950");
+    expect(tokensText(12_345)).toBe("12.3k");
+    expect(tokensText(2_500_000)).toBe("2.5M");
   });
 });

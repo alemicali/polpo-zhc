@@ -8,8 +8,8 @@
  */
 import { z } from "zod";
 import {
-  COST_DIMENSIONS, costUsdText, describeCostRows, describeCostSummary,
-  type CostBreakdownRow, type CostSummary, type ExternalCostRecord,
+  COST_DIMENSIONS, costUsdText, describeCostRows, describeCostsByProvider, describeCostSummary,
+  type CostBreakdownRow, type CostProviderBreakdown, type CostSummary, type ExternalCostRecord,
 } from "@polpo-ai/core/costs";
 import { READ, UPDATE, WRITE, apiError, apiGet, apiSend, dashboardLink, enc, looseObject, ok, qs, type McpDeps, type Register } from "./kit.js";
 
@@ -63,7 +63,8 @@ export function registerCostTools(tool: Register, deps: McpDeps): void {
   tool("core", "polpo_costs_breakdown", {
     title: "Costs by…",
     description: "A period's spend grouped by agent, mission, group (the mission name's prefix before \" · \": cost per lead or site, with how many missions and the cost per mission), "
-      + "playbook, phase (the task title's numeric prefix, \"04 logo\"), engine, model, computer (with its compute estimate), kind (run, chat, media, external), source, task or day.",
+      + "playbook, phase (the task title's numeric prefix, \"04 logo\"), engine, provider (who bills), model, computer (with its compute estimate), kind (run, chat, media, external), source, task or day. "
+      + "For the engine, provider and model split at once (subscriptions and unpriced tokens apart) use polpo_costs_by_provider.",
     inputSchema: {
       by: z.enum(COST_DIMENSIONS as unknown as [string, ...string[]]).describe("What to group by"),
       ...rangeParams,
@@ -76,6 +77,27 @@ export function registerCostTools(tool: Register, deps: McpDeps): void {
     if (!r.ok) return apiError(r, "Reading the costs");
     const d = r.data as { by: string; rows: CostBreakdownRow[] };
     return ok(d.rows.length ? `by ${d.by}:\n${describeCostRows(d.rows)}` : "No spend in this period.", { by: d.by, rows: d.rows as unknown as Record<string, unknown>[] });
+  });
+
+  tool("core", "polpo_costs_by_provider", {
+    title: "Costs by engine, provider and model",
+    description: "A period's spend split by engine (Polpo, Claude Code, Codex, OpenCode, the CLIs), by provider — who bills: the API key's provider (anthropic, openai…), amazon-bedrock, "
+      + "google-vertex, vercel-ai-gateway, cloudflare-workers-ai, a custom gateway, a personal plan (openai-codex, claude-subscription), the image gateway, an external service "
+      + "(google-places…) — and by model, with totals. Subscription runs show tokens and an estimated list price (not billed per call); runs without a known price show their tokens as unpriced (cost unknown, not $0).",
+    inputSchema: {
+      ...rangeParams,
+      limit: z.number().int().min(1).max(200).optional().describe("The most expensive rows of each split (default 15)"),
+    },
+    outputSchema: { totals: looseObject, engines: z.array(looseObject), providers: z.array(looseObject), models: z.array(looseObject) },
+    annotations: READ,
+  }, async ({ limit, ...range }) => {
+    const r = await apiGet(deps, `/costs/by-provider${qs({ ...range, limit: limit ?? 15 })}`);
+    if (!r.ok) return apiError(r, "Reading the costs");
+    const d = r.data as CostProviderBreakdown;
+    return ok(`${describeCostsByProvider(d)}\nOn the dashboard: ${dashboardLink(deps, "/costs")}`, {
+      totals: d.totals as unknown as Record<string, unknown>,
+      engines: d.engines as unknown as Record<string, unknown>[], providers: d.providers as unknown as Record<string, unknown>[], models: d.models as unknown as Record<string, unknown>[],
+    });
   });
 
   tool("core", "polpo_costs_external", {

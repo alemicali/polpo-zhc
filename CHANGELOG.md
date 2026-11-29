@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Costs by engine, provider and model** (2026-11-29). The Costs page has an **Engines, providers and models** card: the period's spend split by engine (Polpo, Claude Code, Codex, OpenCode, the CLIs), by provider — who bills: the API key's provider, Amazon Bedrock, Google Vertex, Vercel AI Gateway (also images), Cloudflare Workers AI, a custom gateway, a personal plan (ChatGPT / Claude), an external service such as Google Places — and by model, with totals, a compact chart and a table. Subscription rows (Codex signed in with ChatGPT, Polpo's engine on `openai-codex`, the CLIs) read "subscription" with their tokens and list-price estimate; runs without a known price read "unpriced" with their tokens — never "$0". Surfaces: REST `GET /api/v1/costs/by-provider` and `by=provider` on `/costs/breakdown` (rows carry `billing`, `unpricedTokens`, `subscriptionEntries`; the summary `totals.unpriced` and `top.engines` / `top.providers`; OpenAPI regenerated), MCP `polpo_costs_by_provider` (and the costs card's engines and providers rows), Polpo's chat `costs_by_provider`, SDK `getCostsByProvider`, React `useCostsByProvider`. Chat usage now counts under Polpo's engine (its provider under `provider`). docs/costs.md
+
 ### Fixed
+- **The Costs page scrolls** (2026-11-29): its content below the fold was unreachable, on desktop and on phones (the page did not scroll itself inside the dashboard's fixed, overflow-hidden outlet).
 - **Tasks page and dashboard load faster** (2026-11-29). JSON responses are compressed (brotli/gzip; a 50-task page 143 → 33 KB, missions 1.1 MB → 47 KB); the Tasks page loads slim rows, 500 per page on desktop (50 on phones) instead of 50 full records; `GET /tasks` validates its ETag from the rows' store stamps before serializing (no hash of megabytes of JSON per request); the `conditionalGet` middleware reads the body once (no clone: half the cost); the dashboard no longer downloads `GET /state` (every task, 3.4 MB here) just for the project name; the Tasks page's counts are re-read only when a change can move them, coalesced (at most one every 3 s). `GET /tasks?limit=` now takes up to 500; slim rows carry `priority` and `expectationsCount`. docs/api-pagination.md
 
 ### Added
