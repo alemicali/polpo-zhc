@@ -50,6 +50,28 @@ function notifyLine(a: { allowedTools?: string[]; notifyChannels?: AgentNotifyCh
     + (toolOn ? "" : ` · ⚠ off: add ${AGENT_NOTIFY_TOOL} to allowedTools`);
 }
 
+const vaultRefParam = z.object({ owner: z.string().min(1), service: z.string().min(1) });
+/** engine.openCode: an agent's own OpenCode upstream (validated by parseAgentEngine). */
+const openCodeEngineParam = z.object({
+  auth: z.enum(["api-key", "bedrock", "ai-gateway", "gateway"]).describe("api-key: a provider's key; bedrock: a Bedrock API key; ai-gateway: the Vercel AI Gateway; gateway: any gateway"),
+  provider: z.string().optional().describe("api-key: OpenCode's provider id (anthropic, openai, google, xai, openrouter...)"),
+  credentialRef: vaultRefParam.optional().describe("The key's vault entry (owner + service; default: engine.credentialRef)"),
+  gateway: z.object({
+    baseUrl: z.string().optional().describe("ai-gateway: default https://ai-gateway.vercel.sh; gateway: the base URL OpenCode adds /chat/completions (or /responses, /v1/messages) to"),
+    format: z.enum(["anthropic", "openai-responses", "openai-chat"]).optional().describe("gateway: the wire format"),
+    authScheme: z.enum(["x-api-key", "bearer", "none"]).optional().describe("gateway: how the key is sent (default bearer)"),
+    credentialRef: vaultRefParam.optional(),
+    headers: z.array(z.object({ name: z.string().min(1), credentialRef: vaultRefParam.optional(), field: z.string().optional(), prefix: z.string().optional(), value: z.string().optional() })).optional()
+      .describe("gateway: extra headers (secret ones from the vault)"),
+    models: z.object({ main: z.string() }).optional().describe("gateway: the model id (default: the engine's model)"),
+    pricing: z.object({
+      neuronUsdPer1k: z.number().nonnegative().optional(),
+      models: z.record(z.string(), z.object({ inputPerM: z.number().nonnegative(), outputPerM: z.number().nonnegative(), cacheReadPerM: z.number().nonnegative().optional(), cacheWritePerM: z.number().nonnegative().optional() })).optional(),
+    }).optional().describe("Prices when the gateway reports no cost (USD per million tokens by model id)"),
+  }).optional(),
+  bedrock: z.object({ region: z.string() }).optional().describe("bedrock: the AWS region"),
+});
+
 const agentFields = {
   role: z.string().optional().describe("What it does, in a line (shown everywhere)"),
   model: z.string().optional().describe("provider:model (polpo_models_list); omit for the default"),
@@ -86,6 +108,10 @@ const agentFields = {
       maxBudgetUsd: z.number().positive().max(10000).optional().describe("Stop a run when its estimated spend passes this (USD)"),
       credentialRef: z.object({ owner: z.string().min(1), service: z.string().min(1) }).optional()
         .describe("This agent's own key (cost separation): a vault entry (owner + service, never the key) that replaces the harness's API key or gateway key"),
+      openCode: openCodeEngineParam.optional()
+        .describe("OpenCode only: this agent's own upstream instead of the instance's OpenCode setting (the other agents keep theirs). "
+          + "Same shape as polpo_harnesses_update's opencode, without model (use model above). E.g. the Vercel AI Gateway: "
+          + "{ auth: \"ai-gateway\", credentialRef: { owner, service } } with model \"moonshotai/kimi-k3\"; Polpo's relay brokers the key and meters usage and the gateway's cost"),
     }),
     z.object({
       type: z.literal("cli").describe("The official CLI program (unmodified) signed in with a person's own account"),
@@ -209,7 +235,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
       ...(a.engine && typeof a.engine === "object"
         ? [(a.engine as { type?: string }).type === "cli"
           ? `engine: ${(a.engine as { cli?: string }).cli} CLI${(a.engine as { account?: string }).account ? ` (account ${(a.engine as { account?: string }).account})` : ""}${(a.engine as { model?: string }).model ? ` (${(a.engine as { model?: string }).model})` : ""}`
-          : `engine: ${(a.engine as { harness?: string }).harness} harness${(a.engine as { model?: string }).model ? ` (${(a.engine as { model?: string }).model})` : ""}`]
+          : `engine: ${(a.engine as { harness?: string }).harness} harness${(a.engine as { model?: string }).model ? ` (${(a.engine as { model?: string }).model})` : ""}${(a.engine as { openCode?: { auth?: string } }).openCode?.auth ? ` · own upstream: ${(a.engine as { openCode: { auth: string } }).openCode.auth}` : ""}`]
         : []),
       ...(a.systemPrompt ? ["", short(a.systemPrompt, 3000)] : []),
     ].join("\n");

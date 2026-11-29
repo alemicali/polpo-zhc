@@ -14211,6 +14211,205 @@
                               "owner",
                               "service"
                             ]
+                          },
+                          "openCode": {
+                            "type": "object",
+                            "properties": {
+                              "auth": {
+                                "type": "string",
+                                "enum": [
+                                  "api-key",
+                                  "bedrock",
+                                  "ai-gateway",
+                                  "gateway"
+                                ]
+                              },
+                              "provider": {
+                                "type": "string"
+                              },
+                              "credentialRef": {
+                                "type": "object",
+                                "properties": {
+                                  "owner": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "service": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "owner",
+                                  "service"
+                                ]
+                              },
+                              "gateway": {
+                                "type": "object",
+                                "properties": {
+                                  "preset": {
+                                    "type": "string",
+                                    "enum": [
+                                      "vercel",
+                                      "cloudflare",
+                                      "openrouter",
+                                      "litellm",
+                                      "portkey",
+                                      "kong",
+                                      "custom"
+                                    ]
+                                  },
+                                  "format": {
+                                    "type": "string",
+                                    "enum": [
+                                      "anthropic",
+                                      "openai-responses",
+                                      "openai-chat"
+                                    ]
+                                  },
+                                  "baseUrl": {
+                                    "type": "string"
+                                  },
+                                  "credentialRef": {
+                                    "type": "object",
+                                    "properties": {
+                                      "owner": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "service": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "owner",
+                                      "service"
+                                    ]
+                                  },
+                                  "authScheme": {
+                                    "type": "string",
+                                    "enum": [
+                                      "x-api-key",
+                                      "bearer",
+                                      "none"
+                                    ]
+                                  },
+                                  "headers": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "credentialRef": {
+                                          "type": "object",
+                                          "properties": {
+                                            "owner": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            },
+                                            "service": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            }
+                                          },
+                                          "required": [
+                                            "owner",
+                                            "service"
+                                          ]
+                                        },
+                                        "field": {
+                                          "type": "string"
+                                        },
+                                        "prefix": {
+                                          "type": "string"
+                                        },
+                                        "value": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name"
+                                      ]
+                                    }
+                                  },
+                                  "models": {
+                                    "type": "object",
+                                    "properties": {
+                                      "main": {
+                                        "type": "string"
+                                      },
+                                      "haiku": {
+                                        "type": "string"
+                                      },
+                                      "sonnet": {
+                                        "type": "string"
+                                      },
+                                      "opus": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "main"
+                                    ]
+                                  },
+                                  "pricing": {
+                                    "type": "object",
+                                    "properties": {
+                                      "neuronUsdPer1k": {
+                                        "type": "number",
+                                        "minimum": 0
+                                      },
+                                      "models": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "object",
+                                          "properties": {
+                                            "inputPerM": {
+                                              "type": "number",
+                                              "minimum": 0
+                                            },
+                                            "outputPerM": {
+                                              "type": "number",
+                                              "minimum": 0
+                                            },
+                                            "cacheReadPerM": {
+                                              "type": "number",
+                                              "minimum": 0
+                                            },
+                                            "cacheWritePerM": {
+                                              "type": "number",
+                                              "minimum": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "inputPerM",
+                                            "outputPerM"
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "bedrock": {
+                                "type": "object",
+                                "properties": {
+                                  "region": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "region"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "auth"
+                            ]
                           }
                         },
                         "required": [
@@ -14985,6 +15184,205 @@
                             "required": [
                               "owner",
                               "service"
+                            ]
+                          },
+                          "openCode": {
+                            "type": "object",
+                            "properties": {
+                              "auth": {
+                                "type": "string",
+                                "enum": [
+                                  "api-key",
+                                  "bedrock",
+                                  "ai-gateway",
+                                  "gateway"
+                                ]
+                              },
+                              "provider": {
+                                "type": "string"
+                              },
+                              "credentialRef": {
+                                "type": "object",
+                                "properties": {
+                                  "owner": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "service": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "owner",
+                                  "service"
+                                ]
+                              },
+                              "gateway": {
+                                "type": "object",
+                                "properties": {
+                                  "preset": {
+                                    "type": "string",
+                                    "enum": [
+                                      "vercel",
+                                      "cloudflare",
+                                      "openrouter",
+                                      "litellm",
+                                      "portkey",
+                                      "kong",
+                                      "custom"
+                                    ]
+                                  },
+                                  "format": {
+                                    "type": "string",
+                                    "enum": [
+                                      "anthropic",
+                                      "openai-responses",
+                                      "openai-chat"
+                                    ]
+                                  },
+                                  "baseUrl": {
+                                    "type": "string"
+                                  },
+                                  "credentialRef": {
+                                    "type": "object",
+                                    "properties": {
+                                      "owner": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "service": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "owner",
+                                      "service"
+                                    ]
+                                  },
+                                  "authScheme": {
+                                    "type": "string",
+                                    "enum": [
+                                      "x-api-key",
+                                      "bearer",
+                                      "none"
+                                    ]
+                                  },
+                                  "headers": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        },
+                                        "credentialRef": {
+                                          "type": "object",
+                                          "properties": {
+                                            "owner": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            },
+                                            "service": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            }
+                                          },
+                                          "required": [
+                                            "owner",
+                                            "service"
+                                          ]
+                                        },
+                                        "field": {
+                                          "type": "string"
+                                        },
+                                        "prefix": {
+                                          "type": "string"
+                                        },
+                                        "value": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name"
+                                      ]
+                                    }
+                                  },
+                                  "models": {
+                                    "type": "object",
+                                    "properties": {
+                                      "main": {
+                                        "type": "string"
+                                      },
+                                      "haiku": {
+                                        "type": "string"
+                                      },
+                                      "sonnet": {
+                                        "type": "string"
+                                      },
+                                      "opus": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "main"
+                                    ]
+                                  },
+                                  "pricing": {
+                                    "type": "object",
+                                    "properties": {
+                                      "neuronUsdPer1k": {
+                                        "type": "number",
+                                        "minimum": 0
+                                      },
+                                      "models": {
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "object",
+                                          "properties": {
+                                            "inputPerM": {
+                                              "type": "number",
+                                              "minimum": 0
+                                            },
+                                            "outputPerM": {
+                                              "type": "number",
+                                              "minimum": 0
+                                            },
+                                            "cacheReadPerM": {
+                                              "type": "number",
+                                              "minimum": 0
+                                            },
+                                            "cacheWritePerM": {
+                                              "type": "number",
+                                              "minimum": 0
+                                            }
+                                          },
+                                          "required": [
+                                            "inputPerM",
+                                            "outputPerM"
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "bedrock": {
+                                "type": "object",
+                                "properties": {
+                                  "region": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "region"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "auth"
                             ]
                           }
                         },

@@ -257,6 +257,27 @@ export interface AgentHarnessEngine {
    * (the API key, or the gateway key) for its runs. A vault reference, never the key.
    */
   credentialRef?: VaultRef;
+  /**
+   * OpenCode only: this agent's own upstream, in place of settings.harnesses.opencode (same shape,
+   * without `model`: the model is engine.model or gateway.models.main). E.g. an agent on the Vercel
+   * AI Gateway while the instance setting uses a Cloudflare gateway. OpenCode must still be enabled.
+   */
+  openCode?: OpenCodeEngineSettings;
+}
+
+/** An agent's own OpenCode upstream (engine.openCode): settings.harnesses.opencode without the model. */
+export type OpenCodeEngineSettings = Omit<OpenCodeHarnessSettings, "model">;
+
+/**
+ * The harness settings an agent's runs use: its own upstream (engine.openCode) when it has one,
+ * else the instance setting. The agent's own upstream inherits nothing from the instance setting.
+ */
+export function harnessSettingsForEngine<H extends HarnessId>(
+  engine: { harness: H; openCode?: OpenCodeEngineSettings },
+  settings: HarnessesSettings | undefined,
+): HarnessesSettings[H] | undefined {
+  if (engine.harness === "opencode" && engine.openCode) return { ...engine.openCode } as HarnessesSettings[H];
+  return settings?.[engine.harness];
 }
 
 /** agent.engine: "polpo" (default), a harness, or the official CLI signed in with a person's account. */
@@ -565,7 +586,7 @@ export function openCodeProviderOf(h: Pick<OpenCodeHarnessSettings, "auth" | "pr
   return h.auth === "api-key" ? h.provider : h.auth === "bedrock" ? OPENCODE_BEDROCK_PROVIDER : h.auth === "ai-gateway" ? OPENCODE_AI_GATEWAY_PROVIDER : OPENCODE_GATEWAY_PROVIDER;
 }
 
-function parseOpenCode(raw: unknown, where: string): OpenCodeHarnessSettings {
+function parseOpenCode(raw: unknown, where: string, fallbackModel?: string): OpenCodeHarnessSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef | gateway, bedrock?, model? }`);
   const r = raw as Record<string, unknown>;
   refuseSecrets(r, where);
@@ -588,7 +609,7 @@ function parseOpenCode(raw: unknown, where: string): OpenCodeHarnessSettings {
     if (str(r.provider) !== expected) throw new HarnessConfigError(`${where}.provider is for auth "api-key" (auth "${auth}" uses ${expected})`);
   }
   if (auth === "ai-gateway" || auth === "gateway") {
-    out.gateway = parseGateway(r.gateway, auth, "opencode", `${where}.gateway`, model);
+    out.gateway = parseGateway(r.gateway, auth, "opencode", `${where}.gateway`, model ?? fallbackModel);
     if (r.credentialRef !== undefined && r.credentialRef !== null) {
       const ref = parseRef(r.credentialRef, `${where}.credentialRef`);
       if (!out.gateway.credentialRef && out.gateway.authScheme !== "none") out.gateway.credentialRef = ref;
@@ -705,6 +726,44 @@ export function parseAgentEngine(raw: unknown, where = "engine"): AgentHarnessEn
     out.maxBudgetUsd = r.maxBudgetUsd;
   }
   if (r.credentialRef !== undefined && r.credentialRef !== null) out.credentialRef = parseRef(r.credentialRef, `${where}.credentialRef`);
+  if (r.openCode !== undefined && r.openCode !== null) {
+    if (out.harness !== "opencode") throw new HarnessConfigError(`${where}.openCode is for harness "opencode"`);
+    out.openCode = parseOpenCodeEngineSettings(r.openCode, `${where}.openCode`, out);
+  }
+  return out;
+}
+
+/**
+ * engine.openCode: { auth, provider?, credentialRef?, gateway?, bedrock? } (settings.harnesses.opencode
+ * without model). The credential may be engine.credentialRef; auth "ai-gateway" may omit gateway.
+ */
+function parseOpenCodeEngineSettings(raw: unknown, where: string, engine: AgentHarnessEngine): OpenCodeEngineSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef?, gateway?, bedrock? }`);
+  const r = { ...(raw as Record<string, unknown>) };
+  refuseSecrets(r, where);
+  if (r.model !== undefined && r.model !== null && r.model !== "") throw new HarnessConfigError(`${where}.model: the agent's model is engine.model`);
+  delete r.model;
+  const auth = str(r.auth)?.toLowerCase();
+  // the agent's own credential (engine.credentialRef) is this upstream's key when it names none
+  const ownRef = r.credentialRef ?? (r.gateway && typeof r.gateway === "object" ? (r.gateway as Record<string, unknown>).credentialRef : undefined);
+  if ((ownRef === undefined || ownRef === null) && engine.credentialRef) r.credentialRef = engine.credentialRef;
+  if (auth === "ai-gateway" || auth === "gateway") {
+    // the top-level credentialRef is the gateway's key (ai-gateway may omit gateway altogether)
+    const g = r.gateway && typeof r.gateway === "object" && !Array.isArray(r.gateway) ? { ...(r.gateway as Record<string, unknown>) }
+      : (r.gateway === undefined || r.gateway === null) && auth === "ai-gateway" ? {} : r.gateway;
+    if (g && typeof g === "object" && !Array.isArray(g)) {
+      const gg = g as Record<string, unknown>;
+      if ((gg.credentialRef === undefined || gg.credentialRef === null) && r.credentialRef && gg.authScheme !== "none") gg.credentialRef = r.credentialRef;
+      if (auth === "ai-gateway" && (gg.credentialRef === undefined || gg.credentialRef === null)) throw new HarnessConfigError(`${where}.credentialRef is required (the Vercel AI Gateway key's vault entry), or set engine.credentialRef`);
+      if (gg.authScheme === "none") delete r.credentialRef;
+    }
+    r.gateway = g;
+  }
+  const parsed = parseOpenCode(r, where, engine.model);
+  const { model: _m, ...out } = parsed;
+  if (!engine.model && !out.gateway?.models?.main) {
+    throw new HarnessConfigError(`${where}: the agent's own upstream needs a model: set engine.model (e.g. ${out.auth === "api-key" && out.provider ? OPENCODE_PROVIDERS[out.provider].example : out.auth === "bedrock" ? "global.moonshotai.kimi-k3.1" : "moonshotai/kimi-k3"})`);
+  }
   return out;
 }
 
@@ -736,7 +795,7 @@ export function agentEngineProblem(
     return `${who}: ${name} is not enabled on this instance (Settings → Harnesses: enable it and choose its credential)`;
   }
   if (engine.credentialRef) {
-    const s = h[engine.harness];
+    const s = harnessSettingsForEngine(engine, h);
     if (s && engine.harness !== "opencode" && (s.auth === "bedrock" || s.auth === "vertex")) return `${who}: its own credential (engine.credentialRef) replaces an API key or a gateway key; ${name} uses ${s.auth} here`;
     if (s?.gateway?.authScheme === "none") return `${who}: its own credential (engine.credentialRef) replaces the gateway key, and this gateway sends none (authScheme "none")`;
   }

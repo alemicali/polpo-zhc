@@ -28,7 +28,8 @@
  *   other request headers pass through; the client's disconnect aborts the upstream request.
  * - Metering: the usage the upstream reports in its successful JSON / SSE responses (tokens, Workers
  *   AI's neurons) is read as the body passes (usage-meter.ts) and added to the lease's `metered`;
- *   the body itself is not changed. Cost headers some gateways send are added to `costUsd`.
+ *   the body itself is not changed. Cost headers some gateways send are added to `costUsd`, and so is
+ *   the cost the Vercel AI Gateway reports in its responses (providerMetadata.gateway.cost).
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
@@ -334,9 +335,10 @@ export class HarnessRelayLease {
     }
     clearTimeout(headersTimer);
     this.requests++;
+    let headerCost = false;
     for (const h of COST_HEADERS) {
       const v = Number(upstream.headers.get(h));
-      if (Number.isFinite(v) && v > 0 && v < 1000) { this.costUsd += v; break; }
+      if (Number.isFinite(v) && v > 0 && v < 1000) { this.costUsd += v; headerCost = true; break; }
     }
     this.o.log?.(`model relay ${method} ${upstreamUrl.host}${upstreamUrl.pathname} → ${upstream.status}`);
     const outHeaders = new Headers();
@@ -350,7 +352,12 @@ export class HarnessRelayLease {
       if (!scanner || metered) return;
       metered = true;
       const u = scanner.end();
-      if (u) { addMeteredUsage(this.metered, u); this.meteredResponses++; }
+      if (u) {
+        addMeteredUsage(this.metered, u);
+        this.meteredResponses++;
+        // a cost reported in the body (the Vercel AI Gateway), unless a header already gave it
+        if (!headerCost && u.costUsd) this.costUsd += u.costUsd;
+      }
     };
     // pull-based: a chunk is read from the upstream only when the client takes one (backpressure)
     const reader = upstream.body.getReader();

@@ -162,11 +162,15 @@ function harnessOf(engine: unknown): AgentHarnessEngine | undefined {
   };
 }
 
-/** The harness setting's authentication kind, region and default model (never the credential). */
-function harnessSetting(settings: BuildRunContextInput["settings"], harness: HarnessId): { auth?: RunAuthKind; region?: string; model?: string; provider?: string } | undefined {
+/**
+ * The harness setting's authentication kind, region and default model (never the credential).
+ * OpenCode: the agent's own upstream (engine.openCode) replaces the instance setting.
+ */
+function harnessSetting(settings: BuildRunContextInput["settings"], harness: HarnessId, engine?: unknown): { auth?: RunAuthKind; region?: string; model?: string; provider?: string } | undefined {
+  const own = harness === "opencode" && engine && typeof engine === "object" ? (engine as { openCode?: unknown }).openCode : undefined;
   const all = settings?.harnesses;
-  if (!all || typeof all !== "object") return undefined;
-  const h = (all as Record<string, unknown>)[harness];
+  if (!own && (!all || typeof all !== "object")) return undefined;
+  const h = own && typeof own === "object" ? own : (all as Record<string, unknown>)[harness];
   if (!h || typeof h !== "object") return undefined;
   const r = h as { auth?: unknown; model?: unknown; provider?: unknown; bedrock?: { region?: unknown }; vertex?: { region?: unknown }; gateway?: { models?: { main?: unknown } } };
   // Codex signed in with ChatGPT: a personal plan pays (no API key billed)
@@ -222,7 +226,7 @@ export function buildRunContext(i: BuildRunContextInput): TaskRunContext {
     ...(i.engineOverride ? { engineOverride: i.engineOverride } : {}),
   };
   if (harness) {
-    const h = harnessSetting(i.settings, harness.harness);
+    const h = harnessSetting(i.settings, harness.harness, i.agent.engine);
     const model = harness.model ?? h?.model;
     if (model) ctx.model = model;
     if (h?.auth) ctx.auth = { kind: h.auth, ...(h.region ? { region: h.region } : {}), ...(h.provider ? { provider: h.provider } : {}) };
