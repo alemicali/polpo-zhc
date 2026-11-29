@@ -105,12 +105,14 @@ export function applyTransforms(headers: Headers, rules: ReadonlyArray<RequestTr
  * The SDK's credential rules, presented the way the gateway wants the key: the key the rule would
  * inject (x-api-key or Authorization: Bearer) becomes x-api-key, a Bearer token, or nothing.
  * A no-op without a scheme (Anthropic, OpenAI, the Vercel AI Gateway take what the runtime sends).
+ * An empty value means "remove this header" (Polpo's OpenCode rules set the other key header to
+ * ""), never the key: `{ authorization: "Bearer k", "x-api-key": "" }` presents k.
  */
 export function presentCredential(rules: ReadonlyArray<RequestTransformation>, scheme: "x-api-key" | "bearer" | "none" | undefined): RequestTransformation[] {
   if (!scheme) return [...rules];
   return rules.map((r) => {
     const h = Object.fromEntries(Object.entries(r.transform.headers).map(([k, v]) => [k.toLowerCase(), v]));
-    const key = h["x-api-key"] ?? (h.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]);
+    const key = h["x-api-key"]?.trim() || h.authorization?.match(/^Bearer\s+(\S.*)$/i)?.[1]?.trim() || undefined;
     if (key === undefined) return r;
     const rest = Object.fromEntries(Object.entries(h).filter(([k]) => k !== "x-api-key" && k !== "authorization"));
     const auth = scheme === "x-api-key" ? { "x-api-key": key, authorization: "" }
