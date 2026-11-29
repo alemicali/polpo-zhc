@@ -66,6 +66,8 @@ export interface CostEntry {
   computer?: string;
   /** Chats: the usage source (orchestrator_chat…); external: the service; media: "image". */
   source?: string;
+  /** Who asked for it, when another agent did (an agent's answer to ask_agent: the asker, or "polpo"). */
+  caller?: string;
   costSource?: string;
 }
 
@@ -361,22 +363,53 @@ export interface CostHarnessSessionInput {
   costUsd: number;
   tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number };
   updatedAt: string;
+  /** Who asked last (a session answering other agents). */
+  caller?: string;
+  /** The latest turns' cost, one line per turn: when present, each turn is an entry dated at its time. */
+  turnLog?: Array<{ at: string; usd?: number; tokens?: number; caller?: string; model?: string }>;
 }
 
 /**
- * Harness chat sessions' cost (task sessions are in their runs), dated at their last turn: only
- * the sessions no token-usage record already priced (`pricedSessions`).
+ * Harness chat sessions' cost (task sessions are in their runs): one entry per logged turn, at its
+ * time and with who asked (an agent answering ask_agent), else the session's total dated at its
+ * last turn. Only the sessions no token-usage record already priced (`pricedSessions`).
  */
 export function harnessChatCostEntries(sessions: CostHarnessSessionInput[], pricedSessions: ReadonlySet<string> = new Set()): CostEntry[] {
   const out: CostEntry[] = [];
   for (const s of sessions) {
-    if (s.scope !== "chat" || s.engine === "cli" || !(fin(s.costUsd) > 0)) continue;
+    if (s.scope !== "chat" || s.engine === "cli") continue;
+    if (!(fin(s.costUsd) > 0) && !s.turnLog?.length) continue;
     if (s.chatSessionId && pricedSessions.has(s.chatSessionId)) continue;
+    if (s.turnLog?.length) {
+      // one entry per turn, at its time (the session's total would all land on its last turn).
+      // The log keeps the latest turns: what fell off it is the older part of the total.
+      const logged = s.turnLog.reduce((sum, t) => sum + fin(t.usd), 0);
+      const older = fin(s.costUsd) - logged;
+      if (older > 0.000001) {
+        out.push({
+          at: s.turnLog[0]!.at, kind: "chat", billing: "metered", usd: roundUsd(older), tokens: 0,
+          source: "harness_chat", agent: s.agent, engine: s.harness, ...(s.computerId ? { computer: s.computerId } : {}),
+        });
+      }
+      for (const t of s.turnLog) {
+        const usd = fin(t.usd);
+        const tokens = fin(t.tokens);
+        if (!(usd > 0) && !tokens) continue;
+        out.push({
+          at: t.at, kind: "chat", billing: "metered", usd: roundUsd(usd), tokens,
+          ...(!(usd > 0) && tokens > 0 ? { unpriced: true } : {}),
+          source: "harness_chat", agent: s.agent, engine: s.harness, ...(t.model ? { model: t.model } : {}),
+          ...(s.computerId ? { computer: s.computerId } : {}), ...(t.caller ? { caller: t.caller } : {}),
+        });
+      }
+      continue;
+    }
     const t = s.tokens;
     out.push({
       at: s.updatedAt, kind: "chat", billing: "metered", usd: roundUsd(s.costUsd),
       tokens: t ? fin(t.input) + fin(t.output) + fin(t.cacheRead) + fin(t.cacheWrite) : 0,
       source: "harness_chat", agent: s.agent, engine: s.harness, ...(s.computerId ? { computer: s.computerId } : {}),
+      ...(s.caller ? { caller: s.caller } : {}),
     });
   }
   return out;

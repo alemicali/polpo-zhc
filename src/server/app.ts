@@ -89,6 +89,7 @@ import { forwardToRelay, HARNESS_RELAY_PATH } from "../harness/relay.js";
 import { computerManagerWithEvents, driverHost } from "../sandbox/computers.js";
 import { cliAccountRoutes } from "./routes/cli-accounts.js";
 import { cliChatRunner } from "../cli-engine/chat.js";
+import { harnessAnswerRunner } from "../harness/answer-turn.js";
 import { computerWebhooksFor } from "../sandbox/computer-webhooks.js";
 import { computerWebhookAdminRoutes, computerWebhookInboundRoutes } from "./routes/computer-webhooks.js";
 import { waBusinessAdminRoutes, waBusinessWebhookRoutes } from "./routes/whatsapp-business.js";
@@ -492,7 +493,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       let m: any;
       try {
         // a harness / CLI agent's model is its harness's, and an agent may have none: its chat turns
-        // (web chat, ask_agent from another agent, channels) use the instance's model instead
+        // on Polpo's engine (web chat, channels) use the instance's model instead. Answers to other
+        // agents never get here for a harness agent: they run on its harness (cliChat above)
         m = resolveModel(agentChatModelSpec(agentConfig, o.getConfig()?.settings?.orchestratorModel));
       } catch (err) {
         // a suite case that scripts the model runs offline: no provider needed
@@ -502,8 +504,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const r = agentConfig.reasoning ?? reasoning;
       return { model: m, streamOpts: buildStreamOpts(undefined, r, m.maxTokens) };
     },
-    // agents on the CLI engine: their chats run the official program with the agent's account
-    cliChat: (agentConfig: any) => cliChatRunner(agentConfig, {
+    // agents on the CLI engine: their chats run the official program with the agent's account;
+    // agents on a harness answer other agents (ask_agent, message_agent, escalate) on their harness,
+    // on their computer, with their model and tools (src/harness/answer-turn.ts)
+    cliChat: (agentConfig: any, context?: { chain: string[] }) => cliChatRunner(agentConfig, {
       polpoDir: o.getPolpoDir(),
       workDir: () => o.getAgentWorkDir(),
       settings: () => o.getConfig()?.settings,
@@ -511,7 +515,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       chatSandbox: (agent) => o.chatSandbox(agent),
       chatOutputDir: (name) => o.chatOutputDir(name),
       instanceAuth: () => isInstanceAuthEnabled(),
-    }),
+    }) ?? harnessAnswerRunner(agentConfig, {
+      polpoDir: o.getPolpoDir(),
+      workDir: () => o.getAgentWorkDir(),
+      settings: () => o.getConfig()?.settings,
+      vaultStore: () => o.getVaultStore(),
+      chatSandbox: (agent) => o.chatSandbox(agent),
+      chatOutputDir: (name) => o.chatOutputDir(name),
+      activeRuns: async (name) => (await o.getRunStore().getActiveRuns()).filter((run) => run.agentName === name).length,
+    }, { chain: context?.chain ?? [] }),
     agentChatContext: async (agentConfig: any) => {
       const drive = o.getDriveManager();
       if (!agentConfig.drive?.enabled || !drive) return undefined;

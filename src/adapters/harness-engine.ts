@@ -82,7 +82,31 @@ export interface HarnessEngineDeps {
   unavailableWaitMs?: number;
   /** Waits (tests make it instant); resolves early when the signal aborts. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * A chat turn instead of a task run (src/harness/answer-turn.ts: an answer to another agent's
+   * ask_agent / message_agent / escalate): the session is the conversation's (key
+   * "chat:<agent>:<chatSessionId>", scope "chat", resumed turn after turn), the prompt is sent as is,
+   * and each turn's cost is logged on the session with who asked (the costs read it from there).
+   */
+  chat?: HarnessChatTurn;
 }
+
+/** One chat turn on the agent's harness (see HarnessEngineDeps.chat). */
+export interface HarnessChatTurn {
+  /** The conversation (a Polpo chat session: the pair's agent-dm session). */
+  chatSessionId: string;
+  /** The message, as the runtime receives it. */
+  prompt: string;
+  /** Added to the agent's harness instructions (how to answer). */
+  note?: string;
+  /** Who asked (an agent's name, "polpo"): recorded with the turn's cost. */
+  caller?: string;
+  /** Model steps the runtime may take in this turn (default: the agent's maxTurns, else 150). */
+  maxTurns?: number;
+}
+
+/** The latest turns' costs a chat session keeps (the costs page dates each turn). */
+export const HARNESS_CHAT_TURN_LOG_LIMIT = 200;
 
 /**
  * The computer stopped answering for a while — the provider's proxy cannot reach the VM ("bad
@@ -307,7 +331,10 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
   const polpoDir = ctx.polpoDir;
   if (!polpoDir) throw new Error("spawnHarnessEngine: ctx.polpoDir is required");
   const store = deps.store ?? new HarnessSessionStore(polpoDir, ctx.vaultStore);
-  const key = harnessSessionKey({ scope: "task", taskId: task.id });
+  const chat = deps.chat;
+  const key = chat
+    ? harnessSessionKey({ scope: "chat", agent: agentConfig.name, chatSessionId: chat.chatSessionId })
+    : harnessSessionKey({ scope: "task", taskId: task.id });
 
   let session: HarnessRuntimeSession | undefined;
   let turnRunning = false;
@@ -433,7 +460,9 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
             volumes: ctx.volumes ?? [],
             hide: [polpoDir],
             onRemoteEvent: (e) => ctx.onSandboxEvent?.(e),
-            pool: { polpoDir, owner: agentConfig.name, scope: "task", runId: ctx.runId },
+            pool: chat
+              ? { polpoDir, owner: agentConfig.name, scope: "chat", sessionKey: chat.chatSessionId }
+              : { polpoDir, owner: agentConfig.name, scope: "task", runId: ctx.runId },
             onNetworkDenied: ctx.onNetworkDenied,
           })
         : undefined;
@@ -556,7 +585,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       const agentsMd = await machine.readFile(join(cwd, "AGENTS.md")).then((b) => (b ? Buffer.from(b).toString("utf8") : undefined), () => undefined);
       const instructions = buildHarnessInstructions({
         agent: agentConfig, cwd, outputDir, agentsMd, connectorNote: toolset.connectorNote, hostTools: hostTools.map((t) => t.name), harness: engine.harness, ...(toolset.remoteRoots ? { remoteRoots: toolset.remoteRoots } : {}),
-      });
+      }) + (chat?.note ? `\n\n${chat.note}` : "");
 
       const runtime = await (deps.runtimeFactory ?? defaultRuntimeFactory)({
         harness: engine.harness,
@@ -568,14 +597,15 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         permissionMode: engine.permissionMode ?? "allow-all",
         ...(engine.effort ? { effort: engine.effort } : {}),
         ...(engine.maxBudgetUsd ? { maxBudgetUsd: engine.maxBudgetUsd } : {}),
-        maxTurns: agentConfig.maxTurns ?? 150,
+        maxTurns: chat?.maxTurns ?? agentConfig.maxTurns ?? 150,
         auth: creds,
         onDebug: (e) => { if (/fail|error|reconnect/i.test(e.type)) transcript({ type: "log", message: `[${name}] ${e.type}` }); },
       });
 
       // ── the session: resumed for a continuation of the task, else fresh ──
       const prior = store.get(key);
-      const wantResume = !!ctx.continuation && !!prior?.sessionId && prior.resumable;
+      // a chat resumes its conversation turn after turn; a task only for a continuation
+      const wantResume = (chat ? true : !!ctx.continuation) && !!prior?.sessionId && !!prior?.resumable;
       let resumeFrom: HarnessResumeState | undefined = wantResume ? await store.loadResumeState(key) : undefined;
       if (!wantResume && prior) {
         // a new run of the task (not a continuation): a new conversation
@@ -597,7 +627,8 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       });
       const now = () => new Date().toISOString();
       const status = (patch: Partial<HarnessSessionStatus>) => store.update(key, (cur) => ({
-        key, agent: agentConfig.name, harness: engine.harness, computerId: opened!.computerId, scope: "task", taskId: task.id,
+        key, agent: agentConfig.name, harness: engine.harness, computerId: opened!.computerId,
+        ...(chat ? { scope: "chat", chatSessionId: chat.chatSessionId } : { scope: "task", taskId: task.id }),
         state: "starting", resumable: false, turns: 0, costUsd: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, createdAt: now(), updatedAt: now(),
         ...(cur ?? {}),
         ...patch,
@@ -859,8 +890,16 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           },
         };
         const cur = store.get(key);
+        // a chat turn: its own cost line (when, how much, who asked), the costs date each turn
+        const turnLog = chat
+          ? [...(cur?.turnLog ?? []), {
+              at: now(), tokens: r.usage.totalTokens, ...(r.costUsd !== undefined ? { usd: r.costUsd } : {}), ...(chat.caller ? { caller: chat.caller } : {}),
+              ...(creds.model ? { model: creds.model } : {}),
+            }].slice(-HARNESS_CHAT_TURN_LOG_LIMIT)
+          : undefined;
         await status({
           state: "idle", turns: (cur?.turns ?? 0) + 1, costUsd: (cur?.costUsd ?? 0) + (r.costUsd ?? 0), resumable: true,
+          ...(turnLog ? { turnLog } : {}), ...(chat?.caller ? { caller: chat.caller } : {}),
           ...(r.runtimeSessionId ? { runtimeSessionId: r.runtimeSessionId } : {}),
           tokens: {
             input: (cur?.tokens.input ?? 0) + r.usage.inputTokens, output: (cur?.tokens.output ?? 0) + r.usage.outputTokens,
@@ -876,10 +915,12 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       };
 
       // ── the turns: the task, then queued follow-ups ──
-      const first = ctx.continuation
+      const first = chat
+        ? chat.prompt
+        : ctx.continuation
         ? (wantResume ? ctx.continuation.message : `${buildPrompt(task, true)}\n\n[Human direction]\n${ctx.continuation.message}`)
         : buildPrompt(task, true);
-      if (ctx.continuation) await handle.onDirectionApplied?.(ctx.continuation.directionIds);
+      if (ctx.continuation && !chat) await handle.onDirectionApplied?.(ctx.continuation.directionIds);
       let prompt: string | undefined = first;
       let lastResult: HarnessTurnResult | undefined;
       let retriedAfterRotation = false;

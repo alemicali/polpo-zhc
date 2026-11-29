@@ -54,11 +54,13 @@ export function requireOrchestratorModel(configured: string | ModelConfig | unde
 }
 
 /**
- * The model of an agent's chat turns (web chat, ask_agent from another agent, channels, suite roles):
- * its own model when it runs on Polpo's engine; for a harness / CLI agent (whose model is the
- * harness's, e.g. "@cf/zai-org/glm-5.3") and for an agent without a model, Polpo's model (the
- * configured one, else a connected provider's), so a turn never fails with "No model configured"
- * while the instance has a usable model. The agent keeps its identity and prompt: only the model changes.
+ * The model of an agent's chat turns on Polpo's engine (web chat, channels, suite roles): its own
+ * model when it runs on Polpo's engine; for a harness agent (whose model is the harness's, e.g.
+ * "@cf/zai-org/glm-5.3") and for an agent without a model, Polpo's model (the configured one, else a
+ * connected provider's), so a turn never fails with "No model configured" while the instance has a
+ * usable model. The agent keeps its identity and prompt: only the model changes. Answers to other
+ * agents (ask_agent, message_agent, escalate) do not use it for harness and CLI agents: they run on
+ * the agent's own engine (harness/answer-turn.ts, cli-engine/chat.ts).
  */
 export function agentChatModelSpec(agent: { model?: string; engine?: unknown }, orchestratorModel: string | ModelConfig | undefined | null): string | undefined {
   const own = typeof agent.model === "string" && agent.model.trim() ? agent.model.trim() : undefined;

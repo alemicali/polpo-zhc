@@ -57,6 +57,40 @@ once; deploy gates apply). See [agent-versions.md](agent-versions.md).
 - The existing brakes stay: no loops (an agent already in the exchange is not asked again), at most
   3 nested hops, a time limit per answer.
 
+## Who answers: the target's own engine
+
+The answer to `ask_agent`, `message_agent` and `escalate` is produced by the target agent's own
+engine, never by Polpo's model speaking for it:
+
+- **Polpo's engine**: a chat turn of the agent (its model, prompt, tools, memory), as before.
+- **A harness (Claude Code / Codex / OpenCode)**: a turn of its harness on its computer, with its
+  model, credentials, tools, skills and identity, exactly as its task runs
+  (`src/harness/answer-turn.ts`). The pair's conversation is a harness chat session of the target
+  (`chat:<agent>:<agent-dm session>`), resumed answer after answer, so the runtime remembers the
+  earlier exchanges. The turn is told it is answering another agent (its last message is the answer);
+  it gets up to `maxTurns` model steps (default 60), and its spend limit (`engine.maxBudgetUsd`) and
+  loop guard apply.
+- **The CLI engine**: a turn of the official program with the agent's account, as its chats (a
+  personal account answers only its owner, so an exchange started by another agent is refused).
+
+For a harness agent:
+
+- **Concurrency**: its `maxConcurrency` counts its task runs and its answers. A busy agent's answer
+  waits for a free slot within the asker's time limit, then fails with "<agent> is busy".
+- **Computer**: its computer is woken like a task run's.
+- **Errors**: when the engine cannot answer (the computer does not come back, credentials, the spend
+  limit), the asker gets the error ("(no answer: nina could not answer on Claude Code: …)"); there
+  is no fallback to Polpo's model.
+- **Cost**: each answer's cost and tokens are logged on the target's harness chat session with who
+  asked (`turnLog`, `caller`); the costs page shows one `harness_chat` entry per answer, on the
+  target agent, dated at the turn, with `caller` set to the asker.
+- **Latency**: an answer is a real harness turn: the first one in a pair starts the runtime on the
+  computer (seconds to minutes when the computer was stopped or the runtime is not installed yet);
+  later ones resume it.
+
+A person's chat with a harness agent (web chat, channels) is not an exchange between agents: it
+still runs on Polpo's engine, with the instance's model when the agent has none of its own.
+
 ## Agents working a task
 
 Task runs (on Polpo's engine, a harness such as Claude Code / Codex / OpenCode, or a CLI engine, on
