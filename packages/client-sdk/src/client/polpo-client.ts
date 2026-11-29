@@ -654,10 +654,15 @@ export class PolpoClient {
     params.set("limit", String(opts?.limit ?? 50));
     if (opts?.cursor) params.set("cursor", opts.cursor);
     if (opts?.q) params.set("q", opts.q);
-    if (opts?.status) params.set("status", String(opts.status));
-    if (opts?.group) params.set("group", opts.group);
-    if (opts?.assignTo) params.set("assignTo", opts.assignTo);
+    const list = (v: string | readonly string[] | undefined) => (v === undefined ? "" : typeof v === "string" ? v : v.join(","));
+    if (list(opts?.status)) params.set("status", list(opts?.status));
+    if (opts?.notReached !== undefined) params.set("notReached", String(opts.notReached));
+    if (list(opts?.group)) params.set("group", list(opts?.group));
+    if (list(opts?.assignTo)) params.set("assignTo", list(opts?.assignTo));
+    if (opts?.updatedSince) params.set("updatedSince", opts.updatedSince);
+    if (opts?.createdSince) params.set("createdSince", opts.createdSince);
     if (opts?.slim) params.set("slim", "true");
+    if (opts?.counts) params.set("counts", "true");
     return this.get<TasksPageResponse>(`/tasks?${params.toString()}`);
   }
 

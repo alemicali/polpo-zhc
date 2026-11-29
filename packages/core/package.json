@@ -42,6 +42,10 @@
       "types": "./dist/task-skip.d.ts",
       "import": "./dist/task-skip.js"
     },
+    "./task-facets": {
+      "types": "./dist/task-facets.d.ts",
+      "import": "./dist/task-facets.js"
+    },
     "./appearance": {
       "types": "./dist/appearance.d.ts",
       "import": "./dist/appearance.js"

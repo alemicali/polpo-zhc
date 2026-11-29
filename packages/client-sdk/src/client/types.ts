@@ -2093,6 +2093,45 @@ export interface TasksPageResponse<T = Task | TaskSlim> {
   tasks: T[];
   nextCursor: string | null;
   hasMore: boolean;
+  /** Every task matching the filters (not just this page). With `counts: true`. */
+  total?: number;
+  /** Aggregates of every task matching the filters, computed server side. With `counts: true`. */
+  counts?: TaskFacets;
+}
+
+/** How many tasks share one (status, group, assignTo, notReached) combination. */
+export interface TaskFacetBucket {
+  status: TaskStatus | string;
+  /** null: the task has no group (no mission). */
+  group: string | null;
+  assignTo: string;
+  /** A decision node left it out (always with status `done`). */
+  notReached: boolean;
+  count: number;
+}
+
+/**
+ * Aggregates of every task matching a task list's filters (`counts: true` on
+ * {@link PolpoClient.getTasksPage}). Show these, never counts of the loaded pages.
+ *
+ * `byStatus`, `notReached`, `byGroup`, `byAssignTo` and `buckets` leave the status filters
+ * (`status`, `notReached`) out, so a status tab bar shows how many tasks each tab would list;
+ * `total` applies every filter. Any grouping (by status, mission, agent, team, or two crossed)
+ * is a sum over `buckets`.
+ */
+export interface TaskFacets {
+  /** Tasks matching every filter, status included. */
+  total: number;
+  /** Tasks per status. `done` includes the not-reached ones. */
+  byStatus: Record<string, number>;
+  /** Done tasks a decision node left out. Tasks that ran: `byStatus.done - notReached`. */
+  notReached: number;
+  /** Tasks per group; "" is the tasks with no group. */
+  byGroup: Record<string, number>;
+  /** Tasks per agent. */
+  byAssignTo: Record<string, number>;
+  /** Every (status, group, assignTo, notReached) combination with its count. */
+  buckets: TaskFacetBucket[];
 }
 
 /**
@@ -2165,10 +2204,21 @@ export interface TasksPageRequest {
   limit?: number;
   cursor?: string | null;
   q?: string;
-  status?: TaskStatus | string;
-  group?: string;
-  assignTo?: string;
+  /** A status, or several (any of them). */
+  status?: TaskStatus | string | ReadonlyArray<TaskStatus | string>;
+  /** true: only the tasks a decision node left out; false: none of them. */
+  notReached?: boolean;
+  /** A group (mission name), or several (any of them). */
+  group?: string | readonly string[];
+  /** An agent, or several (any of them). */
+  assignTo?: string | readonly string[];
+  /** Updated at or after: an ISO date/time or a duration back from now (`24h`, `7d`). */
+  updatedSince?: string;
+  /** Created at or after: an ISO date/time or a duration back from now (`24h`, `7d`). */
+  createdSince?: string;
   slim?: boolean;
+  /** Also return `total` and `counts` (aggregates of every matching task). Ask with the first page. */
+  counts?: boolean;
 }
 
 // === Execution results ===

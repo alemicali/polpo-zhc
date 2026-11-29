@@ -21,7 +21,7 @@ whole list:
 
 | Endpoint | Items key | Order | Notes |
 |---|---|---|---|
-| `GET /tasks` | `tasks` | `updatedAt` desc, id desc | Also `status`, `group`, `assignTo`, `q` (full-text, ranked, single page), `updatedSince`, `slim`/`summary`. A bare ISO timestamp (the old cursor form) is still accepted. |
+| `GET /tasks` | `tasks` | `updatedAt` desc, id desc | Also `status`, `group`, `assignTo` (several comma-separated: any of them), `notReached`, `q` (full-text, ranked: its cursor is the position in the results), `updatedSince`, `createdSince`, `slim`/`summary`, `counts` (see below). A bare ISO timestamp (the old cursor form) is still accepted. |
 | `GET /missions` | `missions` | `updatedAt` desc, id desc | `slim`/`summary`; `status` filters in paged mode. |
 | `GET /chat/sessions` | `sessions` | `updatedAt` desc, id desc | Without paging: `{ sessions }` as before. |
 | `GET /approvals` | `approvals` | `requestedAt` desc, id desc | `status`, `taskId`. |
@@ -85,6 +85,19 @@ Read one memory in full with `GET /memory` or `GET /memory/agent/{agentName}` (u
 `GET /agents?summary=true`: `name`, `role`, `model`, `team`, `reportsTo`, `talksTo`, `volatile`,
 `createdAt`, `identity` (displayName, title, avatar, company, email) and
 `capabilities { tools, skills, mcpServers }` — no prompts, tool lists or skills.
+
+## Aggregates of a task list
+
+A page holds a few tasks: counts shown for a list (tabs, "N tasks", group badges) must come from the
+server. `GET /tasks?limit=50&counts=true` adds to the page `total` (every task matching the filters)
+and `counts`: `{ total, byStatus, notReached, byGroup, byAssignTo, buckets }`, computed with one SQL
+`GROUP BY (status, group, assign_to, not reached)` (in memory for the file store). `buckets` holds one
+`{ status, group, assignTo, notReached, count }` per combination: any grouping (by mission, agent,
+team, or two crossed) is a sum over them. The facets leave the status filters (`status`,
+`notReached`) out, so a tab bar shows how many tasks each tab would list; `total` applies every
+filter. `byStatus.done` includes the not-reached tasks (`done - notReached` ran). Ask with the first
+page only. SDK: `getTasksPage({ counts: true })`; React: `useTasksInfinite()` returns `total` and
+`counts`; MCP: `polpo_tasks_list` returns them on its first page.
 
 ## Task counts per status
 

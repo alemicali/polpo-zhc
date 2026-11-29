@@ -5,6 +5,7 @@ import { compareKeys, decodeCursor, encodeCursor } from "../pagination.js";
 import { summarizeTaskRun } from "@polpo-ai/core/run-context";
 import { taskFailure } from "@polpo-ai/core/task-failure";
 import { taskSkip } from "@polpo-ai/core/task-skip";
+import { computeTaskFacets, parseListParam, taskMatchesFilter, type TaskFacets, type TaskListFilter } from "@polpo-ai/core/task-facets";
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { computeTaskCost, summarizeTaskCost, taskMayHaveDroppedRuns } from "@polpo-ai/core/task-cost";
 
@@ -17,9 +18,22 @@ const listTasksRoute = createRoute({
   summary: "List tasks",
   request: {
     query: z.object({
-      status: z.string().optional(),
-      group: z.string().optional(),
-      assignTo: z.string().optional(),
+      status: z.string().optional().openapi({ description: "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them." }),
+      group: z.string().optional().openapi({ description: "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them." }),
+      assignTo: z.string().optional().openapi({ description: "Only tasks assigned to this agent; several comma-separated match any of them." }),
+      notReached: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
+        description: "`true`: only the tasks a decision node left out (done without running); `false`: none of them (with `status=done`: the done tasks that really ran).",
+      }),
+      createdSince: z.string().optional().openapi({
+        description: "Only tasks created at or after this time: an ISO date/time or a duration back from now (`24h`, `7d`). 400 INVALID_SINCE otherwise.",
+      }),
+      counts: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
+        description: "Paged mode only. If `true`, the page also carries `total` (every task matching the filters, not just this page) and `counts`: "
+          + "aggregates of every task matching the filters, computed server side (SQL GROUP BY) — `{ total, byStatus, notReached, byGroup, byAssignTo, buckets }`. "
+          + "`byStatus`, `notReached`, `byGroup` (\"\" = no group), `byAssignTo` and `buckets` (one `{ status, group, assignTo, notReached, count }` per combination: "
+          + "any grouping is a sum over them) leave the status filters (`status`, `notReached`) out, so a status tab bar shows what each tab would list; "
+          + "`total` applies every filter. `byStatus.done` includes the not-reached tasks. Ask for it with the first page only.",
+      }),
       summary: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
         description: "If `true`, returns a slim projection: drops `outcomes`, `result.stdout/stderr` (keeps `result.assessment`; a failed task gets `failure`: its reason in a line, `retryable`, `kind`), `expectations`, `metrics`, `maxRetries`, `runs` (replaced by `lastRun`: engine, model, computer of the latest run, and `cost`: the total of every run `{ usd, tokens, runs, partial? }`), and truncates `description` to 200 chars. Default `false` — full record for backwards compat with the SDK and web UI. Bandwidth-sensitive clients (mobile) should opt in.",
       }),
@@ -36,10 +50,10 @@ const listTasksRoute = createRoute({
         description: "Page size (default 50, max 200). Presence triggers the paginated response shape `{ tasks, nextCursor, hasMore }`.",
       }),
       cursor: z.string().optional().openapi({
-        description: "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped). A bare ISO timestamp (the older cursor form) is still accepted. Ignored when `q` is set. 400 INVALID_CURSOR when it is neither.",
+        description: "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped; with `q`, the position in the ranked results). A bare ISO timestamp (the older cursor form) is still accepted. 400 INVALID_CURSOR when it is neither.",
       }),
       q: z.string().optional().openapi({
-        description: "Full-text search across task title and description. Uses SQLite FTS5 with prefix matching. When set, results are ranked by relevance and `cursor` is ignored.",
+        description: "Full-text search across task title and description. Uses SQLite FTS5 (PostgreSQL: the `search` tsvector) with prefix matching. When set, results are ranked by relevance and paged by the `nextCursor` of the search.",
       }),
       updatedSince: z.string().optional().openapi({
         description: "Only tasks updated at or after this time: an ISO date/time (`2026-11-21T08:00:00Z`) or a duration back from now (`30m`, `24h`, `7d`, `2w`, `PT24H`). 400 INVALID_SINCE otherwise.",
@@ -49,7 +63,7 @@ const listTasksRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
-      description: "List of tasks. Returns `{ tasks, nextCursor, hasMore }` when `limit`/`cursor`/`q` is set, otherwise `Task[]` for backwards compat.",
+      description: "List of tasks. Returns `{ tasks, nextCursor, hasMore }` (plus `total` and `counts` with `counts=true`) when `limit`/`cursor`/`q` is set, otherwise `Task[]` for backwards compat.",
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -518,17 +532,33 @@ export function taskRoutes(getDeps: () => {
   // GET /tasks — list all tasks, optional filters
   app.openapi(listTasksRoute, async (c) => {
     const deps = getDeps();
-    const { status, group, assignTo, summary, slim, limit, cursor, q, updatedSince } = c.req.valid("query");
+    const { status, group, assignTo, notReached, createdSince, counts, summary, slim, limit, cursor, q, updatedSince } = c.req.valid("query");
+    const badSince = (name: string, raw: string) =>
+      c.json({ ok: false, error: `${name} "${raw}" is neither an ISO date/time nor a duration such as 24h or 7d`, code: "INVALID_SINCE" }, 400);
     let since: string | undefined;
     if (updatedSince !== undefined && updatedSince !== "") {
       const at = parseSince(updatedSince);
-      if (at === undefined) {
-        return c.json({ ok: false, error: `updatedSince "${updatedSince}" is neither an ISO date/time nor a duration such as 24h or 7d`, code: "INVALID_SINCE" }, 400);
-      }
+      if (at === undefined) return badSince("updatedSince", updatedSince);
       since = new Date(at).toISOString();
+    }
+    let createdAfter: string | undefined;
+    if (createdSince !== undefined && createdSince !== "") {
+      const at = parseSince(createdSince);
+      if (at === undefined) return badSince("createdSince", createdSince);
+      createdAfter = new Date(at).toISOString();
     }
     /** Updated at or after `since` (ISO strings compare in time order). */
     const recent = (t: any) => !since || (t.updatedAt ?? t.createdAt ?? "") >= since;
+    /** Every filter of the list (the list ones any-of, comma-separated). */
+    const filter: TaskListFilter = {
+      q: q ?? null,
+      status: parseListParam(status) ?? null,
+      notReached: notReached === undefined ? null : notReached === "true",
+      group: parseListParam(group) ?? null,
+      assignTo: parseListParam(assignTo) ?? null,
+      updatedSince: since ?? null,
+      createdSince: createdAfter ?? null,
+    };
 
     // ── Paginated path ────────────────────────────────────────────────
     // Triggered by *any* of `limit`, `cursor`, or `q`. Uses the store's
@@ -541,8 +571,14 @@ export function taskRoutes(getDeps: () => {
       const parsedLimit = limit ? Math.max(1, Math.min(200, parseInt(limit, 10) || 50)) : 50;
       // Cursor: opaque [updatedAt, id] (newest first, id breaks ties), or a bare ISO timestamp
       // from before the id tiebreak (`updated_at < cursor`, as it used to page).
+      // A search (`q`) is ranked, not time-ordered: its cursor is the position ["q", offset];
+      // any other cursor with `q` starts the search over (as it always did).
       let after: { updatedAt: string; id?: string } | undefined;
-      if (cursor && !q) {
+      let offset = 0;
+      if (cursor && q) {
+        const key = decodeCursor(cursor);
+        if (key && key[0] === "q" && typeof key[1] === "number" && key[1] >= 0) offset = Math.floor(key[1]);
+      } else if (cursor) {
         const key = decodeCursor(cursor);
         if (key && typeof key[0] === "string") after = { updatedAt: key[0], ...(key[1] !== undefined ? { id: String(key[1]) } : {}) };
         else if (!Number.isNaN(Date.parse(cursor))) after = { updatedAt: cursor };
@@ -554,55 +590,71 @@ export function taskRoutes(getDeps: () => {
         : compareKeys([t.updatedAt ?? "", t.id ?? ""], [after.updatedAt, after.id]) < 0);
       let page: { tasks: any[]; nextCursor: string | null; hasMore: boolean };
 
-      const taskStore = deps.taskStore as { getTasksPage?: (opts: any) => Promise<any> };
+      const taskStore = deps.taskStore as {
+        getTasksPage?: (opts: any) => Promise<any>;
+        getTaskFacets?: (opts: any) => Promise<TaskFacets>;
+      };
+      const storeOpts = {
+        q: q ?? null,
+        status: filter.status,
+        notReached: filter.notReached,
+        group: filter.group,
+        assignTo: filter.assignTo,
+        updatedSince: filter.updatedSince,
+        createdSince: filter.createdSince,
+      };
       if (typeof taskStore.getTasksPage === "function") {
         page = await taskStore.getTasksPage({
+          ...storeOpts,
           limit: parsedLimit,
           cursor: after && after.id === undefined ? after.updatedAt : null,
           ...(after && after.id !== undefined ? { after } : {}),
-          q: q ?? null,
-          status: status ?? null,
-          group: group ?? null,
-          assignTo: assignTo ?? null,
+          ...(offset ? { offset } : {}),
         });
         // a store that does not know `after` yet: page in memory on what it returned
         if (after?.id !== undefined && page.tasks.some((t: any) => !pastCursor(t))) page = { ...page, tasks: page.tasks.filter(pastCursor) };
       } else {
         // Fallback: fetch everything, filter + sort in memory.
-        let all = await deps.taskStore.getAllTasks();
-        if (status) all = all.filter((t: any) => t.status === status);
-        if (group) all = all.filter((t: any) => t.group === group);
-        if (assignTo) all = all.filter((t: any) => t.assignTo === assignTo);
-        if (q && q.trim().length > 0) {
-          const needle = q.toLowerCase();
-          all = all.filter((t: any) =>
-            (t.title ?? "").toLowerCase().includes(needle) ||
-            (t.description ?? "").toLowerCase().includes(needle)
-          );
-        }
+        let all = (await deps.taskStore.getAllTasks()).filter((t: any) => taskMatchesFilter(t, filter));
         // Newest-updated first, id breaks ties; keep what comes after the cursor.
         all.sort((a: any, b: any) => compareKeys([b.updatedAt ?? "", b.id ?? ""], [a.updatedAt ?? "", a.id ?? ""]));
         if (after) all = all.filter(pastCursor);
-        const sliced = all.slice(0, parsedLimit + 1);
+        const sliced = all.slice(offset, offset + parsedLimit + 1);
         const hasMore = sliced.length > parsedLimit;
         const tasks = hasMore ? sliced.slice(0, parsedLimit) : sliced;
         page = { tasks, nextCursor: null, hasMore };
       }
-      // the next page starts after the last task returned (opaque: its updatedAt and id)
+      // the next page starts after the last task returned (opaque: its updatedAt and id);
+      // a search's next page starts at the next position
       const last = page.tasks[page.tasks.length - 1];
-      page = { ...page, nextCursor: page.hasMore && last && !q ? encodeCursor([last.updatedAt ?? "", last.id ?? ""]) : (q ? page.nextCursor : null) };
+      page = {
+        ...page,
+        nextCursor: !page.hasMore || !last ? null : q ? encodeCursor(["q", offset + page.tasks.length]) : encodeCursor([last.updatedAt ?? "", last.id ?? ""]),
+      };
 
-      // updatedSince: newest-updated first, so the first older task ends the list (no more pages)
+      // updatedSince (also applied by the store): newest-updated first, so the first older task ends the list
       if (since) {
         const kept = page.tasks.filter(recent);
         if (kept.length < page.tasks.length && !q) page = { tasks: kept, nextCursor: null, hasMore: false };
         else page = { ...page, tasks: kept };
       }
 
+      // Aggregates of every matching task (not just this page): the status tabs, "N tasks", the
+      // board's column badges. SQL GROUP BY in the store; in memory for stores without it.
+      let facets: TaskFacets | undefined;
+      if (counts === "true") {
+        facets = typeof taskStore.getTaskFacets === "function"
+          ? await taskStore.getTaskFacets(storeOpts)
+          : computeTaskFacets(await deps.taskStore.getAllTasks(), filter);
+      }
+
       // Same slim projection used in the legacy path.
       const wantSlim = summary === "true" || slim === "true";
       const projected = wantSlim ? page.tasks.map((t: any) => projectSlim(t)) : page.tasks.map((t: any) => withNotReachedTask(t));
-      const data = { tasks: projected, nextCursor: page.nextCursor, hasMore: page.hasMore };
+      const data = {
+        tasks: projected, nextCursor: page.nextCursor, hasMore: page.hasMore,
+        ...(facets ? { total: facets.total, counts: facets } : {}),
+      };
       // Conditional GET on a page too: a client re-polling page one gets 304 while nothing moved.
       const etag = buildETag(contentFingerprint(data));
       if (handleConditional(c, etag)) return c.body(null, 304);
@@ -610,10 +662,7 @@ export function taskRoutes(getDeps: () => {
     }
 
     // ── Legacy path (backward compat) ─────────────────────────────────
-    let tasks = await deps.taskStore.getAllTasks();
-    if (status) tasks = tasks.filter((t: any) => t.status === status);
-    if (group) tasks = tasks.filter((t: any) => t.group === group);
-    if (assignTo) tasks = tasks.filter((t: any) => t.assignTo === assignTo);
+    let tasks = (await deps.taskStore.getAllTasks()).filter((t: any) => taskMatchesFilter(t, filter));
     if (since) tasks = tasks.filter(recent);
 
     // `slim=true` is an alias for `summary=true`. Slim projection kicks in

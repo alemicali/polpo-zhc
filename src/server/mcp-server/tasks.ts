@@ -9,6 +9,7 @@ import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-t
 import { describeTaskEngineOverride, TASK_ENGINE_EFFORTS, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
 import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip";
 import { parseSince } from "@polpo-ai/core/iso-duration";
+import { computeTaskFacets, type TaskFacets } from "@polpo-ai/core/task-facets";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import {
   BAD_CURSOR, DESTRUCTIVE, MAX_WAIT_SECONDS, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, cursorParam, decodeCursor,
@@ -43,6 +44,29 @@ export const taskSummary = z.object({
   not_reached: notReachedShape.optional(),
   pause: pauseShape.optional(),
 }).passthrough();
+
+/** Aggregates of every task matching a list's filters (server side, not the page). */
+export const taskCountsShape = z.object({
+  total: z.number().int().describe("Tasks matching every filter, status included"),
+  byStatus: z.record(z.string(), z.number().int()).describe("Tasks per status, the status filter left out; done includes the not-reached ones"),
+  notReached: z.number().int().describe("Done tasks a decision node left out (did not run)"),
+  byGroup: z.record(z.string(), z.number().int()).describe("Tasks per group (mission name); \"\" is the tasks with no group"),
+  byAssignTo: z.record(z.string(), z.number().int()).describe("Tasks per agent"),
+}).passthrough();
+
+/** "12 tasks: 3 running, 5 done, 2 failed, 2 queued" — every matching task, not the page. */
+export function taskCountsLine(c: Pick<TaskFacets, "total" | "byStatus" | "notReached">): string {
+  const n = (k: string) => c.byStatus[k] ?? 0;
+  const parts = [
+    [n("in_progress"), "running"], [n("review"), "in review"], [n("done") - c.notReached, "done"], [n("failed"), "failed"],
+    [n("pending") + n("assigned"), "queued"], [n("paused"), "paused"], [n("awaiting_approval"), "awaiting approval"], [n("draft"), "draft"],
+    [c.notReached, "not reached"],
+  ].filter(([v]) => (v as number) > 0).map(([v, label]) => `${v} ${label}`);
+  return `${c.total} task${c.total === 1 ? "" : "s"} match${parts.length ? ` (all statuses: ${parts.join(", ")})` : ""}`;
+}
+
+/** The facets without the buckets (the MCP output keeps them short). */
+const countsOut = (c: TaskFacets) => ({ total: c.total, byStatus: c.byStatus, notReached: c.notReached, byGroup: c.byGroup, byAssignTo: c.byAssignTo });
 
 type TaskRow = {
   id: string; title: string; status: string; assignTo?: string; group?: string; missionId?: string; createdAt?: string; updatedAt?: string; phase?: string;
@@ -228,7 +252,8 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     title: "List tasks",
     description: "Tasks, most recently updated first: id, title, status, agent, mission, when it was last updated, what it cost and, for a failed one, "
       + "why (the labelled reason; whether it was retried); a task a decision node left out shows as not reached (not done). Filter by status, agent, mission, words or time (updated_since: \"24h\", \"7d\" or an ISO date, "
-      + "for \"in the last 24 hours\"); page with cursor. Use polpo_task_get for one task in full.",
+      + "for \"in the last 24 hours\"); page with cursor. The first page also gives total and counts: how many tasks match in all (not just this page), per status "
+      + "(the status filter left out), per group and per agent — use them for \"how many\" questions instead of counting rows. Use polpo_task_get for one task in full.",
     inputSchema: {
       status: z.enum(TASK_STATUSES).optional().describe("Only tasks in this status"),
       agent: z.string().optional().describe("Only tasks assigned to this agent"),
@@ -239,7 +264,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       limit: limitParam(20, 100),
       cursor: cursorParam(),
     },
-    outputSchema: pageOutput(taskSummary),
+    outputSchema: { ...pageOutput(taskSummary), counts: taskCountsShape.optional().describe("Aggregates of every matching task (first page only)") },
     annotations: READ,
   }, async ({ status, agent, mission_id, group, text, updated_since, limit, cursor }) => {
     const c = decodeCursor(cursor);
@@ -253,24 +278,31 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     }
     // a mission's tasks: all of them (one mission's runs), filtered here
     if (mission_id) {
-      const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent })}`);
+      const r = await apiGet(deps, `/tasks${qs({ slim: "true", assignTo: agent })}`);
       if (!r.ok) return apiError(r, "Listing tasks");
       const words = (text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-      const all = ((r.data as TaskRow[]) ?? [])
+      // the mission's tasks under every filter but status (the counts), then the status
+      const scope = ((r.data as TaskRow[]) ?? [])
         .filter((t) => t.missionId === mission_id && (!group || t.group === group) && words.every((w) => t.title.toLowerCase().includes(w))
-          && (!since || (t.updatedAt ?? t.createdAt ?? "") >= since))
+          && (!since || (t.updatedAt ?? t.createdAt ?? "") >= since));
+      const counts = computeTaskFacets(scope, { status: status ? [status] : null });
+      const all = scope.filter((t) => !status || t.status === status)
         .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
       const start = c.o ?? 0;
       const items = all.slice(start, start + n).map(summarize);
       const next = start + n < all.length ? encodeCursor({ o: start + n }) : null;
-      return ok(`${all.slice(start, start + n).map(taskLine).join("\n") || `No tasks for mission ${mission_id}.`}${next ? `\n(more: cursor ${next})` : ""}`, { items, next_cursor: next, total: all.length });
+      return ok(`${start === 0 ? `${taskCountsLine(counts)}\n` : ""}${all.slice(start, start + n).map(taskLine).join("\n") || `No tasks for mission ${mission_id}.`}${next ? `\n(more: cursor ${next})` : ""}`,
+        { items, next_cursor: next, total: all.length, ...(start === 0 ? { counts: countsOut(counts) } : {}) });
     }
-    const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent, group, limit: n, updatedSince: since, ...(text ? { q: text } : { cursor: c.u }) })}`);
+    // a search pages by its own cursor (the position in the ranked results), a list by [updatedAt, id]
+    const first = !c.u;
+    const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent, group, limit: n, updatedSince: since, ...(text ? { q: text } : {}), cursor: c.u, ...(first ? { counts: "true" } : {}) })}`);
     if (!r.ok) return apiError(r, "Listing tasks");
-    const data = r.data as { tasks?: TaskRow[]; nextCursor?: string | null; hasMore?: boolean };
+    const data = r.data as { tasks?: TaskRow[]; nextCursor?: string | null; hasMore?: boolean; total?: number; counts?: TaskFacets };
     const items = (data.tasks ?? []).map(summarize);
-    const next = !text && data.hasMore && data.nextCursor ? encodeCursor({ u: data.nextCursor }) : null;
-    return ok(`${(data.tasks ?? []).map(taskLine).join("\n") || "No tasks match."}${next ? `\n(more: cursor ${next})` : ""}`, { items, next_cursor: next });
+    const next = data.hasMore && data.nextCursor ? encodeCursor({ u: data.nextCursor }) : null;
+    return ok(`${data.counts ? `${taskCountsLine(data.counts)}\n` : ""}${(data.tasks ?? []).map(taskLine).join("\n") || "No tasks match."}${next ? `\n(more: cursor ${next})` : ""}`,
+      { items, next_cursor: next, ...(data.counts ? { total: data.counts.total, counts: countsOut(data.counts) } : {}) });
   });
 
   tool("tasks", "polpo_task_get", {
