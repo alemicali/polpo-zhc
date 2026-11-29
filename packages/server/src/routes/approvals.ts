@@ -1,5 +1,6 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { ApproveRequestSchema, RejectRequestSchema } from "../schemas.js";
+import { idOf, InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, timeOf, wantsPage } from "../pagination.js";
 
 /* ── Route definitions ─────────────────────────────────────────────── */
 
@@ -12,12 +13,17 @@ const listApprovalsRoute = createRoute({
     query: z.object({
       status: z.string().optional(),
       taskId: z.string().optional(),
+      ...pageQuery,
     }),
   },
   responses: {
     200: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
-      description: "Approval list",
+      description: "Approval list. With `limit`/`cursor`: `{ approvals, nextCursor, hasMore }`, newest request first (id breaks ties).",
+    },
+    400: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+      description: "`cursor` is not one this list returned (INVALID_CURSOR)",
     },
   },
 });
@@ -159,7 +165,16 @@ export function approvalRoutes(getDeps: () => {
       data = await deps.getAllApprovals(status);
     }
 
-    return c.json({ ok: true, data });
+    if (wantsPage(query)) {
+      try {
+        const page = paginate(data, { limit: parseLimit(query.limit), cursor: query.cursor, key: (r) => [timeOf(r, "requestedAt", "createdAt", "updatedAt"), idOf(r)] });
+        return c.json({ ok: true, data: { approvals: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore } }, 200);
+      } catch (err) {
+        if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+        throw err;
+      }
+    }
+    return c.json({ ok: true, data }, 200);
   });
 
   // GET /approvals/:id — get single approval request

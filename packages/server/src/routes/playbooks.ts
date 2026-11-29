@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, wantsPage } from "../pagination.js";
 import {
   validateParams,
   instantiatePlaybook,
@@ -100,10 +101,15 @@ export function playbookRoutes(getDeps: () => PlaybookRunDeps): OpenAPIHono {
     path: "/",
     tags: ["Playbooks"],
     summary: "List available playbooks",
+    request: { query: z.object({ ...pageQuery }) },
     responses: {
       200: {
-        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.array(z.any()) }) } },
-        description: "List of playbooks",
+        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
+        description: "List of playbooks. With `limit`/`cursor`: `{ playbooks, nextCursor, hasMore }`, by name (A→Z).",
+      },
+      400: {
+        content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+        description: "`cursor` is not one this list returned (INVALID_CURSOR)",
       },
     },
   });
@@ -111,7 +117,17 @@ export function playbookRoutes(getDeps: () => PlaybookRunDeps): OpenAPIHono {
   app.openapi(listPlaybooksRoute, async (c) => {
     const deps = getDeps();
     const playbooks = await deps.playbookStore.list();
-    return c.json({ ok: true, data: playbooks });
+    const query = c.req.valid("query");
+    if (wantsPage(query)) {
+      try {
+        const page = paginate(playbooks, { limit: parseLimit(query.limit), cursor: query.cursor, order: "asc", key: (p: any) => [String(p.name ?? ""), String(p.path ?? p.id ?? "")] });
+        return c.json({ ok: true, data: { playbooks: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore } }, 200);
+      } catch (err) {
+        if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+        throw err;
+      }
+    }
+    return c.json({ ok: true, data: playbooks }, 200);
   });
 
   // GET /playbooks/:name — get playbook details

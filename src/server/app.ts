@@ -25,6 +25,7 @@ import {
   approvalRoutes,
   playbookRoutes,
   stateRoutes,
+  conditionalGet,
   completionRoutes,
   peerRoutes,
   scheduleRoutes,
@@ -167,6 +168,9 @@ import { withEventOrigin, currentEventOrigin } from "../core/events.js";
 import type { PolpoEventMap } from "@polpo-ai/core";
 import { POLPO_PACKAGE_VERSION } from "../core/version.js";
 
+/** GET reads answered with an ETag and 304 (see conditionalGet in @polpo-ai/server). */
+const CONDITIONAL_GET_PATHS = /^\/api\/v1\/(tasks|missions|agents|skills|playbooks|templates|approvals|decisions|chat\/sessions|notifications|memory|config|counts|files\/list|logs)(\/|$)/;
+
 export interface AppOptions {
   apiKeys?: string[];
   corsOrigins?: string[];
@@ -234,7 +238,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
 
   // CORS before the rate limit: a 429 without CORS headers reaches a page on another origin as a
   // bare "Failed to fetch", and its Retry-After cannot be read.
-  const corsExposeHeaders = ["x-session-id", "x-user-message-id", "x-turn-id", "retry-after"];
+  // etag: a page on another origin (the dashboard on its dev port) reads it to revalidate with If-None-Match
+  const corsExposeHeaders = ["x-session-id", "x-user-message-id", "x-turn-id", "retry-after", "etag"];
   if (opts?.corsOrigins && opts.corsOrigins.length > 0) {
     app.use("*", cors({ origin: opts.corsOrigins, exposeHeaders: corsExposeHeaders, credentials: true }));
   } else {
@@ -252,6 +257,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       credentials: true,
     }));
   }
+
+  // Conditional GET on the main list/detail reads: a weak ETag (hash of the JSON body) and 304 when
+  // If-None-Match names it. Routes with their own ETag keep it; streams and files pass through.
+  app.use("/api/v1/*", conditionalGet({ match: (path) => CONDITIONAL_GET_PATHS.test(path) }));
 
   // ── Model relay for agent harnesses (public) ─────────────────────────
   // Computers' Claude Code / Codex / OpenCode reach their model through here with placeholders instead of the
@@ -1524,11 +1533,16 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     return c.json({ ok: true, data: await testRemoteProvider(id) });
   });
 
-  authed.route("/counts", countsRoutes(() => ({
-    getAllTasks: () => o.getStore().getAllTasks(),
-    getAllMissions: () => o.getAllMissions(),
-    getAgents: () => o.getAgents(),
-  })));
+  authed.route("/counts", countsRoutes(() => {
+    const store = o.getStore() as ReturnType<typeof o.getStore> & { countTasksByStatus?: () => Promise<Record<string, number>> };
+    return {
+      getAllTasks: () => store.getAllTasks(),
+      // SQLite/Postgres: tasks per status in one GROUP BY instead of loading every task
+      ...(typeof store.countTasksByStatus === "function" ? { countTasksByStatus: () => store.countTasksByStatus!() } : {}),
+      getAllMissions: () => o.getAllMissions(),
+      getAgents: () => o.getAgents(),
+    };
+  }));
 
   authed.route("/token-usage", tokenUsageRoutes(activePolpoDir, () => o.getRunStore()));
 
@@ -2319,6 +2333,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     getAgentMemory: (name: string) => o.getAgentMemory(name),
     saveAgentMemory: (name: string, content: string) => o.saveAgentMemory(name, content),
     getLogStore: () => o.getLogStore(),
+    listAgentNames: async () => (await o.getAgents()).map((a) => a.name),
   })));
 
   app.route("/api/v1", authed);

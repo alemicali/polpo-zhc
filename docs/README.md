@@ -16,6 +16,8 @@ Computers (a persistent machine per agent) are documented in [computers.md](comp
 
 The dashboard's look (instance default, per-browser customization, design tokens, the no-flash boot) is documented in [appearance.md](appearance.md); the MCP connector and its tools, every Configuration section included, in [mcp.md](mcp.md).
 
+Paging, tails and ETags in the REST API — opaque cursor pages on the list endpoints (`limit` / `cursor`), chat messages by window (`limit` / `before`), incremental task activity and log reads (`tail` / `after`), the memory overview, slim teams, task counts per status, and `ETag` / `If-None-Match` → 304 on the main reads — are documented in [api-pagination.md](api-pagination.md).
+
 The global search (⌘K in the dashboard, `GET /api/v1/search`, `polpo_search`) — what it finds, how it ranks, the full-text index on chat messages — is documented in [search.md](search.md).
 
 Decisions — `decide()`: typed judgments with probabilities (yes/no, choice, score, rank) from a decision model through Vercel AI Gateway and the shared gateway resolver, the decision log, mission and playbook decision nodes, the agents' `decide` tool and the suites' decision scorer — are documented in [decisions.md](decisions.md).

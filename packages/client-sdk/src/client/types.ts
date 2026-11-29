@@ -2066,6 +2066,72 @@ export interface TasksPageResponse<T = Task | TaskSlim> {
   hasMore: boolean;
 }
 
+/**
+ * A cursor page of a list endpoint (`limit`/`cursor` query params): the rows under the
+ * resource's key (`missions`, `sessions`, `approvals`, …), `nextCursor` (opaque: pass it back as
+ * `cursor`; `null` on the last page) and `hasMore`.
+ */
+export type CursorPage<K extends string, T> = { [key in K]: T[] } & { nextCursor: string | null; hasMore: boolean };
+
+/** `limit` (1–200) and `cursor` (the previous page's `nextCursor`; omit for the first page). */
+export interface CursorPageRequest {
+  limit?: number;
+  cursor?: string | null;
+}
+
+/**
+ * Entries of an append-only log read incrementally (task activity, log sessions): `cursor` is
+ * opaque, pass it as `after` to get only what was logged since. `total` (every entry) comes with
+ * a first load; `reset` means the cursor no longer applied and `entries` start over: replace, don't append.
+ */
+export interface LogTailPage<T> {
+  entries: T[];
+  cursor: string | null;
+  hasMore: boolean;
+  total?: number;
+  reset?: boolean;
+}
+
+/** `tail` (the last N, initial load), `after` (a previous `cursor`: only newer), `limit` (page cap). */
+export interface LogTailRequest {
+  tail?: number;
+  after?: string | null;
+  limit?: number;
+}
+
+/** Slim agent of `/agents?summary=true` and `/agents/teams?summary=true`. */
+export interface AgentSlim {
+  name: string;
+  role?: string;
+  model?: string;
+  team?: string;
+  reportsTo?: string;
+  talksTo?: unknown;
+  volatile?: boolean;
+  createdAt?: string;
+  identity?: { displayName?: string; title?: string; avatar?: string; company?: string; email?: string };
+  capabilities: { tools: number; skills: number; mcpServers: number };
+}
+
+/** GET /memory/agents: the shared memory and every agent's, previewed. */
+export interface MemoryPreview {
+  exists: boolean;
+  length: number;
+  preview: string;
+}
+export interface MemoryOverview {
+  shared: MemoryPreview;
+  agents: Array<MemoryPreview & { agent: string }>;
+}
+
+/** GET /counts. `tasksByStatus` with `{ byStatus: true }`. */
+export interface Counts {
+  tasks: number | null;
+  missions: number | null;
+  agents: number | null;
+  tasksByStatus?: Record<string, number> | null;
+}
+
 export interface TasksPageRequest {
   limit?: number;
   cursor?: string | null;

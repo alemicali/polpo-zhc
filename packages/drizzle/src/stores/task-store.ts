@@ -1,4 +1,4 @@
-import { inArray, eq, desc, asc, lt, and, sql, type SQL } from "drizzle-orm";
+import { inArray, eq, desc, asc, lt, and, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { TaskStore } from "@polpo-ai/core/task-store";
 import type {
@@ -345,8 +345,9 @@ export class DrizzleTaskStore implements TaskStore {
    *   relevance: the FTS5 virtual table `tasks_fts` on SQLite, the generated
    *   `search` tsvector column (GIN index) on PostgreSQL. Cursor is ignored
    *   because rank ordering and updated_at ordering are incompatible.
-   * - When `q` is empty, results are ordered by `updated_at DESC` and the
-   *   cursor is the `updated_at` of the last item from the previous page.
+   * - When `q` is empty, results are ordered by `updated_at DESC, id DESC`. `after` (the last
+   *   row's updatedAt and id) pages strictly past that row, so rows sharing a timestamp are
+   *   never skipped; the older `cursor` (a bare updatedAt) still pages with `updated_at < cursor`.
    * - status / group / assignTo filters are AND-combined with both modes.
    * - `hasMore` is determined by fetching `limit + 1` rows.
    * - If full-text search is unavailable (or `q` has no searchable token),
@@ -355,6 +356,7 @@ export class DrizzleTaskStore implements TaskStore {
   async getTasksPage(opts: {
     limit?: number;
     cursor?: string | null;
+    after?: { updatedAt: string; id?: string } | null;
     q?: string | null;
     status?: string | null;
     group?: string | null;
@@ -423,12 +425,18 @@ export class DrizzleTaskStore implements TaskStore {
     } else {
       // Cursor path.
       const where = [...filters];
-      if (opts.cursor) where.push(lt(t.updatedAt, opts.cursor));
+      if (opts.after?.id !== undefined) {
+        where.push(or(lt(t.updatedAt, opts.after.updatedAt), and(eq(t.updatedAt, opts.after.updatedAt), lt(t.id, opts.after.id)))!);
+      } else if (opts.after) {
+        where.push(lt(t.updatedAt, opts.after.updatedAt));
+      } else if (opts.cursor) {
+        where.push(lt(t.updatedAt, opts.cursor));
+      }
       const whereClause = where.length === 0 ? undefined
         : where.length === 1 ? where[0] : and(...where);
 
       const query = this.db.select().from(t)
-        .orderBy(desc(t.updatedAt))
+        .orderBy(desc(t.updatedAt), desc(t.id))
         .limit(fetchLimit);
       const finalQuery = whereClause ? query.where(whereClause) : query;
       rows = await finalQuery;
@@ -439,6 +447,16 @@ export class DrizzleTaskStore implements TaskStore {
     const tasks = data.map((r) => this.rowToTask(r));
     const nextCursor = hasMore && tasks.length > 0 ? tasks[tasks.length - 1].updatedAt : null;
     return { tasks, nextCursor, hasMore };
+  }
+
+  /** Tasks per status, counted in SQL (GROUP BY) instead of loading every task. */
+  async countTasksByStatus(): Promise<Record<string, number>> {
+    const t = this.schema.tasks;
+    const rows: Array<{ status: string; n: number | string }> = await this.db
+      .select({ status: t.status, n: sql<number>`count(*)` }).from(t).groupBy(t.status);
+    const out: Record<string, number> = {};
+    for (const row of rows) out[row.status] = Number(row.n);
+    return out;
   }
 
   /**

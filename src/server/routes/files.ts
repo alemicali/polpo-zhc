@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, wantsPage } from "@polpo-ai/server";
 import { resolve, relative, extname, basename, dirname, isAbsolute, sep } from "node:path";
 import { Readable } from "node:stream";
 import type { DirectVolume } from "../../storage/direct.js";
@@ -153,11 +154,12 @@ const listFilesRoute = createRoute({
   request: {
     query: z.object({
       path: z.string().optional().openapi({ description: "Directory path to list. Defaults to the project root.", example: ".polpo/output" }),
+      ...pageQuery,
     }),
   },
   responses: {
-    200: { content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } }, description: "Directory listing" },
-    400: { content: { "application/json": { schema: errorSchema } }, description: "Invalid or disallowed path" },
+    200: { content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } }, description: "Directory listing `{ path, entries }`. With `limit`/`cursor`: `{ path, entries, nextCursor, hasMore }` (folders first, then by name)." },
+    400: { content: { "application/json": { schema: errorSchema } }, description: "Invalid or disallowed path, or a `cursor` this listing did not return (INVALID_CURSOR)" },
     404: { content: { "application/json": { schema: errorSchema } }, description: "Path not found" },
   },
 });
@@ -231,6 +233,19 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       if (!rel.startsWith("..") && !isAbsolute(rel)) return rel || ".";
     }
     return fallback;
+  }
+
+  /** A directory listing, or a page of it when the request has `limit`/`cursor`. */
+  function listing(c: any, path: string, entries: Array<{ name: string; type: string }>) {
+    const query = c.req.valid("query");
+    if (!wantsPage(query)) return c.json({ ok: true, data: { path, entries } }, 200);
+    try {
+      const page = paginate(entries, { limit: parseLimit(query.limit, 100, 500), cursor: query.cursor, order: "asc", key: (e) => [e.type === "directory" ? 0 : 1, e.name] });
+      return c.json({ ok: true, data: { path, entries: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore } }, 200);
+    } catch (err) {
+      if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+      throw err;
+    }
   }
 
   // ── GET /roots — available root directories ──
@@ -342,7 +357,7 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
             ...(d.modifiedAt ? { modifiedAt: d.modifiedAt } : {}),
           }))
           .sort((a, b) => (a.type !== b.type ? (a.type === "directory" ? -1 : 1) : a.name.localeCompare(b.name)));
-        return c.json({ ok: true, data: { path: displayPathOf(resolve(direct.root, direct.key), reqPath), entries } }, 200);
+        return listing(c, displayPathOf(resolve(direct.root, direct.key), reqPath), entries);
       } catch (error) {
         return directFailure(c, error);
       }
@@ -386,7 +401,7 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       return !rel.startsWith("..") ? rel || "." : p;
     }, reqPath);
 
-    return c.json({ ok: true, data: { path: displayPath, entries } }, 200);
+    return listing(c, displayPath, entries);
   }) as any);
 
   // ── GET /read — stream file content (binary response) ──

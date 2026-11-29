@@ -32,6 +32,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-api-pagination-etags",
+    date: "2026-11-29",
+    kind: "improved",
+    title: "Liste più leggere per l'app: pagine, code dei log e risposte \"non cambiato\"",
+    summary: "Le liste si caricano a pagine, i log arrivano solo con le righe nuove e ciò che non è cambiato non viene riscaricato: l'app su telefono è più veloce e consuma meno dati.",
+    body: [
+      "- **Liste a pagine**: attività, missioni, chat, approvazioni, skill, playbook, notifiche e cartelle dei file si possono leggere a pagine, nell'ordine di sempre. Le attività aggiornate nello stesso istante non saltano più tra una pagina e l'altra.",
+      "- **Chat dal fondo**: i messaggi arrivano dagli ultimi, e scorrendo in su si caricano i precedenti.",
+      "- **Log e attività di un task**: prima le ultime righe, poi solo quelle nuove, senza riscaricare tutto a ogni aggiornamento.",
+      "- **Memoria degli agenti in un colpo solo**, con un'anteprima di ciascuna; i team possono arrivare con gli agenti in forma ridotta; i conteggi delle attività per stato senza leggerle tutte.",
+      "- **\"Non è cambiato niente\"**: le letture principali rispondono 304 quando i dati sono gli stessi dell'ultima volta. Senza i nuovi parametri l'API risponde come prima. Guida: docs/api-pagination.md.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-computer-images",
     date: "2026-11-29",
     kind: "new",

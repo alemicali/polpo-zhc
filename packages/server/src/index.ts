@@ -40,6 +40,10 @@ export { sessionLeases, MAX_LEASE_MS } from "./session-lease.js";
 export { internalCallHeaders, isInternalCall, INTERNAL_CALL_HEADER, trustedApiCallHeaders, isTrustedApiCall, TRUSTED_API_CALL_HEADER } from "./internal-call.js";
 export { TurnScheduler, SessionBusyError, createTurnScheduler, type TurnSchedulerDeps, type TurnOutcome, type TurnStartReason, type CarriedSteer, type SendNowResult } from "./turn-scheduler.js";
 
+// Conditional GET (ETag / If-None-Match → 304) and cursor pagination shared by the list endpoints
+export { buildETag, buildWeakETag, conditionalGet, contentFingerprint, handleConditional, ifNoneMatchMatches, quickFingerprint } from "./etag.js";
+export { compareKeys, decodeCursor, encodeCursor, idOf, InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, timeOf, wantsPage, type CursorKey, type Page, type PageOptions } from "./pagination.js";
+
 // Dependency types
 export type {
   TaskRouteDeps,

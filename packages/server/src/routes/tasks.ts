@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { CreateTaskSchema, UpdateTaskSchema } from "../schemas.js";
-import { buildETag, handleConditional, quickFingerprint } from "../etag.js";
+import { buildETag, contentFingerprint, handleConditional } from "../etag.js";
+import { compareKeys, decodeCursor, encodeCursor } from "../pagination.js";
 import { summarizeTaskRun } from "@polpo-ai/core/run-context";
 import { taskFailure } from "@polpo-ai/core/task-failure";
 import { taskSkip } from "@polpo-ai/core/task-skip";
@@ -35,7 +36,7 @@ const listTasksRoute = createRoute({
         description: "Page size (default 50, max 200). Presence triggers the paginated response shape `{ tasks, nextCursor, hasMore }`.",
       }),
       cursor: z.string().optional().openapi({
-        description: "ISO timestamp from a previous page's `nextCursor`. Returns tasks with `updated_at < cursor`. Ignored when `q` is set.",
+        description: "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped). A bare ISO timestamp (the older cursor form) is still accepted. Ignored when `q` is set. 400 INVALID_CURSOR when it is neither.",
       }),
       q: z.string().optional().openapi({
         description: "Full-text search across task title and description. Uses SQLite FTS5 with prefix matching. When set, results are ranked by relevance and `cursor` is ignored.",
@@ -52,7 +53,7 @@ const listTasksRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE)",
+      description: "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
     },
     304: {
       description: "Not modified — client has the current list per ETag",
@@ -524,18 +525,34 @@ export function taskRoutes(getDeps: () => {
     const usePagination = limit !== undefined || cursor !== undefined || q !== undefined;
     if (usePagination) {
       const parsedLimit = limit ? Math.max(1, Math.min(200, parseInt(limit, 10) || 50)) : 50;
+      // Cursor: opaque [updatedAt, id] (newest first, id breaks ties), or a bare ISO timestamp
+      // from before the id tiebreak (`updated_at < cursor`, as it used to page).
+      let after: { updatedAt: string; id?: string } | undefined;
+      if (cursor && !q) {
+        const key = decodeCursor(cursor);
+        if (key && typeof key[0] === "string") after = { updatedAt: key[0], ...(key[1] !== undefined ? { id: String(key[1]) } : {}) };
+        else if (!Number.isNaN(Date.parse(cursor))) after = { updatedAt: cursor };
+        else return c.json({ ok: false, error: `cursor "${cursor}" is not a cursor this list returned (pass the previous page's nextCursor)`, code: "INVALID_CURSOR" }, 400);
+      }
+      /** Strictly after the cursor in (updatedAt DESC, id DESC) order. */
+      const pastCursor = (t: any) => !after || (after.id === undefined
+        ? (t.updatedAt ?? "") < after.updatedAt
+        : compareKeys([t.updatedAt ?? "", t.id ?? ""], [after.updatedAt, after.id]) < 0);
       let page: { tasks: any[]; nextCursor: string | null; hasMore: boolean };
 
       const taskStore = deps.taskStore as { getTasksPage?: (opts: any) => Promise<any> };
       if (typeof taskStore.getTasksPage === "function") {
         page = await taskStore.getTasksPage({
           limit: parsedLimit,
-          cursor: cursor ?? null,
+          cursor: after && after.id === undefined ? after.updatedAt : null,
+          ...(after && after.id !== undefined ? { after } : {}),
           q: q ?? null,
           status: status ?? null,
           group: group ?? null,
           assignTo: assignTo ?? null,
         });
+        // a store that does not know `after` yet: page in memory on what it returned
+        if (after?.id !== undefined && page.tasks.some((t: any) => !pastCursor(t))) page = { ...page, tasks: page.tasks.filter(pastCursor) };
       } else {
         // Fallback: fetch everything, filter + sort in memory.
         let all = await deps.taskStore.getAllTasks();
@@ -549,18 +566,17 @@ export function taskRoutes(getDeps: () => {
             (t.description ?? "").toLowerCase().includes(needle)
           );
         }
-        // Newest-updated first; cursor filter is `updated_at < cursor`.
-        all.sort((a: any, b: any) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
-        if (cursor) all = all.filter((t: any) => (t.updatedAt ?? "") < cursor);
+        // Newest-updated first, id breaks ties; keep what comes after the cursor.
+        all.sort((a: any, b: any) => compareKeys([b.updatedAt ?? "", b.id ?? ""], [a.updatedAt ?? "", a.id ?? ""]));
+        if (after) all = all.filter(pastCursor);
         const sliced = all.slice(0, parsedLimit + 1);
         const hasMore = sliced.length > parsedLimit;
         const tasks = hasMore ? sliced.slice(0, parsedLimit) : sliced;
-        page = {
-          tasks,
-          nextCursor: hasMore && tasks.length > 0 ? tasks[tasks.length - 1].updatedAt : null,
-          hasMore,
-        };
+        page = { tasks, nextCursor: null, hasMore };
       }
+      // the next page starts after the last task returned (opaque: its updatedAt and id)
+      const last = page.tasks[page.tasks.length - 1];
+      page = { ...page, nextCursor: page.hasMore && last && !q ? encodeCursor([last.updatedAt ?? "", last.id ?? ""]) : (q ? page.nextCursor : null) };
 
       // updatedSince: newest-updated first, so the first older task ends the list (no more pages)
       if (since) {
@@ -572,14 +588,11 @@ export function taskRoutes(getDeps: () => {
       // Same slim projection used in the legacy path.
       const wantSlim = summary === "true" || slim === "true";
       const projected = wantSlim ? page.tasks.map((t: any) => projectSlim(t)) : page.tasks.map((t: any) => withNotReachedTask(t));
-      return c.json({
-        ok: true,
-        data: {
-          tasks: projected,
-          nextCursor: page.nextCursor,
-          hasMore: page.hasMore,
-        },
-      });
+      const data = { tasks: projected, nextCursor: page.nextCursor, hasMore: page.hasMore };
+      // Conditional GET on a page too: a client re-polling page one gets 304 while nothing moved.
+      const etag = buildETag(contentFingerprint(data));
+      if (handleConditional(c, etag)) return c.body(null, 304);
+      return c.json({ ok: true, data });
     }
 
     // ── Legacy path (backward compat) ─────────────────────────────────
@@ -598,7 +611,7 @@ export function taskRoutes(getDeps: () => {
     // Conditional GET — return 304 if the client already has this exact list.
     // Fingerprint runs on the (possibly filtered & slimmed) array so different
     // query combinations get distinct ETags.
-    const etag = buildETag(quickFingerprint(tasks));
+    const etag = buildETag(contentFingerprint(tasks));
     if (handleConditional(c, etag)) return c.body(null, 304);
 
     return c.json({ ok: true, data: tasks });

@@ -8,7 +8,8 @@ import {
   AddMissionTeamMemberSchema, UpdateMissionTeamMemberSchema,
   UpdateMissionNotificationsSchema,
 } from "../schemas.js";
-import { buildETag, handleConditional, quickFingerprint } from "../etag.js";
+import { buildETag, contentFingerprint, handleConditional } from "../etag.js";
+import { idOf, InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, timeOf, wantsPage } from "../pagination.js";
 
 // ── Route definitions ─────────────────────────────────────────────────
 
@@ -25,12 +26,18 @@ const listMissionsRoute = createRoute({
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
         description: "Alias for `summary=true`. Returns a slim projection (id, name, status, schedule, deadline, endDate, qualityThreshold, budgetUsd, pauseReason, owner, origin, cost, timestamps, taskCount, promptPreview).",
       }),
+      status: z.string().optional().openapi({ description: "Only missions in this status (paged mode only)." }),
+      ...pageQuery,
     }),
   },
   responses: {
     200: {
-      content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.array(z.any()) }) } },
-      description: "List of missions, each with a compact `cost` (usd, tokens, runs, partial, budgetUsd, overBudget)",
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
+      description: "List of missions, each with a compact `cost` (usd, tokens, runs, partial, budgetUsd, overBudget). With `limit`/`cursor`: `{ missions, nextCursor, hasMore }`, newest-updated first (id breaks ties).",
+    },
+    400: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+      description: "`cursor` is not one this list returned (INVALID_CURSOR)",
     },
     304: {
       description: "Not modified — client has the current list per ETag",
@@ -428,8 +435,27 @@ export function missionRoutes(getDeps: () => {
     // every mission with its compact cost (cost.usd, tokens, runs, budget)
     const costs = deps.getMissionCostSummaries ? await deps.getMissionCostSummaries(listed).catch(() => undefined) : undefined;
     const all = costs ? listed.map((m: any) => (costs[m.id] ? { ...m, cost: costs[m.id] } : m)) : listed;
-    const { summary, slim } = c.req.valid("query");
+    const query = c.req.valid("query");
+    const { summary, slim } = query;
     const wantSlim = summary === "true" || slim === "true";
+    /** The list as is, or a page of it (newest-updated first, id tiebreak) — with its ETag. */
+    const respond = (rows: any[]) => {
+      if (wantsPage(query)) {
+        const filtered = query.status ? rows.filter((m) => m.status === query.status) : rows;
+        let page;
+        try {
+          page = paginate(filtered, { limit: parseLimit(query.limit), cursor: query.cursor, key: (m) => [timeOf(m), idOf(m)] });
+        } catch (err) {
+          if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+          throw err;
+        }
+        const data = { missions: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore };
+        if (handleConditional(c, buildETag(contentFingerprint(data)))) return c.body(null, 304);
+        return c.json({ ok: true, data }, 200);
+      }
+      if (handleConditional(c, buildETag(contentFingerprint(rows)))) return c.body(null, 304);
+      return c.json({ ok: true, data: rows }, 200);
+    };
 
     // Slim projection: drops `data` (stringified JSON of all tasks — the
     // single biggest field per mission, regularly multi-KB) and the full
@@ -464,14 +490,10 @@ export function missionRoutes(getDeps: () => {
           ...(promptStr ? { promptPreview: promptStr.length > 200 ? promptStr.slice(0, 200) : promptStr } : {}),
         };
       });
-      const etag = buildETag(quickFingerprint(slim));
-      if (handleConditional(c, etag)) return c.body(null, 304);
-      return c.json({ ok: true, data: slim });
+      return respond(slim);
     }
 
-    const etag = buildETag(quickFingerprint(all));
-    if (handleConditional(c, etag)) return c.body(null, 304);
-    return c.json({ ok: true, data: all });
+    return respond(all);
   });
 
   // GET /missions/resumable — list resumable missions
