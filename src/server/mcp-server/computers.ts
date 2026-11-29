@@ -20,8 +20,17 @@ type Computer = {
   id: string; name: string; kind: string; status: string; builtin?: boolean; snapshot?: string; image?: string; template?: string;
   lastUsedAt?: string; uptimeMinutes?: number; lastError?: string; agents?: Array<{ name: string; isDefault: boolean }>;
   lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number }; desktop?: { size?: string }; note?: string;
-  lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string;
+  lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string; warning?: string;
+  imageRef?: { image: string; version?: string };
+  registryImage?: { image: string; name?: string; requested: string; version?: string; providerName?: string; target?: string; build?: { status: string }; production?: string; newer?: string; warning?: string };
 };
+
+/** "image python-data 1.2.0 (newer 1.3.0 published)" */
+function registryLine(c: Computer): string {
+  const r = c.registryImage;
+  if (!r) return c.imageRef ? `image ${c.imageRef.image} ${c.imageRef.version ?? "latest"}` : "";
+  return `image ${r.image} ${r.version ?? r.requested}${r.requested === "latest" ? " (latest)" : ""}${r.build ? ` [${r.build.status} on its provider]` : ""}${r.newer ? ` (newer ${r.newer} published)` : ""}`;
+}
 
 /** A provider webhook delivery, as the event log keeps it (sandbox/computer-webhook-events.ts). */
 type WebhookEvent = {
@@ -55,7 +64,7 @@ function snapshotLine(s: NonNullable<Computer["lastSnapshot"]>): string {
 const computerItem = z.object({ id: z.string(), name: z.string(), kind: z.string(), status: z.string() }).passthrough();
 
 const line = (c: Computer) => {
-  const image = c.snapshot ? `snapshot ${c.snapshot}` : c.image ? `image ${c.image}` : c.template ? `template ${c.template}` : "";
+  const image = c.imageRef ? registryLine(c) : c.snapshot ? `snapshot ${c.snapshot}` : c.image ? `image ${c.image}` : c.template ? `template ${c.template}` : "";
   const users = (c.agents ?? []).map((a) => `${a.name}${a.isDefault ? " (default)" : ""}`).join(", ");
   return `- ${c.id}${c.builtin ? " (this server)" : ` "${c.name}"`} [${c.kind}${image ? `, ${image}` : ""}]: ${c.status}${c.status === "hibernated" ? " (resumes in a few seconds on its next use)" : c.status === "deleted" ? " (deleted at the provider: its next use makes a new machine from the image)" : ""}`
     + `${c.lastUsedAt ? `, last used ${c.lastUsedAt}` : ""}${c.uptimeMinutes ? `, ${c.uptimeMinutes} min running so far` : ""}`
@@ -123,6 +132,12 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       const m = c.machine;
       const size = m.resources ? [m.resources.cpus ? `${m.resources.cpus} CPU` : "", m.resources.memoryMb ? `${m.resources.memoryMb} MB memory` : "", m.resources.diskMb ? `${m.resources.diskMb} MB disk` : ""].filter(Boolean).join(", ") : "";
       lines.push(`New machine from: ${m.snapshot ? `snapshot ${m.snapshot}` : m.image ? `image ${m.image}` : m.template ? `template ${m.template}` : "the provider's default"}${m.region ? `, region ${m.region}` : ""}${size ? `, ${size}` : ""}`);
+    }
+    if (c.registryImage) {
+      const r = c.registryImage;
+      lines.push(`Computer image: ${r.name ? `${r.name} ` : ""}[${r.image}] ${r.version ?? "?"}${r.requested === "latest" ? " (follows production)" : " (pinned)"}${r.providerName ? ` → ${r.providerName}` : ""}`
+        + `${r.build ? `, ${r.build.status} on ${r.target}` : r.target ? `, not built on ${r.target}` : ""}${r.newer ? `; a newer version is published: ${r.newer} (point imageRef at it and reset to use it)` : ""}`);
+      if (r.warning) lines.push(`Warning: ${r.warning}`);
     }
     if (c.idleStopAt) lines.push(`${c.status === "running" && c.hibernate ? "Hibernates" : "Stops"} by itself at ${c.idleStopAt} unless used`);
     if (c.kind === "daytona" || c.kind === "e2b") lines.push(`Desktop: ${c.desktop?.size ?? "1280x800"} (XFCE)`);
@@ -238,7 +253,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     title: "Create or change a computer",
     description: "Create a computer (a persistent machine for agents) or change one. Its machine is created on first use or with start: true, "
       + "stops (or pauses) after lifecycle.idleStopMinutes without use (default 15) and is never deleted automatically. Image, snapshot, "
-      + "template and size apply to a new machine (reset); so does the network, except on Daytona v2 where it applies at the next start or wake "
+      + "template, imageRef (a computer image of the registry: polpo_computer_images_list) and size apply to a new machine (reset); so does the network, except on Daytona v2 where it applies at the next start or wake "
       + "(and v2 allowlists take host names only: IP addresses are refused). Allowlist entries are checked when saved. Make it an agent's default with polpo_agent_update defaultComputer. "
       + "Ask the person first: a running machine costs money.",
     inputSchema: {
@@ -249,6 +264,10 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       snapshot: z.string().nullable().optional().describe("Daytona snapshot (default: the instance's; its class decides container or linux-vm)"),
       image: z.string().nullable().optional().describe("Daytona Docker image instead of a snapshot (sized by resources)"),
       template: z.string().nullable().optional().describe("E2B template (default: the instance's)"),
+      imageRef: z.object({
+        image: z.string().min(1).describe("A computer image id (polpo_computer_images_list)"),
+        version: z.string().optional().describe("A published version, e.g. 1.2.0 (default: latest = the image's production version)"),
+      }).nullable().optional().describe("A computer image from the registry instead of image / snapshot / template: it resolves to that version's build on the computer's provider (Daytona v2 image, Daytona v0 snapshot, E2B template). Build it there first (polpo_computer_image_build)"),
       resources: z.object({ cpus: z.number().positive().optional(), memoryMb: z.number().positive().optional(), diskMb: z.number().positive().optional() }).nullable().optional()
         .describe("CPU, memory and disk (Daytona with an image; snapshots and E2B templates have a fixed size)"),
       lifecycle: z.object({
@@ -275,7 +294,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       const r = await apiSend(deps, "PATCH", `/computers/${enc(id)}`, patch);
       if (!r.ok) return apiError(r, `Changing computer ${id}`);
       const c = r.data as Computer;
-      return ok(`Changed computer ${id}.${c.note ? ` Note: ${c.note}.` : ""}\n${line(c)}`, { computer: c, created: false });
+      return ok(`Changed computer ${id}.${c.note ? ` Note: ${c.note}.` : ""}${c.warning ? `\nWarning: ${c.warning}.` : ""}\n${line(c)}`, { computer: c, created: false });
     }
     if (cur.status !== 404) return apiError(cur, `Reading computer ${id}`);
     if (!fields.kind) return fail(`There is no computer "${id}" yet: give kind (daytona, e2b or host) to create it.`);
@@ -283,7 +302,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     const r = await apiSend(deps, "POST", "/computers", body);
     if (!r.ok) return apiError(r, `Creating computer ${id}`);
     const c = r.data as Computer;
-    return ok(`Created computer ${id}${start ? " and started it" : " (its machine is created on first use)"}. Make it an agent's default with polpo_agent_update defaultComputer.\n${line(c)}`, { computer: c, created: true });
+    return ok(`Created computer ${id}${start ? " and started it" : " (its machine is created on first use)"}. Make it an agent's default with polpo_agent_update defaultComputer.${c.warning ? `\nWarning: ${c.warning}.` : ""}\n${line(c)}`, { computer: c, created: true });
   });
 
   tool("computers", "polpo_computer_control", {

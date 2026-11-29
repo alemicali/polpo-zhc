@@ -28,6 +28,7 @@ const WIDGETS = {
   "coding-card": { constant: "CODING_CARD_HTML", css: ["agent-card/style.css", "coding-card/style.css"] },
   "wabiz-card": { constant: "WABIZ_CARD_HTML", css: ["agent-card/style.css", "wabiz-card/style.css"] },
   "computer-card": { constant: "COMPUTER_CARD_HTML", css: ["agent-card/style.css", "computer-card/style.css"] },
+  "computer-image-card": { constant: "COMPUTER_IMAGE_CARD_HTML", css: ["agent-card/style.css", "computer-image-card/style.css"] },
 };
 
 async function widgetHtml(name, sheets) {

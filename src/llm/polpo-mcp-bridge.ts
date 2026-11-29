@@ -17,6 +17,7 @@ import type { ApiResponse, McpDeps, Register, ToolExtra, ToolSpec } from "../ser
 import { registerHarnessTools } from "../server/mcp-server/harnesses.js";
 import { registerSetupTools } from "../server/mcp-server/setup.js";
 import { registerComputerTools } from "../server/mcp-server/computers.js";
+import { registerComputerImageTools } from "../server/mcp-server/computer-images.js";
 import { registerWaBusinessTools } from "../server/mcp-server/whatsapp-business.js";
 import { registerConnectorTools } from "../server/mcp-server/connectors.js";
 import { registerMcpServerTools } from "../server/mcp-server/mcp-servers.js";
@@ -97,6 +98,17 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_computer_desktop", name: "computer_desktop", group: "computers" },
   { mcp: "polpo_computer_takeover", name: "computer_takeover", group: "computers" },
   { mcp: "polpo_computer_release", name: "computer_release", group: "computers" },
+  // Computer images: the versioned registry of ready-made machine images, built per provider
+  { mcp: "polpo_computer_images_list", name: "computer_images_list", group: "computers" },
+  { mcp: "polpo_computer_image_get", name: "computer_image_get", group: "computers" },
+  { mcp: "polpo_computer_image_save", name: "computer_image_save", group: "computers" },
+  { mcp: "polpo_computer_image_publish", name: "computer_image_publish", group: "computers" },
+  { mcp: "polpo_computer_image_versions", name: "computer_image_versions", group: "computers" },
+  { mcp: "polpo_computer_image_diff", name: "computer_image_diff", group: "computers" },
+  { mcp: "polpo_computer_image_rollback", name: "computer_image_rollback", group: "computers" },
+  { mcp: "polpo_computer_image_build", name: "computer_image_build", group: "computers" },
+  { mcp: "polpo_computer_image_builds", name: "computer_image_builds", group: "computers" },
+  { mcp: "polpo_computer_image_delete", name: "computer_image_delete", group: "computers" },
   // Appearance
   { mcp: "polpo_branding_get", name: "branding_get", group: "appearance" },
   { mcp: "polpo_branding_update", name: "branding_update", group: "appearance" },
@@ -311,6 +323,8 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_benchmark_show: "benchmark_get",
   // the trigger card (an MCP App): trigger_get and trigger_deliveries have the same
   polpo_trigger_show: "trigger_get",
+  // the computer image card (an MCP App): computer_images_list and computer_image_get have the same (layers, versions, builds)
+  polpo_computer_image_show: "computer_image_get",
   // the decision card (an MCP App): decide and decisions answer with the same (answers, probabilities)
   polpo_decision_show: "decisions",
   // the media card (an MCP App): image_generate and media_log answer with the same (the images, their provenance)
@@ -467,7 +481,7 @@ function capture(): Map<string, Captured> {
     if (wanted.has(name)) out.set(name, { spec: spec as unknown as ToolSpec<z.ZodRawShape>, handler: handler as unknown as Captured["handler"] });
   };
   for (const register of [
-    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerComputerTools, registerConfigTools,
+    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerComputerTools, registerComputerImageTools, registerConfigTools,
     registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,

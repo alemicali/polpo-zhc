@@ -113,7 +113,7 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     prefixes: ["browser_"], names: ["egress_status"],
   },
   {
-    id: "computers", label: "Computers (persistent machines: create or change with lifecycle, network, egress; start, stop, restart, reset, delete; hibernation) and sandboxes",
+    id: "computers", label: "Computers (persistent machines: create or change with lifecycle, network, egress; start, stop, restart, reset, delete; hibernation), computer images (versioned ready-made machine images: draft, publish, diff, rollback, build per provider) and sandboxes",
     prefixes: ["computer_"], names: ["computers_list", "sandbox_status"],
   },
   {
