@@ -6,6 +6,7 @@
  */
 
 import {
+  Coins,
   FileCode,
   FilePlus,
   FileEdit,
@@ -87,6 +88,7 @@ export function getToolMeta(name: string): ToolMeta {
   if (n.startsWith("data_")) return { icon: Database, ...kind(9) };
   if (n.startsWith("artifact_")) return { icon: Shapes, ...kind(4) };
   if (n === "decide") return { icon: Scale, ...kind(8) };
+  if (n === "report_cost") return { icon: Coins, ...kind(4) };
   if (n === "send_notification") return { icon: BellRing, ...kind(1) };
   if (n === "request_computer_takeover") return { icon: Hand, ...kind(7) };
   if (n.startsWith("dep_") || n === "bulk_rename") return { icon: Package, ...kind(5) };
@@ -141,6 +143,7 @@ export const toolCategories: ToolCategory[] = [
   { prefix: "vault_create_login", label: "Create logins", tools: "vault_create_login (sign up for a site: a login in its own vault with a password Polpo generates, filled with browser_fill from_vault; the agent never sees it)", icon: KeyRound, color: kind(5).color },
   { prefix: "run_with_vault", label: "Vault commands", tools: "run_with_vault (agents on Claude Code / Codex / OpenCode: one command on its computer with vault secrets as environment variables, shown as *** in the output; bash in allowedTools grants it too)", icon: KeyRound, color: kind(5).color, grantedBy: ["bash"] },
   { prefix: "decide", label: "Decisions", tools: "decide (typed judgments with probabilities from the decision model: yes/no, choice, score, rank)", icon: Scale, color: kind(8).color },
+  { prefix: "report_cost", label: "Cost reports", tools: "report_cost (record external spend — a paid API call, a lookup, a generated asset — linked to its task and mission, on the Costs page)", icon: Coins, color: kind(4).color },
 ];
 
 /** Is a tool category on for these allowedTools (its prefix, or a tool that grants it)? */

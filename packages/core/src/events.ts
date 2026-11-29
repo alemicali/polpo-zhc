@@ -450,6 +450,35 @@ export interface PolpoEventMap {
     status: "ok" | "error";
     error?: string;
   };
+  /**
+   * A budget reached one of its alert thresholds (settings.costs.thresholds, default 80% and 100%):
+   * the instance's monthly budget (metered spend this month) or a mission's (Mission.budgetUsd).
+   * Each threshold fires once per budget and period (a month, or the mission's budget value).
+   */
+  "costs:budget-threshold": {
+    scope: "instance" | "mission";
+    /** The threshold reached, a fraction of the budget (0.8, 1). */
+    threshold: number;
+    spentUsd: number;
+    budgetUsd: number;
+    /** spent / budget. */
+    used: number;
+    /** instance: the month, YYYY-MM. */
+    period?: string;
+    missionId?: string;
+    name?: string;
+  };
+  /** An external cost was reported (an API call, a lookup, a generated asset...) by an agent, a script or a person. */
+  "costs:reported": {
+    id: string;
+    source: string;
+    amountUsd: number;
+    estimated?: boolean;
+    taskId?: string;
+    missionId?: string;
+    agent?: string;
+    reportedBy?: string;
+  } & EventOrigin;
   /** A mission's image node is generating, made its image, or failed. */
   "media:node": {
     group: string;

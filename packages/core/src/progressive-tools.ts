@@ -166,6 +166,10 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     prefixes: ["image_"], names: ["media_log", "media_status"],
   },
   {
+    id: "costs", label: "Costs: where the money goes — spend of a period by agent, mission, mission group (lead / site prefix), playbook, phase, engine, model, computer; subscriptions (estimated list price, not billed) and compute estimates apart; external costs (list, report one: an API call, a lookup); the monthly and mission budgets with alert thresholds; compute rates",
+    prefixes: ["costs_", "cost_"],
+  },
+  {
     id: "coding", label: "Coding chats: Claude Code or Codex sessions in a git worktree of the Coding app, on the person's own CLI account (start one in a worktree and ask it to do something, send messages, read the transcript, stop, approve or deny risky actions the person decided on)",
     prefixes: ["coding_chat"],
   },

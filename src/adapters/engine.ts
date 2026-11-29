@@ -64,6 +64,7 @@ import { getArtifactStore } from "../server/artifact-runtime.js";
 import { createStorageAgentTools } from "../tools/storage-tools.js";
 import { createCompanyBrainAgentTools } from "../tools/company-brain-tools.js";
 import { createDecisionTools } from "../tools/decision-tools.js";
+import { createCostTools } from "../tools/cost-tools.js";
 import { createAgentNotifyTools } from "../tools/notify-tools.js";
 import { COMPUTER_TAKEOVER_TOOL, createComputerTakeoverTools } from "../tools/computer-takeover-tools.js";
 import { computerTakeoverFor } from "../core/computer-takeover.js";
@@ -1164,6 +1165,10 @@ export async function buildAgentToolset(o: {
     // server over the socket (ctx.decide); in the server process the instance's service directly.
     allTools.push(...createDecisionTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools,
       o.task ? { taskId: o.task.id, ...(ctx.runId ? { runId: ctx.runId } : {}) } : {}, ctx.decide));
+    // report_cost: external spend linked to the task and its mission (allowedTools "report_cost"); the
+    // runner shares this machine's .polpo, so it appends to the file the server reads
+    allTools.push(...createCostTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools,
+      o.task ? { taskId: o.task.id, ...(o.task.missionId ? { missionId: o.task.missionId } : {}) } : {}));
     // the results of the tasks it depends on and of its mission's tasks (read fresh from the task store)
     if (wantsTaskResultTools(o.task)) {
       const taskPolpoDir = ctx.polpoDir;
