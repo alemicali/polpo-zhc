@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-computer-images",
+    date: "2026-11-29",
+    kind: "new",
+    title: "Immagini per i computer: macchine già pronte, con versioni",
+    summary: "Prepara un'immagine con quello che i tuoi agenti installano ogni volta: ogni nuova macchina lo ha già, su Daytona v2, Daytona v0 ed E2B.",
+    body: [
+      "- **Computer → Immagini**: un'immagine è il runner di Polpo (Chrome, desktop, rclone, Tailscale, node, pnpm restano sempre inclusi) più i tuoi pacchetti apt, pip e npm e i passi in più, ognuno con il **perché** è lì.",
+      "- **Versioni come per le skill**: bozza, pubblica con numero suggerito e nota, confronto tra due versioni (pacchetti aggiunti, tolti, con versione diversa, note cambiate), torna indietro, ripristina una versione nella bozza.",
+      "- **Si costruisce su ogni provider**: per ogni versione un pulsante **Crea** per Daytona v2, Daytona v0 ed E2B, con stato (in coda, in costruzione, pronta, fallita), orari e log. Usa le chiavi del provider di questa istanza, mai mostrate.",
+      "- **I computer la usano**: nella finestra del computer scegli l'immagine e la versione (vuota: sempre l'ultima pubblicata). Se quella versione non è ancora pronta sul suo provider te lo dice; la pagina del computer mostra immagine, versione e se ce n'è una più nuova. Vale per la prossima macchina (Reset).",
+      "- Anche da API, MCP (`polpo_computer_image_*` e la scheda `polpo_computer_image_show`), nella chat con Polpo e nell'SDK React (`useComputerImages`, `useComputerImage`). Guida: docs/computer-images.md.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri le immagini", to: "/computers/images" },
+  },
+  {
     id: "2026-11-28-storage-direct-browsing",
     date: "2026-11-28",
     kind: "improved",
