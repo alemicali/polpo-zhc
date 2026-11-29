@@ -36,3 +36,11 @@ export function parseTaskTab(value: string | null | undefined): TaskDetailTab | 
   if (value === "assessment" || value === "rules") return value;
   return undefined;
 }
+
+/**
+ * The tab a task opens on when the link names none: Execution while it runs (what you came to
+ * watch), Details for every other status.
+ */
+export function defaultTaskTab(status: string | undefined): TaskDetailTab {
+  return status === "in_progress" ? "execution" : "details";
+}

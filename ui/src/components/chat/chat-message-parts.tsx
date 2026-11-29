@@ -7,8 +7,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { ChatAttachments } from "@/components/chat-attachments";
 import { CollapsibleUserMessage } from "@/components/shared/collapsible-user-message";
-import { MentionText } from "@/components/ai-elements/mention-popover";
-import { MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { MessageContent, MessageResponse, UserMessageMarkdown } from "@/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { ToolCallGroup, ToolInvocation } from "@/components/ai-elements/tool";
 import { WidgetCard, WidgetPendingCard } from "@/components/widget-card";
@@ -21,7 +20,7 @@ import { pendingApprovalIds } from "@/lib/approvals";
 import { cn } from "@/lib/utils";
 import type { MessageSegment, ToolCallInfo, WidgetRenderData } from "@/hooks/use-polpo";
 
-/** The user's message: the primary-coloured bubble, attachments on top, long text clipped. */
+/** The user's message: the primary-coloured bubble, attachments on top, Markdown text, long text clipped. */
 export function ChatUserBubble({
   text,
   attachments,
@@ -38,7 +37,7 @@ export function ChatUserBubble({
     <div className={cn("rounded-2xl rounded-br-sm bg-primary text-primary-foreground px-4 py-2.5", className)} data-testid="chat-user-bubble">
       <ChatAttachments attachments={attachments} />
       <CollapsibleUserMessage text={text}>
-        {children ?? <MentionText text={text} variant="inverted" />}
+        {children ?? <UserMessageMarkdown text={text} />}
       </CollapsibleUserMessage>
     </div>
   );

@@ -92,7 +92,7 @@ import { TaskPauseControl, TaskPausedBanner } from "@/components/tasks/task-paus
 import { TaskChatView } from "@/components/tasks/task-chat-view";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { groupActivityRuns, type ActivityRunGroup } from "@/lib/task-transcript";
-import { parseExecutionView, parseTaskTab, readExecutionView, writeExecutionView, type TaskDetailTab, type TaskExecutionView } from "@/lib/task-execution-view";
+import { defaultTaskTab, parseExecutionView, parseTaskTab, readExecutionView, writeExecutionView, type TaskDetailTab, type TaskExecutionView } from "@/lib/task-execution-view";
 import { directionSentMessage, sendTaskDirection, taskSteering } from "@/hooks/use-task-steering";
 import { useComputers } from "@/hooks/use-computers";
 import { toast } from "sonner";
@@ -870,6 +870,12 @@ export function TaskDetailPage() {
     }
   };
 
+  // The tab the page opens on (no ?tab=) follows the status the task had when it was opened, and
+  // stays put while the page is open: a run that ends doesn't pull the reader off Execution, nor
+  // one that starts off Details. Another task (navigation) gets its own.
+  const [openedOn, setOpenedOn] = useState<{ taskId: string; tab: TaskDetailTab } | null>(null);
+  if (task && openedOn?.taskId !== task.id) setOpenedOn({ taskId: task.id, tab: defaultTaskTab(task.status) });
+
   // ── File preview state ──
   const { previewState, openPreview, closePreview } = useFilePreview();
   // the run card shows the computer's live status (cached state: no provider call)
@@ -913,11 +919,13 @@ export function TaskDetailPage() {
   const isReviewing = task.status === "review" || isAssessing;
   const showAssessmentTab = (!!assessment && hasExplorationData) || isReviewing;
 
-  // ?tab= deep links (older links: detail, activity); the assessment tab only while it exists
+  // ?tab= deep links (older links: detail, activity); the assessment tab only while it exists.
+  // Without one: Execution for a running task, Details otherwise (as it was when opened).
   const requestedTab = parseTaskTab(searchParams.get("tab"));
+  const openingTab = openedOn?.taskId === task.id ? openedOn.tab : defaultTaskTab(task.status);
   const activeTab: TaskDetailTab = requestedTab === "assessment" && !showAssessmentTab
     ? "details"
-    : requestedTab ?? (showAssessmentTab ? "assessment" : "details");
+    : requestedTab ?? openingTab;
   const setTab = (value: string) => {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
@@ -999,7 +1007,9 @@ export function TaskDetailPage() {
 
       {/* Content — tabs: Assessment (conditional) | Details | Execution | Rules */}
       <Tabs value={activeTab} onValueChange={setTab} className="flex flex-col flex-1 min-h-0">
-        <TabsList className="shrink-0 w-fit max-w-full overflow-x-auto">
+        {/* The bar never scrolls vertically (overflow-x alone makes overflow-y auto too): on a
+            narrow screen it scrolls sideways; only the tab content below scrolls. */}
+        <TabsList className="shrink-0 w-fit max-w-full justify-start overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>[data-slot=tabs-trigger]]:shrink-0" data-testid="task-tabs-list">
           {showAssessmentTab && <TabsTrigger value="assessment"><Scale className="h-3 w-3" /> Assessment</TabsTrigger>}
           <TabsTrigger value="details"><FileText className="h-3 w-3" /> Details</TabsTrigger>
           <TabsTrigger value="execution"><Activity className="h-3 w-3" /> Execution</TabsTrigger>

@@ -23,7 +23,7 @@ export function CollapsibleUserMessage({ text, children }: { text: string; child
   return (
     <div className="min-w-0">
       <div id={contentId} className="overflow-hidden" style={{ maxHeight: expanded ? undefined : USER_MESSAGE_MAX_HEIGHT }}>
-        <div ref={contentRef} className="text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+        <div ref={contentRef} className="text-sm leading-relaxed break-words [overflow-wrap:anywhere]">
           {children}
         </div>
       </div>

@@ -347,6 +347,35 @@ export const MessageResponse = memo(
 
 MessageResponse.displayName = "MessageResponse";
 
+const UserStreamdown = lazy(() =>
+  import("./rich-streamdown").then((module) => ({ default: module.UserStreamdown })),
+);
+
+/**
+ * Inside the user's primary-coloured bubble the renderer's own colours (links in primary, inline
+ * code on muted) would vanish: they follow the bubble's foreground instead; code blocks keep the
+ * page's surface so their highlighting reads the same as in the assistant's replies.
+ */
+const USER_BUBBLE_MARKDOWN = cn(
+  "[&_[data-streamdown=link]]:text-inherit",
+  "[&_[data-streamdown=inline-code]]:bg-primary-foreground/15 [&_[data-streamdown=inline-code]]:text-inherit",
+  "[&_[data-streamdown=blockquote]]:border-primary-foreground/40 [&_[data-streamdown=blockquote]]:text-inherit",
+  "[&_[data-streamdown=code-block]]:bg-background [&_[data-streamdown=code-block]]:text-foreground",
+);
+
+/** What the user typed, as Markdown: no raw HTML, a newline is a line break, @mentions highlighted. */
+export const UserMessageMarkdown = memo(({ text, className }: { text: string; className?: string }) => (
+  <Suspense fallback={<div className={cn("whitespace-pre-wrap", className)}>{text}</div>}>
+    <UserStreamdown
+      className={cn("size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0", USER_BUBBLE_MARKDOWN, className)}
+    >
+      {text}
+    </UserStreamdown>
+  </Suspense>
+));
+
+UserMessageMarkdown.displayName = "UserMessageMarkdown";
+
 export type MessageToolbarProps = ComponentProps<"div">;
 
 export const MessageToolbar = ({
