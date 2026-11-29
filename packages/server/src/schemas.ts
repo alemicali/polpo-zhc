@@ -656,6 +656,8 @@ export const AgentEngineSchema = z.union([
     permissionMode: z.enum(["allow-all", "allow-edits", "allow-reads"]).optional(),
     effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
     maxBudgetUsd: z.number().positive().max(10000).optional(),
+    /** Loop guard: close a turn after this many model steps in a row without a tool call (0: off; default 3 for OpenCode, off for the others). */
+    loopGuardSteps: z.number().int().min(0).max(100).optional(),
     /** This agent's own credential (cost separation): a vault reference that replaces the harness's API key or gateway key. */
     credentialRef: z.object({ owner: z.string().min(1), service: z.string().min(1) }).optional(),
     /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */

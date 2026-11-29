@@ -22,7 +22,7 @@
  */
 import { join } from "node:path";
 import {
-  agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, HARNESS_NAMES, harnessesSettingsOf, harnessSettingsForEngine, isRemoteComputer,
+  agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, HARNESS_NAMES, harnessesSettingsOf, harnessSettingsForEngine, isRemoteComputer, loopGuardStepsOf,
   type AgentHarnessEngine, type PolpoSettings, type VaultRef,
 } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
@@ -663,23 +663,79 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         return session;
       };
 
+      // ── guards: Polpo closes a turn the runtime would not end (loop guard) or that went over budget ──
+      const loopGuardSteps = loopGuardStepsOf(engine);
+      const maxBudgetUsd = engine.maxBudgetUsd;
+      /** The running turn's guard state: consecutive model steps without a tool call, the steps' own prices. */
+      let turnGuard: { abort: AbortController; idleSteps: number; stepHadTool: boolean; reasons: string[]; stepUsd: number } | undefined;
+      /** Why Polpo closed the running turn. */
+      let turnStop: { kind: "loop-guard" | "budget"; message: string } | undefined;
+      const closeTurn = (kind: "loop-guard" | "budget", message: string) => {
+        if (turnStop || !turnGuard) return;
+        turnStop = { kind, message };
+        transcript({ type: "log", message });
+        turnGuard.abort.abort(new Error(message));
+      };
+      /**
+       * The run's spend so far: the turns already accounted, plus the running turn's (what the
+       * gateway billed through the relay, else the runtime's step prices), live after every step.
+       */
+      const spentUsd = (): number => {
+        const done = activity.runContext?.cost?.harnessUsd ?? 0;
+        const gateway = lease ? lease.costUsd - leaseCostSeen : 0;
+        return done + Math.max(gateway, turnGuard?.stepUsd ?? 0);
+      };
+      const budgetMessage = (spent: number) =>
+        `${name} reached its spend limit (engine maxBudgetUsd $${maxBudgetUsd}): about $${spent.toFixed(2)} spent in this run, the run was stopped`;
+      const onStepGuard = (e: Extract<HarnessEvent, { type: "step-finish" }>) => {
+        const g = turnGuard;
+        if (!g || turnStop) return;
+        if (e.costUsd !== undefined) g.stepUsd += e.costUsd;
+        // a step boundary the bridge inferred while host tools run is not a model call of its own
+        if (!e.inferred) {
+          if (g.stepHadTool) { g.idleSteps = 0; g.reasons = []; } else { g.idleSteps++; g.reasons.push(e.finishReason ?? "?"); }
+          g.stepHadTool = false;
+        }
+        if (maxBudgetUsd) {
+          const spent = spentUsd();
+          if (spent >= maxBudgetUsd) { closeTurn("budget", budgetMessage(spent)); return; }
+        }
+        if (loopGuardSteps > 0 && g.idleSteps >= loopGuardSteps) {
+          const hint = resolved.route?.mode === "ai-gateway" && engine.harness === "opencode"
+            ? " (OpenCode on the Vercel AI Gateway's native API: if it happens again, use auth \"gateway\" with baseUrl https://ai-gateway.vercel.sh/v1 and format openai-chat)"
+            : "";
+          closeTurn("loop-guard", `loop guard: model repeated its final answer, turn closed (${g.idleSteps} model steps in a row without a tool call; finish reasons: ${[...new Set(g.reasons)].join(", ")})${hint}`);
+        }
+      };
+
       const runTurn = async (prompt: string): Promise<HarnessTurnResult> => {
         const s = await ensureSession();
         const release = opened!.hold?.();
         turnRunning = true;
         turnOutcome = { errors: [], outputAfterError: false, output: false, totalTokens: 0 };
         turnTokensBase = activity.totalTokens;
+        // the turn's own abort: the run's kill, or Polpo closing the turn (loop guard, budget)
+        const turnAbort = new AbortController();
+        const onRunAbort = () => turnAbort.abort(abort.signal.reason);
+        if (abort.signal.aborted) onRunAbort(); else abort.signal.addEventListener("abort", onRunAbort, { once: true });
+        turnGuard = { abort: turnAbort, idleSteps: 0, stepHadTool: false, reasons: [], stepUsd: 0 };
+        turnStop = undefined;
         await status({ state: "running", pid: process.pid });
         try {
           return await s.turn(prompt, {
-            abortSignal: abort.signal,
+            abortSignal: turnAbort.signal,
             onEvent: (e: HarnessEvent) => onEvent(e),
             onApproval: async (req) => {
               transcript({ type: "log", message: `${name} asked to run ${req.toolName}: denied (permission mode ${engine.permissionMode ?? "allow-all"}; a task cannot ask a person)` });
               return { approved: false, reason: "This agent runs unattended: its permission mode does not allow this action. Do it another way, or stop and say what you need." };
             },
           });
+        } catch (err) {
+          // Polpo closed the turn and the runtime threw on the abort: what was said stands
+          if (turnStop && !abort.signal.aborted) return { text: lastText, finishReason: "aborted", usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 } };
+          throw err;
         } finally {
+          abort.signal.removeEventListener("abort", onRunAbort);
           turnRunning = false;
           release?.();
           await writeBackCodexAuth("after a turn");
@@ -706,6 +762,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
             transcript({ type: "reasoning", text: scrub(e.text).slice(0, 4000) });
             break;
           case "tool-call": {
+            if (turnGuard) turnGuard.stepHadTool = true;
             activity.toolCalls++;
             activity.lastTool = e.toolName;
             const file = fileOfToolCall(e.toolName, e.input);
@@ -726,6 +783,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           case "step-finish":
             // live tokens while the turn goes (the turn's own total replaces them when it ends)
             if (e.usage && e.usage.totalTokens > 0) activity.totalTokens += e.usage.totalTokens;
+            onStepGuard(e);
             break;
           default:
             break;
@@ -860,8 +918,18 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         try {
           lastResult = await runTurn(prompt);
           await account(lastResult);
+          const stopped = turnStop as { kind: "loop-guard" | "budget"; message: string } | undefined;
+          if (stopped && !abort.signal.aborted) {
+            // over budget: the run fails, saying so (not retried: it would spend again)
+            if (stopped.kind === "budget") { failure = { message: stopped.message, retryable: false }; break; }
+            // the loop guard: the model had given its answer; the turn is done (the last text is the result)
+          } else if (maxBudgetUsd && followUps.length && spentUsd() >= maxBudgetUsd) {
+            // the turn ended over budget: no further turns
+            failure = { message: budgetMessage(spentUsd()), retryable: false };
+            break;
+          }
           // an API error, a refused model, no model call: the run fails with the reason (not "done")
-          const why = harnessTurnFailure({ ...turnOutcome, finishReason: lastResult.finishReason, totalTokens: lastResult.usage.totalTokens, text: lastResult.text }, name);
+          const why = stopped ? undefined : harnessTurnFailure({ ...turnOutcome, finishReason: lastResult.finishReason, totalTokens: lastResult.usage.totalTokens, text: lastResult.text }, name);
           if (why && !abort.signal.aborted) {
             if (await recoverFromUnavailable(why)) continue;
             if (abort.signal.aborted) break;

@@ -106,13 +106,36 @@ export function mapStreamPart(part: any, hostTools: ReadonlySet<string>): Harnes
         type: "tool-approval-request", approvalId: String(part.approvalId ?? ""), toolCallId: String(part.toolCall?.toolCallId ?? part.toolCallId ?? ""),
         toolName: String(part.toolCall?.toolName ?? ""), input: part.toolCall?.input,
       };
-    case "finish-step":
-      return { type: "step-finish", ...(part.usage ? { usage: mapUsage(part.usage) } : {}) };
+    case "finish-step": {
+      const cost = stepCostUsd(part);
+      const reason = finishReasonText(part.finishReason);
+      const inferred = (part.harnessMetadata?.opencode ?? part.providerMetadata?.opencode)?.inferredStep === true;
+      return {
+        type: "step-finish",
+        ...(part.usage ? { usage: mapUsage(part.usage) } : {}),
+        ...(cost !== undefined ? { costUsd: cost } : {}),
+        ...(reason ? { finishReason: reason } : {}),
+        ...(inferred ? { inferred: true } : {}),
+      };
+    }
     case "error":
       return { type: "error", message: errorText(part.error) };
     default:
       return undefined;
   }
+}
+
+/** A finish reason as text: the AI SDK's string, or the provider-level { unified, raw } (raw kept when it differs). */
+export function finishReasonText(r: unknown, withRaw = true): string | undefined {
+  if (typeof r === "string") return r || undefined;
+  if (r && typeof r === "object") {
+    const { unified, raw } = r as { unified?: unknown; raw?: unknown };
+    const u = typeof unified === "string" ? unified : undefined;
+    const w = typeof raw === "string" ? raw : undefined;
+    if (withRaw && u && w && w !== u) return `${u} (${w})`;
+    return u ?? w;
+  }
+  return undefined;
 }
 
 function errorText(err: unknown): string {
@@ -208,6 +231,10 @@ class SdkSession implements HarnessRuntimeSession {
   async turn(prompt: string, opts: { abortSignal?: AbortSignal; onEvent: (e: HarnessEvent) => void; onApproval?: (e: Extract<HarnessEvent, { type: "tool-approval-request" }>) => Promise<{ approved: boolean; reason?: string }> }): Promise<HarnessTurnResult> {
     let result = await this.agent.stream({ session: this.session, prompt, abortSignal: opts.abortSignal } as any);
     const usage: HarnessUsage = { ...ZERO };
+    /** The steps' usage: the turn's when it is cut short (no finish part). */
+    const stepUsage: HarnessUsage = { ...ZERO };
+    let finished = false;
+    let aborted = false;
     let text = "";
     let finishReason = "stop";
     let meta: { costUsd?: number; runtimeSessionId?: string } = {};
@@ -220,7 +247,11 @@ class SdkSession implements HarnessRuntimeSession {
         if (textBuf) { opts.onEvent({ type: "text", text: textBuf }); text += textBuf; textBuf = ""; }
         if (reasoningBuf) { opts.onEvent({ type: "reasoning", text: reasoningBuf }); reasoningBuf = ""; }
       };
-      for await (const part of (result as any).fullStream as AsyncIterable<any>) {
+      // an abort (kill, or Polpo closing the turn: loop guard, budget) ends the turn here, even when
+      // the runtime's stream would not end: what the turn did so far is returned, not thrown (the
+      // partial text of a step cut in the middle is dropped)
+      for await (const part of untilAborted((result as any).fullStream as AsyncIterable<any>, opts.abortSignal)) {
+        if (part === ABORTED) { aborted = true; textBuf = ""; reasoningBuf = ""; break; }
         if (part.type === "text-delta") { textBuf += part.text ?? part.delta ?? ""; continue; }
         if (part.type === "reasoning-delta") { reasoningBuf += part.text ?? part.delta ?? ""; continue; }
         if (part.type === "text-end" || part.type === "reasoning-end") { flush(); continue; }
@@ -229,13 +260,21 @@ class SdkSession implements HarnessRuntimeSession {
           const u = mapUsage(part.totalUsage);
           usage.inputTokens += u.inputTokens; usage.outputTokens += u.outputTokens;
           usage.cacheReadTokens += u.cacheReadTokens; usage.cacheWriteTokens += u.cacheWriteTokens; usage.totalTokens += u.totalTokens;
-          finishReason = String(part.finishReason ?? "stop");
+          finishReason = finishReasonText(part.finishReason, false) ?? "stop";
           meta = { ...meta, ...finishMetadata(part) };
+          finished = true;
           continue;
         }
-        if (this.perStepCost && part.type === "finish-step") {
-          const c = stepCostUsd(part);
-          if (c !== undefined) stepCosts = (stepCosts ?? 0) + c;
+        if (part.type === "finish-step") {
+          if (part.usage) {
+            const u = mapUsage(part.usage);
+            stepUsage.inputTokens += u.inputTokens; stepUsage.outputTokens += u.outputTokens;
+            stepUsage.cacheReadTokens += u.cacheReadTokens; stepUsage.cacheWriteTokens += u.cacheWriteTokens; stepUsage.totalTokens += u.totalTokens;
+          }
+          if (this.perStepCost) {
+            const c = stepCostUsd(part);
+            if (c !== undefined) stepCosts = (stepCosts ?? 0) + c;
+          }
         }
         const ev = mapStreamPart(part, this.hostTools);
         if (!ev) continue;
@@ -243,8 +282,9 @@ class SdkSession implements HarnessRuntimeSession {
         if (ev.type === "tool-approval-request") approvals.push(ev);
         opts.onEvent(ev);
       }
+      if (aborted || opts.abortSignal?.aborted) { aborted = true; break; }
       flush();
-      if (!approvals.length || opts.abortSignal?.aborted) break;
+      if (!approvals.length) break;
       // builtin tools the permission mode does not allow: answered, then the turn goes on
       const responses = [];
       for (const a of approvals) {
@@ -252,6 +292,10 @@ class SdkSession implements HarnessRuntimeSession {
         responses.push({ type: "tool-approval-response" as const, approvalId: a.approvalId, approved: r.approved, ...(r.reason ? { reason: r.reason } : {}) });
       }
       result = await this.agent.continueStream({ session: this.session, toolApprovalContinuations: responses, abortSignal: opts.abortSignal } as any);
+    }
+    if (aborted) {
+      finishReason = "aborted";
+      if (!finished) Object.assign(usage, stepUsage);
     }
     // Claude Code reports a cumulative cost per session: this turn's share is the difference.
     // OpenCode reports each step's cost: the turn's is their sum (the session total is kept too).
@@ -285,6 +329,39 @@ class SdkSession implements HarnessRuntimeSession {
 
   async destroy(): Promise<void> {
     await this.session.destroy();
+  }
+}
+
+const ABORTED: unique symbol = Symbol("aborted");
+
+/**
+ * The stream's parts until the signal aborts, then ABORTED (once), and the stream is let go (its
+ * iterator returned without waiting for it): a runtime that never ends its turn cannot hold it.
+ */
+export async function* untilAborted<T>(stream: AsyncIterable<T>, signal?: AbortSignal): AsyncGenerator<T | typeof ABORTED> {
+  const it = stream[Symbol.asyncIterator]();
+  let onAbort: (() => void) | undefined;
+  const abortedP = new Promise<typeof ABORTED>((resolve) => {
+    if (!signal) return;
+    onAbort = () => resolve(ABORTED);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    for (;;) {
+      const next = it.next();
+      const r = await Promise.race([next, abortedP]).catch((err): typeof ABORTED => { if (signal?.aborted) return ABORTED; throw err; });
+      if (r === ABORTED) {
+        next.catch(() => undefined);
+        void Promise.resolve().then(() => it.return?.()).catch(() => undefined);
+        yield ABORTED;
+        return;
+      }
+      if (r.done) return;
+      yield r.value;
+    }
+  } finally {
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
   }
 }
 

@@ -218,9 +218,28 @@ Claude models, Codex for OpenAI's.
   API key budget exceeded — raise it in AI Gateway → Budgets…"), not retried; the engine's own
   `maxBudgetUsd` stop is reported as such only for agents that have one.
 - Effort maps to OpenCode's reasoning variant (`low`, `medium`, `high`; `xhigh` / `max` → `high`).
-  `maxBudgetUsd` is not enforced by OpenCode. OpenCode compacts the conversation by itself when it
+  OpenCode itself has no spend limit: Polpo enforces `maxBudgetUsd` (see below). OpenCode compacts the conversation by itself when it
   nears the model's context window and resumes from its saved session state (the bridge keeps it in
   the VM), like the other runtimes; it reads the repository's `AGENTS.md` itself.
+
+### OpenCode that never ends its turn
+
+OpenCode (1.19.5) keeps calling the model while the last step's finish reason is `tool-calls` or
+`unknown`, and its AI SDK adapter turns any finish reason outside `stop`, `length`, `tool-calls`,
+`content-filter`, `error` into `unknown` (`packages/opencode/src/session/llm/ai-sdk.ts`,
+`FinishReason` in `packages/llm/src/schema/ids.ts`; the loop in `session/prompt.ts`). A provider
+that ends the turn with the AI SDK's `other` (or no finish reason) therefore never ends OpenCode's
+turn: the model repeats its final answer at every step, without tool calls, until something stops
+it. Seen live with `moonshotai/kimi-k3.1-pro` on the Vercel AI Gateway's native API (`auth:
+"ai-gateway"`, `@ai-sdk/gateway`, `/v1/ai/language-model`): hundreds of extra calls in one run. The
+same model through the gateway's OpenAI-compatible API ends normally.
+
+- Polpo's loop guard (`engine.loopGuardSteps`, on by default for OpenCode) closes such a turn after
+  3 steps without a tool call; the run completes with the last answer, and the log line names the
+  steps' finish reasons.
+- For an affected model, use the gateway's OpenAI-compatible API instead: `auth: "gateway"` with
+  `gateway: { baseUrl: "https://ai-gateway.vercel.sh/v1", format: "openai-chat", authScheme: "bearer", credentialRef }`
+  and the model in `engine.model` (the same key; the relay still brokers it and meters the tokens).
 
 ## Configuration
 
@@ -246,7 +265,7 @@ Claude models, Codex for OpenAI's.
 }
 ```
 
-- `engine`: `"polpo"` (default) or `{ harness, model?, permissionMode?, effort?, maxBudgetUsd?, credentialRef?, openCode? }`.
+- `engine`: `"polpo"` (default) or `{ harness, model?, permissionMode?, effort?, maxBudgetUsd?, loopGuardSteps?, credentialRef?, openCode? }`.
   `openCode` (OpenCode only) is the agent's own upstream: see
   [An OpenCode agent's own upstream](#an-opencode-agents-own-upstream).
   `credentialRef` (a vault reference, never the key) is the agent's **own key** for cost separation:
@@ -254,8 +273,14 @@ Claude models, Codex for OpenAI's.
   nor with a gateway that takes no key).
   `permissionMode` `allow-all` (default: the runtime works unattended in its VM), `allow-edits` or
   `allow-reads`; in a task nobody answers an approval, so an action the mode does not allow is
-  denied and the runtime is told to do it another way. `maxBudgetUsd` stops a run when Claude Code's
-  spend estimate passes it.
+  denied and the runtime is told to do it another way. `maxBudgetUsd` stops a run when its spend
+  passes it: Claude Code checks its own estimate; for every harness Polpo also checks after each
+  model step what the gateway billed through the relay (else the runtime's step prices, OpenCode),
+  closes the turn and fails the run (not retried) with "reached its spend limit".
+  `loopGuardSteps` (0–100; default 3 for OpenCode, off for the others; 0 turns it off): Polpo closes
+  a turn after that many model steps in a row without a tool call, and the run completes with the
+  last answer. The run log says `loop guard: model repeated its final answer, turn closed`, with the
+  steps' finish reasons. See [OpenCode that never ends its turn](#opencode-that-never-ends-its-turn).
 - Checked when saved (config file, `PATCH /api/v1/agents/:name`, `PATCH /api/v1/config/settings`,
   MCP) and again before every run: the harness must be enabled, the agent's computer must be able
   to run it, secrets are never accepted in the settings, a harness that agents use cannot be

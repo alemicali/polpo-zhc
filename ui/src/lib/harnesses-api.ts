@@ -82,6 +82,8 @@ export interface AgentHarnessEngine {
   permissionMode?: HarnessPermissionMode;
   effort?: HarnessEffort;
   maxBudgetUsd?: number;
+  /** Loop guard: close a turn after this many model steps in a row without a tool call (0: off; default 3 for OpenCode, off for the others). */
+  loopGuardSteps?: number;
   /** This agent's own key (cost separation): replaces the harness's API key or gateway key. */
   credentialRef?: VaultRef;
   /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */

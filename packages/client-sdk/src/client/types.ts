@@ -308,6 +308,8 @@ export interface AgentHarnessEngine {
   permissionMode?: "allow-all" | "allow-edits" | "allow-reads";
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
   maxBudgetUsd?: number;
+  /** Loop guard: close a turn after this many model steps in a row without a tool call (0: off; default 3 for OpenCode, off for the others). */
+  loopGuardSteps?: number;
   /** This agent's own key (cost separation): replaces the harness's API key or gateway key. */
   credentialRef?: HarnessVaultRef;
   /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */

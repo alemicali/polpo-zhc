@@ -250,6 +250,14 @@ export type HarnessPermissionMode = "allow-all" | "allow-edits" | "allow-reads";
 export const HARNESS_PERMISSION_MODES: readonly HarnessPermissionMode[] = ["allow-all", "allow-edits", "allow-reads"];
 export type HarnessEffort = "low" | "medium" | "high" | "xhigh" | "max";
 export const HARNESS_EFFORTS: readonly HarnessEffort[] = ["low", "medium", "high", "xhigh", "max"];
+/** The loop guard's default for OpenCode (engine.loopGuardSteps): consecutive model steps without a tool call. */
+export const DEFAULT_LOOP_GUARD_STEPS = 3;
+
+/** The loop guard an engine runs with: its own setting, else the default for OpenCode, else off (0). */
+export function loopGuardStepsOf(engine: Pick<AgentHarnessEngine, "harness" | "loopGuardSteps">): number {
+  if (typeof engine.loopGuardSteps === "number") return engine.loopGuardSteps;
+  return engine.harness === "opencode" ? DEFAULT_LOOP_GUARD_STEPS : 0;
+}
 
 export interface AgentHarnessEngine {
   harness: HarnessId;
@@ -260,6 +268,12 @@ export interface AgentHarnessEngine {
   effort?: HarnessEffort;
   /** Stop a run when its estimated spend passes this (USD). */
   maxBudgetUsd?: number;
+  /**
+   * Loop guard: close a turn after this many consecutive model steps without a tool call (the
+   * model repeating its final answer while the runtime keeps calling it). 0 turns it off. Default:
+   * 3 for OpenCode (DEFAULT_LOOP_GUARD_STEPS), off for the other harnesses.
+   */
+  loopGuardSteps?: number;
   /**
    * This agent's own credential (cost separation): replaces the harness setting's main credential
    * (the API key, or the gateway key) for its runs. A vault reference, never the key.
@@ -791,6 +805,12 @@ export function parseAgentEngine(raw: unknown, where = "engine"): AgentHarnessEn
   if (r.maxBudgetUsd !== undefined && r.maxBudgetUsd !== null) {
     if (typeof r.maxBudgetUsd !== "number" || !(r.maxBudgetUsd > 0) || r.maxBudgetUsd > 10_000) throw new HarnessConfigError(`${where}.maxBudgetUsd must be a positive number of US dollars`);
     out.maxBudgetUsd = r.maxBudgetUsd;
+  }
+  if (r.loopGuardSteps !== undefined && r.loopGuardSteps !== null) {
+    if (typeof r.loopGuardSteps !== "number" || !Number.isInteger(r.loopGuardSteps) || r.loopGuardSteps < 0 || r.loopGuardSteps > 100) {
+      throw new HarnessConfigError(`${where}.loopGuardSteps must be a whole number from 0 (off) to 100`);
+    }
+    out.loopGuardSteps = r.loopGuardSteps;
   }
   if (r.credentialRef !== undefined && r.credentialRef !== null) out.credentialRef = parseRef(r.credentialRef, `${where}.credentialRef`);
   if (r.openCode !== undefined && r.openCode !== null) {

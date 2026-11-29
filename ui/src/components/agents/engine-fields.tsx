@@ -111,10 +111,12 @@ export function EngineFields({
             <option value="">Default effort</option>
             {(["low", "medium", "high", "xhigh", "max"] as const).map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
-          {harness.harness === "claude-code" || harness.maxBudgetUsd ? (
-            <Input className="h-8 w-32 text-xs" type="number" min={0} step={0.5} placeholder="Budget $/run" value={harness.maxBudgetUsd ?? ""}
-              onChange={(e) => set({ maxBudgetUsd: e.target.value ? Number(e.target.value) : undefined })} aria-label="Budget per run (USD)" />
-          ) : null}
+          <Input className="h-8 w-32 text-xs" type="number" min={0} step={0.5} placeholder="Budget $/run" value={harness.maxBudgetUsd ?? ""}
+            onChange={(e) => set({ maxBudgetUsd: e.target.value ? Number(e.target.value) : undefined })} aria-label="Budget per run (USD)" />
+          <Input className="h-8 w-36 text-xs" type="number" min={0} max={100} step={1}
+            placeholder={`Loop guard (${harness.harness === "opencode" ? "3" : "off"})`} value={harness.loopGuardSteps ?? ""}
+            title="Close a turn after this many model steps in a row without a tool call (the model repeating its final answer). 0: off"
+            onChange={(e) => set({ loopGuardSteps: e.target.value === "" ? undefined : Math.max(0, Math.min(100, Math.round(Number(e.target.value)))) })} aria-label="Loop guard steps" />
           {(() => {
             // its own upstream has its own key (above)
             if (harness.openCode) return null;

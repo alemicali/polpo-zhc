@@ -23,7 +23,12 @@ export type HarnessEvent =
   | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown; host: boolean }
   | { type: "tool-result"; toolCallId: string; toolName: string; output: unknown; isError: boolean }
   | { type: "tool-approval-request"; approvalId: string; toolCallId: string; toolName: string; input: unknown }
-  | { type: "step-finish"; usage?: HarnessUsage }
+  /**
+   * A model step ended. `costUsd`: the runtime's price of the step (OpenCode); `finishReason`: the
+   * step's finish reason as the runtime reports it; `inferred`: a step boundary the bridge inferred
+   * while it waits for host tools (OpenCode), not a model call of its own.
+   */
+  | { type: "step-finish"; usage?: HarnessUsage; costUsd?: number; finishReason?: string; inferred?: boolean }
   | { type: "error"; message: string };
 
 export interface HarnessTurnResult {
