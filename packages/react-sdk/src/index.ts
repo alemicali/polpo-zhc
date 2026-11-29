@@ -202,6 +202,8 @@ export type {
   TaskFilters,
   TasksPageRequest,
   TasksPageResponse,
+  TaskFacets,
+  TaskFacetBucket,
   AgentSlim,
   Counts,
   CursorPage,

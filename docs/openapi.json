@@ -9088,26 +9088,88 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them."
             },
             "required": false,
+            "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them.",
             "name": "status",
             "in": "query"
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them."
             },
             "required": false,
+            "description": "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them.",
             "name": "group",
             "in": "query"
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Only tasks assigned to this agent; several comma-separated match any of them."
             },
             "required": false,
+            "description": "Only tasks assigned to this agent; several comma-separated match any of them.",
             "name": "assignTo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "false"
+                  ]
+                }
+              ],
+              "description": "`true`: only the tasks a decision node left out (done without running); `false`: none of them (with `status=done`: the done tasks that really ran)."
+            },
+            "required": false,
+            "description": "`true`: only the tasks a decision node left out (done without running); `false`: none of them (with `status=done`: the done tasks that really ran).",
+            "name": "notReached",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Only tasks created at or after this time: an ISO date/time or a duration back from now (`24h`, `7d`). 400 INVALID_SINCE otherwise."
+            },
+            "required": false,
+            "description": "Only tasks created at or after this time: an ISO date/time or a duration back from now (`24h`, `7d`). 400 INVALID_SINCE otherwise.",
+            "name": "createdSince",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "false"
+                  ]
+                }
+              ],
+              "description": "Paged mode only. If `true`, the page also carries `total` (every task matching the filters, not just this page) and `counts`: aggregates of every task matching the filters, computed server side (SQL GROUP BY) — `{ total, byStatus, notReached, byGroup, byAssignTo, buckets }`. `byStatus`, `notReached`, `byGroup` (\"\" = no group), `byAssignTo` and `buckets` (one `{ status, group, assignTo, notReached, count }` per combination: any grouping is a sum over them) leave the status filters (`status`, `notReached`) out, so a status tab bar shows what each tab would list; `total` applies every filter. `byStatus.done` includes the not-reached tasks. Ask for it with the first page only."
+            },
+            "required": false,
+            "description": "Paged mode only. If `true`, the page also carries `total` (every task matching the filters, not just this page) and `counts`: aggregates of every task matching the filters, computed server side (SQL GROUP BY) — `{ total, byStatus, notReached, byGroup, byAssignTo, buckets }`. `byStatus`, `notReached`, `byGroup` (\"\" = no group), `byAssignTo` and `buckets` (one `{ status, group, assignTo, notReached, count }` per combination: any grouping is a sum over them) leave the status filters (`status`, `notReached`) out, so a status tab bar shows what each tab would list; `total` applies every filter. `byStatus.done` includes the not-reached tasks. Ask for it with the first page only.",
+            "name": "counts",
             "in": "query"
           },
           {
@@ -9169,20 +9231,20 @@
           {
             "schema": {
               "type": "string",
-              "description": "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped). A bare ISO timestamp (the older cursor form) is still accepted. Ignored when `q` is set. 400 INVALID_CURSOR when it is neither."
+              "description": "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped; with `q`, the position in the ranked results). A bare ISO timestamp (the older cursor form) is still accepted. 400 INVALID_CURSOR when it is neither."
             },
             "required": false,
-            "description": "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped). A bare ISO timestamp (the older cursor form) is still accepted. Ignored when `q` is set. 400 INVALID_CURSOR when it is neither.",
+            "description": "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped; with `q`, the position in the ranked results). A bare ISO timestamp (the older cursor form) is still accepted. 400 INVALID_CURSOR when it is neither.",
             "name": "cursor",
             "in": "query"
           },
           {
             "schema": {
               "type": "string",
-              "description": "Full-text search across task title and description. Uses SQLite FTS5 with prefix matching. When set, results are ranked by relevance and `cursor` is ignored."
+              "description": "Full-text search across task title and description. Uses SQLite FTS5 (PostgreSQL: the `search` tsvector) with prefix matching. When set, results are ranked by relevance and paged by the `nextCursor` of the search."
             },
             "required": false,
-            "description": "Full-text search across task title and description. Uses SQLite FTS5 with prefix matching. When set, results are ranked by relevance and `cursor` is ignored.",
+            "description": "Full-text search across task title and description. Uses SQLite FTS5 (PostgreSQL: the `search` tsvector) with prefix matching. When set, results are ranked by relevance and paged by the `nextCursor` of the search.",
             "name": "q",
             "in": "query"
           },
@@ -9199,7 +9261,7 @@
         ],
         "responses": {
           "200": {
-            "description": "List of tasks. Returns `{ tasks, nextCursor, hasMore }` when `limit`/`cursor`/`q` is set, otherwise `Task[]` for backwards compat.",
+            "description": "List of tasks. Returns `{ tasks, nextCursor, hasMore }` (plus `total` and `counts` with `counts=true`) when `limit`/`cursor`/`q` is set, otherwise `Task[]` for backwards compat.",
             "content": {
               "application/json": {
                 "schema": {
