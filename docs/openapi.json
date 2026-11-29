@@ -1897,6 +1897,608 @@
           "startedAt"
         ]
       },
+      "CostSummary": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD"
+            ]
+          },
+          "range": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "meteredUsd": {
+                "type": "number"
+              },
+              "runsUsd": {
+                "type": "number"
+              },
+              "chatUsd": {
+                "type": "number"
+              },
+              "mediaUsd": {
+                "type": "number"
+              },
+              "externalUsd": {
+                "type": "number"
+              },
+              "estimatedUsd": {
+                "type": "number"
+              },
+              "tokens": {
+                "type": "number"
+              },
+              "subscription": {
+                "type": "object",
+                "properties": {
+                  "tokens": {
+                    "type": "number"
+                  },
+                  "listUsd": {
+                    "type": "number"
+                  },
+                  "entries": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "tokens",
+                  "listUsd",
+                  "entries"
+                ]
+              },
+              "computeEstimateUsd": {
+                "type": "number"
+              },
+              "entries": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "meteredUsd",
+              "runsUsd",
+              "chatUsd",
+              "mediaUsd",
+              "externalUsd",
+              "estimatedUsd",
+              "tokens",
+              "subscription",
+              "computeEstimateUsd",
+              "entries"
+            ]
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string"
+                },
+                "meteredUsd": {
+                  "type": "number"
+                },
+                "runsUsd": {
+                  "type": "number"
+                },
+                "chatUsd": {
+                  "type": "number"
+                },
+                "mediaUsd": {
+                  "type": "number"
+                },
+                "externalUsd": {
+                  "type": "number"
+                },
+                "computeUsd": {
+                  "type": "number"
+                },
+                "subscriptionListUsd": {
+                  "type": "number"
+                },
+                "tokens": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "date",
+                "meteredUsd",
+                "runsUsd",
+                "chatUsd",
+                "mediaUsd",
+                "externalUsd",
+                "computeUsd",
+                "subscriptionListUsd",
+                "tokens"
+              ]
+            }
+          },
+          "top": {
+            "type": "object",
+            "properties": {
+              "agents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CostBreakdownRow"
+                }
+              },
+              "missions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CostBreakdownRow"
+                }
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CostBreakdownRow"
+                }
+              }
+            },
+            "required": [
+              "agents",
+              "missions",
+              "sources"
+            ]
+          },
+          "computers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComputerCostEstimate"
+            }
+          },
+          "budget": {
+            "$ref": "#/components/schemas/BudgetStatus"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "currency",
+          "range",
+          "from",
+          "to",
+          "totals",
+          "daily",
+          "top",
+          "computers",
+          "notes"
+        ]
+      },
+      "CostBreakdownRow": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "meteredUsd": {
+            "type": "number"
+          },
+          "runsUsd": {
+            "type": "number"
+          },
+          "chatUsd": {
+            "type": "number"
+          },
+          "mediaUsd": {
+            "type": "number"
+          },
+          "externalUsd": {
+            "type": "number"
+          },
+          "tokens": {
+            "type": "number"
+          },
+          "subscriptionTokens": {
+            "type": "number"
+          },
+          "subscriptionListUsd": {
+            "type": "number"
+          },
+          "entries": {
+            "type": "number"
+          },
+          "share": {
+            "type": "number"
+          },
+          "missions": {
+            "type": "number"
+          },
+          "perMissionUsd": {
+            "type": "number"
+          },
+          "computeEstimateUsd": {
+            "type": "number"
+          },
+          "budgetUsd": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "meteredUsd",
+          "runsUsd",
+          "chatUsd",
+          "mediaUsd",
+          "externalUsd",
+          "tokens",
+          "subscriptionTokens",
+          "subscriptionListUsd",
+          "entries",
+          "share"
+        ]
+      },
+      "ComputerCostEstimate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "hours": {
+            "type": "number"
+          },
+          "ratePerHourUsd": {
+            "type": "number"
+          },
+          "rateSource": {
+            "type": "string",
+            "enum": [
+              "computer",
+              "settings",
+              "default"
+            ]
+          },
+          "cpus": {
+            "type": "number"
+          },
+          "memoryGb": {
+            "type": "number"
+          },
+          "usd": {
+            "type": "number"
+          },
+          "lifetimeHours": {
+            "type": "number"
+          },
+          "lifetimeUsd": {
+            "type": "number"
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "byDay": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "hours",
+          "ratePerHourUsd",
+          "rateSource",
+          "usd",
+          "lifetimeHours",
+          "lifetimeUsd",
+          "partial",
+          "status",
+          "byDay"
+        ]
+      },
+      "BudgetStatus": {
+        "type": "object",
+        "properties": {
+          "budgetUsd": {
+            "type": "number"
+          },
+          "spentUsd": {
+            "type": "number"
+          },
+          "used": {
+            "type": "number"
+          },
+          "remainingUsd": {
+            "type": "number"
+          },
+          "thresholds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "reached": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "over": {
+            "type": "boolean"
+          },
+          "period": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "budgetUsd",
+          "spentUsd",
+          "used",
+          "remainingUsd",
+          "thresholds",
+          "reached",
+          "over"
+        ]
+      },
+      "ExternalCost": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "amountUsd": {
+            "type": "number"
+          },
+          "units": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "missionId": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "reportedBy": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "source",
+          "amountUsd"
+        ]
+      },
+      "ExternalCostReport": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "The service (a slug): google-places, openai-images, twilio…",
+            "example": "google-places"
+          },
+          "amountUsd": {
+            "type": "number",
+            "description": "USD (or give units and unitCostUsd)",
+            "example": 0.17
+          },
+          "units": {
+            "type": "number",
+            "description": "How many (calls, images, minutes…)",
+            "example": 5
+          },
+          "unit": {
+            "type": "string",
+            "example": "call"
+          },
+          "unitCostUsd": {
+            "type": "number",
+            "description": "USD per unit: amountUsd = units × unitCostUsd",
+            "example": 0.034
+          },
+          "description": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean",
+            "description": "The amount is an estimate, not an invoice line"
+          },
+          "category": {
+            "type": "string",
+            "example": "api"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "missionId": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "When it was spent (ISO; default now)"
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "CostBudget": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "$ref": "#/components/schemas/BudgetStatus"
+          },
+          "thresholds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "missions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "budgetUsd": {
+                  "type": "number"
+                },
+                "spentUsd": {
+                  "type": "number"
+                },
+                "used": {
+                  "type": "number"
+                },
+                "reached": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "over": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "budgetUsd",
+                "spentUsd",
+                "used",
+                "reached",
+                "over"
+              ]
+            }
+          }
+        },
+        "required": [
+          "thresholds",
+          "missions"
+        ]
+      },
+      "CostSettings": {
+        "type": "object",
+        "properties": {
+          "monthlyBudgetUsd": {
+            "type": "number"
+          },
+          "thresholds": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "computeRates": {
+            "type": "object",
+            "properties": {
+              "daytona": {
+                "type": "object",
+                "properties": {
+                  "hourlyUsd": {
+                    "type": "number"
+                  },
+                  "cpuHourUsd": {
+                    "type": "number"
+                  },
+                  "memoryGbHourUsd": {
+                    "type": "number"
+                  },
+                  "defaultCpus": {
+                    "type": "number"
+                  },
+                  "defaultMemoryGb": {
+                    "type": "number"
+                  }
+                }
+              },
+              "e2b": {
+                "type": "object",
+                "properties": {
+                  "hourlyUsd": {
+                    "type": "number"
+                  },
+                  "cpuHourUsd": {
+                    "type": "number"
+                  },
+                  "memoryGbHourUsd": {
+                    "type": "number"
+                  },
+                  "defaultCpus": {
+                    "type": "number"
+                  },
+                  "defaultMemoryGb": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          },
+          "computerHourlyUsd": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "subscriptionInputShare": {
+            "type": "number"
+          }
+        }
+      },
       "SearchAskResult": {
         "type": "object",
         "properties": {
@@ -25347,6 +25949,1573 @@
                       "type": "string"
                     },
                     "code": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/summary": {
+      "get": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Cost summary of a period",
+        "description": "Metered spend of a period (task runs, chats, media, external costs) with its daily trend, the top agents, missions and sources, subscription runs apart (tokens and an estimated list-price equivalent, not billed), compute estimates per remote computer (uptime × rate, apart) and the monthly budget against this month's spend.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "today",
+                "7d",
+                "30d",
+                "month",
+                "custom"
+              ],
+              "description": "today, 7d, 30d (default), month, custom (from/to)"
+            },
+            "required": false,
+            "description": "today, 7d, 30d (default), month, custom (from/to)",
+            "name": "range",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the first day, YYYY-MM-DD (local)",
+              "example": "2026-11-01"
+            },
+            "required": false,
+            "description": "custom: the first day, YYYY-MM-DD (local)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+              "example": "2026-11-29"
+            },
+            "required": false,
+            "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CostSummary"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/breakdown": {
+      "get": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Costs grouped by a dimension",
+        "description": "The period's spend grouped by agent, mission, group (the mission name's prefix before \" · \": cost per lead or site, with the number of missions and the cost per mission), playbook, phase (the task title's numeric prefix, \"04 logo\"), engine, model, computer (with its compute estimate), kind, source, task or day. The most expensive first.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "today",
+                "7d",
+                "30d",
+                "month",
+                "custom"
+              ],
+              "description": "today, 7d, 30d (default), month, custom (from/to)"
+            },
+            "required": false,
+            "description": "today, 7d, 30d (default), month, custom (from/to)",
+            "name": "range",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the first day, YYYY-MM-DD (local)",
+              "example": "2026-11-01"
+            },
+            "required": false,
+            "description": "custom: the first day, YYYY-MM-DD (local)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+              "example": "2026-11-29"
+            },
+            "required": false,
+            "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "mission",
+                "group",
+                "playbook",
+                "phase",
+                "engine",
+                "model",
+                "computer",
+                "kind",
+                "source",
+                "task",
+                "day"
+              ],
+              "description": "Default agent"
+            },
+            "required": false,
+            "description": "Default agent",
+            "name": "by",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "by": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/CostBreakdownRow"
+                          }
+                        }
+                      },
+                      "required": [
+                        "by",
+                        "from",
+                        "to",
+                        "rows"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/computers": {
+      "get": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Compute estimates",
+        "description": "Per remote computer: running hours in the period × its hourly rate (settings.costs.computerHourlyUsd, settings.costs.computeRates, else the documented defaults). An ESTIMATE, not a provider invoice.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "today",
+                "7d",
+                "30d",
+                "month",
+                "custom"
+              ],
+              "description": "today, 7d, 30d (default), month, custom (from/to)"
+            },
+            "required": false,
+            "description": "today, 7d, 30d (default), month, custom (from/to)",
+            "name": "range",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the first day, YYYY-MM-DD (local)",
+              "example": "2026-11-01"
+            },
+            "required": false,
+            "description": "custom: the first day, YYYY-MM-DD (local)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+              "example": "2026-11-29"
+            },
+            "required": false,
+            "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The estimates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "computers": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ComputerCostEstimate"
+                          }
+                        },
+                        "totalUsd": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "computers",
+                        "totalUsd"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/external": {
+      "get": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "External costs",
+        "description": "Costs agents, scripts and people reported (API calls, lookups, generated assets…), newest first, filtered.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "today",
+                "7d",
+                "30d",
+                "month",
+                "custom"
+              ],
+              "description": "today, 7d, 30d (default), month, custom (from/to)"
+            },
+            "required": false,
+            "description": "today, 7d, 30d (default), month, custom (from/to)",
+            "name": "range",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the first day, YYYY-MM-DD (local)",
+              "example": "2026-11-01"
+            },
+            "required": false,
+            "description": "custom: the first day, YYYY-MM-DD (local)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+              "example": "2026-11-29"
+            },
+            "required": false,
+            "description": "custom: the last day, YYYY-MM-DD (included; default today)",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "source",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "missionId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "taskId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "agent",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "records": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ExternalCost"
+                          }
+                        },
+                        "total": {
+                          "type": "number"
+                        },
+                        "totalUsd": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "records",
+                        "total",
+                        "totalUsd"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Report an external cost",
+        "description": "Record a cost Polpo cannot see by itself: a paid API call, a lookup, a generated video… with its service, amount in USD (or units × unitCostUsd), whether it is an estimate, and the task or mission it belongs to. It shows on the Costs page and counts in the metered spend and budgets.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalCostReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ExternalCost"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/external/{id}": {
+      "delete": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Remove an external cost",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "removed": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "removed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/budget": {
+      "get": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Budgets",
+        "description": "The instance's monthly budget against this month's metered spend, and every mission with a budget against what its tasks spent, with the alert thresholds reached.",
+        "responses": {
+          "200": {
+            "description": "Budgets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CostBudget"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Set the monthly budget",
+        "description": "The instance's monthly budget (USD, metered spend) and the alert thresholds (fractions, default [0.8, 1]); null clears. Each threshold emits costs:budget-threshold once a month, which notification rules can route.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "monthlyBudgetUsd": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "thresholds": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Budgets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CostBudget"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/budget/missions/{id}": {
+      "put": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Set a mission's budget",
+        "description": "Mission.budgetUsd (USD; null clears): at the budget no new task of the mission starts and it pauses; its thresholds alert before.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "budgetUsd": {
+                    "type": "number",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "budgetUsd"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Budgets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CostBudget"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such mission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/costs/settings": {
+      "get": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Cost settings",
+        "description": "settings.costs (monthly budget, thresholds, compute rates per provider and per computer, subscription input share) and the defaults (estimates).",
+        "responses": {
+          "200": {
+            "description": "Settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "settings": {
+                          "$ref": "#/components/schemas/CostSettings"
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "thresholds": {
+                              "type": "array",
+                              "items": {
+                                "type": "number"
+                              }
+                            },
+                            "computeRates": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "hourlyUsd": {
+                                    "type": "number"
+                                  },
+                                  "cpuHourUsd": {
+                                    "type": "number"
+                                  },
+                                  "memoryGbHourUsd": {
+                                    "type": "number"
+                                  },
+                                  "defaultCpus": {
+                                    "type": "number"
+                                  },
+                                  "defaultMemoryGb": {
+                                    "type": "number"
+                                  }
+                                }
+                              }
+                            },
+                            "subscriptionInputShare": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "thresholds",
+                            "computeRates",
+                            "subscriptionInputShare"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "settings",
+                        "defaults"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Costs"
+        ],
+        "summary": "Change cost settings",
+        "description": "Change settings.costs: a field set to null is cleared (its default applies). Compute rates are estimates you set to your providers' real prices.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "monthlyBudgetUsd": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "thresholds": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "computeRates": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "daytona": {
+                        "type": "object",
+                        "properties": {
+                          "hourlyUsd": {
+                            "type": "number"
+                          },
+                          "cpuHourUsd": {
+                            "type": "number"
+                          },
+                          "memoryGbHourUsd": {
+                            "type": "number"
+                          },
+                          "defaultCpus": {
+                            "type": "number"
+                          },
+                          "defaultMemoryGb": {
+                            "type": "number"
+                          }
+                        }
+                      },
+                      "e2b": {
+                        "type": "object",
+                        "properties": {
+                          "hourlyUsd": {
+                            "type": "number"
+                          },
+                          "cpuHourUsd": {
+                            "type": "number"
+                          },
+                          "memoryGbHourUsd": {
+                            "type": "number"
+                          },
+                          "defaultCpus": {
+                            "type": "number"
+                          },
+                          "defaultMemoryGb": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "computerHourlyUsd": {
+                    "type": "object",
+                    "nullable": true,
+                    "additionalProperties": {
+                      "type": "number"
+                    }
+                  },
+                  "subscriptionInputShare": {
+                    "type": "number",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "settings": {
+                          "$ref": "#/components/schemas/CostSettings"
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "thresholds": {
+                              "type": "array",
+                              "items": {
+                                "type": "number"
+                              }
+                            },
+                            "computeRates": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "hourlyUsd": {
+                                    "type": "number"
+                                  },
+                                  "cpuHourUsd": {
+                                    "type": "number"
+                                  },
+                                  "memoryGbHourUsd": {
+                                    "type": "number"
+                                  },
+                                  "defaultCpus": {
+                                    "type": "number"
+                                  },
+                                  "defaultMemoryGb": {
+                                    "type": "number"
+                                  }
+                                }
+                              }
+                            },
+                            "subscriptionInputShare": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "thresholds",
+                            "computeRates",
+                            "subscriptionInputShare"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "settings",
+                        "defaults"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
                       "type": "string"
                     },
                     "details": {
