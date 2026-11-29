@@ -5,7 +5,8 @@
  *                   provenance in the media log and copied to the agent's `path`
  *   image_edit      change an image of the workspace (optionally inside a mask) → the same
  *   image_analyze   look at an image of the workspace: a turn of the chat pipeline with the image
- *                   attached (the agent's own model, or the one asked for), without tools
+ *                   attached (the one asked for, the agent's own when it sees images, settings.visionModel,
+ *                   else the first connected vision model: src/media/vision-model.ts), without tools
  *   video_generate  unchanged (video-tools.ts): the next media type, same shape later
  *
  * No provider is called from here: the model, the gateway and its key are the instance's
@@ -15,7 +16,10 @@
  */
 
 import { readFileSync } from "node:fs";
-import { extname, resolve } from "node:path";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join, resolve } from "node:path";
+import { parseModelSpec } from "@polpo-ai/core";
 import type { FileSystem } from "@polpo-ai/core/filesystem";
 import { sniffImageMime, type ImageInput, type MediaCaller } from "@polpo-ai/core/media";
 import { Type } from "typebox";
@@ -41,6 +45,56 @@ export interface ImageToolsContext {
   taskId?: string;
   missionId?: string;
   sessionId?: string;
+  /**
+   * A file of a volume ("/volumes/<name>/<key>") that the tools' file system cannot read (a bucket
+   * this server does not mount): its bytes through the volume layer. Default: the instance's
+   * storage runtime (src/storage/runtime.ts).
+   */
+  readVolumeFile?: (volume: string, key: string) => Promise<Buffer>;
+}
+
+const VOLUME_PATH = /^\/volumes\/([^/]+)\/(.+)$/;
+
+/** A volume's file read through the instance's storage runtime (the bucket's API: no mount needed). */
+async function storageVolumeFile(ctx: ImageToolsContext, volume: string, key: string): Promise<Buffer> {
+  if (!ctx.polpoDir) throw new Error("the volume layer is not available here");
+  const { existingStorageRuntime } = await import("../storage/runtime.js");
+  const runtime = existingStorageRuntime(ctx.polpoDir);
+  if (!runtime) throw new Error("the volume layer is not available on this server");
+  const dir = await mkdtemp(join(tmpdir(), "polpo-volume-"));
+  try {
+    const r = await runtime.readObject(ctx.agent, volume, key, { saveDir: dir, maxBytes: 1 });
+    return r.kind === "file" ? await readFile(r.savedTo) : Buffer.from(r.text, "utf8");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * An image file's bytes: through the tools' file system (this machine, or the remote computer
+ * where volumes are attached at /volumes/<name>), else, for a volume path, through the volume
+ * layer. Never an empty image: a file that cannot be read is an error naming the path.
+ */
+async function imageBytes(fs: FileSystem, file: string, ctx: ImageToolsContext): Promise<Buffer> {
+  let bytes: Buffer | undefined;
+  let firstError: unknown;
+  try {
+    bytes = await readBytes(fs, file);
+  } catch (err) {
+    firstError = err;
+  }
+  const volume = VOLUME_PATH.exec(file);
+  if ((!bytes || bytes.byteLength === 0) && volume) {
+    try {
+      bytes = await (ctx.readVolumeFile ?? ((v, k) => storageVolumeFile(ctx, v, k)))(volume[1], volume[2]);
+    } catch (err) {
+      const first = firstError instanceof Error ? firstError.message : firstError ? String(firstError) : "empty file";
+      throw new Error(`cannot read ${file}: ${first}; through the volume "${volume[1]}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (!bytes) throw firstError instanceof Error ? firstError : new Error(`cannot read ${file}`);
+  if (bytes.byteLength === 0) throw new Error(`${file} is empty (0 bytes): no image to look at`);
+  return bytes;
 }
 
 const errorResult = (text: string, details: Record<string, unknown> = {}): ToolResult => ({ content: [{ type: "text", text }], details: { error: true, ...details } });
@@ -67,11 +121,32 @@ function modelParam(model: string | undefined): { model?: string; note?: string 
 }
 
 /** An image of the workspace as inline bytes for the media service. */
-async function workspaceImage(fs: FileSystem, file: string): Promise<{ base64: string; mimeType: string }> {
-  const bytes = await readBytes(fs, file);
+async function workspaceImage(fs: FileSystem, file: string, ctx: ImageToolsContext = {}): Promise<{ base64: string; mimeType: string }> {
+  const bytes = await imageBytes(fs, file, ctx);
   if (bytes.byteLength > MAX_IMAGE_SIZE) throw new Error(`Image file too large: ${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB (max ${MAX_IMAGE_SIZE / 1024 / 1024} MB)`);
-  const mimeType = sniffImageMime(new Uint8Array(bytes)) ?? EXT_MIME[extname(file).toLowerCase()] ?? "image/png";
-  return { base64: Buffer.from(bytes).toString("base64"), mimeType };
+  const sniffed = sniffImageMime(new Uint8Array(bytes));
+  const byExt = EXT_MIME[extname(file).toLowerCase()];
+  if (!sniffed && !byExt) throw new Error(`${file} is not a PNG, JPEG, GIF or WebP image`);
+  return { base64: Buffer.from(bytes).toString("base64"), mimeType: sniffed ?? byExt! };
+}
+
+/**
+ * The model asked for image_analyze as "provider:model": `provider` + `model`, a full spec, or a bare
+ * id whose provider is inferred (Bedrock profiles: global.…/us.…/anthropic.…; else the id's prefix).
+ */
+export function visionModelSpec(model: string | undefined, provider: string | undefined): string | undefined {
+  const m = model?.trim();
+  if (!m) return undefined;
+  if (provider?.trim()) return m.startsWith(`${provider.trim()}:`) ? m : `${provider.trim()}:${m}`;
+  // a Bedrock model id or inference profile (it may hold a colon itself: "…-v1:0")
+  if (/^((global|us|us-gov|eu|apac|au|jp|ca)\.)?(anthropic|amazon|meta|mistral|cohere|deepseek|qwen|openai)\./.test(m)) return `amazon-bedrock:${m}`;
+  if (/^[^\s:/]+:\S+$/.test(m)) return m;
+  try {
+    const parsed = parseModelSpec(m);
+    return `${parsed.provider}:${parsed.modelId}`;
+  } catch {
+    return m;
+  }
 }
 
 /** The output files: path for the first image, path-2, path-3… for the next (with each image's own extension). */
@@ -139,7 +214,7 @@ function createGenerateTool(cwd: string, sandbox: string[], fs: FileSystem, ctx:
         for (const p of params.reference_images ?? []) {
           const f = resolve(cwd, p);
           assertPathAllowed(f, sandbox, "image_generate");
-          refs.push(await workspaceImage(fs, f));
+          refs.push(await workspaceImage(fs, f, ctx));
         }
         const m = modelParam(params.model);
         const result = await service.generateImage({
@@ -179,7 +254,7 @@ function createEditTool(cwd: string, sandbox: string[], fs: FileSystem, ctx: Ima
       const service = serviceOf(ctx);
       if (!service) return errorResult("Image edit error: the media service is not available on this server");
       try {
-        const read = async (p: string) => { const f = resolve(cwd, p); assertPathAllowed(f, sandbox, "image_edit"); return workspaceImage(fs, f); };
+        const read = async (p: string) => { const f = resolve(cwd, p); assertPathAllowed(f, sandbox, "image_edit"); return workspaceImage(fs, f, ctx); };
         const sources = await Promise.all((Array.isArray(params.image) ? params.image : [params.image]).map(read));
         const mask = params.mask ? await read(params.mask) : undefined;
         const m = modelParam(params.model);
@@ -200,8 +275,8 @@ function createEditTool(cwd: string, sandbox: string[], fs: FileSystem, ctx: Ima
 const ImageAnalyzeSchema = Type.Object({
   path: Type.String({ description: "Path to the image file to analyze" }),
   prompt: Type.Optional(Type.String({ description: "Question or instruction about the image (default: 'Describe this image in detail')" })),
-  provider: Type.Optional(Type.String({ description: "With model: the model's provider (e.g. openai, anthropic). Default: your own model." })),
-  model: Type.Optional(Type.String({ description: "A vision-capable model to look with ('provider:model', or a model of `provider`). Default: your own model." })),
+  provider: Type.Optional(Type.String({ description: "With model: the model's provider (e.g. amazon-bedrock, anthropic, openai). Usually leave out." })),
+  model: Type.Optional(Type.String({ description: "A vision-capable model to look with ('provider:model', e.g. 'amazon-bedrock:global.anthropic.claude-sonnet-5-5'). Usually leave out: the default sees images." })),
   max_tokens: Type.Optional(Type.Number({ description: "Deprecated: ignored (the chat's limits apply)." })),
 });
 
@@ -210,20 +285,21 @@ function createAnalyzeTool(cwd: string, sandbox: string[], fs: FileSystem, ctx: 
     name: "image_analyze",
     label: "Analyze Image",
     description: "Look at an image of your workspace and answer about it: describe it, read its text (OCR), answer questions, read charts. "
-      + "It is a chat turn with the image attached, with your own model by default (it must see images) or a vision model you name.",
+      + "It is a chat turn with the image attached: by default your own model when it sees images, else the instance's vision model "
+      + "(Settings → Media), else the first connected vision model. Works even when your own model cannot see images.",
     parameters: ImageAnalyzeSchema,
     async execute(_id, params) {
       const filePath = resolve(cwd, params.path);
       assertPathAllowed(filePath, sandbox, "image_analyze");
       let image: { base64: string; mimeType: string };
       try {
-        image = await workspaceImage(fs, filePath);
+        image = await workspaceImage(fs, filePath, ctx);
       } catch (err: any) {
         return errorResult(`Error reading image file: ${err.message}`, { message: "file_read_error" });
       }
       const service = serviceOf(ctx);
       if (!service) return errorResult("Image analysis error: the media service is not available on this server");
-      const model = params.model?.trim() ? (params.model.includes(":") ? params.model.trim() : `${params.provider ?? "openai"}:${params.model.trim()}`) : undefined;
+      const model = visionModelSpec(params.model, params.provider);
       try {
         const r = await service.analyzeImage({
           prompt: params.prompt ?? "Describe this image in detail.", image: { data: image.base64, mimeType: image.mimeType },

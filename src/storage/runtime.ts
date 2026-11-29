@@ -656,6 +656,11 @@ export function getStorageRuntime(polpoDir: string, vaultStore?: VaultStore, emi
   return runtime;
 }
 
+/** The project's runtime when the server created one (its vault and emitter untouched), else undefined. */
+export function existingStorageRuntime(polpoDir: string): StorageRuntime | undefined {
+  return runtimes.get(polpoDir);
+}
+
 /** Forget the cached runtimes (tests). */
 export function resetStorageRuntimes(): void {
   runtimes.clear();

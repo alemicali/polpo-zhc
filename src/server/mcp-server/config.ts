@@ -103,11 +103,11 @@ export async function fetchPublicBytes(
 }
 
 const settingsView = z.object({
-  orchestratorModel: z.unknown().optional(), orchestratorName: z.string().optional(), imageModel: z.string().optional(), reasoning: z.string().optional(),
+  orchestratorModel: z.unknown().optional(), orchestratorName: z.string().optional(), imageModel: z.string().optional(), visionModel: z.string().optional(), reasoning: z.string().optional(),
 }).passthrough();
 
 type Settings = Record<string, unknown> & {
-  orchestratorModel?: string | { primary?: string; fallbacks?: string[] }; orchestratorName?: string; imageModel?: string; reasoning?: string;
+  orchestratorModel?: string | { primary?: string; fallbacks?: string[] }; orchestratorName?: string; imageModel?: string; visionModel?: string; reasoning?: string;
   branding?: { productName?: string; tagline?: string; logoUrl?: string; logoDarkUrl?: string; logoFrame?: "box" | "none" };
   appearance?: AppearanceSettings;
   notifications?: { channels?: Record<string, { type?: string }>; rules?: Array<{ id?: string; name?: string; events?: string[]; channels?: string[] }> };
@@ -116,7 +116,7 @@ type Settings = Record<string, unknown> & {
 
 /** The settings people choose, without secrets or internals. */
 function publicSettings(s: Settings): Record<string, unknown> {
-  const keys = ["orchestratorName", "orchestratorModel", "imageModel", "reasoning", ...GENERAL_KEYS, "storage", "compaction", "dependencyResults", "agents", "mcp", "connectors", "egressProxies", "tailscale",
+  const keys = ["orchestratorName", "orchestratorModel", "imageModel", "visionModel", "reasoning", ...GENERAL_KEYS, "storage", "compaction", "dependencyResults", "agents", "mcp", "connectors", "egressProxies", "tailscale",
     "escalationPolicy", "sla", "appearance"];
   return Object.fromEntries(keys.filter((k) => s[k] !== undefined).map((k) => [k, k === "egressProxies" ? maskProxies(s[k]) : s[k]]));
 }
@@ -381,8 +381,8 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       `project: ${cfg.project ?? "-"}`,
       `orchestrator name: ${settings.orchestratorName}${s.orchestratorName ? "" : " (default)"}`,
       `Polpo's model: ${typeof om === "string" ? om : om?.primary ?? "default"}${typeof om === "object" && om?.fallbacks?.length ? ` (fallbacks: ${om.fallbacks.join(", ")})` : ""}`,
-      `image model: ${s.imageModel ?? "default"} · reasoning: ${s.reasoning ?? "default"}`,
-      ...Object.entries(settings).filter(([k]) => !["orchestratorName", "orchestratorModel", "imageModel", "reasoning"].includes(k)).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`),
+      `image model: ${s.imageModel ?? "default"} · vision model: ${s.visionModel ?? "auto (first connected vision model)"} · reasoning: ${s.reasoning ?? "default"}`,
+      ...Object.entries(settings).filter(([k]) => !["orchestratorName", "orchestratorModel", "imageModel", "visionModel", "reasoning"].includes(k)).map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`),
       `branding: ${s.branding?.productName ?? "Polpo"}${s.branding?.tagline ? ` — ${s.branding.tagline}` : ""}${s.branding?.logoUrl ? " (custom logo)" : ""}`,
       `channels: ${channels.map((c) => `${c.name}${c.type ? ` (${c.type})` : ""}`).join(", ") || "none"}`,
       `rules: ${rules.map((x) => x.name ?? x.id).join(", ") || "none"} · approval gates: ${gates.map((g) => g.name ?? g.id).join(", ") || "none"}`,
@@ -402,6 +402,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
         .describe("The orchestrator's display name in chats, groups, channels and its own prompt (1–40 characters); null or '' restores the default, Polpo"),
       orchestrator_model: modelSpec.optional().describe("Polpo's model: provider:model, or { primary, fallbacks }"),
       image_model: z.string().nullable().optional().describe("The image generation model (the media primitive): gateway:provider/model, e.g. vercel-ai-gateway:openai/gpt-image-2; null removes it"),
+      vision_model: z.string().nullable().optional().describe("The vision model for image analysis (image_analyze) when the agent's own model does not see images (harness/CLI agents, text-only models): a Polpo provider:model that takes images, e.g. amazon-bedrock:global.anthropic.claude-sonnet-5-5; null removes it (the first connected vision model is used)"),
       media: z.object({
         fallbackModel: z.string().optional().describe("Tried once when the image model fails: gateway:provider/model"),
         credentialRef: z.object({ owner: z.string(), service: z.string() }).optional().describe("The vault entry with the gateway's key (default: the gateway's env var)"),
@@ -443,12 +444,13 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
     },
     outputSchema: { changed: z.array(z.string()), settings: settingsView },
     annotations: UPDATE,
-  }, async ({ orchestrator_name, orchestrator_model, image_model, media, reasoning, egress_proxies, allow_unlisted, general, compaction, dependency_results, tailscale, mcp, connectors, auto_deploy_agent_updates }) => {
+  }, async ({ orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, allow_unlisted, general, compaction, dependency_results, tailscale, mcp, connectors, auto_deploy_agent_updates }) => {
     const body: Record<string, unknown> = {};
     if (auto_deploy_agent_updates !== undefined) body.agents = { versioning: { autoDeployApiUpdates: auto_deploy_agent_updates } };
     if (orchestrator_name !== undefined) body.orchestratorName = orchestrator_name || null;
     if (orchestrator_model !== undefined) body.orchestratorModel = orchestrator_model;
     if (image_model !== undefined) body.imageModel = image_model;
+    if (vision_model !== undefined) body.visionModel = vision_model;
     if (media !== undefined) body.media = media;
     if (reasoning !== undefined) body.reasoning = reasoning;
     if (egress_proxies !== undefined) body.egressProxies = egress_proxies;
@@ -478,7 +480,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       };
     }
     if (Object.keys(body).length === 0) {
-      return fail("Nothing to change: give orchestrator_name, orchestrator_model, image_model, media, reasoning, egress_proxies, general, compaction, dependency_results, tailscale, mcp, connectors or auto_deploy_agent_updates.");
+      return fail("Nothing to change: give orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, general, compaction, dependency_results, tailscale, mcp, connectors or auto_deploy_agent_updates.");
     }
     const missing = await missingVaultRefs(deps, refs);
     if (missing.length) {

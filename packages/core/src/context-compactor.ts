@@ -23,7 +23,9 @@
 import {
   type ContextBudget,
   type ContextMessageLike,
+  IMAGE_TOKEN_ESTIMATE,
   estimateMessageTokens,
+  isImagePart,
   selectCompactionCut,
   summarizeContextMessages,
 } from "./context-compaction.js";
@@ -271,6 +273,11 @@ function clearedResult(message: ContextMessageLike): ContextMessageLike {
   const saved = /Full output saved to (\S+?)\.?(?:\s|$)/.exec(textOf(message.content, 1_000_000));
   const text = saved ? `${CLEARED_RESULT.slice(0, -1)} The full output is still in ${saved[1]}.]` : CLEARED_RESULT;
   return { ...message, content: [{ type: "text", text }] };
+}
+
+/** The image parts of a message's content. */
+function imagesOf(content: unknown): unknown[] {
+  return Array.isArray(content) ? content.filter(isImagePart) : [];
 }
 
 function textOf(content: unknown, limit: number): string {
@@ -650,8 +657,10 @@ export class ContextCompactor {
       const cap = Math.max(2_000, Math.floor(this.threshold / 4)) * 3;
       messages = messages.map((message, index) => {
         if (index < pinned) return message;
-        const size = JSON.stringify(message.content ?? "").length;
-        return size > cap ? { ...message, content: [{ type: "text", text: `${textOf(message.content, cap)}\n[Message shortened to fit the context window]` }] } : message;
+        // images are not text: their bytes are never "shortened" into a placeholder (estimated per image)
+        const size = (estimateMessageTokens({ role: message.role, content: message.content }) - imagesOf(message.content).length * IMAGE_TOKEN_ESTIMATE) * 3;
+        if (size <= cap) return message;
+        return { ...message, content: [{ type: "text", text: `${textOf(message.content, cap)}\n[Message shortened to fit the context window]` }, ...imagesOf(message.content)] };
       });
       afterTokens = this.estimate(messages);
       mode = "truncate";

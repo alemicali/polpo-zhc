@@ -101,6 +101,8 @@ export {
   contextBudgetForModel,
   estimateContextTokens,
   estimateMessageTokens,
+  IMAGE_TOKEN_ESTIMATE,
+  isImagePart,
   selectCompactionCut,
   summarizeContextMessages,
 } from "./context-compaction.js";
