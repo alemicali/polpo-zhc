@@ -32,6 +32,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-user-markdown-task-tabs",
+    date: "2026-11-29",
+    kind: "improved",
+    title: "I tuoi messaggi in Markdown, e i task si aprono dove serve",
+    summary: "Anche i messaggi che scrivi tu mostrano grassetti, elenchi, codice e link; un task in esecuzione si apre su Execution, gli altri su Details.",
+    body: [
+      "- **Markdown nei tuoi messaggi**: in chat con Polpo, nelle chat con gli agenti, nelle direzioni di un task (Execution → Chat), nelle stanze e nel playground, quello che scrivi è mostrato come le risposte: **grassetto**, elenchi, `codice`, blocchi di codice, tabelle e link. Un a capo resta un a capo; l'HTML che scrivi resta testo e non viene mai eseguito; le @menzioni restano evidenziate.",
+      "- **Task: la scheda giusta all'apertura**: un task in corso si apre su **Execution**, ogni altro stato (in attesa, in revisione, completato, fallito, in pausa, in attesa di approvazione…) su **Details**. Una scheda nel link (`?tab=`) vince sempre, e se lo stato cambia mentre lo guardi resti dove sei.",
+      "- **Corretto**: la barra delle schede del task non scorre più in verticale; su schermi stretti scorre di lato, e scorre solo il contenuto della scheda.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-opencode-provider-options",
     date: "2026-11-29",
     kind: "new",
