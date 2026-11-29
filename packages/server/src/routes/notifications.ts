@@ -1,5 +1,9 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { SendNotificationSchema } from "../schemas.js";
+import { InvalidCursorError, invalidCursorBody, paginate, parseLimit } from "../pagination.js";
+
+/** Rows read for the paged history (the store prunes to its own cap well below this). */
+const NOTIFICATION_PAGE_SCAN = 10_000;
 
 /* ── Route definitions ─────────────────────────────────────────────── */
 
@@ -10,16 +14,21 @@ const listNotificationsRoute = createRoute({
   summary: "List notification history",
   request: {
     query: z.object({
-      limit: z.string().optional(),
+      limit: z.string().optional().openapi({ description: "Most rows (default 100, max 500). In paged mode: the page size (default 50, max 200)." }),
       status: z.string().optional(),
       channel: z.string().optional(),
       rule: z.string().optional(),
+      cursor: z.string().optional().openapi({ description: "Paged mode (`cursor` present, empty for the first page): `{ notifications, nextCursor, hasMore }`, newest first (id breaks ties); pass `nextCursor` for the next page. Without it: the newest `limit` as an array, as before." }),
     }),
   },
   responses: {
     200: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
       description: "Notification list",
+    },
+    400: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+      description: "`cursor` is not one this list returned (INVALID_CURSOR)",
     },
   },
 });
@@ -141,11 +150,13 @@ export function notificationRoutes(getDeps: () => {
     const store = router?.getStore();
 
     if (!store) {
-      return c.json({ ok: true, data: [], message: "Notification store not configured" });
+      return c.json({ ok: true, data: [], message: "Notification store not configured" }, 200);
     }
 
     const query = c.req.valid("query");
-    const limit = Math.min(parseInt(query.limit ?? "100", 10) || 100, 500);
+    // paged mode reads up to the history's cap and pages it in memory (the store keeps the newest N)
+    const paged = query.cursor !== undefined;
+    const limit = paged ? NOTIFICATION_PAGE_SCAN : Math.min(parseInt(query.limit ?? "100", 10) || 100, 500);
     const status = query.status as "sent" | "failed" | undefined;
     const channel = query.channel;
     const rule = query.rule;
@@ -161,7 +172,16 @@ export function notificationRoutes(getDeps: () => {
       data = await store.list(limit);
     }
 
-    return c.json({ ok: true, data });
+    if (paged) {
+      try {
+        const page = paginate(data, { limit: parseLimit(query.limit), cursor: query.cursor, key: (n: any) => [String(n.timestamp ?? ""), String(n.id ?? "")] });
+        return c.json({ ok: true, data: { notifications: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore } }, 200);
+      } catch (err) {
+        if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+        throw err;
+      }
+    }
+    return c.json({ ok: true, data }, 200);
   });
 
   // GET /notifications/stats — notification summary

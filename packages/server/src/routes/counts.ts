@@ -15,6 +15,13 @@ const countsRoute = createRoute({
   path: "/",
   tags: ["Counts"],
   summary: "Cardinality of tasks/missions/agents",
+  request: {
+    query: z.object({
+      byStatus: z.enum(["true", "false"]).optional().openapi({
+        description: "`true` adds `tasksByStatus`: tasks per status (`{ pending: 3, in_progress: 1, done: 40, … }`, only statuses with tasks), counted in the store (SQL GROUP BY) without loading the tasks.",
+      }),
+    }),
+  },
   responses: {
     200: {
       content: {
@@ -25,6 +32,7 @@ const countsRoute = createRoute({
               tasks: z.number().nullable(),
               missions: z.number().nullable(),
               agents: z.number().nullable(),
+              tasksByStatus: z.record(z.string(), z.number()).nullable().optional(),
             }),
           }),
         },
@@ -36,6 +44,8 @@ const countsRoute = createRoute({
 
 export function countsRoutes(getDeps: () => {
   getAllTasks: () => Promise<any[]>;
+  /** Tasks per status without loading them (SQL GROUP BY); absent → counted from getAllTasks. */
+  countTasksByStatus?: () => Promise<Record<string, number>>;
   getAllMissions: () => Promise<any[]>;
   getAgents: () => Promise<any[]>;
 }): OpenAPIHono {
@@ -43,12 +53,25 @@ export function countsRoutes(getDeps: () => {
 
   app.openapi(countsRoute, async (c) => {
     const deps = getDeps();
-    const [tasks, missions, agents] = await Promise.all([
-      deps.getAllTasks().then(a => a.length).catch(() => null),
+    const { byStatus } = c.req.valid("query");
+    // per status from the store when it can count in SQL, else from the loaded list
+    const statusCounts = (): Promise<Record<string, number>> => deps.countTasksByStatus
+      ? deps.countTasksByStatus()
+      : deps.getAllTasks().then((all) => {
+        const out: Record<string, number> = {};
+        for (const t of all) { const s = String(t?.status ?? "unknown"); out[s] = (out[s] ?? 0) + 1; }
+        return out;
+      });
+    const sum = (m: Record<string, number>) => Object.values(m).reduce((a, b) => a + b, 0);
+    const [byStatusCounts, missions, agents] = await Promise.all([
+      (byStatus === "true" || deps.countTasksByStatus ? statusCounts() : Promise.resolve(undefined)).catch(() => null),
       deps.getAllMissions().then(a => a.length).catch(() => null),
       deps.getAgents().then(a => a.length).catch(() => null),
     ]);
-    return c.json({ ok: true, data: { tasks, missions, agents } });
+    const tasks = byStatusCounts ? sum(byStatusCounts)
+      : byStatusCounts === null ? null
+      : await deps.getAllTasks().then(a => a.length).catch(() => null);
+    return c.json({ ok: true, data: { tasks, missions, agents, ...(byStatus === "true" ? { tasksByStatus: byStatusCounts ?? null } : {}) } });
   });
 
   return app;

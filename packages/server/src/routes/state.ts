@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { UpdateMemorySchema } from "../schemas.js";
 import { redactPolpoState, redactPolpoConfig, sanitizeTranscriptEntry } from "../security.js";
+import { decodeCursor, encodeCursor } from "../pagination.js";
 
 // ── Route definitions ─────────────────────────────────────────────────
 
@@ -92,6 +93,35 @@ const updateAgentMemoryRoute = createRoute({
   },
 });
 
+const memoryOverviewRoute = createRoute({
+  method: "get",
+  path: "/memory/agents",
+  tags: ["Memory"],
+  summary: "Every agent's memory, previewed",
+  description: "The shared memory and each agent's memory in one call: whether it exists, its length and the first `previewChars` characters (default 200, 0–2000). Read one in full with GET /memory or /memory/agent/{agentName}.",
+  request: {
+    query: z.object({
+      previewChars: z.string().optional().openapi({ description: "Preview length in characters (default 200, max 2000)." }),
+    }),
+  },
+  responses: {
+    200: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            ok: z.boolean(),
+            data: z.object({
+              shared: z.object({ exists: z.boolean(), length: z.number(), preview: z.string() }),
+              agents: z.array(z.object({ agent: z.string(), exists: z.boolean(), length: z.number(), preview: z.string() })),
+            }),
+          }),
+        },
+      },
+      description: "Memory previews",
+    },
+  },
+});
+
 const listLogsRoute = createRoute({
   method: "get",
   path: "/logs",
@@ -110,13 +140,25 @@ const getLogSessionRoute = createRoute({
   path: "/logs/{sessionId}",
   tags: ["Logs"],
   summary: "Get log entries",
+  description: "The session's entries, oldest first. Without query params: the full array (as before). With `tail`, `after` or `limit`: "
+    + "`{ entries, cursor, hasMore, total? }`: `tail=N` the last N (initial load), `after=<cursor>` only what was logged since "
+    + "(poll with the previous response's `cursor`), `limit` caps a page (`hasMore`: call again with `after=cursor`).",
   request: {
     params: z.object({ sessionId: z.string() }),
+    query: z.object({
+      tail: z.string().optional().openapi({ description: "Only the last N entries (1–5000)." }),
+      after: z.string().optional().openapi({ description: "Opaque cursor from a previous response: only newer entries. 400 INVALID_CURSOR when unreadable." }),
+      limit: z.string().optional().openapi({ description: "At most N entries (1–5000, default 500 in paged mode), oldest first." }),
+    }),
   },
   responses: {
     200: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
-      description: "Log entries for the session",
+      description: "Log entries for the session (array), or `{ entries, cursor, hasMore, total? }` with `tail`/`after`/`limit`",
+    },
+    400: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+      description: "`after` is not a cursor this log returned (INVALID_CURSOR)",
     },
     404: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -140,6 +182,8 @@ export function stateRoutes(getDeps: () => {
   getAgentMemory: (name: string) => Promise<string>;
   saveAgentMemory: (name: string, content: string) => Promise<void>;
   getLogStore: () => any;
+  /** Agent names for GET /memory/agents (absent: only the shared memory is listed). */
+  listAgentNames?: () => Promise<string[]>;
 }): OpenAPIHono {
   const app = new OpenAPIHono();
 
@@ -174,6 +218,29 @@ export function stateRoutes(getDeps: () => {
     const body = c.req.valid("json");
     await deps.saveMemory(body.content);
     return c.json({ ok: true, data: { saved: true } });
+  });
+
+  // GET /memory/agents — shared + every agent's memory, previewed (one call instead of one per agent)
+  app.openapi(memoryOverviewRoute, async (c) => {
+    const deps = getDeps();
+    const raw = parseInt(c.req.valid("query").previewChars ?? "", 10);
+    const chars = Number.isFinite(raw) ? Math.max(0, Math.min(2000, raw)) : 200;
+    const preview = (content: unknown) => {
+      const text = typeof content === "string" ? content : content == null ? "" : JSON.stringify(content);
+      return { length: text.length, preview: text.slice(0, chars) };
+    };
+    const names = deps.listAgentNames ? await deps.listAgentNames().catch(() => [] as string[]) : [];
+    const [shared, agents] = await Promise.all([
+      (async () => {
+        const exists = await deps.hasMemory().catch(() => false);
+        return { exists, ...preview(exists ? await deps.getMemory().catch(() => "") : "") };
+      })(),
+      Promise.all(names.map(async (agent) => {
+        const exists = await deps.hasAgentMemory(agent).catch(() => false);
+        return { agent, exists, ...preview(exists ? await deps.getAgentMemory(agent).catch(() => "") : "") };
+      })),
+    ]);
+    return c.json({ ok: true, data: { shared, agents } }, 200);
   });
 
   // GET /memory/agent/:agentName — agent-specific memory
@@ -218,7 +285,47 @@ export function stateRoutes(getDeps: () => {
     }
     const { sessionId } = c.req.valid("param");
     const entries = (await logStore.getSessionEntries(sessionId)).map((e: any) => sanitizeTranscriptEntry(e as unknown as Record<string, unknown>));
-    return c.json({ ok: true, data: entries }, 200);
+    const query = c.req.valid("query");
+    if (query.tail === undefined && query.after === undefined && query.limit === undefined) return c.json({ ok: true, data: entries }, 200);
+
+    // Cursor [ts, k]: past the first k entries logged at `ts` (a log is in time order; pruning
+    // older entries does not move it, unlike an index).
+    const tsOf = (e: any) => String(e?.ts ?? "");
+    let start = 0;
+    if (query.after !== undefined) {
+      const cur = decodeCursor(query.after);
+      if (!cur || typeof cur[0] !== "string" || typeof cur[1] !== "number") {
+        return c.json({ ok: false, error: `after "${query.after}" is not a cursor this log returned`, code: "INVALID_CURSOR" }, 400);
+      }
+      const [ts, k] = cur as [string, number];
+      let same = 0;
+      start = entries.length;
+      for (let i = 0; i < entries.length; i++) {
+        const t = tsOf(entries[i]);
+        if (t < ts) continue;
+        if (t === ts && same < k) { same++; continue; }
+        start = i;
+        break;
+      }
+    }
+    const clamp = (raw: string | undefined, fallback: number) => Math.max(1, Math.min(5000, parseInt(raw ?? "", 10) || fallback));
+    let from = start;
+    if (query.tail !== undefined) from = Math.max(start, entries.length - clamp(query.tail, 200));
+    const cap = query.limit !== undefined || query.tail === undefined ? clamp(query.limit, 500) : Infinity;
+    const to = Math.min(entries.length, from + cap);
+    const window = entries.slice(from, to);
+    /** Cursor past index i: its ts, and how many entries up to it share that ts. */
+    const cursorAt = (i: number) => {
+      const ts = tsOf(entries[i]);
+      let k = 0;
+      for (let j = 0; j <= i; j++) if (tsOf(entries[j]) === ts) k++;
+      return encodeCursor([ts, k]);
+    };
+    const cursor = to > 0 ? cursorAt(to - 1) : query.after ?? null;
+    return c.json({
+      ok: true,
+      data: { entries: window, cursor, hasMore: to < entries.length, ...(query.after === undefined ? { total: entries.length } : {}) },
+    }, 200);
   });
 
   return app;

@@ -1,5 +1,6 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
-import { buildETag, handleConditional, quickFingerprint } from "../etag.js";
+import { buildETag, contentFingerprint, handleConditional } from "../etag.js";
+import { InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, wantsPage } from "../pagination.js";
 import { nanoid } from "nanoid";
 import type { AttachmentStore, ChatQueueStore } from "@polpo-ai/core";
 import { streamRegistry } from "../stream-registry.js";
@@ -14,10 +15,17 @@ const listSessionsRoute = createRoute({
   path: "/sessions",
   tags: ["Chat Sessions"],
   summary: "List chat sessions",
+  request: {
+    query: z.object({ ...pageQuery }),
+  },
   responses: {
     200: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
-      description: "List of sessions",
+      description: "`{ sessions }`. With `limit`/`cursor`: `{ sessions, nextCursor, hasMore }`, most recently updated first (id breaks ties).",
+    },
+    400: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+      description: "`cursor` is not one this list returned (INVALID_CURSOR)",
     },
     304: {
       description: "Not modified — client has the current list per ETag",
@@ -34,7 +42,13 @@ const getSessionMessagesRoute = createRoute({
     params: z.object({ id: z.string() }),
     query: z.object({
       after: z.string().optional().openapi({
-        description: "If provided, return only messages strictly newer than this message id (incremental sync). If the id is not found, the full message list is returned. The response includes an `incremental` flag the client can use to decide whether to append or replace its local cache.",
+        description: "If provided, return only messages strictly newer than this message id (incremental sync). If the id is not found, the full message list is returned. The response includes an `incremental` flag the client can use to decide whether to append or replace its local cache. With `limit`, at most that many (the oldest of them first); `hasMore` says newer ones remain and `nextCursor` is the id to pass as the next `after`.",
+      }),
+      limit: z.string().optional().openapi({
+        description: "Page size (1–200). Without `after`: the newest `limit` messages (or the `limit` before `before`), in chronological order, plus `hasMore` (older messages exist) and `nextCursor` (the oldest returned message's id: pass it as `before` for the previous page). Without `limit`/`before` every message is returned as before.",
+      }),
+      before: z.string().optional().openapi({
+        description: "A message id: return the messages older than it (scroll back). 400 INVALID_CURSOR when the session has no such message.",
       }),
     }),
   },
@@ -42,6 +56,10 @@ const getSessionMessagesRoute = createRoute({
     200: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
       description: "Session messages",
+    },
+    400: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+      description: "`before` is not a message of this session (INVALID_CURSOR)",
     },
     404: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -151,11 +169,23 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
       return c.json({ ok: true, data: { sessions: [] } });
     }
     const sessions = await sessionStore.listSessions();
+    const query = c.req.valid("query");
+    let data: Record<string, unknown> = { sessions };
+    if (wantsPage(query)) {
+      try {
+        const page = paginate(sessions, { limit: parseLimit(query.limit), cursor: query.cursor, key: (s: any) => [String(s.updatedAt ?? s.createdAt ?? ""), String(s.id)] });
+        data = { sessions: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore };
+      } catch (err) {
+        if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+        throw err;
+      }
+    }
     // Conditional GET — sidebar is the hottest list in the app (refreshed
     // on every chat tab/route change). 304 short-circuit is huge here.
-    const etag = buildETag(quickFingerprint(sessions));
+    // Hash of the content: a rename or star without a new updatedAt moves it too.
+    const etag = buildETag(contentFingerprint(data));
     if (handleConditional(c, etag)) return c.body(null, 304);
-    return c.json({ ok: true, data: { sessions } });
+    return c.json({ ok: true, data }, 200);
   });
 
   // GET /chat/sessions/:id/messages — get messages for a session
@@ -171,7 +201,9 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
     }
     // Incremental sync: ?after=<msgId> returns only messages strictly newer than that id
     // (read from the store when it can, instead of loading the whole transcript).
-    const afterId = c.req.valid("query").after;
+    const { after: afterId, limit: limitRaw, before } = c.req.valid("query");
+    const paged = limitRaw !== undefined || before !== undefined;
+    const limit = parseLimit(limitRaw, 50);
     const delta = afterId && sessionStore.getMessagesAfter ? await sessionStore.getMessagesAfter(id, afterId) : undefined;
     const [rawMessages, attachments] = await Promise.all([
       delta ?? sessionStore.getMessages(id), getDeps().attachmentStore?.getBySession(id) ?? [],
@@ -205,6 +237,25 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
         incremental = true;
       }
     }
+    // Paging: a window of `limit` — after `after` (oldest first), or ending before `before` / at the newest.
+    let pageInfo: { hasMore: boolean; nextCursor: string | null } | undefined;
+    if (paged) {
+      if (afterId && incremental) {
+        const window = messages.slice(0, limit);
+        pageInfo = { hasMore: messages.length > window.length, nextCursor: window.length ? window[window.length - 1].id : afterId };
+        messages = window;
+      } else {
+        let end = messages.length;
+        if (before) {
+          end = messages.findIndex((m: any) => m.id === before);
+          if (end < 0) return c.json(invalidCursorBody(new InvalidCursorError(before)), 400) as any;
+        }
+        const start = Math.max(0, end - limit);
+        pageInfo = { hasMore: start > 0, nextCursor: start > 0 && end > start ? messages[start].id : null };
+        messages = messages.slice(start, end);
+        incremental = false;
+      }
+    }
     // SECURITY: Redact vault credentials from persisted tool calls before serving to client
     const safeMessages = messages.map((m: any) => {
       const toolCalls = Array.isArray(m.toolCalls) ? m.toolCalls : undefined;
@@ -227,7 +278,7 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
         }),
       };
     });
-    return c.json({ ok: true, data: { session, messages: safeMessages, incremental } }, 200);
+    return c.json({ ok: true, data: { session, messages: safeMessages, incremental, ...(pageInfo ?? {}) } }, 200);
   });
 
   // PATCH /chat/sessions/:id — rename and/or (un)star a session.

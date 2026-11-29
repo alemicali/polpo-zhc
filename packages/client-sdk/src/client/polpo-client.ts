@@ -202,7 +202,31 @@ import type {
   WaBusinessPhoneAction,
   WaBusinessWebhookOverride,
   WaBusinessAccountEvent,
+  AgentSlim,
+  Counts,
+  CursorPage,
+  CursorPageRequest,
+  LogTailPage,
+  LogTailRequest,
+  MemoryOverview,
 } from "./types.js";
+
+/** `limit` + `cursor` query string of a cursor page (an empty cursor asks for the first page). */
+function pageQuery(opts: CursorPageRequest): string {
+  const params = new URLSearchParams({ limit: String(opts.limit ?? 50) });
+  if (opts.cursor) params.set("cursor", opts.cursor);
+  return params.toString();
+}
+
+/** `tail` / `after` / `limit` query string of an incremental log read (at least one is sent). */
+function logTailQuery(opts: LogTailRequest): string {
+  const params = new URLSearchParams();
+  if (opts.after) params.set("after", opts.after);
+  if (opts.tail !== undefined) params.set("tail", String(opts.tail));
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  if (!params.toString()) params.set("tail", "200");
+  return params.toString();
+}
 
 export interface PolpoClientConfig {
   baseUrl: string;
@@ -621,6 +645,7 @@ export class PolpoClient {
    * filtering — same shape, slower under load.
    */
   getTasksPage(opts?: TasksPageRequest): Promise<TasksPageResponse> {
+    // nextCursor is opaque (the last task's updatedAt + id): pass it back unchanged
     const params = new URLSearchParams();
     params.set("limit", String(opts?.limit ?? 50));
     if (opts?.cursor) params.set("cursor", opts.cursor);
@@ -691,6 +716,19 @@ export class PolpoClient {
    */
   getMissionsSlim(): Promise<MissionSlim[]> {
     return this.get<MissionSlim[]>("/missions?slim=true");
+  }
+
+  /** A page of missions, most recently updated first (`slim`: the MissionSlim projection). */
+  getMissionsPage<S extends boolean = false>(opts: CursorPageRequest & { slim?: S; status?: string } = {}): Promise<CursorPage<"missions", S extends true ? MissionSlim : Mission>> {
+    const params = new URLSearchParams(pageQuery(opts));
+    if (opts.slim) params.set("slim", "true");
+    if (opts.status) params.set("status", opts.status);
+    return this.get(`/missions?${params.toString()}`);
+  }
+
+  /** How many tasks, missions and agents; `byStatus` adds tasks per status (counted in the store). */
+  getCounts(opts: { byStatus?: boolean } = {}): Promise<Counts> {
+    return this.get<Counts>(`/counts${opts.byStatus ? "?byStatus=true" : ""}`);
   }
 
   getResumableMissions(): Promise<Mission[]> {
@@ -2221,6 +2259,11 @@ export class PolpoClient {
     return this.get<Team[]>("/agents/teams");
   }
 
+  /** Teams whose `agents` are the slim projection of `getAgents({ summary })` (`/agents/teams?summary=true`). */
+  getTeamsSlim(): Promise<Array<Omit<Team, "agents"> & { agents: AgentSlim[] }>> {
+    return this.get<Array<Omit<Team, "agents"> & { agents: AgentSlim[] }>>("/agents/teams?summary=true");
+  }
+
   getTeam(name?: string): Promise<Team | undefined> {
     const qs = name ? `?name=${encodeURIComponent(name)}` : "";
     return this.get<Team | undefined>(`/agents/team${qs}`);
@@ -2282,6 +2325,11 @@ export class PolpoClient {
     return this.request<{ saved: boolean }>("PUT", this.apiUrl("/memory"), { content });
   }
 
+  /** The shared memory and every agent's in one call, each previewed (first `previewChars`, default 200). */
+  getMemoryOverview(previewChars?: number): Promise<MemoryOverview> {
+    return this.get<MemoryOverview>(`/memory/agents${previewChars !== undefined ? `?previewChars=${previewChars}` : ""}`);
+  }
+
   getAgentMemory(agentName: string): Promise<{ exists: boolean; content: string; agent: string }> {
     return this.get<{ exists: boolean; content: string; agent: string }>(`/memory/agent/${encodeURIComponent(agentName)}`);
   }
@@ -2298,11 +2346,21 @@ export class PolpoClient {
     return this.get<LogEntry[]>(`/logs/${sessionId}`);
   }
 
+  /** A log session read incrementally: `{ tail }` first, then `{ after: previous.cursor }` to poll new entries. */
+  getLogEntriesPage(sessionId: string, opts: LogTailRequest = {}): Promise<LogTailPage<LogEntry>> {
+    return this.get<LogTailPage<LogEntry>>(`/logs/${encodeURIComponent(sessionId)}?${logTailQuery(opts)}`);
+  }
+
   // ── Skills ───────────────────────────────────────────────
 
   /** Discover available skills in the agent skill pool with assignment info. */
   getSkills(): Promise<SkillWithAssignment[]> {
     return this.get<SkillWithAssignment[]>("/skills");
+  }
+
+  /** A page of skills, by name. */
+  getSkillsPage(opts: CursorPageRequest = {}): Promise<CursorPage<"skills", SkillWithAssignment>> {
+    return this.get<CursorPage<"skills", SkillWithAssignment>>(`/skills?${pageQuery(opts)}`);
   }
 
   /** Assign a skill to an agent. */
@@ -2619,6 +2677,11 @@ export class PolpoClient {
     return this.get<RunActivityEntry[]>(`/agents/processes/${taskId}/activity`);
   }
 
+  /** A task's activity read incrementally: `{ tail: 200 }` first, then `{ after: previous.cursor }` to poll new entries. */
+  getTaskActivityPage(taskId: string, opts: LogTailRequest = {}): Promise<LogTailPage<RunActivityEntry>> {
+    return this.get<LogTailPage<RunActivityEntry>>(`/agents/processes/${encodeURIComponent(taskId)}/activity?${logTailQuery(opts)}`);
+  }
+
   // ── Chat Completions (OpenAI-compatible) ─────────────────
 
   /**
@@ -2671,6 +2734,23 @@ export class PolpoClient {
 
   getSessionMessages(sessionId: string): Promise<{ session: ChatSession; messages: ChatMessage[] }> {
     return this.get<{ session: ChatSession; messages: ChatMessage[] }>(`/chat/sessions/${sessionId}/messages`);
+  }
+
+  /** A page of sessions, most recently updated first. */
+  getSessionsPage(opts: CursorPageRequest = {}): Promise<CursorPage<"sessions", ChatSession>> {
+    return this.get<CursorPage<"sessions", ChatSession>>(`/chat/sessions?${pageQuery(opts)}`);
+  }
+
+  /**
+   * A window of a session's messages, oldest first: the newest `limit` (or the `limit` before
+   * `before`, a message id). Scroll back with `before: page.nextCursor` while `hasMore`.
+   * With `after` (a message id): the `limit` newer than it (`nextCursor`: the next `after`).
+   */
+  getSessionMessagesPage(sessionId: string, opts: { limit?: number; before?: string; after?: string } = {}): Promise<{ session: ChatSession; messages: ChatMessage[]; incremental: boolean; hasMore: boolean; nextCursor: string | null }> {
+    const params = new URLSearchParams({ limit: String(opts.limit ?? 50) });
+    if (opts.before) params.set("before", opts.before);
+    if (opts.after) params.set("after", opts.after);
+    return this.get(`/chat/sessions/${encodeURIComponent(sessionId)}/messages?${params.toString()}`);
   }
 
   renameSession(sessionId: string, title: string): Promise<{ renamed: boolean }> {
@@ -2775,6 +2855,16 @@ export class PolpoClient {
     return this.get<NotificationRecord[]>(`/notifications${qs ? `?${qs}` : ""}`);
   }
 
+  /** A page of the notification history, newest first (filters as in getNotifications). */
+  getNotificationsPage(opts: CursorPageRequest & { status?: string; channel?: string; rule?: string } = {}): Promise<CursorPage<"notifications", NotificationRecord>> {
+    const params = new URLSearchParams({ cursor: opts.cursor ?? "" });
+    if (opts.limit) params.set("limit", String(opts.limit));
+    if (opts.status) params.set("status", opts.status);
+    if (opts.channel) params.set("channel", opts.channel);
+    if (opts.rule) params.set("rule", opts.rule);
+    return this.get<CursorPage<"notifications", NotificationRecord>>(`/notifications?${params.toString()}`);
+  }
+
   /** Get notification stats (total, sent, failed). */
   getNotificationStats(): Promise<NotificationStats> {
     return this.get<NotificationStats>("/notifications/stats");
@@ -2794,6 +2884,14 @@ export class PolpoClient {
     if (opts?.taskId) params.set("taskId", opts.taskId);
     const qs = params.toString();
     return this.get<ApprovalRequest[]>(`/approvals${qs ? `?${qs}` : ""}`);
+  }
+
+  /** A page of approval requests, newest first. */
+  getApprovalsPage(opts: CursorPageRequest & { status?: ApprovalStatus; taskId?: string } = {}): Promise<CursorPage<"approvals", ApprovalRequest>> {
+    const params = new URLSearchParams(pageQuery(opts));
+    if (opts.status) params.set("status", opts.status);
+    if (opts.taskId) params.set("taskId", opts.taskId);
+    return this.get<CursorPage<"approvals", ApprovalRequest>>(`/approvals?${params.toString()}`);
   }
 
   /** One request with what a person needs to decide it: task, mission, agent, decision, attachments. */
@@ -2821,6 +2919,11 @@ export class PolpoClient {
   /** List available playbooks discovered from disk. */
   getPlaybooks(): Promise<PlaybookInfo[]> {
     return this.get<PlaybookInfo[]>("/playbooks");
+  }
+
+  /** A page of playbooks, by name. */
+  getPlaybooksPage(opts: CursorPageRequest = {}): Promise<CursorPage<"playbooks", PlaybookInfo>> {
+    return this.get<CursorPage<"playbooks", PlaybookInfo>>(`/playbooks?${pageQuery(opts)}`);
   }
 
   /** Get full playbook definition including the mission body. */

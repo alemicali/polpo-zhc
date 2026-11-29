@@ -8386,6 +8386,22 @@
           "Counts"
         ],
         "summary": "Cardinality of tasks/missions/agents",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` adds `tasksByStatus`: tasks per status (`{ pending: 3, in_progress: 1, done: 40, … }`, only statuses with tasks), counted in the store (SQL GROUP BY) without loading the tasks."
+            },
+            "required": false,
+            "description": "`true` adds `tasksByStatus`: tasks per status (`{ pending: 3, in_progress: 1, done: 40, … }`, only statuses with tasks), counted in the store (SQL GROUP BY) without loading the tasks.",
+            "name": "byStatus",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Counts",
@@ -8411,6 +8427,13 @@
                         "agents": {
                           "type": "number",
                           "nullable": true
+                        },
+                        "tasksByStatus": {
+                          "type": "object",
+                          "nullable": true,
+                          "additionalProperties": {
+                            "type": "number"
+                          }
                         }
                       },
                       "required": [
@@ -8521,10 +8544,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "ISO timestamp from a previous page's `nextCursor`. Returns tasks with `updated_at < cursor`. Ignored when `q` is set."
+              "description": "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped). A bare ISO timestamp (the older cursor form) is still accepted. Ignored when `q` is set. 400 INVALID_CURSOR when it is neither."
             },
             "required": false,
-            "description": "ISO timestamp from a previous page's `nextCursor`. Returns tasks with `updated_at < cursor`. Ignored when `q` is set.",
+            "description": "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped). A bare ISO timestamp (the older cursor form) is still accepted. Ignored when `q` is set. 400 INVALID_CURSOR when it is neither.",
             "name": "cursor",
             "in": "query"
           },
@@ -8575,7 +8598,7 @@
             "description": "Not modified — client has the current list per ETag"
           },
           "400": {
-            "description": "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE)",
+            "description": "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10115,11 +10138,41 @@
             "description": "Alias for `summary=true`. Returns a slim projection (id, name, status, schedule, deadline, endDate, qualityThreshold, budgetUsd, pauseReason, owner, origin, cost, timestamps, taskCount, promptPreview).",
             "name": "slim",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Only missions in this status (paged mode only)."
+            },
+            "required": false,
+            "description": "Only missions in this status (paged mode only).",
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before."
+            },
+            "required": false,
+            "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page."
+            },
+            "required": false,
+            "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page.",
+            "name": "cursor",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "List of missions, each with a compact `cost` (usd, tokens, runs, partial, budgetUsd, overBudget)",
+            "description": "List of missions, each with a compact `cost` (usd, tokens, runs, partial, budgetUsd, overBudget). With `limit`/`cursor`: `{ missions, nextCursor, hasMore }`, newest-updated first (id breaks ties).",
             "content": {
               "application/json": {
                 "schema": {
@@ -10129,15 +10182,11 @@
                       "type": "boolean"
                     },
                     "data": {
-                      "type": "array",
-                      "items": {
-                        "nullable": true
-                      }
+                      "nullable": true
                     }
                   },
                   "required": [
-                    "ok",
-                    "data"
+                    "ok"
                   ]
                 }
               }
@@ -10145,6 +10194,32 @@
           },
           "304": {
             "description": "Not modified — client has the current list per ETag"
+          },
+          "400": {
+            "description": "`cursor` is not one this list returned (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
           }
         }
       },
@@ -14313,6 +14388,31 @@
           "Agents"
         ],
         "summary": "List teams",
+        "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "false"
+                  ]
+                }
+              ],
+              "description": "If `true`, each team's `agents` are the slim projection of `/agents?summary=true` (identity bits and `capabilities` counts, no prompts or tool lists). Default `false`: full agents, as before."
+            },
+            "required": false,
+            "description": "If `true`, each team's `agents` are the slim projection of `/agents?summary=true` (identity bits and `capabilities` counts, no prompts or tool lists). Default `false`: full agents, as before.",
+            "name": "summary",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "All teams",
@@ -14601,6 +14701,7 @@
           "Agents"
         ],
         "summary": "Get task activity",
+        "description": "Every run's transcript entries, oldest first. Without query params: the full array (as before). With `tail`, `after` or `limit`: `{ entries, cursor, hasMore, total }`. `tail=N` returns the last N entries (initial load); `after=<cursor>` returns only the entries logged since that cursor (poll with the `cursor` of the previous response); `limit` caps a page (`hasMore`: more follow, call again with `after=cursor`). The cursor is opaque (the run and line reached); an unknown or stale one returns from the start with `reset: true`, so replace rather than append.",
         "parameters": [
           {
             "schema": {
@@ -14609,11 +14710,41 @@
             "required": true,
             "name": "taskId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Only the last N entries (1–5000)."
+            },
+            "required": false,
+            "description": "Only the last N entries (1–5000).",
+            "name": "tail",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from a previous response: only newer entries."
+            },
+            "required": false,
+            "description": "Opaque cursor from a previous response: only newer entries.",
+            "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "At most N entries (1–5000, default 500 in paged mode), oldest first."
+            },
+            "required": false,
+            "description": "At most N entries (1–5000, default 500 in paged mode), oldest first.",
+            "name": "limit",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Activity entries",
+            "description": "Activity entries (array), or `{ entries, cursor, hasMore, total, reset? }` with `tail`/`after`/`limit`",
             "content": {
               "application/json": {
                 "schema": {
@@ -14623,15 +14754,11 @@
                       "type": "boolean"
                     },
                     "data": {
-                      "type": "array",
-                      "items": {
-                        "nullable": true
-                      }
+                      "nullable": true
                     }
                   },
                   "required": [
-                    "ok",
-                    "data"
+                    "ok"
                   ]
                 }
               }
@@ -28556,9 +28683,31 @@
           "Chat Sessions"
         ],
         "summary": "List chat sessions",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before."
+            },
+            "required": false,
+            "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page."
+            },
+            "required": false,
+            "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "List of sessions",
+            "description": "`{ sessions }`. With `limit`/`cursor`: `{ sessions, nextCursor, hasMore }`, most recently updated first (id breaks ties).",
             "content": {
               "application/json": {
                 "schema": {
@@ -28580,6 +28729,32 @@
           },
           "304": {
             "description": "Not modified — client has the current list per ETag"
+          },
+          "400": {
+            "description": "`cursor` is not one this list returned (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -28602,11 +28777,31 @@
           {
             "schema": {
               "type": "string",
-              "description": "If provided, return only messages strictly newer than this message id (incremental sync). If the id is not found, the full message list is returned. The response includes an `incremental` flag the client can use to decide whether to append or replace its local cache."
+              "description": "If provided, return only messages strictly newer than this message id (incremental sync). If the id is not found, the full message list is returned. The response includes an `incremental` flag the client can use to decide whether to append or replace its local cache. With `limit`, at most that many (the oldest of them first); `hasMore` says newer ones remain and `nextCursor` is the id to pass as the next `after`."
             },
             "required": false,
-            "description": "If provided, return only messages strictly newer than this message id (incremental sync). If the id is not found, the full message list is returned. The response includes an `incremental` flag the client can use to decide whether to append or replace its local cache.",
+            "description": "If provided, return only messages strictly newer than this message id (incremental sync). If the id is not found, the full message list is returned. The response includes an `incremental` flag the client can use to decide whether to append or replace its local cache. With `limit`, at most that many (the oldest of them first); `hasMore` says newer ones remain and `nextCursor` is the id to pass as the next `after`.",
             "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page size (1–200). Without `after`: the newest `limit` messages (or the `limit` before `before`), in chronological order, plus `hasMore` (older messages exist) and `nextCursor` (the oldest returned message's id: pass it as `before` for the previous page). Without `limit`/`before` every message is returned as before."
+            },
+            "required": false,
+            "description": "Page size (1–200). Without `after`: the newest `limit` messages (or the `limit` before `before`), in chronological order, plus `hasMore` (older messages exist) and `nextCursor` (the oldest returned message's id: pass it as `before` for the previous page). Without `limit`/`before` every message is returned as before.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "A message id: return the messages older than it (scroll back). 400 INVALID_CURSOR when the session has no such message."
+            },
+            "required": false,
+            "description": "A message id: return the messages older than it (scroll back). 400 INVALID_CURSOR when the session has no such message.",
+            "name": "before",
             "in": "query"
           }
         ],
@@ -28627,6 +28822,32 @@
                   },
                   "required": [
                     "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`before` is not a message of this session (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
                   ]
                 }
               }
@@ -32453,9 +32674,31 @@
           "Skills"
         ],
         "summary": "List skills",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before."
+            },
+            "required": false,
+            "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page."
+            },
+            "required": false,
+            "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "List of skills",
+            "description": "List of skills. With `limit`/`cursor`: `{ skills, nextCursor, hasMore }`, by name (A→Z).",
             "content": {
               "application/json": {
                 "schema": {
@@ -32465,15 +32708,37 @@
                       "type": "boolean"
                     },
                     "data": {
-                      "type": "array",
-                      "items": {
-                        "nullable": true
-                      }
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`cursor` is not one this list returned (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "ok",
-                    "data"
+                    "error",
+                    "code"
                   ]
                 }
               }
@@ -33823,9 +34088,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Most rows (default 100, max 500). In paged mode: the page size (default 50, max 200)."
             },
             "required": false,
+            "description": "Most rows (default 100, max 500). In paged mode: the page size (default 50, max 200).",
             "name": "limit",
             "in": "query"
           },
@@ -33852,6 +34119,16 @@
             "required": false,
             "name": "rule",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Paged mode (`cursor` present, empty for the first page): `{ notifications, nextCursor, hasMore }`, newest first (id breaks ties); pass `nextCursor` for the next page. Without it: the newest `limit` as an array, as before."
+            },
+            "required": false,
+            "description": "Paged mode (`cursor` present, empty for the first page): `{ notifications, nextCursor, hasMore }`, newest first (id breaks ties); pass `nextCursor` for the next page. Without it: the newest `limit` as an array, as before.",
+            "name": "cursor",
+            "in": "query"
           }
         ],
         "responses": {
@@ -33871,6 +34148,32 @@
                   },
                   "required": [
                     "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`cursor` is not one this list returned (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
                   ]
                 }
               }
@@ -34262,11 +34565,31 @@
             "required": false,
             "name": "taskId",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before."
+            },
+            "required": false,
+            "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page."
+            },
+            "required": false,
+            "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page.",
+            "name": "cursor",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Approval list",
+            "description": "Approval list. With `limit`/`cursor`: `{ approvals, nextCursor, hasMore }`, newest request first (id breaks ties).",
             "content": {
               "application/json": {
                 "schema": {
@@ -34281,6 +34604,32 @@
                   },
                   "required": [
                     "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`cursor` is not one this list returned (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
                   ]
                 }
               }
@@ -34681,9 +35030,31 @@
           "Playbooks"
         ],
         "summary": "List available playbooks",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before."
+            },
+            "required": false,
+            "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page."
+            },
+            "required": false,
+            "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "List of playbooks",
+            "description": "List of playbooks. With `limit`/`cursor`: `{ playbooks, nextCursor, hasMore }`, by name (A→Z).",
             "content": {
               "application/json": {
                 "schema": {
@@ -34693,15 +35064,37 @@
                       "type": "boolean"
                     },
                     "data": {
-                      "type": "array",
-                      "items": {
-                        "nullable": true
-                      }
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`cursor` is not one this list returned (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "ok",
-                    "data"
+                    "error",
+                    "code"
                   ]
                 }
               }
@@ -35135,9 +35528,31 @@
           "Playbooks"
         ],
         "summary": "List available playbooks",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before."
+            },
+            "required": false,
+            "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page."
+            },
+            "required": false,
+            "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "List of playbooks",
+            "description": "List of playbooks. With `limit`/`cursor`: `{ playbooks, nextCursor, hasMore }`, by name (A→Z).",
             "content": {
               "application/json": {
                 "schema": {
@@ -35147,15 +35562,37 @@
                       "type": "boolean"
                     },
                     "data": {
-                      "type": "array",
-                      "items": {
-                        "nullable": true
-                      }
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`cursor` is not one this list returned (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "ok",
-                    "data"
+                    "error",
+                    "code"
                   ]
                 }
               }
@@ -42934,11 +43371,31 @@
             "description": "Directory path to list. Defaults to the project root.",
             "name": "path",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before."
+            },
+            "required": false,
+            "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page."
+            },
+            "required": false,
+            "description": "Opaque cursor: the previous page's `nextCursor`. Omit (or send empty) for the first page.",
+            "name": "cursor",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Directory listing",
+            "description": "Directory listing `{ path, entries }`. With `limit`/`cursor`: `{ path, entries, nextCursor, hasMore }` (folders first, then by name).",
             "content": {
               "application/json": {
                 "schema": {
@@ -42959,7 +43416,7 @@
             }
           },
           "400": {
-            "description": "Invalid or disallowed path",
+            "description": "Invalid or disallowed path, or a `cursor` this listing did not return (INVALID_CURSOR)",
             "content": {
               "application/json": {
                 "schema": {
@@ -58005,6 +58462,102 @@
         }
       }
     },
+    "/api/v1/memory/agents": {
+      "get": {
+        "tags": [
+          "Memory"
+        ],
+        "summary": "Every agent's memory, previewed",
+        "description": "The shared memory and each agent's memory in one call: whether it exists, its length and the first `previewChars` characters (default 200, 0–2000). Read one in full with GET /memory or /memory/agent/{agentName}.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Preview length in characters (default 200, max 2000)."
+            },
+            "required": false,
+            "description": "Preview length in characters (default 200, max 2000).",
+            "name": "previewChars",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Memory previews",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "shared": {
+                          "type": "object",
+                          "properties": {
+                            "exists": {
+                              "type": "boolean"
+                            },
+                            "length": {
+                              "type": "number"
+                            },
+                            "preview": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "exists",
+                            "length",
+                            "preview"
+                          ]
+                        },
+                        "agents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agent": {
+                                "type": "string"
+                              },
+                              "exists": {
+                                "type": "boolean"
+                              },
+                              "length": {
+                                "type": "number"
+                              },
+                              "preview": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "agent",
+                              "exists",
+                              "length",
+                              "preview"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "shared",
+                        "agents"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/memory/agent/{agentName}": {
       "get": {
         "tags": [
@@ -58168,6 +58721,7 @@
           "Logs"
         ],
         "summary": "Get log entries",
+        "description": "The session's entries, oldest first. Without query params: the full array (as before). With `tail`, `after` or `limit`: `{ entries, cursor, hasMore, total? }`: `tail=N` the last N (initial load), `after=<cursor>` only what was logged since (poll with the previous response's `cursor`), `limit` caps a page (`hasMore`: call again with `after=cursor`).",
         "parameters": [
           {
             "schema": {
@@ -58176,11 +58730,41 @@
             "required": true,
             "name": "sessionId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Only the last N entries (1–5000)."
+            },
+            "required": false,
+            "description": "Only the last N entries (1–5000).",
+            "name": "tail",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque cursor from a previous response: only newer entries. 400 INVALID_CURSOR when unreadable."
+            },
+            "required": false,
+            "description": "Opaque cursor from a previous response: only newer entries. 400 INVALID_CURSOR when unreadable.",
+            "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "At most N entries (1–5000, default 500 in paged mode), oldest first."
+            },
+            "required": false,
+            "description": "At most N entries (1–5000, default 500 in paged mode), oldest first.",
+            "name": "limit",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Log entries for the session",
+            "description": "Log entries for the session (array), or `{ entries, cursor, hasMore, total? }` with `tail`/`after`/`limit`",
             "content": {
               "application/json": {
                 "schema": {
@@ -58195,6 +58779,32 @@
                   },
                   "required": [
                     "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not a cursor this log returned (INVALID_CURSOR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
                   ]
                 }
               }

@@ -19,6 +19,7 @@ import {
   loadSkillIndex,
 } from "../../llm/skills.js";
 import { basename, resolve } from "node:path";
+import { InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, wantsPage } from "@polpo-ai/server";
 import { registerSkillBundleRoutes } from "./skill-bundles.js";
 import { registerSkillVersionRoutes } from "./skill-versions.js";
 import { SkillVersionError, skillVersionState, type SkillRef, type SkillVersionMode } from "../../llm/skill-versions.js";
@@ -72,10 +73,15 @@ export function skillRoutes(getDeps: () => {
     path: "/",
     tags: ["Skills"],
     summary: "List skills",
+    request: { query: z.object({ ...pageQuery }) },
     responses: {
       200: {
-        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.array(z.any()) }) } },
-        description: "List of skills",
+        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
+        description: "List of skills. With `limit`/`cursor`: `{ skills, nextCursor, hasMore }`, by name (A→Z).",
+      },
+      400: {
+        content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+        description: "`cursor` is not one this list returned (INVALID_CURSOR)",
       },
     },
   });
@@ -98,7 +104,17 @@ export function skillRoutes(getDeps: () => {
     }
 
     const skills = listSkillsWithAssignments(workDir, polpoDir, allAgentNames, agentConfigSkills);
-    return c.json({ ok: true, data: skills });
+    const query = c.req.valid("query");
+    if (wantsPage(query)) {
+      try {
+        const page = paginate(skills, { limit: parseLimit(query.limit), cursor: query.cursor, order: "asc", key: (s: any) => [String(s.name ?? ""), String(s.path ?? s.source ?? "")] });
+        return c.json({ ok: true, data: { skills: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore } }, 200);
+      } catch (err) {
+        if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+        throw err;
+      }
+    }
+    return c.json({ ok: true, data: skills }, 200);
   });
 
   // POST /skills/add — install skills from a source
