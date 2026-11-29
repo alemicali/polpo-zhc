@@ -88,6 +88,7 @@ export function triggerInboundRoutes(deps: TriggerRouteDeps): Hono {
 const statusEnum = z.enum(["accepted", "rejected", "filtered", "duplicate", "rate_limited"]);
 const contentTypeEnum = z.enum(["json", "form", "multipart", "text"]);
 const hmacSchema = z.object({
+  scheme: z.enum(["standard-webhooks"]).optional().openapi({ description: "standard-webhooks: webhook-id / webhook-timestamp / webhook-signature (v1,<base64>), signed \"{id}.{timestamp}.{body}\", whsec_ secret; the other fields are set for you" }),
   header: z.string().openapi({ example: "x-hub-signature-256" }),
   algorithm: z.enum(["sha256", "sha1"]),
   encoding: z.enum(["hex", "base64"]),
@@ -203,7 +204,7 @@ const dryRunSchema = z.object({
 const deliverySummaryShape = {
   id: z.string(), triggerId: z.string(), receivedAt: z.string(), status: statusEnum, httpStatus: z.number(), reasons: z.array(z.string()),
   errors: z.array(z.string()).optional(), test: z.boolean().optional(), ip: z.string().optional(),
-  auth: z.object({ secret: z.enum(["header", "bearer", "query"]).optional(), secretId: z.string().optional(), hmac: z.enum(["current", "previous"]).optional() }).optional(),
+  auth: z.object({ secret: z.enum(["header", "bearer", "query"]).optional(), secretId: z.string().optional(), hmac: z.enum(["current", "previous"]).optional(), hmacNote: z.string().optional() }).optional(),
   contentType: z.string().optional(), kind: contentTypeEnum.optional(), bytes: z.number(), bodyTruncated: z.boolean().optional(),
   mappingErrors: z.array(z.string()).optional(), contractVersion: z.number(), dedupeHash: z.string().optional(), duplicateOf: z.string().optional(), count: z.number().optional(),
   actionsStatus: actionsStatusEnum.optional().openapi({ description: "The delivery's actions as a whole (partial: some done, some failed)" }),

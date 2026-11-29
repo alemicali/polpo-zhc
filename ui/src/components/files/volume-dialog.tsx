@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   useStorage,
   type StorageDriver,
+  type StorageBrowseMode,
   type StorageEntry,
   type StorageEntryInput,
   type StorageGrant,
@@ -62,6 +63,7 @@ export function VolumeDialog({ open, entry, projectRoot, storage, onClose, onSav
   const [pathStyle, setPathStyle] = useState(true);
   const [readOnly, setReadOnly] = useState(false);
   const [enabled, setEnabled] = useState(true);
+  const [browse, setBrowse] = useState<StorageBrowseMode>("auto");
   const [driver, setDriver] = useState<StorageDriver>("rclone");
   const [cacheMode, setCacheMode] = useState<"writes" | "full">("writes");
   const [cacheSize, setCacheSize] = useState("1024");
@@ -92,7 +94,7 @@ export function VolumeDialog({ open, entry, projectRoot, storage, onClose, onSav
     setName(entry?.name ?? ""); setDescription(entry?.description ?? "");
     setAccountId(r2?.[1] ?? ""); setEndpoint(entry?.endpoint ?? ""); setRegion(entry?.region ?? (entry ? "" : "auto"));
     setBucket(entry?.bucket ?? ""); setPathStyle(entry?.pathStyle ?? true);
-    setReadOnly(entry?.readOnly ?? false); setEnabled(entry?.enabled ?? true); setDriver(entry?.driver ?? "rclone");
+    setReadOnly(entry?.readOnly ?? false); setEnabled(entry?.enabled ?? true); setBrowse(entry?.browse ?? "auto"); setDriver(entry?.driver ?? "rclone");
     setCacheMode(entry?.cache?.mode ?? "writes"); setCacheSize(String(entry?.cache?.maxSizeMb ?? 1024));
     setStrategy(entry?.volume?.strategy ?? "mounted"); setWriteBack(entry?.volume?.writeBack ?? "auto");
     setCredentials(entry?.credentials ?? null); setSandboxCredentials(entry?.sandboxCredentials ?? null);
@@ -159,7 +161,7 @@ export function VolumeDialog({ open, entry, projectRoot, storage, onClose, onSav
           endpoint: resolvedEndpoint || undefined, region: region.trim() || undefined, bucket: bucket.trim(),
           // prefixes are not part of volumes anymore: an existing one is kept as it is
           prefix: entry?.prefix || undefined,
-          pathStyle, driver: readOnly ? driver : "rclone", readOnly, enabled,
+          pathStyle, driver: readOnly ? driver : "rclone", readOnly, enabled, browse,
           cache: { mode: cacheMode, maxSizeMb: Math.max(64, Number(cacheSize) || 1024) },
           grants: grants.map((grant) => ({ ...grant, prefix: grant.prefix?.trim() || undefined })),
           credentials,
@@ -174,6 +176,7 @@ export function VolumeDialog({ open, entry, projectRoot, storage, onClose, onSav
       onSaved?.(saved);
       onClose();
       if (saved.mount.state === "error" && saved.mount.error) toast.warning(`Saved, but not mounted here: ${saved.mount.error}`);
+      else if (saved.mount.state === "direct" && browse === "auto" && saved.mount.reason) toast.info(`Saved. Files browses it directly: ${saved.mount.reason}`);
       else if (!entry && !local) void storage.testEntry(saved.id).then((result) => toast.success(`Connection verified in ${result.latencyMs}ms`)).catch((error) => toast.warning(`Saved, but the connection test failed: ${message(error)}`));
     } catch (error) { toast.error(message(error)); } finally { setSaving(false); }
   };
@@ -252,9 +255,39 @@ export function VolumeDialog({ open, entry, projectRoot, storage, onClose, onSav
 
           <div className="grid gap-2 sm:grid-cols-3">
             <Toggle label="Read-only" hint="Agents can never write" checked={readOnly} onChange={(value) => { setReadOnly(value); if (!value) setDriver("rclone"); }} />
-            {!local && <Toggle label="Browse in Files" hint="Mount it on this server" checked={enabled} onChange={setEnabled} />}
+            {!local && <Toggle label="Browse in Files" hint="Show its files here (mounted or direct)" checked={enabled} onChange={setEnabled} />}
             {!local && <Toggle label="Path-style URLs" hint="Needed by MinIO and most self-hosted servers" checked={pathStyle} onChange={setPathStyle} />}
           </div>
+
+          {!local && enabled && (
+            <section className="grid gap-2 rounded-md border border-border/60 p-3">
+              <div className="grid gap-3 sm:grid-cols-[1fr_14rem] sm:items-start">
+                <div>
+                  <h3 className="text-xs font-semibold">On this server</h3>
+                  <p className="mt-1 text-caption text-muted-foreground">
+                    Mounted: Files and the agents on this machine use it as a folder. Direct: it is not mounted here; Files, the file tools
+                    and Polpo read and write it straight in the bucket (listings are cached for a few seconds, image previews on disk).
+                    Automatic mounts it when this server can and otherwise browses it directly, e.g. where FUSE is not permitted
+                    (NoNewPrivileges). Agents' remote computers mount it either way.
+                  </p>
+                </div>
+                <Field label="Browse">
+                  <Select value={browse} onValueChange={(value) => setBrowse(value as StorageBrowseMode)}>
+                    <SelectTrigger aria-label="Browse mode"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">Automatic (mount when possible)</SelectItem>
+                      <SelectItem value="direct">Direct (never mount here)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+              {entry && entry.browsing !== "off" && (
+                <p className="text-caption text-muted-foreground">
+                  Now: {entry.browsing === "mounted" ? "mounted on this server" : `browsed directly${entry.mount.reason ? ` (${entry.mount.reason})` : ""}`}.
+                </p>
+              )}
+            </section>
+          )}
 
           {!local && (
             <section className="grid gap-3 border-t border-border pt-4">

@@ -9,8 +9,11 @@ export type StorageGrant = { id?: string; agent: string; access: StorageAccess; 
 /** Sandbox volume (open Polpo): the bucket at /volumes/<slug> in the sandboxes that select it. */
 export type StorageVolume = { enabled?: boolean; strategy: "mounted" | "hydrated"; access: "read-only" | "read-write"; writeBack?: "auto" | "manual"; label?: string };
 export type StorageImportJob = { id: string; entry: string; source: string; target: string; state: "running" | "done" | "failed"; files?: number; error?: string; startedAt: string; finishedAt?: string };
-export type MountState = "unmounted" | "mounting" | "mounted" | "error";
-export type MountStatus = { entryId: string; slug: string; state: MountState; path: string; error?: string; since: string; restarts: number; pid?: number };
+/** "direct": not mounted on this server, browsed with rclone remote commands (reason says why). */
+export type MountState = "unmounted" | "mounting" | "mounted" | "error" | "direct";
+export type MountStatus = { entryId: string; slug: string; state: MountState; path: string; error?: string; reason?: string; since: string; restarts: number; pid?: number };
+/** How this server browses a bucket: "auto" mounts it when it can, else browses it directly; "direct" never mounts it here. */
+export type StorageBrowseMode = "auto" | "direct";
 export type KeyStatus = "set" | "not set";
 
 /** Per-run temporary keys for remote sandboxes (the R2 API token is in a referenced vault entry). */
@@ -30,6 +33,8 @@ export type StorageEntry = {
   path?: string;
   endpoint?: string; region?: string; bucket: string; prefix?: string; pathStyle?: boolean;
   driver: StorageDriver; readOnly: boolean; enabled: boolean;
+  /** How this server browses it (default "auto"). */
+  browse?: StorageBrowseMode;
   cache?: { mode?: "writes" | "full"; maxSizeMb?: number; maxAgeHours?: number };
   grants: StorageGrant[];
   /** Vault entry with the main keys (access key id + secret). */
@@ -40,11 +45,13 @@ export type StorageEntry = {
   volume?: StorageVolume;
   keys: { credentials: KeyStatus; sandboxCredentials: KeyStatus; temporaryToken: KeyStatus };
   mount: MountStatus;
+  /** How Files reaches it now: through the mount, directly (not mounted here), or not at all (Browse in Files off). */
+  browsing: "mounted" | "direct" | "off";
   createdAt: string; updatedAt: string;
 };
 
 /** Create/update body (PUT replaces the entry: references left out or null are cleared). */
-export type StorageEntryInput = Omit<StorageEntry, "id" | "credentials" | "sandboxCredentials" | "temporaryCredentials" | "volume" | "keys" | "mount" | "createdAt" | "updatedAt" | "provider"> & {
+export type StorageEntryInput = Omit<StorageEntry, "id" | "credentials" | "sandboxCredentials" | "temporaryCredentials" | "volume" | "keys" | "mount" | "browsing" | "createdAt" | "updatedAt" | "provider"> & {
   provider?: "s3" | "local";
   credentials?: VaultRef | null;
   sandboxCredentials?: VaultRef | null;

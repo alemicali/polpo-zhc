@@ -102,6 +102,21 @@ describe.each(DIALECTS)("%s", (dialect) => {
       expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.runs).toEqual(runs);
     });
 
+    it("keeps a task's engine override, and clears it (back to the agent's effort and model)", async () => {
+      const task = await stores.taskStore.addTask({
+        title: "Deep", description: "x", assignTo: "claude", dependsOn: [], maxRetries: 2, expectations: [], metrics: [],
+        engineOverride: { effort: "high", model: "openai:gpt-5" },
+      });
+      expect((await stores.taskStore.getTask(task.id))!.engineOverride).toEqual({ effort: "high", model: "openai:gpt-5" });
+      await stores.taskStore.updateTask(task.id, { engineOverride: { effort: "max" } });
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.engineOverride).toEqual({ effort: "max" });
+      // another change keeps it (a retry, a status change)
+      await stores.taskStore.updateTask(task.id, { title: "Deep 2", retries: 1 });
+      expect((await stores.taskStore.getTask(task.id))!.engineOverride).toEqual({ effort: "max" });
+      await stores.taskStore.updateTask(task.id, { engineOverride: undefined });
+      expect((await stores.taskStore.getTask(task.id))!.engineOverride).toBeUndefined();
+    });
+
     it("keeps a task's tool scope, and clears it (back to the agent's tools)", async () => {
       const toolScope = { connectors: ["gmail-2"], connectorTools: { "gmail-2": ["send_email"] }, allowedTools: ["read"] };
       const task = await stores.taskStore.addTask({
@@ -114,6 +129,34 @@ describe.each(DIALECTS)("%s", (dialect) => {
       expect((await stores.taskStore.getTask(task.id))!.toolScope).toEqual({ connectors: "none" });
       await stores.taskStore.updateTask(task.id, { toolScope: undefined });
       expect((await stores.taskStore.getTask(task.id))!.toolScope).toBeUndefined();
+    });
+
+    it("keeps a task's sandbox (the computer it runs on), and clears it (back to the agent's default)", async () => {
+      const task = await stores.taskStore.addTask({
+        title: "Boxed", description: "x", assignTo: "claude", dependsOn: [], maxRetries: 2, expectations: [], metrics: [], sandbox: { computer: "daytona-box" },
+      });
+      expect((await stores.taskStore.getTask(task.id))!.sandbox).toEqual({ computer: "daytona-box" });
+      await stores.taskStore.updateTask(task.id, { title: "Boxed 2" });
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.sandbox).toEqual({ computer: "daytona-box" });
+      await stores.taskStore.updateTask(task.id, { sandbox: undefined });
+      expect((await stores.taskStore.getTask(task.id))!.sandbox).toBeUndefined();
+    });
+
+    it("pauses a task (status paused, the pause record kept) and resumes it", async () => {
+      const task = await stores.taskStore.addTask({
+        title: "Pausable", description: "x", assignTo: "claude", dependsOn: [], maxRetries: 2, expectations: [], metrics: [],
+      });
+      const pause = { at: "2026-11-28T08:00:00.000Z", by: "anna@acme.com", reason: "waiting for the logo", from: "in_progress" as const, runId: "r1" };
+      await stores.taskStore.updateTask(task.id, { pause });
+      await stores.taskStore.transition(task.id, "paused");
+      expect(await stores.taskStore.getTask(task.id)).toMatchObject({ status: "paused", pause });
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)).toMatchObject({ status: "paused", pause });
+      await stores.taskStore.updateTask(task.id, { pause: { ...pause, resumedAt: "2026-11-28T09:00:00.000Z", resumedBy: "bob@acme.com" } });
+      const resumed = await stores.taskStore.transition(task.id, "pending");
+      expect(resumed.retries).toBe(0);
+      expect((await stores.taskStore.getTask(task.id))!.pause).toMatchObject({ resumedBy: "bob@acme.com" });
+      await stores.taskStore.updateTask(task.id, { pause: undefined });
+      expect((await stores.taskStore.getTask(task.id))!.pause).toBeUndefined();
     });
 
     it("getAllTasks returns ordered by createdAt", async () => {
@@ -366,6 +409,65 @@ describe.each(DIALECTS)("%s", (dialect) => {
         const result = await page({ q: "landing", limit: 1 });
         expect(result.tasks).toHaveLength(1);
         expect(result.hasMore).toBe(true);
+      });
+
+      it("pages search results by offset without repeating any", async () => {
+        const first = await page({ q: "landing", limit: 1 });
+        const second = await page({ q: "landing", limit: 1, offset: 1 });
+        expect(second.hasMore).toBe(false);
+        expect([first.tasks[0].id, second.tasks[0].id].sort()).toEqual([a, b].sort());
+      });
+
+      it("filters by several statuses, groups and agents, not reached and time", async () => {
+        expect(await ids({ status: ["pending", "done"] })).toEqual([a, b, c].sort());
+        expect(await ids({ status: "pending,done", group: ["g2"] })).toEqual([b]);
+        expect(await ids({ assignTo: ["writer", "dev"], group: "g1,g2", status: "pending" })).toEqual([b, c].sort());
+        // a: done, but left out by a decision node
+        await stores.taskStore.updateTask(a, { result: { exitCode: 0, stdout: "", stderr: "", duration: 0, skipped: { reason: "decision", node: "route", branch: "x" } } as any });
+        expect(await ids({ notReached: true })).toEqual([a]);
+        expect(await ids({ status: "done", notReached: false })).toEqual([]);
+        expect(await ids({ q: "landing", notReached: false })).toEqual([b]);
+        expect(await ids({ updatedSince: "2999-01-01T00:00:00.000Z" })).toEqual([]);
+        expect(await ids({ createdSince: "2000-01-01T00:00:00.000Z", status: "pending" })).toEqual([b, c].sort());
+      });
+
+      describe("getTaskFacets", () => {
+        type FacetStore = { getTaskFacets(opts: Record<string, unknown>): Promise<{ total: number; byStatus: Record<string, number>; notReached: number; byGroup: Record<string, number>; byAssignTo: Record<string, number>; buckets: Array<{ status: string; group: string | null; assignTo: string; notReached: boolean; count: number }> }> };
+        const facets = (opts: Record<string, unknown>) => (stores.taskStore as unknown as FacetStore).getTaskFacets(opts);
+
+        it("counts every matching task in SQL, the status filter left out of the facets", async () => {
+          const all = await facets({});
+          expect(all).toMatchObject({ total: 3, byStatus: { done: 1, pending: 2 }, notReached: 0, byGroup: { g1: 2, g2: 1 }, byAssignTo: { dev: 2, writer: 1 } });
+          expect(all.buckets.reduce((n, x) => n + x.count, 0)).toBe(3);
+
+          // total applies the status filter; the facets do not (a tab bar shows every tab's count)
+          const pending = await facets({ status: "pending" });
+          expect(pending.total).toBe(2);
+          expect(pending.byStatus).toEqual({ done: 1, pending: 2 });
+
+          const g1 = await facets({ group: ["g1"], status: ["done"] });
+          expect(g1).toMatchObject({ total: 1, byStatus: { done: 1, pending: 1 }, byGroup: { g1: 2 }, byAssignTo: { dev: 2 } });
+          expect(await facets({ assignTo: "writer,dev", group: "g2" })).toMatchObject({ total: 1, byAssignTo: { writer: 1 } });
+          expect((await facets({ updatedSince: "2999-01-01T00:00:00.000Z" })).total).toBe(0);
+        });
+
+        it("counts search results and tasks a decision left out (marker and legacy text)", async () => {
+          expect(await facets({ q: "landing" })).toMatchObject({ total: 2, byStatus: { done: 1, pending: 1 } });
+          expect((await facets({ q: "LOGIN!!" })).total).toBe(1);
+          expect((await facets({ q: "nothing-matches" })).total).toBe(0);
+
+          await stores.taskStore.updateTask(a, { result: { exitCode: 0, stdout: "", stderr: "", duration: 0, skipped: { reason: "decision", node: "route", branch: "x" } } as any });
+          const legacy = await stores.taskStore.addTask({ title: "Legacy skipped", description: "", assignTo: "dev", group: "g1", dependsOn: [], expectations: [], metrics: [], maxRetries: 1 });
+          await stores.taskStore.unsafeSetStatus(legacy.id, "done", "test");
+          await stores.taskStore.updateTask(legacy.id, { result: { exitCode: 0, stdout: 'Skipped: the decision "route" took the branch "x" (no answer)', stderr: "", duration: 0 } as any });
+
+          const f = await facets({});
+          expect(f).toMatchObject({ total: 4, notReached: 2, byStatus: { done: 2, pending: 2 } });
+          expect(f.buckets.filter((x) => x.notReached).reduce((n, x) => n + x.count, 0)).toBe(2);
+          expect((await facets({ notReached: true })).total).toBe(2);
+          expect((await facets({ status: "done", notReached: false })).total).toBe(0);
+          expect((await facets({ q: "landing", notReached: false })).total).toBe(1);
+        });
       });
     });
   });
@@ -951,6 +1053,15 @@ describe.each(DIALECTS)("%s", (dialect) => {
 
       const all = await stores.notificationStore.list();
       expect(all).toHaveLength(2);
+    });
+
+    it("keeps who sent it (an agent's send_notification); none for rules", async () => {
+      const origin = { kind: "agent", agent: "lead-notifier", taskId: "t1", missionId: "m1" };
+      await stores.notificationStore.append(makeNotification("n1", { ruleId: "direct", origin }) as any);
+      await stores.notificationStore.append(makeNotification("n2") as any);
+      const all = await stores.notificationStore.list();
+      expect(all.find((r) => r.id === "n1")?.origin).toEqual(origin);
+      expect(all.find((r) => r.id === "n2")).not.toHaveProperty("origin");
     });
 
     it("listByChannel filters", async () => {
@@ -1689,6 +1800,24 @@ describe.each(DIALECTS)("%s", (dialect) => {
       expect(fetched!.credentials.host).toBe("mail.test"); // preserved
     });
 
+    it("keeps provenance metadata inside the encrypted JSON, out of the credential keys", async () => {
+      const metadata = { createdBy: { kind: "agent" as const, agent: "claude", taskId: "t1" }, createdAt: "2026-11-27T10:00:00.000Z", generated: ["password"] };
+      await stores.vaultStore.set("claude", "site", { type: "login" as const, credentials: { username: "ada", password: "Gen3rated!Passw0rd" }, metadata });
+      const fetched = await stores.vaultStore.get("claude", "site");
+      expect(fetched!.credentials).toEqual({ username: "ada", password: "Gen3rated!Passw0rd" });
+      expect(fetched!.metadata).toEqual(metadata);
+      const listed = (await stores.vaultStore.list("claude")).find((e: any) => e.service === "site") as any;
+      expect(listed.keys).toEqual(["username", "password"]);
+      expect(listed.createdBy).toEqual(metadata.createdBy);
+      expect(listed.createdAt).toBe(metadata.createdAt);
+      expect(listed.generated).toEqual(["password"]);
+      // a patch keeps it; a key replaced by hand is no longer generated
+      await stores.vaultStore.patch("claude", "site", { credentials: { password: "typed-by-a-person" } });
+      const patched = await stores.vaultStore.get("claude", "site");
+      expect(patched!.metadata).toEqual({ createdBy: metadata.createdBy, createdAt: metadata.createdAt });
+      expect(patched!.credentials.password).toBe("typed-by-a-person");
+    });
+
     it("remove deletes entry", async () => {
       await stores.vaultStore.set("claude", "openai", { type: "api_key" as const, credentials: { key: "k" } });
       const ok = await stores.vaultStore.remove("claude", "openai");
@@ -1791,6 +1920,15 @@ describe.each(DIALECTS)("%s", (dialect) => {
 
     it("delete returns false for non-existent", async () => {
       expect(await stores.playbookStore.delete("ghost")).toBe(false);
+    });
+
+    it("keeps missionName (get and list), and clears it when saved without", async () => {
+      await stores.playbookStore.save(makePlaybook("named", { missionName: "{{prov}} · zone (00)" }));
+      expect((await stores.playbookStore.get("named"))!.missionName).toBe("{{prov}} · zone (00)");
+      expect((await stores.playbookStore.list()).find(p => p.name === "named")!.missionName).toBe("{{prov}} · zone (00)");
+
+      await stores.playbookStore.save(makePlaybook("named"));
+      expect((await stores.playbookStore.get("named"))!.missionName).toBeUndefined();
     });
 
     it("preserves optional fields: version, author, tags", async () => {

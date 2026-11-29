@@ -41,16 +41,22 @@ import { registerChannelTools, registerVaultTools } from "./mcp-server/channels.
 import { registerAppTools } from "./mcp-server/apps.js";
 import { registerComputerTools } from "./mcp-server/computers.js";
 import { registerWaBusinessTools } from "./mcp-server/whatsapp-business.js";
+import { registerWabizCards } from "./mcp-server/wabiz-cards.js";
 import { registerHarnessTools } from "./mcp-server/harnesses.js";
 import { registerSettingsTools } from "./mcp-server/settings.js";
 import { registerChannelSetupTools } from "./mcp-server/channel-setup.js";
 import { registerSetupTools } from "./mcp-server/setup.js";
 import { registerTriggerTools } from "./mcp-server/triggers.js";
 import { registerTriggerCards } from "./mcp-server/trigger-cards.js";
+import { registerComputerCards } from "./mcp-server/computer-cards.js";
+import { registerComputerImageTools } from "./mcp-server/computer-images.js";
+import { registerComputerImageCards } from "./mcp-server/computer-image-cards.js";
 import { registerDecisionTools } from "./mcp-server/decisions.js";
 import { registerDecisionCards } from "./mcp-server/decision-cards.js";
 import { registerMediaTools } from "./mcp-server/media.js";
 import { registerMediaCards } from "./mcp-server/media-cards.js";
+import { registerCostTools } from "./mcp-server/costs.js";
+import { registerCostsCards } from "./mcp-server/costs-cards.js";
 import { registerCodingCard, registerCodingTools } from "./mcp-server/coding.js";
 
 export type { ApiResponse, McpDeps, McpPrincipal, PolpoScope, ToolScope, ToolsetName } from "./mcp-server/kit.js";
@@ -98,10 +104,13 @@ const declareAll: Declare = (tool, app, deps) => {
   registerAutomationTools(tool, deps);
   registerTriggerTools(tool, deps);
   registerTriggerCards(app, deps);
+  registerComputerCards(app, deps);
   registerDecisionTools(tool, deps);
   registerDecisionCards(app, deps);
   registerMediaTools(tool, deps);
   registerMediaCards(app, deps);
+  registerCostTools(tool, deps);
+  registerCostsCards(app, deps);
   registerCodingTools(tool, deps);
   registerCodingCard(app, deps);
   registerConnectorTools(tool, deps);
@@ -113,7 +122,10 @@ const declareAll: Declare = (tool, app, deps) => {
   registerVaultTools(tool, deps);
   registerAppTools(tool, deps);
   registerComputerTools(tool, deps);
+  registerComputerImageTools(tool, deps);
+  registerComputerImageCards(app, deps);
   registerWaBusinessTools(tool, deps);
+  registerWabizCards(app, deps);
   registerHarnessTools(tool, deps);
   registerAdminTools(tool, deps);
 };

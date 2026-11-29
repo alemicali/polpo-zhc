@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 import {
   AGENT_TEST_DEFAULT_CHECKS, AGENT_TEST_TITLES, HOST_COMPUTER_ID,
   agentCliEngine, agentEgressName, agentEngineProblem, agentHarness, cliAccountUseProblem, cliEngineProblem, cliSettingsOf,
-  connectorGrants, connectorToolSelected, harnessVaultRefs, harnessesSettingsOf, instanceServesCustomers, isAgentTestCheckId,
+  connectorAccessProblem, connectorGrants, connectorOwner, connectorToolSelected, harnessVaultRefs, harnessesSettingsOf, instanceServesCustomers, isAgentTestCheckId,
   isRemoteComputer, resolveCliAccount, worstAgentTestStatus,
   type AgentConfig, type AgentTestCheckId, type AgentTestCheckResult, type AgentTestFixAction, type AgentTestItem,
   type AgentTestRun, type AgentTestRunRequest, type AgentTestStatus, type AgentTestStore, type AgentVersionState,
@@ -106,7 +106,8 @@ export interface AgentTestDeps {
   knownTools: () => Promise<string[]>;
   // connectors
   connectors: () => ConnectorConfig[];
-  testConnector: (id: string) => Promise<ConnectorTestResult>;
+  /** Test the connector as `agent` uses it (a per-identity connector: the agent's default account, or the fallback). */
+  testConnector: (id: string, agent?: string) => Promise<ConnectorTestResult>;
   /** Add the agent to the connector's access.agents. */
   grantConnector: (id: string, agent: string) => Promise<void>;
   // vault
@@ -389,6 +390,11 @@ export class AgentTester {
       const c = byId.get(id);
       if (!c) { items.push({ label: where, status: "warn", detail: `There is no connector "${id}"`, fix: { label: "Open connectors", href: "/connectors" } }); continue; }
       if (!c.enabled) { items.push({ label: `${c.name} (${where})`, status: "warn", detail: `${c.name} is turned off: the agent gets none of its tools`, fix: { label: "Open connectors", href: "/connectors" } }); continue; }
+      const owner = connectorOwner(c);
+      if (owner !== undefined && owner !== agent.name) {
+        items.push({ label: `${c.name} (${where})`, status: "fail", detail: `${where} names ${c.name}, but it belongs to agent ${owner} (a personal connector): ${agent.name} can never use it` });
+        continue;
+      }
       if (!connectorGrants(c, agent.name)) {
         items.push({
           label: `${c.name} (${where})`, status: "fail",
@@ -401,7 +407,7 @@ export class AgentTester {
     if (!granted.length && !items.length) return result("connectors", [], t0, "No connectors for this agent");
     await Promise.all(granted.map(async (c) => {
       let r: ConnectorTestResult;
-      try { r = await within(30_000, this.deps.testConnector(c.id), `${c.name}`); } catch (err) {
+      try { r = await within(30_000, this.deps.testConnector(c.id, agent.name), `${c.name}`); } catch (err) {
         items.push({ label: c.name, status: "fail", detail: errorText(err), fix: { label: "Open connectors", href: "/connectors" } });
         return;
       }
@@ -649,6 +655,8 @@ export class AgentTester {
     const c = this.deps.connectors().find((x) => x.id === action.connector);
     if (!c) throw Object.assign(new Error(`There is no connector "${action.connector}"`), { name: "AgentTestError", code: "NOT_FOUND" });
     if (connectorGrants({ ...c, enabled: true }, name)) return { message: `${c.name} already grants ${name}` };
+    const problem = connectorAccessProblem(c.scope, { agents: [name] });
+    if (problem) throw Object.assign(new Error(problem), { name: "AgentTestError", code: "INVALID" });
     await this.deps.grantConnector(c.id, name);
     return { message: `${c.name} now grants ${name}: its tools reach the agent from its next turn` };
   }

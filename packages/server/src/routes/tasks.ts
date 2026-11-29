@@ -1,9 +1,14 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { CreateTaskSchema, UpdateTaskSchema } from "../schemas.js";
-import { buildETag, handleConditional, quickFingerprint } from "../etag.js";
+import { createHash } from "node:crypto";
+import { buildETag, buildWeakETag, contentFingerprint, handleConditional } from "../etag.js";
+import { compareKeys, decodeCursor, encodeCursor } from "../pagination.js";
 import { summarizeTaskRun } from "@polpo-ai/core/run-context";
 import { taskFailure } from "@polpo-ai/core/task-failure";
+import { taskSkip } from "@polpo-ai/core/task-skip";
+import { computeTaskFacets, parseListParam, taskMatchesFilter, type TaskFacets, type TaskListFilter } from "@polpo-ai/core/task-facets";
 import { parseSince } from "@polpo-ai/core/iso-duration";
+import { MAX_TASKS_PAGE, taskStampOf } from "@polpo-ai/core/task-store";
 import { computeTaskCost, summarizeTaskCost, taskMayHaveDroppedRuns } from "@polpo-ai/core/task-cost";
 
 // ── Route definitions ─────────────────────────────────────────────────
@@ -15,29 +20,42 @@ const listTasksRoute = createRoute({
   summary: "List tasks",
   request: {
     query: z.object({
-      status: z.string().optional(),
-      group: z.string().optional(),
-      assignTo: z.string().optional(),
+      status: z.string().optional().openapi({ description: "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them." }),
+      group: z.string().optional().openapi({ description: "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them." }),
+      assignTo: z.string().optional().openapi({ description: "Only tasks assigned to this agent; several comma-separated match any of them." }),
+      notReached: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
+        description: "`true`: only the tasks a decision node left out (done without running); `false`: none of them (with `status=done`: the done tasks that really ran).",
+      }),
+      createdSince: z.string().optional().openapi({
+        description: "Only tasks created at or after this time: an ISO date/time or a duration back from now (`24h`, `7d`). 400 INVALID_SINCE otherwise.",
+      }),
+      counts: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
+        description: "Paged mode only. If `true`, the page also carries `total` (every task matching the filters, not just this page) and `counts`: "
+          + "aggregates of every task matching the filters, computed server side (SQL GROUP BY) — `{ total, byStatus, notReached, byGroup, byAssignTo, buckets }`. "
+          + "`byStatus`, `notReached`, `byGroup` (\"\" = no group), `byAssignTo` and `buckets` (one `{ status, group, assignTo, notReached, count }` per combination: "
+          + "any grouping is a sum over them) leave the status filters (`status`, `notReached`) out, so a status tab bar shows what each tab would list; "
+          + "`total` applies every filter. `byStatus.done` includes the not-reached tasks. Ask for it with the first page only.",
+      }),
       summary: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "If `true`, returns a slim projection: drops `outcomes`, `result.stdout/stderr` (keeps `result.assessment`; a failed task gets `failure`: its reason in a line, `retryable`, `kind`), `expectations`, `metrics`, `maxRetries`, `runs` (replaced by `lastRun`: engine, model, computer of the latest run, and `cost`: the total of every run `{ usd, tokens, runs, partial? }`), and truncates `description` to 200 chars. Default `false` — full record for backwards compat with the SDK and web UI. Bandwidth-sensitive clients (mobile) should opt in.",
+        description: "If `true`, returns a slim projection: drops `outcomes`, `result.stdout/stderr` (keeps `result.assessment`; a failed task gets `failure`: its reason in a line, `retryable`, `kind`), `expectations` (replaced by `expectationsCount`), `metrics`, `maxRetries`, `runs` (replaced by `lastRun`: engine, model, computer of the latest run, and `cost`: the total of every run `{ usd, tokens, runs, partial? }`), and truncates `description` to 200 chars. Default `false` (the full record, for backwards compat). The web UI Tasks page and other bandwidth-sensitive clients (mobile) opt in. Bandwidth-sensitive clients (mobile) should opt in.",
       }),
       // `slim` is an alias for `summary` — the web UI uses `slim=true`
       // by convention (matches `/agents?slim=true`). Either flag triggers
       // the same projection; kept distinct so docs can keep both names.
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, toolScope).",
+        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause).",
       }),
       // Cursor pagination. Activating `limit` or `cursor` switches the
       // response envelope from `{ tasks: Task[] }` to
       // `{ tasks, nextCursor, hasMore }`.
       limit: z.string().optional().openapi({
-        description: "Page size (default 50, max 200). Presence triggers the paginated response shape `{ tasks, nextCursor, hasMore }`.",
+        description: `Page size (default 50, max ${MAX_TASKS_PAGE}). Presence triggers the paginated response shape \`{ tasks, nextCursor, hasMore }\`.`,
       }),
       cursor: z.string().optional().openapi({
-        description: "ISO timestamp from a previous page's `nextCursor`. Returns tasks with `updated_at < cursor`. Ignored when `q` is set.",
+        description: "Opaque cursor from a previous page's `nextCursor` (the last task's updatedAt and id, so tasks sharing a timestamp are never skipped; with `q`, the position in the ranked results). A bare ISO timestamp (the older cursor form) is still accepted. 400 INVALID_CURSOR when it is neither.",
       }),
       q: z.string().optional().openapi({
-        description: "Full-text search across task title and description. Uses SQLite FTS5 with prefix matching. When set, results are ranked by relevance and `cursor` is ignored.",
+        description: "Full-text search across task title and description. Uses SQLite FTS5 (PostgreSQL: the `search` tsvector) with prefix matching. When set, results are ranked by relevance and paged by the `nextCursor` of the search.",
       }),
       updatedSince: z.string().optional().openapi({
         description: "Only tasks updated at or after this time: an ISO date/time (`2026-11-21T08:00:00Z`) or a duration back from now (`30m`, `24h`, `7d`, `2w`, `PT24H`). 400 INVALID_SINCE otherwise.",
@@ -47,11 +65,11 @@ const listTasksRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
-      description: "List of tasks. Returns `{ tasks, nextCursor, hasMore }` when `limit`/`cursor`/`q` is set, otherwise `Task[]` for backwards compat.",
+      description: "List of tasks. Returns `{ tasks, nextCursor, hasMore }` (plus `total` and `counts` with `counts=true`) when `limit`/`cursor`/`q` is set, otherwise `Task[]` for backwards compat.",
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE)",
+      description: "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
     },
     304: {
       description: "Not modified — client has the current list per ETag",
@@ -76,7 +94,11 @@ const getTaskRoute = createRoute({
         + "(model not enabled for the account, credentials refused). `failure` sums it up: `{ reason, retryable, kind }` "
         + "(kind: model_access, auth, budget, killed, assessment, error). `cost`: what every run of the task cost in all "
         + "(first run, retries, continuations, directions): `{ usd, harnessUsd, modelUsd, tokens, runs, lastRunUsd, byEngine, perRun, partial, recoveredUsd? }` "
-        + "— `partial: true` when older runs were dropped (a task keeps its latest 20) and could not be recovered from the usage records.",
+        + "— `partial: true` when older runs were dropped (a task keeps its latest 20) and could not be recovered from the usage records. "
+        + "`approvals`: the approval gates the task met, oldest first: `{ requestId, gateId, gateName, status (pending, approved, rejected, timeout), note?, resolvedBy?, requestedAt, resolvedAt? }` "
+        + "— the latest resolution and its note also reach the prompt of every task that depends on it. "
+        + "`notReached`: a mission decision node took another branch, so the task was closed (status `done`) without running: "
+        + "`{ reason: \"decision\", node, branch, answer?, confidence?, decidedBy?, at? }` (also in `result.skipped`; tasks skipped before that field existed are recognised from their result text).",
     },
     404: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -100,7 +122,7 @@ const createTaskRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "dependsOn names a task that does not exist (UNKNOWN_DEPENDENCY), or toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE)",
+      description: "dependsOn names a task that does not exist (UNKNOWN_DEPENDENCY), toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), sandbox.computer is not one of the agent's computers (INVALID_COMPUTER), or engineOverride sets an effort or model the agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
     },
     409: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -125,7 +147,7 @@ const updateTaskRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE)",
+      description: "toolScope asks for a connector or tool the agent does not have (INVALID_TOOL_SCOPE), sandbox.computer is not one of the agent's computers (INVALID_COMPUTER), or engineOverride sets an effort or model the agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
     },
     404: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -187,6 +209,51 @@ const killTaskRoute = createRoute({
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
       description: "Task not found",
     },
+  },
+});
+
+const ErrorSchema = z.object({ ok: z.boolean(), error: z.string(), code: z.string() });
+
+const pauseTaskRoute = createRoute({
+  method: "post",
+  path: "/{taskId}/pause",
+  tags: ["Tasks"],
+  summary: "Pause task",
+  description: "Pause a pending, assigned or in-progress task: it is not scheduled until resumed. A running task's run is stopped "
+    + "(it ends as paused, not failed) and resuming continues it in the same session. Its mission stays active and does not "
+    + "complete meanwhile; tasks that depend on it wait. The reason, who paused it and when are recorded on the task (`pause`).",
+  request: {
+    params: z.object({ taskId: z.string() }),
+    body: { required: false, content: { "application/json": { schema: z.object({ reason: z.string().trim().max(2_000).optional() }) } } },
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.object({ paused: z.boolean(), task: z.any() }) }) } },
+      description: "Task paused",
+    },
+    404: { content: { "application/json": { schema: ErrorSchema } }, description: "Task not found" },
+    409: { content: { "application/json": { schema: ErrorSchema } }, description: "The task cannot be paused in its state (already paused, review, done, failed, draft, awaiting approval)" },
+  },
+});
+
+const resumeTaskRoute = createRoute({
+  method: "post",
+  path: "/{taskId}/resume",
+  tags: ["Tasks"],
+  summary: "Resume task",
+  description: "Resume a paused task: it is pending again. When its pause stopped a run, the next run continues it (same session and "
+    + "transcript) and the agent is told it was paused, by whom and why, plus the optional message.",
+  request: {
+    params: z.object({ taskId: z.string() }),
+    body: { required: false, content: { "application/json": { schema: z.object({ message: z.string().trim().max(2_000).optional() }) } } },
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.object({ resumed: z.boolean(), continued: z.boolean(), task: z.any(), direction: z.any().optional() }) }) } },
+      description: "Task resumed (continued: its stopped run goes on as a continuation)",
+    },
+    404: { content: { "application/json": { schema: ErrorSchema } }, description: "Task not found" },
+    409: { content: { "application/json": { schema: ErrorSchema } }, description: "The task is not paused, or its run is still stopping" },
   },
 });
 
@@ -350,6 +417,9 @@ function projectSlim(t: any): any {
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
     descriptionPreview: desc.length > 200 ? desc.slice(0, 200) : desc,
+    // what the list views sort and badge by (priority sort, the expectations count on cards)
+    ...(t.priority !== undefined ? { priority: t.priority } : {}),
+    expectationsCount: Array.isArray(t.expectations) ? t.expectations.length : 0,
     ...(slimAssessment ? { result: { assessment: slimAssessment } } : {}),
     // where and with what the latest run executed (engine, model, computer): list badges
     ...(Array.isArray(t.runs) && t.runs.length ? { lastRun: summarizeTaskRun(t.runs[t.runs.length - 1]) } : {}),
@@ -357,8 +427,12 @@ function projectSlim(t: any): any {
     ...(Array.isArray(t.runs) && t.runs.length ? { cost: summarizeTaskCost(computeTaskCost(t)) } : {}),
     // why it failed, in a line (the labelled harness error, the assessment's verdict…)
     ...withFailure(t),
+    // a decision node took another branch: done without running (shown "Not reached", not done)
+    ...withNotReached(t),
     // its runs get only part of the agent's tools (a badge in lists)
     ...(t.toolScope ? { toolScope: t.toolScope } : {}),
+    // paused: why, by whom, when (the paused badge in lists)
+    ...(t.status === "paused" && t.pause ? { pause: t.pause } : {}),
   };
 }
 /** The signed-in member (instance sign-in sets it on the context), if any. */
@@ -367,10 +441,47 @@ function memberOf(c: { get(key: never): unknown }): string | undefined {
   return typeof v === "string" && v ? v.toLowerCase() : undefined;
 }
 
+/**
+ * `{ notReached }` for a task a mission decision node left out: closed as done without running.
+ * The node, the branch it took and its answer — from `result.skipped`, or the result text of tasks
+ * skipped before that marker existed.
+ */
+export function withNotReached(t: any): { notReached?: NonNullable<ReturnType<typeof taskSkip>> } {
+  const s = t && typeof t === "object" ? taskSkip(t) : undefined;
+  return s ? { notReached: s } : {};
+}
+
+/** The task with `notReached` when a decision node left it out (the task itself otherwise). */
+function withNotReachedTask(t: any): any {
+  const n = withNotReached(t);
+  return n.notReached ? { ...t, ...n } : t;
+}
+
 /** `{ failure }` for a failed task: its reason in a line, whether it is retryable, its kind. */
 export function withFailure(t: any): { failure?: NonNullable<ReturnType<typeof taskFailure>> } {
   const f = t && typeof t === "object" ? taskFailure(t) : undefined;
   return f ? { failure: f } : {};
+}
+
+/** Changes on every server start: a deploy that changes what a list returns never revalidates an old copy. */
+const LIST_ETAG_EPOCH = Date.now().toString(36);
+
+/**
+ * A cheap validator for a task list, computed BEFORE projecting and serializing it: the tasks'
+ * store stamps (version + updatedAt, see TASK_STAMP; every write moves them) and ids in order,
+ * plus whatever else the response carries (`extra`: the query, cursor, aggregates). Everything a
+ * list row shows (notReached, failure, cost, lastRun...) is derived from the task alone, so equal
+ * stamps mean an equal body. Undefined when some task has no stamp (a store without one): the
+ * caller then hashes the content.
+ */
+function taskListETag(tasks: readonly unknown[], extra: string): string | undefined {
+  const h = createHash("md5").update(LIST_ETAG_EPOCH).update("|").update(extra).update("|");
+  for (const t of tasks) {
+    const stamp = taskStampOf(t);
+    if (stamp === undefined) return undefined;
+    h.update((t as { id?: string }).id ?? "").update(":").update(stamp).update(";");
+  }
+  return buildWeakETag(h.digest("hex").slice(0, 20));
 }
 
 /**
@@ -383,6 +494,12 @@ export function taskRoutes(getDeps: () => {
   deleteTask: (taskId: string) => Promise<any>;
   retryTask: (taskId: string) => Promise<any>;
   killTask: (taskId: string) => Promise<any>;
+  /** Pause a task (absent on runtimes without it: 400 NOT_SUPPORTED). */
+  pauseTask?: (taskId: string, opts: { reason?: string }) => Promise<any>;
+  /** Resume a paused task. */
+  resumeTask?: (taskId: string, opts: { message?: string }) => Promise<{ task: any; continued: boolean; direction?: any }>;
+  /** Start a draft (pending), reopening its finished mission; absent: a plain status change. */
+  startDraftTask?: (taskId: string) => Promise<any>;
   sendDirection: (taskId: string, message: string, opts?: any) => Promise<any>;
   listDirections: (taskId: string) => Promise<any[]>;
   reassessTask: (taskId: string) => Promise<any>;
@@ -394,8 +511,14 @@ export function taskRoutes(getDeps: () => {
   updateTaskToolScope?: (taskId: string, scope: unknown) => Promise<any>;
   /** What of a task's tool scope its agent no longer has. */
   taskToolScopeStale?: (task: any) => Promise<string[]>;
+  /** Set (validated: one of the agent's computers) or clear (null) a task's sandbox. */
+  updateTaskSandbox?: (taskId: string, sandbox: unknown) => Promise<any>;
+  /** Set (validated against the agent's engine) or clear (null) a task's engine override. */
+  updateTaskEngineOverride?: (taskId: string, engineOverride: unknown) => Promise<any>;
   /** The task's harness cost from the token-usage records (not capped): fills in runs dropped past the latest 20. */
   getTaskHarnessUsage?: (taskId: string) => Promise<{ usd: number; tokens: number } | undefined>;
+  /** The approval gate requests of a task and their resolution (outcome, note, who, when), oldest first. */
+  getTaskApprovals?: (taskId: string) => Promise<Array<Record<string, unknown>>>;
 }): OpenAPIHono {
   /** A tool scope asking for more than the agent has: 400 with the problems. */
   const toolScopeError = (err: unknown) =>
@@ -407,22 +530,61 @@ export function taskRoutes(getDeps: () => {
         }
       : undefined;
 
+  /** An effort or model the task's agent's engine does not accept: 400 INVALID_ENGINE_OVERRIDE. */
+  const engineOverrideError = (err: unknown) =>
+    err instanceof Error && (err.name === "TaskEngineOverrideError" || (err as { code?: string }).code === "INVALID_ENGINE_OVERRIDE")
+      ? { ok: false as const, error: err.message, code: "INVALID_ENGINE_OVERRIDE" }
+      : undefined;
+
+  /** A computer the task's agent may not use: 400 INVALID_COMPUTER with the agent's choices. */
+  const computerError = (err: unknown) =>
+    err instanceof Error && (err.name === "TaskComputerError" || (err as { code?: string }).code === "INVALID_COMPUTER")
+      ? { ok: false as const, error: err.message, code: "INVALID_COMPUTER", allowed: (err as { allowed?: string[] }).allowed ?? [] }
+      : undefined;
+
+  /** A task of a cancelled mission (added, started or continued): the mission is run again instead. */
+  const cancelledMissionError = (err: unknown) =>
+    err instanceof Error && err.name === "CancelledMissionError" ? { ok: false as const, error: err.message, code: "INVALID_STATE" } : undefined;
+
+  /** A pause/resume error as 404 (no task) or 409 (its state does not allow it). */
+  const pauseError = (c: any, error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === "Task not found") return c.json({ ok: false, error: message, code: "NOT_FOUND" }, 404);
+    return c.json({ ok: false, error: message, code: "INVALID_STATE" }, 409);
+  };
+
   const app = new OpenAPIHono();
 
   // GET /tasks — list all tasks, optional filters
   app.openapi(listTasksRoute, async (c) => {
     const deps = getDeps();
-    const { status, group, assignTo, summary, slim, limit, cursor, q, updatedSince } = c.req.valid("query");
+    const { status, group, assignTo, notReached, createdSince, counts, summary, slim, limit, cursor, q, updatedSince } = c.req.valid("query");
+    const badSince = (name: string, raw: string) =>
+      c.json({ ok: false, error: `${name} "${raw}" is neither an ISO date/time nor a duration such as 24h or 7d`, code: "INVALID_SINCE" }, 400);
     let since: string | undefined;
     if (updatedSince !== undefined && updatedSince !== "") {
       const at = parseSince(updatedSince);
-      if (at === undefined) {
-        return c.json({ ok: false, error: `updatedSince "${updatedSince}" is neither an ISO date/time nor a duration such as 24h or 7d`, code: "INVALID_SINCE" }, 400);
-      }
+      if (at === undefined) return badSince("updatedSince", updatedSince);
       since = new Date(at).toISOString();
+    }
+    let createdAfter: string | undefined;
+    if (createdSince !== undefined && createdSince !== "") {
+      const at = parseSince(createdSince);
+      if (at === undefined) return badSince("createdSince", createdSince);
+      createdAfter = new Date(at).toISOString();
     }
     /** Updated at or after `since` (ISO strings compare in time order). */
     const recent = (t: any) => !since || (t.updatedAt ?? t.createdAt ?? "") >= since;
+    /** Every filter of the list (the list ones any-of, comma-separated). */
+    const filter: TaskListFilter = {
+      q: q ?? null,
+      status: parseListParam(status) ?? null,
+      notReached: notReached === undefined ? null : notReached === "true",
+      group: parseListParam(group) ?? null,
+      assignTo: parseListParam(assignTo) ?? null,
+      updatedSince: since ?? null,
+      createdSince: createdAfter ?? null,
+    };
 
     // ── Paginated path ────────────────────────────────────────────────
     // Triggered by *any* of `limit`, `cursor`, or `q`. Uses the store's
@@ -432,83 +594,121 @@ export function taskRoutes(getDeps: () => {
     // store and tests keep working.
     const usePagination = limit !== undefined || cursor !== undefined || q !== undefined;
     if (usePagination) {
-      const parsedLimit = limit ? Math.max(1, Math.min(200, parseInt(limit, 10) || 50)) : 50;
+      const parsedLimit = limit ? Math.max(1, Math.min(MAX_TASKS_PAGE, parseInt(limit, 10) || 50)) : 50;
+      // Cursor: opaque [updatedAt, id] (newest first, id breaks ties), or a bare ISO timestamp
+      // from before the id tiebreak (`updated_at < cursor`, as it used to page).
+      // A search (`q`) is ranked, not time-ordered: its cursor is the position ["q", offset];
+      // any other cursor with `q` starts the search over (as it always did).
+      let after: { updatedAt: string; id?: string } | undefined;
+      let offset = 0;
+      if (cursor && q) {
+        const key = decodeCursor(cursor);
+        if (key && key[0] === "q" && typeof key[1] === "number" && key[1] >= 0) offset = Math.floor(key[1]);
+      } else if (cursor) {
+        const key = decodeCursor(cursor);
+        if (key && typeof key[0] === "string") after = { updatedAt: key[0], ...(key[1] !== undefined ? { id: String(key[1]) } : {}) };
+        else if (!Number.isNaN(Date.parse(cursor))) after = { updatedAt: cursor };
+        else return c.json({ ok: false, error: `cursor "${cursor}" is not a cursor this list returned (pass the previous page's nextCursor)`, code: "INVALID_CURSOR" }, 400);
+      }
+      /** Strictly after the cursor in (updatedAt DESC, id DESC) order. */
+      const pastCursor = (t: any) => !after || (after.id === undefined
+        ? (t.updatedAt ?? "") < after.updatedAt
+        : compareKeys([t.updatedAt ?? "", t.id ?? ""], [after.updatedAt, after.id]) < 0);
       let page: { tasks: any[]; nextCursor: string | null; hasMore: boolean };
 
-      const taskStore = deps.taskStore as { getTasksPage?: (opts: any) => Promise<any> };
+      const taskStore = deps.taskStore as {
+        getTasksPage?: (opts: any) => Promise<any>;
+        getTaskFacets?: (opts: any) => Promise<TaskFacets>;
+      };
+      const storeOpts = {
+        q: q ?? null,
+        status: filter.status,
+        notReached: filter.notReached,
+        group: filter.group,
+        assignTo: filter.assignTo,
+        updatedSince: filter.updatedSince,
+        createdSince: filter.createdSince,
+      };
       if (typeof taskStore.getTasksPage === "function") {
         page = await taskStore.getTasksPage({
+          ...storeOpts,
           limit: parsedLimit,
-          cursor: cursor ?? null,
-          q: q ?? null,
-          status: status ?? null,
-          group: group ?? null,
-          assignTo: assignTo ?? null,
+          cursor: after && after.id === undefined ? after.updatedAt : null,
+          ...(after && after.id !== undefined ? { after } : {}),
+          ...(offset ? { offset } : {}),
         });
+        // a store that does not know `after` yet: page in memory on what it returned
+        if (after?.id !== undefined && page.tasks.some((t: any) => !pastCursor(t))) page = { ...page, tasks: page.tasks.filter(pastCursor) };
       } else {
         // Fallback: fetch everything, filter + sort in memory.
-        let all = await deps.taskStore.getAllTasks();
-        if (status) all = all.filter((t: any) => t.status === status);
-        if (group) all = all.filter((t: any) => t.group === group);
-        if (assignTo) all = all.filter((t: any) => t.assignTo === assignTo);
-        if (q && q.trim().length > 0) {
-          const needle = q.toLowerCase();
-          all = all.filter((t: any) =>
-            (t.title ?? "").toLowerCase().includes(needle) ||
-            (t.description ?? "").toLowerCase().includes(needle)
-          );
-        }
-        // Newest-updated first; cursor filter is `updated_at < cursor`.
-        all.sort((a: any, b: any) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
-        if (cursor) all = all.filter((t: any) => (t.updatedAt ?? "") < cursor);
-        const sliced = all.slice(0, parsedLimit + 1);
+        let all = (await deps.taskStore.getAllTasks()).filter((t: any) => taskMatchesFilter(t, filter));
+        // Newest-updated first, id breaks ties; keep what comes after the cursor.
+        all.sort((a: any, b: any) => compareKeys([b.updatedAt ?? "", b.id ?? ""], [a.updatedAt ?? "", a.id ?? ""]));
+        if (after) all = all.filter(pastCursor);
+        const sliced = all.slice(offset, offset + parsedLimit + 1);
         const hasMore = sliced.length > parsedLimit;
         const tasks = hasMore ? sliced.slice(0, parsedLimit) : sliced;
-        page = {
-          tasks,
-          nextCursor: hasMore && tasks.length > 0 ? tasks[tasks.length - 1].updatedAt : null,
-          hasMore,
-        };
+        page = { tasks, nextCursor: null, hasMore };
       }
+      // the next page starts after the last task returned (opaque: its updatedAt and id);
+      // a search's next page starts at the next position
+      const last = page.tasks[page.tasks.length - 1];
+      page = {
+        ...page,
+        nextCursor: !page.hasMore || !last ? null : q ? encodeCursor(["q", offset + page.tasks.length]) : encodeCursor([last.updatedAt ?? "", last.id ?? ""]),
+      };
 
-      // updatedSince: newest-updated first, so the first older task ends the list (no more pages)
+      // updatedSince (also applied by the store): newest-updated first, so the first older task ends the list
       if (since) {
         const kept = page.tasks.filter(recent);
         if (kept.length < page.tasks.length && !q) page = { tasks: kept, nextCursor: null, hasMore: false };
         else page = { ...page, tasks: kept };
       }
 
-      // Same slim projection used in the legacy path.
+      // Aggregates of every matching task (not just this page): the status tabs, "N tasks", the
+      // board's column badges. SQL GROUP BY in the store; in memory for stores without it.
+      let facets: TaskFacets | undefined;
+      if (counts === "true") {
+        facets = typeof taskStore.getTaskFacets === "function"
+          ? await taskStore.getTaskFacets(storeOpts)
+          : computeTaskFacets(await deps.taskStore.getAllTasks(), filter);
+      }
+
+      // Conditional GET on a page too: a client re-polling page one gets 304 while nothing moved.
+      // The validator comes from the rows' store stamps, before projecting and serializing, so a
+      // 304 costs the query and nothing else; stores without stamps hash the content (below).
       const wantSlim = summary === "true" || slim === "true";
-      const projected = wantSlim ? page.tasks.map((t: any) => projectSlim(t)) : page.tasks;
-      return c.json({
-        ok: true,
-        data: {
-          tasks: projected,
-          nextCursor: page.nextCursor,
-          hasMore: page.hasMore,
-        },
-      });
+      const stampTag = taskListETag(page.tasks, JSON.stringify([new URL(c.req.url).search, wantSlim, page.nextCursor, page.hasMore, facets ?? null]));
+      if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
+
+      // Same slim projection used in the legacy path.
+      const projected = wantSlim ? page.tasks.map((t: any) => projectSlim(t)) : page.tasks.map((t: any) => withNotReachedTask(t));
+      const data = {
+        tasks: projected, nextCursor: page.nextCursor, hasMore: page.hasMore,
+        ...(facets ? { total: facets.total, counts: facets } : {}),
+      };
+      if (!stampTag && handleConditional(c, buildETag(contentFingerprint(data)))) return c.body(null, 304);
+      return c.json({ ok: true, data });
     }
 
     // ── Legacy path (backward compat) ─────────────────────────────────
-    let tasks = await deps.taskStore.getAllTasks();
-    if (status) tasks = tasks.filter((t: any) => t.status === status);
-    if (group) tasks = tasks.filter((t: any) => t.group === group);
-    if (assignTo) tasks = tasks.filter((t: any) => t.assignTo === assignTo);
+    let tasks = (await deps.taskStore.getAllTasks()).filter((t: any) => taskMatchesFilter(t, filter));
     if (since) tasks = tasks.filter(recent);
 
     // `slim=true` is an alias for `summary=true`. Slim projection kicks in
     // only when the client opts in. Keeps every field the list rows render;
     // drops the heavy tail (outcomes, stdout/stderr, expectations, metrics).
     const wantSlim = summary === "true" || slim === "true";
-    if (wantSlim) tasks = tasks.map((t: any) => projectSlim(t));
 
-    // Conditional GET — return 304 if the client already has this exact list.
-    // Fingerprint runs on the (possibly filtered & slimmed) array so different
-    // query combinations get distinct ETags.
-    const etag = buildETag(quickFingerprint(tasks));
-    if (handleConditional(c, etag)) return c.body(null, 304);
+    // Conditional GET: 304 if the client already has this exact list. The validator comes from
+    // the filtered rows' store stamps before projecting and serializing (the full list is
+    // megabytes: hashing its JSON cost more than the query); stores without stamps hash the
+    // (possibly filtered & slimmed) content, so different query combinations get distinct ETags.
+    const stampTag = taskListETag(tasks, JSON.stringify([new URL(c.req.url).search, wantSlim]));
+    if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
+
+    tasks = wantSlim ? tasks.map((t: any) => projectSlim(t)) : tasks.map((t: any) => withNotReachedTask(t));
+    if (!stampTag && handleConditional(c, buildETag(contentFingerprint(tasks)))) return c.body(null, 304);
 
     return c.json({ ok: true, data: tasks });
   });
@@ -526,7 +726,9 @@ export function taskRoutes(getDeps: () => {
     // every run's cost in all; older runs dropped (latest 20 kept): their harness cost from the usage records
     const usage = taskMayHaveDroppedRuns(task) && deps.getTaskHarnessUsage ? await deps.getTaskHarnessUsage(taskId).catch(() => undefined) : undefined;
     const cost = computeTaskCost(task, usage ? { harnessUsage: usage } : {});
-    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), cost } }, 200);
+    // the approval gates it met and how a person resolved them (the note reaches the tasks that depend on it)
+    const approvals = deps.getTaskApprovals ? await deps.getTaskApprovals(taskId).catch(() => []) : [];
+    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), cost, ...(approvals.length ? { approvals } : {}) } }, 200);
   });
 
   // POST /tasks — create task
@@ -564,10 +766,14 @@ export function taskRoutes(getDeps: () => {
       // the member who started it (signed-in dashboard / API session): a CLI engine on a personal sign-in checks it
       ...(memberOf(c) ? { requestedBy: memberOf(c) } : {}),
       ...(body.agentVersion ? { agentVersion: body.agentVersion } : {}),
+      ...(body.sandbox ? { sandbox: body.sandbox } : {}),
+      ...(body.engineOverride ? { engineOverride: body.engineOverride } : {}),
     });
     } catch (err) {
-      const invalid = toolScopeError(err);
+      const invalid = toolScopeError(err) ?? computerError(err) ?? engineOverrideError(err);
       if (invalid) return c.json(invalid, 400);
+      const cancelled = cancelledMissionError(err);
+      if (cancelled) return c.json(cancelled, 409) as any;
       // a pinned version that does not exist ("writer@9.9.9")
       if (err instanceof Error && /has no published version|is not a version of/.test(err.message)) {
         return c.json({ ok: false, error: err.message, code: "VALIDATION_ERROR" }, 400);
@@ -590,7 +796,16 @@ export function taskRoutes(getDeps: () => {
       return c.json({ ok: false, error: "Task not found", code: "NOT_FOUND" }, 404);
     }
 
-    if (body.status !== undefined) {
+    // paused / back from paused: the real pause and resume (the run stopped and continued)
+    if (body.status === "paused" && task.status !== "paused" && deps.pauseTask) {
+      try { await deps.pauseTask(taskId, {}); } catch (error) { return pauseError(c, error) as any; }
+    } else if (task.status === "paused" && body.status === "pending" && deps.resumeTask) {
+      try { await deps.resumeTask(taskId, {}); } catch (error) { return pauseError(c, error) as any; }
+      deps.wakeSupervisor?.();
+    } else if (task.status === "draft" && body.status === "pending" && deps.startDraftTask) {
+      try { await deps.startDraftTask(taskId); } catch (error) { return pauseError(c, error) as any; }
+      deps.wakeSupervisor?.();
+    } else if (body.status !== undefined) {
       await deps.taskStore.unsafeSetStatus(taskId, body.status as any, "manual status update via API");
       if (body.status === "pending") deps.wakeSupervisor?.();
     }
@@ -618,6 +833,28 @@ export function taskRoutes(getDeps: () => {
         await deps.updateTaskToolScope(taskId, body.toolScope);
       } catch (err) {
         const invalid = toolScopeError(err);
+        if (invalid) return c.json(invalid, 400);
+        throw err;
+      }
+    }
+    if (body.sandbox !== undefined) {
+      if (!deps.updateTaskSandbox) return c.json({ ok: false, error: "sandbox cannot be changed on this server", code: "NOT_SUPPORTED" }, 400);
+      try {
+        await deps.updateTaskSandbox(taskId, body.sandbox);
+      } catch (err) {
+        const invalid = computerError(err);
+        if (invalid) return c.json(invalid, 400);
+        throw err;
+      }
+    }
+    // engineOverride: null or inheritEngine: true clears it (the agent's effort and model again)
+    const engineOverride = body.inheritEngine ? null : body.engineOverride;
+    if (engineOverride !== undefined) {
+      if (!deps.updateTaskEngineOverride) return c.json({ ok: false, error: "engineOverride cannot be changed on this server", code: "NOT_SUPPORTED" }, 400);
+      try {
+        await deps.updateTaskEngineOverride(taskId, engineOverride);
+      } catch (err) {
+        const invalid = engineOverrideError(err);
         if (invalid) return c.json(invalid, 400);
         throw err;
       }
@@ -656,6 +893,37 @@ export function taskRoutes(getDeps: () => {
       return c.json({ ok: false, error: "Task not found", code: "NOT_FOUND" }, 404);
     }
     return c.json({ ok: true, data: { killed: true } }, 200);
+  });
+
+  // POST /tasks/:taskId/pause — pause (a running one's run is stopped, continued on resume)
+  app.openapi(pauseTaskRoute, async (c) => {
+    const deps = getDeps();
+    const { taskId } = c.req.valid("param");
+    if (!deps.pauseTask) return c.json({ ok: false, error: "Pausing tasks is not available on this server", code: "NOT_SUPPORTED" }, 409);
+    const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+    const reason = typeof body?.reason === "string" ? body.reason.trim().slice(0, 2_000) : undefined;
+    try {
+      const task = await deps.pauseTask(taskId, { ...(reason ? { reason } : {}) });
+      return c.json({ ok: true, data: { paused: true, task } }, 200);
+    } catch (error) {
+      return pauseError(c, error);
+    }
+  });
+
+  // POST /tasks/:taskId/resume — resume a paused task (continued when its run was stopped)
+  app.openapi(resumeTaskRoute, async (c) => {
+    const deps = getDeps();
+    const { taskId } = c.req.valid("param");
+    if (!deps.resumeTask) return c.json({ ok: false, error: "Resuming tasks is not available on this server", code: "NOT_SUPPORTED" }, 409);
+    const body = (await c.req.json().catch(() => ({}))) as { message?: unknown };
+    const message = typeof body?.message === "string" ? body.message.trim().slice(0, 2_000) : undefined;
+    try {
+      const r = await deps.resumeTask(taskId, { ...(message ? { message } : {}) });
+      deps.wakeSupervisor?.();
+      return c.json({ ok: true, data: { resumed: true, continued: r.continued, task: r.task, ...(r.direction ? { direction: r.direction } : {}) } }, 200);
+    } catch (error) {
+      return pauseError(c, error);
+    }
   });
 
   app.openapi(sendTaskDirectionRoute, async (c) => {
@@ -708,7 +976,11 @@ export function taskRoutes(getDeps: () => {
     if (task.status !== "draft") {
       return c.json({ ok: false, error: `Task is not in draft state (current: ${task.status})`, code: "INVALID_STATE" }, 404);
     }
-    await deps.taskStore.transition(taskId, "pending");
+    if (deps.startDraftTask) {
+      try { await deps.startDraftTask(taskId); } catch (error) { return pauseError(c, error) as any; }
+    } else {
+      await deps.taskStore.transition(taskId, "pending");
+    }
     deps.wakeSupervisor?.();
     return c.json({ ok: true, data: { queued: true } }, 200);
   });

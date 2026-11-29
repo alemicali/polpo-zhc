@@ -490,6 +490,38 @@ describe.skipIf(!RCLONE)("storage against a local S3 server", () => {
     expect((await runtime.mount(other.id)).error).toBe("Credentials are not set");
   });
 
+  it("browses a bucket directly with real rclone remote commands when it is not mounted", async () => {
+    const { runtime, entry } = await setup([], { browse: "direct" });
+    await runtime.startMounts();
+    expect(runtime.mountStatus(entry).state).toBe("direct");
+    const d = runtime.direct;
+    const fresh = (await runtime.entry(entry.id))!;
+    expect((await d.list(fresh, "")).map((e) => [e.name, e.type])).toEqual(expect.arrayContaining([["clients", "directory"], ["public", "directory"]]));
+    const files = await d.list(fresh, "clients/acme");
+    expect(files.find((f) => f.name === "brief.md")).toMatchObject({ type: "file", size: 13 });
+    expect(files.find((f) => f.name === "brief.md")?.modifiedAt).toMatch(/^\d{4}-/);
+    expect(await d.stat(fresh, "clients/acme/brief.md")).toMatchObject({ type: "file", size: 13 });
+    expect(await d.stat(fresh, "clients/nope.md")).toBeNull();
+    expect((await d.readBuffer(fresh, "clients/acme/brief.md", { maxBytes: 4, offset: 2 })).toString()).toBe("Acme");
+    const stream = await d.open(fresh, "public/logo.bin", { offset: 1, count: 3 });
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    expect([...Buffer.concat(chunks)]).toEqual([1, 2, 3]);
+    await d.write(fresh, "direct/new.txt", Buffer.from("written directly"));
+    expect(await readFile(join(s3root, "bucket1", "direct", "new.txt"), "utf8")).toBe("written directly");
+    // (folder markers are not tested here: `rclone serve s3` stores them as files)
+    await d.move(fresh, "direct/new.txt", "direct/moved.txt");
+    expect(await readFile(join(s3root, "bucket1", "direct", "moved.txt"), "utf8")).toBe("written directly");
+    await d.remove(fresh, "direct", { type: "directory", recursive: true });
+    expect(await d.stat(fresh, "direct/moved.txt")).toBeNull();
+    // bad keys: the bucket refuses, and the message never carries the secret
+    await vault.set("ops", "s3-main", { type: "custom", credentials: { accessKeyId: AK, secretAccessKey: "wrong-secret-0123456789" } });
+    d.forget(fresh);
+    const failure = await d.list(fresh, "").catch((error) => error);
+    expect(failure.status).toBe(502);
+    expect(failure.message).not.toContain("wrong-secret-0123456789");
+  }, 60_000);
+
   describe.skipIf(!FUSE)("real FUSE mounts", () => {
     it("mounts, exposes the bucket as files, restarts after a crash and unmounts", async () => {
       const { runtime, entry } = await setup([{ id: "a", agent: "alice", access: "write", prefix: "clients/acme/" }, { id: "b", agent: "bob", access: "read" }]);

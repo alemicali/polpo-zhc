@@ -38,10 +38,12 @@ import { useTasks, useMissions, useProcesses, useAgents } from "@polpo-ai/react"
 import type { Task, AgentProcess, PolpoStats } from "@polpo-ai/react";
 import { cn } from "@/lib/utils";
 import { taskStatusStyles, taskPhaseStyles } from "@/lib/status-tokens";
+import { isNotReached } from "@/lib/task-not-reached";
 import { Eyebrow } from "@/components/shared/eyebrow";
 import { StatValue, type StatTone } from "@/components/shared/stat-value";
 import { useTokenUsage, type TokenUsageRange } from "@/hooks/use-token-usage";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
+import { MessageResponse } from "@/components/ai-elements/message";
 
 const DASHBOARD_RANGES: { value: TokenUsageRange; label: string; shortLabel: string }[] = [
   { value: "today", label: "Today", shortLabel: "Today" },
@@ -230,7 +232,9 @@ const progressChartConfig = {
   queued: { label: "Queued", color: STATUS_COLORS.queued },
 } satisfies ChartConfig;
 
-const TaskProgress = memo(function TaskProgress({ tasks, range, now }: { tasks: Task[]; range: TokenUsageRange; now: number }) {
+const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now }: { tasks: Task[]; range: TokenUsageRange; now: number }) {
+  // tasks a decision left out (done without running) are neither done nor work to do
+  const tasks = useMemo(() => allTasks.filter((t) => !isNotReached(t)), [allTasks]);
   const total = tasks.length;
   // Single-pass count reduction instead of 4 separate .filter() calls
   const counts = useMemo(() => {
@@ -399,6 +403,7 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, range, now }: { t
     let firstPass = 0;
 
     for (const t of tasks) {
+      if (isNotReached(t)) continue; // a decision left it out: it did not run
       const ts = new Date(t.updatedAt).getTime();
       if (t.status === "done") {
         completed++;
@@ -550,7 +555,10 @@ function formatShortDuration(ms: number): string {
 
 // ── Active agents with narrative ──
 
-const ActiveAgents = memo(function ActiveAgents({ processes }: { processes: AgentProcess[] }) {
+type AgentLite = { name: string; identity?: { displayName?: string; avatar?: string; title?: string; color?: unknown } };
+
+/** Who is working (avatar and name from the agent's identity), on which task, and what it is doing; each row opens its task. */
+const ActiveAgents = memo(function ActiveAgents({ processes, agents, tasks }: { processes: AgentProcess[]; agents: AgentLite[]; tasks: Task[] }) {
   if (processes.length === 0) {
     return (
       <Card>
@@ -577,6 +585,8 @@ const ActiveAgents = memo(function ActiveAgents({ processes }: { processes: Agen
       <CardContent className="space-y-3">
         {processes.map((p) => {
           const activity = p.activity;
+          const agent = agents.find((a) => a.name === p.agentName);
+          const task = tasks.find((t) => t.id === p.taskId);
           const narrative = activity?.summary
             ? activity.summary
             : activity?.lastTool && activity?.lastFile
@@ -586,15 +596,21 @@ const ActiveAgents = memo(function ActiveAgents({ processes }: { processes: Agen
             : "Working...";
 
           return (
-            <div key={`${p.agentName}-${p.taskId}`} className="rounded-lg border border-border/40 bg-card/60 backdrop-blur-surface p-3">
+            <Link
+              key={`${p.agentName}-${p.taskId}`}
+              to={`/tasks/${encodeURIComponent(p.taskId)}`}
+              className="block rounded-lg border border-border/40 bg-card/60 backdrop-blur-surface p-3 transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              data-testid={`active-agent-${p.agentName}`}
+            >
               <div className="flex items-center gap-3 mb-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-md bg-muted/50">
-                  <AgentAvatar name={p.agentName} size="md" />
-                </div>
+                <AgentAvatar avatar={agent?.identity?.avatar} name={p.agentName} color={agent?.identity?.color} size="md" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium">{p.agentName}</p>
+                  <p className="truncate text-sm font-medium">{agent?.identity?.displayName ?? p.agentName}</p>
+                  <p className="truncate text-caption text-muted-foreground" title={task?.title}>
+                    {task?.title ?? agent?.identity?.title ?? `@${p.agentName}`}
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <Badge variant="secondary" className="text-micro">
                     {activity?.toolCalls ?? 0} calls
                   </Badge>
@@ -603,12 +619,13 @@ const ActiveAgents = memo(function ActiveAgents({ processes }: { processes: Agen
                       +{activity.filesCreated.length} files
                     </Badge>
                   )}
+                  <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {narrative}
-              </p>
-            </div>
+              <div className="line-clamp-3 text-xs text-muted-foreground [&_p]:m-0 [&_p]:inline" data-testid="active-agent-narrative">
+                <MessageResponse>{narrative}</MessageResponse>
+              </div>
+            </Link>
           );
         })}
       </CardContent>
@@ -618,7 +635,8 @@ const ActiveAgents = memo(function ActiveAgents({ processes }: { processes: Agen
 
 // ── Recent tasks with richer info ──
 
-const RecentTasks = memo(function RecentTasks({ tasks }: { tasks: Task[] }) {
+/** Latest task updates: each row opens its task; the assignee shows with a small inline avatar. */
+export const RecentTasks = memo(function RecentTasks({ tasks, agents = [] }: { tasks: Task[]; agents?: AgentLite[] }) {
   const recent = [...tasks]
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .slice(0, 6);
@@ -647,11 +665,14 @@ const RecentTasks = memo(function RecentTasks({ tasks }: { tasks: Task[] }) {
           <div className="space-y-1.5">
             {recent.map((task) => {
               const cfg = taskStatusStyles[task.status] ?? { icon: Clock, color: "text-muted-foreground" };
+              const agent = task.assignTo ? agents.find((a) => a.name === task.assignTo) : undefined;
 
               return (
-                <div
+                <Link
                   key={task.id}
-                  className="flex items-center gap-3 rounded-md px-3 py-2 transition-colors hover:bg-accent/30"
+                  to={`/tasks/${encodeURIComponent(task.id)}`}
+                  className="flex items-center gap-3 rounded-md px-3 py-2 transition-colors hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  data-testid={`recent-task-${task.id}`}
                 >
                   <cfg.icon className={cn("h-4 w-4 shrink-0", cfg.color, task.status === "in_progress" && "animate-spin")} />
                   <div className="flex-1 min-w-0">
@@ -659,10 +680,23 @@ const RecentTasks = memo(function RecentTasks({ tasks }: { tasks: Task[] }) {
                       <p className="text-sm font-medium truncate">{task.title}</p>
                       <PhaseIcon phase={task.phase} />
                     </div>
-                    <p className="text-micro text-muted-foreground">
-                      {task.assignTo}
-                      {task.group && ` / ${task.group}`}
-                    </p>
+                    <div className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground" data-testid="recent-task-agent">
+                      {task.assignTo && (
+                        <AgentAvatar
+                          avatar={agent?.identity?.avatar}
+                          name={task.assignTo}
+                          color={agent?.identity?.color}
+                          size="2xs"
+                          shape="circle"
+                          fallbackVariant="circle"
+                          className="shrink-0"
+                        />
+                      )}
+                      <span className="truncate">
+                        {task.assignTo}
+                        {task.group && ` / ${task.group}`}
+                      </span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {task.result?.assessment?.globalScore != null && (
@@ -692,7 +726,7 @@ const RecentTasks = memo(function RecentTasks({ tasks }: { tasks: Task[] }) {
                       </span>
                     )}
                   </div>
-                </div>
+                </Link>
               );
             })}
           </div>
@@ -731,6 +765,7 @@ export function DashboardPage() {
     const nextStats: PolpoStats = { pending: 0, queued: 0, running: 0, done: 0, failed: 0 };
     for (const mission of filteredMissions) if (mission.status === "active") active++;
     for (const task of filteredTasks) {
+      if (isNotReached(task)) continue; // a decision left it out: not done, not to do
       if (task.status === "done") { done++; nextStats.done++; }
       else if (task.status === "failed") { failed++; nextStats.failed++; }
       else if (task.status === "in_progress" || task.status === "review") nextStats.running++;
@@ -805,10 +840,10 @@ export function DashboardPage() {
           Recent Activity gets a more comfortable column. */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <TaskProgress tasks={filteredTasks} range={range} now={rangeNow} />
-        <RecentTasks tasks={filteredTasks} />
+        <RecentTasks tasks={filteredTasks} agents={agents} />
       </div>
 
-      <ActiveAgents processes={processes} />
+      <ActiveAgents processes={processes} agents={agents} tasks={tasks} />
     </div>
   );
 }

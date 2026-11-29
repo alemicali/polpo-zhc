@@ -8,7 +8,8 @@ import {
   AddMissionTeamMemberSchema, UpdateMissionTeamMemberSchema,
   UpdateMissionNotificationsSchema,
 } from "../schemas.js";
-import { buildETag, handleConditional, quickFingerprint } from "../etag.js";
+import { buildETag, contentFingerprint, handleConditional } from "../etag.js";
+import { idOf, InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, timeOf, wantsPage } from "../pagination.js";
 
 // ── Route definitions ─────────────────────────────────────────────────
 
@@ -25,12 +26,18 @@ const listMissionsRoute = createRoute({
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
         description: "Alias for `summary=true`. Returns a slim projection (id, name, status, schedule, deadline, endDate, qualityThreshold, budgetUsd, pauseReason, owner, origin, cost, timestamps, taskCount, promptPreview).",
       }),
+      status: z.string().optional().openapi({ description: "Only missions in this status (paged mode only)." }),
+      ...pageQuery,
     }),
   },
   responses: {
     200: {
-      content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.array(z.any()) }) } },
-      description: "List of missions, each with a compact `cost` (usd, tokens, runs, partial, budgetUsd, overBudget)",
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
+      description: "List of missions, each with a compact `cost` (usd, tokens, runs, partial, budgetUsd, overBudget). With `limit`/`cursor`: `{ missions, nextCursor, hasMore }`, newest-updated first (id breaks ties).",
+    },
+    400: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+      description: "`cursor` is not one this list returned (INVALID_CURSOR)",
     },
     304: {
       description: "Not modified — client has the current list per ETag",
@@ -86,7 +93,7 @@ const createMissionRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE)",
+      description: "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER), or its engineOverride sets an effort or model its agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
     },
   },
 });
@@ -107,7 +114,7 @@ const updateMissionRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE)",
+      description: "A task's toolScope asks for a connector or tool its agent does not have (INVALID_TOOL_SCOPE), its sandbox.computer is not one of its agent's computers (INVALID_COMPUTER), or its engineOverride sets an effort or model its agent's engine does not accept (INVALID_ENGINE_OVERRIDE)",
     },
   },
 });
@@ -379,6 +386,16 @@ function isToolScopeError(err: unknown): err is Error {
   return err instanceof Error && (err.name === "TaskToolScopeError" || (err as { code?: string }).code === "INVALID_TOOL_SCOPE");
 }
 
+/** A mission task whose engine override its agent's engine does not accept (TaskEngineOverrideError). */
+function isEngineOverrideError(err: unknown): err is Error {
+  return err instanceof Error && (err.name === "TaskEngineOverrideError" || (err as { code?: string }).code === "INVALID_ENGINE_OVERRIDE");
+}
+
+/** A mission task naming a computer its agent may not use (TaskComputerError). */
+function isComputerError(err: unknown): err is Error {
+  return err instanceof Error && (err.name === "TaskComputerError" || (err as { code?: string }).code === "INVALID_COMPUTER");
+}
+
 export function missionRoutes(getDeps: () => {
   getAllMissions: () => Promise<any[]>;
   getResumableMissions: () => Promise<any[]>;
@@ -423,8 +440,27 @@ export function missionRoutes(getDeps: () => {
     // every mission with its compact cost (cost.usd, tokens, runs, budget)
     const costs = deps.getMissionCostSummaries ? await deps.getMissionCostSummaries(listed).catch(() => undefined) : undefined;
     const all = costs ? listed.map((m: any) => (costs[m.id] ? { ...m, cost: costs[m.id] } : m)) : listed;
-    const { summary, slim } = c.req.valid("query");
+    const query = c.req.valid("query");
+    const { summary, slim } = query;
     const wantSlim = summary === "true" || slim === "true";
+    /** The list as is, or a page of it (newest-updated first, id tiebreak) — with its ETag. */
+    const respond = (rows: any[]) => {
+      if (wantsPage(query)) {
+        const filtered = query.status ? rows.filter((m) => m.status === query.status) : rows;
+        let page;
+        try {
+          page = paginate(filtered, { limit: parseLimit(query.limit), cursor: query.cursor, key: (m) => [timeOf(m), idOf(m)] });
+        } catch (err) {
+          if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+          throw err;
+        }
+        const data = { missions: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore };
+        if (handleConditional(c, buildETag(contentFingerprint(data)))) return c.body(null, 304);
+        return c.json({ ok: true, data }, 200);
+      }
+      if (handleConditional(c, buildETag(contentFingerprint(rows)))) return c.body(null, 304);
+      return c.json({ ok: true, data: rows }, 200);
+    };
 
     // Slim projection: drops `data` (stringified JSON of all tasks — the
     // single biggest field per mission, regularly multi-KB) and the full
@@ -459,14 +495,10 @@ export function missionRoutes(getDeps: () => {
           ...(promptStr ? { promptPreview: promptStr.length > 200 ? promptStr.slice(0, 200) : promptStr } : {}),
         };
       });
-      const etag = buildETag(quickFingerprint(slim));
-      if (handleConditional(c, etag)) return c.body(null, 304);
-      return c.json({ ok: true, data: slim });
+      return respond(slim);
     }
 
-    const etag = buildETag(quickFingerprint(all));
-    if (handleConditional(c, etag)) return c.body(null, 304);
-    return c.json({ ok: true, data: all });
+    return respond(all);
   });
 
   // GET /missions/resumable — list resumable missions
@@ -519,6 +551,8 @@ export function missionRoutes(getDeps: () => {
       });
     } catch (err) {
       if (isToolScopeError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_TOOL_SCOPE" }, 400);
+      if (isComputerError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_COMPUTER" }, 400);
+      if (isEngineOverrideError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_ENGINE_OVERRIDE" }, 400);
       throw err;
     }
 
@@ -542,6 +576,8 @@ export function missionRoutes(getDeps: () => {
       mission = await deps.updateMission(missionId, updates);
     } catch (err) {
       if (isToolScopeError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_TOOL_SCOPE" }, 400);
+      if (isComputerError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_COMPUTER" }, 400);
+      if (isEngineOverrideError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_ENGINE_OVERRIDE" }, 400);
       throw err;
     }
     return c.json({ ok: true, data: mission }, 200);
@@ -610,6 +646,7 @@ export function missionRoutes(getDeps: () => {
       return c.json({ ok: true, data: mission }, 201);
     } catch (e: any) {
       if (isToolScopeError(e)) return c.json({ ok: false, error: e.message, code: "INVALID_TOOL_SCOPE" }, 400 as any);
+      if (isEngineOverrideError(e)) return c.json({ ok: false, error: e.message, code: "INVALID_ENGINE_OVERRIDE" }, 400 as any);
       return c.json({ ok: false, error: e.message, code: "BAD_REQUEST" }, 404);
     }
   });
@@ -624,6 +661,7 @@ export function missionRoutes(getDeps: () => {
       return c.json({ ok: true, data: mission }, 200);
     } catch (e: any) {
       if (isToolScopeError(e)) return c.json({ ok: false, error: e.message, code: "INVALID_TOOL_SCOPE" }, 400 as any);
+      if (isEngineOverrideError(e)) return c.json({ ok: false, error: e.message, code: "INVALID_ENGINE_OVERRIDE" }, 400 as any);
       return c.json({ ok: false, error: e.message, code: "NOT_FOUND" }, 404);
     }
   });

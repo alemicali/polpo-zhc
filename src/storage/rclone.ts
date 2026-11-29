@@ -5,7 +5,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { accessSync, constants, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { StorageCredentials, StorageEntry } from "@polpo-ai/core/storage-registry";
 import { normalizeStoragePrefix } from "@polpo-ai/core/storage-registry";
@@ -147,4 +147,47 @@ export function fuseUnmount(path: string, lazy = false): Promise<{ ok: boolean; 
     child.on("error", (error) => resolvePromise({ ok: false, error: error.message }));
     child.on("close", (code) => resolvePromise(code === 0 ? { ok: true } : { ok: false, error: stderr.trim() || `exit code ${code}` }));
   });
+}
+
+// ── Can this server mount at all? ────────────────────────────────────
+
+export interface FuseHostFacts {
+  platform?: NodeJS.Platform;
+  uid?: number;
+  /** Contents of /proc/self/status. */
+  procStatus?: string;
+  devFuse?: boolean;
+  fusermount?: boolean;
+}
+
+/**
+ * Why this server cannot mount FUSE filesystems, or undefined when it can (as far as can be told
+ * without trying). Linux only: an unprivileged process mounts through the setuid `fusermount3`,
+ * which cannot gain privileges under NoNewPrivileges (e.g. a systemd service with
+ * NoNewPrivileges=yes), and needs /dev/fuse. Root mounts without the helper.
+ */
+export function fuseMountBlocker(facts: FuseHostFacts = {}): string | undefined {
+  const platform = facts.platform ?? process.platform;
+  if (platform !== "linux") return undefined;
+  const devFuse = facts.devFuse ?? existsSync("/dev/fuse");
+  if (!devFuse) return "This server cannot mount buckets: FUSE is not available (no /dev/fuse)";
+  const uid = facts.uid ?? process.getuid?.() ?? -1;
+  if (uid === 0) return undefined;
+  const fusermount = facts.fusermount ?? !!fusermountBinary();
+  if (!fusermount) return "This server cannot mount buckets: fusermount is not installed";
+  const status = facts.procStatus ?? (() => { try { return readFileSync("/proc/self/status", "utf8"); } catch { return ""; } })();
+  if (/^NoNewPrivs:\s*1\s*$/m.test(status)) {
+    return "This server cannot mount buckets: it runs with NoNewPrivileges (e.g. systemd NoNewPrivileges=yes), so the setuid fusermount helper is not permitted";
+  }
+  return undefined;
+}
+
+/**
+ * True when a mount child's error output says FUSE mounting is not permitted on this host (not a
+ * problem of the bucket or its keys): retrying will never work.
+ */
+export function isFuseNotPermitted(stderr: string): boolean {
+  return /fusermount[0-9]*:.*(operation not permitted|permission denied|mount failed)/i.test(stderr)
+    || /fuse: device not found|\/dev\/fuse.*(no such file|permission denied|operation not permitted)/i.test(stderr)
+    || /mount helper error/i.test(stderr);
 }

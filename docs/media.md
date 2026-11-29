@@ -59,7 +59,7 @@ and Claude on Bedrock receives it as bytes (Converse `image` block). An image co
 looked like a million tokens, and compaction replaced it with the text "[image]".
 
 A `/volumes/<name>/…` path that the tools' file system cannot read is read through the volume
-layer instead (the bucket's API, with no mount needed). An unreadable, empty or non-image file is an
+layer instead (the bucket's API, with no mount needed; in a task, by the server for the run). An unreadable, empty or non-image file is an
 error that names the path, and the model is never called with an empty image.
 
 ### The gateway and the endpoint
@@ -137,6 +137,14 @@ call. Event `media:generated` on every logged request.
     the chat pipeline with the image attached, without tools: the agent's own model when it sees
     images, else `settings.visionModel`, else a connected vision model (see *The vision model* above),
     or `provider:model` named in the call. Its usage is a chat's.
+  - **In a task** the agent runs in a separate runner process (any engine: Polpo's, Claude Code, Codex,
+    OpenCode, the CLI engine): the three tools ask the server over the notification socket, which runs
+    the request with the instance's media service as the run's agent (agent, task and mission from the
+    run record; the agent must have the tool). `image_analyze` picks its model there, with the run's
+    agent (see *The vision model*). A `/volumes/<name>/…` file that the run's computer cannot read is
+    read by the server through the volume layer, as the run's agent, and staged the same way. Input images are staged under
+    `.polpo/tmp/media-bridge/<runId>/` for the request; the result is copied to `path` on the run's
+    computer. Generations and edits wait up to 420 s, analyses 180 s.
 - **SDK**: `client.generateImage`, `editImage`, `getMediaLog`, `getMediaEntry`, `getMediaStatus`,
   `getImageNodes`, `mediaImageUrl`; React `useGenerateImage`, `useMediaLog`.
 - **Dashboard**: **Media** (try a prompt with size, variants and seed; the history with previews and

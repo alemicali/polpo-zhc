@@ -309,7 +309,8 @@ export function buildSearchSources(deps: SearchSourceDeps): SearchSource[] {
     {
       type: "approval",
       ttlMs: 10_000,
-      docs: async () => arr(await deps.api("/approvals?status=all")).map((a: any) => ({
+      // every status (pending and resolved): the list takes no status for that (`status=all` matched none)
+      docs: async () => arr(await deps.api("/approvals")).map((a: any) => ({
         type: "approval" as const, id: a.id, title: str(a.title) ?? str(a.gateName) ?? str(a.toolName) ?? a.id,
         subtitle: [str(a.agent) ?? str(a.agentName), str(a.status)].filter(Boolean).join(" · ") || undefined,
         body: clip(str(a.description) ?? str(a.reason) ?? str(a.message), 2000) || undefined,

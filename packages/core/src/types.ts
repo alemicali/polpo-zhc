@@ -13,7 +13,31 @@ export type TaskStatus =
   | "in_progress"
   | "review"
   | "done"
-  | "failed";
+  | "failed"
+  /** Stopped by a person (or a blocking takeover) until resumed: not scheduled, not finished. */
+  | "paused";
+
+/**
+ * Why and by whom a task is (or was last) paused. Kept after resume (with resumedAt/resumedBy) as
+ * the record of the last pause; `status === "paused"` is what says it is paused now.
+ */
+export interface TaskPause {
+  /** When it was paused (ISO). */
+  at: string;
+  /** Who paused it: a member's email, "polpo" (the chat), "mcp", or an agent for a blocking takeover. */
+  by?: string;
+  /** Why, as given (shown on the task). */
+  reason?: string;
+  /** The status it was paused from (pending, assigned or in_progress). */
+  from: TaskStatus;
+  /** The run the pause stopped: resuming continues it (same session and transcript). */
+  runId?: string;
+  /** Set when a blocking (hard) computer takeover request paused it: completing the takeover resumes it. */
+  takeover?: { requestId: string; computerId: string };
+  /** When it was resumed, and by whom (absent while paused). */
+  resumedAt?: string;
+  resumedBy?: string;
+}
 
 export interface EvalDimension {
   name: string;              // e.g. "correctness", "completeness"
@@ -186,8 +210,22 @@ export interface Task {
    * tools). Absent: everything the agent has. It never grants. See task-tool-scope.ts.
    */
   toolScope?: import("./task-tool-scope.js").TaskToolScope;
+  /**
+   * The task level of the sandbox cascade (it may only tighten), above all `computer`: which of
+   * its agent's computers the task runs on ("ephemeral" for a fresh sandbox). Absent: the agent's
+   * default computer. A mission task without one uses its entry in the mission document.
+   */
+  sandbox?: import("./sandbox.js").SandboxSettings;
+  /**
+   * Optional reasoning effort and/or model for this task's runs, on top of its agent's engine
+   * settings (production's, or the pinned `agentVersion`'s). Absent: the agent's (inherit). Only
+   * the fields given are overridden; retries and continuations keep it. See task-engine-override.ts.
+   */
+  engineOverride?: import("./task-engine-override.js").TaskEngineOverride;
   /** What started it, when it was not a person: a trigger's delivery (open the delivery from the task). */
   origin?: WorkOrigin;
+  /** The current pause (status "paused") or the last one (with resumedAt). See TaskPause. */
+  pause?: TaskPause;
   createdAt: string;
   updatedAt: string;
 }
@@ -223,6 +261,11 @@ export interface TaskResult {
   assessment?: AssessmentResult;
   /** All previous assessments (oldest first). Current assessment is always in `assessment`. */
   assessmentHistory?: AssessmentResult[];
+  /**
+   * Set when a mission decision node took another branch: the task was closed (done) without
+   * running. Read it with `taskSkip()` (task-skip.ts), which also understands older skipped tasks.
+   */
+  skipped?: import("./task-skip.js").TaskSkip;
 }
 
 // === Agent Identity & Vault ===
@@ -245,6 +288,9 @@ export interface AgentIdentity {
   email?: string;            // Primary email address (also default SMTP from)
   bio?: string;              // Brief persona description
   timezone?: string;         // "Europe/Rome"
+  /** Its language as a BCP 47 tag ("it-IT", "en-US"): the language of its browser on a remote
+   *  computer (Chrome --lang / Accept-Language). Default "it-IT" (agent-chrome.ts). */
+  locale?: string;
 
   /** Avatar image path relative to project root (e.g. ".polpo/avatars/alice.png").
    *  Served via GET /api/v1/files/read?path=<avatar> */
@@ -293,6 +339,32 @@ export interface VaultEntry {
   allowedAgents?: string[];
   /** Credential fields — values can be literals or ${ENV_VAR} references */
   credentials: Record<string, string>;
+  /** Non-secret provenance: who created the entry and when, rotations, which values Polpo generated. */
+  metadata?: VaultEntryMetadata;
+}
+
+/** Who made or changed a vault entry. The agent comes from the run or chat, never from a tool call. */
+export interface VaultEntryProvenance {
+  kind: "agent" | "person";
+  /** kind "agent": the agent that did it. */
+  agent?: string;
+  taskId?: string;
+  sessionId?: string;
+  runId?: string;
+  /** kind "person": who, when known (user id or email). */
+  by?: string;
+}
+
+/** Non-secret metadata of a vault entry (listings show it). */
+export interface VaultEntryMetadata {
+  createdBy?: VaultEntryProvenance;
+  /** ISO time the entry was created. */
+  createdAt?: string;
+  /** ISO time of the last generated-password rotation. */
+  rotatedAt?: string;
+  rotatedBy?: VaultEntryProvenance;
+  /** Credential keys whose values Polpo generated: never shown to a model (vault_get masks them). */
+  generated?: string[];
 }
 
 // === Loops ===
@@ -420,7 +492,9 @@ export interface AgentConfig {
   /** Model to use. Format: "provider:model" (e.g. "anthropic:claude-sonnet-4-5-20250929") or bare model ID (auto-inferred). */
   model?: string;
   /** Allowed tools for the agent (e.g. ["read", "write", "edit", "bash", "glob", "grep", "browser_*", "email_*", "image_*", "video_*", "audio_*", "excel_*", "pdf_*", "docx_*", "whatsapp_*", "phone_*"]).
-   *  Core tools (always available): read, write, edit, bash, glob, grep, ls, http_fetch, http_download, register_outcome, vault_get, vault_list. */
+   *  Core tools (always available): read, write, edit, bash, glob, grep, ls, http_fetch, http_download, register_outcome, vault_get, vault_list.
+   *  Agents on a Claude Code / Codex / OpenCode harness also get run_with_vault (commands with vault secrets as env vars),
+   *  granted by "run_with_vault" or "bash" here, or with no list. */
   allowedTools?: string[];
   /** Filesystem sandbox — directories the agent is allowed to access.
    *  Paths can be absolute or relative to workDir. When set, all file tool operations
@@ -510,10 +584,26 @@ export interface AgentConfig {
   /** Where its browser goes out to the internet: the name of a proxy in settings.egressProxies
    *  (e.g. "home", a residential line over Tailscale). Unset: directly from the server. */
   browserEgress?: string;
+  /**
+   * Run its browser headed (a visible window) instead of headless. On a remote computer the
+   * window opens on the computer's virtual display (:99), which a person can watch live and take
+   * control of (login, 2FA, CAPTCHA) from the computer's page; on this server, on Polpo's virtual
+   * display. Profile, session and egress proxy are unchanged. false: headless. Unset: headed on a
+   * remote computer (Daytona, E2B), headless on this server. Always real Google Chrome.
+   */
+  browserHeaded?: boolean;
   /** Allowed recipient email domains for email_send (e.g. ["acme.com", "partner.io"]).
    *  When set, emails can only be sent to addresses in these domains.
    *  When omitted, all domains are allowed (backwards compatible). */
   emailAllowedDomains?: string[];
+  /**
+   * Notification channels it may post to with send_notification (also needs send_notification in
+   * allowedTools): "*" = every configured channel's default target, or per channel the targets it
+   * may pick ("*" = any; none = the default only). See agent-notify.ts.
+   */
+  notifyChannels?: import("./agent-notify.js").AgentNotifyChannels;
+  /** send_notification messages per minute (default 5, at most 60). */
+  notifyRateLimit?: number;
 
   // ── Ink registry metadata (optional) ──
 
@@ -799,11 +889,15 @@ export interface MissionReport {
     filesCreated: string[];
     filesEdited: string[];
     outcomes?: TaskOutcome[];      // outcomes produced by this task
+    /** A decision node took another branch: done without running (Task.result.skipped). */
+    notReached?: boolean;
   }[];
   filesCreated: string[];          // aggregated across all tasks
   filesEdited: string[];           // aggregated across all tasks
   outcomes?: TaskOutcome[];        // aggregated outcomes across all tasks
   avgScore?: number;               // average assessment score
+  /** Tasks a decision node left out (done without running), when any. */
+  notReached?: number;
 }
 
 // === Runner Config ===
@@ -1041,6 +1135,8 @@ export interface PolpoSettings {
   visionModel?: string;
   /** Media: the image fallback model, the gateway key (vault entry), limits and the media log's retention. */
   media?: import("./media.js").MediaSettings;
+  /** Costs: the monthly budget and its alert thresholds, compute rates per provider and computer (estimates), subscription estimates (see costs.ts). */
+  costs?: import("./costs.js").CostSettings;
   /** Decision model for decide() (typed decisions with probabilities): "vercel-ai-gateway:typesafe-ai/jev",
    *  or { gateway, model, fallback?, credentialRef?, credentialField?, zeroDataRetention? } (see decisions.ts). */
   decisionModel?: import("./decisions.js").DecisionModelSetting;
@@ -1077,6 +1173,17 @@ export interface PolpoSettings {
        * always goes through draft → publish → deploy.
        */
       autoDeployApiUpdates?: boolean;
+    };
+  };
+  /** Skill lifecycle: draft, publish to production, rollback. */
+  skills?: {
+    versioning?: {
+      /**
+       * An API, MCP or Polpo chat change to a skill without a publish flag is published to production
+       * at once ("Applied directly"), so existing clients keep their immediate effect. Default true.
+       * The dashboard always edits the draft and publishes explicitly.
+       */
+      autoPublishApiUpdates?: boolean;
     };
   };
   /** Where agents' tools run: default sandbox and what lower levels may choose. */

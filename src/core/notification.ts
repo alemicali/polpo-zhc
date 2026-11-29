@@ -10,6 +10,10 @@
  * polling fallback will pick up the result.
  */
 
+import type { ComputerTakeoverWireReply, ComputerTakeoverWireRequest } from "./computer-takeover.js";
+import type { VaultLoginWireReply, VaultLoginWireRequest } from "./vault-login-bridge.js";
+import type { DecideWireReply, DecideWireRequest } from "./decision-bridge.js";
+import type { MediaWireReply, MediaWireRequest } from "./media-bridge.js";
 import { createServer, createConnection, type Server } from "node:net";
 import { createHash } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
@@ -60,6 +64,31 @@ export interface AgentTalkWireRequest {
 
 export type AgentTalkWireReply = { ok: true; to: string; answer?: string } | { ok: false; error: string };
 
+/**
+ * A task run's agent posts to a notification channel (send_notification): the server knows the
+ * agent and the task from the run, never from the request, and checks the agent's allowlist.
+ */
+export interface AgentNotifyWireRequest {
+  type: "agent_notify";
+  runId: string;
+  channel: string;
+  to?: string;
+  threadTs?: string;
+  title?: string;
+  body: string;
+  severity?: "info" | "warning" | "critical";
+}
+
+export type AgentNotifyWireReply = { ok: true; id: string; channel: string; to?: string } | { ok: false; error: string };
+
+type WireRequest = AgentTalkWireRequest | AgentNotifyWireRequest | ComputerTakeoverWireRequest | VaultLoginWireRequest | DecideWireRequest | MediaWireRequest;
+type WireReply<R extends WireRequest> = R extends MediaWireRequest ? MediaWireReply
+  : R extends AgentNotifyWireRequest ? AgentNotifyWireReply
+  : R extends ComputerTakeoverWireRequest ? ComputerTakeoverWireReply
+  : R extends VaultLoginWireRequest ? VaultLoginWireReply
+  : R extends DecideWireRequest ? DecideWireReply : AgentTalkWireReply;
+type AnyWireReply = AgentTalkWireReply | AgentNotifyWireReply | ComputerTakeoverWireReply | VaultLoginWireReply | DecideWireReply | MediaWireReply;
+
 /** Server-side: orchestrator listens for runner completion notifications. */
 export function startNotificationServer(
   polpoDir: string,
@@ -68,6 +97,16 @@ export function startNotificationServer(
   onSandboxEvent?: (msg: SandboxEventMessage) => void,
   /** A task run's agent talking to another agent (a request: the reply is written back). */
   onAgentTalk?: (msg: AgentTalkWireRequest) => Promise<AgentTalkWireReply>,
+  /** A task run's agent posting to a notification channel (a request: the reply is written back). */
+  onAgentNotify?: (msg: AgentNotifyWireRequest) => Promise<AgentNotifyWireReply>,
+  /** A task run's agent asking a person to take control of its computer (request_computer_takeover). */
+  onComputerTakeover?: (msg: ComputerTakeoverWireRequest) => Promise<ComputerTakeoverWireReply>,
+  /** A task run's agent creating a login with a generated password in its own vault (vault_create_login). */
+  onVaultLogin?: (msg: VaultLoginWireRequest) => Promise<VaultLoginWireReply>,
+  /** A task run's agent taking a decision with the instance's decision service (decide). */
+  onDecide?: (msg: DecideWireRequest) => Promise<DecideWireReply>,
+  /** A task run's agent using the instance's media service (image_generate, image_edit, image_analyze). */
+  onMedia?: (msg: MediaWireRequest) => Promise<MediaWireReply>,
 ): Server {
   const socketPath = getSocketPath(polpoDir);
 
@@ -87,10 +126,31 @@ export function startNotificationServer(
       if (answered || newline < 0) return;
       let msg: { type?: string } | undefined;
       try { msg = JSON.parse(buffer.slice(0, newline)); } catch { return; }
-      if (msg?.type !== "agent_talk") return;
+      if (msg?.type !== "agent_talk" && msg?.type !== "agent_notify" && msg?.type !== "computer_takeover" && msg?.type !== "vault_login" && msg?.type !== "decide" && msg?.type !== "media") return;
       answered = true;
-      const reply = onAgentTalk
-        ? onAgentTalk(msg as AgentTalkWireRequest).catch((err): AgentTalkWireReply => ({ ok: false, error: err instanceof Error ? err.message : String(err) }))
+      const failed = (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) });
+      const reply: Promise<AnyWireReply> = msg.type === "media"
+        ? (onMedia
+          ? onMedia(msg as MediaWireRequest).catch(failed)
+          : Promise.resolve({ ok: false as const, error: "the media service is not available from here" }))
+        : msg.type === "decide"
+        ? (onDecide
+          ? onDecide(msg as DecideWireRequest).catch(failed)
+          : Promise.resolve({ ok: false as const, error: "decisions are not available from here" }))
+        : msg.type === "vault_login"
+        ? (onVaultLogin
+          ? onVaultLogin(msg as VaultLoginWireRequest).catch((err) => ({ ...failed(err), code: "invalid" as const }))
+          : Promise.resolve({ ok: false as const, code: "invalid" as const, error: "the vault cannot be written from here" }))
+        : msg.type === "computer_takeover"
+        ? (onComputerTakeover
+          ? onComputerTakeover(msg as ComputerTakeoverWireRequest).catch(failed)
+          : Promise.resolve({ ok: false as const, error: "take control is not available from here" }))
+        : msg.type === "agent_notify"
+        ? (onAgentNotify
+          ? onAgentNotify(msg as AgentNotifyWireRequest).catch(failed)
+          : Promise.resolve({ ok: false as const, error: "notifications cannot be sent from here" }))
+        : onAgentTalk
+        ? onAgentTalk(msg as AgentTalkWireRequest).catch(failed)
         : Promise.resolve<AgentTalkWireReply>({ ok: false, error: "agents cannot be reached from here" });
       void reply.then((r) => { if (!conn.destroyed) conn.end(JSON.stringify(r) + "\n"); });
     });
@@ -150,17 +210,17 @@ export function notifySandboxEvent(socketPath: string, msg: Omit<SandboxEventMes
   } catch { /* ignore */ }
 }
 
-/** Client-side: a request (agent_talk) and its reply; an unreachable server or a timeout is an error reply. */
-export function requestOverSocket(socketPath: string, msg: AgentTalkWireRequest, timeoutMs: number): Promise<AgentTalkWireReply> {
+/** Client-side: a request (agent_talk, agent_notify) and its reply; an unreachable server or a timeout is an error reply. */
+export function requestOverSocket<R extends WireRequest>(socketPath: string, msg: R, timeoutMs: number): Promise<WireReply<R>> {
   return new Promise((resolvePromise) => {
     let buffer = "";
     let settled = false;
-    const done = (reply: AgentTalkWireReply) => {
+    const done = (reply: AnyWireReply) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       conn.destroy();
-      resolvePromise(reply);
+      resolvePromise(reply as WireReply<R>);
     };
     const conn = createConnection(socketPath);
     const timer = setTimeout(() => done({ ok: false, error: "no reply from Polpo in time" }), timeoutMs);
@@ -170,7 +230,7 @@ export function requestOverSocket(socketPath: string, msg: AgentTalkWireRequest,
       buffer += chunk;
       const newline = buffer.indexOf("\n");
       if (newline < 0) return;
-      try { done(JSON.parse(buffer.slice(0, newline)) as AgentTalkWireReply); } catch { done({ ok: false, error: "malformed reply" }); }
+      try { done(JSON.parse(buffer.slice(0, newline)) as WireReply<R>); } catch { done({ ok: false, error: "malformed reply" }); }
     });
     conn.on("end", () => done({ ok: false, error: "Polpo closed the connection without a reply" }));
     conn.write(JSON.stringify(msg) + "\n");

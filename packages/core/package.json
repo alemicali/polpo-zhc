@@ -34,6 +34,18 @@
       "types": "./dist/hook-events.d.ts",
       "import": "./dist/hook-events.js"
     },
+    "./approval-context": {
+      "types": "./dist/approval-context.d.ts",
+      "import": "./dist/approval-context.js"
+    },
+    "./task-skip": {
+      "types": "./dist/task-skip.d.ts",
+      "import": "./dist/task-skip.js"
+    },
+    "./task-facets": {
+      "types": "./dist/task-facets.d.ts",
+      "import": "./dist/task-facets.js"
+    },
     "./appearance": {
       "types": "./dist/appearance.d.ts",
       "import": "./dist/appearance.js"
@@ -82,9 +94,17 @@
       "types": "./dist/task-tool-scope.d.ts",
       "import": "./dist/task-tool-scope.js"
     },
+    "./task-engine-override": {
+      "types": "./dist/task-engine-override.d.ts",
+      "import": "./dist/task-engine-override.js"
+    },
     "./mission-cost": {
       "types": "./dist/mission-cost.d.ts",
       "import": "./dist/mission-cost.js"
+    },
+    "./costs": {
+      "types": "./dist/costs.d.ts",
+      "import": "./dist/costs.js"
     },
     "./error-action": {
       "types": "./dist/error-action.d.ts",

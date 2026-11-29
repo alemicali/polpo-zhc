@@ -68,6 +68,7 @@ import {
 import { FilePreviewDialog } from "@/components/shared/file-preview";
 import { fileReadUrl, previewCategory } from "@/components/shared/file-preview-utils";
 import { useFilePreview } from "@/components/shared/use-file-preview";
+import { TaskApprovalPanel } from "@/components/approvals/approval-panels";
 import { ToolResultArtifacts } from "@/components/shared/tool-result-artifacts";
 import {
   DropdownMenu,
@@ -85,16 +86,20 @@ import { RunContextCard, TaskCostBadge } from "@/components/shared/run-context";
 import { AgentModelWithEngine, RunModelWithEngine } from "@/components/shared/model-with-engine";
 import { taskCostOf } from "@/lib/task-cost";
 import { TaskToolScopeCard } from "@/components/tasks/task-tool-scope";
+import { TaskComputerSelect } from "@/components/tasks/task-computer";
+import { TaskEngineControl } from "@/components/tasks/task-engine";
+import { TaskPauseControl, TaskPausedBanner } from "@/components/tasks/task-pause";
 import { TaskChatView } from "@/components/tasks/task-chat-view";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { groupActivityRuns, type ActivityRunGroup } from "@/lib/task-transcript";
 import { parseExecutionView, parseTaskTab, readExecutionView, writeExecutionView, type TaskDetailTab, type TaskExecutionView } from "@/lib/task-execution-view";
-import { sendTaskDirection, taskSteering } from "@/hooks/use-task-steering";
+import { directionSentMessage, sendTaskDirection, taskSteering } from "@/hooks/use-task-steering";
 import { useComputers } from "@/hooks/use-computers";
 import { toast } from "sonner";
 import { formatDistanceToNow, format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { taskStatusStyles, taskPhaseStyles, tones, scoreTone } from "@/lib/status-tokens";
+import { confidenceText, notReachedOf, notReachedTooltip, taskDisplayStyle } from "@/lib/task-not-reached";
 
 // ── Heavy-content helpers ──
 //
@@ -757,7 +762,7 @@ function TaskDirectionComposer({ task, process, taskDirections }: { task: Task; 
       const result = await sendTaskDirection(steering, sendDirection, message, confirmSideEffects);
       setMessage("");
       setConfirmSideEffects(false);
-      toast.success(result.action === "continue" ? "Continuation queued" : "Direction queued");
+      toast.success(directionSentMessage(result));
     } catch (cause) {
       toast.error((cause as Error).message);
     }
@@ -833,7 +838,7 @@ export function TaskDetailPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { task, isLoading, error, updateTask, retryTask, killTask, reassessTask, queueTask } = useTask(taskId ?? "");
+  const { task, isLoading, error, updateTask, setEngineOverride, retryTask, killTask, pauseTask, resumeTask, reassessTask, queueTask } = useTask(taskId ?? "");
   const { tasks: allTasks } = useTasks();
   const { processes } = useProcesses();
   const { agents } = useAgents();
@@ -891,7 +896,9 @@ export function TaskDetailPage() {
     );
   }
 
-  const cfg = statusConfig[task.status];
+  // a decision took another branch: "Not reached" (closed without running), never done
+  const skip = notReachedOf(task);
+  const cfg = skip ? taskDisplayStyle(task) : statusConfig[task.status];
   const StatusIcon = cfg.icon;
   const assessment = task.result?.assessment;
   const phase = task.phase && task.phase !== "execution" ? phaseConfig[task.phase] : null;
@@ -933,7 +940,7 @@ export function TaskDetailPage() {
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h1 className="font-heading min-w-0 truncate text-h3 sm:text-h2">{task.title}</h1>
-            <Badge variant="outline" className={cn("text-xs shrink-0 border-border/40", cfg.color)} data-testid="task-status-badge">{cfg.label}</Badge>
+            <Badge variant="outline" className={cn("text-xs shrink-0 border-border/40", cfg.color, skip && "border-dashed")} data-testid="task-status-badge" title={skip ? notReachedTooltip(skip) : undefined}>{cfg.label}</Badge>
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
@@ -947,6 +954,12 @@ export function TaskDetailPage() {
               {actionPending === "Retried" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5 mr-1.5" />} Retry
             </Button>
           )}
+          <TaskPauseControl
+            task={task}
+            disabled={!!actionPending}
+            onPause={async (reason) => { await pauseTask(reason); toast.success("Paused"); }}
+            onResume={async (message) => { await resumeTask(message); toast.success("Resumed"); }}
+          />
           {/* Status change dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -980,6 +993,9 @@ export function TaskDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Paused: why, who, when (and what resumes it) */}
+      <TaskPausedBanner task={task} className="shrink-0" />
 
       {/* Content — tabs: Assessment (conditional) | Details | Execution | Rules */}
       <Tabs value={activeTab} onValueChange={setTab} className="flex flex-col flex-1 min-h-0">
@@ -1466,6 +1482,23 @@ export function TaskDetailPage() {
               {/* ── Left column (3/5): failure, output, description ── */}
               <div className="lg:col-span-3 space-y-4">
 
+              {/* ── Waiting for approval: what is asked, the material, approve / reject ── */}
+              {task.status === "awaiting_approval" && <TaskApprovalPanel taskId={task.id} />}
+
+              {/* ── Not reached: a decision took another branch, the task was closed without running ── */}
+              {skip && (
+                <div className="rounded-lg border border-dashed border-border px-4 py-3 space-y-1" data-testid="task-not-reached">
+                  <p className="text-label text-muted-foreground flex items-center gap-1.5">
+                    <StatusIcon className="h-3 w-3" /> Not reached
+                  </p>
+                  <p className="text-sm">
+                    {notReachedTooltip(skip)}
+                    {skip.answer && <span className="text-muted-foreground"> ({skip.answer}{skip.confidence !== undefined && !skip.answer.includes(confidenceText(skip.confidence) ?? "") ? `, confidence ${confidenceText(skip.confidence)}` : ""})</span>}
+                  </p>
+                  <p className="text-xs text-muted-foreground">This task did not run: it was closed without running when the decision took another branch.</p>
+                </div>
+              )}
+
               {/* ── Why it failed (and whether it was retried) ── */}
               {task.status === "failed" && (task.failure || task.result?.retryable === false) && (
                 <Card className="py-0 gap-0 border-l-2 border-l-destructive" data-testid="task-failure">
@@ -1697,6 +1730,24 @@ export function TaskDetailPage() {
 
               {/* Where and with what it runs: engine, model, computer, egress, session, cost (and earlier runs) */}
               <RunContextCard runs={task.runs} cost={totalCost} computers={computers} />
+
+              {/* Which of the agent's computers this task runs on (default: the agent's) */}
+              <TaskComputerSelect
+                sandbox={task.sandbox}
+                agent={agentConfig}
+                computers={computers}
+                disabled={task.status === "done"}
+                onSave={(sandbox) => updateTask({ sandbox })}
+              />
+
+              {/* The reasoning effort and model its runs use: as the agent (default) or for this task only */}
+              <TaskEngineControl
+                key={`${task.id}:${JSON.stringify(task.engineOverride ?? null)}`}
+                override={task.engineOverride}
+                agent={agentConfig}
+                disabled={task.status === "done"}
+                onSave={(engineOverride) => setEngineOverride(engineOverride)}
+              />
 
               {/* Tools for this task: inherit from the agent (default) or a narrower scope */}
               <TaskToolScopeCard

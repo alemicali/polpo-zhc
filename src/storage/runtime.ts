@@ -34,10 +34,11 @@ import { CREDENTIAL_NAMES, normalizeVaultRef, pickCredential, resolveVaultRef, t
 import { databaseStoresFor } from "../core/storage.js";
 import { FileStorageRegistryStore } from "../stores/file-storage-registry-store.js";
 import { StorageMountManager, type MountManagerOptions, type MountStatus } from "./mount-manager.js";
+import { DirectStorageBrowser, type DirectBrowserOptions, type DirectVolume } from "./direct.js";
 import { S3Client, s3TargetFor } from "./s3.js";
 import { TemporaryCredentialCache, clampTtl, mintR2, mintSts, sessionNameFor, type MintedCredentials } from "./temp-credentials.js";
 
-export type StorageChangeAction = "created" | "updated" | "deleted" | "mounted" | "unmounted" | "mount-failed";
+export type StorageChangeAction = "created" | "updated" | "deleted" | "mounted" | "unmounted" | "mount-failed" | "direct";
 /** Emits "storage:changed" (the orchestrator adds the event origin). */
 export type StorageEventEmitter = (payload: { name: string; action: StorageChangeAction; error?: string }) => void;
 
@@ -45,6 +46,22 @@ export type StorageEventEmitter = (payload: { name: string; action: StorageChang
 export interface PublicStorageEntry extends StorageEntry {
   keys: StorageCredentialStatus;
   mount: MountStatus;
+  /**
+   * How Files reaches it on this server: "mounted" (through the mount), "direct" (rclone remote
+   * commands, not mounted here: mount.reason says why when known), "off" (Browse in Files is off).
+   */
+  browsing: StorageBrowsing;
+}
+
+export type StorageBrowsing = "mounted" | "direct" | "off";
+
+/** A path inside a bucket browsed directly: the entry, the key relative to the volume root and its mount directory. */
+export interface DirectStorageTarget {
+  entry: StorageEntry;
+  /** Key relative to the entry (its prefix not included); "" = the volume root. */
+  key: string;
+  /** The volume's directory on this server (<polpoDir>/mounts/<slug>, not mounted). */
+  root: string;
 }
 
 /** Where agents see buckets inside sandboxes (remote ones mount there with FUSE). */
@@ -56,7 +73,7 @@ export const STORAGE_READ_INLINE_BYTES = 256 * 1024;
 const MAX_PUT_BYTES = 5 * 1024 ** 3;
 
 /** Mount-related settings: changing one of them remounts the entry. */
-const MOUNT_FIELDS = ["endpoint", "region", "bucket", "prefix", "pathStyle", "driver", "readOnly", "cache", "enabled", "slug"] as const;
+const MOUNT_FIELDS = ["endpoint", "region", "bucket", "prefix", "pathStyle", "driver", "readOnly", "cache", "enabled", "slug", "browse"] as const;
 
 export interface StorageListItem {
   path: string;
@@ -100,6 +117,8 @@ export class StorageRuntime implements StorageMountProvider {
     private emit?: StorageEventEmitter,
     /** Mount manager overrides (binaries, timeouts; tests). */
     private mountOptions: Partial<Omit<MountManagerOptions, "polpoDir" | "credentialsFor" | "onEvent">> = {},
+    /** Direct browsing overrides (binary, timeouts, cache sizes; tests). */
+    private directOptions: Partial<Omit<DirectBrowserOptions, "polpoDir" | "credentialsFor">> = {},
   ) {
     this.store = databaseStoresFor(polpoDir)?.storageRegistryStore ?? new FileStorageRegistryStore(polpoDir);
     this.store.setEmitter?.((event) => this.emit?.({ name: event.slug, action: event.action }));
@@ -124,6 +143,47 @@ export class StorageRuntime implements StorageMountProvider {
       onEvent: (entry, action, error) => this.emit?.({ name: entry.slug, action, ...(error ? { error } : {}) }),
     });
     return this.mountManager;
+  }
+
+  private directBrowser?: DirectStorageBrowser;
+
+  /** Browsing of buckets that are not mounted here (rclone remote commands; shared caches). */
+  get direct(): DirectStorageBrowser {
+    this.directBrowser ??= new DirectStorageBrowser({
+      rcloneBinary: this.mountOptions.rcloneBinary,
+      ...this.directOptions,
+      polpoDir: this.polpoDir,
+      credentialsFor: (entry) => this.credentials(entry),
+    });
+    return this.directBrowser;
+  }
+
+  /** How Files reaches an entry on this server. */
+  browsing(entry: StorageEntry): StorageBrowsing {
+    if (entry.provider === "local") return "mounted";
+    if (!entry.enabled) return "off";
+    return this.mountStatus(entry).state === "mounted" ? "mounted" : "direct";
+  }
+
+  /**
+   * The bucket a host path falls in when that bucket is browsed directly (enabled, not mounted
+   * here), with the key inside it; null for any other path (mounted buckets are plain folders).
+   */
+  async directTargetFor(absPath: string): Promise<DirectStorageTarget | null> {
+    const mounts = join(this.polpoDir, "mounts");
+    if (absPath !== mounts && !absPath.startsWith(`${mounts}/`)) return null;
+    const rest = absPath.slice(mounts.length + 1).split("/").filter((part) => part && part !== ".");
+    const slug = rest.shift();
+    if (!slug || rest.includes("..")) return null;
+    const entry = (await this.store.list()).find((e) => e.slug === slug);
+    if (!entry || this.browsing(entry) !== "direct") return null;
+    return { entry, key: rest.join("/"), root: join(mounts, slug) };
+  }
+
+  /** The direct-browsing operations for a host path inside a bucket browsed directly (a person / Polpo), or null. */
+  async directVolume(absPath: string): Promise<DirectVolume | null> {
+    const target = await this.directTargetFor(absPath);
+    return target ? this.direct.bind(target.entry, target.root, target.key) : null;
   }
 
   /** True once the server started mounting (only then do registry changes touch mounts). */
@@ -355,7 +415,7 @@ export class StorageRuntime implements StorageMountProvider {
   }
 
   async toPublic(entry: StorageEntry): Promise<PublicStorageEntry> {
-    return { ...entry, keys: await this.credentialStatus(entry), mount: this.mountStatus(entry) };
+    return { ...entry, keys: await this.credentialStatus(entry), mount: this.mountStatus(entry), browsing: this.browsing(entry) };
   }
 
   async create(input: CreateStorageEntry): Promise<PublicStorageEntry> {
@@ -370,6 +430,7 @@ export class StorageRuntime implements StorageMountProvider {
     const updated = (await this.store.update(current.id, prepareEntry(patch, current)))!;
     const keysChanged = ["credentials", "sandboxCredentials", "temporaryCredentials"].some((f) => JSON.stringify((current as any)[f]) !== JSON.stringify((updated as any)[f]));
     if (keysChanged) this.tempCache.clear(`${updated.id}|`);
+    this.directBrowser?.forget(updated);
     const mountChanged = MOUNT_FIELDS.some((field) => JSON.stringify(current[field]) !== JSON.stringify(updated[field]))
       || JSON.stringify(current.credentials) !== JSON.stringify(updated.credentials);
     if (this.mountingActive && mountChanged && updated.provider !== "local") {
@@ -386,11 +447,13 @@ export class StorageRuntime implements StorageMountProvider {
     if (this.mountManager) await this.mountManager.remove(current);
     const deleted = await this.store.delete(current.id);
     this.tempCache.clear(`${current.id}|`);
+    this.directBrowser?.forget(current);
     return deleted;
   }
 
+  /** A person asked to mount: an earlier "cannot mount on this server" is checked once more. */
   async mount(idOrSlug: string): Promise<MountStatus> {
-    return this.mounts.mount(await this.require(idOrSlug));
+    return this.mounts.mount(await this.require(idOrSlug), { recheck: true });
   }
 
   async unmount(idOrSlug: string): Promise<MountStatus> {
@@ -526,12 +589,14 @@ export class StorageRuntime implements StorageMountProvider {
     if ("text" in source) {
       const body = Buffer.from(source.text, "utf8");
       await client.put(fullKey, body, type);
+      this.directBrowser?.invalidate(entry, key);
       return { path: key, size: body.length };
     }
     const info = await stat(source.file);
     if (!info.isFile()) throw new Error(`"${source.file}" is not a file`);
     if (info.size > MAX_PUT_BYTES) throw new Error("Files larger than 5 GB cannot be uploaded with storage_write");
     await client.put(fullKey, { stream: createReadStream(source.file), length: info.size }, type);
+    this.directBrowser?.invalidate(entry, key);
     return { path: key, size: info.size };
   }
 
@@ -540,6 +605,7 @@ export class StorageRuntime implements StorageMountProvider {
     const key = assertStorageAccess(entry, agent, path, "write");
     if (!key) throw new Error("A file path is required");
     await (await this.client(entry)).delete(`${normalizeStoragePrefix(entry.prefix)}${key}`);
+    this.directBrowser?.invalidate(entry, key);
     return { path: key };
   }
 

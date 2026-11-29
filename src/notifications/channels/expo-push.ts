@@ -1,5 +1,6 @@
 import type { NotificationChannel, Notification } from "../types.js";
 import type { ExpoTokenStoreLike } from "../../stores/notification-device-stores.js";
+import { pushExtras, type PushHints } from "../push-payload.js";
 
 /**
  * Minimal subset of expo-server-sdk we depend on. Re-declared here so the
@@ -14,8 +15,28 @@ interface ExpoPushMessage {
   sound?: "default" | null;
   priority?: "default" | "normal" | "high";
   channelId?: string;
+  categoryId?: string;
   badge?: number;
   ttl?: number;
+}
+
+/** Resolves the instance's hints for a push (pending count, options); see push-payload.ts. */
+export type PushHintsResolver = (notification: Notification) => PushHints | undefined | Promise<PushHints | undefined>;
+
+/**
+ * APNs refuses payloads over 4 KB. The event payload rides along for older app builds that route
+ * from it; past this size it is dropped (data.link still routes).
+ */
+const MAX_SOURCE_DATA_BYTES = 2048;
+
+function compactSourceData(sourceData: unknown): unknown {
+  if (sourceData == null) return null;
+  try {
+    const json = JSON.stringify(sourceData);
+    return json.length <= MAX_SOURCE_DATA_BYTES ? sourceData : null;
+  } catch {
+    return null;
+  }
 }
 
 interface ExpoPushTicket {
@@ -129,10 +150,12 @@ export class ExpoPushChannel implements NotificationChannel {
   readonly type = "expo-push";
   private store: ExpoTokenStoreLike;
   private accessToken?: string;
+  private hints?: PushHintsResolver;
 
-  constructor(store: ExpoTokenStoreLike, opts?: { accessToken?: string }) {
+  constructor(store: ExpoTokenStoreLike, opts?: { accessToken?: string; hints?: PushHintsResolver }) {
     this.store = store;
     this.accessToken = opts?.accessToken ?? process.env.EXPO_ACCESS_TOKEN;
+    this.hints = opts?.hints;
   }
 
   async send(notification: Notification): Promise<void> {
@@ -158,12 +181,26 @@ export class ExpoPushChannel implements NotificationChannel {
       throw new Error("All registered tokens failed Expo's format check.");
     }
 
+    // Category (action buttons), badge, Android channel and deep link: the app routes and acts on these.
+    let hints: PushHints | undefined;
+    try {
+      hints = await this.hints?.(notification);
+    } catch {
+      hints = undefined; // a push without buttons or badge still goes out
+    }
+    const extras = pushExtras(notification.sourceEvent, notification.sourceData, hints);
+    const plainBody = stripMarkdown(notification.body);
+    const body = extras.bodySuffix ? [plainBody, extras.bodySuffix].filter(Boolean).join("\n") : plainBody;
+
     const messages: ExpoPushMessage[] = valid.map((t) => ({
       to: t.token,
       title: stripMarkdown(notification.title),
-      body: stripMarkdown(notification.body),
+      body,
       sound: "default",
       priority: "high",
+      channelId: extras.channelId,
+      ...(extras.categoryId ? { categoryId: extras.categoryId } : {}),
+      ...(extras.badge !== undefined ? { badge: extras.badge } : {}),
       data: {
         notificationId: notification.id,
         channel: notification.channel,
@@ -171,10 +208,10 @@ export class ExpoPushChannel implements NotificationChannel {
         ruleId: notification.ruleId,
         severity: notification.severity,
         timestamp: notification.timestamp,
-        // Pass the original event payload through. Mobile uses this to
-        // deep-link the user to the right screen (task/mission/etc.) when
-        // they tap the notification.
-        sourceData: notification.sourceData ?? null,
+        // link (app path), kind ("approval" | "decision"), approvalId / group + node, choices
+        ...extras.data,
+        // The original event payload, for app builds that route from it (dropped when large).
+        sourceData: compactSourceData(notification.sourceData),
       },
     }));
 

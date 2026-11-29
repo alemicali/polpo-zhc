@@ -26,6 +26,9 @@
  *   path that escapes the base (.., encoded dots or slashes) is refused; redirects are not followed.
  * - Bodies are streamed both ways untouched (SSE included) with backpressure; anthropic-* and the
  *   other request headers pass through; the client's disconnect aborts the upstream request.
+ * - Metering: the usage the upstream reports in its successful JSON / SSE responses (tokens, Workers
+ *   AI's neurons) is read as the body passes (usage-meter.ts) and added to the lease's `metered`;
+ *   the body itself is not changed. Cost headers some gateways send are added to `costUsd`.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
@@ -34,6 +37,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import type { RequestKeyValueMatcher, RequestMatcher, RequestTransformation } from "./types.js";
+import { addMeteredUsage, createUsageScanner, emptyMeteredUsage, type MeteredUsage } from "./usage-meter.js";
 
 /** The relay's route on the Polpo server (public: authenticated by the token in the path). */
 export const HARNESS_RELAY_PATH = "/api/v1/harness-relay";
@@ -105,12 +109,14 @@ export function applyTransforms(headers: Headers, rules: ReadonlyArray<RequestTr
  * The SDK's credential rules, presented the way the gateway wants the key: the key the rule would
  * inject (x-api-key or Authorization: Bearer) becomes x-api-key, a Bearer token, or nothing.
  * A no-op without a scheme (Anthropic, OpenAI, the Vercel AI Gateway take what the runtime sends).
+ * An empty value means "remove this header" (Polpo's OpenCode rules set the other key header to
+ * ""), never the key: `{ authorization: "Bearer k", "x-api-key": "" }` presents k.
  */
 export function presentCredential(rules: ReadonlyArray<RequestTransformation>, scheme: "x-api-key" | "bearer" | "none" | undefined): RequestTransformation[] {
   if (!scheme) return [...rules];
   return rules.map((r) => {
     const h = Object.fromEntries(Object.entries(r.transform.headers).map(([k, v]) => [k.toLowerCase(), v]));
-    const key = h["x-api-key"] ?? (h.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]);
+    const key = h["x-api-key"]?.trim() || h.authorization?.match(/^Bearer\s+(\S.*)$/i)?.[1]?.trim() || undefined;
     if (key === undefined) return r;
     const rest = Object.fromEntries(Object.entries(h).filter(([k]) => k !== "x-api-key" && k !== "authorization"));
     const auth = scheme === "x-api-key" ? { "x-api-key": key, authorization: "" }
@@ -166,6 +172,10 @@ export class HarnessRelayLease {
   costUsd = 0;
   /** Requests relayed so far. */
   requests = 0;
+  /** Usage the upstream reported in its responses so far (tokens, neurons; best effort). */
+  readonly metered: MeteredUsage = emptyMeteredUsage();
+  /** Responses whose usage was metered. */
+  meteredResponses = 0;
 
   constructor(private readonly o: RelayLeaseOptions) {
     this.token = randomBytes(32).toString("base64url");
@@ -333,6 +343,15 @@ export class HarnessRelayLease {
     upstream.headers.forEach((v, k) => { if (!DROP_RESPONSE.test(k)) outHeaders.set(k, v); });
     if (!upstream.body) { done(); return new Response(null, { status: upstream.status, headers: outHeaders }); }
 
+    // the usage the upstream reports (successful JSON / SSE responses), read as the body passes
+    const scanner = upstream.status >= 200 && upstream.status < 300 ? createUsageScanner(upstream.headers.get("content-type")) : undefined;
+    let metered = false;
+    const meter = () => {
+      if (!scanner || metered) return;
+      metered = true;
+      const u = scanner.end();
+      if (u) { addMeteredUsage(this.metered, u); this.meteredResponses++; }
+    };
     // pull-based: a chunk is read from the upstream only when the client takes one (backpressure)
     const reader = upstream.body.getReader();
     const idleMs = this.o.idleTimeoutMs ?? 300_000;
@@ -343,15 +362,20 @@ export class HarnessRelayLease {
         try {
           const { done: end, value } = await reader.read();
           clearTimeout(idle);
-          if (end) { ctrl.close(); done(); } else ctrl.enqueue(value);
+          if (end) { meter(); ctrl.close(); done(); } else {
+            try { scanner?.push(value); } catch { /* metering never breaks the stream */ }
+            ctrl.enqueue(value);
+          }
         } catch (err) {
           clearTimeout(idle);
+          meter();
           done();
           ctrl.error(err);
         }
       },
       cancel(reason) {
         clearTimeout(idle);
+        meter();
         ac.abort(reason instanceof Error ? reason : new Error("client closed"));
         void reader.cancel(reason).catch(() => undefined);
         done();

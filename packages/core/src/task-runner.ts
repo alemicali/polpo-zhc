@@ -3,10 +3,16 @@ import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { AgentConfig, Task, TaskResult, RunnerConfig } from "./types.js";
 import { agentMemoryScope } from "./memory-store.js";
 import { reachableAgents, resolveAgentLines } from "./agent-lines.js";
-import { agentEgressName, computerContext, tailnetEgressFor, normalizeSandboxSettings, resolveSandbox, SandboxVolumeGrantError, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
+import { tailnetEgressFor } from "./tailnet.js";
+import { agentEgressName, computerContext, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
 import type { RunRecord } from "./run-store.js";
 import { buildRunContext, finishRunContext, mergeRunContext, upsertTaskRun } from "./run-context.js";
-import { normalizeDependencyResultsSettings, renderDependencyResults, resolveDependencies } from "./dependency-results.js";
+import { applyTaskEngineOverride, describeTaskEngineOverride, normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
+import { taskEngineOverrideProblem } from "./task-engine-override-check.js";
+import {
+  describeApproval, latestApprovalResolution, normalizeDependencyResultsSettings, renderDependencyResults, resolveDependencies,
+  taskApprovals, type TaskApproval,
+} from "./dependency-results.js";
 
 // ── Pure path helpers (no node:path dependency) ─────────────────────────
 
@@ -44,6 +50,20 @@ export class TaskRunner {
   constructor(private ctx: OrchestratorContext) {}
 
   /** The run's communication lines: who the agent may reach (and its manager), for its talk tools. */
+  /** The approval gate requests of the given tasks, by task id (none without an approval store). */
+  private async loadApprovals(taskIds: readonly string[]): Promise<Map<string, TaskApproval[]>> {
+    const out = new Map<string, TaskApproval[]>();
+    const store = this.ctx.approvalStore;
+    if (!store) return out;
+    for (const id of taskIds) {
+      try {
+        const requests = await store.listByTask(id);
+        if (requests.length) out.set(id, taskApprovals(requests));
+      } catch { /* best effort */ }
+    }
+    return out;
+  }
+
   private async agentLinesFor(agentName: string): Promise<Pick<RunnerConfig, "agentLines">> {
     try {
       const agents = await this.ctx.agentStore.getAgents();
@@ -73,6 +93,14 @@ export class TaskRunner {
       }
       const recoveredContinuation = await this.recoverInterruptedDirections(run);
       const task = await this.ctx.registry.getTask(run.taskId);
+      // A paused task: the run its pause stopped ends as "paused", never as a result (no review,
+      // no retry). Its session and outcomes stay: resuming continues it.
+      // The same for the run a pause stopped when the task was resumed before this tick collected
+      // it (its continuation is queued, or it starts fresh): it is not a result of the resumed task.
+      if (task?.status === "paused" || (task?.status === "pending" && task.pause?.runId === run.id)) {
+        await this.finishPausedRun(run, task);
+        continue;
+      }
       const queuedContinuation = (task?.status === "pending" || recoveredContinuation) && this.ctx.taskControlStore
         ? (await this.ctx.taskControlStore.listDirections(run.taskId)).some(
             (direction) => direction.mode === "continue" && direction.status === "queued",
@@ -140,17 +168,37 @@ export class TaskRunner {
     }
   }
 
+  /** The run a pause stopped: closed as "paused", its session and outcomes kept, no result. */
+  private async finishPausedRun(run: RunRecord, task: Task): Promise<void> {
+    await this.finishTaskRun(run, "paused");
+    this.knownRunContexts.delete(run.id);
+    const sid = run.sessionId ?? run.activity.sessionId;
+    const patch: Partial<Task> = {};
+    if (sid) patch.sessionId = sid;
+    // what it produced before the pause stays; the continuation adds to it (by id: never twice)
+    if (run.outcomes?.length) {
+      const fresh = new Set(run.outcomes.map((o) => o.id));
+      patch.outcomes = [...(task.outcomes ?? []).filter((o) => !fresh.has(o.id)), ...run.outcomes];
+    }
+    if (Object.keys(patch).length) {
+      try { await this.ctx.registry.updateTask(run.taskId, patch); } catch { /* task may already be gone */ }
+    }
+    this.ctx.emitter.emit("log", { level: "info", message: `[${run.taskId}] Run ${run.id} stopped: the task is paused` });
+    await this.ctx.runStore.deleteRun(run.id);
+    this.staleWarned.delete(run.taskId);
+  }
+
   /** Close a terminal run's entry in Task.runs (status, end, duration, exit code, engine report). */
-  private async finishTaskRun(run: RunRecord): Promise<void> {
+  private async finishTaskRun(run: RunRecord, as?: "paused"): Promise<void> {
     try {
       const task = await this.ctx.registry.getTask(run.taskId);
       const entry = task?.runs?.find((r) => r.runId === run.id);
       if (!task || !entry) return;
-      const status = run.status === "running" ? "failed" : run.status;
+      const status = as ?? (run.status === "running" ? "failed" : run.status);
       const finished = finishRunContext(entry, {
         status,
         endedAt: run.updatedAt,
-        ...(run.result ? { exitCode: run.status === "killed" ? 1 : run.result.exitCode, durationMs: run.result.duration || undefined } : {}),
+        ...(run.result ? { exitCode: run.status === "killed" && !as ? 1 : run.result.exitCode, durationMs: run.result.duration || undefined } : {}),
       }, run.activity?.runContext);
       if (run.activity?.totalTokens && finished.cost?.tokens === undefined) finished.cost = { ...finished.cost, tokens: run.activity.totalTokens };
       await this.ctx.registry.updateTask(run.taskId, { runs: upsertTaskRun(task.runs, finished) });
@@ -193,7 +241,8 @@ export class TaskRunner {
 
     if (recoveredContinuation) {
       const task = await this.ctx.registry.getTask(run.taskId);
-      if (task && task.status !== "draft" && task.status !== "awaiting_approval") {
+      // a paused task keeps the continuation queued: it runs when the task is resumed
+      if (task && task.status !== "draft" && task.status !== "awaiting_approval" && task.status !== "paused") {
         await this.ctx.registry.unsafeSetStatus(
           run.taskId,
           "pending",
@@ -484,7 +533,8 @@ export class TaskRunner {
         await this.ctx.runStore.completeRun(run.id, "failed", {
           exitCode: 1, stdout: "", stderr: "Runner process died", duration: 0,
         });
-        await this.finishTaskRun({ ...run, status: "failed", result: { exitCode: 1, stdout: "", stderr: "Runner process died", duration: 0 } });
+        const paused = (await this.ctx.registry.getTask(run.taskId))?.status === "paused";
+        await this.finishTaskRun({ ...run, status: "failed", result: { exitCode: 1, stdout: "", stderr: "Runner process died", duration: 0 } }, paused ? "paused" : undefined);
         await this.ctx.runStore.deleteRun(run.id);
       }
     }
@@ -557,6 +607,25 @@ export class TaskRunner {
       return;
     }
 
+    // The task's engine override (effort / model) on top of the resolved config (production or the
+    // pinned version): only the overridden fields change, for every engine. It was validated when
+    // set; a field the agent's engine no longer accepts (e.g. the task was reassigned) is dropped.
+    let engineOverride = normalizeTaskEngineOverride(task.engineOverride);
+    if (engineOverride) {
+      if (taskEngineOverrideProblem(agent, engineOverride)) {
+        const kept: TaskEngineOverride = {};
+        for (const k of ["effort", "model"] as const) {
+          if (engineOverride[k] && !taskEngineOverrideProblem(agent, { [k]: engineOverride[k] })) (kept as Record<string, string>)[k] = engineOverride[k]!;
+        }
+        this.ctx.emitter.emit("log", {
+          level: "warn",
+          message: `[${task.id}] engine override ${describeTaskEngineOverride(engineOverride)}: ${taskEngineOverrideProblem(agent, engineOverride)} — running with ${describeTaskEngineOverride(kept) || "the agent's own effort and model"}`,
+        });
+        engineOverride = normalizeTaskEngineOverride(kept);
+      }
+      agent = applyTaskEngineOverride(agent, engineOverride);
+    }
+
     // Fail fast if the agent's model provider has no API key
     if (agent.model && this.ctx.validateProviderKeys) {
       const missing = this.ctx.validateProviderKeys([agent.model]);
@@ -583,8 +652,22 @@ export class TaskRunner {
       return;  // task stays pending — will be re-evaluated next tick
     }
 
-    await this.ctx.registry.transition(task.id, "assigned");
-    await this.ctx.registry.transition(task.id, "in_progress");
+    try {
+      await this.ctx.registry.transition(task.id, "assigned");
+      await this.ctx.registry.transition(task.id, "in_progress");
+    } catch (err) {
+      // paused meanwhile (a person, between the tick's snapshot and now): it waits to be resumed
+      if ((await this.ctx.registry.getTask(task.id))?.status === "paused") return;
+      throw err;
+    }
+    // The pause this start began under (if any): preparing the run takes a while (memory, sandbox
+    // volumes, the runner's start), and a pause — even paused and resumed again — meanwhile makes
+    // this start stale. Its run must not go on behind the resumed (pending) task.
+    const startMark = (await this.ctx.registry.getTask(task.id))?.pause?.at;
+    const superseded = async (): Promise<Task | undefined | false> => {
+      const now = await this.ctx.registry.getTask(task.id);
+      return !now || now.status !== "in_progress" || now.pause?.at !== startMark ? now : false;
+    };
 
     // Set phase if not already set (new tasks start in execution phase)
     if (!task.phase) {
@@ -655,10 +738,22 @@ export class TaskRunner {
       try {
         const { tasks: deps, missing } = resolveDependencies(task, await this.ctx.registry.getAllTasks());
         const budget = normalizeDependencyResultsSettings(this.ctx.config.settings.dependencyResults);
-        const section = renderDependencyResults(deps, { ...budget, missing });
+        // how a human resolved an approval gate on a dependency (outcome, note, who, when): its input too
+        const approvals = await this.loadApprovals(deps.map((d) => d.id));
+        const section = renderDependencyResults(deps, { ...budget, missing, approvals });
         if (section) contextParts.push(section);
       } catch { /* best effort: the task still runs */ }
     }
+
+    // 4. This task's own approval gate, approved with a note (a gate before its run, or a re-run
+    // after approval): the person's decision reaches the run. Rejections already reach it as
+    // feedback appended to the description.
+    try {
+      const own = latestApprovalResolution((await this.loadApprovals([task.id])).get(task.id));
+      if (own?.status === "approved" && own.note) {
+        contextParts.push(`<approval>\nA person resolved an approval gate on this task.\n${describeApproval(own)}\n</approval>`);
+      }
+    } catch { /* best effort */ }
 
     if (contextParts.length > 0) {
       taskWithContext.description = contextParts.join("\n\n") + "\n\n" + task.description;
@@ -666,9 +761,10 @@ export class TaskRunner {
 
     // Sandbox: resolve the cascade instance → agent → mission → task here, where all levels are
     // known. Mission and task may only tighten; what they cannot get is reported.
-    // The mission document holds both levels: `sandbox` for the mission, and per task.
+    // The mission document holds both levels: `sandbox` for the mission, and per task. A task's
+    // own sandbox (Task.sandbox: POST/PATCH /tasks, MCP, Polpo's chat) is the task level when set.
     let missionSandbox: SandboxSettings | undefined;
-    let taskSandbox: SandboxSettings | undefined;
+    let taskSandbox: SandboxSettings | undefined = normalizeTaskSandbox(task.sandbox);
     if (task.missionId || task.group) {
       try {
         const mission = task.missionId
@@ -676,7 +772,7 @@ export class TaskRunner {
           : await this.ctx.registry.getMissionByName?.(task.group!);
         const doc = mission?.data ? JSON.parse(mission.data) as { sandbox?: unknown; tasks?: Array<{ title?: string; sandbox?: unknown }> } : undefined;
         missionSandbox = normalizeSandboxSettings(doc?.sandbox);
-        taskSandbox = normalizeSandboxSettings(doc?.tasks?.find((t) => t.title === task.title)?.sandbox);
+        taskSandbox ??= normalizeTaskSandbox(doc?.tasks?.find((t) => t.title === task.title)?.sandbox);
       } catch { /* a mission document without a sandbox section */ }
     }
     // a volume selected by a mission or task must be granted above (open Polpo's narrowing),
@@ -755,6 +851,13 @@ export class TaskRunner {
       ...(await this.agentLinesFor(agent.name)),
     };
 
+    // paused (or paused and resumed) while the run was being prepared: no runner. A paused task
+    // starts fresh on resume (its pause stopped no run); a resumed one is pending for the next tick.
+    if ((await superseded()) !== false) {
+      this.ctx.emitter.emit("log", { level: "info", message: `[${task.id}] Start abandoned: the task was paused while it was starting` });
+      return;
+    }
+
     try {
       const spawnResult = await this.ctx.spawner.spawn(runnerConfig);
 
@@ -773,6 +876,23 @@ export class TaskRunner {
       };
       await this.ctx.runStore.upsertRun(runRecord);
 
+      // Paused while the runner was starting (no run to stop yet): stop it now, as the pause would
+      // have. The run ends as "paused" and resuming continues it.
+      const now2 = await superseded();
+      if (now2 && now2.status === "paused") {
+        if (now2.pause && !now2.pause.runId) {
+          await this.ctx.registry.updateTask(task.id, { pause: { ...now2.pause, runId } }).catch(() => undefined);
+        }
+        try { this.ctx.spawner.kill(spawnResult.pid); } catch { /* already gone */ }
+      } else if (now2 !== false) {
+        // Paused and already resumed (pending again), or killed, while the runner was starting:
+        // this run is stale. Left running it held the task — the tick skips a task with a running
+        // run — so the resumed task stayed pending, never scheduled. Stop it and drop its record:
+        // a pending task is started afresh by the next tick.
+        await this.discardStaleRun(runId, task.id, spawnResult.pid);
+        return;
+      }
+
       // where and with what this run executes (no secrets): the task keeps one entry per run
       let runCtx: ReturnType<typeof buildRunContext> | undefined;
       try {
@@ -784,6 +904,7 @@ export class TaskRunner {
           browserEgress: runnerConfig.browserEgress, continuation,
           ...(agentVersion ? { agentVersion } : {}),
           ...(task.toolScope ? { toolScope: task.toolScope } : {}),
+          ...(engineOverride ? { engineOverride } : {}),
         });
         const fresh = await this.ctx.registry.getTask(task.id);
         await this.ctx.registry.updateTask(task.id, { runs: upsertTaskRun(fresh?.runs ?? task.runs, runCtx) });
@@ -804,6 +925,27 @@ export class TaskRunner {
       this.ctx.emitter.emit("log", { level: "error", message: `[${task.id}] Failed to spawn runner: ${message}` });
       await this.ctx.registry.transition(task.id, "failed");
     }
+  }
+
+  /**
+   * A run started for a task that was paused and resumed (or killed) while the runner was starting:
+   * stop the runner, give back what it may have claimed (a continuation runs with the next run),
+   * and drop its record so the tick does not see the task as running.
+   */
+  private async discardStaleRun(runId: string, taskId: string, pid: number): Promise<void> {
+    try { this.ctx.spawner.kill(pid); } catch { /* already gone */ }
+    const controls = this.ctx.taskControlStore;
+    if (controls) {
+      try {
+        for (const d of await controls.listDirections(taskId)) {
+          if (d.runId !== runId || (d.status !== "queued" && d.status !== "delivered")) continue;
+          if (d.mode === "continue") await controls.requeueDirection(d.id);
+          else await controls.failDirection(d.id, "Runner stopped before the direction was applied");
+        }
+      } catch { /* best effort */ }
+    }
+    await this.ctx.runStore.deleteRun(runId);
+    this.ctx.emitter.emit("log", { level: "info", message: `[${taskId}] Run ${runId} discarded: the task was paused and resumed while it was starting` });
   }
 
   private killOrphanProcess(pid: number, agentName: string): void {

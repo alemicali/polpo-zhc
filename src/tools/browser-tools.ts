@@ -4,44 +4,118 @@
  * Uses the agent-browser CLI (https://github.com/vercel-labs/agent-browser)
  * with --json output for structured results. Where it runs follows the agent's sandbox:
  *   - remote sandbox (Daytona, E2B): through the workspace shell, inside the VM (the runner
- *     image ships agent-browser + Chromium; otherwise it is installed on first use);
+ *     image ships agent-browser + Google Chrome; otherwise they are installed on first use). There
+ *     Polpo launches the agent's Chrome itself (no automation flags: agent-chrome.ts), one per
+ *     profile, and agent-browser attaches to it with --cdp. Headed by default, on the computer's
+ *     desktop (agent.browserHeaded: false: headless). It survives task runs;
  *   - this machine (no sandbox, bubblewrap, docker): as a child process, behind the sandbox
- *     network proxy (browser-network-guard.ts).
+ *     network proxy (browser-network-guard.ts). Headed only with agent.browserHeaded: true.
+ *
+ * The browser is always real Google Chrome (agent-chrome.ts), never Chromium: sites flag Chromium
+ * as a bot. A server without Chrome gets a clear error, not a Chromium fallback.
  *
  * The agent-browser CLI manages a daemon process that keeps the browser alive
  * between commands, making sequential tool calls fast (no cold-start per command).
  *
- * Requires `agent-browser` to be installed globally or in PATH.
- * Install: `npm install -g agent-browser && agent-browser install`
+ * Requires `agent-browser` in PATH (`npm install -g agent-browser`) and Google Chrome.
  *
  * Session isolation: Each agent gets its own browser session via --session flag,
  * preventing cross-agent interference when multiple agents use browser tools.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync, spawn as spawnChild } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { FileSystem } from "@polpo-ai/core/filesystem";
 import type { Shell } from "@polpo-ai/core/shell";
 import { withHostTempDir, writeBytes } from "./tool-fs.js";
 import { assertWebUrl } from "./browser-url-guard.js";
-import { assertPathAllowed, resolveAllowedPaths } from "./path-sandbox.js";
+import { assertPathAllowed, resolveAllowedPaths, TOOL_PATH_HINT } from "./path-sandbox.js";
 import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { resolveToolOutputDir, withToolOutputOffload } from "./tool-output.js";
 import { browserProxyContext, proxyArgs, type BrowserNetworkGuard } from "./browser-network-guard.js";
 import type { ResolvedVault } from "../vault/index.js";
 import { createSecretMasker, formatVaultRef, resolveEnvFromVault } from "../vault/env-from-vault.js";
-import { decideEgress, decideRemoteEgress, shellHost, type BrowserEgressConfig } from "./browser-egress.js";
+import { decideEgress, decideRemoteEgress, execWithin, shellHost, type BrowserEgressConfig } from "./browser-egress.js";
+import { DESKTOP_DISPLAY, DESKTOP_SCREEN, desktopDisplayCommand, ensureDesktopDisplay, type DesktopOptions } from "../sandbox/desktop.js";
+import { waitForAgentControl, type ComputerControlStore } from "../sandbox/computer-control.js";
+import {
+  AGENT_CHROME_PROFILES_DIR, agentChromeEnsureScript, agentChromeLauncherCommand, agentChromeLocale, agentChromePortCommand, agentChromeProfileName, hostChromeArgs,
+  SANDBOX_CHROME_INSTALL_COMMAND,
+} from "./agent-chrome.js";
 
 /** Agent browser results above this are saved in full to a file (head + tail + path for the model). */
 const MAX_OUTPUT_BYTES = 50_000;
 const DEFAULT_TIMEOUT = 30_000;
 
+// ─── Timing ───
+
+/** One step of a browser call and how long it took. */
+export type BrowserTimingStep = { step: string; ms: number };
+
+/** The steps of the browser call running now (createBrowserTools opens one per tool call). */
+const browserTiming = new AsyncLocalStorage<{ steps: BrowserTimingStep[] }>();
+
+/** A browser call slower than this says where its time went (tool result details, the run's log, stderr). */
+export const BROWSER_SLOW_CALL_MS = 10_000;
+
+/** Run `fn` as a timed step of the current browser call (no call: just run it). */
+export async function timedBrowserStep<T>(step: string, fn: () => Promise<T>): Promise<T> {
+  const timing = browserTiming.getStore();
+  if (!timing) return fn();
+  const t0 = Date.now();
+  try {
+    return await fn();
+  } finally {
+    timing.steps.push({ step, ms: Date.now() - t0 });
+  }
+}
+
+/** "egress 290.1 s, preflight 0.4 s, command 4.2 s" (steps of 50 ms or more, merged by name). */
+export function formatBrowserTiming(steps: BrowserTimingStep[]): string {
+  const merged = new Map<string, number>();
+  for (const s of steps) merged.set(s.step, (merged.get(s.step) ?? 0) + s.ms);
+  return [...merged].filter(([, ms]) => ms >= 50).map(([step, ms]) => `${step} ${(ms / 1000).toFixed(1)} s`).join(", ");
+}
+
+/**
+ * A browser tool whose calls are timed step by step: a slow call (BROWSER_SLOW_CALL_MS) gets
+ * `details.timing` and a last line in its result (so the run's log shows where the time went),
+ * and a line on stderr.
+ */
+function timedBrowserTool(tool: AgentTool<any>): AgentTool<any> {
+  return {
+    ...tool,
+    async execute(id, params: any, signal, ...rest) {
+      const timing = { steps: [] as BrowserTimingStep[] };
+      const t0 = Date.now();
+      const result = await browserTiming.run(timing, () => tool.execute(id, params, signal, ...rest));
+      const totalMs = Date.now() - t0;
+      if (totalMs < BROWSER_SLOW_CALL_MS) return result;
+      const breakdown = formatBrowserTiming(timing.steps);
+      const line = `[${tool.name} took ${(totalMs / 1000).toFixed(1)} s${breakdown ? `: ${breakdown}` : ""}]`;
+      console.warn(`[browser] ${line}`);
+      const details = result.details && typeof result.details === "object" && !Array.isArray(result.details)
+        ? { ...(result.details as Record<string, unknown>), timing: { totalMs, steps: timing.steps } }
+        : { ...(result.details !== undefined ? { data: result.details } : {}), timing: { totalMs, steps: timing.steps } };
+      const content = [...(result.content ?? [])];
+      const last = content.length - 1;
+      if (last >= 0 && content[last]!.type === "text") content[last] = { ...content[last]!, text: `${(content[last] as { text: string }).text}\n${line}` } as typeof content[number];
+      else content.push({ type: "text", text: line });
+      return { ...result, content, details };
+    },
+  };
+}
+
 /**
  * Cleanup an agent-browser session: close the session.
  * Profile data is automatically persisted by agent-browser when --profile is used.
- * Called by the engine on agent exit.
+ * Called by the engine on agent exit. On a remote computer this only detaches agent-browser from
+ * the agent's own Chrome (attached over CDP): Chrome and its pages stay open between runs (a page a
+ * person left open during take control is not lost); they go away with the computer.
  */
 export async function cleanupAgentBrowserSession(session: string, shell?: Shell): Promise<void> {
   // a browser in a remote sandbox is closed there
@@ -102,19 +176,25 @@ export function execBrowserAsync(
     proxy?: string;
     /** Keep only the last N chars of the raw output (default 50,000). Infinity keeps everything. */
     maxOutputBytes?: number;
+    /** Headed: a visible window on this X display (agent.browserHeaded). */
+    display?: string;
+    /** The browser agent-browser launches (Google Chrome, agent-chrome.ts); ignored when attached over CDP. */
+    executablePath?: string;
   } = {},
 ): Promise<{ success: boolean; data?: any; error?: string; raw: string }> {
   return new Promise((resolve) => {
-    const sessionArgs = options.session ? ["--session", options.session] : [];
+    const sessionArgs = [...(options.session ? ["--session", options.session] : []), ...(options.display && !options.cdp ? ["--headed"] : [])];
     // When attaching to an external Chrome via CDP, --profile is meaningless
     // (that Chrome already owns its user-data-dir) so it's dropped.
     const cdpArgs = options.cdp ? ["--cdp", String(options.cdp)] : [];
     const profileArgs = options.cdp || !options.profileDir ? [] : ["--profile", options.profileDir];
-    const fullArgs = [...sessionArgs, ...cdpArgs, ...profileArgs, ...(options.cdp ? [] : proxyArgs(options.proxy)), ...args, "--json"];
+    const chromeArgs = options.cdp || !options.executablePath ? [] : ["--executable-path", options.executablePath];
+    const fullArgs = [...sessionArgs, ...cdpArgs, ...chromeArgs, ...profileArgs, ...(options.cdp ? [] : proxyArgs(options.proxy)), ...args, "--json"];
 
     const child = spawnChild("agent-browser", fullArgs, {
       cwd: options.cwd,
       stdio: ["ignore", "pipe", "pipe"],
+      ...(options.display && !options.cdp ? { env: { ...process.env, DISPLAY: options.display } } : {}),
     });
 
     const chunks: Buffer[] = [];
@@ -171,12 +251,31 @@ function browserResult(result: { success: boolean; data?: any; error?: string; r
   };
 }
 
+/**
+ * Commands that never launch a browser: they run without Google Chrome (closing a session works
+ * on a server whose Chrome was removed).
+ */
+const NO_LAUNCH_COMMANDS = new Set(["close", "session"]);
+
+/**
+ * agent-browser on this server with Google Chrome (`--executable-path`): an error result, not a
+ * Chromium fallback, when Chrome is not installed. Exported for tests and Polpo's own browser.
+ */
+export function execChromeBrowserAsync(args: string[], options: Parameters<typeof execBrowserAsync>[1] = {}): ReturnType<typeof execBrowserAsync> {
+  if (options.cdp || NO_LAUNCH_COMMANDS.has(args[0] ?? "")) return execBrowserAsync(args, options);
+  const chrome = hostChromeArgs();
+  if (!chrome.ok) {
+    return Promise.resolve({ success: false, error: chrome.error, raw: chrome.error });
+  }
+  return execBrowserAsync(args, { ...options, executablePath: chrome.path });
+}
+
 /** Agent-side CLI call: the raw output is kept whole so large results can be offloaded, not lost. */
 function execAgentBrowser(
   args: string[],
-  options: { session?: string; profileDir?: string; timeout?: number; cwd?: string; signal?: AbortSignal } = {},
+  options: { session?: string; profileDir?: string; timeout?: number; cwd?: string; signal?: AbortSignal; display?: string } = {},
 ): ReturnType<typeof execBrowserAsync> {
-  return execBrowserAsync(args, { ...options, proxy: browserProxyContext.getStore()?.proxy, maxOutputBytes: Infinity });
+  return execChromeBrowserAsync(args, { ...options, proxy: browserProxyContext.getStore()?.proxy, maxOutputBytes: Infinity });
 }
 
 type BrowserCallResult = { success: boolean; data?: any; error?: string; raw: string };
@@ -202,16 +301,56 @@ function shq(arg: string): string {
 }
 
 /** Where agent profiles live inside a sandbox VM (persistent across runs on a reused VM). */
-export const SANDBOX_BROWSER_PROFILES = ".polpo/browser-profiles";
+export const SANDBOX_BROWSER_PROFILES = AGENT_CHROME_PROFILES_DIR;
 
-/** The agent-browser command line run in a sandbox (exported for tests). */
-export function sandboxBrowserCommand(args: string[], options: { session?: string; profileName?: string; proxy?: string } = {}): string {
-  const parts = ["agent-browser"];
+/** The desktop's size ("1280x800x24", or a computer's desktop.size "1600x900") as Chrome's window size. */
+export function desktopWindowSize(screen: string = DESKTOP_SCREEN): [number, number] {
+  const m = /^(\d+)x(\d+)/.exec(screen);
+  return m ? [Number(m[1]), Number(m[2])] : [1280, 800];
+}
+
+/** The agent's browser language and timezone (identity.locale / identity.timezone). */
+export type BrowserIdentity = { locale?: string; timezone?: string };
+
+/** The computer's desktop as the agent's browser sees it: its size, and the agent's launcher label. */
+export type BrowserDesktop = {
+  /** computer.desktop.size ("1600x900"; default 1280x800): the display's and Chrome's window size. */
+  size?: string;
+  /** The "Chrome di <label>" launcher on the desktop: the agent's display name (identity.displayName, else its name). */
+  label?: string;
+};
+
+/** The desktop options (size, language, timezone) of an agent's display. */
+function desktopOptionsOf(identity: BrowserIdentity | undefined, desktop: BrowserDesktop | undefined): DesktopOptions {
+  return { ...(desktop?.size ? { size: desktop.size } : {}), ...(identity?.locale ? { locale: identity.locale } : {}), ...(identity?.timezone ? { timezone: identity.timezone } : {}) };
+}
+
+/**
+ * The agent-browser command line run in a sandbox (exported for tests). A command that launches a
+ * browser first makes sure the agent's own Chrome runs (agentChromeEnsureScript: launched by Polpo,
+ * no automation flags) and attaches to it with `--cdp <port>`: no --profile, --executable-path,
+ * --headed or proxy flags for agent-browser then, Chrome has them. A command that never launches
+ * one (close) is agent-browser alone.
+ */
+export function sandboxBrowserCommand(args: string[], options: { session?: string; profileName?: string; proxy?: string; headed?: boolean; identity?: BrowserIdentity; chromePath?: string; desktop?: BrowserDesktop } = {}): string {
+  const launches = !NO_LAUNCH_COMMANDS.has(args[0] ?? "");
+  const parts: string[] = [];
+  if (launches) {
+    // headed: a window on the computer's desktop (started first when it is not up)
+    if (options.headed) parts.push(`(${desktopDisplayCommand(desktopOptionsOf(options.identity, options.desktop))}) >/dev/null 2>&1;`);
+    const session = options.session ?? "default";
+    const launch = {
+      profileName: agentChromeProfileName(options.profileName ?? session), session,
+      ...(options.proxy ? { proxy: options.proxy } : {}), ...(options.headed ? { display: DESKTOP_DISPLAY } : {}),
+      windowSize: desktopWindowSize(options.desktop?.size), ...agentChromeLocale(options.identity), ...(options.chromePath ? { chromePath: options.chromePath } : {}),
+    };
+    // "Chrome di <agent>" on the desktop and in its menu: the same Chrome, reopened by a person
+    if (options.headed) parts.push(`(${agentChromeLauncherCommand({ ...launch, label: options.desktop?.label || session })}) >/dev/null 2>&1;`);
+    parts.push(`P=$(${agentChromeEnsureScript(launch)}) || exit 1;`);
+  }
+  parts.push("agent-browser");
   if (options.session) parts.push("--session", shq(options.session));
-  // the profile lives in the VM user's home: the host path means nothing there
-  if (options.profileName) parts.push("--profile", `"$HOME"/${shq(`${SANDBOX_BROWSER_PROFILES}/${options.profileName}`)}`);
-  // the egress proxy inside the VM (the tailnet forwarder, see sandbox/tailnet-egress.ts)
-  for (const a of proxyArgs(options.proxy)) parts.push(shq(a));
+  if (launches) parts.push("--cdp", `"$P"`);
   // a secret comes from the command's environment, so the command line (which sandboxes log) never holds it
   for (const a of args) parts.push(a === BROWSER_SECRET_ARG ? `"$${BROWSER_SECRET_ENV}"` : shq(a));
   parts.push("--json");
@@ -237,39 +376,38 @@ function parseShellBrowserResult(result: { stdout: string; stderr: string; exitC
   }
 }
 
-/** Libraries agent-browser's Chromium links against (Debian names; the runner image has them). */
-const CHROMIUM_LIBS = "libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 " +
-  "libxss1 libasound2 libpangocairo-1.0-0 libpango-1.0-0 libcairo2 libwayland-client0 libxshmfence1 libxfixes3 libxext6 libxcursor1 " +
-  "libxi6 libxtst6 libxrender1 libxinerama1 libdbus-1-3 libatspi2.0-0 libdrm2 libx11-xcb1 fonts-liberation";
-
-/** True when agent-browser and a Chromium for it are there (its own download, or a system Chrome). */
-export const AGENT_BROWSER_CHECK_COMMAND =
-  "command -v agent-browser >/dev/null && { ls -d \"$HOME\"/.agent-browser/browsers/*/ >/dev/null 2>&1 || command -v chromium google-chrome chromium-browser >/dev/null; }";
+/** True when agent-browser and Google Chrome are there (never Chromium: sites flag it as a bot). */
+export const AGENT_BROWSER_CHECK_COMMAND = "command -v agent-browser >/dev/null && command -v google-chrome >/dev/null";
 
 /**
  * Installs what is missing in a VM without the runner image: the CLI (global npm, with sudo when
- * needed), Chromium's libraries (apt, best effort) and Chromium itself, in the VM user's home.
+ * needed) and Google Chrome (Google's .deb with apt-get, which brings its libraries: only when
+ * `command -v google-chrome` fails).
  */
 export const AGENT_BROWSER_INSTALL_COMMAND =
   "(command -v agent-browser >/dev/null || npm i -g agent-browser >/dev/null 2>&1 || sudo -n npm i -g agent-browser >/dev/null 2>&1)" +
-  ` && (sudo -n sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ${CHROMIUM_LIBS}' >/dev/null 2>&1 || true)` +
-  " && agent-browser install >/dev/null 2>&1 && command -v agent-browser";
+  " && command -v agent-browser >/dev/null" +
+  ` && (${SANDBOX_CHROME_INSTALL_COMMAND})`;
 
 const browserReady = new WeakMap<Shell, Promise<string | undefined>>();
+/** The browser check's timeout (one `command -v` each: the install only runs when it says missing). */
+const BROWSER_CHECK_TIMEOUT_MS = 15_000;
 
 /**
- * agent-browser in the sandbox: present in the runner image; otherwise installed on first use
- * (once per shell). Resolves to an error message when it cannot be made available.
+ * agent-browser and Google Chrome in the sandbox: present in the runner image; otherwise installed
+ * on first use (once per shell). Resolves to an error message when they cannot be made available.
  */
 export function ensureSandboxBrowser(shell: Shell): Promise<string | undefined> {
   let ready = browserReady.get(shell);
   if (!ready) {
     ready = (async () => {
-      const found = await shell.execute(AGENT_BROWSER_CHECK_COMMAND, { timeout: 20_000 }).catch(() => undefined);
-      if (found?.exitCode === 0) return undefined;
-      const installed = await shell.execute(AGENT_BROWSER_INSTALL_COMMAND, { timeout: 600_000 }).catch((err) => ({ exitCode: 1, stdout: "", stderr: String(err?.message ?? err) }));
+      const found = await execWithin(shell, AGENT_BROWSER_CHECK_COMMAND, { timeoutMs: BROWSER_CHECK_TIMEOUT_MS }).catch((err) => ({ exitCode: 1, stdout: "", stderr: String(err?.message ?? err), timedOut: false }));
+      if (found.exitCode === 0) return undefined;
+      // a check that did not answer is not a missing browser: an error now (retried next call), never a long install
+      if (found.timedOut || found.exitCode === 124) return `The computer did not answer the browser check within ${BROWSER_CHECK_TIMEOUT_MS / 1000} s: try again`;
+      const installed = await execWithin(shell, AGENT_BROWSER_INSTALL_COMMAND, { timeoutMs: 600_000 }).catch((err) => ({ exitCode: 1, stdout: "", stderr: String(err?.message ?? err) }));
       if (installed.exitCode === 0) return undefined;
-      return "agent-browser is not installed in the sandbox and could not be installed there " +
+      return "agent-browser and Google Chrome are not both installed in the sandbox and could not be installed there " +
         `(${(installed.stderr || installed.stdout || `exit ${installed.exitCode}`).trim().slice(0, 300)}). ` +
         "Use the Polpo runner image for this provider (settings.sandbox.providers.<provider>.snapshot or .template).";
     })();
@@ -280,24 +418,170 @@ export function ensureSandboxBrowser(shell: Shell): Promise<string | undefined> 
   return ready;
 }
 
+/** Shells whose computer has no display to offer: a default-headed browser runs headless there. */
+const noDefaultDisplay = new WeakSet<Shell>();
+
 /** Run agent-browser in the sandbox through its shell (the browser lives where the agent's files live). */
 async function execSandboxBrowser(
   shell: Shell,
   args: string[],
-  options: { session?: string; profileName?: string; timeout?: number; cwd?: string; saves?: string; secret?: string; proxy?: string },
+  options: {
+    session?: string; profileName?: string; timeout?: number; cwd?: string; saves?: string; secret?: string; proxy?: string;
+    identity?: BrowserIdentity; desktop?: BrowserDesktop;
+    /** true: headed (the computer's desktop), an error without a display; "default": headed when the display can be had, else headless. */
+    headed?: boolean | "default";
+  },
 ): Promise<BrowserCallResult> {
-  const missing = await ensureSandboxBrowser(shell);
+  const launches = !NO_LAUNCH_COMMANDS.has(args[0] ?? "");
+  const wantsDisplay = launches && (options.headed === true || (options.headed === "default" && !noDefaultDisplay.has(shell)));
+  // the independent preflights at the same time (both cached per shell: one command each per run)
+  const [missing, display] = await Promise.all([
+    timedBrowserStep("browser check", () => ensureSandboxBrowser(shell)),
+    wantsDisplay ? timedBrowserStep("display", () => ensureSandboxDisplay(shell, desktopOptionsOf(options.identity, options.desktop))) : Promise.resolve(undefined),
+  ]);
   if (missing) return { success: false, error: missing, raw: missing };
+  let headed = false;
+  if (wantsDisplay) {
+    const noDisplay = display;
+    // an agent that asked for a headed browser is told; by default it runs headless (and the
+    // display is not tried again on this shell)
+    if (noDisplay && options.headed === true) return { success: false, error: noDisplay, raw: noDisplay };
+    if (noDisplay) noDefaultDisplay.add(shell);
+    headed = !noDisplay;
+  }
   try {
     // agent-browser does not create the folder of the file it saves
     const mkdir = options.saves ? `mkdir -p ${shq(dirname(options.saves))} && ` : "";
-    const env = options.secret !== undefined ? { env: { [BROWSER_SECRET_ENV]: options.secret } } : {};
-    const result = await shell.execute(mkdir + sandboxBrowserCommand(args, options), { cwd: options.cwd, timeout: options.timeout ?? DEFAULT_TIMEOUT, ...env });
+    const env: Record<string, string> | undefined = options.secret !== undefined ? { [BROWSER_SECRET_ENV]: options.secret } : undefined;
+    const timeoutMs = options.timeout ?? DEFAULT_TIMEOUT;
+    const result = await timedBrowserStep(launches ? "command" : args[0] ?? "command", () => execWithin(shell, mkdir + sandboxBrowserCommand(args, { ...options, headed }), {
+      // launching the agent's Chrome first (agentChromeEnsureScript) takes up to ~15 s more
+      timeoutMs: timeoutMs + (launches ? 15_000 : 0), ...(options.cwd ? { cwd: options.cwd } : {}), ...(env ? { env } : {}),
+    }));
     return parseShellBrowserResult(result);
   } catch (err: any) {
     const message = err?.message ?? String(err);
     return { success: false, error: message, raw: message };
   }
+}
+
+const displayReady = new WeakMap<Shell, Promise<string | undefined>>();
+
+/**
+ * The desktop's packages in the sandbox (Xvfb, XFCE; openbox when XFCE cannot be installed): in
+ * the runner image (vm-4); otherwise installed once per shell, then the display and its session
+ * started. Resolves to an error message when they cannot be.
+ */
+export function ensureSandboxDisplay(shell: Shell, desktop: DesktopOptions = {}): Promise<string | undefined> {
+  let ready = displayReady.get(shell);
+  if (!ready) {
+    ready = ensureDesktopDisplay({
+      exec: async (command, o = {}) => {
+        const r = await execWithin(shell, command, { timeoutMs: o.timeoutMs ?? 30_000, ...(o.env ? { env: o.env } : {}) });
+        return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr };
+      },
+    }, desktop);
+    displayReady.set(shell, ready);
+    void ready.then((err) => { if (err) displayReady.delete(shell); });
+  }
+  return ready;
+}
+
+/** The X display a headed browser on this server opens on: $DISPLAY, else Polpo's virtual display. */
+export async function hostBrowserDisplay(): Promise<string> {
+  if (process.env.DISPLAY) return process.env.DISPLAY;
+  // Polpo's display is already up (the server's Browser Live, or an earlier run): share it, so a
+  // task runner does not start a display of its own nobody watches
+  if (existsSync("/tmp/.X11-unix/X99")) return ":99";
+  const { ensureBrowserDisplay } = await import("../server/routes/browser-dashboard.js");
+  return ensureBrowserDisplay();
+}
+
+/** agent-browser's CDP websocket (ws://127.0.0.1:PORT/devtools/browser/…) as the HTTP endpoint scripts use (/json/new…). */
+export function cdpHttpUrl(wsUrl: string | undefined): string | undefined {
+  if (!wsUrl) return undefined;
+  try {
+    const u = new URL(wsUrl);
+    if (!/^(ws|wss|http|https):$/.test(u.protocol) || !u.port) return undefined;
+    return `${u.protocol === "wss:" || u.protocol === "https:" ? "https" : "http"}://${u.hostname}:${u.port}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One shell command: the session's CDP URL when the session exists (never launches a browser). */
+export function sandboxCdpUrlCommand(session: string): string {
+  return `if agent-browser session list --json 2>/dev/null | grep -qF ${shq(JSON.stringify(session))}; then agent-browser --session ${shq(session)} get cdp-url --json 2>/dev/null; fi; true`;
+}
+
+/**
+ * The environment an agent's commands get for its own browser: POLPO_BROWSER_SESSION always,
+ * CDP_URL (http://127.0.0.1:PORT) while its browser runs (on a remote computer: the agent's own
+ * Chrome, launched by Polpo; here: its agent-browser session), so scripts drive the same
+ * signed-in browser (/json/new, /json/list…), and DISPLAY when it is headed. Looked up per call and
+ * never launching a browser: no session, no CDP_URL. Never fails a command (errors: what is known).
+ */
+export async function agentBrowserEnv(o: {
+  session: string; shell?: Shell; /** agent.browserHeaded (unset: headed on a remote computer) */ headed?: boolean; remote?: boolean;
+  /** The agent's profile name (remote: its own Chrome's state); default the session. */
+  profileName?: string;
+}): Promise<Record<string, string>> {
+  const env: Record<string, string> = { POLPO_BROWSER_SESSION: o.session };
+  try {
+    let ws: string | undefined;
+    if (o.remote && o.shell) {
+      // the agent's own Chrome (launched by Polpo): its DevTools port, while it runs
+      const r = await o.shell.execute(agentChromePortCommand(agentChromeProfileName(o.profileName ?? o.session)), { timeout: 10_000 });
+      const port = /^\s*(\d{2,5})\s*$/.exec(r.stdout)?.[1];
+      ws = port ? `http://127.0.0.1:${port}` : undefined;
+      if (effectiveBrowserHeaded(o.headed, true)) env.DISPLAY = DESKTOP_DISPLAY;
+    } else {
+      const list = await execBrowserAsync(["session", "list"], { timeout: 10_000 });
+      const sessions = (list.data as { sessions?: unknown } | undefined)?.sessions;
+      if (Array.isArray(sessions) && sessions.includes(o.session)) {
+        const r = await execBrowserAsync(["get", "cdp-url"], { session: o.session, timeout: 10_000 });
+        ws = typeof (r.data as { cdpUrl?: unknown } | undefined)?.cdpUrl === "string" ? (r.data as { cdpUrl: string }).cdpUrl : undefined;
+      }
+      if (effectiveBrowserHeaded(o.headed, false)) env.DISPLAY = await hostBrowserDisplay();
+    }
+    const http = cdpHttpUrl(ws);
+    if (http) env.CDP_URL = http;
+  } catch { /* what is known */ }
+  return env;
+}
+
+/**
+ * Whether an agent's browser is headed: on a remote computer (a desktop to show it on) unless
+ * agent.browserHeaded is false; on this server only when it is true.
+ */
+export function effectiveBrowserHeaded(setting: boolean | undefined, remote: boolean): boolean {
+  return remote ? setting !== false : setting === true;
+}
+
+/** What an agent's prompt says about its browser (Polpo's Chrome only, headed, CDP_URL, take control). */
+export function browserPromptNote(o: { headed?: boolean; computer?: { id: string; name?: string }; takeover?: boolean; session?: string }): string {
+  const session = o.session ? `'${o.session}'` : "\"$POLPO_BROWSER_SESSION\"";
+  const lines = [
+    "",
+    "## Your browser",
+    "- Use Polpo's browser only: the browser_* tools, or for scripts the same browser over CDP (below). It is real Google Chrome with your profile and sign-ins. "
+      + "Never launch a browser of your own (no Playwright/Puppeteer launch(), no `chromium`/`google-chrome`/`npx playwright install`, no `agent-browser` without your session): "
+      + "Chromium and headless browsers get flagged as bots by sites like Google Maps, Instagram and Facebook, and they have none of your sign-ins. "
+      + "Scripts connect to $CDP_URL (Playwright connectOverCDP, Puppeteer connect({ browserURL }), a CDP client) instead of launching.",
+    "- Your bash commands get CDP_URL (http://127.0.0.1:PORT) while your browser session is open: it is YOUR browser (the one browser_* drives, "
+      + "with your profile and sign-ins). Scripts can drive it over CDP (GET $CDP_URL/json/list, PUT $CDP_URL/json/new?<url>), e.g. a skill's Python CDP client. "
+      + `Open the browser first (browser_navigate) if CDP_URL is not set; in a shell without it, \`agent-browser --session ${session} get cdp-url\` gives ws://127.0.0.1:PORT/…, whose http://127.0.0.1:PORT is the same endpoint.`,
+  ];
+  if (o.headed) lines.push(`- Your browser is headed: its window is on ${o.computer ? `computer "${o.computer.name ?? o.computer.id}"'s` : "this server's"} virtual display (DISPLAY is set in your commands), which a person can watch live.`);
+  if (o.takeover) {
+    lines.push("- When a site needs a person (a login with their password, a 2FA code, a CAPTCHA, a consent only they can give), do not ask for the password or the code: "
+      + "call request_computer_takeover with the reason, the page and what they should do. A person takes control of your computer's desktop, does it, and gives it back; "
+      + "you never see what they type. Then continue from where the page is (browser_snapshot first). While a person has control, your browser tools wait. "
+      + "Use level \"hard\" when you cannot go on without it (a CAPTCHA, a phone, SMS, email or app verification, a login or sign-up wall): if nobody comes in time "
+      + "your task pauses until a person does it, then you continue (stop calling tools when it says the task is paused). Use \"soft\" (the default) for help you can "
+      + "do without: if nobody comes, finish what you can and say in your result what you could not do.");
+  }
+  return lines.join("\n");
 }
 
 /** True when the shell runs commands on another machine (a remote sandbox VM). */
@@ -320,7 +604,8 @@ function createBrowserNavigateTool(exec: BrowserExec): AgentTool<typeof BrowserN
   return {
     name: "browser_navigate",
     label: "Browser Navigate",
-    description: "Open a URL in the browser. Launches the browser if not already running.",
+    description: "Open a URL in your browser (Polpo's real Google Chrome, with your profile and sign-ins). Launches it if not already running. "
+      + "Always browse with these browser_* tools (or $CDP_URL from scripts): never launch a Chromium/Chrome/Playwright browser of your own.",
     parameters: BrowserNavigateSchema,
     async execute(_id, params, signal) {
       const result = await exec(["open", assertWebUrl(params.url, "browser_navigate")], { signal });
@@ -457,7 +742,7 @@ function createBrowserPressTool(exec: BrowserExec): AgentTool<typeof BrowserPres
 // ─── Tool: browser_screenshot ───
 
 const BrowserScreenshotSchema = Type.Object({
-  path: Type.Optional(Type.String({ description: "File path to save screenshot (default: auto-generated temp path)" })),
+  path: Type.Optional(Type.String({ description: "File path to save the screenshot (default: an auto-generated temporary path). On a remote computer: a path of that computer (working directory, home, /tmp or a mounted /volumes/<name>)." })),
   full_page: Type.Optional(Type.Boolean({ description: "Capture full page, not just viewport" })),
 });
 
@@ -465,7 +750,7 @@ function createBrowserScreenshotTool(exec: BrowserExec, cwd: string, allowedPath
   return {
     name: "browser_screenshot",
     label: "Browser Screenshot",
-    description: "Take a screenshot of the current page. Returns the file path of the saved image.",
+    description: "Take a screenshot of the current page. Returns the file path of the saved image. " + TOOL_PATH_HINT,
     parameters: BrowserScreenshotSchema,
     async execute(_id, params, signal) {
       const args = ["screenshot"];
@@ -612,6 +897,16 @@ function createBrowserWaitTool(exec: BrowserExec): AgentTool<typeof BrowserWaitS
 
 // ─── Tool: browser_eval ───
 
+/**
+ * agent-browser's arguments for evaluating `javascript`: base64 (quotes, braces, newlines and
+ * non-ASCII travel as [A-Za-z0-9+/=], safe on a command line and through a shell) with `-b`
+ * BEFORE the script. agent-browser 0.26 reads `eval <script> -b` as the script itself, so the
+ * flag after it evaluated the base64 text (or "-b") as JavaScript: "ReferenceError: b is not defined".
+ */
+export function browserEvalArgs(javascript: string): string[] {
+  return ["eval", "-b", Buffer.from(javascript, "utf8").toString("base64")];
+}
+
 const BrowserEvalSchema = Type.Object({
   javascript: Type.String({ description: "JavaScript code to execute in the browser page context" }),
 });
@@ -624,9 +919,7 @@ function createBrowserEvalTool(exec: BrowserExec): AgentTool<typeof BrowserEvalS
       "Use for reading DOM properties, manipulating the page, or extracting data not available via snapshot.",
     parameters: BrowserEvalSchema,
     async execute(_id, params, signal) {
-      // Use base64 encoding for safe transport of complex JS
-      const b64 = Buffer.from(params.javascript).toString("base64");
-      const result = await exec(["eval", b64, "-b"], { signal });
+      const result = await exec(browserEvalArgs(params.javascript), { signal });
       return browserResult(result);
     },
   };
@@ -805,7 +1098,7 @@ export function resetBrowserEgressSessions(): void {
 function withEgress(
   tool: AgentTool<any>, egress: BrowserEgressConfig | undefined, network: BrowserNetworkGuard | undefined,
   inSandbox: () => Promise<boolean>, session: string, profileDir: string | undefined,
-  remote: { host?: () => ReturnType<typeof shellHost> | undefined; profilePath?: string; close: () => Promise<unknown> },
+  remote: { host?: () => ReturnType<typeof shellHost> | undefined; profilePath?: string; close: () => Promise<unknown>; prewarm?: (tool: string) => void },
 ): AgentTool<any> {
   if (!egress) return tool;
   return {
@@ -816,15 +1109,19 @@ function withEgress(
       if (!vm && (network || egress.tailnet)) return tool.execute(id, params, signal, ...rest);
       const host = vm ? remote.host?.() : undefined;
       if (vm && !host) return tool.execute(id, params, signal, ...rest);
-      const decision = vm
-        ? await decideRemoteEgress(egress as BrowserEgressConfig & { tailnet: NonNullable<BrowserEgressConfig["tailnet"]> }, host!, remote.profilePath)
-        : await decideEgress(egress, profileDir);
+      // the VM's preflights (agent-browser and Chrome there, the display) run while the egress is decided
+      if (vm) remote.prewarm?.(tool.name);
+      const decision = await timedBrowserStep("egress", () => (vm
+        ? decideRemoteEgress(egress as BrowserEgressConfig & { tailnet: NonNullable<BrowserEgressConfig["tailnet"]> }, host!, remote.profilePath)
+        : decideEgress(egress, profileDir)));
       if (decision.refusal) return { content: [{ type: "text", text: `Browser error: ${decision.refusal}` }], details: { error: decision.refusal, egress: decision.label } };
-      // the proxy is fixed when the browser starts: switching means a fresh browser on the same profile
+      // the proxy is fixed when the browser starts: switching means a fresh browser on the same
+      // profile. In a VM the agent's own Chrome does that itself (agentChromeEnsureScript relaunches
+      // it when its proxy changed and re-attaches the session): nothing to close first.
       const key = `${vm ? "vm" : "host"}:${session}`;
-      if (!sessionEgress.has(key) ? decision.proxy !== undefined : sessionEgress.get(key) !== decision.proxy) {
+      if (!vm && (!sessionEgress.has(key) ? decision.proxy !== undefined : sessionEgress.get(key) !== decision.proxy)) {
         if (tool.name !== "browser_close") {
-          await (vm ? remote.close() : execAgentBrowser(["close"], { session, timeout: 15_000 })).catch(() => undefined);
+          await timedBrowserStep("restart", () => execAgentBrowser(["close"], { session, timeout: 15_000 })).catch(() => undefined);
         }
       }
       sessionEgress.set(key, decision.proxy);
@@ -833,6 +1130,11 @@ function withEgress(
         : tool.execute(id, params, signal, ...rest);
     },
   };
+}
+
+/** The profile name of a profile dir (its own Chrome's state and the VM-side profile folder). */
+export function browserProfileName(profileDir: string): string {
+  return basename(profileDir).replace(/[^A-Za-z0-9._-]/g, "_") || "default";
 }
 
 /**
@@ -859,21 +1161,45 @@ export function createBrowserTools(
   toolOutputDir: string = resolveToolOutputDir({ agentName: session }),
   allowedPaths?: string[],
   network?: BrowserNetworkGuard,
-  runtime: { shell?: Shell; fs?: FileSystem; vault?: ResolvedVault; egress?: BrowserEgressConfig } = {},
+  runtime: {
+    shell?: Shell; fs?: FileSystem; vault?: ResolvedVault; egress?: BrowserEgressConfig;
+    /**
+     * agent.browserHeaded: a visible window (the computer's virtual display, or this server's).
+     * Unset: headed on a remote computer (when its display can be had), headless on this server.
+     */
+    headed?: boolean;
+    /** The computer it runs on: while a person holds its desktop, the browser waits (computer-control.ts). */
+    control?: { computerId: string; store: Pick<ComputerControlStore, "heldByPerson">; pollMs?: number; maxWaitMs?: number };
+    /** identity.locale / identity.timezone: the language and timezone of its Chrome on a remote computer (default it-IT, Europe/Rome). */
+    identity?: BrowserIdentity;
+    /** The remote computer's desktop: its size (Chrome's window) and the agent's launcher label. */
+    desktop?: BrowserDesktop;
+  } = {},
 ): AgentTool<any>[] {
-  const { shell, fs, vault, egress } = runtime;
+  const { shell, fs, vault, egress, headed, control, identity, desktop } = runtime;
   const inSandbox = () => shellIsRemote(shell);
-  const profileName = profileDir ? basename(profileDir).replace(/[^A-Za-z0-9._-]/g, "_") || "default" : undefined;
+  const profileName = profileDir ? browserProfileName(profileDir) : undefined;
   const exec: BrowserExec = async (args, options = {}) => {
     const withProfile = options.profile !== false;
+    // a person holds the computer's desktop (take control): never act at the same time
+    if (control) {
+      const blocked = await timedBrowserStep("control", () => waitForAgentControl(control.store, control.computerId, {
+        ...(options.signal ? { signal: options.signal } : {}), ...(control.pollMs ? { pollMs: control.pollMs } : {}), ...(control.maxWaitMs !== undefined ? { maxWaitMs: control.maxWaitMs } : {}),
+      }));
+      if (blocked) return { success: false, error: blocked, raw: blocked };
+    }
     if (shell && await inSandbox()) {
       // a proxy here is the computer's egress (the tailnet forwarder in the VM); none: the VM's own network
       const proxy = browserProxyContext.getStore()?.proxy;
-      return execSandboxBrowser(shell, args, { session, profileName: withProfile ? profileName : undefined, timeout: options.timeout, cwd, saves: options.saves, secret: options.secret, ...(proxy ? { proxy } : {}) });
+      // headed by default on a remote computer (its desktop); false: headless
+      const sandboxHeaded = headed === undefined ? "default" as const : headed;
+      // its own Chrome's profile: the agent's (else one per session); close never launches anything
+      return execSandboxBrowser(shell, args, { session, profileName: withProfile ? (profileName ?? agentChromeProfileName(session)) : undefined, timeout: options.timeout, cwd, saves: options.saves, secret: options.secret, ...(proxy ? { proxy } : {}), headed: sandboxHeaded, ...(identity ? { identity } : {}), ...(desktop ? { desktop } : {}) });
     }
     // on the host the arguments go straight to the process (no shell, no log)
     if (options.secret !== undefined) args = args.map((a) => (a === BROWSER_SECRET_ARG ? options.secret! : a));
-    const hostOptions = { session, profileDir: withProfile ? profileDir : undefined, signal: options.signal, timeout: options.timeout };
+    const display = headed === true ? await hostBrowserDisplay().catch(() => undefined) : undefined;
+    const hostOptions = { session, profileDir: withProfile ? profileDir : undefined, signal: options.signal, timeout: options.timeout, ...(display ? { display } : {}) };
     // the browser runs here but the agent's files may not: save to a private file, then through fs
     if (options.saves && fs) {
       const target = options.saves;
@@ -924,9 +1250,15 @@ export function createBrowserTools(
     host: () => (shell ? (host ??= shellHost(shell, fs)) : undefined),
     profilePath: profileName ? `${SANDBOX_BROWSER_PROFILES}/${profileName}` : undefined,
     close: () => exec(["close"], { profile: false, timeout: 15_000 }),
+    // cached per shell: the later awaits in execSandboxBrowser get the same checks
+    prewarm: (tool: string) => {
+      if (!shell || tool === "browser_close") return;
+      void ensureSandboxBrowser(shell).catch(() => undefined);
+      if (headed !== false && !noDefaultDisplay.has(shell)) void ensureSandboxDisplay(shell, desktopOptionsOf(identity, desktop)).catch(() => undefined);
+    },
   };
-  return names.map(n => withToolOutputOffload(
+  return names.map(n => timedBrowserTool(withToolOutputOffload(
     withEgress(guardedByNetwork(factories[n](), network, inSandbox), egress, network, inSandbox, session, profileDir, remote),
     { dir: toolOutputDir, maxChars: MAX_OUTPUT_BYTES, fs },
-  ));
+  )));
 }

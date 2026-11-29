@@ -26,6 +26,10 @@ const WIDGETS = {
   "decision-card": { constant: "DECISION_CARD_HTML", css: ["agent-card/style.css", "decision-card/style.css"] },
   "media-card": { constant: "MEDIA_CARD_HTML", css: ["agent-card/style.css", "media-card/style.css"] },
   "coding-card": { constant: "CODING_CARD_HTML", css: ["agent-card/style.css", "coding-card/style.css"] },
+  "wabiz-card": { constant: "WABIZ_CARD_HTML", css: ["agent-card/style.css", "wabiz-card/style.css"] },
+  "computer-card": { constant: "COMPUTER_CARD_HTML", css: ["agent-card/style.css", "computer-card/style.css"] },
+  "computer-image-card": { constant: "COMPUTER_IMAGE_CARD_HTML", css: ["agent-card/style.css", "computer-image-card/style.css"] },
+  "costs-card": { constant: "COSTS_CARD_HTML", css: ["agent-card/style.css", "costs-card/style.css"] },
 };
 
 async function widgetHtml(name, sheets) {

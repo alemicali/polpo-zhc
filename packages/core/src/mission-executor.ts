@@ -5,6 +5,7 @@ import type { AgentManager } from "./agent-manager.js";
 import type { Mission, MissionStatus, MissionReport, Task, TaskExpectation, ExpectedOutcome, MissionQualityGate, MissionCheckpoint, MissionDelay, ScopedNotificationRules, TaskOutcome, WorkOrigin } from "./types.js";
 import type { QualityController } from "./quality-controller.js";
 import { normalizeTaskToolScope, type TaskToolScope } from "./task-tool-scope.js";
+import { normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
 import { sanitizeExpectations, parseMissionDocument, dependencyOrder, type MissionDocumentParsed } from "./schemas.js";
 import type { CheckpointStore, CheckpointState } from "./checkpoint-store.js";
 import type { DelayStore, DelayState } from "./delay-store.js";
@@ -18,6 +19,7 @@ import {
 } from "./decisions.js";
 import { MissionImageNodes } from "./mission-images.js";
 import type { ImageNodeState, MissionImage, MissionImager } from "./media.js";
+import { taskSkip, taskSkipText, type TaskSkip } from "./task-skip.js";
 
 // ── In-memory fallback stores (no Node.js deps) ─────────────────────────
 
@@ -141,6 +143,9 @@ export class MissionExecutor {
     this.delayStore = ctx.delayStore ?? new InMemoryDelayStore();
     this.nodeStore = ctx.decisionNodeStore ?? new InMemoryDecisionNodeStore();
     this.images = new MissionImageNodes(ctx);
+    // A continued/retried task reopened its finished mission: close it again when its tasks end,
+    // even if the run ends before a tick sees the task running.
+    taskMgr.onMissionReopened?.((mission) => this.forgetCleanedGroup(mission.name));
 
     // Rebuild cleanedGroups from persisted task state — groups where ALL tasks
     // are already terminal don't need to be re-processed after a server restart.
@@ -607,7 +612,7 @@ export class MissionExecutor {
     this.cpState.definitions[group] = [...defs, cp];
     this.cpState.resumed = this.cpState.resumed.filter((k) => k !== `${group}:${cp.name}`);
     await this.cpStore.save(this.cpState);
-    this.ctx.emitter.emit("decision:node", { group, missionId: st.missionId, node: d.name, status: "awaiting", suggested, ...(r.id ? { decisionId: r.id } : {}), reason: unsure });
+    this.ctx.emitter.emit("decision:node", { group, missionId: st.missionId, node: d.name, status: "awaiting", suggested, branches: Object.keys(d.branches), ...(r.id ? { decisionId: r.id } : {}), reason: unsure });
   }
 
   /**
@@ -651,12 +656,19 @@ export class MissionExecutor {
       }
     }
     const answerText = next.answer ? describeDecisionAnswer(next.answer) : "no answer";
-    const why = `Skipped: the decision "${d.name}" took ${next.branch ? `the branch "${next.branch}"` : "no branch"} (${answerText})`;
+    // the marker every surface reads (taskSkip): status stays done so joins and completion work as before
+    const skip: TaskSkip = {
+      reason: "decision", node: d.name, branch: next.branch ?? null,
+      ...(next.answer ? { answer: answerText } : {}),
+      ...(typeof next.answer?.confidence === "number" ? { confidence: next.answer.confidence } : {}),
+      decidedBy, at: next.decidedAt,
+    };
+    const why = taskSkipText(skip);
     for (const t of groupTasks.filter((x) => skipped.has(x.id))) {
       const from = t.status;
-      await this.ctx.registry.updateTask(t.id, { result: { exitCode: 0, stdout: why, stderr: "", duration: 0 } });
+      await this.ctx.registry.updateTask(t.id, { result: { exitCode: 0, stdout: why, stderr: "", duration: 0, skipped: skip } });
       const done = await this.ctx.registry.unsafeSetStatus(t.id, "done", `skipped by decision "${d.name}"`);
-      this.ctx.emitter.emit("task:transition", { taskId: t.id, from, to: "done", task: done, reason: `skipped by decision "${d.name}"` });
+      this.ctx.emitter.emit("task:transition", { taskId: t.id, from, to: "done", task: done, reason: `skipped by decision "${d.name}"`, skipped: true });
     }
     const ranking = next.answer?.ranking?.length ? `\n${next.answer.ranking.map((r, i) => `${i + 1}. ${r.label} (score ${r.score.toFixed(2)})`).join("\n")}` : "";
     const note = `\n\n## Decision "${d.name}"\n${d.question.instructions}\nAnswer: ${answerText}${ranking}${decidedBy !== "model" ? `\nBranch "${next.branch ?? "none"}" chosen by ${decidedBy}${next.reason ? ` (${next.reason})` : ""}.` : ""}`;
@@ -780,11 +792,112 @@ export class MissionExecutor {
       if (b !== undefined && b !== null && !isValidBudgetUsd(b)) throw new Error("budgetUsd must be a positive number of USD (null clears it)");
       next = { ...next, budgetUsd: b ?? undefined };
     }
+    const before = await this.getMission(missionId);
     if (updates.status !== undefined && updates.status !== "paused" && !("pauseReason" in updates)
-      && (await this.getMission(missionId))?.pauseReason) {
+      && before?.pauseReason) {
       next = { ...next, pauseReason: undefined };
     }
-    return this.ctx.registry.updateMission(missionId, next);
+    const updated = await this.ctx.registry.updateMission(missionId, next);
+    if (before && typeof updates.name === "string" && updated.name !== before.name) {
+      await this.renameMissionGroup(missionId, before.name, updated.name);
+    }
+    return updated;
+  }
+
+  /**
+   * A mission's name is its tasks' group (and the key of its checkpoints, delays, decision and
+   * image nodes, quality gates and volatile agents). When it is renamed, all of them follow: its
+   * tasks (by missionId, or legacy tasks without one by the old group), its numbered recurring
+   * runs ("old #2" → "new #2") and the persisted state, so the mission is still resumed after a
+   * restart and its pending tasks still start.
+   */
+  private async renameMissionGroup(missionId: string, from: string, to: string): Promise<void> {
+    const renameGroup = (g: string | undefined): string | undefined => {
+      if (g === undefined || !g.startsWith(from)) return undefined;
+      const rest = g.slice(from.length);
+      return rest === "" || /^ #\d+$/.test(rest) ? to + rest : undefined;
+    };
+    // "<group>:<node>" and "<group>\0<missionId>" keys
+    const renameKey = (key: string, sep: string): string | undefined => {
+      if (!key.startsWith(from)) return undefined;
+      const m = /^( #\d+)?/.exec(key.slice(from.length));
+      const suffix = m?.[1] ?? "";
+      const rest = key.slice(from.length + suffix.length);
+      return rest.startsWith(sep) ? to + suffix + rest : undefined;
+    };
+    const renameRecord = <V>(rec: Record<string, V>, sep = ":"): Record<string, V> =>
+      Object.fromEntries(Object.entries(rec).map(([k, v]) => [renameKey(k, sep) ?? k, v]));
+    const renameMap = <V>(map: Map<string, V>): void => {
+      for (const [k, v] of [...map]) {
+        const nk = renameGroup(k);
+        if (nk !== undefined) { map.delete(k); map.set(nk, v); }
+      }
+    };
+
+    // 1. Tasks
+    let moved = 0;
+    for (const t of await this.ctx.registry.getAllTasks()) {
+      if (t.missionId && t.missionId !== missionId) continue;
+      const g = renameGroup(t.group);
+      if (g === undefined) continue;
+      await this.ctx.registry.updateTask(t.id, { group: g });
+      moved++;
+    }
+
+    // 2. Checkpoints and delays (persisted, keyed by group)
+    if (this.cpState) {
+      this.cpState = {
+        definitions: Object.fromEntries(Object.entries(this.cpState.definitions).map(([g, v]) => [renameGroup(g) ?? g, v])),
+        active: renameRecord(this.cpState.active),
+        resumed: this.cpState.resumed.map((k) => renameKey(k, ":") ?? k),
+      };
+      await this.cpStore.save(this.cpState);
+    }
+    if (this.delayState) {
+      this.delayState = {
+        definitions: Object.fromEntries(Object.entries(this.delayState.definitions).map(([g, v]) => [renameGroup(g) ?? g, v])),
+        active: renameRecord(this.delayState.active),
+        expired: this.delayState.expired.map((k) => renameKey(k, ":") ?? k),
+      };
+      await this.delayStore.save(this.delayState);
+    }
+
+    // 3. Decision and image nodes
+    let nodesChanged = false;
+    const nodes: Record<string, DecisionNodeState> = {};
+    for (const [k, st] of Object.entries(this.nodeState)) {
+      const g = renameGroup(st.group);
+      if (g === undefined) { nodes[k] = st; continue; }
+      nodes[`${g}:${st.node}`] = { ...st, group: g };
+      nodesChanged = true;
+    }
+    if (nodesChanged) { this.nodeState = nodes; await this.nodeStore.save(this.nodeState); }
+    await this.images.renameGroups(renameGroup);
+
+    // 4. In-memory state keyed by group
+    renameMap(this.gatesByGroup);
+    renameMap(this.decisionsByGroup);
+    renameMap(this.scheduledOrigin);
+    for (const k of [...this.cleanedGroups]) {
+      const nk = renameKey(k, RUN_KEY_SEPARATOR);
+      if (nk !== undefined) { this.cleanedGroups.delete(k); this.cleanedGroups.add(nk); }
+    }
+    for (const k of [...this.registeredCheckpointRules]) {
+      const nk = renameKey(k, ":");
+      if (nk !== undefined) { this.registeredCheckpointRules.delete(k); this.registeredCheckpointRules.add(nk); }
+    }
+    for (const k of [...this.registeredDelayRules]) {
+      const nk = renameKey(k, ":");
+      if (nk !== undefined) { this.registeredDelayRules.delete(k); this.registeredDelayRules.add(nk); }
+    }
+
+    // 5. Volatile agents of the mission's team
+    for (const a of await this.ctx.agentStore.getAgents().catch(() => [])) {
+      const g = a.volatile ? renameGroup(a.missionGroup) : undefined;
+      if (g !== undefined) await this.ctx.agentStore.updateAgent(a.name, { missionGroup: g }).catch(() => undefined);
+    }
+
+    this.ctx.emitter.emit("log", { level: "info", message: `Mission "${from}" renamed to "${to}": ${moved} task(s) moved to the new group` });
   }
 
   async deleteMission(missionId: string): Promise<boolean> {
@@ -852,7 +965,8 @@ export class MissionExecutor {
       // completed (done), cancelled (aborted)
       if (m.status === "draft" || m.status === "scheduled" || m.status === "recurring" ||
           m.status === "completed" || m.status === "cancelled") return false;
-      const tasks = state.tasks.filter(t => t.group === m.name);
+      // missionId first: a renamed mission's tasks are its own even if a group was left behind
+      const tasks = state.tasks.filter(t => t.missionId === m.id || (!t.missionId && t.group === m.name));
       if (tasks.length === 0) return false;
       return tasks.some(t => t.status === "pending" || t.status === "failed");
     });
@@ -887,7 +1001,7 @@ export class MissionExecutor {
     }
 
     const state = await this.ctx.registry.getState();
-    const tasks = state.tasks.filter(t => t.group === mission.name);
+    const tasks = state.tasks.filter(t => t.missionId === mission.id || (!t.missionId && t.group === mission.name));
     const failedTasks = tasks.filter(t => t.status === "failed");
     const pendingTasks = tasks.filter(t => t.status === "pending");
 
@@ -1025,7 +1139,10 @@ export class MissionExecutor {
         retryPolicy: t.retryPolicy,
         notifications: t.notifications,
         sideEffects: t.sideEffects,
+        // this run activates the mission itself once its tasks exist (from draft, failed, cancelled...)
+        missionRun: true,
         ...(normalizeTaskToolScope(t.toolScope) ? { toolScope: normalizeTaskToolScope(t.toolScope) } : {}),
+        ...(normalizeTaskEngineOverride(t.engineOverride) ? { engineOverride: normalizeTaskEngineOverride(t.engineOverride) } : {}),
         ...(opts.requestedBy ? { requestedBy: opts.requestedBy.toLowerCase() } : {}),
         // what started this run (a trigger's delivery), else what started the mission
         ...((opts.origin ?? mission.origin) ? { origin: opts.origin ?? mission.origin } : {}),
@@ -1209,6 +1326,8 @@ export class MissionExecutor {
     sideEffects?: boolean;
     /** null clears it (back to the agent's tools). */
     toolScope?: TaskToolScope | null;
+    /** null clears it (back to the agent's effort and model). */
+    engineOverride?: TaskEngineOverride | null;
   }): Promise<Mission> {
     const { doc } = await this.parseMissionData(missionId);
     // Enforce unique title
@@ -1233,6 +1352,8 @@ export class MissionExecutor {
     sideEffects?: boolean;
     /** null clears it (back to the agent's tools). */
     toolScope?: TaskToolScope | null;
+    /** null clears it (back to the agent's effort and model). */
+    engineOverride?: TaskEngineOverride | null;
   }): Promise<Mission> {
     const { doc } = await this.parseMissionData(missionId);
     const idx = doc.tasks.findIndex(t => t.title === taskTitle);
@@ -1243,6 +1364,7 @@ export class MissionExecutor {
     }
     doc.tasks[idx] = { ...doc.tasks[idx], ...updates } as MissionDocumentParsed["tasks"][number];
     if (updates.toolScope === null) delete (doc.tasks[idx] as { toolScope?: unknown }).toolScope;
+    if (updates.engineOverride === null) delete (doc.tasks[idx] as { engineOverride?: unknown }).engineOverride;
     // A rename keeps the links to the task: dependsOn of the others and the flow-control lists
     if (updates.title && updates.title !== taskTitle) {
       const rename = (titles: string[]) => titles.map(t => (t === taskTitle ? updates.title! : t));
@@ -1576,8 +1698,10 @@ export class MissionExecutor {
         filesCreated,
         filesEdited,
         outcomes: t.outcomes,
+        ...(taskSkip(t) ? { notReached: true } : {}),
       };
     });
+    const notReached = taskReports.filter((r) => r.notReached).length;
 
     const avgScore = scores.length > 0
       ? scores.reduce((a, b) => a + b, 0) / scores.length
@@ -1593,6 +1717,7 @@ export class MissionExecutor {
       filesEdited: [...allFilesEdited],
       outcomes: allOutcomes.length > 0 ? allOutcomes : undefined,
       avgScore,
+      ...(notReached ? { notReached } : {}),
     };
   }
 }

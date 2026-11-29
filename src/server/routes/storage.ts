@@ -61,6 +61,8 @@ const EntrySchema = z.object({
     maxAgeHours: z.number().int().min(1).max(8_760).optional(),
   }).optional(),
   enabled: z.boolean().default(true),
+  /** How this server browses the bucket: "auto" (mounted when it can, else directly with rclone remote commands) or "direct" (never mounted here). */
+  browse: z.enum(["auto", "direct"]).optional().openapi({ description: '"auto" (default): mounted on this server when it can, otherwise browsed directly; "direct": never mounted here, browsed with rclone remote commands. Remote computers mount it either way.' }),
   grants: z.array(GrantSchema).default([]),
   /** Vault entry with the main keys (access key id + secret). */
   credentials: VaultRefSchema.nullable().optional(),
@@ -125,7 +127,8 @@ const actionRoute = (path: string, summary: string, description: string) => crea
   },
 });
 const testRoute = actionRoute("/{id}/test", "Test a storage connection", "Lists at most one object with the stored credentials.");
-const mountRoute = actionRoute("/{id}/mount", "Mount a storage bucket", "Mounts (or remounts) the bucket on this server.");
+const mountRoute = actionRoute("/{id}/mount", "Mount a storage bucket",
+  'Mounts (or remounts) the bucket on this server. When it is set to browse directly, or this server cannot mount (no /dev/fuse, NoNewPrivileges), the status is "direct" with the reason: Files browses it with rclone remote commands.');
 const unmountRoute = actionRoute("/{id}/unmount", "Unmount a storage bucket", "Unmounts the bucket on this server.");
 const statusRoute = createRoute({
   method: "get", path: "/{id}/status", tags: ["Storage"], summary: "Mount status of a storage bucket",

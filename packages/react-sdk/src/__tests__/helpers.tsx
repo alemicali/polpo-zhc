@@ -227,6 +227,7 @@ export function createMockClient(overrides: Record<string, unknown> = {}): Polpo
 
     // Events URL
     getEventsUrl: vi.fn().mockReturnValue("http://localhost:3000/api/v1/events"),
+    getEventsConnection: vi.fn().mockReturnValue({ url: "http://localhost:3000/api/v1/events", fetch: vi.fn() }),
 
     ...overrides,
   } as unknown as PolpoClient;

@@ -21,7 +21,7 @@ and the compiler rejects it too):
 | --- | --- |
 | Role, persona, prompt | `role`, `identity` (display name, title, avatar, colour, persona…), `systemPrompt`, `suggestions`, `reportsTo`, `talksTo` (communication lines) |
 | Model and engine | `model`, `engine` (Polpo, a harness or a CLI with its options and CLI account), `reasoning`, `runtime`, `loops`, `pipeline` |
-| Tools and access | `allowedTools`, `allowedPaths`, `skills`, `connectorTools` (per-connector tool selection), `progressiveTools`, `emailAllowedDomains` |
+| Tools and access | `allowedTools`, `allowedPaths`, `skills`, `connectorTools` (per-connector tool selection), `progressiveTools`, `emailAllowedDomains`, `notifyChannels` / `notifyRateLimit` (the notification channels it may post to, [agent-notifications.md](agent-notifications.md)) |
 | Limits | `maxTurns`, `maxConcurrency`, `compaction` |
 | Behaviour | `voiceReplies`, `learning`, `drive` |
 | Where it runs | `sandbox`, `computers`, `defaultComputer`, `browserProfile`, `browserEgress` |
@@ -156,6 +156,6 @@ complete; a pending draft keeps its edits and receives those changes too.
 
 ## Not yet
 
-- Running a pinned skill version: versions record the skill versions current at publish time, but
-  runs load the skills' current files.
+- Running a pinned skill version: agent versions record the skills' production versions at publish time
+  (`skillVersions`), but runs load each skill's current production ([skills.md](skills.md#versions-draft-publish-production-rollback)).
 - Pointers other than production (e.g. staging) are not exposed.

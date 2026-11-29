@@ -3,6 +3,8 @@
 .failure-head { display: flex; gap: 6px; flex-wrap: wrap; }
 .failure-head .chip-sm { margin-inline-start: 0; }
 .failure-text { margin: 0; color: var(--w-danger); overflow-wrap: anywhere; }
+.paused { border-radius: var(--r-sm); padding: 10px 12px; background: var(--w-warning-bg); display: flex; flex-direction: column; gap: 4px; }
+.paused .prose { margin: 0; overflow-wrap: anywhere; }
 .danger-text { color: var(--w-danger); }
 .run { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .run-engine { font-weight: var(--w-medium); }
@@ -19,3 +21,7 @@
 .bar-over .bar-fill { background: var(--w-danger); }
 .chips .chip { gap: 6px; }
 .row .chip-sm { margin-inline-start: 0; }
+/* A task a decision node left out (done without running): dashed and muted, never the done colour. */
+.chip-not-reached { background: transparent; color: var(--fg3); border: var(--bw) dashed var(--line2); }
+.row-not-reached { color: var(--fg3); }
+.not-reached { border-radius: var(--r-sm); padding: 10px 12px; border: var(--bw) dashed var(--line2); color: var(--fg2); display: flex; flex-direction: column; gap: 4px; }

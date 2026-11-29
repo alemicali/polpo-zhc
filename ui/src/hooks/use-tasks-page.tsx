@@ -10,13 +10,14 @@
 import { useState, useMemo, useCallback, createContext, use } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTasksInfinite, usePolpo, useProcesses, useMissions, useAgents } from "@polpo-ai/react";
-import type { Task } from "@polpo-ai/react";
+import type { Task, TaskFacets } from "@polpo-ai/react";
 import type { FilterOption } from "@/components/shared/multi-select-filter";
 import {
   createDefaultTimeFilter,
   type TimeFilterState,
 } from "@/lib/time-filter";
 import { useAsyncAction } from "@/hooks/use-polpo";
+import { tasksPageSize } from "@/lib/tasks-page-size";
 import { toast } from "sonner";
 import { Target, Users } from "lucide-react";
 
@@ -26,6 +27,37 @@ export type ViewMode = "list" | "kanban";
 export type SortKey = "updated" | "created" | "name" | "status" | "priority" | "score";
 export type GroupByKey = "none" | "status" | "mission" | "team" | "agent";
 export type ColumnByKey = "status" | "mission" | "team" | "agent";
+/** The list view's status tabs: every one is a server-side filter, counted by the server. */
+export type StatusTab = "all" | "in_progress" | "review" | "done" | "failed" | "pending" | "paused" | "not_reached";
+
+/** A status tab as the list's server filters. "pending" is queued (pending + assigned); "done" is what ran. */
+export function statusTabFilter(tab: StatusTab): { status?: string[]; notReached?: boolean } {
+  switch (tab) {
+    case "all": return {};
+    case "pending": return { status: ["pending", "assigned"] };
+    case "done": return { status: ["done"], notReached: false };
+    case "not_reached": return { notReached: true };
+    default: return { status: [tab] };
+  }
+}
+
+/** The status tabs' counts from the server aggregates (every task matching the other filters). */
+export function statusTabCounts(counts: TaskFacets | null): Record<StatusTab, number> | null {
+  if (!counts) return null;
+  const s = counts.byStatus;
+  const n = (k: string) => s[k] ?? 0;
+  const all = Object.values(s).reduce((a, b) => a + b, 0);
+  return {
+    all,
+    in_progress: n("in_progress"),
+    review: n("review"),
+    done: n("done") - counts.notReached,
+    failed: n("failed"),
+    pending: n("pending") + n("assigned"),
+    paused: n("paused"),
+    not_reached: counts.notReached,
+  };
+}
 
 /** Toggleable fields on task cards. */
 export interface CardFieldVisibility {
@@ -75,6 +107,7 @@ const statusOrder: Record<TaskStatus, number> = {
   in_progress: 0,
   review: 1,
   awaiting_approval: 2,
+  paused: 2,
   assigned: 3,
   pending: 4,
   draft: 5,
@@ -112,6 +145,9 @@ function sortTasks(tasks: Task[], key: SortKey): Task[] {
 export interface TaskActions {
   retry: (id: string) => void;
   kill: (id: string) => void;
+  /** Pause (pending, assigned, running) or resume (paused) without a reason or message: the task page asks for them. */
+  pause: (id: string) => void;
+  resume: (id: string) => void;
   queue: (id: string) => void;
   moveToKanbanColumn: (task: Task, columnKey: string) => void;
   click: (id: string) => void;
@@ -137,22 +173,58 @@ export function useTasksPageState() {
 
   // ── Filter state ──
   const [search, setSearch] = useState("");
+  const [selectedMissions, setSelectedMissions] = useState<Set<string>>(new Set());
+  const [selectedTeams, setSelectedTeams] = useState<Set<string>>(new Set());
+  const [timeFilter, setTimeFilter] = useState<TimeFilterState | null>(() => createDefaultTimeFilter());
+  const [statusTab, setStatusTab] = useState<StatusTab>("all");
 
-  // Cursor pagination + FTS5 search. Server returns 50 tasks per page by
-  // default; Virtuoso fires fetchNextPage() when the user scrolls within
-  // the buffer. `q` is the debounced full-text query (handled inside the
-  // hook). Using full payloads (slim:false) keeps the page wire-format
-  // compatible with the existing card/row renderers — the cold-load win
-  // comes entirely from pagination (50 rows instead of 483).
+  // ── View preferences (persisted to localStorage) ──
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    return (localStorage.getItem("polpo-tasks-view") as ViewMode) ?? "list";
+  });
+
+  // Every filter goes to the server, so the list and its aggregates (total, per-status,
+  // per-mission, per-agent counts) cover every matching task, not the pages loaded so far.
+  // A team is its agents; a team with none matches nothing.
+  const teamAgents = useMemo(() => {
+    if (selectedTeams.size === 0) return undefined;
+    const names = teams.filter((t) => selectedTeams.has(t.name)).flatMap((t) => t.agents.map((a) => a.name));
+    return names.length > 0 ? [...new Set(names)].sort() : ["__polpo_no_agent__"];
+  }, [teams, selectedTeams]);
+  // the status tabs belong to the list view; the board shows every status in its columns
+  const tabFilter = viewMode === "list" ? statusTabFilter(statusTab) : {};
+  const timeSince = timeFilter ? new Date(timeFilter.after).toISOString() : undefined;
+
+  // Cursor pagination + FTS5 search. A desktop asks for TASKS_PAGE_SIZE.desktop
+  // (500) tasks per page, a phone 50 (see lib/tasks-page-size); Virtuoso fires
+  // fetchNextPage() when the user scrolls within the buffer. `q` is the
+  // debounced full-text query (handled inside the hook). The rows are the slim
+  // projection (~1 KB a task instead of ~3-5 KB: no description, output,
+  // outcomes or runs); the task page reads the full record.
+  const [pageSize] = useState(tasksPageSize);
   const {
     tasks,
+    total,
+    counts,
     hasMore,
     isLoading: loading,
     isLoadingMore,
     fetchNextPage,
     refresh: refetch,
-  } = useTasksInfinite({ limit: 50, q: search }) as {
+  } = useTasksInfinite({
+    limit: pageSize,
+    slim: true,
+    q: search,
+    group: selectedMissions.size > 0 ? [...selectedMissions].sort() : undefined,
+    assignTo: teamAgents,
+    status: tabFilter.status,
+    notReached: tabFilter.notReached,
+    ...(timeFilter?.field === "createdAt" ? { createdSince: timeSince } : { updatedSince: timeSince }),
+    counts: true,
+  }) as {
     tasks: Task[];
+    total: number | null;
+    counts: TaskFacets | null;
     hasMore: boolean;
     isLoading: boolean;
     isLoadingMore: boolean;
@@ -165,14 +237,6 @@ export function useTasksPageState() {
     async (id: string) => { await client.retryTask(id); },
     [client],
   );
-  const [selectedMissions, setSelectedMissions] = useState<Set<string>>(new Set());
-  const [selectedTeams, setSelectedTeams] = useState<Set<string>>(new Set());
-  const [timeFilter, setTimeFilter] = useState<TimeFilterState | null>(() => createDefaultTimeFilter());
-
-  // ── View preferences (persisted to localStorage) ──
-  const [viewMode, setViewModeState] = useState<ViewMode>(() => {
-    return (localStorage.getItem("polpo-tasks-view") as ViewMode) ?? "list";
-  });
   const [sortKey, setSortKeyState] = useState<SortKey>(() => {
     return (localStorage.getItem("polpo-tasks-sort") as SortKey) ?? "updated";
   });
@@ -275,30 +339,19 @@ export function useTasksPageState() {
     return m;
   }, [agents]);
 
-  const filtered = useMemo(() => {
-    // Note: full-text search (`search`) is handled SERVER-SIDE by the
-    // useTasksInfinite hook via SQLite FTS5. We don't re-filter on `search`
-    // here — that would double-filter and could miss matches where the
-    // server scored a description hit that the client-side `title /
-    // assignTo / group` filter would miss.
-    const result = tasks.filter((t) => {
-      if (selectedMissions.size > 0 && !selectedMissions.has(t.group ?? "")) return false;
-      if (selectedTeams.size > 0) {
-        const agentTeam = agentTeamMap[t.assignTo];
-        if (!agentTeam || !selectedTeams.has(agentTeam)) return false;
-      }
-      if (timeFilter) {
-        const ts = new Date(t[timeFilter.field]).getTime();
-        if (ts < timeFilter.after) return false;
-      }
-      return true;
-    });
-    return sortTasks(result, sortKey);
-  }, [tasks, selectedMissions, selectedTeams, agentTeamMap, sortKey, timeFilter]);
+  // Every filter (search, missions, teams, time, status tab) is applied by the server: the
+  // loaded pages are already the filtered list. Only the order is local.
+  const filtered = useMemo(() => sortTasks(tasks, sortKey), [tasks, sortKey]);
+
+  /** The status tabs' counts: server aggregates of every task matching the other filters. */
+  const tabCounts = useMemo(() => statusTabCounts(counts), [counts]);
 
   const missionFilterOptions = useMemo((): FilterOption[] => {
     const names = new Set<string>();
     for (const p of missions) names.add(p.name);
+    for (const g of Object.keys(counts?.byGroup ?? {})) {
+      if (g) names.add(g);
+    }
     for (const t of tasks) {
       if (t.group) names.add(t.group);
     }
@@ -308,7 +361,7 @@ export function useTasksPageState() {
         value: name,
         icon: <Target className="h-3 w-3 text-muted-foreground shrink-0" />,
       }));
-  }, [missions, tasks]);
+  }, [missions, tasks, counts]);
 
   const teamFilterOptions = useMemo((): FilterOption[] => {
     return teams.map((t) => ({
@@ -333,6 +386,26 @@ export function useTasksPageState() {
     try {
       await client.killTask(id);
       toast.success("Task killed");
+      refetch();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }, [client, refetch]);
+
+  const handlePause = useCallback(async (id: string) => {
+    try {
+      await client.pauseTask(id);
+      toast.success("Task paused");
+      refetch();
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }, [client, refetch]);
+
+  const handleResume = useCallback(async (id: string) => {
+    try {
+      const r = await client.resumeTask(id);
+      toast.success(r.continued ? "Task resumed: it continues where it was" : "Task resumed");
       refetch();
     } catch (e) {
       toast.error((e as Error).message);
@@ -378,15 +451,22 @@ export function useTasksPageState() {
   const taskActions: TaskActions = useMemo(() => ({
     retry: handleRetry,
     kill: handleKill,
+    pause: handlePause,
+    resume: handleResume,
     queue: handleQueue,
     moveToKanbanColumn: handleMoveToKanbanColumn,
     click: handleTaskClick,
-  }), [handleRetry, handleKill, handleQueue, handleMoveToKanbanColumn, handleTaskClick]);
+  }), [handleRetry, handleKill, handlePause, handleResume, handleQueue, handleMoveToKanbanColumn, handleTaskClick]);
 
   return {
     // Data
     tasks,
     filtered,
+    /** Every task matching the filters (server). Null until the first page arrives. */
+    total,
+    /** Server aggregates of every task matching the filters (status filters left out). */
+    counts,
+    tabCounts,
     processes,
     loading,
     teamsLoading,
@@ -394,6 +474,8 @@ export function useTasksPageState() {
     // Filter state
     search,
     setSearch,
+    statusTab,
+    setStatusTab,
     selectedMissions,
     setSelectedMissions,
     selectedTeams,

@@ -59,6 +59,38 @@ export interface SpawnContext {
   runId?: string;
   /** Talking to other agents from this task run (ask_agent, message_agent, escalate), within its lines. */
   agentTalk?: import("./agent-talk-bridge.js").TaskAgentTalk;
+  /**
+   * send_notification: how this run posts to a notification channel. Task runs: over the
+   * notification socket (the server sends as the run's agent); unset in the server process, where
+   * the instance's sender is used directly.
+   */
+  agentNotify?: import("../tools/notify-tools.js").AgentNotifyAccess;
+  /**
+   * request_computer_takeover on the run's computer: task runs ask over the notification socket;
+   * unset in the server process, where the instance's service is used directly.
+   */
+  computerTakeover?: (computerId: string) => import("../tools/computer-takeover-tools.js").ComputerTakeoverAccess;
+  /**
+   * vault_create_login: task runs ask over the notification socket (the server writes the vault of
+   * the run's agent); unset in the server process, where the vault store is written directly.
+   */
+  vaultLogin?: import("../tools/vault-tools.js").VaultLoginAccess;
+  /**
+   * decide: task runs ask over the notification socket (the server's decision service decides as
+   * the run's agent); unset in the server process, where the instance's service is used directly.
+   */
+  decide?: import("../tools/decision-tools.js").DecisionAccess;
+  /**
+   * The image tools (image_generate, image_edit, image_analyze): task runs ask over the notification
+   * socket (the server's media service, as the run's agent); unset in the server process, where the
+   * instance's service is used directly.
+   */
+  media?: import("./media-bridge.js").MediaAccess;
+  /**
+   * Secrets the run learns while it runs (a generated password): the transcript, logs and harness
+   * output are masked with them. Created by the runner; an engine without one makes its own.
+   */
+  runSecrets?: import("../vault/env-from-vault.js").RunSecrets;
   /** Instance compaction settings; the agent's own settings apply on top. */
   compaction?: import("@polpo-ai/core").CompactionSettings;
   /** Absolute path to the .polpo directory. Used for skill loading, logs, etc. */

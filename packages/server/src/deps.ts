@@ -172,6 +172,8 @@ export interface StateRouteDeps {
   getAgentMemory: (agentName: string) => Promise<any>;
   saveAgentMemory: (agentName: string, content: any) => Promise<void>;
   getLogStore: () => LogStore | undefined;
+  /** Agent names for GET /memory/agents (absent: only the shared memory is listed). */
+  listAgentNames?: () => Promise<string[]>;
 }
 
 // ── Skill deps ───────────────────────────────────────────────────────

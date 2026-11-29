@@ -27,11 +27,24 @@ vi.mock("@polpo-ai/react", async () => {
   };
 });
 
+// ── noVNC mock: records how the live view connects (never opens a socket) ────
+const vnc = vi.hoisted(() => ({ clients: [] as Array<{ url: string; options: { credentials?: { password?: string } }; viewOnly: boolean; disconnected?: boolean }> }));
+vi.mock("@novnc/novnc", () => ({
+  default: class {
+    viewOnly = false; scaleViewport = false; resizeSession = false; focusOnClick = false; showDotCursor = false; qualityLevel = 0; compressionLevel = 0; background = "";
+    constructor(_el: HTMLElement, url: string, options: { credentials?: { password?: string } }) { vnc.clients.push(Object.assign(this, { url, options }) as never); }
+    addEventListener() {}
+    sendCredentials() {}
+    disconnect() {}
+    focus() {}
+  },
+}));
+
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ComputersPage } from "../src/pages/computers";
 import { ComputerDetailPage } from "../src/pages/computer-detail";
 import {
-  EMPTY_COMPUTER_FORM, availableActions, computerInput, formatLastUsed, formatSnapshot, formatSnapshotSummary, formatUptime, kindLabel,
+  EMPTY_COMPUTER_FORM, availableActions, computerInput, formFromComputer, formatLastUsed, formatSnapshot, formatSnapshotSummary, formatUptime, kindLabel,
   matchesComputer, sortComputers, stopLabel, validateComputerForm,
   type Computer, type ComputerDetail,
 } from "../src/lib/computers-api";
@@ -46,7 +59,13 @@ const box = (extra: Partial<Computer> = {}): Computer => ({
   id: "box", name: "Box", kind: "e2b", status: "running", uptimeMinutes: 5, lastUsedAt: new Date(Date.now() - 60_000).toISOString(), agents: [], ...extra,
 });
 
-let server: { computers: Computer[]; calls: Array<{ method: string; path: string; body?: unknown }>; detail: Partial<ComputerDetail> };
+type FakeRequest = { id: string; computerId: string; agent: string; reason: string; url?: string; whatToDo?: string; createdAt: string; expiresAt: string; status: string; takenBy?: string; note?: string };
+let server: {
+  computers: Computer[]; calls: Array<{ method: string; path: string; body?: unknown }>; detail: Partial<ComputerDetail>;
+  desktop: { state: string; holder: "agent" | "person"; person?: string; requests: FakeRequest[] };
+  /** Computers with work on them: stop and restart answer 409 COMPUTER_BUSY unless force. */
+  busy?: Record<string, unknown>;
+};
 
 function ok(data: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify({ ok: true, data }), { status }));
@@ -78,9 +97,26 @@ function installFetch() {
         ? { snapshots: [], activity: [], sessions: [], runs: [], cost: { runsUsd: 0, chatSessionsUsd: 0, totalUsd: 0 }, ...server.detail, ...current }
         : current);
     }
+    if (action === "desktop" || action === "takeover" || action === "release" || action === "control") {
+      const d = server.desktop;
+      const sub = path.split("/")[4];
+      if (action === "desktop" && sub === "start") d.state = "running";
+      if (action === "desktop" && sub === "stop") d.state = "stopped";
+      if (action === "takeover") { d.holder = "person"; d.person = "ale@x.it"; d.requests = d.requests.map((r) => ({ ...r, status: "in_control", takenBy: "ale@x.it" })); }
+      if (action === "release") { d.holder = "agent"; d.person = undefined; d.requests = d.requests.map((r) => ({ ...r, status: "released", ...(body?.note ? { note: body.note } : {}) })); }
+      const open = d.requests.filter((r) => r.status === "pending" || r.status === "in_control");
+      const control = { computerId: id, holder: d.holder, ...(d.person ? { person: d.person, since: new Date().toISOString() } : {}), requests: d.requests, open };
+      const mode = d.holder === "person" ? "control" : "view";
+      const viewer = d.state === "running" && (url.searchParams.get("viewer") === "1" || method === "POST")
+        ? { viewer: { mode, path: `/api/v1/computers/${id}/desktop/vnc` } } : {};
+      return ok({ desktop: { computerId: id, state: d.state, display: ":99" }, control, ...viewer });
+    }
     if (action === "egress") return ok({ computerId: id, proxy: current.egress, tailnet: "up", node: "polpo-nina", path: "direct", proxyReachable: true, effective: `via ${current.egress}`, machine: "running" });
     if (!action && method === "PATCH") return ok(save({ ...current, ...body }));
     if (!action && method === "DELETE") { server.computers = server.computers.filter((c) => c.id !== id); return ok({ deleted: id }); }
+    if ((action === "stop" || action === "restart") && server.busy?.[id!] && body?.force !== true) {
+      return Promise.resolve(new Response(JSON.stringify({ ok: false, error: `Computer "${id}" is busy`, code: "COMPUTER_BUSY", details: { busy: server.busy[id!] } }), { status: 409 }));
+    }
     if (action === "start" || action === "restart" || action === "reset") return ok(save({ ...current, status: "running", notice: undefined }));
     if (action === "stop") return ok(save({ ...current, status: current.providerApi === "v2" ? "hibernated" : "stopped" }));
     throw new Error(`unexpected ${method} ${path}`);
@@ -99,7 +135,8 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   sse.events = [];
-  server = { computers: [HOST, nina()], calls: [], detail: {} };
+  server = { computers: [HOST, nina()], calls: [], detail: {}, desktop: { state: "stopped", holder: "agent", requests: [] } };
+  vnc.clients.length = 0;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -185,12 +222,27 @@ test("actions by status, labels, sort and search, form validation and body", () 
     .toEqual({ id: "nina", name: "Nina", kind: "daytona", snapshot: "polpo-runner-1", lifecycle: { idleStopMinutes: 15, autoArchiveDays: 7 }, start: true });
   // editing clears what was emptied
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina" }, true))
-    .toEqual({ name: "Nina", snapshot: null, image: null, egress: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null });
+    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+  // a registry image replaces the image by name (cleared), and the other way round
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", image: "polpo-runner-1", imageRef: "python-data", imageRefVersion: "v1.2.0" }, true))
+    .toMatchObject({ snapshot: null, image: null, imageRef: { image: "python-data", version: "1.2.0" } });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "box", kind: "e2b", imageRef: "python-data" })).toMatchObject({ imageRef: { image: "python-data" } });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "box", kind: "e2b", imageRef: "python-data" })).not.toHaveProperty("template");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", imageRef: "python-data", imageRefVersion: "next" })).toHaveProperty("imageRefVersion");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "images" })).toMatchObject({ id: "This id is reserved" });
+  expect(formFromComputer(nina({ imageRef: { image: "python-data", version: "1.2.0" } }))).toMatchObject({ imageRef: "python-data", imageRefVersion: "1.2.0" });
   // network and size
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", networkMode: "allowlist", networkAllow: "github.com\n*.npmjs.org, github.com", cpus: "2", memoryGb: "4" }, true))
     .toMatchObject({ network: { mode: "allowlist", allow: ["github.com", "*.npmjs.org"] }, resources: { cpus: 2, memoryMb: 4096 } });
   // a remote computer may go out through an egress proxy (Tailscale in its VM)
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", egress: " home " }, true)).toMatchObject({ egress: "home" });
+  // the desktop's size: WIDTHxHEIGHT in range, a remote computer's only
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", desktopSize: " 1600X900 " })).toMatchObject({ desktop: { size: "1600x900" } });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina" })).not.toHaveProperty("desktop");
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "srv", name: "Srv", kind: "host", desktopSize: "1600x900" })).not.toHaveProperty("desktop");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", desktopSize: "640x480" })).toHaveProperty("desktopSize");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", desktopSize: "1920x1080" })).not.toHaveProperty("desktopSize");
+  expect(formFromComputer(nina({ desktop: { size: "1440x900" } })).desktopSize).toBe("1440x900");
 });
 
 // ── List ────────────────────────────────────────────────────────────────────
@@ -236,6 +288,30 @@ test("the main action is in the row: start, then stop (Hibernate on Daytona v2)"
   expect(row("v2").querySelector('[data-testid="computer-kind"]')!.textContent).toMatch(/^Daytona v2/);
   await click(button("Hibernate Vee"));
   await flush();
+  expect(status(row("v2"))).toBe("Hibernated");
+});
+
+test("stopping a busy computer: the refusal lists its tasks and sessions, and offers to stop it anyway", async () => {
+  installFetch();
+  server.computers = [HOST, box({ id: "v2", name: "Vee", kind: "daytona", providerApi: "v2", status: "running" })];
+  server.busy = {
+    v2: {
+      tasks: [{ taskId: "t-42", title: "Scrape the leads", status: "in_progress", runId: "r1", agent: "sitoinchat" }],
+      sessions: [{ key: "chat:c1", sessionId: "sess-9", agent: "growth", harness: "claude-code", scope: "chat", state: "running" }],
+    },
+  };
+  await render();
+  await click(button("Hibernate Vee"));
+  await flush();
+  // refused: nothing stopped yet, the dialog says what runs on it
+  expect(status(row("v2"))).toBe("Running");
+  const list = document.querySelector('[data-testid="computer-busy-list"]')!;
+  expect(list.textContent).toMatch(/Scrape the leads.*t-42.*sitoinchat/);
+  expect(list.textContent).toMatch(/Chat session.*sess-9.*growth/);
+  await click(byText("Hibernate anyway"));
+  await flush();
+  const stops = server.calls.filter((c) => c.method === "POST" && c.path === "/computers/v2/stop");
+  expect(stops.map((c) => c.body)).toEqual([undefined, { force: true }]);
   expect(status(row("v2"))).toBe("Hibernated");
 });
 
@@ -425,6 +501,68 @@ test("a computer deleted at the provider: its page says so, offers Recreate and 
   await click(inDialog("Recreate"));
   await flush();
   expect(server.calls.find((c) => c.path === "/computers/nina/reset")!.body).toEqual({ confirm: true });
+});
+
+test("the computer's live view: start it, view-only while the agent holds it, take control (full access, same connection), give back with a note", async () => {
+  installFetch();
+  server.computers = [HOST, nina({ status: "running", providerApi: "v2" })];
+  server.desktop.requests = [{
+    id: "tko_1", computerId: "nina", agent: "sitoinchat", reason: "LinkedIn asks for a 2FA code", url: "https://linkedin.com/checkpoint", whatToDo: "Sign in and stop at the feed",
+    createdAt: ago(1), expiresAt: new Date(Date.now() + 29 * 60_000).toISOString(), status: "pending",
+  }];
+  await render("/computers/nina");
+  const live = $('[data-testid="computer-live-section"]')!;
+  expect(live).toBeTruthy();
+  // the agent waiting for a person, as a banner
+  expect($('[data-testid="takeover-requests"]')!.textContent).toMatch(/sitoinchat needs you to take control.*LinkedIn asks for a 2FA code.*Page: https:\/\/linkedin.com\/checkpoint.*To do: Sign in and stop at the feed/);
+  expect(vnc.clients).toHaveLength(0);
+  await click(byText("Start live view"));
+  await flush();
+  expect(server.calls.some((c) => c.method === "POST" && c.path === "/computers/nina/desktop/start")).toBe(true);
+  // view-only, without any password (the server authenticates to the VM), on the authorized WebSocket path
+  expect(vnc.clients).toHaveLength(1);
+  expect(vnc.clients.at(-1)).toMatchObject({ viewOnly: true, options: { shared: true } });
+  expect(vnc.clients.at(-1)!.options.credentials).toBeUndefined();
+  expect(vnc.clients.at(-1)!.url).toMatch(/\/api\/v1\/computers\/nina\/desktop\/vnc$/);
+  expect($('[data-testid="computer-control-holder"]')!.textContent).toMatch(/The agent has control/);
+  await click(byText("Take control"));
+  await flush();
+  expect(server.calls.some((c) => c.method === "POST" && c.path === "/computers/nina/takeover")).toBe(true);
+  // the same connection becomes interactive: no reconnect
+  expect(vnc.clients).toHaveLength(1);
+  expect(vnc.clients.at(-1)).toMatchObject({ viewOnly: false });
+  expect($('[data-testid="computer-control-holder"]')!.textContent).toMatch(/You have control/);
+  await type($<HTMLInputElement>('input[aria-label="Note for the agent"]')!, "Signed in, you are on the feed");
+  await click(byText("Give back"));
+  await flush();
+  expect(server.calls.find((c) => c.path === "/computers/nina/release")!.body).toEqual({ note: "Signed in, you are on the feed" });
+  expect(vnc.clients).toHaveLength(1);
+  expect(vnc.clients.at(-1)).toMatchObject({ viewOnly: true });
+  expect($('[data-testid="takeover-requests"]')).toBeNull();
+});
+
+test("an E2B computer's page has no live view", async () => {
+  installFetch();
+  server.computers = [HOST, box()];
+  await render("/computers/box");
+  expect($('[data-testid="computer-live-section"]')).toBeNull();
+});
+
+test("a computer on a registry image: its page shows the image and version, a newer published one and the warning", async () => {
+  installFetch();
+  server.computers = [HOST, nina({
+    imageRef: { image: "python-data", version: "1.0.0" },
+    registryImage: {
+      image: "python-data", name: "Python data", requested: "1.0.0", version: "1.0.0", target: "daytona-v0", providerName: "polpo-img-python-data-1-0-0-abcdef",
+      newer: "1.1.0", warning: "Version 1.0.0 of image \"python-data\" is not ready on Daytona v0: it was never built there",
+    },
+  })];
+  await render("/computers/nina");
+  const image = $('[data-testid="computer-registry-image"]')!;
+  expect(image.textContent).toMatch(/Python data\s*1\.0\.0 \(pinned\)/);
+  expect(image.querySelector('a[href="/computers/images/python-data"]')).not.toBeNull();
+  expect($('[data-testid="computer-image-newer"]')!.textContent).toContain("Version 1.1.0 is published");
+  expect($('[data-testid="computer-image-warning"]')!.textContent).toContain("not ready on Daytona v0");
 });
 
 test("an unknown computer's page says so", async () => {

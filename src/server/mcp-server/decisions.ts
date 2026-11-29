@@ -12,12 +12,15 @@ import { READ, WRITE, apiError, apiGet, apiSend, dashboardLink, enc, fail, loose
 
 type Answer = DecisionAnswer;
 type Result = { id: string; answers: Answer[]; model: string; costUsd: number; calibrated: boolean; latencyMs: number; uncertain: boolean };
-type Summary = Result & { at: string; status: "ok" | "error"; error?: string; caller: { kind: string; id?: string; label?: string; by?: string }; questions: Array<{ name: string; type: string }> };
+type NodeOutcome = { group: string; node: string; status: "awaiting" | "decided"; branch?: string | null; decidedBy?: string };
+type Summary = Result & { at: string; status: "ok" | "error"; error?: string; caller: { kind: string; id?: string; label?: string; by?: string }; questions: Array<{ name: string; type: string }>; node?: NodeOutcome };
 type NodeRow = { group: string; missionId?: string; node: string; status: string; branch?: string | null; suggested?: string | null; reason?: string; answer?: Answer; decisionId?: string; startedAt: string; decidedBy?: string };
 
 const at = (iso?: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "");
 export const decisionLine = (d: Omit<Summary, "questions">) => `- ${d.id} ${at(d.at)} ${d.caller.kind}${d.caller.id ? ` ${d.caller.id}` : ""} · ${d.model}${d.calibrated ? "" : " (uncalibrated)"} · $${d.costUsd.toFixed(5)}`
-  + (d.status === "error" ? ` · ERROR ${d.error ?? ""}` : ` · ${d.answers.map(describeDecisionAnswer).join("; ")}`);
+  + (d.status === "error" ? ` · ERROR ${d.error ?? ""}` : ` · ${d.answers.map(describeDecisionAnswer).join("; ")}`)
+  + (d.node ? ` · node ${d.node.node}: ${d.node.status === "awaiting" ? "waiting for a person" : `branch ${d.node.branch ?? "none"} (by ${d.node.decidedBy ?? "model"})`}` : "");
+const csv = (v: string[] | undefined) => (v?.length ? v.join(",") : undefined);
 const nodeLine = (n: NodeRow) => `- ${n.group} → ${n.node}: ${n.status}${n.branch !== undefined ? ` (branch ${n.branch ?? "none"})` : ""}${n.status === "awaiting" ? ` · suggested ${n.suggested ?? "none"} · ${n.reason ?? ""}` : ""}${n.answer ? ` · ${describeDecisionAnswer(n.answer)}` : ""}`;
 
 const question = z.object({
@@ -29,6 +32,8 @@ const question = z.object({
   items: z.array(z.union([z.string(), z.object({ id: z.string().optional(), label: z.string(), description: z.string().optional() })])).optional().describe("rank: 2–20 items"),
   threshold: z.number().min(0).max(1).optional().describe("Below this confidence the answer is marked uncertain"),
 });
+
+const CALLER = z.enum(["api", "mcp", "chat", "agent", "mission", "suite", "playground"]);
 
 export function registerDecisionTools(tool: Register, deps: McpDeps): void {
   tool("core", "polpo_decide", {
@@ -66,16 +71,28 @@ export function registerDecisionTools(tool: Register, deps: McpDeps): void {
     inputSchema: {
       id: z.string().optional().describe("One decision (dec_…)"),
       nodes: z.boolean().optional().describe("Missions' decision nodes instead of the log"),
-      caller: z.enum(["api", "mcp", "chat", "agent", "mission", "suite", "playground"]).optional().describe("Only decisions asked by this kind of caller"),
+      caller: z.union([CALLER, z.array(CALLER)]).optional().describe("Only decisions asked by these kinds of caller"),
       caller_id: z.string().optional().describe("An agent's name, a mission id…"),
+      type: z.array(z.enum(["predicate", "choice", "score", "rank"])).optional().describe("Only decisions asking these question types"),
+      outcome: z.array(z.enum(["certain", "uncertain", "error", "awaiting", "resolved"])).optional()
+        .describe("certain / uncertain answers, error (failed), awaiting (a mission node waits for a person), resolved (a person chose the branch)"),
+      agent: z.array(z.string()).optional().describe("Only decisions from these agents' decide tool"),
+      model: z.array(z.string()).optional().describe("Only decisions by these models (as logged, \"gateway:model\")"),
+      since: z.string().optional().describe("ISO time: decisions at or after it"),
+      until: z.string().optional().describe("ISO time: decisions before it"),
+      q: z.string().optional().describe("Text in the questions, answers, caller, model, error or node"),
       uncertain: z.boolean().optional().describe("Only uncertain (true) or certain (false) ones"),
       status: z.enum(["ok", "error"]).optional().describe("Only decisions that succeeded (ok) or failed (error)"),
       limit: z.number().int().min(1).max(100).optional().describe("Default 20"),
+      offset: z.number().int().min(0).optional().describe("The first row (0-based)"),
       cursor: z.string().optional().describe("next_cursor of the previous page"),
     },
-    outputSchema: { decisions: z.array(looseObject).optional(), decision: looseObject.optional(), nodes: z.array(looseObject).optional(), next_cursor: z.string().nullable().optional(), total: z.number().optional() },
+    outputSchema: {
+      decisions: z.array(looseObject).optional(), decision: looseObject.optional(), nodes: z.array(looseObject).optional(), next_cursor: z.string().nullable().optional(),
+      total: z.number().optional(), offset: z.number().optional(),
+    },
     annotations: READ,
-  }, async ({ id, nodes, caller, caller_id, uncertain, status, limit, cursor }) => {
+  }, async ({ id, nodes, caller, caller_id, type, outcome, agent, model, since, until, q, uncertain, status, limit, offset, cursor }) => {
     if (nodes) {
       const r = await apiGet(deps, "/decisions/nodes");
       if (!r.ok) return apiError(r, "Listing decision nodes");
@@ -92,11 +109,14 @@ export function registerDecisionTools(tool: Register, deps: McpDeps): void {
         d.state ? `state: ${d.state.slice(0, 2000)}` : "state: not kept (hash only)",
       ].join("\n"), { decision: d as unknown as Record<string, unknown> });
     }
-    const r = await apiGet(deps, `/decisions${qs({ limit: limit ?? 20, cursor, caller, callerId: caller_id, uncertain, status })}`);
+    const r = await apiGet(deps, `/decisions${qs({
+      limit: limit ?? 20, offset, cursor, caller: Array.isArray(caller) ? csv(caller) : caller, callerId: caller_id, type: csv(type), outcome: csv(outcome),
+      agent: csv(agent), model: csv(model), since, until, q, uncertain, status,
+    })}`);
     if (!r.ok) return apiError(r, "Listing decisions");
-    const p = r.data as { decisions: Summary[]; nextCursor?: string; total: number };
-    return ok(`${p.decisions.map(decisionLine).join("\n") || "No decisions yet (polpo_decide)."}${p.nextCursor ? `\n(more: cursor ${p.nextCursor})` : ""}`,
-      { decisions: p.decisions as unknown as Record<string, unknown>[], next_cursor: p.nextCursor ?? null, total: p.total });
+    const p = r.data as { decisions: Summary[]; nextCursor?: string; total: number; offset?: number };
+    return ok(`${p.decisions.map(decisionLine).join("\n") || "No decisions match (polpo_decide takes one)."}\n(${p.total} in all${p.nextCursor ? `; more: cursor ${p.nextCursor}` : ""})`,
+      { decisions: p.decisions as unknown as Record<string, unknown>[], next_cursor: p.nextCursor ?? null, total: p.total, offset: p.offset ?? 0 });
   });
 
   tool("core", "polpo_decision_resolve", {

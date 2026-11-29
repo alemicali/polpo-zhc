@@ -14,8 +14,10 @@
 import type { TaskRunContext } from "@polpo-ai/core/run-context";
 import type { MissionCost, MissionCostSummary } from "@polpo-ai/core/mission-cost";
 import { taskFailure, type TaskFailure } from "@polpo-ai/core/task-failure";
+import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip";
 import { computeTaskCost, type TaskCost } from "@polpo-ai/core/task-cost";
 import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-tool-scope";
+import { describeTaskEngineOverride, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import { ENGINE_LABELS, engineMark, formatMs, formatUsd, runView, runViewLine, type BrandMark, type RunView } from "./mcp-run-view.js";
 
@@ -27,8 +29,12 @@ export interface CardTaskRef {
   status: string;
   assignTo?: string;
   failure?: TaskFailure;
+  /** A decision node took another branch: done without running. The card shows it "Not reached", never done. */
+  notReached?: TaskSkip;
   /** Its runs get only part of the agent's tools (Task.toolScope). */
   toolScoped?: boolean;
+  /** Paused (status "paused"): why, who and when; takeover: a blocking computer takeover paused it. */
+  pause?: { at: string; by?: string; reason?: string; takeover?: { requestId: string; computerId: string } };
 }
 
 export interface TaskCard {
@@ -50,6 +56,8 @@ export interface TaskCard {
   };
   /** The tools its runs get, when the task narrows the agent's (Task.toolScope): a label, and what the agent no longer has. */
   toolScope?: { label: string; stale?: string[] };
+  /** The effort / model its runs use over the agent's (Task.engineOverride): a label ("effort high, model …"). */
+  engineOverride?: { label: string; effort?: string; model?: string };
   /** Its runs, newest first (at most 10). */
   runs: RunView[];
   /** Every recorded run's cost, USD (cost.usd). */
@@ -112,8 +120,12 @@ type InTask = {
   outcomes?: Array<{ type?: string; label?: string; path?: string; url?: string; text?: string }>;
   runs?: TaskRunContext[];
   failure?: TaskFailure;
+  /** The API's not-reached marker (else read from result.skipped / the legacy result text). */
+  notReached?: TaskSkip;
   toolScope?: TaskToolScope;
   toolScopeStale?: string[];
+  engineOverride?: TaskEngineOverride;
+  pause?: { at: string; by?: string; reason?: string; takeover?: { requestId: string; computerId: string } };
   /** GET /tasks/:id: every run's cost in all (it recovers runs dropped past the latest 20). */
   cost?: Partial<TaskCost>;
 };
@@ -122,11 +134,19 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trim
 
 const ref = (t: InTask): CardTaskRef => {
   const failure = t.failure ?? taskFailure(t as Parameters<typeof taskFailure>[0]);
+  const skip = t.notReached ?? taskSkip(t as Parameters<typeof taskSkip>[0]);
   return {
     id: t.id, title: t.title, status: t.status,
     ...(t.assignTo ? { assignTo: t.assignTo } : {}),
     ...(failure ? { failure } : {}),
+    ...(skip ? { notReached: skip } : {}),
     ...(t.toolScope ? { toolScoped: true } : {}),
+    ...(t.status === "paused" && t.pause ? {
+      pause: {
+        at: t.pause.at, ...(t.pause.by ? { by: t.pause.by } : {}), ...(t.pause.reason ? { reason: t.pause.reason } : {}),
+        ...(t.pause.takeover ? { takeover: t.pause.takeover } : {}),
+      },
+    } : {}),
   };
 };
 
@@ -176,6 +196,7 @@ export function buildTaskCard(input: {
       ...(t.updatedAt ? { updatedAt: t.updatedAt } : {}),
     },
     ...(t.toolScope ? { toolScope: { label: describeTaskToolScope(t.toolScope, input.connectors ?? []), ...(t.toolScopeStale?.length ? { stale: t.toolScopeStale } : {}) } } : {}),
+    ...(describeTaskEngineOverride(t.engineOverride) ? { engineOverride: { label: describeTaskEngineOverride(t.engineOverride), ...(t.engineOverride?.effort ? { effort: t.engineOverride.effort } : {}), ...(t.engineOverride?.model ? { model: t.engineOverride.model } : {}) } } : {}),
     runs,
     ...(cost !== undefined ? { costUsd: cost } : {}),
     ...(tc && cost !== undefined ? {
@@ -215,7 +236,8 @@ export function buildMissionCard(input: {
   const c = m.cost;
   const full = c && "byAgent" in c ? c : undefined;
   const counts: Record<string, number> = {};
-  for (const t of input.tasks) counts[t.status] = (counts[t.status] ?? 0) + 1;
+  // a task a decision node left out is not_reached, not done
+  for (const t of input.tasks) { const k = (t.notReached ?? taskSkip(t as Parameters<typeof taskSkip>[0])) ? "not_reached" : t.status; counts[k] = (counts[k] ?? 0) + 1; }
   const budget = m.budgetUsd ?? c?.budgetUsd;
   return {
     kind: "mission",
@@ -259,9 +281,11 @@ const failureText = (f: TaskFailure) => `${f.reason}${f.retryable ? "" : " (not 
 /** The task card as text, for the model and for clients that do not show apps. */
 export function taskCardText(card: TaskCard): string {
   const t = card.task;
-  const lines = [`${t.id} [${t.status}${t.phase ? `/${t.phase}` : ""}] ${t.title}${t.assignTo ? ` → ${t.assignTo}` : ""}`];
+  const lines = [`${t.id} [${t.notReached ? "not reached" : `${t.status}${t.phase ? `/${t.phase}` : ""}`}] ${t.title}${t.assignTo ? ` → ${t.assignTo}` : ""}`];
+  if (t.notReached) lines.push(`${taskSkipLabel(t.notReached)}${t.notReached.answer ? ` (answer: ${t.notReached.answer})` : ""}: closed without running`);
   if (card.task.failure) lines.push(`Failed: ${failureText(card.task.failure)}`);
   if (card.toolScope) lines.push(`Tools: ${card.toolScope.label}${card.toolScope.stale?.length ? ` (the agent no longer has: ${card.toolScope.stale.join("; ")})` : ""}`);
+  if (card.engineOverride) lines.push(`Engine: ${card.engineOverride.label} (task override; the rest as the agent)`);
   const c = card.cost;
   if (c) {
     lines.push(`Cost: ${formatUsd(c.usd)}${c.partial ? "+" : ""} in all over ${c.runs} run${c.runs === 1 ? "" : "s"}`
@@ -269,7 +293,7 @@ export function taskCardText(card: TaskCard): string {
       + `${c.byEngine.length > 1 ? ` (${c.byEngine.map((e) => `${e.label} ${formatUsd(e.usd)}`).join(", ")})` : ""}${c.partial ? " — older runs dropped, not counted" : ""}`);
   }
   if (card.runs.length) lines.push(`Runs (${c?.runs ?? card.runs.length}${card.runs.length < (c?.runs ?? 0) ? `, latest ${card.runs.length}` : ""}):`, ...card.runs.slice(0, 5).map((r) => `- ${r.runId} [${r.status}] ${runViewLine(r)}${r.durationMs !== undefined ? ` · ${formatMs(r.durationMs)}` : ""}`));
-  if (card.dependencies.length) lines.push(`Depends on: ${card.dependencies.map((d) => `${d.title} [${d.status}]`).join(", ")}`);
+  if (card.dependencies.length) lines.push(`Depends on: ${card.dependencies.map((d) => `${d.title} [${d.notReached ? "not reached" : d.status}]`).join(", ")}`);
   if (card.result?.text) lines.push(`Result: ${clip(card.result.text, 400)}`);
   if (card.outcomes.length) lines.push(`Outcomes: ${card.outcomes.map((o) => o.label).join(", ")}`);
   return lines.join("\n");
@@ -285,10 +309,10 @@ export function missionCardText(card: MissionCard): string {
     if (c.byEngine.length) lines.push(`By engine: ${c.byEngine.map((e) => `${e.label} ${formatUsd(e.usd)}`).join(", ")}`);
     if (c.byAgent.length) lines.push(`By agent: ${c.byAgent.map((a) => `${a.agent} ${formatUsd(a.usd)}`).join(", ")}`);
   }
-  const counts = Object.entries(card.counts).map(([k, v]) => `${v} ${k}`).join(", ");
+  const counts = Object.entries(card.counts).map(([k, v]) => `${v} ${k === "not_reached" ? "not reached" : k}`).join(", ");
   lines.push(`Tasks: ${counts || "none yet"}`);
   for (const t of card.tasks.slice(0, 20)) {
-    lines.push(`- ${t.id} [${t.status}] ${t.title}${t.assignTo ? ` → ${t.assignTo}` : ""}${t.toolScoped ? " · tools restricted" : ""}${t.lastRun ? ` (${t.lastRun.modelLabel ? modelWithEngineText(t.lastRun.modelLabel, t.lastRun.engine) : engineTypeText(t.lastRun.engine)})` : ""}${t.failure ? `: ${failureText(t.failure)}` : ""}`);
+    lines.push(`- ${t.id} [${t.notReached ? "not reached" : t.status}] ${t.title}${t.assignTo ? ` → ${t.assignTo}` : ""}${t.toolScoped ? " · tools restricted" : ""}${t.lastRun ? ` (${t.lastRun.modelLabel ? modelWithEngineText(t.lastRun.modelLabel, t.lastRun.engine) : engineTypeText(t.lastRun.engine)})` : ""}${t.failure ? `: ${failureText(t.failure)}` : ""}${t.notReached ? ` · ${taskSkipLabel(t.notReached)}` : ""}`);
   }
   return lines.join("\n");
 }

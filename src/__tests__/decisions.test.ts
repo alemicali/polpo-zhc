@@ -209,7 +209,7 @@ describe("the decision service", () => {
     expect(entry).toMatchObject({ caller: { kind: "api", by: "ada@example.com" }, state: "Charged twice, refund please", status: "ok" });
     expect(entry.stateHash).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(entry)).not.toContain("vck_secret_value");
-    expect(s.store.list().decisions[0].questions).toEqual([{ name: "refund", type: "predicate" }]);
+    expect(s.store.list().decisions[0].questions).toEqual([{ name: "refund", type: "predicate", instructions: "Is the customer asking for money back?" }]);
     const status = await s.status();
     expect(status).toMatchObject({ configured: true, model: "vercel-ai-gateway:typesafe-ai/jev", key: { ok: true, source: "vault", detail: "vault polpo-infra / vercel-ai-gateway (token)" } });
     expect(JSON.stringify(status)).not.toContain("vck_secret_value");

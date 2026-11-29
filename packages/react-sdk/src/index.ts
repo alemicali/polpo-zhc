@@ -16,20 +16,32 @@ export type { UseMissionsReturn } from "./hooks/use-missions.js";
 export { useMission } from "./hooks/use-mission.js";
 export { useMissionCost } from "./hooks/use-mission-cost.js";
 export type { UseMissionCostReturn } from "./hooks/use-mission-cost.js";
-export { useConnectors, connectorLabel } from "./hooks/use-connectors.js";
-export { useWaBusinessStatus, useWaTemplates, useWaConversation, useWaContacts } from "./hooks/use-whatsapp-business.js";
+export { useConnectors, useConnectorAccounts, connectorLabel, connectorOwner, connectorEnabledFor, isIdentityConnector, connectorAccountsFor } from "./hooks/use-connectors.js";
+export {
+  useWaBusinessStatus, useWaTemplates, useWaConversation, useWaContacts, useWaPending, useWaBusinessProfile, useWaBlocked, useWaAnalytics,
+  useWaAccountEvents, useWaPhone, useWaBusinessEvents, useWaMedia,
+} from "./hooks/use-whatsapp-business.js";
 export { useSlackStatus, usePeers } from "./hooks/use-channels.js";
 export type { UseSlackStatusReturn, UsePeersReturn } from "./hooks/use-channels.js";
 export { useTriggers, useTriggerDeliveries, useTriggerDelivery } from "./hooks/use-triggers.js";
 export type { UseTriggersReturn, UseTriggerDeliveriesReturn, UseTriggerDeliveryReturn } from "./hooks/use-triggers.js";
+export { useComputerDesktop, useComputerTakeovers } from "./hooks/use-computer-desktop.js";
+export type { UseComputerDesktopReturn, UseComputerTakeoversReturn } from "./hooks/use-computer-desktop.js";
+export { useComputerImages, useComputerImage } from "./hooks/use-computer-images.js";
+export type { UseComputerImagesReturn, UseComputerImageReturn } from "./hooks/use-computer-images.js";
 export { useDecide, useDecisions, useDecisionNodes } from "./hooks/use-decisions.js";
 export type { UseDecideReturn, UseDecisionsReturn } from "./hooks/use-decisions.js";
+export { useCostSummary, useCostBreakdown, useExternalCosts, useCostBudget } from "./hooks/use-costs.js";
+export type { UseCostSummaryReturn, UseCostBreakdownReturn, UseExternalCostsReturn, UseCostBudgetReturn } from "./hooks/use-costs.js";
 export { useGenerateImage, useMediaLog } from "./hooks/use-media.js";
 export type { UseGenerateImageReturn, UseMediaLogReturn } from "./hooks/use-media.js";
 export { useCodingChats, useCodingChat } from "./hooks/use-coding-chats.js";
 export type { UseCodingChatsReturn, UseCodingChatReturn } from "./hooks/use-coding-chats.js";
-export type { UseWaBusinessStatusReturn, UseWaTemplatesReturn, UseWaConversationReturn, UseWaContactsReturn } from "./hooks/use-whatsapp-business.js";
-export type { UseConnectorsReturn } from "./hooks/use-connectors.js";
+export type {
+  UseWaBusinessStatusReturn, UseWaTemplatesReturn, UseWaConversationReturn, UseWaContactsReturn, UseWaPendingReturn, UseWaBusinessProfileReturn,
+  UseWaBlockedReturn, UseWaAnalyticsReturn, UseWaAccountEventsReturn, UseWaPhoneReturn, UseWaBusinessEventsReturn, UseWaMediaReturn,
+} from "./hooks/use-whatsapp-business.js";
+export type { UseConnectorsReturn, UseConnectorAccountsReturn } from "./hooks/use-connectors.js";
 export { useAgents } from "./hooks/use-agents.js";
 export type { UseAgentsReturn } from "./hooks/use-agents.js";
 export { useAgent } from "./hooks/use-agent.js";
@@ -68,6 +80,8 @@ export type { UseSkillBundleUploadReturn } from "./hooks/use-skill-bundle-upload
 export { useNotifications } from "./hooks/use-notifications.js";
 export { useApprovals } from "./hooks/use-approvals.js";
 export type { UseApprovalsReturn } from "./hooks/use-approvals.js";
+export { useApprovalContext } from "./hooks/use-approval-context.js";
+export type { UseApprovalContextReturn } from "./hooks/use-approval-context.js";
 export { useActiveDelays } from "./hooks/use-active-delays.js";
 export { usePlaybooks, useTemplates } from "./hooks/use-playbooks.js";
 export { useSchedules } from "./hooks/use-schedules.js";
@@ -99,6 +113,11 @@ export {
   selectEvents,
   selectAssessmentProgress,
   selectAssessmentChecks,
+  taskSkip,
+  taskSkipText,
+  taskSkipLabel,
+  isTaskNotReached,
+  countTaskOutcomes,
 } from "@polpo-ai/sdk";
 
 // Re-export all types from client SDK
@@ -183,11 +202,26 @@ export type {
   TaskFilters,
   TasksPageRequest,
   TasksPageResponse,
+  TaskFacets,
+  TaskFacetBucket,
+  AgentSlim,
+  Counts,
+  CursorPage,
+  CursorPageRequest,
+  LogTailPage,
+  LogTailRequest,
+  MemoryOverview,
+  MemoryPreview,
   LogSession,
   LogEntry,
   RunActivityEntry,
   TaskRunContext,
   TaskToolScope,
+  TaskSandbox,
+  TaskEngineOverride,
+  TaskEngineEffort,
+  TaskPause,
+  ResumeTaskResult,
   TaskRunEngine,
   AgentCliEngine,
   CliAccount,
@@ -228,6 +262,9 @@ export type {
   AskUserAnswer,
   MissionPreviewPayload,
   VaultEntryMeta,
+  VaultEntryProvenance,
+  GenerateVaultLoginRequest,
+  GenerateVaultLoginResult,
   VaultPreviewPayload,
   AuthProfileStatus,
   AuthProfileType,
@@ -268,6 +305,11 @@ export type {
   SkillVersionFiles,
   SkillFileDiff,
   SkillVersionDiff,
+  SkillVersionBump,
+  SkillVersionState,
+  SkillVersionEvent,
+  SkillPublishResult,
+  SkillRollbackResult,
   AgentVersionBump,
   AgentFieldChange,
   AgentVersion,
@@ -304,6 +346,11 @@ export type {
   SendNotificationResult,
   ApprovalRequest,
   ApprovalStatus,
+  ApprovalContext,
+  ApprovalDecision,
+  ApprovalOption,
+  ApprovalAttachment,
+  ApprovalAttachmentKind,
   ScheduleEntry,
   QualityMetrics,
   PlaybookParameter,
@@ -337,6 +384,28 @@ export type {
   WaBusinessConversation,
   WaBusinessTemplate,
   WaBusinessSendResult,
+  WaBusinessPhoneInfo,
+  WaBizMediaKind,
+  WaBizMedia,
+  WaBizContext,
+  WaBizInteractiveHeader,
+  WaBizSharedContact,
+  WaBizOrderItem,
+  WaBizOutbound,
+  WaBizOutboundType,
+  WaBizTemplateInput,
+  WaBizFileInput,
+  WaBusinessTemplateButton,
+  WaBusinessTemplateComponent,
+  WaBusinessTemplateDefinition,
+  WaBusinessProfile,
+  WaBusinessBlockResult,
+  WaBusinessAnalyticsKind,
+  WaBusinessAnalyticsQuery,
+  WaBusinessPhoneAction,
+  WaBusinessWebhookOverride,
+  WaBusinessAccountEvent,
+  WaBusinessLiveEvent,
   ComputerWebhookOutcome,
   ComputerWebhookStatus,
   ComputerWebhookCountsBefore,
@@ -361,10 +430,22 @@ export type {
   TriggerActionKind, TriggerActionStatus, TriggerActionsStatus, TriggerAction, TriggerActionInput, TriggerPlaybookAction, TriggerMissionAction,
   TriggerTaskAction, TriggerAgentAction, TriggerNotifyAction, TriggerDeliverTo, TriggerActionLimits, TriggerActionRefs, TriggerActionRun, TriggerActionPreview, WorkOrigin,
   DecisionQuestionType, DecisionQuestion, DecisionFallbackModel, DecisionModelSetting, DecisionSettings, DecideRequest, DecisionAnswer, DecisionUsage, DecideResult,
-  DecisionCallerKind, DecisionLogSummary, DecisionLogEntry, DecisionLogPage, DecisionStatus, DecisionNodeState, MissionDecision,
+  DecisionCallerKind, DecisionLogSummary, DecisionLogEntry, DecisionLogPage, DecisionStatus, DecisionNodeState, MissionDecision, TaskSkip,
+  DecisionNodeOutcome, DecisionOutcome, DecisionListQuery, DecisionFacets,
   AgentTalksTo, AgentLinesMode, AgentLines, AgentLinesChart,
+  AgentNotifyChannel, AgentNotifyChannels, NotificationOrigin,
+  ComputerControlHolder, ComputerTakeoverStatus,
+  ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
+  ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
+  ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
+  ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,
+  ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,
+  ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
+  CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,
+  ExternalCost, ExternalCostReport, ExternalCostList, ExternalCostQuery, MissionBudget, CostBudget, ComputeRate, CostSettings, CostSettingsView,
+  CostSettingsUpdate, CostBudgetThresholdEvent, CostReportedEvent,
   CodingChatKind, CodingChatStatus, CodingChatErrorKind, CodingRiskCategory, CodingChatToolCall, CodingChatSegment, CodingChatUsage, CodingChatMessage,
   CodingChatApproval, CodingChatSession, CodingChatSummary, CodingChatCreateRequest, CodingChatAccountInfo, CodingChatEvent,
 } from "@polpo-ai/sdk";

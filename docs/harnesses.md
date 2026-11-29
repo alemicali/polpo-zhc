@@ -17,9 +17,9 @@ versions are pinned exactly and only `src/harness/sdk.ts` imports them).
    E2B and Daytona v0 computers cannot run harnesses yet. On this server (no remote computer) only
    when `settings.harnesses.allowHost` is true, and then with an **isolated HOME**
    (`.polpo/harness/<agent>/home`): never the server's `~/.claude`, `~/.codex` or environment.
-2. **The runner image `polpo-runner-vm-3`** in the Daytona project (it adds pnpm 10.30.1, which the
-   harness bootstrap needs): `DAYTONA_V2_API_KEY=… node scripts/build-sandbox-images.mjs --provider daytona-v2`.
-   Without it Polpo uses `polpo-runner-vm-2` and activates pnpm with corepack at run time (about 1 s).
+2. **The runner image `polpo-runner-vm-4`** in the Daytona project (pnpm 10.30.1, which the harness
+   bootstrap needs, since vm-3; the live view's desktop since vm-4): `DAYTONA_V2_API_KEY=… node scripts/build-sandbox-images.mjs --provider daytona-v2`.
+   Without it Polpo uses `polpo-runner-vm-3` (with pnpm); an older image gets pnpm activated with corepack at run time (about 1 s).
 3. **A credential in the vault**, chosen in Settings → Harnesses (a vault reference: owner + service;
    the key itself is added in that agent's Credentials tab and never stored in the settings).
 
@@ -48,8 +48,52 @@ subscription store or `~/.codex/auth.json`.
 
 `auth: "api-key"` with an OpenAI API key (`apiKey` or `OPENAI_API_KEY` in the entry), `"ai-gateway"`
 (the Vercel AI Gateway: model ids `openai/…`) or `"gateway"` (a gateway that speaks the OpenAI
-Responses API, `format: "openai-responses"`, base URL ending in `/v1`). Signing in with ChatGPT is not
-supported yet.
+Responses API, `format: "openai-responses"`, base URL ending in `/v1`), or `"chatgpt"`: **sign in
+with a ChatGPT account**, which OpenAI supports for Codex, also on headless machines
+(`codex login --device-auth`, or a copy of `~/.codex/auth.json`:
+[developers.openai.com/codex/auth](https://developers.openai.com/codex/auth)). The ChatGPT plan pays
+for the work.
+
+#### Codex signed in with ChatGPT
+
+```json
+"codex": { "auth": "chatgpt", "credentialRef": { "owner": "ops", "service": "codex-chatgpt" }, "model": "gpt-5-codex" }
+```
+
+- `credentialRef` is the vault entry that keeps Codex's **login cache**: a custom entry whose field
+  `authJson` holds the whole `auth.json` (ChatGPT tokens). It may not exist before the first sign-in:
+  the sign-in creates it. An agent's `engine.credentialRef` points it to its own entry (another
+  ChatGPT account for that agent).
+- **No API key is passed and nothing is brokered**: Codex gets an explicit, empty authentication
+  environment (nothing from this server) and reads its own `auth.json`. Each agent has its own
+  `CODEX_HOME` in its computer, `$HOME/.polpo-harness/codex/<agent>` (on this server, under the
+  agent's isolated harness HOME).
+- **Before a session** Polpo writes the vault's `auth.json` there (mode 600, directory 700, file
+  storage: `cli_auth_credentials_store = "file"`) when the computer has none or an older one
+  (`last_refresh`).
+- **Write-back**: Codex refreshes its tokens inside `auth.json`. After each turn, at the end of the
+  run and before the computer's VM goes away (hibernate, reset, delete), Polpo reads the file back
+  and, when it changed and is not older than the vault's copy, saves it into the vault entry. The
+  content is never logged; its tokens (`access_token`, `refresh_token`, `id_token`, an API key)
+  are masked in transcripts and errors. A failed write-back is a warning in the run's log, never a
+  failure of the run.
+- **Signing in** (no files copied by hand): **Settings → Harnesses → Codex**, authentication
+  *ChatGPT sign-in*, save, choose an agent on Codex and **Sign in with ChatGPT**. A terminal on the
+  agent's computer (started if needed) runs `codex login --device-auth` with that agent's
+  `CODEX_HOME`: open the link it shows, sign in with the ChatGPT account, enter the code. **Save
+  sign-in** (also done when the dialog closes) captures the login into the vault. The card shows
+  *signed in* / *not signed in* (whether the vault entry holds a login), never the login.
+- Costs: tokens only (`costSource: "subscription"`), as for the CLI engine; the connection test
+  says whether someone has signed in (no model request from this server: the login is used in the
+  computer).
+- REST: `GET /api/v1/harnesses/codex/chatgpt-login?agent=` (signed in, last refresh),
+  `POST /api/v1/harnesses/codex/chatgpt-login { agent }` (the terminal to open:
+  `/ws/terminal?agent=codex-chatgpt-login&harness_agent=<agent>`, the command, the vault entry),
+  `POST /api/v1/harnesses/codex/chatgpt-login/capture { agent }` (reads `auth.json` from the agent's
+  running computer into the vault: `updated`, `unchanged`, `missing`, `invalid` or `older`).
+- MCP and Polpo's chat: `polpo_harnesses_update { codex: { auth: "chatgpt", credential_ref } }`,
+  `polpo_harnesses_update { codex_chatgpt_login: { agent } }` (the dashboard link and the command),
+  then `{ codex_chatgpt_login: { agent, capture: true } }`; `polpo_harnesses_get` says signed in or not.
 
 ### OpenCode: any model, open-weight ones included
 
@@ -142,7 +186,8 @@ credential entry comes back as `setup_url` + `setup_id` for `polpo_setup_wait`; 
 `ai-gateway` / `gateway`), `polpo_harnesses_get { test, agent? }` (the connection test), `polpo_harness_sessions_list`,
 `polpo_harness_session_control` (work), and `engine` on `polpo_agent_create` / `polpo_agent_update`.
 
-REST: `GET /api/v1/harnesses` (with `relay` and each harness's `brokering`),
+REST: `GET /api/v1/harnesses` (with `relay`, each harness's `brokering`, and `chatgpt { signedIn }`
+for Codex signed in with ChatGPT; see [Codex signed in with ChatGPT](#codex-signed-in-with-chatgpt)),
 `GET /api/v1/harnesses/sessions?agent=&computer=`, `POST /api/v1/harnesses/sessions/:key/stop`,
 `POST /api/v1/harnesses/sessions/:key/reset { confirm: true }`,
 `POST /api/v1/harnesses/test { harness, settings?, agent? }` (see [Connection test](#connection-test)).
@@ -181,6 +226,7 @@ routing, fallbacks or other models. Two auth types:
 | `headers` | extra headers on every model request: `{ name, credentialRef, field?, prefix? }` for a secret (from the vault; `field` defaults to the entry's apiKey / key / token; `prefix` e.g. `"Bearer "`), `{ name, value }` for a literal that is not a secret (a value that looks like a key is refused). Names are HTTP tokens; `host`, `content-length`, `authorization`, `x-api-key`, `cookie`, `anthropic-*` and hop-by-hop headers are refused. Secret header entries must exist in the vault to save |
 | `models` | `{ main, haiku?, sonnet?, opus? }`: the gateway's model ids; Claude Code's aliases map to them (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` / `_SONNET_` / `_OPUS_`, `ANTHROPIC_SMALL_FAST_MODEL`). Required with `openai-responses` or `nonClaude` (or a harness `model`) |
 | `nonClaude` | Claude Code on non-Claude models (GLM, Kimi, Qwen, DeepSeek… behind the Anthropic format): sets `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`, `CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1`, maps every alias to `models.main` unless set, and sends no adaptive thinking or effort |
+| `pricing` | how runs are priced when the gateway reports no cost (also for auth `ai-gateway`): `{ neuronUsdPer1k?, models? }`. `neuronUsdPer1k`: USD per 1,000 neurons, Cloudflare Workers AI's billing unit (default `0.011`); `models`: `{ "<model id>": { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } }` in USD per million tokens (cache prices default to the input price), over the model catalog's |
 
 Presets in Settings → Harnesses (a label: the URL, scheme and headers are what count):
 
@@ -195,11 +241,23 @@ Presets in Settings → Harnesses (a label: the URL, scheme and headers are what
 | Custom | any | any | any |
 
 Costs through a gateway: Claude Code's own estimate uses Anthropic's prices. Polpo records every
-turn's tokens and marks the cost's source on the run (`runContext.cost.costSource`): `gateway` when
-the gateway reports a cost in a response header (best effort: `x-litellm-response-cost` and similar),
-`runtime` (Anthropic directly), `runtime-estimate` (Claude models through a gateway: approximate),
-`tokens-only` (non-Claude models and Codex through a gateway: no reliable price, the cost is not
-recorded).
+turn's tokens and marks the cost's source on the run (`runContext.cost.costSource`), first match wins:
+
+1. `gateway`: the gateway reported a cost in a response header (best effort: `x-litellm-response-cost` and similar);
+2. `neurons`: Polpo's model relay read the neurons Cloudflare Workers AI reports in its responses
+   (`usage.neurons`), priced at `pricing.neuronUsdPer1k` (default $0.011 per 1,000 neurons);
+3. `runtime` (Anthropic directly) / `runtime-estimate` (Claude models through a gateway: approximate);
+4. `price-list`: the runtime has no reliable price (OpenCode on a model its catalog does not know,
+   non-Claude models, Codex through a gateway): the turn's tokens at the model's price, from
+   `pricing.models` (by the gateway's model id) or else Polpo's model catalog (input, output and
+   cached input prices; Workers AI models are in it);
+5. `tokens-only`: no price known: only tokens are recorded and the run's cost stays unknown (it
+   counts as an unpriced run, never as $0).
+
+The relay also meters the tokens the upstream reports (Chat Completions, Responses, Anthropic
+Messages; JSON or SSE, the body unchanged): they stand in for the runtime's count only when the
+runtime reported none for a turn, so nothing is counted twice. While a turn runs, the activity's
+token count grows with each step the runtime finishes; the turn's own total replaces it at the end.
 
 ## Credential brokering
 
@@ -316,6 +374,42 @@ Polpo has the same tools as the MCP server: `harnesses_get` / `harnesses_update`
 `harness_sessions_list` / `harness_session_control` (group `harnesses`, loaded on demand), and `add_agent` / `update_agent`
 take `engine` and `defaultComputer`. Ask "create an agent on Claude Code with a computer" and it enables the harness if needed,
 creates a Daytona v2 computer and the agent.
+
+## Vault secrets in commands: `run_with_vault`
+
+The runtime has its own shell (Claude Code's Bash, Codex's and OpenCode's), and that shell cannot
+read the agent's vault. Polpo's `bash` (with its `env_from_vault`) is not offered to a harness: the
+runtime would have two shells. Instead a harness agent gets the Polpo tool **`run_with_vault`**:
+
+```json
+{ "command": "curl -s -H \"Authorization: Bearer $OPENAI_API_KEY\" https://api.openai.com/v1/models",
+  "env_from_vault": { "OPENAI_API_KEY": "openai.api_key" },
+  "cwd": "repo", "timeout": 60000 }
+```
+
+- It is Polpo's `bash` with `env_from_vault`, nothing else (same code path, same validation): the
+  references (`"service.key"` or `{ service, key }`) resolve against the agent's **own and shared**
+  vault entries only; variable names are uppercase letters, digits and `_` (not `PATH`, `HOME`,
+  `LD_*`); an unknown entry or key is an error that lists what exists (never a value) and the
+  command does not run. An empty `env_from_vault` is refused (commands without secrets go through
+  the runtime's own shell).
+- The command runs **on the run's computer**: the remote VM's shell (Daytona, E2B) or this server's
+  when the harness runs here, in the working directory (`cwd`: absolute, or relative to it). The
+  values exist only in that command's environment, never in a file; the output (result, offloaded
+  file, error) has them and their base64 / URL-encoded forms replaced with `***` (values shorter
+  than 6 characters are not masked), and with the run's own learned secrets
+  (`vault_create_login`). Details and transcripts keep only the references. `timeout` is in ms,
+  default 2 minutes (below 1000 it is seconds), as bash's.
+- Policy: as `bash`, it is not gated by an approval and not read-only.
+- **`vault_get`** is offered to harness agents too, always without values (key names, type, label
+  and non-secret fields such as host, user, region), and with `vault_list` it points to
+  `run_with_vault`. A `vault_get` that would return values is never handed to a runtime.
+- **Who gets it**: harness agents (task runs and chats of the harness engine and the CLI engine)
+  with no `allowedTools` list, or with `run_with_vault` in it, or `bash` (a bash grant already means
+  "commands with vault secrets" on Polpo's engine; wildcards such as `run_*` work). `vault_*` does
+  not grant it. Agents on Polpo's engine never get it: their `bash` keeps `env_from_vault`.
+- The harness instructions say: *when a command needs a secret from your vault, use run_with_vault
+  with env_from_vault; never copy secrets into files, the chat or outcomes.*
 
 ## How a run works
 

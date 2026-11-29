@@ -1,5 +1,8 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, wantsPage } from "@polpo-ai/server";
 import { resolve, relative, extname, basename, dirname, isAbsolute, sep } from "node:path";
+import { Readable } from "node:stream";
+import type { DirectVolume } from "../../storage/direct.js";
 
 /** Paths in API responses always use "/", whatever the server OS (the UI builds mentions and URLs from them). */
 const toApiPath = (p: string): string => (sep === "/" ? p : p.split(sep).join("/"));
@@ -93,6 +96,37 @@ function normalizeUploadPath(requestPath: string | undefined, fallbackName: stri
   return segments.join("/");
 }
 
+// ── Buckets browsed directly (not mounted here) ─────────────────────────────
+
+/** The HTTP answer for a failure of direct browsing (its status), or a 502 for anything else. */
+function directFailure(c: any, error: unknown): Response {
+  const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 502;
+  const message = error instanceof Error ? error.message : String(error);
+  return c.json({ ok: false, error: status === 502 && !/bucket|rclone/i.test(message) ? `The bucket could not be reached: ${message}` : message }, status);
+}
+
+/** "bytes=a-b" | "bytes=a-" | "bytes=-n" (one range) → inclusive offsets; "invalid" when unsatisfiable. */
+export function parseByteRange(header: string | undefined, size: number): { start: number; end: number } | "invalid" | undefined {
+  if (!header) return undefined;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return undefined;
+  let start: number;
+  let end: number;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (suffix === 0) return "invalid";
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  }
+  if (start >= size || end < start) return "invalid";
+  return { start, end };
+}
+
+const joinKey = (...parts: string[]) => parts.filter(Boolean).join("/");
+
 // ── Route definitions ────────────────────────────────────────────────────────
 
 const errorSchema = z.object({ ok: z.literal(false), error: z.string() });
@@ -120,11 +154,12 @@ const listFilesRoute = createRoute({
   request: {
     query: z.object({
       path: z.string().optional().openapi({ description: "Directory path to list. Defaults to the project root.", example: ".polpo/output" }),
+      ...pageQuery,
     }),
   },
   responses: {
-    200: { content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } }, description: "Directory listing" },
-    400: { content: { "application/json": { schema: errorSchema } }, description: "Invalid or disallowed path" },
+    200: { content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } }, description: "Directory listing `{ path, entries }`. With `limit`/`cursor`: `{ path, entries, nextCursor, hasMore }` (folders first, then by name)." },
+    400: { content: { "application/json": { schema: errorSchema } }, description: "Invalid or disallowed path, or a `cursor` this listing did not return (INVALID_CURSOR)" },
     404: { content: { "application/json": { schema: errorSchema } }, description: "Path not found" },
   },
 });
@@ -156,8 +191,13 @@ export interface FileRouteDeps {
   agentWorkDir: string;
   fs: FileSystem;
   emit: (event: string, data: any) => void;
-  /** Volumes, shown as extra roots: local folders, and buckets (browsable once mounted under <polpoDir>/mounts). */
-  storageRoots?: () => Promise<Array<{ id?: string; slug: string; name: string; path: string; readOnly: boolean; kind?: "local" | "bucket"; mounted?: boolean }>>;
+  /**
+   * Volumes, shown as extra roots: local folders, and buckets (under <polpoDir>/mounts/<slug>:
+   * through the mount when mounted here, else browsed directly; "off" when Browse in Files is off).
+   */
+  storageRoots?: () => Promise<Array<{ id?: string; slug: string; name: string; path: string; readOnly: boolean; kind?: "local" | "bucket"; mounted?: boolean; browsing?: "mounted" | "direct" | "off"; reason?: string }>>;
+  /** A bucket browsed directly (rclone remote commands, no mount): the volume a host path falls in, or null. */
+  directVolume?: (absPath: string) => Promise<DirectVolume | null>;
 }
 
 // ── Route factory ────────────────────────────────────────────────────────────
@@ -170,6 +210,42 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const roots = [deps.workDir, deps.polpoDir];
     if (!roots.includes(deps.agentWorkDir)) roots.push(deps.agentWorkDir);
     return roots;
+  }
+
+  /** The bucket browsed directly that a request path falls in (same sandboxing as resolveSandboxed), or null. */
+  async function directFor(requestPath: string): Promise<DirectVolume | null> {
+    const deps = getDeps();
+    if (!deps.directVolume || requestPath.includes("..") || requestPath.includes("\0")) return null;
+    for (const root of getAllowedRoots()) {
+      const resolved = requestPath.startsWith("/") ? resolve(requestPath) : resolve(root, requestPath);
+      const rel = relative(root, resolved);
+      if (rel.startsWith("..") || isAbsolute(rel)) continue;
+      const volume = await deps.directVolume(resolved);
+      if (volume) return volume;
+    }
+    return null;
+  }
+
+  /** A path as the volume roots show it: relative to the first root that contains it (the project). */
+  function displayPathOf(absPath: string, fallback: string): string {
+    for (const root of getAllowedRoots()) {
+      const rel = toApiPath(relative(root, absPath));
+      if (!rel.startsWith("..") && !isAbsolute(rel)) return rel || ".";
+    }
+    return fallback;
+  }
+
+  /** A directory listing, or a page of it when the request has `limit`/`cursor`. */
+  function listing(c: any, path: string, entries: Array<{ name: string; type: string }>) {
+    const query = c.req.valid("query");
+    if (!wantsPage(query)) return c.json({ ok: true, data: { path, entries } }, 200);
+    try {
+      const page = paginate(entries, { limit: parseLimit(query.limit, 100, 500), cursor: query.cursor, order: "asc", key: (e) => [e.type === "directory" ? 0 : 1, e.name] });
+      return c.json({ ok: true, data: { path, entries: page.items, nextCursor: page.nextCursor, hasMore: page.hasMore } }, 200);
+    } catch (err) {
+      if (err instanceof InvalidCursorError) return c.json(invalidCursorBody(err), 400);
+      throw err;
+    }
   }
 
   // ── GET /roots — available root directories ──
@@ -236,17 +312,21 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     for (const storage of await deps.storageRoots?.().catch(() => []) ?? []) {
       const rel = toApiPath(relative(workDir, storage.path));
       const local = storage.kind === "local";
+      // buckets: through the mount, or browsed directly (rclone remote commands) when not mounted here
+      const browsing = local ? "mounted" : storage.browsing ?? (storage.mounted === false ? "off" : "mounted");
+      const how = local ? "Folder on this server" : browsing === "direct" ? "Bucket · browsed directly" : browsing === "off" ? "Bucket · not browsed on this server" : "Bucket";
       roots.push({
         id: `storage:${storage.slug}`,
         name: storage.name,
         path: rel.startsWith("..") ? toApiPath(storage.path) : rel,
         absolutePath: storage.path,
-        description: `${local ? "Folder on this server" : storage.mounted === false ? "Bucket (not mounted here)" : "Bucket"}${storage.readOnly ? " · read-only" : ""}`,
+        description: `${how}${storage.readOnly ? " · read-only" : ""}`,
         icon: local ? "folder" : "cloud",
         kind: "volume",
         volumeKind: local ? "local" : "bucket",
         volumeId: storage.id,
-        browsable: storage.mounted !== false,
+        browsable: browsing !== "off",
+        ...(local ? {} : { browsing, ...(browsing === "direct" && storage.reason ? { browsingReason: storage.reason } : {}) }),
         readOnly: storage.readOnly,
       });
     }
@@ -260,6 +340,28 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const { fs } = deps;
     const { path: reqPath = "." } = c.req.valid("query");
     const roots = getAllowedRoots();
+
+    const direct = await directFor(reqPath);
+    if (direct) {
+      try {
+        const info = await direct.stat(direct.key);
+        if (!info) return c.json({ ok: false, error: "Path not found" }, 404);
+        if (info.type !== "directory") return c.json({ ok: false, error: "Path is not a directory" }, 400);
+        const items = await direct.list(direct.key);
+        const entries = items
+          .filter((d) => !(d.name.startsWith(".") && d.name !== ".agent"))
+          .map((d) => ({
+            name: d.name,
+            type: d.type,
+            ...(d.type === "file" ? { size: d.size ?? 0, mimeType: guessMime(d.name) } : {}),
+            ...(d.modifiedAt ? { modifiedAt: d.modifiedAt } : {}),
+          }))
+          .sort((a, b) => (a.type !== b.type ? (a.type === "directory" ? -1 : 1) : a.name.localeCompare(b.name)));
+        return listing(c, displayPathOf(resolve(direct.root, direct.key), reqPath), entries);
+      } catch (error) {
+        return directFailure(c, error);
+      }
+    }
 
     const resolved = await resolveSandboxed(reqPath, roots, fs);
     if (!resolved) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
@@ -299,7 +401,7 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       return !rel.startsWith("..") ? rel || "." : p;
     }, reqPath);
 
-    return c.json({ ok: true, data: { path: displayPath, entries } }, 200);
+    return listing(c, displayPath, entries);
   }) as any);
 
   // ── GET /read — stream file content (binary response) ──
@@ -309,6 +411,44 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const reqPath = c.req.query("path");
     const download = c.req.query("download");
     if (!reqPath) return c.json({ ok: false, error: "Missing path parameter" }, 400);
+
+    const direct = await directFor(reqPath);
+    if (direct) {
+      try {
+        const info = await direct.stat(direct.key);
+        if (!info) return c.json({ ok: false, error: "File not found" }, 404);
+        if (info.type === "directory") return c.json({ ok: false, error: "Path is a directory" }, 400);
+        const mime = guessMime(direct.key);
+        const fileName = basename(direct.key);
+        const disposition = `${download || !isPreviewable(mime) ? "attachment" : "inline"}; filename="${fileName}"`;
+        // thumb=1: a small cached webp for image tiles (the original when one cannot be made)
+        if (c.req.query("thumb") && !download && mime.startsWith("image/") && mime !== "image/svg+xml") {
+          const thumb = await direct.thumbnail(direct.key).catch(() => null);
+          if (thumb) {
+            return new Response(new Uint8Array(thumb) as any, {
+              status: 200,
+              headers: { "Content-Type": "image/webp", "Content-Length": String(thumb.byteLength), "Cache-Control": "private, max-age=300", "Content-Disposition": `inline; filename="${fileName}.webp"` },
+            });
+          }
+        }
+        const range = parseByteRange(c.req.header("range"), info.size);
+        if (range === "invalid") {
+          return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${info.size}`, "Accept-Ranges": "bytes" } });
+        }
+        const stream = await direct.open(direct.key, range ? { offset: range.start, count: range.end - range.start + 1 } : {});
+        const headers: Record<string, string> = {
+          "Content-Type": mime,
+          "Content-Length": String(range ? range.end - range.start + 1 : info.size),
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "private, max-age=60",
+          "Content-Disposition": disposition,
+        };
+        if (range) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${info.size}`;
+        return new Response(Readable.toWeb(stream) as any, { status: range ? 206 : 200, headers });
+      } catch (error) {
+        return directFailure(c, error);
+      }
+    }
 
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(reqPath, roots, fs);
@@ -353,15 +493,31 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const roots = getAllowedRoots();
     const maxLines = maxLinesStr ? parseInt(maxLinesStr, 10) : 500;
 
-    const resolved = await resolveSandboxed(reqPath, roots, fs);
-    if (!resolved) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    // A bucket browsed directly: size from its listing, text read with a byte cap
+    const direct = await directFor(reqPath);
+    let resolved: string | null = null;
+    let s: { size: number };
+    try {
+      if (direct) {
+        const info = await direct.stat(direct.key);
+        if (!info) return c.json({ ok: false, error: "File not found" }, 404);
+        if (info.type === "directory") return c.json({ ok: false, error: "Path is a directory" }, 400);
+        s = { size: info.size };
+      } else {
+        resolved = await resolveSandboxed(reqPath, roots, fs);
+        if (!resolved) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+        let local;
+        try { local = await fs.stat(resolved); } catch { return c.json({ ok: false, error: "File not found" }, 404); }
+        if (local.isDirectory) return c.json({ ok: false, error: "Path is a directory" }, 400);
+        s = { size: local.size };
+      }
+    } catch (error) {
+      return directFailure(c, error);
+    }
 
-    let s;
-    try { s = await fs.stat(resolved); } catch { return c.json({ ok: false, error: "File not found" }, 404); }
-    if (s.isDirectory) return c.json({ ok: false, error: "Path is a directory" }, 400);
-
-    const mime = guessMime(resolved);
-    const fileName = basename(resolved);
+    const filePathForType = direct ? direct.key : resolved!;
+    const mime = guessMime(filePathForType);
+    const fileName = basename(filePathForType);
     const fileUrl = `/api/v1/files/read?path=${encodeURIComponent(reqPath)}`;
 
     let type: "text" | "image" | "pdf" | "audio" | "video" | "binary";
@@ -389,7 +545,18 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       url: fileUrl,
     };
 
-    if (type === "text") {
+    if (type === "text" && direct) {
+      const MAX_SIZE = 512 * 1024;
+      try {
+        const raw = (await direct.readBuffer(direct.key, Math.min(s.size, MAX_SIZE))).toString("utf8");
+        const lines = raw.split("\n");
+        const truncated = s.size > MAX_SIZE || lines.length > maxLines;
+        result.content = lines.length > maxLines ? lines.slice(0, maxLines).join("\n") : raw;
+        result.truncated = truncated;
+      } catch (error) {
+        return directFailure(c, error);
+      }
+    } else if (type === "text" && resolved) {
       const MAX_SIZE = 512 * 1024;
       if (s.size <= MAX_SIZE) {
         const raw = await fs.readFile(resolved);
@@ -418,11 +585,24 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const body = await c.req.parseBody({ all: true });
     const destPath = (body.path as string | undefined) ?? ".";
     const roots = getAllowedRoots();
-    const resolvedDir = await resolveSandboxed(destPath, roots, fs);
-    if (!resolvedDir) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
-
-    const dirStat = await fs.stat(resolvedDir).catch(() => null);
-    if (!dirStat?.isDirectory) return c.json({ ok: false, error: "Destination is not a directory" }, 400);
+    const direct = await directFor(destPath);
+    let resolvedDir: string;
+    if (direct) {
+      if (direct.readOnly) return c.json({ ok: false, error: `${direct.name} is read-only` }, 403);
+      try {
+        const info = await direct.stat(direct.key);
+        if (info?.type !== "directory") return c.json({ ok: false, error: "Destination is not a directory" }, 400);
+      } catch (error) {
+        return directFailure(c, error);
+      }
+      resolvedDir = resolve(direct.root, direct.key);
+    } else {
+      const local = await resolveSandboxed(destPath, roots, fs);
+      if (!local) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+      const dirStat = await fs.stat(local).catch(() => null);
+      if (!dirStat?.isDirectory) return c.json({ ok: false, error: "Destination is not a directory" }, 400);
+      resolvedDir = local;
+    }
 
     const rawFiles = body.file;
     const files: globalThis.File[] = Array.isArray(rawFiles)
@@ -461,8 +641,18 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
 
     const uploaded: { name: string; path: string; size: number }[] = [];
     for (const { file, filePath, relativePath } of candidates) {
-      await fs.mkdir(dirname(filePath));
       const data = new Uint8Array(await file.arrayBuffer());
+      if (direct) {
+        try {
+          await direct.write(joinKey(direct.key, relativePath), data);
+        } catch (error) {
+          if (uploaded.length === 0) return directFailure(c, error);
+          break;
+        }
+        uploaded.push({ name: file.name, path: relativePath, size: data.byteLength });
+        continue;
+      }
+      await fs.mkdir(dirname(filePath));
       if (fs.writeFileBuffer) {
         await fs.writeFileBuffer(filePath, data);
       } else {
@@ -496,6 +686,19 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const body = await c.req.json<{ path: string }>().catch(() => null);
     if (!body?.path) return c.json({ ok: false, error: "Missing path" }, 400);
 
+    const direct = await directFor(body.path);
+    if (direct) {
+      try {
+        if (!direct.key || await direct.stat(direct.key)) return c.json({ ok: false, error: "Directory already exists" }, 400);
+        await direct.mkdir(direct.key);
+      } catch (error) {
+        return directFailure(c, error);
+      }
+      const newDir = resolve(direct.root, direct.key);
+      deps.emit("file:changed", { path: newDir, dir: dirname(newDir), action: "created", source: "server" });
+      return c.json({ ok: true, data: { path: body.path } }, 200);
+    }
+
     const roots = getAllowedRoots();
     const parent = dirname(body.path);
     const resolvedParent = await resolveSandboxed(parent === "." ? "." : parent, roots, fs);
@@ -519,6 +722,22 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       return c.json({ ok: false, error: "Invalid new name" }, 400);
     }
 
+    const direct = await directFor(body.path);
+    if (direct) {
+      if (!direct.key) return c.json({ ok: false, error: "Cannot rename a root directory" }, 400);
+      const target = joinKey(direct.key.split("/").slice(0, -1).join("/"), body.newName);
+      try {
+        if (!(await direct.stat(direct.key))) return c.json({ ok: false, error: "Path not found" }, 404);
+        if (await direct.stat(target)) return c.json({ ok: false, error: "A file with that name already exists" }, 400);
+        await direct.move(direct.key, target);
+      } catch (error) {
+        return directFailure(c, error);
+      }
+      const oldPath = resolve(direct.root, direct.key);
+      deps.emit("file:changed", { path: oldPath, dir: dirname(oldPath), action: "renamed", source: "server" });
+      return c.json({ ok: true, data: { oldPath: body.path, newName: body.newName } }, 200);
+    }
+
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(body.path, roots, fs);
     if (!resolved) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
@@ -532,12 +751,79 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     return c.json({ ok: true, data: { oldPath: body.path, newName: body.newName } }, 200);
   });
 
+  // ── POST /move — move a file or directory into another directory (same volume) ──
+  app.post("/move", async (c) => {
+    const deps = getDeps();
+    const { fs } = deps;
+    const body = await c.req.json<{ path: string; to: string }>().catch(() => null);
+    if (!body?.path || !body?.to) return c.json({ ok: false, error: "Missing path or to (the destination folder)" }, 400);
+
+    const source = await directFor(body.path);
+    const dest = await directFor(body.to);
+    if (source || dest) {
+      if (!source || !dest || source.slug !== dest.slug) return c.json({ ok: false, error: "A bucket's files can be moved only within the same bucket" }, 400);
+      if (!source.key) return c.json({ ok: false, error: "Cannot move a root directory" }, 400);
+      const target = joinKey(dest.key, basename(source.key));
+      if (target === source.key) return c.json({ ok: false, error: "It is already in that folder" }, 400);
+      if (dest.key === source.key || dest.key.startsWith(`${source.key}/`)) return c.json({ ok: false, error: "Cannot move a folder into itself" }, 400);
+      try {
+        if (!(await source.stat(source.key))) return c.json({ ok: false, error: "Path not found" }, 404);
+        if ((await dest.stat(dest.key))?.type !== "directory") return c.json({ ok: false, error: "Destination is not a directory" }, 400);
+        if (await dest.stat(target)) return c.json({ ok: false, error: "A file with that name already exists in the destination" }, 400);
+        await source.move(source.key, target);
+      } catch (error) {
+        return directFailure(c, error);
+      }
+      const from = resolve(source.root, source.key);
+      const to = resolve(dest.root, target);
+      deps.emit("file:changed", { path: from, dir: dirname(from), action: "deleted", source: "server" });
+      deps.emit("file:changed", { path: to, dir: dirname(to), action: "created", source: "server" });
+      return c.json({ ok: true, data: { path: body.path, to: body.to, newPath: displayPathOf(to, to) } }, 200);
+    }
+
+    const roots = getAllowedRoots();
+    const resolved = await resolveSandboxed(body.path, roots, fs);
+    const destDir = await resolveSandboxed(body.to, roots, fs);
+    if (!resolved || !destDir) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    if (roots.includes(resolved)) return c.json({ ok: false, error: "Cannot move a root directory" }, 400);
+    if (!(await fs.stat(destDir).catch(() => null))?.isDirectory) return c.json({ ok: false, error: "Destination is not a directory" }, 400);
+    const newPath = resolve(destDir, basename(resolved));
+    if (newPath === resolved) return c.json({ ok: false, error: "It is already in that folder" }, 400);
+    if (destDir === resolved || destDir.startsWith(`${resolved}${sep}`)) return c.json({ ok: false, error: "Cannot move a folder into itself" }, 400);
+    if (await fs.exists(newPath)) return c.json({ ok: false, error: "A file with that name already exists in the destination" }, 400);
+    try {
+      await fs.rename(resolved, newPath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return c.json({ ok: false, error: code === "EXDEV" ? "Cannot move between different volumes: copy it instead" : `Could not move: ${(error as Error).message}` }, 400);
+    }
+    deps.emit("file:changed", { path: resolved, dir: dirname(resolved), action: "deleted", source: "server" });
+    deps.emit("file:changed", { path: newPath, dir: destDir, action: "created", source: "server" });
+    return c.json({ ok: true, data: { path: body.path, to: body.to, newPath: displayPathOf(newPath, newPath) } }, 200);
+  });
+
   // ── GET /delete-info — inspect a path before destructive deletion ──
   app.get("/delete-info", async (c) => {
     const deps = getDeps();
     const { fs } = deps;
     const reqPath = c.req.query("path");
     if (!reqPath) return c.json({ ok: false, error: "Missing path" }, 400);
+
+    const direct = await directFor(reqPath);
+    if (direct) {
+      if (!direct.key) return c.json({ ok: false, error: "Cannot delete a root directory" }, 400);
+      try {
+        const info = await direct.stat(direct.key);
+        if (!info) return c.json({ ok: false, error: "Path not found" }, 404);
+        const count = info.type === "directory" ? (await direct.list(direct.key)).length : 0;
+        return c.json({
+          ok: true,
+          data: { path: reqPath, type: info.type, ...(info.type === "directory" ? { empty: count === 0, entryCount: count } : {}) },
+        });
+      } catch (error) {
+        return directFailure(c, error);
+      }
+    }
 
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(reqPath, roots, fs);
@@ -565,6 +851,31 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const { fs } = deps;
     const body = await c.req.json<{ path: string; recursive?: boolean }>().catch(() => null);
     if (!body?.path) return c.json({ ok: false, error: "Missing path" }, 400);
+
+    const direct = await directFor(body.path);
+    if (direct) {
+      if (!direct.key) return c.json({ ok: false, error: "Cannot delete a root directory" }, 400);
+      try {
+        const info = await direct.stat(direct.key);
+        if (!info) return c.json({ ok: false, error: "Path not found" }, 404);
+        if (info.type === "directory") {
+          const count = (await direct.list(direct.key)).length;
+          if (count > 0 && body.recursive !== true) {
+            return c.json({
+              ok: false,
+              error: "Directory is not empty; recursive confirmation is required",
+              data: { path: body.path, type: "directory", empty: false, entryCount: count },
+            }, 409);
+          }
+        }
+        await direct.remove(direct.key, { type: info.type, recursive: body.recursive === true });
+      } catch (error) {
+        return directFailure(c, error);
+      }
+      const removed = resolve(direct.root, direct.key);
+      deps.emit("file:changed", { path: removed, dir: dirname(removed), action: "deleted", source: "server" });
+      return c.json({ ok: true, data: { path: body.path } }, 200);
+    }
 
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(body.path, roots, fs);
@@ -602,6 +913,17 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const root = c.req.query("root") ?? defaultRoot;
     const limitParam = c.req.query("limit");
     const limit = limitParam ? Math.min(Number(limitParam), 500) : 200;
+
+    // Inside a bucket browsed directly: a recursive remote listing (searching from a project folder never descends into buckets)
+    const direct = await directFor(root);
+    if (direct) {
+      try {
+        const files = await direct.search(direct.key, query, limit);
+        return c.json({ ok: true, data: { files, total: files.length } }, 200);
+      } catch (error) {
+        return directFailure(c, error);
+      }
+    }
 
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(root, roots, fs);

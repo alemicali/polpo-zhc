@@ -8,7 +8,7 @@ export * from "./events.js";
 export * from "./hook-events.js";
 
 // ── State Machine ────────────────────────────────────────────────────────
-export { VALID_TRANSITIONS, isValidTransition, assertValidTransition } from "./state-machine.js";
+export { VALID_TRANSITIONS, PAUSABLE_STATUSES, isValidTransition, assertValidTransition } from "./state-machine.js";
 
 // ── Schemas (Zod validation) ─────────────────────────────────────────────
 export * from "./schemas.js";
@@ -35,11 +35,14 @@ export type { RunStore, RunRecord, RunStatus } from "./run-store.js";
 export * from "./run-context.js";
 export * from "./engine-label.js";
 export * from "./mission-cost.js";
+export * from "./costs.js";
 export * from "./task-cost.js";
 export * from "./error-action.js";
 export * from "./dependency-results.js";
 export * from "./task-failure.js";
 export * from "./task-tool-scope.js";
+export * from "./task-engine-override.js";
+export * from "./task-engine-override-check.js";
 export type { ConfigStore } from "./config-store.js";
 export type { MemoryStore } from "./memory-store.js";
 export { agentMemoryScope } from "./memory-store.js";
@@ -54,10 +57,19 @@ export type { TeamStore } from "./team-store.js";
 export type { AgentStore } from "./agent-store.js";
 export * from "./agent-versions.js";
 export * from "./agent-lines.js";
+// Agents posting to notification channels (send_notification): the per-agent allowlist
+export * from "./agent-notify.js";
 export * from "./agent-tests.js";
 export * from "./agent-suites.js";
 export type { VaultStore } from "./vault-store.js";
 export { isReservedVaultOwner, RESERVED_VAULT_OWNER_PREFIX } from "./vault-store.js";
+export {
+  generateVaultPassword, generateVaultLogin, vaultLoginRequestProblems, vaultLoginFillHint, vaultPasswordLengthProblem,
+  vaultMetadataAfterPatch, vaultEntryProvenanceView,
+  VAULT_PASSWORD_DEFAULT_LENGTH, VAULT_PASSWORD_MIN_LENGTH, VAULT_PASSWORD_MAX_LENGTH,
+  VAULT_PASSWORD_LOWER, VAULT_PASSWORD_UPPER, VAULT_PASSWORD_DIGITS, VAULT_PASSWORD_SYMBOLS, VAULT_SERVICE_PATTERN,
+} from "./vault-login.js";
+export type { VaultLoginRequest, VaultLoginResult, VaultPasswordOptions } from "./vault-login.js";
 export type { PlaybookStore } from "./playbook-store.js";
 export type { AttachmentStore, Attachment } from "./attachment-store.js";
 
@@ -189,6 +201,8 @@ export { parseCron, matchesCron, nextCronOccurrence, isCronExpression, scheduleE
 
 // ── Core Managers ───────────────────────────────────────────────────────
 export { TaskManager } from "./task-manager.js";
+export type { ReopenedMission, ResumedTask } from "./task-manager.js";
+export { resumeMessage, CancelledMissionError } from "./task-manager.js";
 export { AgentManager } from "./agent-manager.js";
 export { ApprovalManager } from "./approval-manager.js";
 export { EscalationManager } from "./escalation-manager.js";
@@ -259,6 +273,9 @@ export * from "./harnesses.js";
 // Gateways (one resolver: name → base URL, key from the vault or env, allowed hosts) and decisions (typed judgments with probabilities)
 export * from "./gateways.js";
 export * from "./decisions.js";
+export * from "./task-skip.js";
+export * from "./task-facets.js";
+export * from "./approval-context.js";
 // Media: image generation and editing through the gateway resolver, the media log, image nodes
 export * from "./media.js";
 // The CLI engine: the official Claude Code / Codex programs signed in with a person's own account
@@ -280,7 +297,7 @@ export {
 export type {
   StorageProvider, StorageDriver, StorageAccess, StorageGrant, StorageCacheOptions, StorageEntry, CreateStorageEntry,
   StorageRegistryChangeEvent, StorageRegistryChangeEmitter, StorageRegistryStore, StorageCredentials,
-  StorageCredentialStatus, StorageAccessGrant, StorageVolumeSettings,
+  StorageCredentialStatus, StorageAccessGrant, StorageVolumeSettings, StorageBrowseMode,
 } from "./storage-registry.js";
 export { CHECK_NOTHING_TO_REPORT, MIN_CHECK_INTERVAL_MINUTES, afterCheckRun, todayLine } from "./conversation-checks.js";
 export type {
@@ -305,11 +322,15 @@ export type {
 // Connectors: external tools over MCP (Linear, Notion, Google Workspace, custom servers)
 export {
   CONNECTOR_ID_PATTERN, CONNECTORS_VAULT_OWNER, DEFAULT_CONNECTOR_TOOL_TIMEOUT_MS, connectorGrants, connectorSlug,
+  connectorOwner, connectorAccessProblem, connectorVisibleTo, isIdentityConnector,
+  CONNECTOR_ACCOUNT_LABEL_PATTERN, ORG_CONNECTOR_IDENTITY, SHARED_PERSON, NO_PERSON, agentConnectorIdentity, personConnectorIdentity, callerConnectorIdentity,
+  parseConnectorIdentity, connectorIdentityLabel, connectorAccountService, connectorAccountsOf, connectorFallbackOn, connectorAccountAllowed,
+  resolveConnectorAccount, identityConnectorStatus,
   connectorToolSelected, connectorToolsProblems, normalizeConnectorTools,
 } from "./connectors.js";
 export type {
   ConnectorConfig, ConnectorIcon, ConnectorIconAsset, ConnectorIconImage, ConnectorIconSource, ConnectorTransport, ConnectorAuth, ConnectorAuthType, ConnectorOAuthSettings, ConnectorAccess,
-  ConnectorToolPolicy, ConnectorStatus, ConnectorOAuthApp, AgentConnectorTools, ConnectorsFile, ConnectorCatalogEntry, ConnectorChangedEvent,
+  ConnectorScope, ConnectorIdentity, ConnectorAccount, ConnectorAccountResolution, ParsedConnectorIdentity, ConnectorToolPolicy, ConnectorStatus, ConnectorOAuthApp, AgentConnectorTools, ConnectorsFile, ConnectorCatalogEntry, ConnectorChangedEvent,
 } from "./connectors.js";
 export { EGRESS_PROXY_NAME, EGRESS_PROXY_URL, parseEgressProxies } from "./egress-proxies.js";
 export {

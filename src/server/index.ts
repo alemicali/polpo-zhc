@@ -6,7 +6,9 @@ import { loadPolpoConfig } from "../core/config.js";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { SyncScheduler } from "./sync-scheduler.js";
-import { attachTerminalWebSocket, type TerminalWebSocketHandle } from "./terminal.js";
+import { attachTerminalWebSocket, isTerminalRequestAuthorized, terminalRequestMember, type TerminalWebSocketHandle } from "./terminal.js";
+import { attachComputerDesktopWebSocket } from "./computer-desktop-ws.js";
+import { computerDesktopsFor } from "../sandbox/desktop.js";
 import { attachCodeServerWebSocket, CodeServerManager } from "./code-server.js";
 import { attachBrowserDashboardWebSocket } from "./routes/browser-dashboard.js";
 
@@ -17,7 +19,7 @@ import type { ServerConfig } from "./types.js";
 import { withEventOrigin } from "../core/events.js";
 import { getStorageRuntime, type StorageRuntime } from "../storage/runtime.js";
 import { configureRemoteProviders } from "../sandbox/remote-providers.js";
-import { configureTailnetEgress } from "../sandbox/tailnet-egress.js";
+import { TAILNET_STATE_FILE, configureTailnetEgress } from "../sandbox/tailnet-egress.js";
 import { tailnetEgressFor } from "@polpo-ai/core/sandbox";
 import { SandboxReaper } from "../sandbox/reaper.js";
 import { ComputerUpkeep, RECONCILE_EVERY_MS, RECONCILE_WITH_WEBHOOKS_MS, computerManagerWithEvents } from "../sandbox/computers.js";
@@ -48,6 +50,7 @@ export class PolpoServer {
   private codeServerManager: CodeServerManager | null = null;
   private codeServerWs: { close: () => void } | null = null;
   private browserDashboardWs: { close: () => void } | null = null;
+  private computerDesktopWs: { close: () => void } | null = null;
   private syncScheduler: SyncScheduler | null = null;
   private syncRunning = false;
   private shutdownHandlers: (() => void)[] = [];
@@ -95,9 +98,11 @@ export class PolpoServer {
     configureRemoteProviders(o.getVaultStore(), () => o.getConfig()?.settings?.sandbox?.providers as Record<string, unknown> | undefined);
     // Tailscale in remote computers (egress through a tailnet-only proxy): the auth key's vault, and
     // each computer's tailnet egress from the current settings (brought up when it starts or resumes)
+    // (healthy checks are shared with the task runners through .polpo/tailnet-egress.json)
     configureTailnetEgress({
       vaultStore: o.getVaultStore() ?? undefined,
       egressFor: (computer) => tailnetEgressFor(computer, o.getConfig()?.settings, o.getConfig()?.project),
+      stateFile: join(polpoDir, TAILNET_STATE_FILE),
     });
 
     // Remote VM pool upkeep: expired and orphaned VMs, warm VMs (server process only)
@@ -254,7 +259,34 @@ export class PolpoServer {
     });
     // agent-browser dashboard WebSocket proxy. Path:
     //   /api/v1/browser-dashboard/view/... → ws://127.0.0.1:<dashboard-port>/...
-    this.browserDashboardWs = attachBrowserDashboardWebSocket(this.server);
+    // every WebSocket is authorized like the terminal (API key or the instance session cookie)
+    const authorizeWs = (req: import("node:http").IncomingMessage, query: Record<string, string | string[] | undefined>) => isTerminalRequestAuthorized(
+      req, this.orchestrator.isInitialized ? this.orchestrator.getPolpoDir() : getPolpoDir(workDir), this.config.apiKeys ?? [], query.api_key,
+    );
+    this.browserDashboardWs = attachBrowserDashboardWebSocket(this.server, { authorize: authorizeWs });
+    // a computer's live view (its desktop over VNC, take control):
+    //   /api/v1/computers/:id/desktop/vnc → the VM's websockify through the provider's preview link
+    //   the server answers the VM's VNC password itself; input passes only for the person holding it
+    const desktopWs = attachComputerDesktopWebSocket(this.server, {
+      authorize: authorizeWs,
+      ready: () => this.orchestrator.isInitialized,
+      computer: (id) => (this.orchestrator.getConfig()?.settings?.computers ?? []).find((c) => c.id === id),
+      desktops: () => computerDesktopsFor(this.orchestrator.getPolpoDir(), {
+        manager: () => computerManagerWithEvents(this.orchestrator.getPolpoDir(), (payload) => this.orchestrator.emit("computer:changed", payload)),
+        sandboxFor: (c) => computerSandbox(c, this.orchestrator.getConfig()?.settings),
+        vault: () => this.orchestrator.getVaultStore(),
+        agents: () => this.orchestrator.getAgents(),
+      }),
+      // the person, as the REST routes see them (member email, else "someone")
+      person: (req) => terminalRequestMember(req, this.orchestrator.getPolpoDir()),
+      holder: (id) => {
+        const control = this.orchestrator.getComputerTakeover()?.get(id);
+        return control?.holder === "person" ? control.person ?? "someone" : undefined;
+      },
+    });
+    const onControl = (e: { id?: string }) => desktopWs.controlChanged(e?.id);
+    this.orchestrator.on("computer:takeover", onControl);
+    this.computerDesktopWs = { close: () => { this.orchestrator.off("computer:takeover", onControl); desktopWs.close(); } };
 
     const base = `http://${this.config.host}:${this.config.port}`;
 
@@ -289,6 +321,7 @@ export class PolpoServer {
     this.sseBridge?.dispose();
     this.terminalWs?.close();
     this.browserDashboardWs?.close();
+    this.computerDesktopWs?.close();
     this.terminalWs = null;
     this.codeServerWs?.close();
     this.codeServerWs = null;

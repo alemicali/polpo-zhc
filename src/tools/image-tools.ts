@@ -24,10 +24,11 @@ import type { FileSystem } from "@polpo-ai/core/filesystem";
 import { sniffImageMime, type ImageInput, type MediaCaller } from "@polpo-ai/core/media";
 import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { resolveAllowedPaths, assertPathAllowed } from "./path-sandbox.js";
+import { resolveAllowedPaths, assertPathAllowed, TOOL_PATH_HINT } from "./path-sandbox.js";
 import { readBytes, toolFs, writeBytes } from "./tool-fs.js";
 import type { ResolvedVault } from "../vault/index.js";
-import { mediaServiceFor, type MediaResult, type MediaService } from "../media/service.js";
+import { mediaServiceFor, type MediaResult } from "../media/service.js";
+import type { MediaAccess } from "../core/media-bridge.js";
 import { createVideoGenerateTool } from "./video-tools.js";
 
 type ToolResult = AgentToolResult<any>;
@@ -51,16 +52,28 @@ export interface ImageToolsContext {
    * storage runtime (src/storage/runtime.ts).
    */
   readVolumeFile?: (volume: string, key: string) => Promise<Buffer>;
+  /**
+   * A task run's way to the server's media service (core/media-bridge.ts: over the notification
+   * socket, as the run's agent). The runner is a separate process: the service is registered only in
+   * the server process, where it is used directly.
+   */
+  media?: MediaAccess;
 }
 
 const VOLUME_PATH = /^\/volumes\/([^/]+)\/(.+)$/;
 
-/** A volume's file read through the instance's storage runtime (the bucket's API: no mount needed). */
+/**
+ * A volume's file read through the instance's storage runtime (the bucket's API: no mount needed):
+ * in the server process directly, from a task run through the server (the media bridge, as the
+ * run's agent).
+ */
 async function storageVolumeFile(ctx: ImageToolsContext, volume: string, key: string): Promise<Buffer> {
-  if (!ctx.polpoDir) throw new Error("the volume layer is not available here");
   const { existingStorageRuntime } = await import("../storage/runtime.js");
-  const runtime = existingStorageRuntime(ctx.polpoDir);
-  if (!runtime) throw new Error("the volume layer is not available on this server");
+  const runtime = ctx.polpoDir ? existingStorageRuntime(ctx.polpoDir) : undefined;
+  if (!runtime) {
+    if (ctx.media?.readVolumeFile) return ctx.media.readVolumeFile(volume, key);
+    throw new Error(ctx.polpoDir ? "the volume layer is not available on this server" : "the volume layer is not available here");
+  }
   const dir = await mkdtemp(join(tmpdir(), "polpo-volume-"));
   try {
     const r = await runtime.readObject(ctx.agent, volume, key, { saveDir: dir, maxBytes: 1 });
@@ -99,8 +112,9 @@ async function imageBytes(fs: FileSystem, file: string, ctx: ImageToolsContext):
 
 const errorResult = (text: string, details: Record<string, unknown> = {}): ToolResult => ({ content: [{ type: "text", text }], details: { error: true, ...details } });
 
-function serviceOf(ctx: ImageToolsContext): MediaService | undefined {
-  return ctx.polpoDir ? mediaServiceFor(ctx.polpoDir) : undefined;
+/** The instance's media service in the server process, else the task run's bridge to it. */
+function serviceOf(ctx: ImageToolsContext): MediaAccess | undefined {
+  return (ctx.polpoDir ? mediaServiceFor(ctx.polpoDir) : undefined) ?? ctx.media;
 }
 
 function callerOf(ctx: ImageToolsContext): MediaCaller {
@@ -202,7 +216,7 @@ function createGenerateTool(cwd: string, sandbox: string[], fs: FileSystem, ctx:
     label: "Generate Image",
     description: "Generate images from a text prompt with the instance's image model (Settings → Media). "
       + "The images are kept as assets with their provenance (Media page) and saved to `path` in your workspace. "
-      + "Optional reference_images (workspace files) guide style or subject.",
+      + "Optional reference_images (workspace files) guide style or subject. " + TOOL_PATH_HINT,
     parameters: ImageGenerateSchema,
     async execute(_id, params) {
       const filePath = resolve(cwd, params.path);
@@ -246,7 +260,7 @@ function createEditTool(cwd: string, sandbox: string[], fs: FileSystem, ctx: Ima
     name: "image_edit",
     label: "Edit Image",
     description: "Change an image of your workspace with a prompt (or compose several images), optionally inside a mask, with the instance's image model "
-      + "(it must take image inputs, e.g. openai/gpt-image-2). The result is kept as an asset (Media page) and saved to `path`.",
+      + "(it must take image inputs, e.g. openai/gpt-image-2). The result is kept as an asset (Media page) and saved to `path`. " + TOOL_PATH_HINT,
     parameters: ImageEditSchema,
     async execute(_id, params) {
       const filePath = resolve(cwd, params.path);
@@ -273,7 +287,7 @@ function createEditTool(cwd: string, sandbox: string[], fs: FileSystem, ctx: Ima
 // ─── Tool: image_analyze ───
 
 const ImageAnalyzeSchema = Type.Object({
-  path: Type.String({ description: "Path to the image file to analyze" }),
+  path: Type.String({ description: "Path to the image file to analyze (on a remote computer: a file of that computer, e.g. /home/…, /tmp/…, /volumes/<name>/…)" }),
   prompt: Type.Optional(Type.String({ description: "Question or instruction about the image (default: 'Describe this image in detail')" })),
   provider: Type.Optional(Type.String({ description: "With model: the model's provider (e.g. amazon-bedrock, anthropic, openai). Usually leave out." })),
   model: Type.Optional(Type.String({ description: "A vision-capable model to look with ('provider:model', e.g. 'amazon-bedrock:global.anthropic.claude-sonnet-5-5'). Usually leave out: the default sees images." })),
@@ -286,7 +300,7 @@ function createAnalyzeTool(cwd: string, sandbox: string[], fs: FileSystem, ctx: 
     label: "Analyze Image",
     description: "Look at an image of your workspace and answer about it: describe it, read its text (OCR), answer questions, read charts. "
       + "It is a chat turn with the image attached: by default your own model when it sees images, else the instance's vision model "
-      + "(Settings → Media), else the first connected vision model. Works even when your own model cannot see images.",
+      + "(Settings → Media), else the first connected vision model. Works even when your own model cannot see images. " + TOOL_PATH_HINT,
     parameters: ImageAnalyzeSchema,
     async execute(_id, params) {
       const filePath = resolve(cwd, params.path);

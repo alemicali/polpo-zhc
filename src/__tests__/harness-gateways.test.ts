@@ -223,6 +223,14 @@ describe("model relay", () => {
     expect(presentCredential([rule], "x-api-key")[0]!.transform.headers).toEqual({ "x-api-key": "real", authorization: "" });
     expect(presentCredential([sdkRule("https://r.example/p", "x-api-key", "ph", "real")], "bearer")[0]!.transform.headers).toEqual({ authorization: "Bearer real", "x-api-key": "" });
     expect(presentCredential([rule], "none")[0]!.transform.headers).toEqual({ authorization: "", "x-api-key": "" });
+    // an empty header means "remove it", never the key (Polpo's OpenCode rules blank the other key header)
+    const polpo = { match: { host: "gw.example" }, transform: { headers: { authorization: "Bearer real", "x-api-key": "" } } };
+    expect(presentCredential([polpo], "bearer")[0]!.transform.headers).toEqual({ authorization: "Bearer real", "x-api-key": "" });
+    expect(presentCredential([polpo], "x-api-key")[0]!.transform.headers).toEqual({ "x-api-key": "real", authorization: "" });
+    const polpoXk = { match: { host: "gw.example" }, transform: { headers: { "x-api-key": "real", authorization: "" } } };
+    expect(presentCredential([polpoXk], "bearer")[0]!.transform.headers).toEqual({ authorization: "Bearer real", "x-api-key": "" });
+    const blank = { match: { host: "gw.example" }, transform: { headers: { authorization: "", "x-api-key": "" } } };
+    expect(presentCredential([blank], "bearer")[0]).toBe(blank);
   });
 
   function lease(o: Partial<ConstructorParameters<typeof HarnessRelayLease>[0]> = {}, answer?: Parameters<typeof upstreamMock>[0]) {

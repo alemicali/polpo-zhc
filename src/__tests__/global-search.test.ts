@@ -12,6 +12,7 @@ import { SearchEngine, scoreDoc, type SearchDoc, type SearchSource } from "../se
 import { buildSearchSources, type SearchSourceDeps } from "../server/search/sources.js";
 import { searchRoutes } from "../server/routes/search.js";
 import { handleMcpRequest, type McpDeps } from "../server/mcp.js";
+import { approvalRoutes } from "@polpo-ai/server";
 
 const doc = (over: Partial<SearchDoc> & { id: string; title: string }): SearchDoc => ({ type: "task", url: `/tasks/${over.id}`, ...over });
 
@@ -224,6 +225,35 @@ describe("chats", () => {
 });
 
 describe("the other areas", () => {
+  // the search asked GET /approvals?status=all, which matched no approval: none was ever found
+  it("finds approvals of every status (pending and resolved), asking the list without a status", async () => {
+    const all = [
+      { id: "ap1", title: "Publish the invoice batch", status: "pending", createdAt: "2026-11-28T10:00:00Z" },
+      { id: "ap2", title: "Send the invoice reminder", status: "approved", createdAt: "2026-11-27T10:00:00Z", resolvedAt: "2026-11-27T11:00:00Z" },
+    ];
+    const getAllApprovals = vi.fn(async (status?: string) => all.filter((a) => !status || a.status === status));
+    const routes = approvalRoutes(() => ({
+      getAllApprovals, getApprovalRequest: async () => undefined, approveRequest: async () => undefined,
+      rejectRequest: async () => undefined, canRejectRequest: async () => undefined,
+    }));
+    // the source's request goes to the real list route (as the server's api() does)
+    const api = vi.fn(async (path: string) => {
+      if (!path.startsWith("/approvals")) return undefined;
+      const res = await routes.request(path.replace(/^\/approvals/, "") || "/");
+      return ((await res.json()) as { data: unknown }).data;
+    });
+    const engine = new SearchEngine(() => buildSearchSources(deps({ api })));
+    const r = await engine.search({ q: "invoice", types: ["approval"] });
+    expect(r.items.map((i) => i.id).sort()).toEqual(["ap1", "ap2"]);
+    expect(r.items.find((i) => i.id === "ap2")).toMatchObject({ type: "approval", url: "/approvals", meta: { status: "approved" } });
+    expect(api).toHaveBeenCalledWith("/approvals");
+
+    // and a client still sending status=all gets every status too
+    const res = await routes.request("/?status=all");
+    expect(((await res.json()) as { data: unknown[] }).data).toHaveLength(2);
+    expect(getAllApprovals).toHaveBeenLastCalledWith(undefined);
+  });
+
   it("reads lists as the dashboard does: agents, connectors, channels without their tokens", async () => {
     const api = vi.fn(async (path: string) => {
       if (path === "/agents") return [{ name: "coach", role: "Health coach", model: "anthropic:claude", identity: { displayName: "Coach Kim" } }];

@@ -9,7 +9,8 @@ import {
   limitParam, looseObject, ok, page, pageOutput, progress, short, sleep,
   type McpDeps, type Register,
 } from "./kit.js";
-import { taskLine, taskSummary, toolScopeFromArgs, toolScopeInput, unknownAgents } from "./tasks.js";
+import { engineOverrideFromArgs, engineOverrideInput, notReachedOf, taskLine, taskSummary, toolScopeFromArgs, toolScopeInput, unknownAgents } from "./tasks.js";
+import type { TaskSkip } from "@polpo-ai/core/task-skip";
 import { describeMissionCost, type MissionCost, type MissionCostSummary } from "@polpo-ai/core/mission-cost";
 
 export const MISSION_STATUSES = ["draft", "scheduled", "recurring", "active", "paused", "completed", "failed", "cancelled"] as const;
@@ -49,7 +50,7 @@ function costTag(spent: number | undefined, budget: number | undefined): string 
 
 const budgetParam = () => z.number().positive().max(1_000_000).optional()
   .describe("Spending limit in USD for the whole mission (all its tasks' runs, retries included): when reached, no new task starts and the mission pauses until it is raised or cleared");
-type TaskRow = { id: string; title: string; status: string; assignTo?: string; group?: string; missionId?: string; updatedAt?: string };
+type TaskRow = { id: string; title: string; status: string; assignTo?: string; group?: string; missionId?: string; updatedAt?: string; notReached?: TaskSkip; result?: unknown };
 
 /**
  * The latest run of a scheduled or recurring mission: its run number and its tasks (a run's task
@@ -77,15 +78,22 @@ const planTask = z.object({
   maxRetries: z.number().int().min(0).max(10).optional().describe("Retries after a failure"),
   maxDuration: z.number().positive().optional().describe("Stop it after this many milliseconds"),
   sideEffects: z.boolean().optional().describe("true if it does something irreversible: never retried automatically"),
+  ...engineOverrideInput,
   ...toolScopeInput,
 }).passthrough();
 
-/** A plan task's connectors / connector_tools / allowed_tools become its toolScope (the mission JSON field). */
+/**
+ * A plan task's connectors / connector_tools / allowed_tools become its toolScope, and effort /
+ * model its engineOverride (the mission JSON fields).
+ */
 function planTaskToDoc(t: Record<string, unknown>): Record<string, unknown> {
-  const { connectors, connector_tools, allowed_tools, ...rest } = t as Record<string, unknown> & Parameters<typeof toolScopeFromArgs>[0];
+  const { connectors, connector_tools, allowed_tools, effort, model, ...rest } = t as Record<string, unknown> & Parameters<typeof toolScopeFromArgs>[0] & { effort?: string; model?: string };
   const scope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
-  return scope ? { ...rest, toolScope: scope } : rest;
+  const engineOverride = engineOverrideFromArgs({ effort, model }, rest.engineOverride as Parameters<typeof engineOverrideFromArgs>[1]);
+  return { ...rest, ...(scope ? { toolScope: scope } : {}), ...(engineOverride ? { engineOverride } : {}) };
 }
+
+const ENGINE_OVERRIDE_HINT = "A task's effort is one of low, medium, high, xhigh, max, and its model must be one its agent's engine takes (polpo_agents_get shows the engine and model; \"provider:model\" with credentials on Polpo's engine).";
 
 const flowControl = z.object({
   name: z.string().min(1).describe("Its name"),
@@ -154,13 +162,17 @@ async function missionTasks(deps: McpDeps, missionId: string): Promise<TaskRow[]
   return (r.data as TaskRow[]).filter((t) => t.missionId === missionId);
 }
 
+/** Tasks per status; the ones a decision node left out (done without running) count as not_reached, not done. */
 function counts(tasks: TaskRow[]): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const t of tasks) out[t.status] = (out[t.status] ?? 0) + 1;
+  for (const t of tasks) {
+    const k = notReachedOf(t) ? "not_reached" : t.status;
+    out[k] = (out[k] ?? 0) + 1;
+  }
   return out;
 }
 
-const countText = (c: Record<string, number>) => Object.entries(c).map(([k, v]) => `${v} ${k}`).join(", ") || "no tasks yet";
+const countText = (c: Record<string, number>) => Object.entries(c).map(([k, v]) => `${v} ${k === "not_reached" ? "not reached" : k}`).join(", ") || "no tasks yet";
 
 function planOf(m: Mission): Record<string, unknown> | undefined {
   if (!m.data) return undefined;
@@ -246,7 +258,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
     const missing = await unknownAgents(deps, plan.tasks.map((t) => t.assignTo));
     if (missing) return fail(missing);
     const r = await apiSend(deps, "POST", "/missions", { data: valid.data, name, ...(goal ? { prompt: goal } : {}), status: "draft", ...(budget_usd !== undefined ? { budgetUsd: budget_usd } : {}) });
-    if (!r.ok) return apiError(r, "Creating the mission", r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
+    if (!r.ok) return apiError(r, "Creating the mission", r.code === "INVALID_ENGINE_OVERRIDE" ? ENGINE_OVERRIDE_HINT : r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
     const mission = r.data as Mission;
     if (run) {
       const ex = await apiSend(deps, "POST", `/missions/${enc(mission.id)}/execute`);
@@ -296,7 +308,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
     let mission = m.mission;
     if (Object.keys(body).length) {
       const r = await apiSend(deps, "PATCH", `/missions/${enc(id)}`, body);
-      if (!r.ok) return apiError(r, `Updating mission ${id}`, r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
+      if (!r.ok) return apiError(r, `Updating mission ${id}`, r.code === "INVALID_ENGINE_OVERRIDE" ? ENGINE_OVERRIDE_HINT : r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
       mission = r.data as Mission;
     }
     const { data: _d, ...rest } = mission;
@@ -403,7 +415,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
       if (!m.ok) return m.status === 404 ? notFound(id) : apiError(m, `Reading mission ${id}`);
       const tasks = await missionTasks(deps, id);
       const c = counts(tasks);
-      const done = c.done ?? 0;
+      const done = (c.done ?? 0) + (c.not_reached ?? 0); // finished: ran, or left out by a decision
       const waited = Math.round((Date.now() - started) / 100) / 10;
       const state = `${m.mission.status} ${JSON.stringify(c)}`;
       if (state !== last) { await progress(extra, done, tasks.length || undefined, `${m.mission.name}: ${m.mission.status}, ${countText(c)}`); last = state; }
@@ -452,7 +464,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
 
   // ── Playbooks: reusable mission templates ──
 
-  const playbookItem = z.object({ name: z.string(), description: z.string().optional(), parameters: z.array(looseObject).optional() }).passthrough();
+  const playbookItem = z.object({ name: z.string(), description: z.string().optional(), missionName: z.string().optional(), parameters: z.array(looseObject).optional() }).passthrough();
 
   tool("missions", "polpo_playbooks_list", {
     title: "List playbooks",
@@ -463,11 +475,11 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
   }, async ({ limit, cursor }) => {
     const r = await apiGet(deps, "/playbooks");
     if (!r.ok) return apiError(r, "Listing playbooks");
-    const all = ((r.data as Array<{ name: string; description?: string; parameters?: Array<Record<string, unknown>> }>) ?? [])
-      .map((p) => ({ name: p.name, ...(p.description ? { description: p.description } : {}), parameters: (p.parameters ?? []).map(({ name, description, type, required, default: def, enum: values }) => ({ name, description, type, required, default: def, enum: values })) }));
+    const all = ((r.data as Array<{ name: string; description?: string; missionName?: string; parameters?: Array<Record<string, unknown>> }>) ?? [])
+      .map((p) => ({ name: p.name, ...(p.description ? { description: p.description } : {}), ...(p.missionName ? { missionName: p.missionName } : {}), parameters: (p.parameters ?? []).map(({ name, description, type, required, default: def, enum: values }) => ({ name, description, type, required, default: def, enum: values })) }));
     const p = page(all, limit ?? 20, cursor);
     if (!p) return fail(BAD_CURSOR);
-    const lines = p.items.map((pb) => `- ${pb.name}${pb.description ? `: ${short(pb.description, 160)}` : ""}${pb.parameters.length ? `\n  params: ${pb.parameters.map((x) => `${String(x.name)}${x.required ? "*" : ""}`).join(", ")}` : ""}`);
+    const lines = p.items.map((pb) => `- ${pb.name}${pb.description ? `: ${short(pb.description, 160)}` : ""}${pb.missionName ? `\n  mission name: ${pb.missionName}` : ""}${pb.parameters.length ? `\n  params: ${pb.parameters.map((x) => `${String(x.name)}${x.required ? "*" : ""}`).join(", ")}` : ""}`);
     return ok(`${lines.join("\n") || "No playbooks."}${p.next_cursor ? `\n(more: cursor ${p.next_cursor})` : ""}`, p);
   });
 

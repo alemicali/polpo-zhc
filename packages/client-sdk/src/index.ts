@@ -6,6 +6,8 @@ export { POLPO_EVENT_NAMES } from "./client/event-names.js";
 export type { PolpoEventName } from "./client/event-names.js";
 export type { ConnectionStatus, EventSourceConfig } from "./client/event-source.js";
 export { PolpoApiError } from "./client/errors.js";
+export { taskSkip, taskSkipText, taskSkipLabel, isTaskNotReached, countTaskOutcomes } from "./client/task-skip.js";
+export type { TaskSkip } from "./client/task-skip.js";
 
 // ── Store ─────────────────────────────────────────────────────
 export { PolpoStore } from "./store/polpo-store.js";
@@ -26,6 +28,7 @@ export {
 export type {
   Task,
   TaskSlim,
+  TaskApprovalInfo,
   TaskStatus,
   TaskResult,
   TaskExpectation,
@@ -104,6 +107,9 @@ export type {
   AgentLinesChart,
   AgentLines,
   AgentTalksTo,
+  AgentNotifyChannel,
+  AgentNotifyChannels,
+  NotificationOrigin,
   AgentLinesMode,
   UpdateAgentRequest,
   UpdateSettingsRequest,
@@ -111,11 +117,26 @@ export type {
   TaskFilters,
   TasksPageRequest,
   TasksPageResponse,
+  TaskFacets,
+  TaskFacetBucket,
+  AgentSlim,
+  Counts,
+  CursorPage,
+  CursorPageRequest,
+  LogTailPage,
+  LogTailRequest,
+  MemoryOverview,
+  MemoryPreview,
   LogSession,
   LogEntry,
   RunActivityEntry,
   TaskRunContext,
   TaskToolScope,
+  TaskSandbox,
+  TaskEngineOverride,
+  TaskEngineEffort,
+  TaskPause,
+  ResumeTaskResult,
   TaskRunEngine,
   AgentCliEngine,
   CliAccount,
@@ -123,6 +144,16 @@ export type {
   TaskFailure,
   TaskFailureKind,
   Connector,
+  ConnectorScope,
+  ConnectorAccount,
+  ConnectorAccountCreateInput,
+  ConnectorAccountUpdateInput,
+  ConnectorAccountImportInput,
+  ConnectorAccountImportResult,
+  ConnectorConvertInput,
+  ConnectorIdentity,
+  ConnectorCreateInput,
+  ConnectorUpdateInput,
   ConnectorStatus,
   ConnectorTool,
   ConnectorToolPolicy,
@@ -158,6 +189,9 @@ export type {
   WhatsAppPreviewPayload,
   EmailPreviewPayload,
   VaultEntryMeta,
+  VaultEntryProvenance,
+  GenerateVaultLoginRequest,
+  GenerateVaultLoginResult,
   VaultPreviewPayload,
   AuthProfileStatus,
   AuthProfileType,
@@ -212,6 +246,11 @@ export type {
   SkillFileDiff,
   SkillVersionDiff,
   SkillRestoreResult,
+  SkillVersionBump,
+  SkillVersionState,
+  SkillVersionEvent,
+  SkillPublishResult,
+  SkillRollbackResult,
   AgentVersionBump,
   AgentFieldChange,
   AgentVersion,
@@ -239,6 +278,11 @@ export type {
   SendNotificationResult,
   ApprovalRequest,
   ApprovalStatus,
+  ApprovalContext,
+  ApprovalDecision,
+  ApprovalOption,
+  ApprovalAttachment,
+  ApprovalAttachmentKind,
   ScheduleEntry,
   QualityMetrics,
   PlaybookParameter,
@@ -304,10 +348,37 @@ export type {
   WaBusinessConversation,
   WaBusinessTemplate,
   WaBusinessSendResult,
+  WaBusinessPhoneInfo,
+  WaBizMediaKind,
+  WaBizMedia,
+  WaBizContext,
+  WaBizInteractiveHeader,
+  WaBizSharedContact,
+  WaBizOrderItem,
+  WaBizOutbound,
+  WaBizOutboundType,
+  WaBizTemplateInput,
+  WaBizFileInput,
+  WaBusinessTemplateButton,
+  WaBusinessTemplateComponent,
+  WaBusinessTemplateDefinition,
+  WaBusinessProfile,
+  WaBusinessBlockResult,
+  WaBusinessAnalyticsKind,
+  WaBusinessAnalyticsQuery,
+  WaBusinessPhoneAction,
+  WaBusinessWebhookOverride,
+  WaBusinessAccountEvent,
+  WaBusinessLiveEvent,
 } from "./client/types.js";
 
 export type { StoreState, PolpoStats, AssessmentProgressEntry, AssessmentCheckStatus } from "./store/types.js";
 export type { TaskFilter } from "./store/selectors.js";
+
+// Structured data
+export type {
+  DataTransactionExpectRows, DataTransactionStatement, DataTransactionRequest, DataTransactionStatementResult, DataTransactionResult,
+} from "./client/data-types.js";
 
 // Agent suites (tests and evals with mocks)
 export type {
@@ -321,13 +392,30 @@ export type {
   DiffSegment, BenchmarkCompareColumn, BenchmarkCaseComparison, BenchmarkProgressEvent, PlaygroundMocks, PlaygroundPane, PlaygroundPaneInput, PlaygroundExchange, PlaygroundSession, PlaygroundStreamEvent,
 } from "./client/agent-suite-types.js";
 export type {
+  ComputerControlHolder, ComputerTakeoverStatus,
+  ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
+  ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
+} from "./client/computer-types.js";
+export type {
+  ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
+  ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,
+  ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,
+  ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
+} from "./client/computer-image-types.js";
+export type {
   DecisionQuestionType, DecisionQuestion, DecisionFallbackModel, DecisionModelSetting, DecisionSettings, DecideRequest, DecisionAnswer, DecisionUsage, DecideResult,
   DecisionCallerKind, DecisionLogSummary, DecisionLogEntry, DecisionLogPage, DecisionStatus, DecisionNodeState, MissionDecision,
+  DecisionNodeOutcome, DecisionOutcome, DecisionListQuery, DecisionFacets,
 } from "./client/decision-types.js";
 export type {
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
 } from "./client/media-types.js";
+export type {
+  CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,
+  ExternalCost, ExternalCostReport, ExternalCostList, ExternalCostQuery, MissionBudget, CostBudget, ComputeRate, CostSettings, CostSettingsView,
+  CostSettingsUpdate, CostBudgetThresholdEvent, CostReportedEvent,
+} from "./client/cost-types.js";
 export type {
   CodingChatKind, CodingChatStatus, CodingChatErrorKind, CodingRiskCategory, CodingChatToolCall, CodingChatSegment, CodingChatUsage, CodingChatMessage,
   CodingChatApproval, CodingChatSession, CodingChatSummary, CodingChatCreateRequest, CodingChatAccountInfo, CodingChatEvent,
