@@ -32,6 +32,52 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-harness-switch-new-conversation",
+    date: "2026-11-29",
+    kind: "fixed",
+    title: "Un task spostato su un altro harness riparte pulito",
+    summary: "Se riassegni un task a un agente con un altro harness (per esempio da Claude Code a OpenCode) e lo fai continuare, riparte con una conversazione nuova invece di fallire in loop.",
+    body: [
+      "- Prima il task provava a riprendere la conversazione salvata dall'harness precedente, che il nuovo non può leggere: falliva con «Lifecycle state was produced by harness…» e si ritentava di continuo.",
+      "- Ora la conversazione si riprende solo sullo stesso harness; altrimenti il task riparte da capo con le istruzioni e la direzione che gli hai dato.",
+    ].join("\n"),
+  },
+  {
+    id: "2026-11-29-agents-answer-on-own-engine",
+    date: "2026-11-29",
+    kind: "fixed",
+    title: "Gli agenti rispondono agli altri agenti con il proprio motore",
+    summary: "Quando un agente chiede qualcosa a un agente su Claude Code, Codex o OpenCode, risponde quell'agente con il suo modello, i suoi strumenti e il suo budget, non più il modello di Polpo.",
+    body: [
+      "- La risposta è un turno dell'agente interpellato sul suo computer: può usare il suo browser e le sue skill, e la conversazione continua domanda dopo domanda.",
+      "- Valgono il suo limite di spesa e i suoi slot: se è occupato, la risposta aspetta uno slot libero e poi dice che è occupato.",
+      "- Se il suo motore non può rispondere, chi ha chiesto riceve l'errore: Polpo non risponde più al suo posto.",
+      "- **Costi**: ogni risposta compare sull'agente che ha risposto, con chi l'ha chiesta.",
+    ].join("\n"),
+  },
+  {
+    id: "2026-11-29-settings-save-single-reload",
+    date: "2026-11-29",
+    kind: "fixed",
+    title: "Salvare le impostazioni non appesantisce più la dashboard",
+    summary: "Un salvataggio (per esempio rinominare un account) ricarica la configurazione una volta sola e le pagine aperte non riscaricano più tutti i task.",
+    body: [
+      "- Prima ogni salvataggio ricaricava la configurazione due volte, e ogni scheda aperta riscaricava l'elenco di tutti i task solo per rileggere il nome del progetto.",
+      "- Ora la configurazione si ricarica una volta e la dashboard si aggiorna solo se è cambiato il nome o il branding.",
+    ].join("\n"),
+  },
+  {
+    id: "2026-11-29-opencode-loop-guard-budget",
+    date: "2026-11-29",
+    kind: "fixed",
+    title: "OpenCode non va più in loop, e il limite di spesa vale per tutti gli harness",
+    summary: "Un agente OpenCode che ripete la risposta finale viene fermato dopo 3 passi, e il limite di spesa dell'agente ora vale anche per OpenCode e Codex.",
+    body: [
+      "- **Blocco dei loop**: dopo 3 passi di fila senza strumenti (impostabile per agente, 0 lo disattiva) Polpo chiude il turno e tiene l'ultima risposta come risultato.",
+      "- **Limite di spesa**: prima lo applicava solo Claude Code. Ora Polpo lo controlla dopo ogni passo per ogni harness, contando anche quello che addebita il gateway; superato il limite, il task si ferma e non viene ritentato.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-pages-scroll",
     date: "2026-11-29",
     kind: "fixed",
