@@ -605,7 +605,10 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       // ── the session: resumed for a continuation of the task, else fresh ──
       const prior = store.get(key);
       // a chat resumes its conversation turn after turn; a task only for a continuation
-      const wantResume = (chat ? true : !!ctx.continuation) && !!prior?.sessionId && !!prior?.resumable;
+      // only a session of this same harness: a task moved to an agent on another harness (or an agent
+      // switched harness) starts a new conversation, since one harness can't resume another's state
+      const wantResume = (chat ? true : !!ctx.continuation) && !!prior?.sessionId && !!prior?.resumable
+        && (!prior.harness || prior.harness === engine.harness);
       let resumeFrom: HarnessResumeState | undefined = wantResume ? await store.loadResumeState(key) : undefined;
       if (!wantResume && prior) {
         // a new run of the task (not a continuation): a new conversation

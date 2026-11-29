@@ -181,6 +181,20 @@ describe("harness agents answer other agents on their harness", () => {
     expect(entries.map((e) => [e.agent, e.usd, e.caller, e.source])).toEqual([["nina", 0.04, "ada", "harness_chat"], ["nina", 0.06, "ada", "harness_chat"]]);
   });
 
+  it("a session another harness produced is never resumed: the next turn starts a new conversation", async () => {
+    const h = harness([answer("The lead is in Milan."), answer("Yes.")]);
+    const agents = talk(h);
+    await agents.askAndWait({ agent: "ada", chain: [] }, "nina", "Where is the lead based?");
+    // the stored conversation came from another harness (the agent was moved or switched harness)
+    const store = new HarnessSessionStore(polpoDir);
+    const [rec] = store.list();
+    await store.update(rec!.key, (cur) => ({ ...cur!, harness: "opencode" } as any));
+    const second = await agents.askAndWait({ agent: "ada", chain: [] }, "nina", "Are you sure?");
+    expect(second.answer).toBe("Yes.");
+    expect(h.created[1].resumeFrom).toBeUndefined();
+    expect(h.created[1].sessionId).toBeUndefined();
+  });
+
   it("the prompt: who asks and the question; a conversation the runtime lost comes as text", async () => {
     const h = harness([answer("ok")]);
     const prompts = h.prompts;
