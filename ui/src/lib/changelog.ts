@@ -32,6 +32,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-pages-scroll",
+    date: "2026-11-29",
+    kind: "fixed",
+    title: "Tutte le pagine scorrono fino in fondo",
+    summary: "Computers mostra tutti i computer (anche 45 e più) e ogni pagina scorre fino all'ultima riga, su desktop e su telefono.",
+    body: [
+      "- **Computers**: l'elenco si fermava al bordo della finestra e i computer sotto non si vedevano; ora la pagina scorre e mostra tutti i computer. La ricerca e i filtri cercano su tutti.",
+      "- **Ogni pagina scorre**: Benchmarks e Playground non scorrevano affatto; Approvals, Missions, Notifications, Playbooks, Schedules, Skills e Impostazioni (con tutte le sue sezioni) ora scorrono come un'unica pagina, così su telefono le intestazioni scorrono via e lasciano spazio all'elenco. Lo stesso per Computers, Images, Connectors, Costs, Decisions, Media, Triggers, Dashboard e Novità.",
+      "- **Setup e accesso** scorrono anche su schermi bassi; in Company Brain la scheda Access scorre con molti agenti.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-user-markdown-task-tabs",
     date: "2026-11-29",
     kind: "improved",

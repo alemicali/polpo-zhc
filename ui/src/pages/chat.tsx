@@ -170,6 +170,7 @@ import {
 } from "@/hooks/use-chat-room";
 import { ORCHESTRATOR_MEMBER_ID, type RoomInput } from "@/lib/rooms-api";
 import { createLocalCache } from "@/lib/chat-navigation";
+import { PageFill } from "@/components/layout/page-scroll";
 
 const MissionPreviewDialog = lazy(() =>
   import("@/components/mission-preview-dialog").then((module) => ({ default: module.MissionPreviewDialog })),
@@ -3850,7 +3851,7 @@ export function ChatPage({ compact, embedded }: { compact?: boolean; embedded?: 
   const activeThreadId = activeRoomId ? null : sessionId;
 
   return (
-    <div className="relative flex flex-1 min-h-0">
+    <PageFill className="relative flex-row">
       {/* Compact mode: sidebar replaces the entire chat area */}
       {compact && sidebarOpen ? (
         <SessionSidebar
@@ -3979,7 +3980,7 @@ export function ChatPage({ compact, embedded }: { compact?: boolean; embedded?: 
           await renameSession(id, title);
         }}
       />
-    </div>
+    </PageFill>
   );
 }
 

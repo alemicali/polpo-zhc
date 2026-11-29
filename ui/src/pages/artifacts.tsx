@@ -26,6 +26,7 @@ import { ArtifactTemplates } from "@/components/artifacts/artifact-templates";
 import { ArtifactsGrid } from "@/components/artifacts/artifacts-grid";
 import { ArtifactDetail } from "@/components/artifacts/artifact-detail";
 import { ArtifactDropZone, ArtifactUploadButton } from "@/components/artifacts/artifact-upload";
+import { PageFill } from "@/components/layout/page-scroll";
 import {
   ArtifactsPreviewLayout, ArtifactsTable, type ArtifactRowInfo,
 } from "@/components/artifacts/artifacts-browser";
@@ -174,107 +175,109 @@ function ArtifactGallery() {
   const filtered = q.trim() !== "" || filter !== "all" || pinnedOnly || days !== 0;
 
   return (
-    <ArtifactDropZone onUploaded={() => void load()} className={cn("mx-auto flex h-full min-h-0 w-full flex-col gap-3", layout === "preview" ? "max-w-[86rem]" : "max-w-5xl")}>
-      <h1 className="mb-1 flex items-center gap-2 font-heading text-2xl font-semibold tracking-tight">Artifacts <BetaBadge /></h1>
-      <div className="flex flex-wrap items-center gap-2">
-        <Tabs value={mine ? "mine" : "all"} onValueChange={value => {
-          const next = new URLSearchParams(params);
-          next.delete("selected");
-          if (value === "mine") next.set("owner", "me"); else next.delete("owner");
-          setActive(-1);
-          setParams(next);
-        }} className="max-w-full overflow-x-auto">
-          <TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="mine">Yours</TabsTrigger></TabsList>
-        </Tabs>
-        <div className="ml-auto flex items-center gap-1.5">
-          <ArtifactUploadButton onUploaded={() => void load()} />
-          <Button ref={searchTrigger} size="icon-sm" variant="ghost" aria-label="Search artifacts" title="Search artifacts"
-            aria-expanded={searchOpen} aria-controls={searchOpen ? "artifact-search" : undefined} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}>
-            <Search className="size-4" />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon-sm" variant={filter === "all" && !pinnedOnly && !days ? "ghost" : "secondary"} aria-label="Filter and sort" title="Filter and sort">
-                <ListFilter className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>Sort by</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuRadioGroup value={`${sort.key}:${sort.dir}`} onValueChange={(value) => {
-                    const next = SORTS.find((option) => `${option.key}:${option.dir}` === value);
-                    if (next) { setSort({ key: next.key, dir: next.dir }); setActive(-1); }
-                  }}>
-                    {SORTS.map(({ key, dir, label }) => <DropdownMenuRadioItem key={`${key}:${dir}`} value={`${key}:${dir}`}>{label}</DropdownMenuRadioItem>)}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>Type</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuRadioGroup value={format ?? filter} onValueChange={changeFormat}>
-                    {FILTERS.map(({ value, label }) => <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>)}
-                    {WORKSPACE_FILTERS.map(({ value, label }) => <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>)}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>Updated</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuRadioGroup value={String(days)} onValueChange={(value) => { setDays(Number(value)); setActive(-1); }}>
-                    {DATE_FILTERS.map(({ days, label }) => <DropdownMenuRadioItem key={days} value={String(days)}>{label}</DropdownMenuRadioItem>)}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuSeparator />
-              <DropdownMenuCheckboxItem checked={pinnedOnly} onCheckedChange={(checked) => { setPinnedOnly(checked); setActive(-1); }}>
-                Pinned only
-              </DropdownMenuCheckboxItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <SegmentedControl value={layout} onValueChange={setLayout} size="sm" aria-label="Layout">
-            <ToggleGroupItem value="table" aria-label="List" title="List view"><List className="size-3.5" /></ToggleGroupItem>
-            <ToggleGroupItem value="grid" aria-label="Grid" title="Grid view"><LayoutGrid className="size-3.5" /></ToggleGroupItem>
-            <ToggleGroupItem value="preview" aria-label="Preview" title="Split preview"><PanelRight className="size-3.5" /></ToggleGroupItem>
-          </SegmentedControl>
-        </div>
-        {searchOpen && (
-          <div id="artifact-search" className="relative w-full sm:ml-auto sm:w-72">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
-            <Input ref={search} type="search" value={q}
-              onChange={(event) => { setQ(event.target.value); setActive(-1); }}
-              onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeSearch(); } }}
-              aria-label="Find an artifact" placeholder="Search by name or type" className="h-8 min-w-0 pl-8 pr-9 text-sm [&::-webkit-search-cancel-button]:hidden" />
-            <Button type="button" size="icon-sm" variant="ghost" className="absolute right-0.5 top-0.5 size-7" aria-label="Close search" onClick={closeSearch}>
-              <X className="size-3.5" />
+    <PageFill>
+      <ArtifactDropZone onUploaded={() => void load()} className={cn("mx-auto flex h-full min-h-0 w-full flex-col gap-3", layout === "preview" ? "max-w-[86rem]" : "max-w-5xl")}>
+        <h1 className="mb-1 flex items-center gap-2 font-heading text-2xl font-semibold tracking-tight">Artifacts <BetaBadge /></h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <Tabs value={mine ? "mine" : "all"} onValueChange={value => {
+            const next = new URLSearchParams(params);
+            next.delete("selected");
+            if (value === "mine") next.set("owner", "me"); else next.delete("owner");
+            setActive(-1);
+            setParams(next);
+          }} className="max-w-full overflow-x-auto">
+            <TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="mine">Yours</TabsTrigger></TabsList>
+          </Tabs>
+          <div className="ml-auto flex items-center gap-1.5">
+            <ArtifactUploadButton onUploaded={() => void load()} />
+            <Button ref={searchTrigger} size="icon-sm" variant="ghost" aria-label="Search artifacts" title="Search artifacts"
+              aria-expanded={searchOpen} aria-controls={searchOpen ? "artifact-search" : undefined} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}>
+              <Search className="size-4" />
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon-sm" variant={filter === "all" && !pinnedOnly && !days ? "ghost" : "secondary"} aria-label="Filter and sort" title="Filter and sort">
+                  <ListFilter className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Sort by</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={`${sort.key}:${sort.dir}`} onValueChange={(value) => {
+                      const next = SORTS.find((option) => `${option.key}:${option.dir}` === value);
+                      if (next) { setSort({ key: next.key, dir: next.dir }); setActive(-1); }
+                    }}>
+                      {SORTS.map(({ key, dir, label }) => <DropdownMenuRadioItem key={`${key}:${dir}`} value={`${key}:${dir}`}>{label}</DropdownMenuRadioItem>)}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Type</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={format ?? filter} onValueChange={changeFormat}>
+                      {FILTERS.map(({ value, label }) => <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>)}
+                      {WORKSPACE_FILTERS.map(({ value, label }) => <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>)}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Updated</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={String(days)} onValueChange={(value) => { setDays(Number(value)); setActive(-1); }}>
+                      {DATE_FILTERS.map(({ days, label }) => <DropdownMenuRadioItem key={days} value={String(days)}>{label}</DropdownMenuRadioItem>)}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem checked={pinnedOnly} onCheckedChange={(checked) => { setPinnedOnly(checked); setActive(-1); }}>
+                  Pinned only
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <SegmentedControl value={layout} onValueChange={setLayout} size="sm" aria-label="Layout">
+              <ToggleGroupItem value="table" aria-label="List" title="List view"><List className="size-3.5" /></ToggleGroupItem>
+              <ToggleGroupItem value="grid" aria-label="Grid" title="Grid view"><LayoutGrid className="size-3.5" /></ToggleGroupItem>
+              <ToggleGroupItem value="preview" aria-label="Preview" title="Split preview"><PanelRight className="size-3.5" /></ToggleGroupItem>
+            </SegmentedControl>
           </div>
+          {searchOpen && (
+            <div id="artifact-search" className="relative w-full sm:ml-auto sm:w-72">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
+              <Input ref={search} type="search" value={q}
+                onChange={(event) => { setQ(event.target.value); setActive(-1); }}
+                onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeSearch(); } }}
+                aria-label="Find an artifact" placeholder="Search by name or type" className="h-8 min-w-0 pl-8 pr-9 text-sm [&::-webkit-search-cancel-button]:hidden" />
+              <Button type="button" size="icon-sm" variant="ghost" className="absolute right-0.5 top-0.5 size-7" aria-label="Close search" onClick={closeSearch}>
+                <X className="size-3.5" />
+              </Button>
+            </div>
+          )}
+        </div>
+        <ArtifactTemplates />
+        {loadError ? (
+          <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+            <p>Couldn't load artifacts.</p>
+            <Button size="sm" variant="outline" onClick={() => { setLoadError(false); void load(); }}>Retry</Button>
+          </div>
+        ) : items === null ? (
+          <div className="min-h-0 flex-1"><ArtifactPreparation /></div>
+        ) : shown.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
+            <Sparkles className="h-6 w-6" />
+            <p>{filtered ? "No artifacts match." : "No artifacts yet."}</p>
+            {!filtered && <p className="max-w-sm text-xs">Choose a template above, drop files here to upload them, or ask {product} to create an artifact.</p>}
+          </div>
+        ) : layout === "grid" ? (
+          <ArtifactsGrid items={shown} info={info} actions={actions} now={now} />
+        ) : layout === "table" ? (
+          <ArtifactsTable items={shown} info={info} sort={sort} now={now} actions={actions}
+            onSort={(key) => setSort((s) => nextArtifactSort(s, key))} active={active} setActive={setActive} />
+        ) : (
+          <ArtifactsPreviewLayout items={shown} selectedId={selectedId} onSelect={select} info={info} actions={actions} now={now}
+            preview={selectedId ? <ArtifactDetail key={selectedId} id={selectedId} embedded onDeleted={() => void load()} /> : null} />
         )}
-      </div>
-      <ArtifactTemplates />
-      {loadError ? (
-        <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
-          <p>Couldn't load artifacts.</p>
-          <Button size="sm" variant="outline" onClick={() => { setLoadError(false); void load(); }}>Retry</Button>
-        </div>
-      ) : items === null ? (
-        <div className="min-h-0 flex-1"><ArtifactPreparation /></div>
-      ) : shown.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
-          <Sparkles className="h-6 w-6" />
-          <p>{filtered ? "No artifacts match." : "No artifacts yet."}</p>
-          {!filtered && <p className="max-w-sm text-xs">Choose a template above, drop files here to upload them, or ask {product} to create an artifact.</p>}
-        </div>
-      ) : layout === "grid" ? (
-        <ArtifactsGrid items={shown} info={info} actions={actions} now={now} />
-      ) : layout === "table" ? (
-        <ArtifactsTable items={shown} info={info} sort={sort} now={now} actions={actions}
-          onSort={(key) => setSort((s) => nextArtifactSort(s, key))} active={active} setActive={setActive} />
-      ) : (
-        <ArtifactsPreviewLayout items={shown} selectedId={selectedId} onSelect={select} info={info} actions={actions} now={now}
-          preview={selectedId ? <ArtifactDetail key={selectedId} id={selectedId} embedded onDeleted={() => void load()} /> : null} />
-      )}
-    </ArtifactDropZone>
+      </ArtifactDropZone>
+    </PageFill>
   );
 }

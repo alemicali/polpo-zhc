@@ -37,6 +37,7 @@ import { useSkills, useAgents } from "@polpo-ai/react";
 import type { SkillWithAssignment, Team } from "@polpo-ai/react";
 import { cn } from "@/lib/utils";
 import { SkillUploadDialog } from "@/components/skills/skill-upload-dialog";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 // ── Helpers ──
 
@@ -608,7 +609,7 @@ export function SkillsPage() {
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageScroll className="gap-4">
       {/* ── Summary bar ── */}
       <div className="flex items-center gap-3 rounded-lg border border-border/40 bg-card/80 backdrop-blur-surface px-3 py-2 shrink-0">
         <div className="flex items-center gap-4">
@@ -777,7 +778,7 @@ export function SkillsPage() {
       )}
 
       {/* ── Results ── */}
-      <div className="flex-1 overflow-auto pb-bottom-nav lg:pb-2">
+      <div className="pb-bottom-nav lg:pb-2">
         {filtered.length > 0 ? (
           view === "list" ? (
             <div className="space-y-1.5">
@@ -810,6 +811,6 @@ export function SkillsPage() {
         )}
       </div>
       <SkillUploadDialog open={uploadOpen} onOpenChange={setUploadOpen} />
-    </div>
+    </PageScroll>
   );
 }

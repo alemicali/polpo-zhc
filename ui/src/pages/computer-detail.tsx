@@ -40,6 +40,7 @@ import {
   type Computer, type ComputerDetail, type ComputerEgress,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 const COMPUTER_EVENTS = ["computer:changed"];
 
@@ -272,7 +273,7 @@ export function ComputerDetailPage() {
   );
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-4 overflow-y-auto p-4 pb-bottom-nav sm:p-6 lg:pb-6" data-testid="computer-page">
+    <PageScroll className="mx-auto max-w-6xl gap-4 p-4 pb-bottom-nav sm:p-6 lg:pb-6" data-testid="computer-page">
       <Link to="/computers" className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-3.5 w-3.5" /> Computers
       </Link>
@@ -466,6 +467,6 @@ export function ComputerDetailPage() {
         />
       )}
       <ComputerConfirmDialog pending={pending} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />
-    </div>
+    </PageScroll>
   );
 }

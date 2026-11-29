@@ -38,6 +38,7 @@ import type { Provider } from "@/components/shared/provider-auth";
 import { ModelPicker } from "@/components/shared/model-picker";
 import { LocalModelStep, NoToolsBadge, type LocalProviderChoice } from "@/components/setup/local-model-step";
 import { productName, useInstanceBranding } from "@/lib/branding";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 // ── Types ──
 
@@ -768,7 +769,7 @@ export function SetupPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="flex h-dvh items-center justify-center bg-background">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
@@ -777,7 +778,7 @@ export function SetupPage() {
   // Guard: if already initialized, don't show setup wizard
   if (alreadyInitialized) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="flex h-dvh items-center justify-center bg-background">
         <Card className="max-w-md w-full">
           <CardContent className="pt-6 pb-6 px-6 text-center space-y-4">
             <div className="h-12 w-12 rounded-pill bg-success/15 flex items-center justify-center mx-auto">
@@ -797,7 +798,7 @@ export function SetupPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col">
+    <PageScroll className="h-dvh bg-background">
       {/* Subtle gradient background */}
       <div className="fixed inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-primary/[0.03] via-transparent to-transparent pointer-events-none" />
 
@@ -954,6 +955,6 @@ export function SetupPage() {
           </p>
         </div>
       </div>
-    </div>
+    </PageScroll>
   );
 }

@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { ChangelogTimeline } from "@/components/whats-new/changelog-timeline";
 import { markAllChangelogSeen, useChangelogUnreadSnapshot } from "@/hooks/use-whats-new";
 import { CHANGELOG } from "@/lib/changelog";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 export function ChangelogPage() {
   const navigate = useNavigate();
@@ -23,7 +24,7 @@ export function ChangelogPage() {
   }, []);
 
   return (
-    <div className="flex-1 min-h-0 overflow-auto pb-bottom-nav lg:pb-0">
+    <PageScroll className="pb-bottom-nav lg:pb-0">
       <div className="mx-auto w-full max-w-3xl">
         {/* Hero */}
         <header className="relative isolate mb-8 overflow-hidden rounded-xl border border-primary/20 bg-card/70 px-5 py-6 sm:px-6">
@@ -39,7 +40,7 @@ export function ChangelogPage() {
 
         <ChangelogTimeline entries={CHANGELOG} unreadIds={unreadIds} focusId={focusId} onAction={(to) => navigate(to)} />
       </div>
-    </div>
+    </PageScroll>
   );
 }
 

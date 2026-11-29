@@ -327,6 +327,24 @@ test("search narrows the rows; the count says how many match", async () => {
   expect(document.body.textContent).toContain("No computer matches.");
 });
 
+test("45 computers: every row is there, the page scrolls itself and search covers all of them", async () => {
+  installFetch();
+  const many = Array.from({ length: 45 }, (_, i) => box({ id: `pc-${i}`, name: `Machine ${String(i).padStart(2, "0")}`, status: "stopped" }));
+  server.computers = [HOST, ...many];
+  await render();
+  expect(document.querySelectorAll('[data-testid^="computer-row-"]')).toHaveLength(46);
+  expect($('[data-testid="computers-count"]')!.textContent).toBe("46 computers");
+  // the outlet is a fixed, overflow-hidden box: the page is the scroll container and the table never shrinks to fit it
+  const page = $('[data-page-root]')!;
+  expect(page.getAttribute("data-page-root")).toBe("scroll");
+  expect(page.className).toMatch(/\boverflow-y-auto\b/);
+  expect(page.className).toContain("*:shrink-0");
+  expect(page.contains($('[data-testid="computers-table"]'))).toBe(true);
+  await type($<HTMLInputElement>('input[aria-label="Search computers"]')!, "Machine 44");
+  expect(document.querySelectorAll('[data-testid^="computer-row-"]')).toHaveLength(1);
+  expect($('[data-testid="computer-row-pc-44"]')).not.toBeNull();
+});
+
 test("create a computer from the dialog", async () => {
   installFetch();
   server.computers = [HOST];

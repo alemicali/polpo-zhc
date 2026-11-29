@@ -59,6 +59,7 @@ import { AgentMemoryTab } from "@/components/agents/agent-memory-tab";
 import { AgentVersionsTab, AgentVersionBadges } from "@/components/agents/agent-versions-tab";
 import { AgentTestsTab } from "@/components/agents/agent-tests-tab";
 import { AgentSuitesTab } from "@/components/agents/agent-suites-tab";
+import { PageFill } from "@/components/layout/page-scroll";
 
 // ── Breadcrumb ──
 
@@ -340,13 +341,13 @@ function AgentDetailInner() {
   if (error || !agent) return <AgentDetailError />;
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 min-w-0 gap-4">
+    <PageFill className="gap-4">
       <AgentBreadcrumb />
       <div className="flex flex-1 min-h-0 min-w-0 gap-6">
         <AgentDetailSidebar />
         <AgentDetailContent />
       </div>
-    </div>
+    </PageFill>
   );
 }
 

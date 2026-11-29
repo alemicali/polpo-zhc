@@ -11,6 +11,7 @@ import { artifactStreamArgs } from "@/lib/artifact-stream-text";
 import { liveArtifactKind, projectLiveArtifact, type LiveArtifactKind } from "@/lib/artifact-stream";
 import { ArtifactPreparation } from "./artifact-preparation";
 import { ArtifactLiveWorkspace } from "./artifact-live-workspace";
+import { PageFill } from "@/components/layout/page-scroll";
 
 const labels: Record<LiveArtifactKind, string> = {
   doc: "document", slides: "presentation", sheets: "spreadsheet", design: "design", motion: "animation",
@@ -64,10 +65,12 @@ export function ArtifactGenerationPage() {
   const tool = messages.flatMap(message => message.toolCalls ?? []).find(call => call.id === toolId);
   const id = tool?.state === "completed" ? artifactIdOf(tool.result) : undefined;
   if (id) return <Navigate to={`/artifacts/${encodeURIComponent(id)}`} replace />;
-  if (isLoading && tool && (tool.state === "preparing" || tool.state === "calling")) return <ArtifactGeneration tool={tool} expanded />;
-  if (!tool && (messagesLoading || isLoading)) return <ArtifactPreparation />;
-  return <div className="m-auto space-y-2 text-center text-sm">
-    <p>{tool?.state === "error" ? "Artifact generation failed." : "This live preview has ended."}</p>
-    <Link to="/artifacts" className="underline">Back to artifacts</Link>
-  </div>;
+  return <PageFill>
+    {isLoading && tool && (tool.state === "preparing" || tool.state === "calling") ? <ArtifactGeneration tool={tool} expanded />
+      : !tool && (messagesLoading || isLoading) ? <ArtifactPreparation />
+      : <div className="m-auto space-y-2 text-center text-sm">
+        <p>{tool?.state === "error" ? "Artifact generation failed." : "This live preview has ended."}</p>
+        <Link to="/artifacts" className="underline">Back to artifacts</Link>
+      </div>}
+  </PageFill>;
 }

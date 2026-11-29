@@ -31,6 +31,7 @@ import {
   type Computer, type ComputerSortKey, type ComputerStatus,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 const SORT_OPTIONS: { value: ComputerSortKey; label: string }[] = [
   { value: "status", label: "Status" },
@@ -92,7 +93,7 @@ export function ComputersPage() {
   const askDelete = (c: Computer) => setPending({ computer: c, what: "delete" });
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-4 overflow-y-auto p-4 pb-bottom-nav sm:p-6 lg:pb-6">
+    <PageScroll className="mx-auto max-w-6xl gap-4 p-4 pb-bottom-nav sm:p-6 lg:pb-6">
       <PageHeader
         title="Computers"
         icon={Monitor}
@@ -210,6 +211,6 @@ export function ComputersPage() {
       )}
 
       <ComputerConfirmDialog pending={pending} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />
-    </div>
+    </PageScroll>
   );
 }

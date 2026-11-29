@@ -18,6 +18,7 @@ import { BenchmarkRunView } from "@/components/benchmarks/benchmark-run-view";
 import { formatUsd } from "@/lib/agent-suites";
 import { benchmarkIsLive, blankBenchmark } from "@/lib/benchmarks";
 import { cn } from "@/lib/utils";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -57,7 +58,7 @@ export function BenchmarksPage() {
   };
 
   return (
-    <div className="flex flex-1 flex-col gap-4 pb-bottom-nav lg:pb-4" data-testid="benchmarks-page">
+    <PageScroll className="gap-4 pb-bottom-nav lg:pb-4" data-testid="benchmarks-page">
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-sm font-medium"><Gauge className="h-4 w-4 text-muted-foreground" /> Benchmarks</p>
@@ -138,6 +139,6 @@ export function BenchmarksPage() {
       <ConfirmDialog open={deleting !== null} onOpenChange={(o) => { if (!o) setDeleting(null); }}
         title={`Delete ${deleting?.name ?? ""}?`} description="The benchmark is deleted; its past runs stay in the list." confirmLabel="Delete" destructive
         onConfirm={() => { const d = deleting; setDeleting(null); if (d) void bench.remove(d.id).catch((e) => toast.error((e as Error).message)); }} />
-    </div>
+    </PageScroll>
   );
 }

@@ -29,6 +29,7 @@ import { AddAgentDialog, AddTeamDialog } from "@/components/agents/agents-dialog
 import { ListView } from "@/components/agents/agents-list-view";
 import { OrgChartView } from "@/components/agents/agents-org-chart";
 import { cn } from "@/lib/utils";
+import { PageFill } from "@/components/layout/page-scroll";
 
 // ─── Toolbar ─────────────────────────────────────────────
 
@@ -151,11 +152,11 @@ function AgentsPageInner() {
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 min-w-0 gap-3 sm:gap-4">
+    <PageFill className="gap-3 sm:gap-4">
       <SummaryHeader />
       <Toolbar />
       <AgentsContent />
-    </div>
+    </PageFill>
   );
 }
 

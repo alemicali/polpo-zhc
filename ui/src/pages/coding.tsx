@@ -40,6 +40,7 @@ import { EmptyWorkspaceQuickStart } from "./coding/empty-quickstart";
 import { useCodingSettings } from "./coding/coding-settings";
 import { useLocalState } from "./coding/use-local-state";
 import type { CodingTerminal } from "./coding/types";
+import { PageFill } from "@/components/layout/page-scroll";
 
 type TerminalStatus = {
   enabled: boolean;
@@ -182,7 +183,7 @@ export function CodingPage() {
     && (t.cwdOverride || "") === (activeTerminal.cwdOverride || "") && (t.branch || "") === (activeTerminal.branch || "");
 
   return (
-    <div ref={surfaceRef} className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background text-foreground">
+    <PageFill ref={surfaceRef} className="bg-background text-foreground">
       <Sheet open={sessionsOpen} onOpenChange={setSessionsOpen}>
         <SheetContent side="left" className="flex w-80 max-w-[90vw] flex-col gap-0 p-0" data-testid="coding-sessions-sheet">
           <SheetHeader className="border-b border-border/70 px-3 py-2.5">
@@ -329,7 +330,7 @@ export function CodingPage() {
           )}
         </ResizablePanelGroup>
       </div>
-    </div>
+    </PageFill>
   );
 }
 

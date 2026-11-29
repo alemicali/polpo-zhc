@@ -35,6 +35,7 @@ import {
 } from "@/hooks/use-data";
 import { agentColor } from "@/lib/agent-colors";
 import { cn } from "@/lib/utils";
+import { PageFill } from "@/components/layout/page-scroll";
 
 export function DataPage() {
   const registry = useDataSources();
@@ -49,7 +50,7 @@ export function DataPage() {
 
   if (registry.loading) return <DataLoading label="Loading data sources…" />;
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <PageFill className="bg-background">
       {registry.error && <div role="alert" className="mb-3 rounded-card border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{registry.error}</div>}
       {sourceId && !source ? (
         <DataError title="Data source not found" message={`There is no data source "${sourceId}". It may have been deleted.`}>
@@ -61,7 +62,7 @@ export function DataPage() {
         <SourcesList registry={registry} views={views.views} onOpen={(id) => open(id)} onAdd={() => setCreating(true)} />
       )}
       <NewSourceDialog open={creating} registry={registry} onClose={() => setCreating(false)} onCreated={(created) => { setCreating(false); open(created.id); }} />
-    </div>
+    </PageFill>
   );
 }
 

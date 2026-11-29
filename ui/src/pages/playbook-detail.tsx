@@ -33,6 +33,7 @@ import {
 import { parseMissionData, type MissionTaskDef } from "@/lib/mission-data";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelWithEngine } from "@/components/shared/model-with-engine";
+import { PageFill } from "@/components/layout/page-scroll";
 
 // ── Parameter detail card ──
 
@@ -143,7 +144,7 @@ export function PlaybookDetailPage() {
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageFill className="gap-4">
       {/* Header */}
       <div className="flex items-center gap-3 shrink-0">
         <Button variant="ghost" size="sm" onClick={() => navigate("/playbooks")} className="shrink-0">
@@ -341,6 +342,6 @@ export function PlaybookDetailPage() {
           </ScrollArea>
         </TabsContent>
       </Tabs>
-    </div>
+    </PageFill>
   );
 }

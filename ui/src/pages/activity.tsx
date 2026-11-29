@@ -58,6 +58,7 @@ import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import { productName, useInstanceBranding } from "@/lib/branding";
 import { JsonBlock } from "@/components/json-block";
+import { PageFill } from "@/components/layout/page-scroll";
 
 // ── Event categories ──
 
@@ -1105,7 +1106,7 @@ function EventsPageInner() {
   );
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageFill className="gap-4">
       {/* Header: mode switch + connection status */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -1169,7 +1170,7 @@ function EventsPageInner() {
       ) : (
         <HistoryView />
       )}
-    </div>
+    </PageFill>
   );
 }
 

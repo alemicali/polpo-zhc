@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/shared/page-header";
 import { mediaCallerText } from "@/lib/media";
 import { cn } from "@/lib/utils";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 const selectClass = "h-8 rounded-md border bg-transparent px-2 text-xs";
 const SIZES = ["auto", "1024x1024", "1536x1024", "1024x1536"];
@@ -115,7 +116,7 @@ export function MediaPage() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
+    <PageScroll className="gap-4 p-4 sm:p-6">
       <PageHeader title="Media" icon={Images}
         description="Images generated and edited with the instance's image model, by people, agents, missions, MCP clients and Polpo's chat — each with its prompt, model, cost and who asked."
         actions={<Button size="sm" variant="outline" asChild><Link to="/config?section=media"><Settings2 className="h-3.5 w-3.5" /> Settings</Link></Button>} />
@@ -149,6 +150,6 @@ export function MediaPage() {
           </div>
         ))}
       </section>
-    </div>
+    </PageScroll>
   );
 }

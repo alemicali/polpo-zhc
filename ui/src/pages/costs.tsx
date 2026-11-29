@@ -31,6 +31,7 @@ import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartToo
 import { PageHeader } from "@/components/shared/page-header";
 import { cn } from "@/lib/utils";
 import { BILLING_LABELS, BREAKDOWN_TABS, costUsd, parseUsdInput, periodLabel, rowAmount, SPLIT_TABS, tokensText, type RangeChoice, type SplitBy } from "@/lib/costs";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 /** The metered kinds in a fixed order (their colour follows the kind, never its rank), the compute estimate last. */
 const trendConfig = {
@@ -461,7 +462,7 @@ export function CostsPage() {
   };
   const t = summary?.totals;
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6" data-testid="costs-page">
+    <PageScroll className="gap-4 p-4 sm:p-6" data-testid="costs-page">
       <PageHeader title="Costs" icon={Coins} description="Where the money goes: task runs, chats, media and external services, with subscriptions and compute estimates kept apart." />
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedControl size="sm" aria-label="Period" value={choice} onValueChange={setRange}>
@@ -503,6 +504,6 @@ export function CostsPage() {
           <Computers summary={summary} />
         </>
       )}
-    </div>
+    </PageScroll>
   );
 }

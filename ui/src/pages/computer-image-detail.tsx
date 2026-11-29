@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { ComputerImageRecipeEditor } from "@/components/computer-images/image-recipe-editor";
 import { ComputerImageVersionsPanel, PublishImageDialog } from "@/components/computer-images/image-versions-panel";
 import { ComputerImageBuildsPanel } from "@/components/computer-images/image-builds-panel";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 export function ComputerImageDetailPage() {
   const { id = "" } = useParams();
@@ -42,7 +43,7 @@ export function ComputerImageDetailPage() {
   const production = image.state.production?.semver;
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-5xl flex-col gap-4 overflow-y-auto p-4 pb-bottom-nav sm:p-6 lg:pb-6" data-testid="computer-image-page">
+    <PageScroll className="mx-auto max-w-5xl gap-4 p-4 pb-bottom-nav sm:p-6 lg:pb-6" data-testid="computer-image-page">
       <PageHeader
         title={image.draft.name}
         icon={Layers}
@@ -108,6 +109,6 @@ export function ComputerImageDetailPage() {
           }
         })()}
       />
-    </div>
+    </PageScroll>
   );
 }

@@ -62,6 +62,7 @@ import {
 import { apiUrl, config } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import { syncCodingState, type PersistedCodingState } from "./coding/use-coding-state";
+import { PageFill } from "@/components/layout/page-scroll";
 
 type PreviewTarget = {
   port: number;
@@ -717,7 +718,7 @@ export function BrowserPage() {
   const showParentHighlight = inspecting && !bridgeReady ? hoveredNode : null;
 
   return (
-    <section className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background">
+    <PageFill className="bg-background">
       <div className="flex min-h-10 shrink-0 items-center gap-1 border-b border-border/70 bg-background px-1.5 py-1">
         <Tabs
           value={surface}
@@ -1140,7 +1141,7 @@ export function BrowserPage() {
           </div>
         </DialogContent>
       </Dialog>
-    </section>
+    </PageFill>
   );
 }
 

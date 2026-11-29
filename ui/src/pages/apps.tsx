@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { apiUrl, config } from "@/lib/config";
 import { useApps, type AppDeployment, type AppDomain, type AppEnvironment, type AppInput, type AppRuntime, type AppService, type RegisteredApp } from "@/hooks/use-apps";
 import { productName, useInstanceBranding } from "@/lib/branding";
+import { PageFill } from "@/components/layout/page-scroll";
 
 const emptyApp = (): AppInput => ({ name: "", slug: "", description: "", localPath: "", tags: [], services: [], deployments: [], domains: [] });
 const makeId = (prefix: string) => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -69,7 +70,7 @@ function AppRegistry({ api }: { api: ReturnType<typeof useApps> }) {
     return next;
   });
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 bg-background">
+    <PageFill className="gap-3 bg-background">
       <div className="shrink-0">
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1 sm:max-w-sm">
@@ -125,7 +126,7 @@ function AppRegistry({ api }: { api: ReturnType<typeof useApps> }) {
               </div>}
         </div>
       )}
-    </div>
+    </PageFill>
   );
 }
 

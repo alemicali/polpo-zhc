@@ -64,6 +64,7 @@ import type { MissionReport, TaskStatus, Task, ActiveDelay, Mission, ScheduleEnt
 import { toast } from "sonner";
 import { formatDistanceToNow, format } from "date-fns";
 import { cn } from "@/lib/utils";
+import { PageFill } from "@/components/layout/page-scroll";
 import { cronToHuman } from "@/lib/cron";
 import { missionStatusStyles, taskStatusStyles, taskPhaseStyles, taskNotReachedStyle } from "@/lib/status-tokens";
 import { JsonBlock } from "@/components/json-block";
@@ -2513,19 +2514,21 @@ export function MissionDetailPage() {
   }
 
   return (
-    <MissionDetailView
-      mission={mission}
-      report={report}
-      groupTasks={groupTasks}
-      liveDelays={liveDelays}
-      scheduleEntry={scheduleEntry}
-      variant="page"
-      navigate={navigate}
-      onBack={() => navigate("/missions")}
-      onExecute={executeMission}
-      onResume={() => resumeMission()}
-      onAbort={abortMission}
-      onUpdateTaskDef={(title, updates) => updateMissionTask(title, updates)}
-    />
+    <PageFill>
+      <MissionDetailView
+        mission={mission}
+        report={report}
+        groupTasks={groupTasks}
+        liveDelays={liveDelays}
+        scheduleEntry={scheduleEntry}
+        variant="page"
+        navigate={navigate}
+        onBack={() => navigate("/missions")}
+        onExecute={executeMission}
+        onResume={() => resumeMission()}
+        onAbort={abortMission}
+        onUpdateTaskDef={(title, updates) => updateMissionTask(title, updates)}
+      />
+    </PageFill>
   );
 }
