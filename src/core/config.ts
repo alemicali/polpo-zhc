@@ -7,7 +7,7 @@ import { normalizeOrchestratorName, ORCHESTRATOR_NAME_MAX_LENGTH } from "./orche
 import { normalizeVaultRef } from "@polpo-ai/core/vault-ref";
 import { parseStoredProvider } from "@polpo-ai/core/provider-config";
 import { setArtifactLimits } from "@polpo-ai/core/artifacts";
-import { sanitizeAppearanceSettings, isEmptyAppearance, parseEgressProxies, parseComputers, parseTailscaleSettings, computerEgressProblem, isRemoteComputer, COMPUTER_ID_PATTERN, HOST_COMPUTER_ID, parseHarnessesSettings, parseAgentEngine, connectorToolsProblems, normalizeConnectorTools, normalizeDependencyResultsSettings, normalizeDecisionSettings, normalizeMediaSettings, talksToProblem, normalizeTalksTo } from "@polpo-ai/core";
+import { sanitizeAppearanceSettings, isEmptyAppearance, parseEgressProxies, parseComputers, parseTailscaleSettings, computerEgressProblem, isRemoteComputer, COMPUTER_ID_PATTERN, HOST_COMPUTER_ID, parseHarnessesSettings, parseAgentEngine, connectorToolsProblems, normalizeConnectorTools, agentNotifyChannelsProblems, normalizeAgentNotifyChannels, normalizeDependencyResultsSettings, normalizeDecisionSettings, normalizeMediaSettings, normalizeCostSettings, talksToProblem, normalizeTalksTo } from "@polpo-ai/core";
 
 const DEFAULT_SETTINGS: PolpoSettings = {
   maxRetries: 3,
@@ -152,6 +152,9 @@ export function validateAgents(agents: any[]): void {
     if (agent.browserEgress !== undefined && (typeof agent.browserEgress !== "string" || !/^[A-Za-z0-9_-]*$/.test(agent.browserEgress))) {
       throw new Error(`Agent "${agent.name}": browserEgress must be the name of a proxy in settings.egressProxies`);
     }
+    if (agent.browserHeaded !== undefined && typeof agent.browserHeaded !== "boolean") {
+      throw new Error(`Agent "${agent.name}": browserHeaded must be true or false`);
+    }
     if (agent.computers !== undefined && (!Array.isArray(agent.computers) || agent.computers.some((c: unknown) => typeof c !== "string" || (c !== HOST_COMPUTER_ID && !COMPUTER_ID_PATTERN.test(c))))) {
       throw new Error(`Agent "${agent.name}": computers must be a list of computer ids (settings.computers)`);
     }
@@ -169,6 +172,16 @@ export function validateAgents(agents: any[]): void {
       if (problems.length) throw new Error(`Agent "${agent.name}": ${problems[0]}`);
       const normalized = normalizeConnectorTools(agent.connectorTools);
       if (normalized) agent.connectorTools = normalized; else delete agent.connectorTools;
+    }
+    // notifyChannels: "*" | [{ channel, targets? }] (a channel not configured yet is kept: it may come later)
+    if (agent.notifyChannels !== undefined) {
+      const problems = agentNotifyChannelsProblems(agent.notifyChannels);
+      if (problems.length) throw new Error(`Agent "${agent.name}": ${problems[0]}`);
+      const normalized = normalizeAgentNotifyChannels(agent.notifyChannels);
+      if (normalized) agent.notifyChannels = normalized; else delete agent.notifyChannels;
+    }
+    if (agent.notifyRateLimit !== undefined && (typeof agent.notifyRateLimit !== "number" || !Number.isInteger(agent.notifyRateLimit) || agent.notifyRateLimit < 1 || agent.notifyRateLimit > 60)) {
+      throw new Error(`Agent "${agent.name}": notifyRateLimit must be a whole number of messages per minute (1–60)`);
     }
     // Vault credentials are now stored in .polpo/vault.enc (encrypted) — no longer inline.
     // Silently strip any leftover vault field from old configs.
@@ -439,6 +452,7 @@ function parseSettings(raw: any): PolpoSettings {
     else console.warn(`[polpo] Ignoring invalid settings.orchestratorName in polpo.json (1–${ORCHESTRATOR_NAME_MAX_LENGTH} characters): the default "Polpo" applies`);
   }
   if (raw?.imageModel && typeof raw.imageModel === "string") settings.imageModel = raw.imageModel;
+  if (raw?.visionModel && typeof raw.visionModel === "string" && raw.visionModel.trim()) settings.visionModel = raw.visionModel.trim();
   // the decision model (decide()): kept as written; an invalid one is reported where it is used (Settings → Decisions, decide's error)
   if (raw?.decisionModel && (typeof raw.decisionModel === "string" || typeof raw.decisionModel === "object")) settings.decisionModel = raw.decisionModel;
   const decisionSettings = normalizeDecisionSettings(raw?.decisions);
@@ -446,6 +460,12 @@ function parseSettings(raw: any): PolpoSettings {
   // media: the image fallback model, the gateway key, limits and the log's retention (imageModel above is the model)
   const mediaSettings = normalizeMediaSettings(raw?.media);
   if (mediaSettings) settings.media = mediaSettings;
+  // costs: the monthly budget and alert thresholds, compute rates (estimates); an invalid part is left out, with a warning
+  if (raw?.costs !== undefined && raw?.costs !== null) {
+    const { value: costs, problems } = normalizeCostSettings(raw.costs);
+    if (problems.length) console.warn(`[polpo] Ignoring invalid cost settings in polpo.json: ${problems.join("; ")}`);
+    if (costs) settings.costs = costs;
+  }
   if (raw?.modelAllowlist && typeof raw.modelAllowlist === "object") settings.modelAllowlist = raw.modelAllowlist;
   if (raw?.enableVolatileTeams != null) settings.enableVolatileTeams = raw.enableVolatileTeams;
   if (raw?.volatileCleanup) settings.volatileCleanup = raw.volatileCleanup;

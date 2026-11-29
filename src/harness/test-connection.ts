@@ -18,7 +18,7 @@
  * protocol, configuration) with every secret scrubbed.
  */
 import { createHash, createHmac, createSign } from "node:crypto";
-import { HARNESS_NAMES, type AgentHarnessEngine, type HarnessesSettings, type HarnessId, type VaultStore } from "@polpo-ai/core";
+import { HARNESS_NAMES, harnessSettingsForEngine, type AgentHarnessEngine, type HarnessesSettings, type HarnessId, type VaultStore } from "@polpo-ai/core";
 import { resolveHarnessAuth, scrubSecrets, type ResolvedHarnessAuth } from "./credentials.js";
 import { classifyHarnessError, type HarnessProvider } from "./errors.js";
 
@@ -368,9 +368,10 @@ export async function testHarnessConnection(o: {
 }): Promise<HarnessTestResult> {
   const t0 = Date.now();
   const f = o.fetch ?? fetch;
-  const h = o.settings[o.harness];
-  const base = { harness: o.harness, ...(h?.auth ? { auth: h.auth } : {}) };
   const engine: AgentHarnessEngine = { ...(o.agentEngine ?? {}), harness: o.harness };
+  // the agent's own upstream (engine.openCode) when it has one
+  const h = harnessSettingsForEngine(engine, o.settings);
+  const base = { harness: o.harness, ...(h?.auth ? { auth: h.auth } : {}) };
   // the test works for a harness that is not enabled yet
   const settings: HarnessesSettings = { ...o.settings, enabled: [...new Set([...o.settings.enabled, o.harness])] };
   let a: ResolvedHarnessAuth;
@@ -378,6 +379,16 @@ export async function testHarnessConnection(o: {
     a = await resolveHarnessAuth(engine, settings, o.vault);
   } catch (err) {
     return { ...base, ok: false, latencyMs: Date.now() - t0, errorKind: "config", error: (err as Error).message };
+  }
+  // Codex signed in with ChatGPT: the login lives in the agent's computer (and the vault), never
+  // used from this server; the test says whether someone has signed in
+  if (a.chatgpt) {
+    const ref = `${a.chatgpt.ref.owner} / ${a.chatgpt.ref.service}`;
+    return a.chatgpt.authJson
+      ? { ...base, ok: true, latencyMs: Date.now() - t0, ...(a.model ? { model: a.model } : {}), endpoint: "chatgpt.com (from the agent's computer)",
+          note: `signed in with ChatGPT (login cache in the vault entry ${ref}); Codex uses it inside the agent's computer, so no model request is made from this server` }
+      : { ...base, ok: false, latencyMs: Date.now() - t0, errorKind: "auth",
+          error: `Codex signs in with ChatGPT, and nobody has signed in yet (the vault entry ${ref} has no login): Settings → Harnesses → Codex → Sign in with ChatGPT` };
   }
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new Error("timeout")), o.timeoutMs ?? 30_000);

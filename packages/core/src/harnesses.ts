@@ -12,8 +12,11 @@
  * - Claude Code: an Anthropic API key, Amazon Bedrock, Google Vertex AI, the Vercel AI Gateway or a
  *   custom model gateway (Cloudflare AI Gateway, OpenRouter, LiteLLM, Portkey, Kong…). A Claude
  *   subscription (Pro/Max login, OAuth token) is refused: Anthropic's terms do not allow it in a
- *   product that serves other people. Codex: an OpenAI API key, the Vercel AI Gateway or a custom
- *   gateway that speaks the OpenAI Responses API (ChatGPT login is not supported yet).
+ *   product that serves other people. Codex: an OpenAI API key, the Vercel AI Gateway, a custom
+ *   gateway that speaks the OpenAI Responses API, or a ChatGPT login (auth "chatgpt", which OpenAI
+ *   supports for Codex: `codex login --device-auth`). The ChatGPT login cache (Codex's auth.json)
+ *   lives in a vault entry (custom field `authJson`), is written into the agent's computer before a
+ *   run (CODEX_HOME per agent) and read back after it when Codex refreshed its tokens.
  * - OpenCode: any model OpenCode supports, with an explicit credential only: a provider API key
  *   (Anthropic, OpenAI, Google, xAI, Mistral, Groq, DeepSeek, OpenRouter, Moonshot, Z.ai…), an
  *   Amazon Bedrock API key (open-weight models such as Kimi, GLM, Qwen, DeepSeek on Bedrock), the
@@ -36,8 +39,11 @@ export const HARNESS_NAMES: Record<HarnessId, string> = { "claude-code": "Claude
 
 export type ClaudeCodeAuth = "api-key" | "bedrock" | "vertex" | "ai-gateway" | "gateway";
 export const CLAUDE_CODE_AUTHS: readonly ClaudeCodeAuth[] = ["api-key", "bedrock", "vertex", "ai-gateway", "gateway"];
-export type CodexAuth = "api-key" | "ai-gateway" | "gateway";
-export const CODEX_AUTHS: readonly CodexAuth[] = ["api-key", "ai-gateway", "gateway"];
+/** Codex: an OpenAI API key, the Vercel AI Gateway, a custom gateway, or a ChatGPT login (OpenAI supports it for Codex). */
+export type CodexAuth = "api-key" | "ai-gateway" | "gateway" | "chatgpt";
+export const CODEX_AUTHS: readonly CodexAuth[] = ["api-key", "ai-gateway", "gateway", "chatgpt"];
+/** The vault entry's field with Codex's ChatGPT login cache (the whole auth.json). */
+export const CODEX_AUTH_JSON_FIELD = "authJson";
 /** OpenCode: a provider API key, a Bedrock API key, the Vercel AI Gateway or a custom gateway. */
 export type OpenCodeAuth = "api-key" | "bedrock" | "ai-gateway" | "gateway";
 export const OPENCODE_AUTHS: readonly OpenCodeAuth[] = ["api-key", "bedrock", "ai-gateway", "gateway"];
@@ -117,10 +123,27 @@ export interface GatewayHeader {
 /** Model ids on a gateway: the main one, and what Claude Code's haiku / sonnet / opus aliases become. */
 export interface GatewayModels { main: string; haiku?: string; sonnet?: string; opus?: string }
 
+/** A model's price on a gateway, USD per million tokens (cache prices default to the input price). */
+export interface GatewayModelPrice { inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number }
+
+/**
+ * How runs through a gateway are priced when it reports no cost in a response header: neurons
+ * (Cloudflare Workers AI's billing unit, read from the responses by Polpo's model relay) at
+ * `neuronUsdPer1k` (default DEFAULT_NEURON_USD_PER_1K in costs.ts), else the tokens at the
+ * model's price (`models`, by the gateway's model id, over the model catalog's), else tokens only
+ * (cost unknown).
+ */
+export interface GatewayPricing {
+  /** USD per 1,000 neurons (default 0.011). */
+  neuronUsdPer1k?: number;
+  /** Per-model prices by the gateway's model id (e.g. "@cf/zai-org/glm-5.3"). */
+  models?: Record<string, GatewayModelPrice>;
+}
+
 /**
  * A gateway between the runtime and the model provider.
- * - auth "ai-gateway" (Vercel AI Gateway): { baseUrl? (default https://ai-gateway.vercel.sh), credentialRef }.
- * - auth "gateway" (any gateway): { format, baseUrl, credentialRef?, authScheme, headers?, models?, nonClaude? }.
+ * - auth "ai-gateway" (Vercel AI Gateway): { baseUrl? (default https://ai-gateway.vercel.sh), credentialRef, pricing? }.
+ * - auth "gateway" (any gateway): { format, baseUrl, credentialRef?, authScheme, headers?, models?, nonClaude?, pricing? }.
  */
 export interface HarnessGatewaySettings {
   preset?: GatewayPreset;
@@ -132,14 +155,14 @@ export interface HarnessGatewaySettings {
   models?: GatewayModels;
   /** Non-Claude models behind the Anthropic format: no experimental betas, no adaptive thinking or effort. */
   nonClaude?: boolean;
+  /** How runs are priced when the gateway reports no cost (neuron price, per-model prices). */
+  pricing?: GatewayPricing;
 }
 
 /** Auth values people try that are refused, with the reason. */
 const CLAUDE_SUBSCRIPTION_AUTHS = new Set(["subscription", "pro", "max", "oauth", "claude-ai", "claude.ai", "login", "native"]);
 export const CLAUDE_SUBSCRIPTION_REFUSAL =
   "A Claude subscription (Pro/Max login or OAuth token) cannot run Claude Code for Polpo agents: Anthropic's terms do not allow a consumer subscription in a product that runs agents for other people. Use an Anthropic API key, Amazon Bedrock, Google Vertex AI or a model gateway";
-export const CODEX_CHATGPT_REFUSAL =
-  "Codex with a ChatGPT login is not supported yet: use an OpenAI API key or a model gateway";
 /** Logins OpenCode can use on a laptop, refused for Polpo agents. */
 const OPENCODE_SUBSCRIPTION_AUTHS = new Set(["subscription", "login", "oauth", "native", "direct", "chatgpt", "codex", "copilot", "github-copilot", "opencode", "opencode-zen", "opencode-go", "zen", "gitlab", "gitlab-duo", "poe", "claude.ai", "pro", "max"]);
 export const OPENCODE_SUBSCRIPTION_REFUSAL =
@@ -161,7 +184,11 @@ export interface ClaudeCodeHarnessSettings {
 
 export interface CodexHarnessSettings {
   auth: CodexAuth;
-  /** api-key: the OpenAI API key's entry. Gateways keep theirs in gateway.credentialRef. */
+  /**
+   * api-key: the OpenAI API key's entry. chatgpt: the entry that keeps Codex's ChatGPT login cache
+   * (field authJson, the whole auth.json; missing or empty until someone signs in). Gateways keep
+   * theirs in gateway.credentialRef.
+   */
   credentialRef?: VaultRef;
   gateway?: HarnessGatewaySettings;
   model?: string;
@@ -177,6 +204,14 @@ export interface OpenCodeHarnessSettings {
   bedrock?: { region: string };
   /** Default model id (the provider's id, e.g. "claude-sonnet-4-5", "global.moonshotai.kimi-k3.1"; an agent may choose its own). */
   model?: string;
+  /**
+   * The model's options in OpenCode's config (provider.<id>.models.<model>.options): OpenCode sends
+   * them as the request's AI SDK providerOptions. Vercel AI Gateway: the "gateway" key stays as it is
+   * ({ gateway: { only: ["moonshotai"] } } → providerOptions.gateway.only), any other key goes under
+   * the model's upstream slug; OpenAI-compatible gateways: the keys are merged into the request body.
+   * Plain JSON, no secrets (BYOK credentials never go here).
+   */
+  providerOptions?: Record<string, unknown>;
 }
 
 export interface HarnessesSettings {
@@ -215,6 +250,14 @@ export type HarnessPermissionMode = "allow-all" | "allow-edits" | "allow-reads";
 export const HARNESS_PERMISSION_MODES: readonly HarnessPermissionMode[] = ["allow-all", "allow-edits", "allow-reads"];
 export type HarnessEffort = "low" | "medium" | "high" | "xhigh" | "max";
 export const HARNESS_EFFORTS: readonly HarnessEffort[] = ["low", "medium", "high", "xhigh", "max"];
+/** The loop guard's default for OpenCode (engine.loopGuardSteps): consecutive model steps without a tool call. */
+export const DEFAULT_LOOP_GUARD_STEPS = 3;
+
+/** The loop guard an engine runs with: its own setting, else the default for OpenCode, else off (0). */
+export function loopGuardStepsOf(engine: Pick<AgentHarnessEngine, "harness" | "loopGuardSteps">): number {
+  if (typeof engine.loopGuardSteps === "number") return engine.loopGuardSteps;
+  return engine.harness === "opencode" ? DEFAULT_LOOP_GUARD_STEPS : 0;
+}
 
 export interface AgentHarnessEngine {
   harness: HarnessId;
@@ -226,10 +269,37 @@ export interface AgentHarnessEngine {
   /** Stop a run when its estimated spend passes this (USD). */
   maxBudgetUsd?: number;
   /**
+   * Loop guard: close a turn after this many consecutive model steps without a tool call (the
+   * model repeating its final answer while the runtime keeps calling it). 0 turns it off. Default:
+   * 3 for OpenCode (DEFAULT_LOOP_GUARD_STEPS), off for the other harnesses.
+   */
+  loopGuardSteps?: number;
+  /**
    * This agent's own credential (cost separation): replaces the harness setting's main credential
    * (the API key, or the gateway key) for its runs. A vault reference, never the key.
    */
   credentialRef?: VaultRef;
+  /**
+   * OpenCode only: this agent's own upstream, in place of settings.harnesses.opencode (same shape,
+   * without `model`: the model is engine.model or gateway.models.main). E.g. an agent on the Vercel
+   * AI Gateway while the instance setting uses a Cloudflare gateway. OpenCode must still be enabled.
+   */
+  openCode?: OpenCodeEngineSettings;
+}
+
+/** An agent's own OpenCode upstream (engine.openCode): settings.harnesses.opencode without the model. */
+export type OpenCodeEngineSettings = Omit<OpenCodeHarnessSettings, "model">;
+
+/**
+ * The harness settings an agent's runs use: its own upstream (engine.openCode) when it has one,
+ * else the instance setting. The agent's own upstream inherits nothing from the instance setting.
+ */
+export function harnessSettingsForEngine<H extends HarnessId>(
+  engine: { harness: H; openCode?: OpenCodeEngineSettings },
+  settings: HarnessesSettings | undefined,
+): HarnessesSettings[H] | undefined {
+  if (engine.harness === "opencode" && engine.openCode) return { ...engine.openCode } as HarnessesSettings[H];
+  return settings?.[engine.harness];
 }
 
 /** agent.engine: "polpo" (default), a harness, or the official CLI signed in with a person's account. */
@@ -265,6 +335,63 @@ function parseModel(raw: unknown, where: string): string | undefined {
 
 /** Secret-looking fields that never belong in the settings. */
 const SECRET_KEYS = /^(api[-_]?key|apikey|key|token|secret|password|accessKey|secretAccessKey|bearer|oauthToken)$/i;
+
+/** providerOptions: at most this many bytes of JSON and this depth. */
+export const PROVIDER_OPTIONS_MAX_BYTES = 4096;
+const PROVIDER_OPTIONS_MAX_DEPTH = 8;
+/** Keys that carry credentials (normalized: lower case, no - or _): never in providerOptions. */
+const PROVIDER_OPTIONS_SECRET_KEY = /apikey|secret|passw|bearer|byok|credential|privatekey|authorization|cookie|signature/;
+const PROVIDER_OPTIONS_SECRET_EXACT = new Set(["key", "token", "auth", "headers", "accesskey", "accesskeyid", "sessiontoken", "accesstoken", "refreshtoken", "idtoken", "authtoken"]);
+/** A string value that is a credential (known key prefixes, an auth scheme). */
+const PROVIDER_OPTIONS_SECRET_VALUE = /^(bearer|basic|token)\s+\S|^(sk|pk|rk)[-_]|^(xox[abpr]-|ghp_|gho_|ghs_|github_pat_|glpat-|AKIA|ASIA|AIza|ya29\.|eyJ)|^sk-ant-|^vck_|^cfut_/i;
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v) && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+
+/**
+ * OpenCode's providerOptions (a model's options in its config): a plain JSON object (or its JSON
+ * text), small, with no credential in it (no apiKey / token / byok / headers… key, no value that
+ * looks like a key). Undefined when empty.
+ */
+export function parseProviderOptions(raw: unknown, where: string): Record<string, unknown> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const example = `e.g. { "gateway": { "only": ["moonshotai"] } }`;
+  if (typeof raw === "string") {
+    if (!raw.trim()) return undefined;
+    try { raw = JSON.parse(raw); } catch { throw new HarnessConfigError(`${where} must be a JSON object, ${example}`); }
+  }
+  if (!isPlainObject(raw)) throw new HarnessConfigError(`${where} must be a JSON object, ${example}`);
+  const walk = (v: unknown, path: string, depth: number): unknown => {
+    if (depth > PROVIDER_OPTIONS_MAX_DEPTH) throw new HarnessConfigError(`${where}: nested deeper than ${PROVIDER_OPTIONS_MAX_DEPTH} levels`);
+    if (v === null || typeof v === "boolean") return v;
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) throw new HarnessConfigError(`${path} must be a finite number`);
+      return v;
+    }
+    if (typeof v === "string") {
+      if (PROVIDER_OPTIONS_SECRET_VALUE.test(v.trim())) throw new HarnessConfigError(`${path} looks like a credential: secrets never go in providerOptions (keys and BYOK credentials stay in the vault)`);
+      return v;
+    }
+    if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}[${i}]`, depth + 1));
+    if (isPlainObject(v)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") throw new HarnessConfigError(`${path}.${k} is not allowed`);
+        const n = k.toLowerCase().replace(/[-_]/g, "");
+        if (PROVIDER_OPTIONS_SECRET_EXACT.has(n) || PROVIDER_OPTIONS_SECRET_KEY.test(n)) {
+          throw new HarnessConfigError(`${path}.${k}: secrets never go in providerOptions (keys, headers and BYOK credentials stay in the vault and the gateway settings)`);
+        }
+        if (x === undefined) continue;
+        out[k] = walk(x, `${path}.${k}`, depth + 1);
+      }
+      return out;
+    }
+    throw new HarnessConfigError(`${path} must be JSON (string, number, boolean, null, array or object)`);
+  };
+  const out = walk(raw, where, 1) as Record<string, unknown>;
+  const bytes = new TextEncoder().encode(JSON.stringify(out)).length;
+  if (bytes > PROVIDER_OPTIONS_MAX_BYTES) throw new HarnessConfigError(`${where} is too large (${bytes} bytes of JSON; at most ${PROVIDER_OPTIONS_MAX_BYTES})`);
+  return Object.keys(out).length ? out : undefined;
+}
 
 function refuseSecrets(r: Record<string, unknown>, where: string): void {
   for (const k of Object.keys(r)) {
@@ -360,20 +487,56 @@ function parseGatewayModels(raw: unknown, where: string, harness: HarnessId): Ga
   return out;
 }
 
+const PRICE_KEYS = ["inputPerM", "outputPerM", "cacheReadPerM", "cacheWritePerM"] as const;
+const usdPrice = (v: unknown, where: string): number => {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1_000_000) throw new HarnessConfigError(`${where} must be a price in USD (a number from 0)`);
+  return v;
+};
+
+/** gateway.pricing: { neuronUsdPer1k?, models?: { [model id]: { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } } }. */
+export function parseGatewayPricing(raw: unknown, where: string): GatewayPricing | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be { neuronUsdPer1k?, models? }`);
+  const r = raw as Record<string, unknown>;
+  for (const k of Object.keys(r)) if (k !== "neuronUsdPer1k" && k !== "models") throw new HarnessConfigError(`${where}.${k} is not a pricing setting (neuronUsdPer1k, models)`);
+  const out: GatewayPricing = {};
+  if (r.neuronUsdPer1k !== undefined && r.neuronUsdPer1k !== null) out.neuronUsdPer1k = usdPrice(r.neuronUsdPer1k, `${where}.neuronUsdPer1k`);
+  if (r.models !== undefined && r.models !== null) {
+    if (typeof r.models !== "object" || Array.isArray(r.models)) throw new HarnessConfigError(`${where}.models must be { "<model id>": { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } }`);
+    const models: Record<string, GatewayModelPrice> = {};
+    for (const [id, p] of Object.entries(r.models as Record<string, unknown>)) {
+      const modelId = id.trim();
+      const w = `${where}.models["${modelId}"]`;
+      if (!modelId || modelId.length > 200) throw new HarnessConfigError(`${where}.models: a model id is required`);
+      if (!p || typeof p !== "object" || Array.isArray(p)) throw new HarnessConfigError(`${w} must be { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } (USD per million tokens)`);
+      const q = p as Record<string, unknown>;
+      for (const k of Object.keys(q)) if (!(PRICE_KEYS as readonly string[]).includes(k)) throw new HarnessConfigError(`${w}.${k} is not a price (${PRICE_KEYS.join(", ")})`);
+      const mp: GatewayModelPrice = { inputPerM: usdPrice(q.inputPerM, `${w}.inputPerM`), outputPerM: usdPrice(q.outputPerM, `${w}.outputPerM`) };
+      if (q.cacheReadPerM !== undefined && q.cacheReadPerM !== null) mp.cacheReadPerM = usdPrice(q.cacheReadPerM, `${w}.cacheReadPerM`);
+      if (q.cacheWritePerM !== undefined && q.cacheWritePerM !== null) mp.cacheWritePerM = usdPrice(q.cacheWritePerM, `${w}.cacheWritePerM`);
+      models[modelId] = mp;
+    }
+    if (Object.keys(models).length) out.models = models;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** gateway for auth "ai-gateway" / "gateway" of one harness. */
 function parseGateway(raw: unknown, auth: "ai-gateway" | "gateway", harness: HarnessId, where: string, harnessModel: string | undefined): HarnessGatewaySettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new HarnessConfigError(auth === "ai-gateway"
       ? `${where} must be { baseUrl?, credentialRef } (the Vercel AI Gateway key's vault entry)`
-      : `${where} must be { format, baseUrl, credentialRef?, authScheme, headers?, models?, nonClaude? }`);
+      : `${where} must be { format, baseUrl, credentialRef?, authScheme, headers?, models?, nonClaude?, pricing? }`);
   }
   const r = raw as Record<string, unknown>;
   refuseSecrets(r, where);
   const preset = str(r.preset);
   if (preset && !(GATEWAY_PRESETS as string[]).includes(preset)) throw new HarnessConfigError(`${where}.preset must be one of ${GATEWAY_PRESETS.join(", ")}`);
   if (auth === "ai-gateway") {
-    for (const k of Object.keys(r)) if (!["baseUrl", "credentialRef", "preset"].includes(k)) throw new HarnessConfigError(`${where}.${k} is not an AI Gateway setting (baseUrl, credentialRef): use auth "gateway" for a custom gateway`);
+    for (const k of Object.keys(r)) if (!["baseUrl", "credentialRef", "preset", "pricing"].includes(k)) throw new HarnessConfigError(`${where}.${k} is not an AI Gateway setting (baseUrl, credentialRef, pricing): use auth "gateway" for a custom gateway`);
     const out: HarnessGatewaySettings = { credentialRef: parseRef(r.credentialRef, `${where}.credentialRef`) };
+    const pricing = parseGatewayPricing(r.pricing, `${where}.pricing`);
+    if (pricing) out.pricing = pricing;
     if (r.baseUrl !== undefined && r.baseUrl !== null && r.baseUrl !== "") {
       const url = parseGatewayBaseUrl(r.baseUrl, `${where}.baseUrl`);
       if (/\/v1\/messages$/.test(url)) throw new HarnessConfigError(`${where}.baseUrl must be the gateway's base URL, without /v1/messages`);
@@ -416,6 +579,8 @@ function parseGateway(raw: unknown, auth: "ai-gateway" | "gateway", harness: Har
       out.nonClaude = true;
     }
   }
+  const pricing = parseGatewayPricing(r.pricing, `${where}.pricing`);
+  if (pricing) out.pricing = pricing;
   if ((out.nonClaude || format !== "anthropic" || harness === "opencode") && !models?.main && !harnessModel) {
     throw new HarnessConfigError(`${where}.models.main is required ${out.nonClaude ? "for non-Claude models" : harness === "opencode" ? "for OpenCode" : "for the OpenAI Responses format"} (the gateway's model id)`);
   }
@@ -467,8 +632,9 @@ function parseCodex(raw: unknown, where: string): CodexHarnessSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, credentialRef | gateway, model? }`);
   const r = raw as Record<string, unknown>;
   refuseSecrets(r, where);
-  const auth = str(r.auth)?.toLowerCase() ?? "api-key";
-  if (auth === "chatgpt" || auth === "subscription" || auth === "login" || auth === "oauth") throw new HarnessConfigError(`${where}.auth "${auth}": ${CODEX_CHATGPT_REFUSAL}`);
+  let auth = str(r.auth)?.toLowerCase() ?? "api-key";
+  // other names people use for the ChatGPT sign-in
+  if (auth === "subscription" || auth === "login" || auth === "oauth" || auth === "chatgpt-login") auth = "chatgpt";
   if (!(CODEX_AUTHS as string[]).includes(auth)) throw new HarnessConfigError(`${where}.auth must be one of ${CODEX_AUTHS.join(", ")}`);
   const model = parseModel(r.model, `${where}.model`);
   const out: CodexHarnessSettings = { auth: auth as CodexAuth };
@@ -499,8 +665,8 @@ export function openCodeProviderOf(h: Pick<OpenCodeHarnessSettings, "auth" | "pr
   return h.auth === "api-key" ? h.provider : h.auth === "bedrock" ? OPENCODE_BEDROCK_PROVIDER : h.auth === "ai-gateway" ? OPENCODE_AI_GATEWAY_PROVIDER : OPENCODE_GATEWAY_PROVIDER;
 }
 
-function parseOpenCode(raw: unknown, where: string): OpenCodeHarnessSettings {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef | gateway, bedrock?, model? }`);
+function parseOpenCode(raw: unknown, where: string, fallbackModel?: string): OpenCodeHarnessSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef | gateway, bedrock?, model?, providerOptions? }`);
   const r = raw as Record<string, unknown>;
   refuseSecrets(r, where);
   const auth = str(r.auth)?.toLowerCase();
@@ -522,7 +688,7 @@ function parseOpenCode(raw: unknown, where: string): OpenCodeHarnessSettings {
     if (str(r.provider) !== expected) throw new HarnessConfigError(`${where}.provider is for auth "api-key" (auth "${auth}" uses ${expected})`);
   }
   if (auth === "ai-gateway" || auth === "gateway") {
-    out.gateway = parseGateway(r.gateway, auth, "opencode", `${where}.gateway`, model);
+    out.gateway = parseGateway(r.gateway, auth, "opencode", `${where}.gateway`, model ?? fallbackModel);
     if (r.credentialRef !== undefined && r.credentialRef !== null) {
       const ref = parseRef(r.credentialRef, `${where}.credentialRef`);
       if (!out.gateway.credentialRef && out.gateway.authScheme !== "none") out.gateway.credentialRef = ref;
@@ -539,6 +705,8 @@ function parseOpenCode(raw: unknown, where: string): OpenCodeHarnessSettings {
     throw new HarnessConfigError(`${where}.bedrock is only for auth "bedrock"`);
   }
   if (r.vertex !== undefined && r.vertex !== null) throw new HarnessConfigError(`${where}.vertex: OpenCode does not run on Vertex AI here (use a provider API key, Bedrock or a gateway)`);
+  const providerOptions = parseProviderOptions(r.providerOptions, `${where}.providerOptions`);
+  if (providerOptions) out.providerOptions = providerOptions;
   if (model) {
     const p = openCodeProviderOf(out);
     // "anthropic/claude-…" with provider anthropic: keep the provider's own id
@@ -638,7 +806,51 @@ export function parseAgentEngine(raw: unknown, where = "engine"): AgentHarnessEn
     if (typeof r.maxBudgetUsd !== "number" || !(r.maxBudgetUsd > 0) || r.maxBudgetUsd > 10_000) throw new HarnessConfigError(`${where}.maxBudgetUsd must be a positive number of US dollars`);
     out.maxBudgetUsd = r.maxBudgetUsd;
   }
+  if (r.loopGuardSteps !== undefined && r.loopGuardSteps !== null) {
+    if (typeof r.loopGuardSteps !== "number" || !Number.isInteger(r.loopGuardSteps) || r.loopGuardSteps < 0 || r.loopGuardSteps > 100) {
+      throw new HarnessConfigError(`${where}.loopGuardSteps must be a whole number from 0 (off) to 100`);
+    }
+    out.loopGuardSteps = r.loopGuardSteps;
+  }
   if (r.credentialRef !== undefined && r.credentialRef !== null) out.credentialRef = parseRef(r.credentialRef, `${where}.credentialRef`);
+  if (r.openCode !== undefined && r.openCode !== null) {
+    if (out.harness !== "opencode") throw new HarnessConfigError(`${where}.openCode is for harness "opencode"`);
+    out.openCode = parseOpenCodeEngineSettings(r.openCode, `${where}.openCode`, out);
+  }
+  return out;
+}
+
+/**
+ * engine.openCode: { auth, provider?, credentialRef?, gateway?, bedrock?, providerOptions? } (settings.harnesses.opencode
+ * without model). The credential may be engine.credentialRef; auth "ai-gateway" may omit gateway.
+ */
+function parseOpenCodeEngineSettings(raw: unknown, where: string, engine: AgentHarnessEngine): OpenCodeEngineSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef?, gateway?, bedrock?, providerOptions? }`);
+  const r = { ...(raw as Record<string, unknown>) };
+  refuseSecrets(r, where);
+  if (r.model !== undefined && r.model !== null && r.model !== "") throw new HarnessConfigError(`${where}.model: the agent's model is engine.model`);
+  delete r.model;
+  const auth = str(r.auth)?.toLowerCase();
+  // the agent's own credential (engine.credentialRef) is this upstream's key when it names none
+  const ownRef = r.credentialRef ?? (r.gateway && typeof r.gateway === "object" ? (r.gateway as Record<string, unknown>).credentialRef : undefined);
+  if ((ownRef === undefined || ownRef === null) && engine.credentialRef) r.credentialRef = engine.credentialRef;
+  if (auth === "ai-gateway" || auth === "gateway") {
+    // the top-level credentialRef is the gateway's key (ai-gateway may omit gateway altogether)
+    const g = r.gateway && typeof r.gateway === "object" && !Array.isArray(r.gateway) ? { ...(r.gateway as Record<string, unknown>) }
+      : (r.gateway === undefined || r.gateway === null) && auth === "ai-gateway" ? {} : r.gateway;
+    if (g && typeof g === "object" && !Array.isArray(g)) {
+      const gg = g as Record<string, unknown>;
+      if ((gg.credentialRef === undefined || gg.credentialRef === null) && r.credentialRef && gg.authScheme !== "none") gg.credentialRef = r.credentialRef;
+      if (auth === "ai-gateway" && (gg.credentialRef === undefined || gg.credentialRef === null)) throw new HarnessConfigError(`${where}.credentialRef is required (the Vercel AI Gateway key's vault entry), or set engine.credentialRef`);
+      if (gg.authScheme === "none") delete r.credentialRef;
+    }
+    r.gateway = g;
+  }
+  const parsed = parseOpenCode(r, where, engine.model);
+  const { model: _m, ...out } = parsed;
+  if (!engine.model && !out.gateway?.models?.main) {
+    throw new HarnessConfigError(`${where}: the agent's own upstream needs a model: set engine.model (e.g. ${out.auth === "api-key" && out.provider ? OPENCODE_PROVIDERS[out.provider].example : out.auth === "bedrock" ? "global.moonshotai.kimi-k3.1" : "moonshotai/kimi-k3"})`);
+  }
   return out;
 }
 
@@ -670,7 +882,7 @@ export function agentEngineProblem(
     return `${who}: ${name} is not enabled on this instance (Settings → Harnesses: enable it and choose its credential)`;
   }
   if (engine.credentialRef) {
-    const s = h[engine.harness];
+    const s = harnessSettingsForEngine(engine, h);
     if (s && engine.harness !== "opencode" && (s.auth === "bedrock" || s.auth === "vertex")) return `${who}: its own credential (engine.credentialRef) replaces an API key or a gateway key; ${name} uses ${s.auth} here`;
     if (s?.gateway?.authScheme === "none") return `${who}: its own credential (engine.credentialRef) replaces the gateway key, and this gateway sends none (authScheme "none")`;
   }

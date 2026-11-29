@@ -2,17 +2,10 @@
 /**
  * Build the Polpo runner image for the remote sandbox providers (like open Polpo's
  * docker/runner/Dockerfile): the tools agents use in a VM are preinstalled, so nothing is
- * downloaded at run time.
- *
- *   - agent-browser + its Chromium, with every shared library Chromium needs, and fonts;
- *     playwright-core (pdf_create renders HTML with that Chromium, in the VM)
- *   - mountpoint-s3, rclone and FUSE (storage mounts)
- *   - tailscale + tailscaled (a pinned release, checksum checked): computers whose browser goes out
- *     through a tailnet-only egress proxy join the tailnet from inside the VM
- *   - git, curl, python3 (+ edge-tts), poppler-utils, sudo, node 22
- *   - pnpm (PNPM_VERSION, activated with corepack): agent harnesses (Claude Code, Codex) install
- *     their bridge with `pnpm install --frozen-lockfile` (lockfile v9 + allowBuilds: pnpm 10). Polpo
- *     activates it at run time when an older image lacks it (src/adapters/harness-engine.ts).
+ * downloaded at run time. The recipe (what the image contains, step by step) and the per-provider
+ * builders live in src/sandbox/runner-image.ts, shared with the server: computer images (the
+ * registry in .polpo/computer-images, docs/computer-images.md) are this recipe plus their own
+ * layers, built by the same builders.
  *
  * Daytona v0: a snapshot built from the SDK's declarative Image, named "polpo-runner-<version>".
  * Daytona v2: an image (Linux VM) built with the 2.x SDK's ImageBuilder in the project the key
@@ -37,78 +30,24 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  BASE_IMAGE, DAYTONA_V2_IMAGE, ROOT_STEPS, USER_STEPS, buildDaytonaSnapshot, buildDaytonaV2Image, buildE2BTemplate, dockerfileOf,
+  runnerDaytonaSnapshot, runnerE2BTemplate, runnerSteps,
+} from "../src/sandbox/runner-image.ts";
+
+export {
+  APT_PACKAGES, BASE_IMAGE, CHROME_DEB_URL, DAYTONA_V2_IMAGE, DESKTOP_PACKAGES, PNPM_VERSION, ROOT_STEPS, TAILSCALE_SHA256, TAILSCALE_VERSION, USER_STEPS,
+} from "../src/sandbox/runner-image.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 
-export const BASE_IMAGE = "node:22-bookworm-slim";
-export const DAYTONA_SNAPSHOT = `polpo-runner-${version}`;
-/**
- * Daytona v2 image name: bump the revision when ROOT_STEPS/USER_STEPS/BASE_IMAGE change (Polpo's
- * DAYTONA_V2_RUNNER_IMAGE in packages/core/src/sandbox.ts must match; a test checks it). A named
- * v2 image with other contents cannot be rebuilt under the same name.
- */
-export const DAYTONA_V2_IMAGE = "polpo-runner-vm-3";
-/** pnpm for agent harness bootstraps (src/adapters/harness-engine.ts HARNESS_PNPM_VERSION must match; a test checks it). */
-export const PNPM_VERSION = "10.30.1";
-export const E2B_TEMPLATE = `polpo-runner-${version.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`;
-
-/** Debian packages: baseline tools, PDF text, python for edge-tts, FUSE, every library agent-browser's Chromium links against, fonts. */
-const APT_PACKAGES = [
-  "git", "curl", "ca-certificates", "sudo", "unzip", "procps", "fuse3", "libfuse2",
-  "poppler-utils", "python3", "python3-pip",
-  "libnss3", "libnspr4", "libatk1.0-0", "libatk-bridge2.0-0", "libcups2", "libxkbcommon0", "libxcomposite1",
-  "libxdamage1", "libxrandr2", "libgbm1", "libxss1", "libasound2", "libpangocairo-1.0-0", "libpango-1.0-0",
-  "libcairo2", "libwayland-client0", "libxshmfence1", "libxfixes3", "libxext6", "libxcursor1", "libxi6",
-  "libxtst6", "libxrender1", "libxinerama1", "libdbus-1-3", "libatspi2.0-0", "libdrm2", "libx11-xcb1",
-  "fonts-liberation", "fonts-dejavu-core", "fonts-noto-color-emoji",
-];
-
-/**
- * Tailscale for computers going out through a tailnet-only proxy (src/sandbox/tailnet-egress.ts
- * pins the same release for VMs without it; a test checks they match).
- */
-export const TAILSCALE_VERSION = "1.104.7";
-export const TAILSCALE_SHA256 = {
-  amd64: "e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c",
-  arm64: "d6bed2720310b328b861f943d7b4016c5358a9bad60575eb51e8143b79068484",
-};
-const TAILSCALE_STEP =
-  `case "$(uname -m)" in x86_64|amd64) A=amd64; S=${TAILSCALE_SHA256.amd64};; aarch64|arm64) A=arm64; S=${TAILSCALE_SHA256.arm64};; *) echo "unsupported architecture" >&2; exit 1;; esac`
-  + ` && F=tailscale_${TAILSCALE_VERSION}_$A && curl -fsSL -o /tmp/ts.tgz "https://pkgs.tailscale.com/stable/$F.tgz"`
-  + ` && echo "$S  /tmp/ts.tgz" | sha256sum -c - && tar xzf /tmp/ts.tgz -C /tmp`
-  + ` && install -m 755 "/tmp/$F/tailscale" "/tmp/$F/tailscaled" /usr/local/bin/ && rm -rf /tmp/ts.tgz "/tmp/$F" && tailscale version`;
-
-/** Steps run as root, in order (shared by both providers and the printed Dockerfile). */
-export const ROOT_STEPS = [
-  `apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${APT_PACKAGES.join(" ")} && rm -rf /var/lib/apt/lists/*`,
-  // mountpoint-s3 (S3/R2 FUSE mount), for this machine's architecture
-  `ARCH=$(uname -m) && curl -fsSL "https://s3.amazonaws.com/mountpoint-s3-release/latest/$ARCH/mount-s3.deb" -o /tmp/mount-s3.deb && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/mount-s3.deb && rm -rf /tmp/mount-s3.deb /var/lib/apt/lists/*`,
-  // rclone (what Polpo mounts granted buckets with)
-  "curl -fsSL https://rclone.org/install.sh | bash",
-  // tailscale (userspace networking: no TUN, no root needed when it runs)
-  TAILSCALE_STEP,
-  // edge-tts: free voices for audio_speak (slim Debian is PEP 668 locked)
-  "pip install --no-cache-dir --break-system-packages edge-tts",
-  // agent-browser CLI (its Chromium is downloaded per user, below); playwright-core for pdf_create
-  "npm install -g agent-browser playwright-core && npm cache clean --force",
-  // pnpm 10 for agent harness bootstraps (corepack ships with node 22; pinned, no download prompt)
-  `COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack prepare pnpm@${PNPM_VERSION} --activate && corepack enable pnpm && pnpm --version`,
-  "sed -i 's/^# *user_allow_other/user_allow_other/' /etc/fuse.conf || true",
-];
-
-/** Chromium for agent-browser, in the home of the user commands run as. */
-export const USER_STEPS = ["agent-browser install"];
+export const DAYTONA_SNAPSHOT = runnerDaytonaSnapshot(version);
+export const E2B_TEMPLATE = runnerE2BTemplate(version);
 
 /** The same image as a Dockerfile (for docker, other providers, or review). */
 export function dockerfile() {
-  return [
-    `FROM ${BASE_IMAGE}`,
-    `LABEL org.opencontainers.image.title="polpo-runner" org.opencontainers.image.version="${version}"`,
-    ...ROOT_STEPS.map((s) => `RUN ${s}`),
-    ...USER_STEPS.map((s) => `RUN ${s}`),
-    "",
-  ].join("\n");
+  return dockerfileOf({ baseImage: BASE_IMAGE, root: ROOT_STEPS, user: USER_STEPS }, { title: "polpo-runner", version });
 }
 
 function parseArgs(argv) {
@@ -138,103 +77,33 @@ function loadEnvFile(path) {
 }
 
 const log = (msg) => console.log(`[build-sandbox-images] ${msg}`);
-const elapsed = (t0) => `${Math.round((Date.now() - t0) / 1000)} s`;
+const buildLogs = (provider) => (process.env.POLPO_BUILD_LOGS ? (line) => log(`${provider}: | ${line}`) : undefined);
 
 async function buildDaytona(env, force) {
-  const { Daytona, Image } = await import("@daytona/sdk");
-  const daytona = new Daytona({ apiKey: env.DAYTONA_API_KEY, apiUrl: env.DAYTONA_API_URL || undefined, target: env.DAYTONA_TARGET || undefined });
-  const existing = await daytona.snapshot.get(DAYTONA_SNAPSHOT).catch(() => undefined);
-  if (existing && !force && !/error|failed/i.test(String(existing.state))) {
-    log(`daytona: snapshot ${DAYTONA_SNAPSHOT} already exists (state ${existing.state})`);
-    return DAYTONA_SNAPSHOT;
-  }
-  if (existing) {
-    log(`daytona: deleting snapshot ${DAYTONA_SNAPSHOT} (state ${existing.state}) to rebuild it`);
-    await daytona.snapshot.delete(existing);
-    // deletion is asynchronous: the name is free once the snapshot is gone
-    for (let i = 0; i < 60 && await daytona.snapshot.get(DAYTONA_SNAPSHOT).catch(() => undefined); i++) {
-      await new Promise((r) => setTimeout(r, 5000));
-    }
-  }
-  // Daytona runs commands as the image's user (root here): Chromium goes in root's home
-  const image = Image.base(BASE_IMAGE).runCommands(...ROOT_STEPS, ...USER_STEPS);
-  const t0 = Date.now();
-  log(`daytona: building snapshot ${DAYTONA_SNAPSHOT} from ${BASE_IMAGE}…`);
-  let lastLine = "";
-  const snapshot = await daytona.snapshot.create(
-    { name: DAYTONA_SNAPSHOT, image, resources: { cpu: 2, memory: 4, disk: 10 } },
-    { timeout: 0, onLogs: (chunk) => { lastLine = String(chunk).trim().split("\n").pop() || lastLine; } },
+  return buildDaytonaSnapshot(
+    { apiKey: env.DAYTONA_API_KEY, apiUrl: env.DAYTONA_API_URL, target: env.DAYTONA_TARGET },
+    { name: DAYTONA_SNAPSHOT, steps: runnerSteps(), force, log: (m) => log(`daytona: ${m}`), onBuildLog: buildLogs("daytona") },
   );
-  log(`daytona: snapshot ${snapshot.name} ${snapshot.state} in ${elapsed(t0)}${lastLine && !/active/i.test(snapshot.state) ? ` (last log: ${lastLine.slice(0, 200)})` : ""}`);
-  if (!/active/i.test(String(snapshot.state))) throw new Error(`Daytona snapshot ended in state ${snapshot.state}${snapshot.errorReason ? `: ${snapshot.errorReason}` : ""}`);
-  return DAYTONA_SNAPSHOT;
 }
 
-/** How long a v2 image build may take (it installs Chromium and its libraries). */
-const DAYTONA_V2_BUILD_SECONDS = 60 * 60;
-
 /**
- * Daytona v2 (`@daytona/sdk` 2.x, aliased @daytona/sdk-v2): the same steps as an ImageBuilder,
- * built as the named image DAYTONA_V2_IMAGE in the project of DAYTONA_V2_API_KEY. v2 sandboxes are
- * Linux VMs; the image carries no size (each sandbox is sized when it is created).
- * `daytona` is injectable for tests (a v2 client: images.get/build/delete).
+ * Daytona v2: the runner steps as an ImageBuilder, built as the named image DAYTONA_V2_IMAGE in
+ * the project of DAYTONA_V2_API_KEY. `daytona` is injectable for tests (a v2 client:
+ * images.get/build/delete).
  */
 export async function buildDaytonaV2(env, force, daytona) {
-  if (!daytona) {
-    const { Daytona } = await import("@daytona/sdk-v2");
-    daytona = new Daytona({ apiKey: env.DAYTONA_V2_API_KEY }).v2;
-  }
-  const { ImageBuilder } = await import("@daytona/sdk-v2/v2");
-  const region = env.DAYTONA_V2_REGION || undefined;
-  let existing = await daytona.images.get(DAYTONA_V2_IMAGE).catch(() => undefined);
-  if (existing && !force && /pending|building/i.test(String(existing.status))) {
-    log(`daytona-v2: image ${DAYTONA_V2_IMAGE} is being built (${existing.status}): waiting for it`);
-    existing = await daytona.images.get(existing.id, { wait: "ready", timeoutSeconds: DAYTONA_V2_BUILD_SECONDS });
-  }
-  if (existing && !force && existing.status === "ready") {
-    log(`daytona-v2: image ${DAYTONA_V2_IMAGE} already exists (${existing.status}, class ${existing.sandboxClass})`);
-    return DAYTONA_V2_IMAGE;
-  }
-  if (existing) {
-    log(`daytona-v2: deleting image ${DAYTONA_V2_IMAGE} (${existing.status}) to rebuild it`);
-    await daytona.images.delete(existing.id);
-    for (let i = 0; i < 60 && await daytona.images.get(DAYTONA_V2_IMAGE).catch(() => undefined); i++) {
-      await new Promise((r) => setTimeout(r, 5000));
-    }
-  }
-  // commands run as the image's user (root here): Chromium goes in root's home
-  const builder = ImageBuilder.fromRegistry(BASE_IMAGE).runCommands(...ROOT_STEPS, ...USER_STEPS);
-  const t0 = Date.now();
-  log(`daytona-v2: building image ${DAYTONA_V2_IMAGE} from ${BASE_IMAGE}${region ? ` in ${region}` : ""}…`);
-  const submitted = await daytona.images.build(builder, { name: DAYTONA_V2_IMAGE, ...(region ? { region } : {}) });
-  const image = await daytona.images.get(submitted.id, { wait: "ready", timeoutSeconds: DAYTONA_V2_BUILD_SECONDS });
-  log(`daytona-v2: image ${image.name ?? DAYTONA_V2_IMAGE} (${image.id}) ${image.status} in ${elapsed(t0)}, class ${image.sandboxClass}`);
-  if (image.status !== "ready") throw new Error(`Daytona v2 image ended ${image.status}${image.error ? `: ${image.error}` : ""}`);
-  return DAYTONA_V2_IMAGE;
+  return buildDaytonaV2Image(
+    { apiKey: env.DAYTONA_V2_API_KEY, region: env.DAYTONA_V2_REGION },
+    { name: DAYTONA_V2_IMAGE, steps: runnerSteps(), force, log: (m) => log(`daytona-v2: ${m}`) },
+    daytona,
+  );
 }
 
 async function buildE2B(env, force) {
-  const { Template, defaultBuildLogger } = await import("e2b");
-  const conn = { apiKey: env.E2B_API_KEY, ...(env.E2B_DOMAIN ? { domain: env.E2B_DOMAIN } : {}) };
-  if (!force && await Template.exists(E2B_TEMPLATE, conn).catch(() => false)) {
-    log(`e2b: template ${E2B_TEMPLATE} already exists`);
-    return E2B_TEMPLATE;
-  }
-  // E2B runs commands as "user": Chromium goes in that user's home
-  const template = Template()
-    .fromImage(BASE_IMAGE)
-    .setUser("root")
-    .runCmd(ROOT_STEPS)
-    .setUser("user")
-    .runCmd(USER_STEPS);
-  const t0 = Date.now();
-  log(`e2b: building template ${E2B_TEMPLATE} from ${BASE_IMAGE}…`);
-  const info = await Template.build(template, E2B_TEMPLATE, {
-    ...conn, cpuCount: 2, memoryMB: 4096, skipCache: force,
-    onBuildLogs: process.env.POLPO_BUILD_LOGS ? defaultBuildLogger() : undefined,
-  });
-  log(`e2b: template ${info.name} (${info.templateId}) built in ${elapsed(t0)}`);
-  return E2B_TEMPLATE;
+  return buildE2BTemplate(
+    { apiKey: env.E2B_API_KEY, domain: env.E2B_DOMAIN },
+    { name: E2B_TEMPLATE, steps: runnerSteps(), force, log: (m) => log(`e2b: ${m}`), onBuildLog: buildLogs("e2b") },
+  );
 }
 
 async function main() {

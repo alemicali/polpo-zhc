@@ -5,6 +5,7 @@ import type { TypedEmitter, PolpoEvent, PolpoEventMap } from "../core/events.js"
 import type { NotificationsConfig, NotificationRule, NotificationChannelConfig, NotificationCondition, TaskOutcome, OutcomeType, ScopedNotificationRules, NotificationAction } from "../core/types.js";
 import type { NotificationChannel, Notification, OutcomeAttachment } from "./types.js";
 import type { NotificationStore, NotificationRecord } from "../core/notification-store.js";
+import type { NotificationOrigin } from "@polpo-ai/core";
 import { defaultTitle, defaultBody, applyTemplate } from "./templates.js";
 import { SlackChannel } from "./channels/slack.js";
 import { TelegramChannel } from "./channels/telegram.js";
@@ -13,6 +14,7 @@ import { WebhookChannel } from "./channels/webhook.js";
 import { WhatsAppChannel } from "./channels/whatsapp.js";
 import { PushChannel } from "./channels/push.js";
 import { ExpoPushChannel } from "./channels/expo-push.js";
+import type { PushHints } from "./push-payload.js";
 import { WaBusinessChannel } from "./channels/whatsapp-business.js";
 import { waBusinessServiceFor } from "./whatsapp-business-service.js";
 import { slackPosterFor } from "./slack-service.js";
@@ -53,8 +55,15 @@ export class NotificationRouter {
   private scopeResolver?: (data: unknown) => { taskNotifications?: ScopedNotificationRules; missionNotifications?: ScopedNotificationRules } | undefined | Promise<{ taskNotifications?: ScopedNotificationRules; missionNotifications?: ScopedNotificationRules } | undefined>;
 
   private polpoDir?: string;
+  /** Optional callback giving native pushes their badge (pending count) and the options of what is asked. */
+  private pushHintsResolver?: (event: string, data: unknown) => PushHints | undefined | Promise<PushHints | undefined>;
 
   constructor(private emitter: TypedEmitter) {}
+
+  /** Set a callback that resolves push hints (app-icon badge, choices) for native push channels. */
+  setPushHintsResolver(resolver: (event: string, data: unknown) => PushHints | undefined | Promise<PushHints | undefined>): void {
+    this.pushHintsResolver = resolver;
+  }
 
   /** Set a callback that resolves task outcomes by taskId.
    *  Used when the event payload doesn't include outcomes directly (e.g. approval:requested). */
@@ -622,6 +631,8 @@ export class NotificationRouter {
     ruleName?: string;
     /** Where on the channel, for channels that can target one: a chat (Slack channel id, Telegram chat) and a thread (Slack). */
     target?: { chatId?: string; threadTs?: string };
+    /** Who sends it (an agent's send_notification), kept on the history record. */
+    origin?: NotificationOrigin;
   }): Promise<{ id: string; scheduledAt: string; firesAt: string }> {
     const ch = this.channels.get(opts.channel);
     if (!ch) throw new Error(`Channel "${opts.channel}" not found`);
@@ -642,6 +653,7 @@ export class NotificationRouter {
           delayMs: opts.delayMs ?? 0,
           ...(opts.target?.chatId ? { chatId: opts.target.chatId } : {}),
           ...(opts.target?.threadTs ? { threadTs: opts.target.threadTs } : {}),
+          ...(opts.origin ? { origin: opts.origin } : {}),
         },
         ruleId: "direct",
         timestamp: new Date().toISOString(),
@@ -669,6 +681,7 @@ export class NotificationRouter {
             severity: notification.severity,
             sourceEvent: "direct:send",
             attachmentCount: 0,
+            ...(opts.origin ? { origin: opts.origin } : {}),
           };
           this.store.append(record);
         }
@@ -693,6 +706,7 @@ export class NotificationRouter {
             severity: notification.severity,
             sourceEvent: "direct:send",
             attachmentCount: 0,
+            ...(opts.origin ? { origin: opts.origin } : {}),
             error: msg,
           };
           this.store.append(record);
@@ -761,7 +775,10 @@ export class NotificationRouter {
         return new PushChannel(config, this.polpoDir);
       case "expo-push":
         if (!this.polpoDir) throw new Error("Expo push channel requires polpoDir (pass it via init())");
-        return new ExpoPushChannel(expoTokenStoreFor(this.polpoDir));
+        // hints read lazily: the resolver is set after the channels are created
+        return new ExpoPushChannel(expoTokenStoreFor(this.polpoDir), {
+          hints: (n) => this.pushHintsResolver?.(n.sourceEvent, n.sourceData),
+        });
       default:
         throw new Error(`Unknown channel type: ${config.type}`);
     }

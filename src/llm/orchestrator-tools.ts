@@ -27,7 +27,7 @@ import {
 import { parseMissionDocument } from "../core/schemas.js";
 import {
   validateParams, instantiatePlaybook,
-  validatePlaybookDefinition,
+  validatePlaybookDefinition, missionNameErrors,
 } from "../core/playbook.js";
 import type { PlaybookDefinition, PlaybookParameter } from "../core/playbook.js";
 import {
@@ -38,13 +38,14 @@ import {
 } from "../core/ink.js";
 import type { InkPackage, InkLockEntry } from "../core/ink.js";
 import { gitClone, gitPullFastForward, gitHeadCommit, sourceCacheKey } from "../core/git-source.js";
-import { isReservedVaultOwner } from "@polpo-ai/core/vault-store";
+import { isReservedVaultOwner, generateVaultLogin, vaultLoginFillHint } from "@polpo-ai/core/vault-store";
 import { redactSecrets } from "@polpo-ai/core/secret-redaction";
 import { describeMissionCost, isValidBudgetUsd, type MissionCostSummary } from "@polpo-ai/core/mission-cost";
 import { agentEffectiveModel, agentEngineIdOf, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import { computeTaskCost, describeTaskCost, usdText } from "@polpo-ai/core/task-cost";
 import { describeTaskRun } from "@polpo-ai/core/run-context";
 import { describeTaskFailure, taskFailure } from "@polpo-ai/core/task-failure";
+import { countTaskOutcomes, taskSkip, taskSkipLabel } from "@polpo-ai/core/task-skip";
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { resolveDependencies } from "@polpo-ai/core";
 import { createCliStores } from "../cli/stores.js";
@@ -66,11 +67,14 @@ import { BRAIN_ORCHESTRATOR_TOOLS, executeCompanyBrainTool } from "../tools/comp
 import { STORAGE_ORCHESTRATOR_TOOLS, executeStorageTool } from "../tools/storage-tools.js";
 import { CONNECTOR_TOOLS, executeConnectorTool } from "../tools/connector-tools.js";
 import { bridgedReadOnly, bridgedTools, BRIDGED_TOOLS, executeBridgedTool, isBridgedTool } from "./polpo-mcp-bridge.js";
-import { connectorManagerFor, connectorRedirectUri } from "../mcp/runtime.js";
+import { connectorManagerFor, connectorRedirectUri, currentConnectorPerson } from "../mcp/runtime.js";
 import { isMcpToolName, toolResultText } from "../mcp/tools.js";
 import { computerContext, normalizeSandboxSettings, unknownComputersProblem, type EffectiveSandbox } from "@polpo-ai/core/sandbox";
-import { normalizeConnectorTools, describeTaskToolScope, normalizeTalksTo, talksToProblem, type AgentTalksTo } from "@polpo-ai/core";
+import { normalizeConnectorTools, describeTaskToolScope, normalizeTalksTo, talksToProblem, type AgentTalksTo, AGENT_NOTIFY_TOOL, agentNotifyChannelWarnings, agentNotifyChannelsProblems, allowedToolsInclude, describeAgentNotifyAllowlist, normalizeAgentNotifyChannels } from "@polpo-ai/core";
 import { TaskToolScopeError } from "../core/task-tool-scope.js";
+import { TaskComputerError } from "@polpo-ai/core";
+import { describeTaskEngineOverride, TaskEngineOverrideError, type TaskEngineOverride } from "@polpo-ai/core";
+import { approvalContextLine } from "@polpo-ai/core";
 import { loadPolpoConfig, savePolpoConfig } from "../core/config.js";
 import { inkApiUrl, inkRegistry } from "../core/ink-config.js";
 import { clearBrowserProfile, finishProfileLogin, listBrowserProfiles, startProfileLogin } from "../tools/browser-profiles.js";
@@ -357,6 +361,29 @@ const getLogsTool: Tool = {
 // ═══════════════════════════════════════════════════════
 
 /** A task's optional tool scope (create_task / update_task / mission tasks). */
+/** Reasoning effort for one task's runs (Task.engineOverride.effort). */
+const effortParam = Type.Union(["low", "medium", "high", "xhigh", "max"].map((e) => Type.Literal(e)), {
+  description: "Reasoning effort for this task's runs only, over its agent's (low, medium, high, xhigh, max). Omit to use the agent's. Use it when the person asks to think more/less for this task.",
+});
+const modelOverrideParam = Type.String({
+  description: "Model for this task's runs only, over its agent's: \"provider:model\" on Polpo's engine (models_list shows the ones with credentials), the runtime's model id on Claude Code / Codex / OpenCode or the CLI engine (get_agent shows the agent's engine and model). Omit to use the agent's.",
+});
+/** A mission task's engine override (the mission document field). */
+const engineOverrideParam = Type.Object({
+  effort: Type.Optional(effortParam),
+  model: Type.Optional(modelOverrideParam),
+}, { description: "Reasoning effort and/or model for this task's runs only, over its agent's. Omit to use the agent's." });
+
+/** Task.engineOverride from create_task / update_task's effort and model (merged over the current one). */
+function engineOverrideFromToolArgs(args: Record<string, unknown>, current?: TaskEngineOverride): TaskEngineOverride | undefined {
+  const effort = typeof args.effort === "string" && args.effort ? args.effort : undefined;
+  const model = typeof args.model === "string" && args.model ? args.model : undefined;
+  if (!effort && !model) return undefined;
+  return { ...current, ...(effort ? { effort: effort as TaskEngineOverride["effort"] } : {}), ...(model ? { model } : {}) };
+}
+
+const ENGINE_OVERRIDE_FIX = "The effort is one of low, medium, high, xhigh, max; the model must be one the agent's engine takes (get_agent shows its engine and model; models_list the models with credentials).";
+
 const toolScopeParam = Type.Object({
   connectors: Type.Optional(Type.Union([Type.Literal("none"), Type.Array(Type.String())], { description: "Connector ids the run may use (each account is its own connector, e.g. gmail-2), or \"none\". Omit: every connector the agent has." })),
   connectorTools: Type.Optional(Type.Record(Type.String(), Type.Union([Type.Literal("*"), Type.Array(Type.String())]), { description: "Per connector id: \"*\" or the raw tool names (connectors_list shows them). Narrows the agent's connectorTools." })),
@@ -383,12 +410,15 @@ const createTaskTool: Tool = {
     sideEffects: Type.Optional(Type.Boolean({ description: "True if this task produces irreversible external effects (email sends, API calls, etc.). Blocks automatic retry — requires human approval." })),
     draft: Type.Optional(Type.Boolean({ description: "True to create it as a draft (\"in bozza\", \"don't start it yet\"): saved, not started, until update_task start: true starts it — use this, not a mission, for one task to keep as a draft" })),
     toolScope: Type.Optional(toolScopeParam),
+    computer: Type.Optional(Type.String({ description: "Which of the agent's computers the task runs on (get_agent shows its computers and defaultComputer; \"host\" is this server, \"ephemeral\" a fresh sandbox). Omit for the agent's default computer. Use it when the person names a computer/machine for the task." })),
+    effort: Type.Optional(effortParam),
+    model: Type.Optional(modelOverrideParam),
   }),
 };
 
 const updateTaskTool: Tool = {
   name: "update_task",
-  description: "Update a task's description, assignment, expectations or tool scope, or start a draft task (start: true).",
+  description: "Update a task's description, assignment, expectations, computer, engine override (effort and/or model for this task only; inheritEngine drops it) or tool scope, or start a draft task (start: true).",
   parameters: Type.Object({
     taskId: Type.String({ description: "Task ID to update" }),
     start: Type.Optional(Type.Boolean({ description: "True to start a draft task (it becomes pending and runs)" })),
@@ -403,6 +433,10 @@ const updateTaskTool: Tool = {
     }), { description: "New acceptance criteria" })),
     sideEffects: Type.Optional(Type.Boolean({ description: "True if this task produces irreversible external effects. Blocks automatic retry." })),
     toolScope: Type.Optional(Type.Union([toolScopeParam, Type.Null()], { description: "Narrow the task's tools (see create_task); null goes back to everything the agent has." })),
+    computer: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "Which of the agent's computers its next runs use (see create_task); null goes back to the agent's default computer." })),
+    effort: Type.Optional(effortParam),
+    model: Type.Optional(modelOverrideParam),
+    inheritEngine: Type.Optional(Type.Boolean({ description: "True to drop the task's engine override: its runs use the agent's effort and model again." })),
   }),
 };
 
@@ -463,6 +497,26 @@ const killTaskTool: Tool = {
   description: "Kill a running task's agent process.",
   parameters: Type.Object({
     taskId: Type.String({ description: "Task ID to kill" }),
+  }),
+};
+
+const pauseTaskTool: Tool = {
+  name: "pause_task",
+  description: "Pause a pending, assigned or running task until it is resumed (resume_task): it is not scheduled, its mission stays active "
+    + "without completing and tasks depending on it wait. A running task's run is stopped but not failed: resuming continues it where it was. "
+    + "\"pause that task\", \"hold it\", \"stop it for now\" → pause_task (kill_task stops it for good).",
+  parameters: Type.Object({
+    taskId: Type.String({ description: "Task ID to pause" }),
+    reason: Type.Optional(Type.String({ description: "Why it is paused: recorded on the task and told to the agent when it resumes" })),
+  }),
+};
+
+const resumeTaskTool: Tool = {
+  name: "resume_task",
+  description: "Resume a paused task: pending again; if its pause stopped a run, the agent continues it where it was (same session), told it was paused, plus your message.",
+  parameters: Type.Object({
+    taskId: Type.String({ description: "Task ID to resume" }),
+    message: Type.Optional(Type.String({ description: "Something to tell the agent as it resumes" })),
   }),
 };
 
@@ -615,6 +669,7 @@ const addMissionTaskTool: Tool = {
     expectedOutcomes: Type.Optional(Type.Array(Type.Any(), { description: "Expected outcome descriptors" })),
     maxDuration: Type.Optional(Type.Number({ description: "Max duration in seconds" })),
     toolScope: Type.Optional(toolScopeParam),
+    engineOverride: Type.Optional(engineOverrideParam),
   }),
 };
 
@@ -631,6 +686,7 @@ const updateMissionTaskTool: Tool = {
     expectations: Type.Optional(Type.Array(Type.Any(), { description: "New expectations" })),
     expectedOutcomes: Type.Optional(Type.Array(Type.Any(), { description: "New expected outcomes" })),
     toolScope: Type.Optional(Type.Union([toolScopeParam, Type.Null()], { description: "Narrow the task's tools; null goes back to everything the agent has." })),
+    engineOverride: Type.Optional(Type.Union([engineOverrideParam, Type.Null()], { description: "Reasoning effort and/or model for this task's runs only; null goes back to the agent's." })),
   }),
 };
 
@@ -957,9 +1013,20 @@ const agentEngineParam = Type.Optional(Type.Union([
     model: Type.Optional(Type.String({ description: "Model id for the runtime (Bedrock: an inference profile id; OpenCode: the provider's id, e.g. global.moonshotai.kimi-k3.1 on Bedrock); omit for the harness setting's" })),
     permissionMode: Type.Optional(Type.Union([Type.Literal("allow-all"), Type.Literal("allow-edits"), Type.Literal("allow-reads")], { description: "What the runtime may do without asking (default allow-all: it works unattended in its computer)" })),
     effort: Type.Optional(Type.Union([Type.Literal("low"), Type.Literal("medium"), Type.Literal("high"), Type.Literal("xhigh"), Type.Literal("max")], { description: "Reasoning effort" })),
-    maxBudgetUsd: Type.Optional(Type.Number({ description: "Stop a run when its estimated spend passes this (USD)" })),
+    maxBudgetUsd: Type.Optional(Type.Number({ description: "Stop a run when its estimated spend passes this (USD), checked after every model step" })),
+    loopGuardSteps: Type.Optional(Type.Integer({ minimum: 0, maximum: 100, description: "Loop guard: close a turn after this many model steps in a row without a tool call (the model repeating its final answer); the run completes with the last answer. 0: off. Default 3 for OpenCode, off for the others" })),
     credentialRef: Type.Optional(Type.Object({ owner: Type.String(), service: Type.String() }, {
       description: "This agent's own key (cost separation): a vault entry (owner + service, never the key) that replaces the harness's API key or gateway key",
+    })),
+    openCode: Type.Optional(Type.Object({
+      auth: Type.Union([Type.Literal("api-key"), Type.Literal("bedrock"), Type.Literal("ai-gateway"), Type.Literal("gateway")], { description: "ai-gateway: the Vercel AI Gateway; gateway: any gateway; api-key: a provider's key; bedrock: a Bedrock API key" }),
+      provider: Type.Optional(Type.String({ description: "api-key: OpenCode's provider id (anthropic, openai, google, xai, openrouter…)" })),
+      credentialRef: Type.Optional(Type.Object({ owner: Type.String(), service: Type.String() }, { description: "The key's vault entry (default: engine.credentialRef)" })),
+      gateway: Type.Optional(Type.Object({}, { additionalProperties: true, description: "As the harness setting's gateway: ai-gateway { baseUrl? }, gateway { format, baseUrl, authScheme?, headers?, models?, pricing? }" })),
+      bedrock: Type.Optional(Type.Object({ region: Type.String() })),
+      providerOptions: Type.Optional(Type.Object({}, { additionalProperties: true, description: `The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { "gateway": { "only": ["moonshotai"] } } (also order, models...); an OpenAI-compatible gateway: keys merged into the request body` })),
+    }, {
+      description: "OpenCode only: this agent's own upstream instead of the instance's OpenCode setting (other agents keep theirs). E.g. { auth: \"ai-gateway\", credentialRef: { owner, service } } with model \"moonshotai/kimi-k3\" for the Vercel AI Gateway",
     })),
   }),
 ], {
@@ -969,6 +1036,19 @@ const agentEngineParam = Type.Optional(Type.Union([
 }));
 const agentComputersParam = Type.Optional(Type.Array(Type.String(), { description: "Computers it may use (ids from computers_list; \"host\", this server, always). Replaces the list; [] clears it." }));
 const agentDefaultComputerParam = Type.Optional(Type.String({ description: "The computer its chats and tasks run on (computers_list); \"host\" or \"\" for this server" }));
+/** Notification channels an agent may post to with its send_notification tool. */
+const agentNotifyChannelsSchema = Type.Union([
+  Type.Literal("*"),
+  Type.Array(Type.Object({
+    channel: Type.String({ description: "A configured channel's name (settings.notifications.channels), e.g. slack" }),
+    targets: Type.Optional(Type.Array(Type.String(), { description: "Targets it may pick with `to`: Slack channel ids (C0…), Telegram chat ids, email addresses, or \"*\" for any. Omit: the channel's default target only" })),
+  })),
+], {
+  description: "Notification channels the agent may post to with its send_notification tool (Slack as the Polpo bot, Telegram, email, webhook, push…): "
+    + "\"*\" = every configured channel's default target, or a list of { channel, targets? }. It also needs send_notification in allowedTools. A channel not configured yet is kept, with a warning.",
+});
+const agentNotifyRateLimitParam = Type.Optional(Type.Number({ minimum: 1, maximum: 60, description: "send_notification messages per minute (default 5)" }));
+
 const agentConnectorToolsParam = Type.Optional(Type.Record(Type.String(), Type.Union([Type.Literal("*"), Type.Array(Type.String())]), {
   description: "Which tools of each connector granted to it the agent gets, keyed by connector id: \"*\" = all its tools (current and future); a list = only those "
     + "(the server's tool names, as connectors_list with tools: <id> shows them, without the mcp__<id>__ prefix). Replaces the whole selection. It never grants a "
@@ -980,7 +1060,7 @@ const agentProgressiveToolsParam = Type.Optional(Type.Union([Type.Literal("auto"
 
 const addAgentTool: Tool = {
   name: "add_agent",
-  description: "Add a new agent to a team. If no team is specified, adds to the default (first) team. It can get its engine (a Claude Code / Codex / OpenCode harness: engine + a remote computer as defaultComputer), computers, per-connector tools (connectorTools) and browser egress right here. Use allowedTools to grant extended tool access (e.g. ['browser_*', 'email_*', 'artifact_*', 'image_*', 'video_*', 'audio_*', 'excel_*', 'pdf_*', 'docx_*', 'whatsapp_*', 'phone_*']); artifact_* lets it make artifacts (docs, html dashboards, diagrams) people open in Polpo, also on a Claude Code / Codex / OpenCode harness (Polpo tools run on the Polpo server). phone_* grants the agent the VAPI phone tools and requires VAPI credentials in that agent's vault or environment. Core tools (including vault_get/vault_list) are always available. Use allowedTools to restrict to specific tool names.",
+  description: "Add a new agent to a team. If no team is specified, adds to the default (first) team. It can get its engine (a Claude Code / Codex / OpenCode harness: engine + a remote computer as defaultComputer), computers, per-connector tools (connectorTools) and browser egress right here. Use allowedTools to grant extended tool access (e.g. ['browser_*', 'email_*', 'artifact_*', 'image_*', 'video_*', 'audio_*', 'excel_*', 'pdf_*', 'docx_*', 'whatsapp_*', 'phone_*']); artifact_* lets it make artifacts (docs, html dashboards, diagrams) people open in Polpo, also on a Claude Code / Codex / OpenCode harness (Polpo tools run on the Polpo server). phone_* grants the agent the VAPI phone tools and requires VAPI credentials in that agent's vault or environment. To let it post to notification channels (Slack as the Polpo bot, Telegram, email…), give it notifyChannels and send_notification in allowedTools. Core tools (including vault_get/vault_list) are always available. Use allowedTools to restrict to specific tool names.",
   parameters: Type.Object({
     name: Type.String({ description: "Agent name (unique identifier, must be globally unique across all teams)" }),
     role: Type.Optional(Type.String({ description: "Agent role description (e.g. 'Frontend developer')" })),
@@ -993,7 +1073,7 @@ const addAgentTool: Tool = {
       description: Type.Optional(Type.String({ description: "Short helper text shown below the title" })),
     })]), { description: "Starter prompts shown when opening a new chat with this agent. Items can be strings or objects." })),
     allowedPaths: Type.Optional(Type.Array(Type.String(), { description: "Filesystem paths this agent can access (relative to workDir)" })),
-    allowedTools: Type.Optional(Type.Array(Type.String(), { description: "Tool names/wildcards to enable (e.g. ['read','write','bash','browser_*','email_*','image_*','video_*','audio_*','excel_*','pdf_*','docx_*','whatsapp_*','phone_*']). phone_* enables VAPI calls for this agent. Vault tools are always available. Omit for core coding tools only." })),
+    allowedTools: Type.Optional(Type.Array(Type.String(), { description: "Tool names/wildcards to enable (e.g. ['read','write','bash','browser_*','email_*','image_*','video_*','audio_*','excel_*','pdf_*','docx_*','whatsapp_*','phone_*']). phone_* enables VAPI calls for this agent. Vault tools are always available. An agent on a Claude Code / Codex / OpenCode harness uses vault secrets in commands with run_with_vault (granted by 'run_with_vault' or 'bash', or with no list). Omit for core coding tools only." })),
     reportsTo: Type.Optional(Type.String({ description: "Name of the agent this one reports to (org chart hierarchy, e.g. 'lead-dev')" })),
     talksTo: Type.Optional(talksToParam("Its communication lines (default for a new agent: org)")),
     team: Type.Optional(Type.String({ description: "Team name to add the agent to (default: first team)" })),
@@ -1002,11 +1082,14 @@ const addAgentTool: Tool = {
     maxConcurrency: Type.Optional(Type.Number({ description: "Max concurrent tasks this agent can run. Default: 1" })),
     browserProfile: Type.Optional(Type.String({ description: "Persistent browser profile name (shares cookies/state across tasks). Requires browser_* in allowedTools." })),
     browserEgress: Type.Optional(Type.String({ description: "Name of an egress proxy (settings.egressProxies, e.g. \"home\": a residential line) its browser goes out through, for sites that block datacenter IPs" })),
+    browserHeaded: Type.Optional(Type.Boolean({ description: "Headed browser (always real Google Chrome): a visible window on its computer's virtual display, so a person can watch it live and take control (login, 2FA, CAPTCHA). Unset: headed on a remote computer, headless on this server; false: always headless" })),
     emailAllowedDomains: Type.Optional(Type.Array(Type.String(), { description: "Restrict email sending to these domains only (e.g. ['company.com'])" })),
     engine: agentEngineParam,
     computers: agentComputersParam,
     defaultComputer: agentDefaultComputerParam,
     connectorTools: agentConnectorToolsParam,
+    notifyChannels: Type.Optional(agentNotifyChannelsSchema),
+    notifyRateLimit: agentNotifyRateLimitParam,
     progressiveTools: agentProgressiveToolsParam,
     learning: agentLearningParam,
     voiceReplies: agentVoiceRepliesParam,
@@ -1062,7 +1145,7 @@ function talksToParam(description: string) {
 const updateAgentTool: Tool = {
   name: "update_agent",
   description: "Update an existing agent's configuration or move it to another team: role, model, prompt, tools, skills, engine (polpo or a Claude Code / Codex / OpenCode harness), "
-    + "computers and defaultComputer, per-connector tool selection (connectorTools), browser egress proxy, progressive tools, sandbox, learning, drive. "
+    + "computers and defaultComputer, per-connector tool selection (connectorTools), the notification channels it may post to (notifyChannels + send_notification in allowedTools), browser egress proxy, progressive tools, sandbox, learning, drive. "
     + "By default (instance setting) the change is published as a new version and deployed to production right away; publish: false keeps it in the draft. Do not reload config. Only provided fields are changed; omitted fields keep their current value. Use empty string for reportsTo to remove hierarchy.",
   parameters: Type.Object({
     name: Type.String({ description: "Agent name to update" }),
@@ -1076,7 +1159,7 @@ const updateAgentTool: Tool = {
       description: Type.Optional(Type.String({ description: "Short helper text shown below the title" })),
     })]), { description: "Starter prompts shown when opening a new chat with this agent (replaces existing). Items can be strings or objects." })),
     allowedPaths: Type.Optional(Type.Array(Type.String(), { description: "New allowed paths (replaces existing)" })),
-    allowedTools: Type.Optional(Type.Array(Type.String(), { description: "Tool names/wildcards to enable (replaces existing). Include 'browser_*', 'email_*', 'image_*', 'video_*', 'audio_*', 'excel_*', 'pdf_*', 'docx_*', 'whatsapp_*', 'storage_*' or 'phone_*' to grant those categories. storage_* gives the storage tools for the buckets granted to the agent on the Storage page. phone_* enables the VAPI phone tools for this agent and requires VAPI credentials in its vault or environment. When adding a category, preserve the agent's existing allowedTools entries. Vault tools are always available. Omit to keep current." })),
+    allowedTools: Type.Optional(Type.Array(Type.String(), { description: "Tool names/wildcards to enable (replaces existing). Include 'browser_*', 'email_*', 'image_*', 'video_*', 'audio_*', 'excel_*', 'pdf_*', 'docx_*', 'whatsapp_*', 'storage_*' or 'phone_*' to grant those categories. storage_* gives the storage tools for the buckets granted to the agent on the Storage page. phone_* enables the VAPI phone tools for this agent and requires VAPI credentials in its vault or environment. When adding a category, preserve the agent's existing allowedTools entries. Vault tools are always available; an agent on a Claude Code / Codex / OpenCode harness runs commands with vault secrets through run_with_vault (granted by 'run_with_vault' or 'bash'). Omit to keep current." })),
     reportsTo: Type.Optional(Type.String({ description: "Name of the agent this one reports to. Use empty string to remove." })),
     talksTo: Type.Optional(talksToParam("Its communication lines (replaces them); mode anyone lifts every restriction")),
     team: Type.Optional(Type.String({ description: "Move agent to a different team" })),
@@ -1085,11 +1168,14 @@ const updateAgentTool: Tool = {
     maxConcurrency: Type.Optional(Type.Number({ description: "Max concurrent tasks" })),
     browserProfile: Type.Optional(Type.String({ description: "Persistent browser profile name" })),
     browserEgress: Type.Optional(Type.String({ description: "Name of an egress proxy (settings.egressProxies, e.g. \"home\") its browser goes out through; empty string: directly" })),
+    browserHeaded: Type.Optional(Type.Boolean({ description: "true: headed browser (a visible window on its computer's display, watchable and controllable live); false: headless. Unset: headed on a remote computer, headless on this server" })),
     emailAllowedDomains: Type.Optional(Type.Array(Type.String(), { description: "Restrict email to these domains" })),
     engine: agentEngineParam,
     computers: agentComputersParam,
     defaultComputer: agentDefaultComputerParam,
     connectorTools: Type.Optional(Type.Union([agentConnectorToolsParam, Type.Null()], { description: "Per-connector tool selection (see add_agent), replacing the whole selection; null clears it (every tool of every granted connector)" })),
+    notifyChannels: Type.Optional(Type.Union([agentNotifyChannelsSchema, Type.Null()], { description: "Notification channels it may post to (see add_agent), replacing the list; null or [] removes them (no send_notification)" })),
+    notifyRateLimit: Type.Optional(Type.Union([Type.Number({ minimum: 1, maximum: 60 }), Type.Null()], { description: "send_notification messages per minute (default 5); null resets it" })),
     progressiveTools: agentProgressiveToolsParam,
     sandbox: agentSandboxParam,
     learning: agentLearningParam,
@@ -1197,6 +1283,24 @@ const shareVaultEntryTool: Tool = {
   }),
 };
 
+const generateVaultLoginTool: Tool = {
+  name: "generate_vault_login",
+  description: "Create a login in an agent's vault with a strong password Polpo generates, for an account the agent will use on a site (sign-up). "
+    + "Nobody sees the password, you included: the agent fills it with browser_fill { from_vault: \"<service>.password\" }; the person reads it only in the dashboard. "
+    + "Refuses an existing entry unless rotate is true (then only the password changes, username/email/url stay).",
+  parameters: Type.Object({
+    agent: Type.String({ description: "Agent name (owner of the entry)" }),
+    service: Type.String({ description: "A slug for the site (letters, digits, _ or -), e.g. 'sitoinchat'" }),
+    username: Type.Optional(Type.String()),
+    email: Type.Optional(Type.String()),
+    url: Type.Optional(Type.String({ description: "The site (https://…)" })),
+    label: Type.Optional(Type.String({ description: "Default: '<Service> – <agent display name>'" })),
+    length: Type.Optional(Type.Integer({ minimum: 16, maximum: 64, description: "Password length (default 24)" })),
+    symbols: Type.Optional(Type.Boolean({ description: "Include symbols (default true); false for sites that reject them" })),
+    rotate: Type.Optional(Type.Boolean({ description: "Replace the password of an existing login" })),
+  }),
+};
+
 const listVaultTool: Tool = {
   name: "list_vault",
   description: "List all credentials in an agent's vault. Values are masked (***) for security.",
@@ -1219,7 +1323,8 @@ const setIdentityTool: Tool = {
     company: Type.Optional(Type.String({ description: "Company name" })),
     email: Type.Optional(Type.String({ description: "Email address (also used as default SMTP sender)" })),
     bio: Type.Optional(Type.String({ description: "Brief persona description" })),
-    timezone: Type.Optional(Type.String({ description: "Timezone (e.g. 'Europe/Rome')" })),
+    timezone: Type.Optional(Type.String({ description: "Timezone (e.g. 'Europe/Rome'): also its browser's timezone on a remote computer" })),
+    locale: Type.Optional(Type.String({ description: "Language as a BCP 47 tag (e.g. 'it-IT', 'en-US'): its browser's language on a remote computer (default it-IT)" })),
     tone: Type.Optional(Type.String({ description: "Communication tone — HOW the agent communicates (e.g. 'Professional but warm', 'Concise and data-driven')" })),
     personality: Type.Optional(Type.String({ description: "Personality traits — WHO the agent IS (e.g. 'Detail-oriented and empathetic')" })),
     avatar: Type.Optional(Type.String({ description: "Avatar image path relative to project root (e.g. '.polpo/avatars/alice.png'). Upload via POST /agents/:name/avatar endpoint." })),
@@ -1389,8 +1494,13 @@ const computerStartTool: Tool = {
 const computerStopTool: Tool = {
   name: "computer_stop",
   description: "Stop (Daytona v0), pause (E2B) or hibernate (Daytona v2: memory and disk snapshot, its VM deleted) a computer's machine now: "
-    + "nothing is lost; it starts (wakes) again on next use.",
-  parameters: Type.Object({ id: Type.String({ description: "Computer id" }) }),
+    + "nothing is lost; it starts (wakes) again on next use. Refused while it is busy (task runs in progress on it, live agent harness or "
+    + "chat sessions): the refusal lists them; tell the person and only with their go-ahead call again with force: true (it interrupts them). "
+    + "It answers at once with status \"stopping\" (a hibernation takes minutes); a stop that fails later shows in the computer's activity.",
+  parameters: Type.Object({
+    id: Type.String({ description: "Computer id" }),
+    force: Type.Optional(Type.Boolean({ description: "Stop it even though tasks or sessions run on it (they are interrupted). Only after the person agreed" })),
+  }),
 };
 const egressStatusTool: Tool = {
   name: "egress_status",
@@ -1712,6 +1822,8 @@ const updateOrchestratorSkillTool: Tool = {
     description: Type.Optional(Type.String({ description: "New description" })),
     content: Type.Optional(Type.String({ description: "New markdown body content" })),
     allowedTools: Type.Optional(Type.Array(Type.String(), { description: "New allowed tools list. MUST be a JSON array of strings (e.g. [\"read\",\"write\"]) — never a single comma-separated string." })),
+    publish: Type.Optional(Type.Boolean({ description: "true: publish at once as a new version in production; false: only the skill's draft (publish it later with skill_publish pool orchestrator). Default: the instance setting (published at once)." })),
+    note: Type.Optional(Type.String({ description: "Release note when published" })),
   }),
 };
 
@@ -1820,6 +1932,7 @@ const createPlaybookTool: Tool = {
     name: Type.String({ description: "Playbook name (kebab-case, e.g. 'bug-fix', 'code-review')" }),
     description: Type.String({ description: "Human-readable description of what this playbook does" }),
     mission: Type.Object({}, { additionalProperties: true, description: "The mission playbook body — same shape as a MissionDocument. Use {{paramName}} placeholders for dynamic values." }),
+    missionName: Type.Optional(Type.String({ description: "Name of the mission each run creates, with the same {{paramName}} placeholders (e.g. '{{city}} · weekly report'). Default: the playbook name." })),
     parameters: Type.Optional(Type.Array(
       Type.Object({
         name: Type.String({ description: "Parameter name (used as {{name}} in the mission)" }),
@@ -2384,13 +2497,13 @@ export const READ_TOOLS = new Set([
 export const WRITE_TOOLS = new Set([
   // Task
   "create_task", "update_task", "delete_task", "delete_tasks",
-  "retry_task", "send_task_direction", "kill_task", "reassess_task", "force_fail_task",
+  "retry_task", "send_task_direction", "kill_task", "pause_task", "resume_task", "reassess_task", "force_fail_task",
   // Mission
   "create_mission", "update_mission", "execute_mission", "resume_mission", "abort_mission", "delete_mission",
   // Team
   "add_agent", "remove_agent", "update_agent", "rename_team", "add_team", "remove_team",
   // Vault & Identity
-  "set_vault_entry", "update_vault_credentials", "remove_vault_entry", "share_vault_entry", "set_identity",
+  "set_vault_entry", "update_vault_credentials", "remove_vault_entry", "share_vault_entry", "generate_vault_login", "set_identity",
   // Approvals & Checkpoints
   "approve_request", "reject_request", "resume_checkpoint",
   // Scheduling
@@ -2434,7 +2547,7 @@ export const WRITE_TOOLS = new Set([
   "control_app", "control_app_service", "run_app_deployment", "capture_app_screenshot",
   // Structured data
   "data_register_source", "data_update_source", "data_delete_source", "data_set_source_grant",
-  "data_mutate", "data_create_view", "data_update_view", "data_delete_view",
+  "data_mutate", "data_transaction", "data_create_view", "data_update_view", "data_delete_view",
   // Company Brain
   "brain_upsert_entity", "brain_upsert_relation", "brain_upsert_claim", "brain_ingest_data_source",
   "brain_enrich_text", "brain_merge_entities", "brain_set_grant",
@@ -2515,7 +2628,7 @@ export const ALL_ORCHESTRATOR_TOOLS: Tool[] = [
   listSchedulesTool, listNotificationRulesTool, listWatchersTool,
   // Task (9)
   createTaskTool, updateTaskTool, deleteTaskTool, deleteTasksTool,
-  retryTaskTool, sendTaskDirectionTool, killTaskTool, reassessTaskTool, forceFailTaskTool,
+  retryTaskTool, sendTaskDirectionTool, killTaskTool, pauseTaskTool, resumeTaskTool, reassessTaskTool, forceFailTaskTool,
   // Mission (6 + 14 atomic)
   createMissionTool, updateMissionTool, executeMissionTool, resumeMissionTool, abortMissionTool, deleteMissionTool,
   addMissionTaskTool, updateMissionTaskTool, removeMissionTaskTool, reorderMissionTasksTool,
@@ -2527,7 +2640,7 @@ export const ALL_ORCHESTRATOR_TOOLS: Tool[] = [
   // Team (7)
   listTeamsTool, addAgentTool, removeAgentTool, updateAgentTool, renameTeamTool, addTeamTool, removeTeamTool, sandboxStatusTool,
   // Vault (5)
-  setVaultEntryTool, updateVaultCredentialsTool, removeVaultEntryTool, listVaultTool, shareVaultEntryTool,
+  setVaultEntryTool, updateVaultCredentialsTool, removeVaultEntryTool, listVaultTool, shareVaultEntryTool, generateVaultLoginTool,
   // Identity (2)
   setIdentityTool, getIdentityTool,
   // Approvals & Checkpoints (3)
@@ -2618,6 +2731,8 @@ const TOOL_LABELS: Record<string, string> = {
   retry_task: "Retry Task",
   send_task_direction: "Direct Task",
   kill_task: "Kill Task",
+  pause_task: "Pause Task",
+  resume_task: "Resume Task",
   reassess_task: "Reassess Task",
   force_fail_task: "Force Fail Task",
   register_app: "Register App",
@@ -2641,6 +2756,7 @@ const TOOL_LABELS: Record<string, string> = {
   data_query: "Query Data",
   data_sql: "Run Read-only SQL",
   data_mutate: "Change Source Data",
+  data_transaction: "Run Data Transaction",
   data_list_views: "List Data Views",
   data_get_view: "Get Data View",
   data_create_view: "Create Data View",
@@ -2701,6 +2817,7 @@ const TOOL_LABELS: Record<string, string> = {
   update_vault_credentials: "Update Vault Credentials",
   remove_vault_entry: "Remove Vault Entry",
   share_vault_entry: "Share Vault Entry",
+  generate_vault_login: "Generate Vault Login",
   set_identity: "Set Agent Identity",
   approve_request: "Approve Request",
   reject_request: "Reject Request",
@@ -2902,7 +3019,7 @@ export async function executeOrchestratorTool(
 
       // ── Structured data ──
       case "data_list_sources": case "data_register_source": case "data_update_source": case "data_delete_source":
-      case "data_test_source": case "data_set_source_grant": case "data_describe": case "data_query": case "data_sql": case "data_mutate":
+      case "data_test_source": case "data_set_source_grant": case "data_describe": case "data_query": case "data_sql": case "data_mutate": case "data_transaction":
       case "data_list_views": case "data_get_view": case "data_create_view": case "data_update_view": case "data_delete_view":
         return executeDataTool(toolName, args, polpo.getPolpoDir(), { admin: true }, polpo.getVaultStore(), context.sessionId, (event) => {
           if (event.type === "source") {
@@ -2951,6 +3068,8 @@ export async function executeOrchestratorTool(
       case "retry_task":       return execRetryTask(polpo, args);
       case "send_task_direction": return execSendTaskDirection(polpo, args);
       case "kill_task":        return execKillTask(polpo, args);
+      case "pause_task":       return execPauseTask(polpo, args);
+      case "resume_task":      return execResumeTask(polpo, args);
       case "reassess_task":    return execReassessTask(polpo, args);
       case "force_fail_task":  return execForceFailTask(polpo, args);
 
@@ -2997,6 +3116,7 @@ export async function executeOrchestratorTool(
       case "remove_vault_entry":       return execRemoveVaultEntry(polpo, args);
       case "share_vault_entry":        return execShareVaultEntry(polpo, args);
       case "list_vault":               return execListVault(polpo, args);
+      case "generate_vault_login":     return execGenerateVaultLogin(polpo, args);
 
       // ── Identity ──
       case "set_identity":       return execSetIdentity(polpo, args);
@@ -3083,10 +3203,11 @@ export async function executeOrchestratorTool(
       case "delete_playbook":        return execDeletePlaybook(polpo, args);
 
       // ── File System ──
-      case "read_file":        return execReadFile(polpo, args);
-      case "write_file":       return execWriteFile(polpo, args);
-      case "edit_file":        return execEditFile(polpo, args);
-      case "list_directory":   return execListDirectory(polpo, args);
+      // a bucket browsed directly (not mounted here) goes through rclone; every other path is local
+      case "read_file":        return (await execDirectFileTool(polpo, toolName, args)) ?? execReadFile(polpo, args);
+      case "write_file":       return (await execDirectFileTool(polpo, toolName, args)) ?? execWriteFile(polpo, args);
+      case "edit_file":        return (await execDirectFileTool(polpo, toolName, args)) ?? execEditFile(polpo, args);
+      case "list_directory":   return (await execDirectFileTool(polpo, toolName, args)) ?? execListDirectory(polpo, args);
       case "grep_files":       return execGrepFiles(polpo, args);
       case "run_command":      return execRunCommand(polpo, args);
 
@@ -3137,7 +3258,7 @@ export async function executeOrchestratorTool(
         }
         // ── Connector tools (mcp__<connector>__<tool>), for connectors Polpo may use ──
         if (isMcpToolName(toolName)) {
-          const { tools } = await connectorManagerFor(polpo).toolsFor(undefined);
+          const { tools } = await connectorManagerFor(polpo).toolsFor(undefined, undefined, undefined, { person: currentConnectorPerson() });
           const tool = tools.find((t) => t.name === toolName);
           if (!tool) return `Unknown or unavailable connector tool: ${toolName}`;
           return toolResultText(await tool.execute(nanoid(), args as never));
@@ -3195,6 +3316,7 @@ async function resolveTargetName(
   if (toolName === "update_vault_credentials" && args.agent) return `"${String(args.agent)}" → ${String(args.service)}`;
   if (toolName === "remove_vault_entry" && args.agent) return `"${String(args.agent)}" → ${String(args.service)}`;
   if (toolName === "list_vault" && args.agent) return `"${String(args.agent)}"`;
+  if (toolName === "generate_vault_login" && args.agent) return `"${String(args.agent)}" → ${String(args.service)}`;
   if (toolName === "set_identity" && args.agent) return `"${String(args.agent)}"`;
   if (toolName === "get_identity" && args.agent) return `"${String(args.agent)}"`;
   if (toolName === "rename_team" && args.name) return `"${String(args.name)}"`;
@@ -3252,10 +3374,13 @@ export async function formatToolDetails(
       if (args.dependsOn) extra.push(["Depends on", trunc(args.dependsOn)]);
       if (args.draft === true) main.push(["Draft", "yes (not started)"]);
       if (args.toolScope) extra.push(["Tools", describeTaskToolScope(args.toolScope as Parameters<typeof describeTaskToolScope>[0])]);
+      if (args.effort || args.model) main.push(["Engine", describeTaskEngineOverride({ effort: args.effort, model: args.model })]);
       break;
     case "update_task":
       main.push(["Task", await resolveTask(args.taskId)]);
       if (args.assignTo) main.push(["New agent", String(args.assignTo)]);
+      if (args.effort || args.model) main.push(["Engine", describeTaskEngineOverride({ effort: args.effort, model: args.model })]);
+      if (args.inheritEngine === true) main.push(["Engine", "the agent's effort and model"]);
       if (args.description) extra.push(["New description", trunc(args.description, 200)]);
       break;
     case "send_task_direction":
@@ -3286,6 +3411,14 @@ export async function formatToolDetails(
     case "reassess_task":
     case "force_fail_task":
       main.push(["Task", await resolveTask(args.taskId)]);
+      break;
+    case "pause_task":
+      main.push(["Task", await resolveTask(args.taskId)]);
+      if (args.reason) main.push(["Reason", trunc(args.reason)]);
+      break;
+    case "resume_task":
+      main.push(["Task", await resolveTask(args.taskId)]);
+      if (args.message) main.push(["Message", trunc(args.message)]);
       break;
     case "execute_mission":
     case "resume_mission":
@@ -3809,11 +3942,13 @@ async function execListTasks(polpo: Orchestrator, args: Record<string, unknown>)
   const lines = shown.map(t => {
     const failure = taskFailure(t);
     const cost = t.runs?.length ? computeTaskCost(t) : undefined;
-    return `[${t.id}] ${t.status.toUpperCase().padEnd(11)} ${t.title} → ${t.assignTo}${t.group ? ` (${t.group})` : ""}`
+    const skip = taskSkip(t);
+    return `[${t.id}] ${(skip ? "NOT REACHED" : t.status.toUpperCase()).padEnd(11)} ${t.title} → ${t.assignTo}${t.group ? ` (${t.group})` : ""}`
       + ` · created ${t.createdAt} · updated ${t.updatedAt}`
       + (t.toolScope ? " · tools restricted" : "")
       + (cost && cost.usd > 0 ? ` · ${usdText(cost.usd)}${cost.partial ? "+" : ""}${cost.runs > 1 ? ` over ${cost.runs} runs` : ""}` : "")
-      + (failure ? ` — failed (${failure.kind}): ${failure.reason.slice(0, 300)}${failure.retryable ? "" : " (not retried)"}` : "");
+      + (failure ? ` — failed (${failure.kind}): ${failure.reason.slice(0, 300)}${failure.retryable ? "" : " (not retried)"}` : "")
+      + (skip ? ` — ${taskSkipLabel(skip)} (closed without running: not work done)` : "");
   });
   return `${tasks.length} task(s)${window.length ? ` ${window.join(", ")}` : ""}${shown.length < tasks.length ? `, newest ${shown.length} shown` : ""} (now ${new Date(now).toISOString()}):\n${lines.join("\n")}`;
 }
@@ -3830,15 +3965,27 @@ async function execGetTask(polpo: Orchestrator, args: Record<string, unknown>): 
   const summary: string[] = [];
   const failure = taskFailure(task);
   if (failure) summary.push(`Failed: ${describeTaskFailure(failure)}`);
+  const skip = taskSkip(task);
+  if (skip) summary.push(`${taskSkipLabel(skip)}${skip.answer ? ` (answer: ${skip.answer})` : ""}: it was closed (status done) without running. Say it was not reached, never that it was done.`);
   if (task.dependsOn?.length) {
     const { tasks: deps, missing } = resolveDependencies(task, await store.getAllTasks());
-    summary.push(`Depends on: ${[...deps.map((d) => `${d.title} [${d.status}] (${d.id})`), ...missing.map((m) => `${m} [missing]`)].join(", ")}`);
+    summary.push(`Depends on: ${[...deps.map((d) => `${d.title} [${taskSkip(d) ? "not reached" : d.status}] (${d.id})`), ...missing.map((m) => `${m} [missing]`)].join(", ")}`);
   }
+  try {
+    const approvals = await polpo.getTaskApprovals(task.id);
+    if (approvals.length) {
+      summary.push("Approval gates (the latest resolution and its note reach the tasks that depend on it):",
+        ...approvals.map((a) => `- ${a.gateName}: ${a.status}${a.resolvedBy ? ` by ${a.resolvedBy}` : ""}${a.resolvedAt ? ` at ${a.resolvedAt}` : ""}${a.note ? ` — note: ${a.note}` : ""}`));
+    }
+  } catch { /* no approval store */ }
   if (task.toolScope) {
     let connectors: Parameters<typeof describeTaskToolScope>[1] = [];
     try { connectors = connectorManagerFor(polpo).store.list(); } catch { /* no connectors file */ }
     summary.push(`Tools: ${describeTaskToolScope(task.toolScope, connectors)}`);
   }
+  summary.push(task.engineOverride
+    ? `Engine override (this task only): ${describeTaskEngineOverride(task.engineOverride)}; the rest as the agent`
+    : "Engine: effort and model as the agent (no override)");
   if (task.runs?.length) {
     summary.push(describeTaskCost(computeTaskCost(task), { perRun: true }));
     summary.push("Runs (where and with what, newest last):", ...task.runs.map((r) => `- ${describeTaskRun(r)}`));
@@ -3872,7 +4019,15 @@ async function execGetMission(polpo: Orchestrator, args: Record<string, unknown>
   }
   if (!mission) return "Mission not found.";
   const cost = await polpo.getMissionCost(mission.id).catch(() => undefined);
-  return `${JSON.stringify(cost ? { ...mission, cost } : mission, null, 2)}${cost ? `\n\n${describeMissionCost(cost)}` : ""}`;
+  // its tasks' progress: a task a decision node left out is "not reached", never done
+  const own = (await polpo.getStore().getAllTasks()).filter((t) => t.missionId === mission.id);
+  const tally = countTaskOutcomes(own);
+  const notReached = own.map((t) => ({ t, s: taskSkip(t) })).filter((x) => x.s);
+  const progress = own.length
+    ? `Tasks: ${tally.done} done, ${tally.failed} failed, ${tally.active} running, ${tally.total - tally.done - tally.failed - tally.active - tally.notReached} waiting${tally.notReached ? `, ${tally.notReached} not reached` : ""} (of ${tally.total})`
+      + (notReached.length ? `\nNot reached (a decision took another branch; closed without running): ${notReached.map((x) => `${x.t.title} — ${taskSkipLabel(x.s!)}`).join("; ")}` : "")
+    : "";
+  return `${JSON.stringify(cost ? { ...mission, cost } : mission, null, 2)}${cost ? `\n\n${describeMissionCost(cost)}` : ""}${progress ? `\n\n${progress}` : ""}`;
 }
 
 async function execListAgents(polpo: Orchestrator): Promise<string> {
@@ -3928,9 +4083,13 @@ async function execListApprovals(polpo: Orchestrator, args: Record<string, unkno
     ? await getAllApprovals.call(polpo, args.status as ApprovalStatus)
     : await getAllApprovals.call(polpo);
   if (!approvals || approvals.length === 0) return "No approval requests found.";
-  const lines = approvals.map((a: { id: string; status: string; gateName: string; taskId?: string }) =>
-    `[${a.id}] ${a.status.toUpperCase().padEnd(8)} gate: ${a.gateName}${a.taskId ? ` task: ${a.taskId}` : ""}`
-  );
+  const lines = await Promise.all(approvals.map(async (a: { id: string; status: string; gateName: string; taskId?: string }) => {
+    const head = `[${a.id}] ${a.status.toUpperCase().padEnd(8)} gate: ${a.gateName}${a.taskId ? ` task: ${a.taskId}` : ""}`;
+    // A pending request: what is asked and with what material (the chat shows its card too).
+    if (a.status !== "pending" || typeof polpo.getApprovalContext !== "function") return head;
+    const ctx = await polpo.getApprovalContext(a.id).catch(() => undefined);
+    return ctx ? `${head}\n    ${approvalContextLine(ctx)}` : head;
+  }));
   return `${approvals.length} approval(s):\n${lines.join("\n")}`;
 }
 
@@ -3999,12 +4158,16 @@ async function execCreateTask(polpo: Orchestrator, args: Record<string, unknown>
     sideEffects: args.sideEffects as boolean | undefined,
     ...(args.draft === true ? { draft: true } : {}),
     ...(args.toolScope !== undefined && args.toolScope !== null ? { toolScope: args.toolScope } : {}),
-  }).catch((err: unknown) => err instanceof TaskToolScopeError ? err : Promise.reject(err));
+    ...(typeof args.computer === "string" && args.computer ? { sandbox: { computer: args.computer } } : {}),
+    ...(engineOverrideFromToolArgs(args) ? { engineOverride: engineOverrideFromToolArgs(args) } : {}),
+  }).catch((err: unknown) => err instanceof TaskToolScopeError || err instanceof TaskComputerError || err instanceof TaskEngineOverrideError ? err : Promise.reject(err));
+  if (task instanceof TaskEngineOverrideError) return `Error: ${task.message} ${ENGINE_OVERRIDE_FIX} The task was NOT created.`;
+  if (task instanceof TaskComputerError) return `Error: ${task.message} The task was NOT created: ask the person which computer to use (or add it to the agent with update_agent first).`;
   if (task instanceof TaskToolScopeError) return `Error: ${task.message}. ${toolScopeFix(task, agentName)} The task was NOT created: do not tell the person it was, nor that it is limited.`;
   const scoped = task.toolScope
     ? ` — tools ${describeTaskToolScope(task.toolScope, connectorManagerFor(polpo).store.list())}`
     : " — tools: everything the agent has (no toolScope set)";
-  return `Task created: [${task.id}] "${task.title}" → ${task.assignTo}${task.status === "draft" ? " (draft: not started; update_task with start: true starts it)" : ""}${scoped}`;
+  return `Task created: [${task.id}] "${task.title}" → ${task.assignTo}${task.sandbox?.computer ? ` on computer ${task.sandbox.computer}` : ""}${task.engineOverride ? ` — engine override: ${describeTaskEngineOverride(task.engineOverride)}` : ""}${task.status === "draft" ? " (draft: not started; update_task with start: true starts it)" : ""}${scoped}`;
 }
 
 /** How to fix a rejected tool scope: grant the connectors first (a scope never grants), else narrow less. */
@@ -4054,10 +4217,37 @@ async function execUpdateTask(polpo: Orchestrator, args: Record<string, unknown>
       throw err;
     }
   }
+  if (args.computer !== undefined) {
+    try {
+      // only the computer changes: the task's other sandbox settings stay
+      const { computer: _previous, ...others } = task.sandbox ?? {};
+      const next = typeof args.computer === "string" && args.computer ? { ...others, computer: args.computer } : Object.keys(others).length ? others : null;
+      const updated = await polpo.updateTaskSandbox(taskId, next);
+      changes.push(`computer → ${updated.sandbox?.computer ?? "the agent's default"}`);
+    } catch (err) {
+      if (err instanceof TaskComputerError) return `Error: ${err.message} The computer was NOT changed.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
+      throw err;
+    }
+  }
+  // effort / model change only what is given (the other stays); inheritEngine drops both
+  const nextEngine = args.inheritEngine === true ? null : engineOverrideFromToolArgs(args, task.engineOverride);
+  if (nextEngine !== undefined) {
+    try {
+      const updated = await polpo.updateTaskEngineOverride(taskId, nextEngine);
+      changes.push(`engine → ${updated.engineOverride ? describeTaskEngineOverride(updated.engineOverride) : "the agent's effort and model"}`);
+    } catch (err) {
+      if (err instanceof TaskEngineOverrideError) return `Error: ${err.message} ${ENGINE_OVERRIDE_FIX} The engine override was NOT changed.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
+      throw err;
+    }
+  }
   if (args.start === true) {
     if (task.status !== "draft") return `Error: Task ${taskId} is ${task.status}, not a draft: only drafts can be started.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
-    const started = await polpo.getStore().transition(taskId, "pending");
-    polpo.emit("task:updated", { taskId, task: started, fields: ["status"] });
+    try {
+      // a draft of a finished mission reopens it (else it is never scheduled); a cancelled one refuses
+      await polpo.startDraftTask(taskId);
+    } catch (err) {
+      return `Error: ${err instanceof Error ? err.message : String(err)}${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
+    }
     changes.push("started (draft → pending)");
   }
   if (changes.length === 0) return "No changes specified.";
@@ -4101,12 +4291,36 @@ async function execSendTaskDirection(polpo: Orchestrator, args: Record<string, u
       confirmSideEffects: args.confirmSideEffects as boolean | undefined,
     },
   );
-  return `Direction sent to task ${args.taskId} using ${result.action} mode.`;
+  const reopened = result.reopenedMission
+    ? ` Mission "${result.reopenedMission.name}" was ${result.reopenedMission.prevStatus} and is active again while the task runs.`
+    : "";
+  return `Direction sent to task ${args.taskId} using ${result.action} mode.${reopened}`;
 }
 
 async function execKillTask(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
   const killed = await polpo.killTask(args.taskId as string);
   return killed ? `Task ${args.taskId} killed.` : `Task ${args.taskId} — no running process found.`;
+}
+
+async function execPauseTask(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
+  const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim() : undefined;
+  try {
+    const task = await polpo.pauseTask(args.taskId as string, { ...(reason ? { reason } : {}) });
+    return `Task "${task.title}" (${task.id}) paused (was ${task.pause?.from ?? "active"})`
+      + `${task.pause?.runId ? ": its run was stopped and continues where it was when resumed" : ""}. Resume it with resume_task.`;
+  } catch (err) {
+    return `Error: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+async function execResumeTask(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
+  const message = typeof args.message === "string" && args.message.trim() ? args.message.trim() : undefined;
+  try {
+    const r = await polpo.resumeTask(args.taskId as string, { ...(message ? { message } : {}) });
+    return `Task "${r.task.title}" (${r.task.id}) resumed: pending again${r.continued ? ", its stopped run continues where it was" : ""}.`;
+  } catch (err) {
+    return `Error: ${err instanceof Error ? err.message : String(err)}`;
+  }
 }
 
 async function execReassessTask(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
@@ -4216,6 +4430,7 @@ async function execAddMissionTask(polpo: Orchestrator, args: Record<string, unkn
       expectedOutcomes: args.expectedOutcomes as unknown[] | undefined,
       maxDuration: args.maxDuration as number | undefined,
       ...(args.toolScope ? { toolScope: args.toolScope as import("@polpo-ai/core").TaskToolScope } : {}),
+      ...(args.engineOverride ? { engineOverride: args.engineOverride as TaskEngineOverride } : {}),
     });
     const parsed = m.data ? JSON.parse(m.data) : {};
     return `Task "${args.title}" added to mission "${m.name}" (${parsed.tasks?.length ?? "?"} tasks total).`;
@@ -4392,7 +4607,7 @@ function resolveAgentModelForConnectedProvider(polpo: Orchestrator, requested: s
  * checked as the agents API checks them (unknown computers; the engine against the harness settings
  * happens in polpo.addAgent / updateAgent). `clearing` (update): null / [] / "" clear a field.
  */
-function agentPlatformFields(polpo: Orchestrator, args: Record<string, unknown>, clearing: boolean): { fields: Record<string, unknown> } | { error: string } {
+function agentPlatformFields(polpo: Orchestrator, args: Record<string, unknown>, clearing: boolean): { fields: Record<string, unknown>; warnings: string[] } | { error: string } {
   const computers = Array.isArray(args.computers) ? (args.computers as string[]) : args.computers === null ? null : undefined;
   const defaultComputer = typeof args.defaultComputer === "string" ? args.defaultComputer.trim() : undefined;
   const known = computers?.length || defaultComputer ? (polpo.getConfig?.()?.settings?.computers ?? []).map((c) => c.id) : [];
@@ -4404,8 +4619,22 @@ function agentPlatformFields(polpo: Orchestrator, args: Record<string, unknown>,
   if (defaultComputer !== undefined) fields.defaultComputer = defaultComputer && defaultComputer !== "host" ? defaultComputer : undefined;
   if (args.connectorTools !== undefined) fields.connectorTools = normalizeConnectorTools(args.connectorTools as AgentConfig["connectorTools"]);
   if (args.progressiveTools !== undefined) fields.progressiveTools = args.progressiveTools ?? undefined;
+  // notifyChannels: shape errors refuse; a channel not configured yet is a warning
+  const warnings: string[] = [];
+  if (args.notifyChannels !== undefined) {
+    const problems = agentNotifyChannelsProblems(args.notifyChannels);
+    if (problems.length) return { error: `Error: ${problems.join("; ")}` };
+    const normalized = normalizeAgentNotifyChannels(args.notifyChannels);
+    fields.notifyChannels = normalized;
+    warnings.push(...agentNotifyChannelWarnings(normalized, Object.keys(polpo.getConfig?.()?.settings?.notifications?.channels ?? {})));
+  }
+  if (args.notifyRateLimit !== undefined) {
+    const n = args.notifyRateLimit;
+    if (n !== null && (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 60)) return { error: "Error: notifyRateLimit must be a whole number of messages per minute (1–60)" };
+    fields.notifyRateLimit = n ?? undefined;
+  }
   if (!clearing) for (const k of Object.keys(fields)) if (fields[k] === undefined) delete fields[k];
-  return { fields };
+  return { fields, warnings };
 }
 
 /** An engine the settings refuse (harness not enabled, no computer that can run it) as an answer the model can act on. */
@@ -4440,6 +4669,7 @@ async function execAddAgent(polpo: Orchestrator, args: Record<string, unknown>):
     maxConcurrency: args.maxConcurrency as number | undefined,
     browserProfile: args.browserProfile as string | undefined,
     browserEgress: args.browserEgress as string | undefined,
+    ...(typeof args.browserHeaded === "boolean" ? { browserHeaded: args.browserHeaded } : {}),
     emailAllowedDomains: args.emailAllowedDomains as string[] | undefined,
     learning: args.learning as AgentConfig["learning"] | undefined,
     voiceReplies: args.voiceReplies as AgentConfig["voiceReplies"] | undefined,
@@ -4458,7 +4688,8 @@ async function execAddAgent(polpo: Orchestrator, args: Record<string, unknown>):
   }
   const engine = (cleaned.engine as { harness?: string } | undefined)?.harness;
   return `Agent "${args.name}" added to ${teamName ? `team "${teamName}"` : "the first team"}`
-    + `${engine ? `, engine ${engine}` : ""}${cleaned.defaultComputer ? `, on computer "${cleaned.defaultComputer}"` : ""}.`;
+    + `${engine ? `, engine ${engine}` : ""}${cleaned.defaultComputer ? `, on computer "${cleaned.defaultComputer}"` : ""}.`
+    + notifyNotes(cleaned as Partial<AgentConfig>, platform.warnings);
 }
 
 async function execRemoveAgent(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
@@ -4504,6 +4735,7 @@ async function execUpdateAgent(polpo: Orchestrator, args: Record<string, unknown
   if (args.maxConcurrency !== undefined) updates.maxConcurrency = args.maxConcurrency as number;
   if (args.browserProfile !== undefined) updates.browserProfile = args.browserProfile as string;
   if (args.browserEgress !== undefined) updates.browserEgress = (args.browserEgress as string) || undefined;
+  if (typeof args.browserHeaded === "boolean") updates.browserHeaded = args.browserHeaded;
   if (args.emailAllowedDomains !== undefined) updates.emailAllowedDomains = args.emailAllowedDomains as string[];
   if (args.team !== undefined) updates.team = args.team as string;
   if (args.learning !== undefined) updates.learning = args.learning as AgentConfig["learning"];
@@ -4556,7 +4788,18 @@ async function execUpdateAgent(polpo: Orchestrator, args: Record<string, unknown
     : result.published && result.deploy?.status === "blocked" ? ` (published as ${result.published.version} but NOT deployed: ${result.deploy.message})`
     : result.published ? ` (published as ${result.published.version}, not deployed: agent_deploy)`
     : result.draftChanged ? " (saved in the draft, production unchanged: agent_publish)" : "";
-  return `Agent "${name}" updated: ${changes}${where}${sandboxNote}`;
+  return `Agent "${name}" updated: ${changes}${where}${sandboxNote}`
+    + (args.notifyChannels !== undefined || args.allowedTools !== undefined ? notifyNotes({ ...existing, ...updates } as Partial<AgentConfig>, platform.warnings) : "");
+}
+
+/** Warnings about notifyChannels (channels not configured) and a reminder when the tool is not in allowedTools. */
+function notifyNotes(agent: Partial<AgentConfig>, warnings: string[]): string {
+  const notes = [...warnings];
+  const hasChannels = agent.notifyChannels === "*" || (Array.isArray(agent.notifyChannels) && agent.notifyChannels.length > 0);
+  if (hasChannels && !allowedToolsInclude(agent.allowedTools, AGENT_NOTIFY_TOOL)) {
+    notes.push(`send_notification is not in its allowedTools: add it so the agent can post to ${describeAgentNotifyAllowlist(agent.notifyChannels)}`);
+  }
+  return notes.length ? `\nWarning: ${notes.join("\nWarning: ")}` : "";
 }
 
 async function execSandboxStatus(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
@@ -4861,7 +5104,7 @@ async function execWatchTask(polpo: Orchestrator, args: Record<string, unknown>)
   if (!task) return `Error: Task "${taskId}" not found.`;
 
   const targetStatus = args.targetStatus as string;
-  const validStatuses = ["pending", "assigned", "in_progress", "review", "done", "failed", "awaiting_approval"];
+  const validStatuses = ["pending", "assigned", "in_progress", "review", "done", "failed", "awaiting_approval", "paused"];
   if (!validStatuses.includes(targetStatus)) {
     return `Error: Invalid target status "${targetStatus}". Valid: ${validStatuses.join(", ")}`;
   }
@@ -4889,6 +5132,7 @@ const WAITABLE_TASK_STATUSES: TaskStatus[] = [
   "review",
   "done",
   "failed",
+  "paused",
 ];
 const TERMINAL_TASK_STATUSES = new Set<TaskStatus>(["done", "failed"]);
 
@@ -5349,6 +5593,27 @@ async function execRemoveVaultEntry(polpo: Orchestrator, args: Record<string, un
   return `Vault entry "${service}" removed from agent "${agentName}".`;
 }
 
+async function execGenerateVaultLogin(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
+  const agents = await polpo.getAgents();
+  const resolved = resolveAgentName(agents, args.agent as string);
+  if ("error" in resolved) return resolved.error;
+  const agentName = resolved.name;
+  if (isReservedVaultOwner(agentName)) return RESERVED_VAULT_OWNER_ERROR;
+  const vaultStore = polpo.getVaultStore();
+  if (!vaultStore) return `Error: Vault store not available.`;
+  const agent = agents.find((a) => a.name === agentName);
+  const pick = <T,>(k: string, type: string) => (typeof args[k] === type ? { [k]: args[k] as T } : {});
+  const r = await generateVaultLogin(vaultStore, agentName, {
+    service: typeof args.service === "string" ? args.service : "",
+    ...pick<string>("username", "string"), ...pick<string>("email", "string"), ...pick<string>("url", "string"), ...pick<string>("label", "string"),
+    ...pick<number>("length", "number"), ...pick<boolean>("symbols", "boolean"), ...pick<boolean>("rotate", "boolean"),
+  }, { kind: "person" }, { ...(agent?.identity?.displayName ? { ownerDisplayName: agent.identity.displayName } : {}) });
+  if (!r.ok) return `Error: ${r.error}`;
+  // only names: NEVER the password
+  return `Login "${r.service}" ${r.action} in ${agentName}'s vault (fields: ${r.keys.join(", ")}). `
+    + `The password was generated by Polpo and is not shown: ${agentName} fills it with ${vaultLoginFillHint(r.service)}.`;
+}
+
 async function execListVault(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
   const agents = await polpo.getAgents();
   const resolved = resolveAgentName(agents, args.agent as string);
@@ -5368,6 +5633,9 @@ async function execListVault(polpo: Orchestrator, args: Record<string, unknown>)
     let line = `  - ${e.service} [${e.type}]`;
     if (e.label) line += ` — ${e.label}`;
     line += `: { ${maskedCreds} }`;
+    if (e.createdBy?.kind === "agent") line += ` · created by agent ${e.createdBy.agent ?? "?"}${e.createdAt ? ` on ${e.createdAt.slice(0, 10)}` : ""}`;
+    else if (e.createdBy?.kind === "person") line += ` · added by ${e.createdBy.by ?? "a person"}${e.createdAt ? ` on ${e.createdAt.slice(0, 10)}` : ""}`;
+    if (e.rotatedAt) line += `, rotated ${e.rotatedAt.slice(0, 10)}`;
     lines.push(line);
   }
   return lines.join("\n");
@@ -5396,6 +5664,7 @@ async function execSetIdentity(polpo: Orchestrator, args: Record<string, unknown
   if (args.email !== undefined) updated.email = args.email as string;
   if (args.bio !== undefined) updated.bio = args.bio as string;
   if (args.timezone !== undefined) updated.timezone = args.timezone as string;
+  if (args.locale !== undefined) updated.locale = args.locale as string;
   if (args.tone !== undefined) updated.tone = args.tone as string;
   if (args.personality !== undefined) updated.personality = args.personality as string;
   if (args.avatar !== undefined) updated.avatar = args.avatar as string;
@@ -5533,13 +5802,19 @@ function execUpdateOrchestratorSkill(polpo: Orchestrator, args: Record<string, u
   if (args.content !== undefined) updates.content = args.content as string;
   if (args.allowedTools !== undefined) updates.allowedTools = args.allowedTools as string[];
 
-  const ok = updateOrchestratorSkill(polpo.getPolpoDir(), name, updates, false, "polpo");
+  const publish = typeof args.publish === "boolean" ? args.publish : polpo.autoPublishSkillUpdates();
+  let ok: boolean;
+  try {
+    ok = updateOrchestratorSkill(polpo.getPolpoDir(), name, updates, false, "polpo", { mode: publish ? "publish" : "draft", ...(typeof args.note === "string" && args.note ? { note: args.note } : {}) });
+  } catch (err) {
+    return `Error: ${err instanceof Error ? err.message : String(err)}`;
+  }
   if (!ok) return `Error: Orchestrator skill "${name}" not found.`;
 
   emitSkillChanged(polpo, "orchestrator", "updated", name);
 
   const fields = Object.keys(updates);
-  return `Updated orchestrator skill "${name}": ${fields.join(", ")}`;
+  return `Updated orchestrator skill "${name}": ${fields.join(", ")}${publish ? " (published to production)" : " (saved in the draft: production is unchanged)"}`;
 }
 
 function execRemoveOrchestratorSkill(polpo: Orchestrator, args: Record<string, unknown>): string {
@@ -5923,7 +6198,73 @@ function execReadFile(polpo: Orchestrator, args: Record<string, unknown>): strin
   const stat = statSync(filePath);
   if (stat.isDirectory()) return `Error: Path is a directory, not a file: ${filePath}. Use list_directory instead.`;
 
-  const content = readFileSync(filePath, "utf-8");
+  return numberedLines(readFileSync(filePath, "utf-8"), args);
+}
+
+/** Largest file the chat file tools read or edit in a bucket browsed directly. */
+const DIRECT_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * read_file, write_file, edit_file and list_directory on a bucket that is browsed directly (not
+ * mounted on this server: its folder under .polpo/mounts is empty): through rclone remote
+ * commands, like Files. Undefined for any other path (the local file system handles it).
+ */
+async function execDirectFileTool(polpo: Orchestrator, tool: string, args: Record<string, unknown>): Promise<string | undefined> {
+  const pathArg = (args.path as string | undefined) ?? ".";
+  if (pathArg.includes("*") || pathArg.includes("?")) return undefined;
+  const filePath = resolve(resolveFilePath(polpo, pathArg));
+  const mounts = join(polpo.getPolpoDir(), "mounts");
+  if (!filePath.startsWith(`${mounts}/`)) return undefined;
+  const { getStorageRuntime } = await import("../storage/runtime.js");
+  const volume = await getStorageRuntime(polpo.getPolpoDir(), polpo.getVaultStore()).directVolume(filePath);
+  if (!volume) return undefined;
+  const shown = relative(polpo.getAgentWorkDir(), filePath);
+  try {
+    const info = await volume.stat(volume.key);
+    if (tool === "list_directory") {
+      if (!info) return `Error: Path not found: ${filePath}`;
+      if (info.type !== "directory") return `Error: Not a directory: ${filePath}`;
+      const items = await volume.list(volume.key);
+      return items.map((item) => (item.type === "directory" ? `${item.name}/` : item.name)).join("\n") || "(empty directory)";
+    }
+    if (tool === "write_file") {
+      if (info?.type === "directory") return `Error: Path is a directory, not a file: ${filePath}`;
+      const content = String(args.content ?? "");
+      await volume.write(volume.key, Buffer.from(content, "utf-8"));
+      return `Wrote ${content.split("\n").length} lines to ${shown}`;
+    }
+    if (!info) return `Error: File not found: ${filePath}`;
+    if (info.type === "directory") return `Error: Path is a directory, not a file: ${filePath}. Use list_directory instead.`;
+    if (tool === "edit_file" && info.size > DIRECT_FILE_MAX_BYTES) return `Error: ${shown} is too large to edit here (over ${DIRECT_FILE_MAX_BYTES / 1024 / 1024} MB)`;
+    const content = (await volume.readBuffer(volume.key, Math.min(info.size, DIRECT_FILE_MAX_BYTES))).toString("utf-8");
+    if (tool === "read_file") return numberedLines(content, args);
+    const edited = applyEdit(content, args, shown);
+    if (edited.error) return edited.error;
+    await volume.write(volume.key, Buffer.from(edited.content!, "utf-8"));
+    return `Edited ${shown}`;
+  } catch (error) {
+    return `Error: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/** The replacement edit_file makes, or the error it reports. */
+function applyEdit(content: string, args: Record<string, unknown>, shown: string): { content?: string; error?: string } {
+  const oldString = args.oldString as string;
+  const newString = args.newString as string;
+  const replaceAll = (args.replaceAll as boolean | undefined) ?? false;
+  if (!content.includes(oldString)) return { error: `Error: oldString not found in ${shown}` };
+  if (!replaceAll) {
+    const firstIdx = content.indexOf(oldString);
+    if (content.indexOf(oldString, firstIdx + 1) !== -1) {
+      return { error: `Error: Found multiple matches for oldString in ${shown}. Use replaceAll=true or provide more context to make the match unique.` };
+    }
+    return { content: content.replace(oldString, () => newString) };
+  }
+  return { content: content.split(oldString).join(newString) };
+}
+
+/** read_file's answer: numbered lines from offset, at most limit. */
+function numberedLines(content: string, args: Record<string, unknown>): string {
   const allLines = content.split("\n");
   const offset = Math.max(1, (args.offset as number | undefined) ?? 1);
   const limit = Math.min(2000, (args.limit as number | undefined) ?? 500);
@@ -7318,12 +7659,15 @@ async function execCreatePlaybook(polpo: Orchestrator, args: Record<string, unkn
   const description = args.description as string;
   const mission = args.mission as Record<string, unknown>;
   const parameters = args.parameters as PlaybookParameter[] | undefined;
+  const missionName = args.missionName as string | undefined;
 
   if (!name) return "Error: 'name' is required.";
   if (!description) return "Error: 'description' is required.";
   if (!mission) return "Error: 'mission' is required.";
 
-  const definition: PlaybookDefinition = { name, description, mission, parameters };
+  const definition: PlaybookDefinition = { name, description, mission, parameters, ...(missionName !== undefined ? { missionName } : {}) };
+  const nameErrors = missionNameErrors(definition);
+  if (nameErrors.length > 0) return `Error: ${nameErrors.join(" ")}`;
 
   try {
     const dir = await polpo.getPlaybookStore().save(definition);
@@ -7552,8 +7896,17 @@ async function execComputerControl(polpo: Orchestrator, op: "start" | "stop", ar
   if (!t.core.isRemoteComputer(computer)) return `Error: "${id}" runs on this server: there is no machine to ${op}`;
   try {
     if (op === "stop") {
-      const live = await t.manager().stop(computer);
-      return `Computer "${id}": ${live.status} (${live.status === "hibernated" ? "memory and disk saved in a snapshot; it wakes in a few seconds on its next use" : "disk kept"}).`;
+      if (args.force !== true) {
+        const [{ computerBusy, computerBusyMessage, isComputerBusy }, { harnessSessionViews }] = await Promise.all([
+          import("../sandbox/computer-busy.js"), import("../harness/control.js"),
+        ]);
+        const tasks = await polpo.getStore().getAllTasks().catch(() => []);
+        const busy = computerBusy(id, tasks, harnessSessionViews(polpo.getPolpoDir(), { computer: id }));
+        if (isComputerBusy(busy)) return `Error: ${computerBusyMessage(id, busy, "stop", "call computer_stop again with force: true (only with the person's go-ahead)")}.`;
+      }
+      // started, not awaited: a hibernation takes minutes; a failure lands in the computer's activity
+      const live = await t.manager().beginStop(computer);
+      return `Computer "${id}": ${live.status}${live.status === "stopping" ? " (it goes on in the background, nothing is lost: a Daytona v2 hibernation saves memory and disk in a snapshot first; check it with computers_list)" : ""}.`;
     }
     const sandbox = t.sandbox(computer);
     if ("error" in sandbox) return `Error: ${sandbox.error}`;

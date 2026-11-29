@@ -5,18 +5,32 @@
  *   GET    /computers                 list, with live status (?live=0: the last known status; the providers' answers are
  *                                     reused for 15 s, ?fresh=1 asks again) and the agents using each. Status "deleted":
  *                                     its machine (and snapshots) were deleted at the provider, outside Polpo
- *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, resources?, lifecycle?, network?, egress?, volumes?, start? }
+ *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, volumes?, desktop?, start? }
+ *                                     imageRef { image, version? }: a computer image of the registry (/computer-images); the answer's
+ *                                     `warning` says when that version is not built (ready) on the computer's provider
  *   GET    /computers/:id             one computer (?detail=1: also its snapshots, activity, harness sessions, recent
- *                                     task runs on it and their cost, the image and region a new machine gets)
- *   PATCH  /computers/:id             change name, description, image/snapshot/template, resources, lifecycle, network, egress, volumes (id and kind stay)
+ *                                     task runs on it and their cost, the image and region a new machine gets); registryImage:
+ *                                     its registry image, the version it resolves to, the build on its provider, a newer version
+ *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, volumes, desktop { size } (id and kind stay)
  *   DELETE /computers/:id             { confirm: true }: deletes the machine and its disk (Daytona v2: and its snapshots), and the computer
  *   POST   /computers/:id/start       start, resume, or wake it from its snapshot (Daytona v2); created if it has no machine yet
- *   POST   /computers/:id/stop        stop (Daytona v0 container), pause (E2B, Daytona v0 VM) or hibernate (Daytona v2:
- *                                     memory and disk snapshot, then the VM is deleted); never loses the machine
- *   POST   /computers/:id/restart
+ *   POST   /computers/:id/stop        { force? }: stop (Daytona v0 container), pause (E2B, Daytona v0 VM) or hibernate (Daytona v2:
+ *                                     memory and disk snapshot, then the VM is deleted); never loses the machine. 409
+ *                                     COMPUTER_BUSY (details.busy: running task runs, live harness sessions) unless force
+ *                                     (body or ?force=true); else 202 at once with status "stopping": it goes on in the
+ *                                     background (computer:changed), a failure lands in its activity and lastError
+ *   POST   /computers/:id/restart     { force? }: refused while busy like stop (waits for the stop and start)
  *   POST   /computers/:id/reset       { confirm: true }: delete the machine (and its snapshots) and create a new one (its disk is lost)
  *   GET    /computers/:id/egress      a remote computer's egress through Tailscale: tailnet up/down, node, path (direct/DERP),
  *                                     proxy reachable, where its browser goes out now (looks inside only a running machine)
+ *   GET    /computers/:id/desktop     its live view (desktop.ts: display, VNC, websockify; never starts it, re-attaches after a
+ *                                     restart) and who holds it; ?viewer=1 also this person's role (control or view) and the WS path
+ *   POST   /computers/:id/desktop/start   start the live view (starts or wakes the computer); /desktop/stop stops it
+ *   GET    /computers/:id/control     who holds its desktop (agent, or a person since when) and its agents' takeover requests
+ *   POST   /computers/:id/takeover    { force? }: the signed-in person takes control (the agent's browser waits)
+ *   POST   /computers/:id/release     { note?, force? }: give control back to the agent, with a note it reads
+ *   WS     /computers/:id/desktop/vnc the live view itself (computer-desktop-ws.ts), authorized like the terminal; the server
+ *                                     answers the VM's VNC password and lets input through only for the person holding it
  *
  * "host" (this server) is listed as a built-in computer; it cannot be changed, started or stopped.
  * Machines are created on first use (an agent's chat or task) or on start, never on every call.
@@ -26,11 +40,17 @@ import {
   ComputerConfigError, HOST_COMPUTER, HOST_COMPUTER_ID, agentEgressName, computerEgressProblem, computerUsers, isRemoteComputer, parseComputer,
   type AgentConfig, type ComputerConfig, type EffectiveSandbox, type PolpoEventMap, type PolpoSettings, type Task,
 } from "@polpo-ai/core";
-import { daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
+import { computerDesktopSize, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
 import type { HarnessSessionView } from "../../harness/control.js";
 import { ComputerDeletedError, ComputerResetIncompleteError, computerEgressStatus, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
 import { computerChangeNote, computerNetworkProblem } from "../../sandbox/manager.js";
 import { SandboxNetworkConfigError } from "../../sandbox/remote-adapters.js";
+import { desktopUnsupported, type ComputerDesktops, type DesktopStatus } from "../../sandbox/desktop.js";
+import { ComputerControlError, type ComputerControlView } from "../../sandbox/computer-control.js";
+import { computerBusy, computerBusyMessage, isComputerBusy } from "../../sandbox/computer-busy.js";
+import type { ComputerTakeoverService } from "../../core/computer-takeover.js";
+import type { ComputerImageInfo } from "../../sandbox/computer-images.js";
+export type { ComputerBusy } from "../../sandbox/computer-busy.js";
 
 export interface ComputerRouteDeps {
   computers: () => ComputerConfig[];
@@ -42,12 +62,34 @@ export interface ComputerRouteDeps {
   /** The sandbox a computer's machine is created with, or why it cannot be (no API key). */
   sandboxFor: (computer: ComputerConfig) => EffectiveSandbox | { error: string };
   emit: (payload: PolpoEventMap["computer:changed"]) => void;
+  /** The live view started or stopped (computer:takeover). */
+  emitTakeover?: (payload: PolpoEventMap["computer:takeover"]) => void;
   /** The instance's name (the project): part of the computers' node names in the tailnet. */
   instance?: () => string | undefined;
   /** Tasks (the detail's recent runs on a computer). */
   tasks?: () => Promise<Task[]>;
   /** The agent harness sessions (Claude Code, Codex, OpenCode) bound to a computer. */
   harnessSessions?: (computerId: string) => HarnessSessionView[];
+  /** The computers' live views (desktop.ts). */
+  desktops?: () => ComputerDesktops;
+  /** Who holds each computer's desktop, and agents' requests for a person (computer-takeover.ts). */
+  takeover?: () => ComputerTakeoverService | undefined;
+  /** The signed-in person (member email), when members sign in. */
+  member?: (c: Context) => string | undefined;
+  /** A computer's registry image (imageRef): the version it resolves to on its provider, the build there, a newer version, a warning. */
+  imageInfo?: (computer: ComputerConfig) => ComputerImageInfo | undefined;
+}
+
+/** GET /computers/:id/desktop: the live view, who holds it, and (viewer=1) this viewer's access. */
+export interface ComputerDesktopView {
+  desktop: DesktopStatus;
+  control: ComputerControlView;
+  /**
+   * viewer=1, while the live view runs: this person's role (control only while they hold the
+   * computer; the server lets their input through) and the WebSocket path. Never a password: the
+   * server answers the VM's VNC authentication itself.
+   */
+  viewer?: { mode: "control" | "view"; path: string };
 }
 
 /** Runs listed in a computer's detail (newest first). */
@@ -99,6 +141,8 @@ type View = ComputerConfig & ComputerLive & {
   agents: { name: string; isDefault: boolean }[];
   /** Daytona: the service its machines run on ("v2": Linux VMs that hibernate). */
   providerApi?: "v0" | "v2";
+  /** Its registry image (imageRef): resolved version, provider name, build status on its provider, a newer version, a warning. */
+  registryImage?: ComputerImageInfo;
 };
 
 function fail(c: Context, status: 400 | 404 | 409 | 500 | 502, error: string, code?: string) {
@@ -131,6 +175,13 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     }
   };
 
+  /** registryImage for a computer with imageRef. */
+  const imageOf = (computer: ComputerConfig): { registryImage?: ComputerImageInfo } => {
+    if (!computer.imageRef) return {};
+    const info = deps.imageInfo?.(computer);
+    return info ? { registryImage: info } : {};
+  };
+
   const view = async (computer: ComputerConfig, live = true, agents?: AgentConfig[], fresh = false): Promise<View> => {
     const all = agents ?? await deps.agents();
     const users = computer.id === HOST_COMPUTER_ID
@@ -139,7 +190,7 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     const api = computer.kind === "daytona" ? (deps.settings()?.sandbox?.providers?.daytona?.api === "v2" ? "v2" : "v0") : undefined;
     return {
       ...computer, ...(await liveOf(computer, live, fresh)), ...(computer.id === HOST_COMPUTER_ID ? { builtin: true } : {}),
-      ...(api ? { providerApi: api } : {}), agents: users,
+      ...(api ? { providerApi: api } : {}), ...imageOf(computer), agents: users,
     } as View;
   };
 
@@ -242,7 +293,10 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
       try { await deps.manager().start(computer, s); }
       catch (err) { return operationError(c, `Starting computer "${computer.id}"`, err); }
     }
-    return c.json({ ok: true, data: await view(computer, false) }, 201);
+    const created = await view(computer, false);
+    // a registry image not built (ready) on its provider: saved, with a warning
+    const imageWarning = created.registryImage?.warning;
+    return c.json({ ok: true, data: { ...created, ...(imageWarning ? { warning: imageWarning } : {}) } }, 201);
   });
 
   app.patch("/:id", async (c) => {
@@ -261,6 +315,9 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
       if (v === null) delete merged[k];
       else merged[k] = v;
     }
+    // a registry image replaces an image / snapshot / template by name, and the other way round
+    if (patch.imageRef) for (const k of ["image", "snapshot", "template"]) { if (patch[k] === undefined) delete merged[k]; }
+    if (["image", "snapshot", "template"].some((k) => patch[k]) && patch.imageRef === undefined) delete merged.imageRef;
     let next: ComputerConfig;
     try {
       next = parseComputer(merged);
@@ -273,9 +330,11 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     deps.emit({ id, action: "updated" });
     // image and size are fixed when the machine is created; the network too, except on Daytona
     // v2, where the rule is applied again whenever its VM starts or wakes
-    const fixed = ["image", "snapshot", "template", "resources", "network"].filter((k) => JSON.stringify((current as unknown as Record<string, unknown>)[k]) !== JSON.stringify((next as unknown as Record<string, unknown>)[k]));
+    const fixed = ["image", "snapshot", "template", "imageRef", "resources", "network"].filter((k) => JSON.stringify((current as unknown as Record<string, unknown>)[k]) !== JSON.stringify((next as unknown as Record<string, unknown>)[k]));
     const note = isRemoteComputer(next) && deps.manager().live(id).status !== "missing" ? computerChangeNote(next, fixed, deps.settings()) : undefined;
-    return c.json({ ok: true, data: { ...(await view(next, false)), ...(note ? { note } : {}) } });
+    const updated = await view(next, false);
+    const imageWarning = updated.registryImage?.warning;
+    return c.json({ ok: true, data: { ...updated, ...(note ? { note } : {}), ...(imageWarning ? { warning: imageWarning } : {}) } });
   });
 
   app.delete("/:id", async (c) => {
@@ -302,26 +361,46 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     return c.json({ ok: true, data: { deleted: id } });
   });
 
+  /** 409 COMPUTER_BUSY with what runs on it (details.busy), or undefined when it is idle. */
+  const busyRefusal = async (c: Context, computer: ComputerConfig, op: "stop" | "restart"): Promise<Response | undefined> => {
+    const tasks = await deps.tasks?.().catch(() => [] as Task[]) ?? [];
+    const busy = computerBusy(computer.id, tasks, deps.harnessSessions?.(computer.id) ?? []);
+    if (!isComputerBusy(busy)) return undefined;
+    return c.json({ ok: false, error: computerBusyMessage(computer.id, busy, op), code: "COMPUTER_BUSY", details: { busy } }, 409);
+  };
+
   const control = (op: "start" | "stop" | "restart" | "reset") => async (c: Context) => {
     const id = c.req.param("id")!;
     const computer = find(id);
     if (!computer) return fail(c, 404, `There is no computer "${id}"`, "NOT_FOUND");
     if (!isRemoteComputer(computer)) return fail(c, 400, `"${id}" runs on this server: there is no machine to ${op}`, "VALIDATION_ERROR");
+    const body = await c.req.json().catch(() => ({})) as { confirm?: unknown; force?: unknown };
     if (op === "reset") {
-      const body = await c.req.json().catch(() => ({})) as { confirm?: unknown };
       if (body.confirm !== true && c.req.query("confirm") !== "true") {
         return fail(c, 400, `Resetting computer "${id}" deletes its machine and everything on its disk, then creates a new one: send { "confirm": true }`, "CONFIRM_REQUIRED");
       }
     }
+    // a stop or restart interrupts the work on it: refused while busy, unless forced
+    if ((op === "stop" || op === "restart") && body.force !== true && c.req.query("force") !== "true") {
+      const refused = await busyRefusal(c, computer, op);
+      if (refused) return refused;
+    }
     const manager = deps.manager();
+    if (op === "stop") {
+      // started, not awaited: a hibernation snapshot takes minutes. The manager announces each
+      // status change (computer:changed); a failure lands in the computer's activity
+      try {
+        await manager.beginStop(computer);
+      } catch (err) {
+        return operationError(c, `Stop of computer "${id}"`, err);
+      }
+      return c.json({ ok: true, data: await view(computer, false) }, 202);
+    }
     try {
       // the manager announces each status change (computer:changed)
-      if (op === "stop") await manager.stop(computer);
-      else {
-        const s = sandbox(c, computer);
-        if (s instanceof Response) return s;
-        await (op === "start" ? manager.start(computer, s) : op === "restart" ? manager.restart(computer, s) : manager.reset(computer, s));
-      }
+      const s = sandbox(c, computer);
+      if (s instanceof Response) return s;
+      await (op === "start" ? manager.start(computer, s) : op === "restart" ? manager.restart(computer, s) : manager.reset(computer, s));
       return c.json({ ok: true, data: await view(computer, false) });
     } catch (err) {
       // the wipe is done: the reset did what was asked, its new machine comes on the next use
@@ -333,6 +412,103 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
   app.post("/:id/stop", control("stop"));
   app.post("/:id/restart", control("restart"));
   app.post("/:id/reset", control("reset"));
+
+  // ── Live view and take control ────────────────────────────────────
+
+  const takeoverService = () => deps.takeover?.();
+  /** The person: their member email, or "someone" without member sign-in. */
+  const personOf = (c: Context) => deps.member?.(c)?.toLowerCase() || "someone";
+  const remoteOr = (c: Context, id: string): ComputerConfig | Response => {
+    const computer = find(id);
+    if (!computer) return fail(c, 404, `There is no computer "${id}"`, "NOT_FOUND");
+    const why = desktopUnsupported(computer);
+    if (why) return fail(c, 400, why, "VALIDATION_ERROR");
+    return computer;
+  };
+  const controlError = (c: Context, err: unknown) => {
+    if (err instanceof ComputerControlError) {
+      const status = err.code === "NOT_FOUND" ? 404 : err.code === "CONFLICT" || err.code === "NOT_HELD" ? 409 : 400;
+      return fail(c, status, err.message, err.code);
+    }
+    return fail(c, 500, err instanceof Error ? err.message : String(err));
+  };
+  const desktopView = async (c: Context, computer: ComputerConfig, viewer: boolean, status?: DesktopStatus): Promise<ComputerDesktopView> => {
+    const desktops = deps.desktops?.();
+    const desktop = status ?? (desktops ? await desktops.status(computer) : { computerId: computer.id, state: "unsupported" as const, display: ":99", size: computerDesktopSize(computer), note: "No live view on this server" });
+    const control = takeoverService()?.get(computer.id) ?? { computerId: computer.id, holder: "agent" as const, requests: [], open: [] };
+    const out: ComputerDesktopView = { desktop, control };
+    if (viewer && desktops && desktop.state === "running") {
+      const mode = control.holder === "person" && control.person === personOf(c) ? "control" : "view";
+      out.viewer = { mode, path: `/api/v1/computers/${encodeURIComponent(computer.id)}/desktop/vnc` };
+    }
+    return out;
+  };
+
+  app.get("/:id/desktop", async (c) => {
+    const computer = remoteOr(c, c.req.param("id"));
+    if (computer instanceof Response) return computer;
+    return c.json({ ok: true, data: await desktopView(c, computer, c.req.query("viewer") === "1") });
+  });
+
+  app.post("/:id/desktop/start", async (c) => {
+    const computer = remoteOr(c, c.req.param("id"));
+    if (computer instanceof Response) return computer;
+    const desktops = deps.desktops?.();
+    if (!desktops) return fail(c, 409, "No live view on this server", "NOT_AVAILABLE");
+    try {
+      const status = await desktops.start(computer);
+      deps.emitTakeover?.({ id: computer.id, action: "desktop-started", holder: takeoverService()?.get(computer.id).holder ?? "agent" });
+      return c.json({ ok: true, data: await desktopView(c, computer, true, status) });
+    } catch (err) {
+      return operationError(c, `Starting the live view of computer "${computer.id}"`, err);
+    }
+  });
+
+  app.post("/:id/desktop/stop", async (c) => {
+    const computer = remoteOr(c, c.req.param("id"));
+    if (computer instanceof Response) return computer;
+    const desktops = deps.desktops?.();
+    if (!desktops) return fail(c, 409, "No live view on this server", "NOT_AVAILABLE");
+    const status = await desktops.stop(computer);
+    deps.emitTakeover?.({ id: computer.id, action: "desktop-stopped", holder: takeoverService()?.get(computer.id).holder ?? "agent" });
+    return c.json({ ok: true, data: await desktopView(c, computer, false, status) });
+  });
+
+  /** Who holds it and its agents' requests (open first). */
+  app.get("/:id/control", async (c) => {
+    const computer = remoteOr(c, c.req.param("id"));
+    if (computer instanceof Response) return computer;
+    return c.json({ ok: true, data: takeoverService()?.get(computer.id) ?? { computerId: computer.id, holder: "agent", requests: [], open: [] } });
+  });
+
+  app.post("/:id/takeover", async (c) => {
+    const computer = remoteOr(c, c.req.param("id"));
+    if (computer instanceof Response) return computer;
+    const service = takeoverService();
+    if (!service) return fail(c, 409, "Take control is not available on this server", "NOT_AVAILABLE");
+    const body = await c.req.json().catch(() => ({})) as { force?: unknown };
+    try {
+      await service.takeover(computer.id, personOf(c), { force: body.force === true });
+      return c.json({ ok: true, data: await desktopView(c, computer, true) });
+    } catch (err) {
+      return controlError(c, err);
+    }
+  });
+
+  app.post("/:id/release", async (c) => {
+    const computer = remoteOr(c, c.req.param("id"));
+    if (computer instanceof Response) return computer;
+    const service = takeoverService();
+    if (!service) return fail(c, 409, "Take control is not available on this server", "NOT_AVAILABLE");
+    const body = await c.req.json().catch(() => ({})) as { note?: unknown; force?: unknown };
+    if (body.note !== undefined && typeof body.note !== "string") return fail(c, 400, "note must be text", "VALIDATION_ERROR");
+    try {
+      await service.release(computer.id, personOf(c), body.note as string | undefined, { force: body.force === true });
+      return c.json({ ok: true, data: await desktopView(c, computer, true) });
+    } catch (err) {
+      return controlError(c, err);
+    }
+  });
 
   app.get("/:id/egress", async (c) => {
     const id = c.req.param("id");

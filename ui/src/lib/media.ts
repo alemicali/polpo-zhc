@@ -1,5 +1,5 @@
 /**
- * Media in the dashboard: the Settings form ↔ settings.imageModel / settings.media, and how a log
+ * Media in the dashboard: the Settings form ↔ settings.imageModel / settings.media / settings.visionModel, and how a log
  * entry reads (who asked, from where).
  */
 import type { MediaLogEntry, MediaSettings } from "@polpo-ai/react";
@@ -14,6 +14,8 @@ export interface MediaForm {
   maxImages: string;
   retention: string;
   retentionDays: string;
+  /** The vision model for image_analyze ("provider:model"); empty: automatic. */
+  visionModel: string;
 }
 
 /** "gateway:provider/model" → its parts (a bare provider/model is on Vercel AI Gateway). */
@@ -24,7 +26,7 @@ export function splitImageModel(spec: string | undefined): { gateway: string; mo
 }
 
 /** The form from the saved settings. */
-export function mediaFormFrom(imageModel: string | undefined, s: MediaSettings | undefined): MediaForm {
+export function mediaFormFrom(imageModel: string | undefined, s: MediaSettings | undefined, visionModel?: string): MediaForm {
   const m = splitImageModel(imageModel);
   return {
     gateway: m.gateway, model: m.model, fallbackModel: s?.fallbackModel ?? "",
@@ -32,11 +34,12 @@ export function mediaFormFrom(imageModel: string | undefined, s: MediaSettings |
     maxImages: s?.maxImages ? String(s.maxImages) : "",
     retention: s?.retention ? String(s.retention) : "",
     retentionDays: s?.retentionDays !== undefined ? String(s.retentionDays) : "",
+    visionModel: visionModel ?? "",
   };
 }
 
 /** The settings PATCH from the form (an empty model removes the image model). */
-export function mediaPatchFrom(f: MediaForm): { imageModel: string | null; media: MediaSettings | null } {
+export function mediaPatchFrom(f: MediaForm): { imageModel: string | null; media: MediaSettings | null; visionModel: string | null } {
   const fb = f.fallbackModel.trim();
   const media: MediaSettings = {
     ...(fb ? { fallbackModel: fb.includes(":") ? fb : `${f.gateway}:${fb}` } : {}),
@@ -46,7 +49,7 @@ export function mediaPatchFrom(f: MediaForm): { imageModel: string | null; media
     ...(f.retention.trim() && Number(f.retention) >= 1 ? { retention: Math.floor(Number(f.retention)) } : {}),
     ...(f.retentionDays.trim() && Number(f.retentionDays) >= 0 ? { retentionDays: Math.floor(Number(f.retentionDays)) } : {}),
   };
-  return { imageModel: f.model.trim() ? `${f.gateway}:${f.model.trim()}` : null, media: Object.keys(media).length ? media : null };
+  return { imageModel: f.model.trim() ? `${f.gateway}:${f.model.trim()}` : null, media: Object.keys(media).length ? media : null, visionModel: f.visionModel.trim() || null };
 }
 
 /** Who asked, in a few words: "agent · writer · task t1". */

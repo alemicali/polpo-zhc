@@ -32,14 +32,16 @@ Every agent has the implicit computer **`host`**: this server, with the sandbox 
 | `id` | Slug (`a-z`, `0-9`, `-`, up to 40). `host` and `ephemeral` are reserved. |
 | `name`, `description` | Shown in the dashboard. |
 | `kind` | `daytona`, `e2b`, or `host` (this server: useful with an egress proxy). Cannot change. |
-| `snapshot` / `image` | Daytona v0: a snapshot (default: the instance's `settings.sandbox.providers.daytona.snapshot`) or a Docker image (sized by `resources`). Daytona v2: `image` is an image of the Daytona project (default: the instance's `providers.daytona.image`, else the Polpo runner image `polpo-runner-vm-3`); `snapshot` is ignored. |
+| `snapshot` / `image` | Daytona v0: a snapshot (default: the instance's `settings.sandbox.providers.daytona.snapshot`) or a Docker image (sized by `resources`). Daytona v2: `image` is an image of the Daytona project (default: the instance's `providers.daytona.image`, else the Polpo runner image `polpo-runner-vm-4`); `snapshot` is ignored. |
 | `template` | E2B template (default: the instance's). |
+| `imageRef` | `{ image, version? }`: a [computer image](computer-images.md) of the registry instead of `image` / `snapshot` / `template` (not both). It resolves to that version's provider-side name for the computer's kind — Daytona v2 image, Daytona v0 snapshot, E2B template; no `version` (or `"latest"`): the image's production version. Saving answers a `warning` when that version is not built (ready) on the computer's provider; `registryImage` in the computer's view shows the resolved version, the build there and a newer published version. Applies to a new machine (Reset). |
 | `resources` | `{ cpus, memoryMb, diskMb }`: Daytona v0 with an image only (snapshots and templates have their own size); Daytona v2 always (default 2 vCPU, 4 GB, 10 GB). |
 | `lifecycle.idleStopMinutes` | Stop (Daytona v0 container), pause (E2B, Daytona v0 VM class) or hibernate (Daytona v2) after this many minutes without use. Default 15. |
 | `lifecycle.autoArchiveDays` | Daytona v0: archive after this many days stopped (the disk moves to object storage: free, slower to start). Default: Daytona's (7). Ignored on v2 (a hibernated computer is a snapshot). |
 | `network` | `{ mode, allow }` as in the sandbox settings. Default: the instance's. Daytona v0 and E2B: fixed when the machine is created. Daytona v2: applied again whenever a VM is made (create, wake, rotation), so a changed rule takes effect on the next wake. |
 | `egress` | The egress proxy (`settings.egressProxies`) the browser of its agents goes out through. A remote computer (Daytona, E2B) reaches it through **Tailscale inside its VM**: it needs `settings.tailscale` (an auth key in the vault), a SOCKS5 proxy on a tailnet address, and a network that is not `deny` — see [Remote computers through Tailscale](residential-egress.md#remote-computers-daytona-e2b-through-tailscale). |
 | `volumes` | Volumes attached to runs on the computer (names granted to the agent, as in the sandbox settings). |
+| `desktop` | Remote computers: `{ "size": "1600x900" }`, the size of its XFCE desktop (`WIDTHxHEIGHT`, 800x600 to 3840x2160; default `1280x800`) and of its agents' Chrome windows. A running display keeps its size until the machine starts again. Not for `host`. |
 
 Agents:
 
@@ -135,6 +137,39 @@ On a remote computer the computer's network rule applies (else the instance's), 
 If its provider has no API key on this server, the cascade applies (with the usual visible
 fallback).
 
+### Choosing a computer per task
+
+A single task, or each task of a mission, may run on any of its agent's computers instead of the
+default one. The choice is the task level of the sandbox cascade, `sandbox.computer`:
+
+| Value | Runs on |
+|---|---|
+| absent | the agent's `defaultComputer` (else this server) |
+| one of the agent's `computers` or its `defaultComputer` | that computer |
+| `"host"` | this server |
+| `"ephemeral"` | a fresh sandbox from the cascade |
+
+Any other id is **refused when the task is created or changed** (400 `INVALID_COMPUTER`, with the
+agent's choices in `allowed`): add the computer to the agent first. (A task whose agent loses the
+computer later falls back to the default at run time, reported as `sandbox:override-denied`.)
+
+Precedence: the task's own `sandbox` (`Task.sandbox`) → its entry in the mission document
+(`tasks[].sandbox`) → the mission's `sandbox` → the agent's default. A change applies to the
+task's next run; a running one keeps its machine.
+
+Everywhere:
+
+- **REST**: `POST /tasks { …, "sandbox": { "computer": "daytona-box" } }`;
+  `PATCH /tasks/:id { "sandbox": { "computer": "ms-nina-01" } }` (`"sandbox": null` goes back to
+  the agent's default); `GET /tasks/:id` returns `sandbox`. Missions: `tasks[].sandbox.computer`
+  in the mission data (checked on `POST`/`PATCH /missions`).
+- **MCP**: `polpo_task_create { …, computer: "daytona-box" }`,
+  `polpo_task_update { id, computer }` or `{ id, default_computer: true }`.
+- **Polpo's chat**: `create_task { …, computer }`, `update_task { taskId, computer }` (`null`: the
+  agent's default).
+- **SDK**: `CreateTaskRequest.sandbox` / `UpdateTaskRequest.sandbox` (`TaskSandbox`).
+- **Dashboard**: the task page's **Computer** select.
+
 ## Lifecycle
 
 - The machine is found by its provider label **`polpo-computer=<instance>:<id>`** (Daytona label,
@@ -156,6 +191,12 @@ fallback).
   deleted only once its snapshot is ready).
 - The working directory is **not wiped** between runs, and mounted volumes stay mounted.
   Deliverables still go to the run's output directory, copied back as for sandboxes.
+- Polpo's tools that take a file path (`browser_screenshot`, `image_analyze`, `image_edit`,
+  `register_outcome`, `pdf_*`, `excel_*`…) take **the computer's paths**, whatever the engine
+  (Polpo's, an agent harness, a CLI): its working directory, the output directory, `/home`, `/tmp`
+  and the volumes attached to the run (`/volumes/<name>`). Their files are read and written on the
+  computer; `register_outcome` copies a registered file (one on a volume too) into the task output
+  on the server. Other paths are refused with these folders listed.
 - The browser profile lives in the machine's home (`~/.polpo/browser-profiles/<agent>`): it survives
   stops, pauses and archiving.
 - Runtime state (status, machine id, last use, uptime) is cached in `.polpo/computers-state.json`;
@@ -165,6 +206,30 @@ Explicit operations: **Start** (or wake), **Stop** (or hibernate), **Restart**, 
 machine, and its v2 snapshots, and create a new one: everything on its disk is lost; needs
 confirmation), **Delete** (machine, snapshots and computer; needs confirmation; refused while it is
 an agent's default).
+
+### Safe stop
+
+**Stop** (and **Restart**) is refused while the computer is **busy**, so a click never cuts an
+agent's work in half:
+
+- busy = task runs in progress on it (an `assigned` or `in_progress` task whose running run
+  resolved to this computer) or live agent harness sessions on it (task or chat sessions held by a
+  process: `starting`, `running` or `idle`; a detached or stopped session is not work);
+- the refusal is `409` with `code: "COMPUTER_BUSY"` and `details.busy`
+  `{ tasks: [{ taskId, title, status, runId, agent? }], sessions: [{ key, sessionId?, agent, harness, scope, state, taskId?, chatSessionId? }] }`;
+  the message lists them too;
+- `{ "force": true }` (body) or `?force=true` stops it anyway (the work is interrupted). The
+  dashboard shows the list in a dialog with **Stop anyway** (Hibernate anyway, Pause anyway); MCP
+  `polpo_computer_control` and Polpo's `computer_control` / `computer_stop` take `force` and are
+  told to ask the person first.
+
+A stop **does not block**: the API answers `202` at once with the computer in status `stopping`,
+and the stop goes on in the background (a Daytona v2 hibernation snapshot takes minutes). Each
+status change comes as `computer:changed` (`stopping`, then `stopped` / `paused` / `hibernated`). A
+stop that fails after the answer is never lost: it is a notice in the computer's activity
+("Could not stop it: …"), the computer's `lastError`, and its status is asked of the provider again
+(a failed hibernation leaves the VM running and retries later). Start, Restart and Reset still
+answer when they are done.
 
 ### Deleted at the provider
 
@@ -285,6 +350,44 @@ event log: 7 ignored, 1 rejected — no details" (the card, the sheet, MCP `polp
 - A pushed change emits `computer:changed` like any other (the pages update live) and adds a line to
   the computer's activity ("The provider reported sandbox.state.updated (started → destroyed)").
 
+## Live view and take control
+
+A Daytona v2 computer has a real desktop (**XFCE**: panel, menu, files, terminal, editor, task
+manager; the agent's language, timezone and keyboard layout, Italian by default; no screensaver,
+locking or compositing) you can watch live from its page, with a clipboard box to copy text from
+and to it, where agents' browsers open their window (headed by default on a remote computer; `browserHeaded: false` keeps one headless); take control for a login, a 2FA code or a
+CAPTCHA and give it back, and agents ask for it with `request_computer_takeover`. Their commands get
+`CDP_URL`, the CDP endpoint of their own browser. The browser is always real Google Chrome
+(`/usr/bin/google-chrome`, installed once on a VM without it), never Chromium, which sites flag as a
+bot. See [computer-live-view.md](computer-live-view.md).
+
+### The agent's Chrome on a remote computer
+
+Polpo **launches the agent's Chrome itself** in the VM, one per agent profile, and agent-browser
+attaches to it over CDP (`--cdp <port>`). A Chrome launched by agent-browser (through Playwright)
+carries automation flags: `navigator.webdriver` is `true` and Google sign-in refuses it ("This
+browser or app may not be secure") even with real Chrome on a residential IP. Ours is launched like a
+person would launch it: `--user-data-dir=$HOME/.polpo/browser-profiles/<profile>`,
+`--remote-debugging-port=<port>` on `127.0.0.1`, `--no-first-run --no-default-browser-check`, the
+desktop's window size, the egress proxy as `--proxy-server`, `--no-sandbox` only as root, no
+automation flags; headed on the desktop (`:99`) unless `browserHeaded: false`.
+
+- **Language and timezone**: from the agent's identity, `identity.locale` (BCP 47, e.g. `"en-US"`)
+  and `identity.timezone` (IANA, e.g. `"Europe/Rome"`); default **`it-IT`** and **`Europe/Rome`**.
+  `--lang`/`--accept-lang` set `navigator.language` and `Accept-Language`, `TZ` the timezone.
+  `identity.locale` is set like the other identity fields (`.polpo/polpo.json`, REST agent update,
+  Polpo's `set_identity`).
+- **Lifecycle**: pid and port in `$HOME/.polpo/browser-chrome/`; relaunched when it died or its
+  settings changed; never stopped at the end of a run (a page a person left open stays), gone with
+  the computer (stop, hibernation).
+- **"Chrome di <agent>"**: a launcher on the desktop and in the XFCE menu reopens that same Chrome
+  (`$HOME/.polpo/browser-chrome/<profile>.launch.sh`: the same profile, proxy, language and DevTools
+  port), never a plain `google-chrome`; a closed Chrome also comes back at the next `browser_*` call.
+- **On this server** (no remote computer) agent-browser still launches Chrome itself
+  (`--executable-path`, `--profile`).
+
+Details: [computer-live-view.md](computer-live-view.md#the-agents-own-chrome-remote-computers).
+
 ## API, tools, events
 
 - REST: `GET/POST /api/v1/computers` (`?live=0`: the last known status; `?fresh=1`: skip the 15 s
@@ -296,7 +399,8 @@ event log: 7 ignored, 1 rejected — no details" (the card, the sheet, MCP `polp
   task's harness session is counted in its runs), `idleStopAt`, `timeoutAt`, `runningSince`,
   `hibernate` (Daytona v2 settings), `machine { image?, snapshot?, template?, region?, resources? }`
   (what a new machine is made from)), `POST /api/v1/computers/:id/{start,stop,restart,reset}` (reset with
-  `{ "confirm": true }`). Agents: `defaultComputer` and `computers` on `POST /agents` and
+  `{ "confirm": true }`; stop and restart refused with `409 COMPUTER_BUSY` while busy unless
+  `{ "force": true }`; stop answers `202` at once with status `stopping`: see [Safe stop](#safe-stop)). Agents: `defaultComputer` and `computers` on `POST /agents` and
   `PATCH /agents/:name` (`""` clears the default). `GET /api/v1/computers/:id/egress`: a remote
   computer's egress through Tailscale (tailnet up/down, node, direct or DERP path, proxy reachable,
   where its browser goes out now; it looks inside a running machine only).

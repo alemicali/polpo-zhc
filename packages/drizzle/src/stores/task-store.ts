@@ -1,10 +1,11 @@
-import { inArray, eq, desc, asc, lt, and, sql, type SQL } from "drizzle-orm";
+import { inArray, eq, desc, asc, lt, gte, isNull, and, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import type { TaskStore } from "@polpo-ai/core/task-store";
+import { MAX_TASKS_PAGE, withTaskStamp, type TaskStore } from "@polpo-ai/core/task-store";
 import type {
   Task, TaskStatus, Mission, PolpoState, AgentProcess,
 } from "@polpo-ai/core/types";
 import { assertValidTransition } from "@polpo-ai/core/state-machine";
+import { bucketize, bucketMatchesStatus, parseListParam, summarizeTaskFacets, type TaskFacets, type TaskListFilter } from "@polpo-ai/core/task-facets";
 import { type Dialect, serializeJson, deserializeJson, affectedRows } from "../utils.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,6 +56,48 @@ function toPgTsQuery(raw: string): string {
   if (!cleaned) return "";
   const tokens = cleaned.split(" ").filter(Boolean);
   return tokens.map((tok, i) => i === tokens.length - 1 ? `'${tok}':*` : `'${tok}'`).join(" & ");
+}
+
+/** getTasksPage()/getTaskFacets() options as a TaskListFilter (a list option may be a string, "a,b" or a list). */
+function toFilter(o: {
+  q?: string | null; status?: string | readonly string[] | null; notReached?: boolean | null;
+  group?: string | readonly string[] | null; assignTo?: string | readonly string[] | null;
+  updatedSince?: string | null; createdSince?: string | null;
+}): TaskListFilter {
+  // a group may legitimately be "" (no mission) when given as a list
+  const groups = Array.isArray(o.group) ? [...new Set(o.group as string[])] : parseListParam(o.group as string | null | undefined);
+  return {
+    q: o.q ?? null,
+    status: parseListParam(o.status as string | readonly string[] | null | undefined) ?? null,
+    notReached: o.notReached ?? null,
+    group: groups?.length ? groups : null,
+    assignTo: parseListParam(o.assignTo as string | readonly string[] | null | undefined) ?? null,
+    updatedSince: o.updatedSince || null,
+    createdSince: o.createdSince || null,
+  };
+}
+
+/** A list's filters as raw SQLite clauses on the `t` alias (the FTS5 query is raw SQL). */
+function rawSqliteFilters(f: TaskListFilter): { clauses: string[]; params: unknown[] } {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  const list = (col: string, values: readonly string[]) => { clauses.push(`${col} IN (${values.map(() => "?").join(", ")})`); params.push(...values); };
+  if (f.status?.length) list("t.status", f.status);
+  if (f.notReached !== null && f.notReached !== undefined) {
+    const nr = `(CASE WHEN t.status = 'done' AND json_valid(t.result) THEN (CASE WHEN json_type(t.result, '$.skipped.node') = 'text' OR ltrim(coalesce(json_extract(t.result, '$.stdout'), '')) LIKE 'Skipped: the decision "%' THEN 1 ELSE 0 END) ELSE 0 END)`;
+    clauses.push(`${nr} = ${f.notReached ? 1 : 0}`);
+  }
+  if (f.group?.length) {
+    const named = f.group.filter(Boolean);
+    const parts: string[] = [];
+    if (named.length) { parts.push(`t."group" IN (${named.map(() => "?").join(", ")})`); params.push(...named); }
+    if (f.group.includes("")) parts.push(`(t."group" IS NULL OR t."group" = '')`);
+    clauses.push(`(${parts.join(" OR ")})`);
+  }
+  if (f.assignTo?.length) list("t.assign_to", f.assignTo);
+  if (f.updatedSince) { clauses.push("t.updated_at >= ?"); params.push(f.updatedSince); }
+  if (f.createdSince) { clauses.push("t.created_at >= ?"); params.push(f.createdSince); }
+  return { clauses, params };
 }
 
 export interface TaskStoreSchema {
@@ -117,6 +160,9 @@ export class DrizzleTaskStore implements TaskStore {
       revisionCount: row.revisionCount ?? undefined,
       ...(row.runs != null ? { runs: deserializeJson(row.runs, undefined, d) } : {}),
       ...(row.toolScope != null ? { toolScope: deserializeJson(row.toolScope, undefined, d) } : {}),
+      ...(row.sandbox != null ? { sandbox: deserializeJson(row.sandbox, undefined, d) } : {}),
+      ...(row.pause != null ? { pause: deserializeJson(row.pause, undefined, d) } : {}),
+      ...(row.engineOverride != null ? { engineOverride: deserializeJson(row.engineOverride, undefined, d) } : {}),
       ...(row.requestedBy ? { requestedBy: row.requestedBy } : {}),
       ...(row.agentVersion ? { agentVersion: row.agentVersion } : {}),
       ...(row.origin != null ? { origin: deserializeJson(row.origin, undefined, d) } : {}),
@@ -158,6 +204,12 @@ export class DrizzleTaskStore implements TaskStore {
     if (task.runs !== undefined) v.runs = serializeJson(task.runs, d);
     // present with undefined/null: cleared (back to inheriting the agent's tools)
     if ("toolScope" in task) v.toolScope = task.toolScope ? serializeJson(task.toolScope, d) : null;
+    // present with undefined/null: cleared (back to the agent's default computer)
+    if ("sandbox" in task) v.sandbox = task.sandbox ? serializeJson(task.sandbox, d) : null;
+    // present with undefined/null: cleared
+    if ("pause" in task) v.pause = task.pause ? serializeJson(task.pause, d) : null;
+    // present with undefined/null: cleared (back to the agent's effort and model)
+    if ("engineOverride" in task) v.engineOverride = task.engineOverride ? serializeJson(task.engineOverride, d) : null;
     if (task.requestedBy !== undefined) v.requestedBy = task.requestedBy || null;
     // present with undefined: cleared (back to production)
     if ("agentVersion" in task) v.agentVersion = task.agentVersion || null;
@@ -328,7 +380,8 @@ export class DrizzleTaskStore implements TaskStore {
     }
     return heads.flatMap((h) => {
       const entry = this.cache.get(h.id);
-      return entry ? [copyJson(entry.task)] : [];
+      // the stamp (version + updatedAt) lets the list routes validate without hashing the content
+      return entry ? [withTaskStamp(copyJson(entry.task), entry.stamp)] : [];
     });
   }
 
@@ -337,11 +390,13 @@ export class DrizzleTaskStore implements TaskStore {
    *
    * - When `q` is set, results come from full-text search ranked by
    *   relevance: the FTS5 virtual table `tasks_fts` on SQLite, the generated
-   *   `search` tsvector column (GIN index) on PostgreSQL. Cursor is ignored
-   *   because rank ordering and updated_at ordering are incompatible.
-   * - When `q` is empty, results are ordered by `updated_at DESC` and the
-   *   cursor is the `updated_at` of the last item from the previous page.
-   * - status / group / assignTo filters are AND-combined with both modes.
+   *   `search` tsvector column (GIN index) on PostgreSQL. Rank ordering and
+   *   updated_at ordering are incompatible, so search pages by `offset`.
+   * - When `q` is empty, results are ordered by `updated_at DESC, id DESC`. `after` (the last
+   *   row's updatedAt and id) pages strictly past that row, so rows sharing a timestamp are
+   *   never skipped; the older `cursor` (a bare updatedAt) still pages with `updated_at < cursor`.
+   * - The filters (status / notReached / group / assignTo / updatedSince / createdSince; a
+   *   string or a list for the list ones) are AND-combined with both modes.
    * - `hasMore` is determined by fetching `limit + 1` rows.
    * - If full-text search is unavailable (or `q` has no searchable token),
    *   a case-insensitive substring match on title/description is used.
@@ -349,19 +404,23 @@ export class DrizzleTaskStore implements TaskStore {
   async getTasksPage(opts: {
     limit?: number;
     cursor?: string | null;
+    after?: { updatedAt: string; id?: string } | null;
+    /** Rows to skip (search pages: rank order has no cursor). */
+    offset?: number | null;
     q?: string | null;
-    status?: string | null;
-    group?: string | null;
-    assignTo?: string | null;
+    status?: string | readonly string[] | null;
+    notReached?: boolean | null;
+    group?: string | readonly string[] | null;
+    assignTo?: string | readonly string[] | null;
+    updatedSince?: string | null;
+    createdSince?: string | null;
   }): Promise<{ tasks: Task[]; nextCursor: string | null; hasMore: boolean }> {
-    const limit = Math.min(Math.max(1, opts.limit ?? 50), 200);
+    const limit = Math.min(Math.max(1, opts.limit ?? 50), MAX_TASKS_PAGE);
     const fetchLimit = limit + 1;
+    const offset = Math.max(0, Math.floor(opts.offset ?? 0));
     const t = this.schema.tasks;
-
-    const filters: SQL[] = [];
-    if (opts.status) filters.push(eq(t.status, opts.status));
-    if (opts.group) filters.push(eq(t.group, opts.group));
-    if (opts.assignTo) filters.push(eq(t.assignTo, opts.assignTo));
+    const f = toFilter(opts);
+    const filters = this.filterSql(f);
 
     let rows: any[];
 
@@ -372,57 +431,49 @@ export class DrizzleTaskStore implements TaskStore {
       // Raw SQL is safer here than mixing the `MATCH` operator with the
       // Drizzle query builder — better-sqlite3 binds `?` parameters
       // positionally and FTS5 needs the raw match string.
-      const filterClauses: string[] = [];
-      const params: any[] = [ftsQuery];
-      if (opts.status) { filterClauses.push(`t.status = ?`); params.push(opts.status); }
-      if (opts.group)  { filterClauses.push(`t."group" = ?`); params.push(opts.group); }
-      if (opts.assignTo) { filterClauses.push(`t.assign_to = ?`); params.push(opts.assignTo); }
-      params.push(fetchLimit);
-      const filterSql = filterClauses.length > 0 ? `AND ${filterClauses.join(" AND ")}` : "";
+      const raw = rawSqliteFilters(f);
+      const params: any[] = [ftsQuery, ...raw.params, fetchLimit, offset];
+      const filterSql = raw.clauses.length > 0 ? `AND ${raw.clauses.join(" AND ")}` : "";
       const stmt = `
         SELECT t.* FROM tasks t
         JOIN tasks_fts f ON t.rowid = f.rowid
         WHERE tasks_fts MATCH ? ${filterSql}
         ORDER BY rank
-        LIMIT ?
+        LIMIT ? OFFSET ?
       `;
       try {
+        if (!ftsQuery) throw new Error("no searchable token");
         // better-sqlite3 exposes the underlying client on `db.$client`.
         // Fallback: use the raw `db.session.client` (drizzle internals).
         const client = (this.db as any).$client ?? (this.db as any).session?.client;
         if (!client?.prepare) throw new Error("no raw sqlite client");
-        const raw = client.prepare(stmt).all(...params);
-        rows = raw.map((r: any) => this.mapSnakeRow(r));
-      } catch (err) {
-        // FTS5 missing or any other error: fall back to LIKE-based search
+        const found = client.prepare(stmt).all(...params);
+        rows = found.map((r: any) => this.mapSnakeRow(r));
+      } catch {
+        // FTS5 missing or any other error: fall back to a substring search
         // so the endpoint still returns *something* useful.
-        const like = `%${opts.q.trim()}%`;
-        const allRows: any[] = await this.db.select().from(t)
-          .orderBy(desc(t.updatedAt));
-        rows = allRows.filter((r: any) => {
-          if (opts.status && r.status !== opts.status) return false;
-          if (opts.group && r.group !== opts.group) return false;
-          if (opts.assignTo && r.assignTo !== opts.assignTo) return false;
-          const title = (r.title ?? "").toString();
-          const desc = (r.description ?? "").toString();
-          return title.includes(opts.q!) || desc.includes(opts.q!) ||
-                 title.toLowerCase().includes(opts.q!.toLowerCase()) ||
-                 desc.toLowerCase().includes(opts.q!.toLowerCase());
-        }).slice(0, fetchLimit);
-        void like;
-        void err;
+        rows = await this.db.select().from(t)
+          .where(and(this.substringSql(opts.q), ...filters))
+          .orderBy(desc(t.updatedAt), desc(t.id))
+          .limit(fetchLimit).offset(offset);
       }
     } else if (opts.q && opts.q.trim().length > 0 && this.dialect === "pg") {
-      rows = await this.searchTasksPg(opts.q, filters, fetchLimit);
+      rows = await this.searchTasksPg(opts.q, filters, fetchLimit, offset);
     } else {
       // Cursor path.
       const where = [...filters];
-      if (opts.cursor) where.push(lt(t.updatedAt, opts.cursor));
+      if (opts.after?.id !== undefined) {
+        where.push(or(lt(t.updatedAt, opts.after.updatedAt), and(eq(t.updatedAt, opts.after.updatedAt), lt(t.id, opts.after.id)))!);
+      } else if (opts.after) {
+        where.push(lt(t.updatedAt, opts.after.updatedAt));
+      } else if (opts.cursor) {
+        where.push(lt(t.updatedAt, opts.cursor));
+      }
       const whereClause = where.length === 0 ? undefined
         : where.length === 1 ? where[0] : and(...where);
 
       const query = this.db.select().from(t)
-        .orderBy(desc(t.updatedAt))
+        .orderBy(desc(t.updatedAt), desc(t.id))
         .limit(fetchLimit);
       const finalQuery = whereClause ? query.where(whereClause) : query;
       rows = await finalQuery;
@@ -430,9 +481,117 @@ export class DrizzleTaskStore implements TaskStore {
 
     const hasMore = rows.length > limit;
     const data = hasMore ? rows.slice(0, limit) : rows;
-    const tasks = data.map((r) => this.rowToTask(r));
+    // the stamp (version + updatedAt) lets the list routes validate without hashing the content;
+    // a row read without its version gets none (the route then hashes the content)
+    const tasks = data.map((r) => {
+      const task = this.rowToTask(r);
+      return r.version != null ? withTaskStamp(task, stampOf(r)) : task;
+    });
     const nextCursor = hasMore && tasks.length > 0 ? tasks[tasks.length - 1].updatedAt : null;
     return { tasks, nextCursor, hasMore };
+  }
+
+  /**
+   * The aggregates of every task matching a list's filters (see @polpo-ai/core/task-facets):
+   * one GROUP BY (status, group, assign_to, not reached) in SQL, never loading the tasks.
+   * The status filters are left out of the buckets (facets) and applied to `total`.
+   */
+  async getTaskFacets(opts: Parameters<DrizzleTaskStore["getTasksPage"]>[0]): Promise<TaskFacets> {
+    const t = this.schema.tasks;
+    const f = toFilter(opts);
+    const filters = this.filterSql(f, { ignoreStatus: true });
+    const nr = this.notReachedSql();
+    const run = async (search: SQL | undefined) => {
+      const where = search ? [search, ...filters] : filters;
+      const query = this.db
+        .select({ status: t.status, group: t.group, assignTo: t.assignTo, notReached: sql<number>`${nr}`, n: sql<number>`count(*)` })
+        .from(t);
+      const grouped = (where.length ? query.where(and(...where)) : query).groupBy(t.status, t.group, t.assignTo, nr);
+      return (await grouped) as Array<{ status: string; group: string | null; assignTo: string; notReached: number | string | boolean; n: number | string }>;
+    };
+    let rows: Awaited<ReturnType<typeof run>>;
+    const q = opts.q?.trim();
+    if (!q) rows = await run(undefined);
+    else if (this.dialect === "sqlite") {
+      const ftsQuery = sanitizeFtsQuery(q);
+      try {
+        if (!ftsQuery) throw new Error("no searchable token");
+        rows = await run(sql`${t}.rowid IN (SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH ${ftsQuery})`);
+      } catch {
+        rows = await run(this.substringSql(q));
+      }
+    } else {
+      const tsQuery = toPgTsQuery(q);
+      rows = [];
+      let searched = false;
+      if (tsQuery) {
+        try {
+          rows = await run(sql`${t}.${sql.identifier("search")} @@ to_tsquery('simple', ${tsQuery})`);
+          searched = true;
+        } catch (err) {
+          const e = err as { code?: string; cause?: { code?: string } };
+          if ((e.code ?? e.cause?.code) !== "42703") throw err;
+        }
+      }
+      if (!searched) rows = await run(this.substringSql(q));
+    }
+    const buckets = bucketize(rows.map((r) => ({
+      status: r.status, group: r.group, assignTo: r.assignTo,
+      notReached: r.notReached === true || Number(r.notReached) === 1, count: Number(r.n),
+    })));
+    const total = buckets.reduce((n, b) => n + (bucketMatchesStatus(b, f) ? b.count : 0), 0);
+    return summarizeTaskFacets(buckets, total);
+  }
+
+  /** Tasks per status, counted in SQL (GROUP BY) instead of loading every task. */
+  async countTasksByStatus(): Promise<Record<string, number>> {
+    const t = this.schema.tasks;
+    const rows: Array<{ status: string; n: number | string }> = await this.db
+      .select({ status: t.status, n: sql<number>`count(*)` }).from(t).groupBy(t.status);
+    const out: Record<string, number> = {};
+    for (const row of rows) out[row.status] = Number(row.n);
+    return out;
+  }
+
+  /**
+   * 1 when a decision node left the task out (done, with `result.skipped` or the legacy result
+   * text: the same rule as taskSkip()), else 0. No bound parameters, so it can be grouped by.
+   */
+  private notReachedSql(): SQL {
+    const t = this.schema.tasks;
+    if (this.dialect === "pg") {
+      return sql`(CASE WHEN ${t.status} = 'done' AND (jsonb_typeof(${t.result}->'skipped'->'node') = 'string' OR ltrim(coalesce(${t.result}->>'stdout', '')) LIKE 'Skipped: the decision "%') THEN 1 ELSE 0 END)`;
+    }
+    return sql`(CASE WHEN ${t.status} = 'done' AND json_valid(${t.result}) THEN (CASE WHEN json_type(${t.result}, '$.skipped.node') = 'text' OR ltrim(coalesce(json_extract(${t.result}, '$.stdout'), '')) LIKE 'Skipped: the decision "%' THEN 1 ELSE 0 END) ELSE 0 END)`;
+  }
+
+  /** A list's filters as SQL conditions (AND-combined); `ignoreStatus` leaves the status ones out. */
+  private filterSql(f: TaskListFilter, opts: { ignoreStatus?: boolean } = {}): SQL[] {
+    const t = this.schema.tasks;
+    const out: SQL[] = [];
+    if (!opts.ignoreStatus) {
+      if (f.status?.length) out.push(f.status.length === 1 ? eq(t.status, f.status[0]) : inArray(t.status, [...f.status]));
+      if (f.notReached === true) out.push(sql`${this.notReachedSql()} = 1`);
+      if (f.notReached === false) out.push(sql`${this.notReachedSql()} = 0`);
+    }
+    if (f.group?.length) {
+      const named = f.group.filter(Boolean);
+      // "" is the tasks with no group
+      const none = f.group.includes("") ? or(isNull(t.group), eq(t.group, "")) : undefined;
+      const some = named.length === 1 ? eq(t.group, named[0]) : named.length ? inArray(t.group, named) : undefined;
+      out.push((none && some ? or(none, some) : (none ?? some))!);
+    }
+    if (f.assignTo?.length) out.push(f.assignTo.length === 1 ? eq(t.assignTo, f.assignTo[0]) : inArray(t.assignTo, [...f.assignTo]));
+    if (f.updatedSince) out.push(gte(t.updatedAt, f.updatedSince));
+    if (f.createdSince) out.push(gte(t.createdAt, f.createdSince));
+    return out;
+  }
+
+  /** Case-insensitive substring match on title/description (search without full-text). */
+  private substringSql(q: string): SQL {
+    const t = this.schema.tasks;
+    const like = `%${q.trim().toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    return sql`(lower(${t.title}) LIKE ${like} ESCAPE '\\' OR lower(coalesce(${t.description}, '')) LIKE ${like} ESCAPE '\\')`;
   }
 
   /**
@@ -440,7 +599,7 @@ export class DrizzleTaskStore implements TaskStore {
    * ts_rank with the newest first on ties. Falls back to ILIKE on title/description when the
    * query has no searchable token or the `search` column is missing (database not migrated).
    */
-  private async searchTasksPg(q: string, filters: SQL[], fetchLimit: number): Promise<any[]> {
+  private async searchTasksPg(q: string, filters: SQL[], fetchLimit: number, offset = 0): Promise<any[]> {
     const t = this.schema.tasks;
     const tsQuery = toPgTsQuery(q);
     if (tsQuery) {
@@ -449,19 +608,18 @@ export class DrizzleTaskStore implements TaskStore {
       try {
         return await this.db.select().from(t)
           .where(and(sql`${search} @@ ${query}`, ...filters))
-          .orderBy(sql`ts_rank(${search}, ${query}) DESC`, desc(t.updatedAt))
-          .limit(fetchLimit);
+          .orderBy(sql`ts_rank(${search}, ${query}) DESC`, desc(t.updatedAt), desc(t.id))
+          .limit(fetchLimit).offset(offset);
       } catch (err) {
         // 42703 undefined_column: no `search` column (not migrated), use the substring match.
         const e = err as { code?: string; cause?: { code?: string } };
         if ((e.code ?? e.cause?.code) !== "42703") throw err;
       }
     }
-    const like = `%${q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     return this.db.select().from(t)
-      .where(and(sql`(${t.title} ILIKE ${like} OR ${t.description} ILIKE ${like})`, ...filters))
-      .orderBy(desc(t.updatedAt))
-      .limit(fetchLimit);
+      .where(and(this.substringSql(q), ...filters))
+      .orderBy(desc(t.updatedAt), desc(t.id))
+      .limit(fetchLimit).offset(offset);
   }
 
   /**
@@ -500,11 +658,15 @@ export class DrizzleTaskStore implements TaskStore {
       revisionCount: r.revision_count,
       runs: r.runs,
       toolScope: r.tool_scope,
+      sandbox: r.sandbox,
+      pause: r.pause,
+      engineOverride: r.engine_override,
       requestedBy: r.requested_by,
       agentVersion: r.agent_version,
       origin: r.origin,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
+      version: r.version,
     };
   }
 

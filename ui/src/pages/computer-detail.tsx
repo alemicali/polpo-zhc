@@ -11,6 +11,8 @@
  * - Aside: the agents using it; lifecycle; snapshots (Daytona v2); machine (image, region, size,
  *   ids, dates); network and egress (live Tailscale status of a remote computer's egress).
  *   Lifecycle, network, egress and size are edited with the computer's form.
+ * - Live (Daytona computers): its desktop over VNC (the agents' headed browsers), view-only while
+ *   the agent holds it; Take control / Give back, and the agents waiting for a person.
  * Live: `computer:changed` for this computer reloads it (from the cached state).
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -22,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { ACTION_META, actionLabel } from "@/components/computers/computer-actions";
 import { ComputerConfirmDialog } from "@/components/computers/computer-confirm-dialog";
 import { ComputerDialog } from "@/components/computers/computer-dialog";
+import { ComputerLivePanel } from "@/components/computers/computer-live-panel";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { BrandIcon } from "@/components/shared/brand-icon";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
@@ -33,7 +36,7 @@ import type { HarnessSession } from "@/lib/harnesses-api";
 import { agentEngineId, computerBrand, formatMs, formatUsd } from "@/lib/run-context";
 import { NETWORK_MODES } from "@/lib/sandbox-api";
 import {
-  STATUS_SHORT_LABELS, availableActions, computersApi, formatBytes, formatLastUsed, formatUptime, kindLabel, stopLabel,
+  DEFAULT_DESKTOP_SIZE, STATUS_SHORT_LABELS, availableActions, computersApi, formatBytes, formatLastUsed, formatUptime, kindLabel, stopLabel,
   type Computer, type ComputerDetail, type ComputerEgress,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
@@ -339,6 +342,12 @@ export function ComputerDetailPage() {
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
         <div className="flex min-w-0 flex-col gap-4">
+          {c.kind === "daytona" && c.providerApi === "v2" && c.status !== "deleted" && (
+            <Section title="Live" testId="computer-live-section"
+              action={<span className="text-caption text-muted-foreground">its desktop: watch, take control</span>}>
+              <ComputerLivePanel computerId={c.id} />
+            </Section>
+          )}
           <Section title="Harness sessions" testId="computer-sessions-section"
             action={<Badge variant="secondary" className="text-micro">{c.sessions.length}</Badge>}>
             <SessionsList sessions={c.sessions} />
@@ -406,11 +415,24 @@ export function ComputerDetailPage() {
             <Section title="Machine" action={editButton} testId="computer-machine">
               <Rows rows={[
                 ["Provider", kindLabel(c)],
+                !!c.imageRef && ["Computer image", (
+                  <span className="flex flex-col gap-0.5" data-testid="computer-registry-image">
+                    <span>
+                      <Link className="underline" to={`/computers/images/${encodeURIComponent(c.imageRef.image)}`}>{c.registryImage?.name ?? c.imageRef.image}</Link>
+                      {" "}<span className="font-mono">{c.registryImage?.version ?? c.imageRef.version ?? "?"}</span>
+                      {c.imageRef.version ? " (pinned)" : " (latest)"}
+                      {c.registryImage?.build ? ` · ${c.registryImage.build.status}` : ""}
+                    </span>
+                    {c.registryImage?.newer && <span className="text-info" data-testid="computer-image-newer">Version {c.registryImage.newer} is published: point the computer at it and Reset to use it</span>}
+                    {c.registryImage?.warning && <span className="text-warning" data-testid="computer-image-warning">{c.registryImage.warning}</span>}
+                  </span>
+                )],
                 ["Made from", c.machine?.snapshot ? `snapshot ${c.machine.snapshot}` : c.machine?.image ? `image ${c.machine.image}` : c.machine?.template ? `template ${c.machine.template}` : "the provider's default"],
                 !!c.machine?.region && ["Region", c.machine.region],
                 ["Size", c.machine?.resources && (c.machine.resources.cpus || c.machine.resources.memoryMb || c.machine.resources.diskMb)
                   ? [c.machine.resources.cpus ? `${c.machine.resources.cpus} CPU` : "", c.machine.resources.memoryMb ? `${size(c.machine.resources.memoryMb)} memory` : "", c.machine.resources.diskMb ? `${size(c.machine.resources.diskMb)} disk` : ""].filter(Boolean).join(" · ")
                   : "the image's or the provider's"],
+                c.kind !== "host" && ["Desktop", `${c.desktop?.size ?? DEFAULT_DESKTOP_SIZE} · XFCE`],
                 ["Machine id", c.remoteId ? <span className="font-mono">{c.remoteId}</span> : c.status === "hibernated" ? "none while it hibernates" : "none yet"],
                 !!c.createdAt && ["Created", date(c.createdAt)],
                 !!c.updatedAt && ["Updated", date(c.updatedAt)],

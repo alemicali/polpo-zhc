@@ -49,6 +49,28 @@ export const TaskToolScopeSchema = z.object({
     .openapi({ description: "Built-in tools or patterns (read, bash, browser_*), not connector tools. Narrows the agent's allowedTools (or its default tools)." }),
 }).strict().openapi("TaskToolScope");
 
+/**
+ * The task level of the sandbox cascade (it may only tighten what the agent allows). Above all
+ * `computer`: which of the assigned agent's computers the task runs on. Other keys (network,
+ * resources, isolation, volumes…) follow the sandbox settings and are normalized server-side.
+ */
+export const TaskSandboxSchema = z.object({
+  computer: z.string().min(1).optional()
+    .openapi({ description: "One of the assigned agent's computers (its `computers`, its `defaultComputer`, or \"host\" for this server), or \"ephemeral\" for a fresh sandbox. Absent: the agent's default computer. Any other id: 400 INVALID_COMPUTER." }),
+}).passthrough().openapi("TaskSandbox");
+
+/**
+ * Optional reasoning effort and/or model for a task's runs, on top of its agent's engine settings
+ * (production's, or the pinned agentVersion's). Absent: the agent's (inherit). Checked against the
+ * agent's engine like an agent engine update (400 INVALID_ENGINE_OVERRIDE otherwise).
+ */
+export const TaskEngineOverrideSchema = z.object({
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional()
+    .openapi({ description: "Reasoning effort for this task's runs (Polpo's engine: its thinking level; Claude Code / Codex / OpenCode and the CLI engine: their effort). Absent: the agent's." }),
+  model: z.string().min(1).max(200).optional()
+    .openapi({ description: "Model for this task's runs: a \"provider:model\" spec on Polpo's engine (its provider needs credentials), the runtime's model id on a harness or CLI engine. Absent: the agent's." }),
+}).strict().openapi("TaskEngineOverride");
+
 export const CreateTaskSchema = z.object({
   title: z.string().min(1),
   description: z.string().min(1),
@@ -77,12 +99,16 @@ export const CreateTaskSchema = z.object({
   sideEffects: z.boolean().optional(),
   /** Narrowing of the run's tools (connectors, their tools, built-in tools); absent: the agent's. */
   toolScope: TaskToolScopeSchema.optional(),
+  /** Where the task runs: `{ computer: "<id>" }` picks one of the agent's computers. */
+  sandbox: TaskSandboxSchema.optional(),
+  /** Reasoning effort and/or model for its runs over the agent's (absent: the agent's). */
+  engineOverride: TaskEngineOverrideSchema.optional(),
 });
 
 export const UpdateTaskSchema = z.object({
   description: z.string().min(1).optional(),
   assignTo: z.string().min(1).optional(),
-  status: z.enum(["draft", "pending", "awaiting_approval", "assigned", "in_progress", "review", "done", "failed"]).optional(),
+  status: z.enum(["draft", "pending", "awaiting_approval", "assigned", "in_progress", "review", "done", "failed", "paused"]).optional(),
   expectations: z.array(z.any()).optional(),
   retries: z.number().int().min(0).optional(),
   maxRetries: z.number().int().min(0).optional(),
@@ -90,6 +116,12 @@ export const UpdateTaskSchema = z.object({
   sideEffects: z.boolean().optional(),
   /** Narrowing of the run's tools; null clears it (back to everything the agent has). */
   toolScope: TaskToolScopeSchema.nullable().optional(),
+  /** Where the task's next runs execute (`{ computer: "<id>" }`); null clears it (the agent's default computer). */
+  sandbox: TaskSandboxSchema.nullable().optional(),
+  /** Reasoning effort and/or model for its next runs over the agent's; null clears it (the agent's again). */
+  engineOverride: TaskEngineOverrideSchema.nullable().optional(),
+  /** true: drop the task's engine override (same as engineOverride: null). */
+  inheritEngine: z.literal(true).optional().openapi({ description: "true drops the task's engine override: its runs use the agent's effort and model again (same as engineOverride: null)." }),
 });
 
 // ── Mission schemas ──────────────────────────────────────────────────
@@ -137,6 +169,8 @@ export const AddMissionTaskSchema = z.object({
   notifications: z.any().optional(),
   sideEffects: z.boolean().optional(),
   toolScope: TaskToolScopeSchema.optional(),
+  /** Reasoning effort and/or model for the task's runs (absent: its agent's). */
+  engineOverride: TaskEngineOverrideSchema.optional(),
 });
 
 export const UpdateMissionTaskSchema = z.object({
@@ -155,6 +189,8 @@ export const UpdateMissionTaskSchema = z.object({
   sideEffects: z.boolean().optional(),
   /** null clears it. */
   toolScope: TaskToolScopeSchema.nullable().optional(),
+  /** Reasoning effort and/or model for the task's runs; null clears it (its agent's). */
+  engineOverride: TaskEngineOverrideSchema.nullable().optional(),
 });
 
 export const ReorderMissionTasksSchema = z.object({
@@ -264,12 +300,21 @@ export const UpdateSettingsSchema = z.object({
       autoDeployApiUpdates: z.boolean().optional(),
     }).strict().optional(),
   }).strict().nullable().optional(),
+  /** Skill lifecycle (null removes it: defaults). */
+  skills: z.object({
+    versioning: z.object({
+      /** API/MCP skill changes without a publish flag are published to production at once (default true). */
+      autoPublishApiUpdates: z.boolean().optional(),
+    }).strict().optional(),
+  }).strict().nullable().optional(),
   orchestratorModel: z.union([z.string(), ModelConfigSchema]).optional(),
   /** The orchestrator's display name (default "Polpo"); null or "" restores the default. */
   orchestratorName: z.string().trim().max(40, "at most 40 characters")
     .regex(/^[^\r\n]*$/, "a single line").nullable().optional(),
   /** The image generation model (the media primitive): "gateway:provider/model", e.g. "vercel-ai-gateway:openai/gpt-image-2"; null removes it. */
   imageModel: z.string().nullable().optional(),
+  /** The vision model for image analysis (image_analyze) when the agent's own model does not see images: "provider:model"; null removes it. */
+  visionModel: z.string().trim().max(200).nullable().optional(),
   /** Media: the image fallback model, the gateway key's vault entry, limits and the media log's retention; null removes it. */
   media: z.object({
     fallbackModel: z.string().min(1).optional(),
@@ -331,9 +376,10 @@ export const UpdateSettingsSchema = z.object({
    * bedrock?: { region }, vertex?: { region, projectId }, gateway?: {...}, model? }, codex?: { auth: "api-key" | "ai-gateway" | "gateway",
    * credentialRef | gateway, model? }, opencode?: { auth: "api-key" | "bedrock" | "ai-gateway" | "gateway", provider? (api-key:
    * anthropic, openai, google, xai, mistral, groq, deepseek, openrouter, moonshotai, zai), credentialRef | gateway, bedrock?: { region },
-   * model } }. gateway: ai-gateway → { baseUrl?, credentialRef }; gateway → { format: "anthropic" | "openai-responses" | "openai-chat"
+   * model, providerOptions? (the model's AI SDK providerOptions, plain JSON without secrets, e.g. { gateway: { only: ["moonshotai"] } }) } }. gateway: ai-gateway → { baseUrl?, credentialRef }; gateway → { format: "anthropic" | "openai-responses" | "openai-chat"
    * (OpenCode), baseUrl, credentialRef?, authScheme: "x-api-key" | "bearer" | "none", headers?: [{ name, credentialRef?,
-   * field?, prefix?, value? }], models?: { main, haiku?, sonnet?, opus? }, nonClaude? }.
+   * field?, prefix?, value? }], models?: { main, haiku?, sonnet?, opus? }, nonClaude?, pricing?: { neuronUsdPer1k?,
+   * models?: { "<model id>": { inputPerM, outputPerM, cacheReadPerM?, cacheWritePerM? } } } }.
    * Credentials are vault references only (a Claude subscription and OpenCode logins are refused). cli?: { accounts: [{ id, cli: "claude" | "codex",
    * computer?, configDir?, owner, label? }], allowInstanceCodex? } (the CLI engine: config directories, never tokens). Replaces it; null removes it.
    */
@@ -480,6 +526,7 @@ const AgentIdentitySchema = z.object({
   email: z.string().optional(),
   bio: z.string().optional(),
   timezone: z.string().optional(),
+  locale: z.string().regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/, "a BCP 47 language tag, e.g. it-IT").optional(),
   avatar: z.string().optional(),
   color: z.string().regex(/^agent(?:[1-9]|10)$/, "an agent colour token: agent1 … agent10").optional(),
   responsibilities: z.array(z.union([z.string(), AgentResponsibilitySchema])).optional(),
@@ -563,6 +610,43 @@ const AgentDriveSchema = z.object({
   dayStartsAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
 }).strict();
 
+const HarnessVaultRefSchema = z.object({ owner: z.string().min(1), service: z.string().min(1) });
+
+/**
+ * OpenCode: an agent's own upstream (engine.openCode), in place of settings.harnesses.opencode (same
+ * shape without model; validated by @polpo-ai/core parseAgentEngine). Secrets only as vault references.
+ */
+export const OpenCodeEngineSettingsSchema = z.object({
+  auth: z.enum(["api-key", "bedrock", "ai-gateway", "gateway"]),
+  /** api-key: OpenCode's provider id (anthropic, openai, google, xai, openrouter...). */
+  provider: z.string().optional(),
+  /** The key's vault entry (default: engine.credentialRef). */
+  credentialRef: HarnessVaultRefSchema.optional(),
+  /** ai-gateway: { baseUrl?, credentialRef?, pricing? }; gateway: { format, baseUrl, credentialRef?, authScheme, headers?, models?, pricing? }. */
+  gateway: z.object({
+    preset: z.enum(["vercel", "cloudflare", "openrouter", "litellm", "portkey", "kong", "custom"]).optional(),
+    format: z.enum(["anthropic", "openai-responses", "openai-chat"]).optional(),
+    baseUrl: z.string().optional(),
+    credentialRef: HarnessVaultRefSchema.optional(),
+    authScheme: z.enum(["x-api-key", "bearer", "none"]).optional(),
+    headers: z.array(z.object({
+      name: z.string().min(1), credentialRef: HarnessVaultRefSchema.optional(), field: z.string().optional(), prefix: z.string().optional(), value: z.string().optional(),
+    })).optional(),
+    models: z.object({ main: z.string(), haiku: z.string().optional(), sonnet: z.string().optional(), opus: z.string().optional() }).optional(),
+    pricing: z.object({
+      neuronUsdPer1k: z.number().nonnegative().optional(),
+      models: z.record(z.string(), z.object({
+        inputPerM: z.number().nonnegative(), outputPerM: z.number().nonnegative(),
+        cacheReadPerM: z.number().nonnegative().optional(), cacheWritePerM: z.number().nonnegative().optional(),
+      })).optional(),
+    }).optional(),
+  }).optional(),
+  bedrock: z.object({ region: z.string() }).optional(),
+  /** The model's AI SDK providerOptions (OpenCode config provider.<id>.models.<model>.options). */
+  providerOptions: z.record(z.string(), z.unknown()).optional()
+    .openapi({ description: `The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { "gateway": { "only": ["moonshotai"] } } (also order, models...); an OpenAI-compatible gateway: keys merged into the request body` }),
+});
+
 /** An agent's engine: "polpo" or an official agent harness (see @polpo-ai/core harnesses.ts). */
 export const AgentEngineSchema = z.union([
   z.literal("polpo"),
@@ -572,8 +656,12 @@ export const AgentEngineSchema = z.union([
     permissionMode: z.enum(["allow-all", "allow-edits", "allow-reads"]).optional(),
     effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
     maxBudgetUsd: z.number().positive().max(10000).optional(),
+    /** Loop guard: close a turn after this many model steps in a row without a tool call (0: off; default 3 for OpenCode, off for the others). */
+    loopGuardSteps: z.number().int().min(0).max(100).optional(),
     /** This agent's own credential (cost separation): a vault reference that replaces the harness's API key or gateway key. */
     credentialRef: z.object({ owner: z.string().min(1), service: z.string().min(1) }).optional(),
+    /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */
+    openCode: OpenCodeEngineSettingsSchema.optional(),
   }),
   /** The CLI engine: the official Claude Code / Codex program signed in with a person's own plan (settings.harnesses.cli.accounts). */
   z.object({
@@ -587,6 +675,21 @@ export const AgentEngineSchema = z.union([
 ]);
 
 /** Per-connector tool selection: { <connector id>: "*" (all tools, the default) | [raw MCP tool names] }. */
+/**
+ * Notification channels an agent may post to with send_notification (it also needs
+ * send_notification in allowedTools): "*" = every configured channel's default target, or per
+ * channel the targets it may pick with `to` ("*" = any; none = the default only).
+ */
+export const AgentNotifyChannelsSchema = z.union([
+  z.literal("*"),
+  z.array(z.object({
+    channel: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/, "a channel name")
+      .openapi({ description: "A configured channel's name (settings.notifications.channels)", example: "slack" }),
+    targets: z.array(z.string().trim().min(1).max(320)).max(100).optional()
+      .openapi({ description: "Targets it may pick (`to`): Slack channel ids, Telegram chat ids, email addresses, or \"*\" for any. Absent: the channel's default target only.", example: ["C0LEADBF"] }),
+  }).strict()).max(50),
+]).openapi("AgentNotifyChannels", { description: "Channels (and targets) the agent may post to with send_notification" });
+
 export const AgentConnectorToolsSchema = z.record(
   z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "a connector id"),
   z.union([z.literal("*"), z.array(z.string().trim().min(1).max(200)).max(1000)]),
@@ -619,6 +722,7 @@ export const AddAgentSchema = z.object({
   // Extended tool categories (browser, email, vault, image, video, audio, excel, pdf, docx, search — HTTP is always-on core)
   browserProfile: z.string().optional(),
   browserEgress: z.string().optional(),
+  browserHeaded: z.boolean().optional(),
   /** Computers (settings.computers ids) the agent may use; "host" is always allowed. */
   computers: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)).optional(),
   /** Its default machine for chats and tasks: a computer id or "host"; "" (update) clears it. */
@@ -631,6 +735,10 @@ export const AddAgentSchema = z.object({
   progressiveTools: z.enum(["auto", "always", "never"]).optional(),
   /** Which tools of each granted connector it gets: "*" or a missing key = all, a list = only those. */
   connectorTools: AgentConnectorToolsSchema.optional(),
+  /** Notification channels it may post to with send_notification (also needs send_notification in allowedTools). */
+  notifyChannels: AgentNotifyChannelsSchema.optional(),
+  /** send_notification messages per minute (default 5). */
+  notifyRateLimit: z.number().int().min(1).max(60).optional(),
   voiceReplies: z.enum(["off", "voice", "always"]).optional(),
   learning: z.object({
     enabled: z.boolean().optional(),
@@ -681,6 +789,7 @@ export const UpdateAgentSchema = z.object({
   pipeline: PipelineSchema.optional(),
   browserProfile: z.string().optional(),
   browserEgress: z.string().optional(),
+  browserHeaded: z.boolean().optional(),
   /** Computers (settings.computers ids) the agent may use; "host" is always allowed. */
   /** null or [] clears it: only "host" (and the default computer). */
   computers: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)).nullable().optional(),
@@ -689,6 +798,10 @@ export const UpdateAgentSchema = z.object({
   /** Engine: "polpo" (default) or an official harness running in its computer ({ harness: "claude-code" | "codex" | "opencode", model?, permissionMode?, effort?, maxBudgetUsd? }); null clears it. */
   engine: AgentEngineSchema.nullable().optional(),
   emailAllowedDomains: z.array(z.string()).optional(),
+  /** Notification channels it may post to with send_notification (also needs send_notification in allowedTools); null or [] clears it (no tool). */
+  notifyChannels: AgentNotifyChannelsSchema.nullable().optional(),
+  /** send_notification messages per minute (default 5); null resets it. */
+  notifyRateLimit: z.number().int().min(1).max(60).nullable().optional(),
   team: z.string().optional(),
   // ── Versioning (see docs/agent-versions.mdx) ──
   /** false: only the draft changes. true: the draft is also published as a new version. Absent: settings.agents.versioning.autoDeployApiUpdates decides (default: publish and deploy). */
@@ -757,6 +870,15 @@ const WaBusinessSettingsSchema = z.object({
     perAgentPerDay: z.record(z.string(), z.number().int().min(0)).optional(),
   }).strict().optional(),
   retentionDays: z.number().int().min(1).max(3650).optional(),
+  media: z.object({
+    download: z.boolean().optional(),
+    maxBytes: z.number().int().min(1024).max(100 * 1024 * 1024).optional(),
+  }).strict().optional(),
+  catalogId: z.string().regex(/^\d{5,30}$/).optional(),
+  payments: z.object({ market: z.enum(["IN", "BR"]), configurationName: z.string().min(1).max(200).optional() }).strict().optional(),
+  marketingMessagesApi: z.boolean().optional(),
+  appId: z.string().regex(/^\d{5,30}$/).optional(),
+  sharedApp: z.object({ routes: z.record(z.string().regex(/^\d{5,30}$/), z.string().url()).optional() }).strict().optional(),
 }).strict();
 
 /** A value masked by GET /config ("••••1234"); the server restores the stored secret on save. */

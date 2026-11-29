@@ -17,6 +17,7 @@ import type { ApiResponse, McpDeps, Register, ToolExtra, ToolSpec } from "../ser
 import { registerHarnessTools } from "../server/mcp-server/harnesses.js";
 import { registerSetupTools } from "../server/mcp-server/setup.js";
 import { registerComputerTools } from "../server/mcp-server/computers.js";
+import { registerComputerImageTools } from "../server/mcp-server/computer-images.js";
 import { registerWaBusinessTools } from "../server/mcp-server/whatsapp-business.js";
 import { registerConnectorTools } from "../server/mcp-server/connectors.js";
 import { registerMcpServerTools } from "../server/mcp-server/mcp-servers.js";
@@ -30,6 +31,7 @@ import { registerAutomationTools } from "../server/mcp-server/automation.js";
 import { registerTriggerTools } from "../server/mcp-server/triggers.js";
 import { registerDecisionTools } from "../server/mcp-server/decisions.js";
 import { registerMediaTools } from "../server/mcp-server/media.js";
+import { registerCostTools } from "../server/mcp-server/costs.js";
 import { registerCodingTools } from "../server/mcp-server/coding.js";
 import { registerMissionTools } from "../server/mcp-server/missions.js";
 import { registerDataTools } from "../server/mcp-server/data.js";
@@ -62,6 +64,14 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_connector_update", name: "connector_update", group: "connectors" },
   { mcp: "polpo_connector_test", name: "connector_test", group: "connectors" },
   { mcp: "polpo_connector_disconnect", name: "connector_disconnect", group: "connectors" },
+  // Per-identity connectors: each agent / person connects its own accounts (sign-in from a link, never a secret in chat)
+  { mcp: "polpo_connector_accounts", name: "connector_accounts", group: "connectors" },
+  { mcp: "polpo_connector_account_add", name: "connector_account_add", group: "connectors" },
+  { mcp: "polpo_connector_account_update", name: "connector_account_update", group: "connectors" },
+  { mcp: "polpo_connector_account_connect", name: "connector_account_connect", group: "connectors" },
+  { mcp: "polpo_connector_account_disconnect", name: "connector_account_disconnect", group: "connectors" },
+  { mcp: "polpo_connector_account_remove", name: "connector_account_remove", group: "connectors" },
+  { mcp: "polpo_connector_account_import", name: "connector_account_import", group: "connectors" },
   // Hosted MCP servers: Polpo builds and serves its own ("create a connector for Printful")
   { mcp: "polpo_mcp_servers_list", name: "mcp_servers_list", group: "hosted-servers" },
   { mcp: "polpo_mcp_server_get", name: "mcp_server_get", group: "hosted-servers" },
@@ -86,6 +96,20 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_computer_save", name: "computer_save", group: "computers" },
   { mcp: "polpo_computer_control", name: "computer_control", group: "computers" },
   { mcp: "polpo_computer_delete", name: "computer_delete", group: "computers" },
+  { mcp: "polpo_computer_desktop", name: "computer_desktop", group: "computers" },
+  { mcp: "polpo_computer_takeover", name: "computer_takeover", group: "computers" },
+  { mcp: "polpo_computer_release", name: "computer_release", group: "computers" },
+  // Computer images: the versioned registry of ready-made machine images, built per provider
+  { mcp: "polpo_computer_images_list", name: "computer_images_list", group: "computers" },
+  { mcp: "polpo_computer_image_get", name: "computer_image_get", group: "computers" },
+  { mcp: "polpo_computer_image_save", name: "computer_image_save", group: "computers" },
+  { mcp: "polpo_computer_image_publish", name: "computer_image_publish", group: "computers" },
+  { mcp: "polpo_computer_image_versions", name: "computer_image_versions", group: "computers" },
+  { mcp: "polpo_computer_image_diff", name: "computer_image_diff", group: "computers" },
+  { mcp: "polpo_computer_image_rollback", name: "computer_image_rollback", group: "computers" },
+  { mcp: "polpo_computer_image_build", name: "computer_image_build", group: "computers" },
+  { mcp: "polpo_computer_image_builds", name: "computer_image_builds", group: "computers" },
+  { mcp: "polpo_computer_image_delete", name: "computer_image_delete", group: "computers" },
   // Appearance
   { mcp: "polpo_branding_get", name: "branding_get", group: "appearance" },
   { mcp: "polpo_branding_update", name: "branding_update", group: "appearance" },
@@ -147,6 +171,18 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_wabiz_approval", name: "wabiz_approval", group: "whatsapp-business" },
   { mcp: "polpo_wabiz_contact", name: "wabiz_contact", group: "whatsapp-business" },
   { mcp: "polpo_wabiz_contact_erase", name: "wabiz_contact_erase", group: "whatsapp-business" },
+  // media, interactive messages, flows, catalog, orders and payments, reactions, templates, profile, blocks, analytics, the number
+  { mcp: "polpo_wabiz_send_media", name: "wabiz_send_media", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_send_interactive", name: "wabiz_send_interactive", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_send_flow", name: "wabiz_send_flow", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_send_products", name: "wabiz_send_products", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_send_order", name: "wabiz_send_order", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_react", name: "wabiz_react", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_template_manage", name: "wabiz_template_manage", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_profile", name: "wabiz_profile", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_block", name: "wabiz_block", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_analytics", name: "wabiz_analytics", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_phone", name: "wabiz_phone", group: "whatsapp-business" },
   // Rooms (group chats of people and agents)
   { mcp: "polpo_rooms_list", name: "rooms_list", group: "rooms" },
   { mcp: "polpo_room_create", name: "room_create", group: "rooms" },
@@ -185,6 +221,15 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_image_edit", name: "image_edit", group: "media" },
   { mcp: "polpo_media_log", name: "media_log", group: "media" },
   { mcp: "polpo_media_status", name: "media_status", group: "media" },
+  // Costs: where the money goes (summary, breakdowns, external costs reported, budgets, compute rates)
+  { mcp: "polpo_costs_summary", name: "costs_summary", group: "costs" },
+  { mcp: "polpo_costs_breakdown", name: "costs_breakdown", group: "costs" },
+  { mcp: "polpo_costs_by_provider", name: "costs_by_provider", group: "costs" },
+  { mcp: "polpo_costs_external", name: "costs_external", group: "costs" },
+  { mcp: "polpo_cost_report", name: "cost_report", group: "costs" },
+  { mcp: "polpo_costs_budget_get", name: "costs_budget_get", group: "costs" },
+  { mcp: "polpo_costs_budget_set", name: "costs_budget_set", group: "costs" },
+  { mcp: "polpo_costs_settings_update", name: "costs_settings_update", group: "costs" },
   // Coding chats: Claude Code / Codex sessions in a worktree on the person's own CLI account
   { mcp: "polpo_coding_chats_list", name: "coding_chats_list", group: "coding" },
   { mcp: "polpo_coding_chat_get", name: "coding_chat_get", group: "coding" },
@@ -205,6 +250,9 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_skill_versions", name: "skill_versions", group: "skills" },
   { mcp: "polpo_skill_version_diff", name: "skill_version_diff", group: "skills" },
   { mcp: "polpo_skill_restore", name: "skill_restore", group: "skills" },
+  { mcp: "polpo_skill_publish", name: "skill_publish", group: "skills" },
+  { mcp: "polpo_skill_rollback", name: "skill_rollback", group: "skills" },
+  { mcp: "polpo_skill_draft", name: "skill_draft", group: "skills" },
   // Agent versions: draft → publish → deploy (production), rollback, history
   { mcp: "polpo_agent_versions", name: "agent_versions", group: "agent-versions" },
   { mcp: "polpo_agent_version_get", name: "agent_version_get", group: "agent-versions" },
@@ -269,6 +317,8 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_task_update: "update_task",
   polpo_task_retry: "retry_task",
   polpo_task_kill: "kill_task",
+  polpo_task_pause: "pause_task",
+  polpo_task_resume: "resume_task",
   polpo_task_delete: "delete_task",
   polpo_task_direct: "send_task_direction",
   polpo_task_wait: "wait_for_task",
@@ -283,12 +333,18 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_benchmark_show: "benchmark_get",
   // the trigger card (an MCP App): trigger_get and trigger_deliveries have the same
   polpo_trigger_show: "trigger_get",
+  // the computer image card (an MCP App): computer_images_list and computer_image_get have the same (layers, versions, builds)
+  polpo_computer_image_show: "computer_image_get",
   // the decision card (an MCP App): decide and decisions answer with the same (answers, probabilities)
   polpo_decision_show: "decisions",
   // the media card (an MCP App): image_generate and media_log answer with the same (the images, their provenance)
   polpo_image_show: "media_log",
+  // the costs card (an MCP App): costs_summary answers with the same (totals, trend, top rows, budget)
+  polpo_costs_show: "costs_summary",
   // the coding chat card (an MCP App): coding_chat_get has the same transcript as text
   polpo_coding_chat_show: "coding_chat_get",
+  // the WhatsApp Business card (an MCP App): wabiz_status, wabiz_conversation and wabiz_approval have the same
+  polpo_wabiz_show: "wabiz_conversation",
   polpo_mission_create: "create_mission",
   polpo_mission_update: "update_mission",
   polpo_mission_run: "execute_mission",
@@ -314,6 +370,7 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_data_source_delete: "data_delete_source",
   polpo_data_sql: "data_sql",
   polpo_data_mutate: "data_mutate",
+  polpo_data_transaction: "data_transaction",
   polpo_data_views_list: "data_list_views",
   polpo_data_view_get: "data_get_view",
   polpo_data_view_save: "data_create_view",
@@ -360,7 +417,9 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_notification_rule_delete: "remove_notification_rule",
   polpo_vault_list: "list_vault",
   polpo_vault_delete: "remove_vault_entry",
+  polpo_vault_generate: "generate_vault_login",
   polpo_computers_list: "computers_list",
+  polpo_computer_show: "computer_get",
   polpo_egress_status: "egress_status",
   polpo_apps_list: "list_apps",
   polpo_app_control: "control_app",
@@ -434,8 +493,8 @@ function capture(): Map<string, Captured> {
     if (wanted.has(name)) out.set(name, { spec: spec as unknown as ToolSpec<z.ZodRawShape>, handler: handler as unknown as Captured["handler"] });
   };
   for (const register of [
-    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerComputerTools, registerConfigTools,
-    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools,
+    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerComputerTools, registerComputerImageTools, registerConfigTools,
+    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools, registerCostTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,
   ]) register(tool, deps);

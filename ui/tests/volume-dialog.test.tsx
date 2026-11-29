@@ -180,3 +180,25 @@ test("removing a volume asks for confirmation first, and never touches the bucke
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   expect(requests.some((r) => r.method === "DELETE" && r.url.endsWith("/api/v1/storage/e1"))).toBe(true);
 });
+
+test("explains how this server browses the bucket, and keeps the direct mode", async () => {
+  const direct = {
+    ...ENTRY, browse: "direct", browsing: "direct",
+    mount: { ...ENTRY.mount, state: "direct", reason: "Browsed directly, as set in its storage settings (not mounted on this server)" },
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    requests.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    const data = url.endsWith("/api/v1/vault-catalog") ? CATALOG : method === "GET" ? [direct] : direct;
+    return new Response(JSON.stringify({ ok: true, data }), { status: 200, headers: { "content-type": "application/json" } });
+  }));
+  await render(true);
+  expect(dialog().textContent).toContain("On this server");
+  expect(dialog().textContent).toContain("Direct (never mount here)");
+  expect(dialog().textContent).toContain("Now: browsed directly");
+  expect(dialog().textContent).toContain("Agents' remote computers mount it either way");
+  await act(async () => button("Save changes", dialog()).click());
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const put = requests.find((r) => r.method === "PUT" && r.url.endsWith("/api/v1/storage/e1"));
+  expect(put?.body).toMatchObject({ browse: "direct", enabled: true });
+});

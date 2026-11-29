@@ -11,6 +11,7 @@
 import { Hono } from "hono";
 import { expoTokenStoreFor } from "../../stores/notification-device-stores.js";
 import { ExpoPushChannel, isExpoPushTokenSafe, isExpoSdkAvailable } from "../../notifications/channels/expo-push.js";
+import type { PushHints } from "../../notifications/push-payload.js";
 
 interface RegisterBody {
   token?: unknown;
@@ -27,9 +28,18 @@ interface TestBody {
   title?: unknown;
   body?: unknown;
   data?: unknown;
+  /** Send the test as this event (e.g. "approval:requested" with data.requestId) to try links and actions. */
+  event?: unknown;
 }
 
-export function expoPushRoutes(getDeps: () => { polpoDir: string }): Hono {
+/** An event name as the router emits them ("approval:requested", "decision:node", "task:transition"). */
+const EVENT_NAME = /^[a-z][a-z-]*(?::[a-z][a-z-]*)+$/;
+
+export function expoPushRoutes(getDeps: () => {
+  polpoDir: string;
+  /** Badge and options for a test sent as a real event (see push-payload.ts). */
+  pushHints?: (event: string, data: unknown) => PushHints | undefined | Promise<PushHints | undefined>;
+}): Hono {
   const app = new Hono();
   const store = () => expoTokenStoreFor(getDeps().polpoDir);
 
@@ -104,8 +114,10 @@ export function expoPushRoutes(getDeps: () => { polpoDir: string }): Hono {
     const text = typeof body.body === "string" && body.body.length > 0 ? body.body : "Hello from Polpo expo-push";
     const data = typeof body.data === "object" && body.data !== null ? body.data as Record<string, unknown> : { test: true };
 
+    const event = typeof body.event === "string" && EVENT_NAME.test(body.event) ? body.event : "notification:test";
+    const hints = getDeps().pushHints;
     const s = store();
-    const channel = new ExpoPushChannel(s);
+    const channel = new ExpoPushChannel(s, hints ? { hints: (n) => hints(n.sourceEvent, n.sourceData) } : undefined);
 
     // If a target token was specified we narrow the store down to that
     // single token by spinning up an in-memory channel that only sees it.
@@ -123,7 +135,7 @@ export function expoPushRoutes(getDeps: () => { polpoDir: string }): Hono {
           title,
           body: text,
           severity: "info",
-          sourceEvent: "notification:test",
+          sourceEvent: event,
           sourceData: { ...data, _onlyTo: targetToken },
           ruleId: "expo-push-test",
           timestamp: new Date().toISOString(),
@@ -146,7 +158,7 @@ export function expoPushRoutes(getDeps: () => { polpoDir: string }): Hono {
         title,
         body: text,
         severity: "info",
-        sourceEvent: "notification:test",
+        sourceEvent: event,
         sourceData: data,
         ruleId: "expo-push-test",
         timestamp: new Date().toISOString(),

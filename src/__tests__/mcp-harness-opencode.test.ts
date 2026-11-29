@@ -80,4 +80,69 @@ describe("OpenCode through MCP", () => {
     expect((await tool("polpo_agent_update", { name: "agent-1", engine: "polpo" })).isError).toBeFalsy();
     expect((await tool("polpo_harnesses_update", { enabled: [], opencode: null })).isError).toBeFalsy();
   });
+
+  it("an agent's own upstream (engine.openCode: the Vercel AI Gateway) through MCP and REST; refusals", async () => {
+    expect((await tool("polpo_harnesses_update", {
+      enabled: ["opencode"], allow_host: true,
+      opencode: { auth: "api-key", provider: "moonshotai", credential_ref: { owner: "agent-1", service: "moonshot" }, model: "kimi-k2-0905-preview" },
+    })).isError).toBeFalsy();
+    const vercel = { owner: "polpo-infra", service: "vercel-ai-gateway" };
+    const set = await tool("polpo_agent_update", { name: "agent-1", engine: { harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway", credentialRef: vercel } } });
+    expect(set.isError).toBeFalsy();
+    expect(set.structuredContent.agent.engine).toMatchObject({ harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway" } });
+    expect(text(await tool("polpo_agent_get", { name: "agent-1" }))).toMatch(/own upstream: ai-gateway/);
+    // providerOptions: the model's AI SDK providerOptions (Vercel AI Gateway routing); secrets refused
+    const po = await tool("polpo_agent_update", { name: "agent-1", engine: { harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway", credentialRef: vercel, providerOptions: { gateway: { only: ["moonshotai"] } } } } });
+    expect(po.isError).toBeFalsy();
+    expect(po.structuredContent.agent.engine.openCode.providerOptions).toEqual({ gateway: { only: ["moonshotai"] } });
+    expect(text(await tool("polpo_agent_get", { name: "agent-1" }))).toMatch(/providerOptions \{"gateway":\{"only":\["moonshotai"\]\}\}/);
+    const byok = await tool("polpo_agent_update", { name: "agent-1", engine: { harness: "opencode", model: "moonshotai/kimi-k3", openCode: { auth: "ai-gateway", credentialRef: vercel, providerOptions: { gateway: { byok: { moonshotai: [{ apiKey: "x" }] } } } } } });
+    expect(byok.isError).toBe(true);
+    expect(text(byok)).toMatch(/secrets never go in providerOptions/);
+    // the instance setting too (provider_options)
+    expect((await tool("polpo_harnesses_update", { opencode: { provider_options: { gateway: { order: ["moonshotai"] } } } })).isError).toBeFalsy();
+    expect((await settingsFile()).data.settings.harnesses.opencode.providerOptions).toEqual({ gateway: { order: ["moonshotai"] } });
+    expect((await tool("polpo_harnesses_update", { opencode: { provider_options: null } })).isError).toBeFalsy();
+    expect((await settingsFile()).data.settings.harnesses.opencode.providerOptions).toBeUndefined();
+    // the instance setting is untouched
+    expect((await settingsFile()).data.settings.harnesses.opencode).toMatchObject({ auth: "api-key", provider: "moonshotai" });
+    // refused: no model for the agent's own upstream
+    const noModel = await tool("polpo_agent_update", { name: "agent-1", engine: { harness: "opencode", openCode: { auth: "ai-gateway", credentialRef: vercel } } });
+    expect(noModel.isError).toBe(true);
+    expect(text(noModel)).toMatch(/needs a model/);
+
+    // REST: the same engine (the schema keeps openCode)
+    const res = await app.request("/api/v1/agents/agent-1", {
+      method: "PATCH", headers: { authorization: `Bearer ${MCP_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ engine: { harness: "opencode", model: "qwen3-coder", openCode: { auth: "gateway", credentialRef: vercel, gateway: { format: "openai-chat", baseUrl: "https://llm.example.com/v1", authScheme: "bearer" } } } }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.engine).toMatchObject({ harness: "opencode", model: "qwen3-coder", openCode: { auth: "gateway", gateway: { baseUrl: "https://llm.example.com/v1" } } });
+    expect((await tool("polpo_agent_update", { name: "agent-1", engine: "polpo" })).isError).toBeFalsy();
+    expect((await tool("polpo_harnesses_update", { enabled: [], opencode: null })).isError).toBeFalsy();
+  });
+
+  it("a Workers AI gateway with its pricing (neuron price, per-model prices); null removes it", async () => {
+    const base = { auth: "gateway", gateway: {
+      preset: "cloudflare", format: "openai-chat", base_url: "https://api.cloudflare.com/client/v4/accounts/acc/ai/v1", auth_scheme: "bearer",
+      credential_ref: { owner: "agent-1", service: "cf" }, models: { main: "@cf/zai-org/glm-5.3" },
+    } };
+    const r = await tool("polpo_harnesses_update", { opencode: { ...base, gateway: { ...base.gateway, pricing: {
+      neuron_usd_per_1k: 0.012, models: [{ model: "@cf/zai-org/glm-5.3", input_per_m: 1.4, output_per_m: 4.4, cache_read_per_m: 0.26 }],
+    } } } });
+    expect(r.isError).toBeFalsy();
+    expect((await settingsFile()).data.settings.harnesses.opencode.gateway.pricing).toEqual({
+      neuronUsdPer1k: 0.012, models: { "@cf/zai-org/glm-5.3": { inputPerM: 1.4, outputPerM: 4.4, cacheReadPerM: 0.26 } },
+    });
+    expect(text(await tool("polpo_harnesses_get"))).toMatch(/pricing \$0\.012\/1k neurons \(1 model price\(s\)\)/);
+    // a negative price is refused by the settings
+    expect((await tool("polpo_harnesses_update", { opencode: { gateway: { pricing: { neuron_usd_per_1k: -1 } } } })).isError).toBe(true);
+    // the neuron price back to the default, the model prices kept
+    expect((await tool("polpo_harnesses_update", { opencode: { gateway: { pricing: { neuron_usd_per_1k: null } } } })).isError).toBeFalsy();
+    expect((await settingsFile()).data.settings.harnesses.opencode.gateway.pricing).toEqual({ models: { "@cf/zai-org/glm-5.3": { inputPerM: 1.4, outputPerM: 4.4, cacheReadPerM: 0.26 } } });
+    expect((await tool("polpo_harnesses_update", { opencode: { gateway: { pricing: null } } })).isError).toBeFalsy();
+    expect((await settingsFile()).data.settings.harnesses.opencode.gateway.pricing).toBeUndefined();
+    expect((await tool("polpo_harnesses_update", { opencode: null })).isError).toBeFalsy();
+  });
 });

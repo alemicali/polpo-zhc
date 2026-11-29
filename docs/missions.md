@@ -171,6 +171,47 @@ A mission task may carry the same optional `toolScope` as any task (see `connect
 - When the mission runs, each task is created with its `toolScope`; recurring and scheduled runs create their tasks from the same document, so the scope applies to every run.
 - MCP: `connectors`, `connector_tools`, `allowed_tools` on a task of `polpo_mission_create` / `polpo_mission_update` become its `toolScope`. Polpo: `toolScope` on the plan's tasks, `add_mission_task` and `update_mission_task` (`null` clears it).
 
+# Engine of a mission task
+
+A mission task entry may carry the same optional `engineOverride` as any task (see
+[tasks.md](tasks.md#reasoning-effort-and-model-for-one-task-engineoverride)): a reasoning effort
+and/or a model for that task's runs, over its agent's. Without it the task uses its agent's.
+
+```json
+{
+  "tasks": [
+    { "title": "Collect", "assignTo": "researcher", "description": "…" },
+    { "title": "Write the analysis", "assignTo": "writer", "dependsOn": ["Collect"], "description": "…",
+      "engineOverride": { "effort": "xhigh" } }
+  ]
+}
+```
+
+- The shape is checked with the document; when the mission is saved or updated (and when one task
+  is added or changed with `POST` / `PATCH /api/v1/missions/:id/tasks`), each override is checked
+  against its task's agent (its pinned version with `assignTo: "name@1.2.0"`; a volatile team
+  member by its own engine) and refused with `400 INVALID_ENGINE_OVERRIDE`.
+- When the mission runs, each task is created with its `engineOverride`; recurring and scheduled
+  runs create their tasks from the same document.
+- **Playbooks**: either field may be a `{{param}}` placeholder, filled when the playbook runs like
+  every other field. An empty value or `"inherit"` means the agent's own, so a parameter with
+  `"default": "inherit"` makes the override optional:
+
+```json
+{
+  "name": "deep-review",
+  "parameters": [{ "name": "effort", "description": "Reasoning effort", "default": "inherit", "enum": ["inherit", "low", "medium", "high", "xhigh", "max"] }],
+  "mission": { "tasks": [{ "title": "Review", "assignTo": "writer", "description": "…", "engineOverride": { "effort": "{{effort}}" } }] }
+}
+```
+
+  A filled-in value the engine does not accept fails the run with `400 INVALID_ENGINE_OVERRIDE`
+  (nothing is created).
+- MCP: `effort` and `model` on a task of `polpo_mission_create` / `polpo_mission_update` become its
+  `engineOverride`. Polpo: `engineOverride` on the plan's tasks, `add_mission_task` and
+  `update_mission_task` (`null` clears it). Dashboard: the Engine control on the task cards of a
+  mission not yet run and of a playbook (a `{{param}}` entry is shown, not edited).
+
 # Checkpoints
 
 A checkpoint pauses a mission when its `afterTasks` are all finished (done or failed) and holds
@@ -189,8 +230,11 @@ task (see above).
 
 A decision node lets the decision model pick a branch: after its `afterTasks`, a typed decision
 (yes/no, a choice, a score, a rank) on their results runs one branch's tasks and skips the others;
-an uncertain answer pauses the mission for a person (a checkpoint `Decision: <name>`). See
-docs/decisions.md → "Decision nodes in missions and playbooks".
+an uncertain answer pauses the mission for a person (a checkpoint `Decision: <name>`). The skipped
+tasks are **not reached**: closed (status `done`, so joins and completion work) without running,
+with `result.skipped` saying which decision chose which branch. Every surface shows them as "Not
+reached" and leaves them out of the done counts (`n not reached`). See docs/decisions.md →
+"Decision nodes in missions and playbooks".
 
 ```json
 { "name": "route", "afterTasks": ["Triage"], "question": { "type": "predicate", "instructions": "Is it a refund request?" },
@@ -224,3 +268,53 @@ in missions and playbooks".
   "images": [{ "name": "cover", "afterTasks": ["Write"], "prompt": "A cover for: {{tasks.Write}}", "forTasks": ["Send"] }]
 }
 ```
+
+# Mission names
+
+A mission's name is also its tasks' **group**: the key of its checkpoints, delays, decision and
+image nodes, quality gates and volatile team. Names are unique: a new mission whose name is taken
+gets `name (2)`, `name (3)`…
+
+## Renaming a mission
+
+`PATCH /api/v1/missions/:id` with `{ "name": "…" }` (MCP `polpo_mission_update`,
+Polpo's tools) moves everything keyed by the old name to the new one in the same operation:
+
+- its tasks (those with its `missionId`, and legacy tasks without one in the old group), including
+  the numbered runs of a recurring mission (`old #2` → `new #2`);
+- persisted checkpoints, delays, decision and image node state, quality gates and the
+  `missionGroup` of its volatile agents.
+
+Resuming after a restart (`getResumableMissions`, `resumeMission`) finds a mission's tasks by
+`missionId` first, so a renamed mission is resumed and its pending tasks start.
+
+## Playbooks: `missionName`
+
+A mission created by running a playbook is named after the playbook (`factory-00`, then
+`factory-00 (2)`…). A playbook can name its missions with `missionName`: a template using the same
+`{{param}}` placeholders as the mission body.
+
+```json
+{
+  "name": "factory-00-zone-citta",
+  "description": "Zones and territories of a province",
+  "missionName": "{{prov}} · {{comuni}} · zone e territori (00)",
+  "parameters": [
+    { "name": "prov", "description": "Province code", "required": true },
+    { "name": "comuni", "description": "Municipalities", "required": true }
+  ],
+  "mission": { "tasks": ["…"] }
+}
+```
+
+- When the playbook runs (REST `POST /api/v1/playbooks/:name/run`, MCP `polpo_playbook_run`,
+  Polpo's `run_playbook` / `instantiate_playbook`, triggers, CLI `polpo playbook run`), the mission
+  is named with the parameters substituted (defaults applied), trimmed. Absent, or empty after
+  substitution: the playbook's name, as before. A taken name still gets ` (2)`, ` (3)`….
+- Validation: `missionName` must be a string, and every `{{placeholder}}` in it must be a declared
+  parameter (same rule as the mission body; `{{tasks.*}}` has no value when the mission is created).
+  An optional parameter without a default that is not given becomes an empty string.
+- Saved by `POST /api/v1/playbooks`, Polpo's `create_playbook`, the file and database stores
+  (column `playbooks.mission_name`); returned by `GET /api/v1/playbooks` and
+  `GET /api/v1/playbooks/:name`, shown by `polpo_playbooks_list`, `polpo playbook show` and the
+  playbook page in the dashboard.

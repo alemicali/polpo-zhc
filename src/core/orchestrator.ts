@@ -31,6 +31,10 @@ import type { DeadlockResolverPort, DeadlockFacade, MissionEdit } from "@polpo-a
 import { MISSION_EDIT, mayTalk } from "@polpo-ai/core";
 import { agentEngineProblem, HarnessConfigError, parseAgentEngine } from "@polpo-ai/core";
 import { agentHarnessBudgetUsd, computeMissionCost, plannedAgentsOf, summarizeMissionCost, tasksOfMission, type MissionCost, type MissionCostSummary } from "@polpo-ai/core";
+import { taskApprovals, type TaskApproval } from "@polpo-ai/core";
+import { buildApprovalContext, type ApprovalContext } from "@polpo-ai/core";
+import { requireTaskSandbox, taskComputerProblem, TaskComputerError, type SandboxSettings } from "@polpo-ai/core";
+import { applyTaskEngineOverride, requireTaskEngineOverride, taskEngineOverrideProblem, TaskEngineOverrideError, type TaskEngineOverride } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
 import { TypedEmitter, currentEventOrigin, withEventOrigin } from "./events.js";
 
@@ -45,6 +49,12 @@ export function originMember(): string | undefined {
   const o = currentEventOrigin();
   if (!o?.by || (o.source !== "api" && o.source !== "polpo")) return undefined;
   return MEMBER_EMAIL.test(o.by) ? o.by.toLowerCase() : undefined;
+}
+
+/** Who a pause or resume is recorded as: the person acting (any `by`), else Polpo for its own tools. */
+function actingAs(): string | undefined {
+  const o = currentEventOrigin();
+  return o?.by ?? (o?.source === "polpo" ? "Polpo" : undefined);
 }
 import type { PolpoEventMap } from "@polpo-ai/core";
 import type { TaskStore } from "./task-store.js";
@@ -83,6 +93,8 @@ import { setProviderOverrides, validateProviderKeys, setModelAllowlist } from ".
 import { refreshCustomProviderSecretStatus, setProviderSecretsSource } from "../llm/custom-providers.js";
 import { readProviderSecrets } from "../llm/provider-secrets.js";
 import { startNotificationServer, getSocketPath } from "./notification.js";
+import { AgentNotifier, registerAgentNotifier } from "../notifications/agent-notify.js";
+import { ComputerTakeoverService, registerComputerTakeover } from "./computer-takeover.js";
 import { createBrowserNetworkGuard, type BrowserNetworkGuard } from "../tools/browser-network-guard.js";
 import { NetworkDeniedLog, type NetworkDeniedReport } from "../sandbox/denied-log.js";
 import { HookRegistry } from "./hooks.js";
@@ -136,7 +148,8 @@ import { DriveManager, FileDriveStore, type ReflectionRunner } from "./drive.js"
 import {
   assignSkillToAgent, createAgentSkill, loadSkillIndex, removeSkill, removeSkillFromIndex, unassignSkillFromAgent, updateSkillIndex,
 } from "../llm/skills.js";
-import { listSkillVersions, withSkillVersion } from "../llm/skill-versions.js";
+import { listSkillVersions, migrateSkillVersions, onSkillLifecycle, skillVersionLabel, withSkillVersion } from "../llm/skill-versions.js";
+import { installComputerImageResolver, onComputerImageChange } from "../sandbox/computer-images.js";
 import type { ApprovalRequest, ApprovalStatus, ChannelReplyTarget, NotificationAction } from "./types.js";
 import { EncryptedVaultStore } from "../vault/encrypted-store.js";
 import type { VaultStore } from "./vault-store.js";
@@ -230,6 +243,12 @@ export class Orchestrator extends TypedEmitter {
   private sessionStore!: SessionStore;
   private codingSessionStore!: CodingSessionStore;
   private notificationServer?: Server;
+  /** Agents' send_notification (allowlist, rate limit, origin) over the notification router. */
+  private agentNotifier?: AgentNotifier;
+  private unregisterAgentNotifier?: () => void;
+  /** Take control of computers' desktops (people) and agents' requests for it. */
+  private computerTakeover?: ComputerTakeoverService;
+  private unregisterComputerTakeover?: () => void;
   private hookRegistry = new HookRegistry();
   private approvalMgr?: ApprovalManager;
   private notificationRouter?: NotificationRouter;
@@ -273,6 +292,10 @@ export class Orchestrator extends TypedEmitter {
   private teamStore!: TeamStore;
   private agentVersionStore!: AgentVersionStore;
   private agentVersions!: AgentVersioning;
+  /** Unsubscribes the skill lifecycle listener (skill:published / skill:rolled-back events). */
+  private skillLifecycleOff?: () => void;
+  /** Unsubscribes the computer image listener (computer-image:changed events). */
+  private computerImagesOff?: () => void;
   /** The deploy gate (required agent suites), set by the server: absent, deploys are immediate. */
   private agentDeployGate?: AgentDeployGateHook;
   private agentStore!: AgentStore;
@@ -314,6 +337,26 @@ export class Orchestrator extends TypedEmitter {
   }
   getHooks(): HookRegistry { return this.hookRegistry; }
   getNotificationRouter(): NotificationRouter | undefined { return this.notificationRouter; }
+  /** Agents' send_notification sender (allowlist, rate limit, origin). */
+  getAgentNotifier(): AgentNotifier | undefined { return this.agentNotifier; }
+  /** Take control of computers' desktops, and agents' requests for it. */
+  getComputerTakeover(): ComputerTakeoverService | undefined { return this.computerTakeover; }
+
+  /**
+   * The agent config a task run uses: the run's own (cloud runners keep it), else the version the
+   * task resolves to (production or its pinned version), else the stored agent; narrowed by the
+   * task's tool scope like the runner does.
+   */
+  private async runAgentConfig(run: { agentName: string; config?: { agent?: AgentConfig } }, task: Task | undefined): Promise<AgentConfig | undefined> {
+    let agent: AgentConfig | undefined = run.config?.agent;
+    if (!agent && task) agent = (await this.agentVersions?.resolve(run.agentName, task.agentVersion).catch(() => undefined))?.agent;
+    if (!agent) agent = await this.agentStore.getAgent(run.agentName);
+    // the task's engine override (effort / model), like the runner applies it
+    if (agent && task?.engineOverride && !run.config?.agent) agent = applyTaskEngineOverride(agent, task.engineOverride);
+    if (!agent || !task?.toolScope || run.config?.agent) return agent;
+    const { scopedAgentForRun } = await import("./task-tool-scope.js");
+    return scopedAgentForRun({ agent, task, polpoDir: this.polpoDir });
+  }
   getPeerStore(): PeerStore | undefined { return this.peerStore; }
   /** Primary gateway, or the gateway of a specific channel by name. */
   getChannelGateway(channelName?: string): ChannelGateway | undefined {
@@ -1140,8 +1183,25 @@ export class Orchestrator extends TypedEmitter {
         // restart (closing the desktop app) and could never be resumed.
         checkpointStore: new FileCheckpointStore(this.polpoDir),
         delayStore: new FileDelayStore(this.polpoDir),
+        // one instance for the approval manager and the task runner (it caches the file in memory)
+        approvalStore: this.fileApprovalStore(),
       }),
     };
+  }
+
+  private fileApprovals?: FileApprovalStore;
+  /** The file approval store of this instance, one for everyone who reads or writes approvals. */
+  private fileApprovalStore(): FileApprovalStore {
+    return (this.fileApprovals ??= new FileApprovalStore(this.polpoDir));
+  }
+
+  /**
+   * The approval gate requests of a task and how they were resolved (outcome, note, who, when),
+   * oldest first, without their hook payload. Empty when the task never met a gate.
+   */
+  async getTaskApprovals(taskId: string): Promise<TaskApproval[]> {
+    const store = this.drizzleStores?.approvalStore ?? this.fileApprovalStore();
+    return taskApprovals(await store.listByTask(taskId));
   }
 
   /** Create manager instances with shared context. */
@@ -1172,11 +1232,95 @@ export class Orchestrator extends TypedEmitter {
         const { handleAgentTalkWire } = await import("./agent-talk-bridge.js");
         return handleAgentTalkWire(msg, { talk: this.agentTalk, run: (runId) => this.runStore.getRun(runId) });
       },
+      // a task run's agent posting to a notification channel (send_notification), as the run's agent
+      async (msg) => {
+        const { handleAgentNotifyWire } = await import("./agent-notify-bridge.js");
+        return handleAgentNotifyWire(msg, {
+          notifier: this.agentNotifier,
+          run: (runId) => this.runStore.getRun(runId),
+          task: (taskId) => this.registry.getTask(taskId),
+          agentFor: (run, task) => this.runAgentConfig(run, task),
+        });
+      },
+      // a task run's agent asking a person to take control of its computer (request_computer_takeover)
+      async (msg) => {
+        const { handleTakeoverWire } = await import("./computer-takeover.js");
+        return handleTakeoverWire(msg, {
+          service: this.computerTakeover,
+          run: (runId) => this.runStore.getRun(runId),
+          task: (taskId) => this.registry.getTask(taskId),
+          agentFor: (run, task) => this.runAgentConfig(run, task),
+        });
+      },
+      // a task run's agent creating a login with a generated password in its own vault (vault_create_login)
+      async (msg) => {
+        const { handleVaultLoginWire } = await import("./vault-login-bridge.js");
+        return handleVaultLoginWire(msg, {
+          vaultStore: this.getVaultStore(),
+          run: (runId) => this.runStore.getRun(runId),
+          task: (taskId) => this.registry.getTask(taskId),
+          agentFor: (run, task) => this.runAgentConfig(run, task),
+        });
+      },
+      // a task run's agent taking a decision (decide): the server's decision service, as the run's agent
+      async (msg) => {
+        const [{ handleDecideWire }, { decisionServiceFor }] = await Promise.all([import("./decision-bridge.js"), import("../decisions/service.js")]);
+        return handleDecideWire(msg, {
+          service: decisionServiceFor(this.polpoDir),
+          run: (runId) => this.runStore.getRun(runId),
+          task: (taskId) => this.registry.getTask(taskId),
+          agentFor: (run, task) => this.runAgentConfig(run, task),
+        });
+      },
+      // a task run's image tools (image_generate, image_edit, image_analyze): the server's media service, as the run's agent
+      async (msg) => {
+        const [{ handleMediaWire }, { mediaServiceFor }] = await Promise.all([import("./media-bridge.js"), import("../media/service.js")]);
+        return handleMediaWire(msg, {
+          service: mediaServiceFor(this.polpoDir),
+          polpoDir: this.polpoDir,
+          run: (runId) => this.runStore.getRun(runId),
+          task: (taskId) => this.registry.getTask(taskId),
+          agentFor: (run, task) => this.runAgentConfig(run, task),
+        });
+      },
     );
+    // send_notification from agents (chats in this process, task runs over the socket above)
+    this.agentNotifier = new AgentNotifier({ router: () => this.notificationRouter });
+    this.unregisterAgentNotifier?.();
+    this.unregisterAgentNotifier = registerAgentNotifier(this.polpoDir, this.agentNotifier);
+    // take control of a computer's desktop: people (dashboard, API, MCP, chat tools) and agents
+    // (request_computer_takeover: chats in this process, task runs over the socket above)
+    this.computerTakeover = new ComputerTakeoverService({
+      polpoDir: this.polpoDir,
+      computers: () => this.config?.settings?.computers ?? [],
+      emit: (payload) => this.emit("computer:takeover", payload),
+      // an agent asked for a person: its computer's live view is ready when they open it
+      startDesktop: async (computer) => {
+        const [{ computerDesktopsFor }, { computerManager }, { computerSandbox }] = await Promise.all([
+          import("../sandbox/desktop.js"), import("../sandbox/computers.js"), import("../sandbox/manager.js"),
+        ]);
+        await computerDesktopsFor(this.polpoDir, {
+          manager: () => computerManager(this.polpoDir),
+          sandboxFor: (c) => computerSandbox(c, this.config?.settings),
+          vault: () => this.vaultStore,
+          agents: () => this.getAgents(),
+        }).start(computer);
+      },
+      notifier: () => this.agentNotifier,
+      router: () => this.notificationRouter,
+      pageUrl: (id) => (process.env.POLPO_PUBLIC_URL ? `${process.env.POLPO_PUBLIC_URL.replace(/\/+$/, "")}/computers/${encodeURIComponent(id)}` : undefined),
+      log: (level, message) => this.emit("log", { level, message: `[computers] ${message}` }),
+      agent: async (name) => (await this.getAgents()).find((a) => a.name === name),
+      // a hard request nobody took in time pauses its task; completing it resumes the task
+      pauseTask: (taskId, o) => withEventOrigin({ source: "agent", by: o.by }, () => this.pauseTask(taskId, o)),
+      resumeTask: (taskId, o) => withEventOrigin({ source: "api", ...(o.by ? { by: o.by } : {}) }, () => this.resumeTask(taskId, o)),
+    });
+    this.unregisterComputerTakeover?.();
+    this.unregisterComputerTakeover = registerComputerTakeover(this.polpoDir, this.computerTakeover);
 
     // Initialize approval gates if configured
     if (this.config.settings.approvalGates && this.config.settings.approvalGates.length > 0) {
-      const approvalStore = ctx.approvalStore ?? new FileApprovalStore(this.polpoDir);
+      const approvalStore = ctx.approvalStore ?? this.fileApprovalStore();
       this.approvalMgr = new ApprovalManager(ctx, approvalStore);
       this.approvalMgr.init();
     }
@@ -1188,6 +1332,7 @@ export class Orchestrator extends TypedEmitter {
       // Attach persistent notification store
       const notifStore = ctx.notificationStore ?? new FileNotificationStore(this.polpoDir);
       this.notificationRouter.setStore(notifStore);
+      this.notificationRouter.setPushHintsResolver((event, data) => this.pushHints(event, data));
       this.notificationRouter.start();
 
       // Set scope resolver so the router can resolve task/mission-level notification rules
@@ -1578,6 +1723,16 @@ export class Orchestrator extends TypedEmitter {
     agentVersion?: string;
     /** What started it when not a person: a trigger's delivery. */
     origin?: WorkOrigin;
+    /**
+     * The task level of the sandbox cascade, above all `computer`: one of the agent's computers
+     * ("host" included) or "ephemeral". TaskComputerError when the agent may not use it.
+     */
+    sandbox?: SandboxSettings | null;
+    /**
+     * Reasoning effort and/or model for its runs, on top of the agent's engine settings (absent:
+     * the agent's). TaskEngineOverrideError when the agent's engine does not accept it.
+     */
+    engineOverride?: TaskEngineOverride | null;
   }): Promise<Task> {
     const { toolScope, ...given } = opts;
     // the member this work is for: given, or the person whose call (dashboard, API, Polpo's chat) created it
@@ -1623,6 +1778,73 @@ export class Orchestrator extends TypedEmitter {
     }
   }
 
+  /**
+   * Set or clear (null) a task's sandbox (above all the computer it runs on). Validated against
+   * its agent (TaskComputerError). A running task keeps its current run; the next one uses it.
+   */
+  async updateTaskSandbox(taskId: string, value: unknown): Promise<Task> {
+    const task = await this.getStore().getTask(taskId);
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    const agent = (await this.getAgents()).find((a) => a.name === task.assignTo);
+    const sandbox = value === null || value === undefined ? undefined : requireTaskSandbox(agent, value, task.assignTo);
+    return this.getStore().updateTask(taskId, { sandbox });
+  }
+
+  /**
+   * Set or clear (null) a task's engine override (reasoning effort and/or model). Validated against
+   * the engine of the agent config its runs resolve (TaskEngineOverrideError). A running task keeps
+   * its current run; the next one (retry, fix, continuation) uses it.
+   */
+  async updateTaskEngineOverride(taskId: string, value: unknown): Promise<Task> {
+    return this.engine.updateTaskEngineOverride(taskId, value);
+  }
+
+  /**
+   * Reject a mission document whose tasks carry an engine override their agent's engine does not
+   * accept (the effort enum, a model id that engine takes). A playbook's {{param}} placeholders are
+   * already filled in here; an empty value or "inherit" means the agent's own.
+   */
+  private async checkMissionEngineOverrides(data: string | undefined): Promise<void> {
+    if (!data) return;
+    let doc: { tasks?: Array<{ title?: string; assignTo?: string; engineOverride?: unknown }>; team?: Array<{ name?: string; engine?: unknown }> };
+    try { doc = JSON.parse(data); } catch { return; }
+    const tasks = Array.isArray(doc?.tasks) ? doc.tasks : [];
+    if (!tasks.some((t) => t?.engineOverride !== undefined && t?.engineOverride !== null)) return;
+    const agents = await this.getAgents();
+    // a mission's own volatile team (created when it runs) counts too
+    const team = Array.isArray(doc.team) ? doc.team.filter((a) => a && typeof a.name === "string") as Array<{ name: string; engine?: unknown }> : [];
+    const problems: string[] = [];
+    for (const t of tasks) {
+      if (t?.engineOverride === undefined || t.engineOverride === null) continue;
+      // a task without assignTo goes to the first agent (see executeMission)
+      const ref: { name: string; ref?: string } = t.assignTo ? parseAgentRef(t.assignTo) : { name: agents[0]?.name ?? "" };
+      let agent: AgentConfig | { name: string; engine?: unknown } | undefined = team.find((a) => a.name === ref.name);
+      if (!agent) agent = (await this.agentVersions?.resolve(ref.name, ref.ref).catch(() => undefined))?.agent ?? agents.find((a) => a.name === ref.name);
+      const p = taskEngineOverrideProblem(agent, t.engineOverride, { agentName: ref.name, missingProviderKeys: (specs) => validateProviderKeys(specs) });
+      if (p) problems.push(`task "${t.title ?? "?"}": ${p}`);
+    }
+    if (problems.length) throw new TaskEngineOverrideError(problems.join("; "));
+  }
+
+  /** Reject a mission document whose tasks name a computer their agent may not use. */
+  private async checkMissionComputers(data: string | undefined): Promise<void> {
+    if (!data) return;
+    let doc: { tasks?: Array<{ title?: string; assignTo?: string; sandbox?: { computer?: unknown } }> };
+    try { doc = JSON.parse(data); } catch { return; }
+    const tasks = Array.isArray(doc?.tasks) ? doc.tasks : [];
+    if (!tasks.some((t) => t?.sandbox?.computer)) return;
+    const agents = await this.getAgents();
+    const problems: string[] = [];
+    for (const t of tasks) {
+      if (!t?.sandbox?.computer) continue;
+      // a task without assignTo goes to the first agent (see executeMission)
+      const agentName = t.assignTo ? parseAgentRef(t.assignTo).name : agents[0]?.name;
+      const p = taskComputerProblem(agents.find((a) => a.name === agentName), t.sandbox.computer, agentName);
+      if (p) problems.push(`task "${t.title ?? "?"}": ${p}`);
+    }
+    if (problems.length) throw new TaskComputerError(problems.join("; "));
+  }
+
   /** Reject a mission document whose tasks' tool scopes ask for more than their agents have. */
   private async checkMissionToolScopes(data: string | undefined): Promise<void> {
     if (!data) return;
@@ -1642,6 +1864,8 @@ export class Orchestrator extends TypedEmitter {
   async updateTaskAssignment(taskId: string, agentName: string): Promise<void> { return this.engine.updateTaskAssignment(taskId, agentName); }
   async updateTaskExpectations(taskId: string, expectations: TaskExpectation[]): Promise<void> { return this.engine.updateTaskExpectations(taskId, expectations); }
   async retryTask(taskId: string): Promise<void> { return this.engine.retryTask(taskId); }
+  /** Start a draft task (pending): a finished mission of it is reopened, a cancelled one refuses it. */
+  async startDraftTask(taskId: string): Promise<Task> { return this.engine.startDraftTask(taskId); }
   async sendDirection(
     taskId: string,
     message: string,
@@ -1660,7 +1884,54 @@ export class Orchestrator extends TypedEmitter {
     return (await this.backgroundWaitMgr?.cancel(id)) ?? false;
   }
   reassessTask(taskId: string): Promise<void> { return this.engine.reassessTask(taskId); }
-  async killTask(taskId: string): Promise<boolean> { return this.engine.killTask(taskId); }
+  async killTask(taskId: string): Promise<boolean> {
+    const before = await this.registry.getTask(taskId).catch(() => undefined);
+    // read now: stores may hand out live objects the kill changes
+    const takeover = before?.status === "paused" ? before.pause?.takeover : undefined;
+    const killed = await this.engine.killTask(taskId);
+    // a task paused for a blocking takeover: nobody waits for that request any more
+    if (takeover) await this.closeParkedTakeover(takeover.requestId);
+    return killed;
+  }
+  /** Cancel a parked (hard) takeover request whose task was resumed or stopped by someone. */
+  private async closeParkedTakeover(requestId: string): Promise<void> {
+    try {
+      await this.computerTakeover?.close(requestId, "cancelled", { parked: true });
+    } catch (err) {
+      this.emit("log", { level: "warn", message: `[computers] takeover request ${requestId} could not be closed: ${(err as Error).message}` });
+    }
+  }
+  /**
+   * Pause a task (pending, assigned or in progress): not scheduled until resumed; a running one's
+   * run stops and is continued on resume. `by` defaults to who is acting (the request's member,
+   * or Polpo for its own tools).
+   */
+  async pauseTask(taskId: string, opts: { reason?: string; by?: string; takeover?: { requestId: string; computerId: string } } = {}): Promise<Task> {
+    return this.engine.pauseTask(taskId, { ...opts, ...(opts.by ?? actingAs() ? { by: opts.by ?? actingAs() } : {}) });
+  }
+  /**
+   * Resume a paused task (pending again; its stopped run continues, told `message`). A task paused
+   * for a blocking takeover that is still open: the request is cancelled and the agent told nobody
+   * completed it (when the person completes it, the takeover service resumes the task itself).
+   */
+  async resumeTask(taskId: string, opts: { message?: string; by?: string } = {}) {
+    const by = opts.by ?? actingAs();
+    const task = await this.registry.getTask(taskId);
+    const takeover = task?.status === "paused" ? task.pause?.takeover : undefined;
+    const request = takeover ? this.computerTakeover?.store.request(takeover.requestId) : undefined;
+    const stillOpen = !!request && (request.status === "pending" || request.status === "in_control");
+    let message = opts.message;
+    if (stillOpen) {
+      message = [
+        `Nobody completed the takeover you asked for on computer ${request!.computerId} ("${request!.reason}")${by ? `: ${by} resumed your task anyway` : ""}. `
+          + "The request is closed. Look at the page again (browser_snapshot): if you are still blocked, ask again (request_computer_takeover) or report clearly what is blocked.",
+        opts.message?.trim() ? opts.message.trim() : "",
+      ].filter(Boolean).join("\n\n");
+    }
+    const resumed = await this.engine.resumeTask(taskId, { ...(message ? { message } : {}), ...(by ? { by } : {}) });
+    if (stillOpen) await this.closeParkedTakeover(request!.id);
+    return resumed;
+  }
   async deleteTask(taskId: string): Promise<boolean> { return this.engine.deleteTask(taskId); }
   async abortGroup(group: string, missionId?: string): Promise<number> { return this.engine.abortGroup(group, missionId); }
   async clearTasks(filter: (task: Task) => boolean): Promise<number> { return this.engine.clearTasks(filter); }
@@ -1689,6 +1960,42 @@ export class Orchestrator extends TypedEmitter {
   }
   async getApprovalRequest(id: string): Promise<ApprovalRequest | undefined> {
     return this.engine.getApprovalRequest(id);
+  }
+  /**
+   * What a native push needs besides its text: the app-icon badge (pending approvals plus decision
+   * nodes waiting for a person) and, for an approval that asks to pick an option, its options.
+   */
+  async pushHints(event: string, data: unknown): Promise<{ badge?: number; choices?: Array<{ key: string; label: string; recommended?: boolean }> }> {
+    const out: { badge?: number; choices?: Array<{ key: string; label: string; recommended?: boolean }> } = {};
+    try {
+      const pending = (await this.getPendingApprovals()).length;
+      const awaiting = this.getDecisionNodes().filter((n) => n.status === "awaiting").length;
+      out.badge = pending + awaiting;
+    } catch { /* no badge */ }
+    const requestId = data && typeof data === "object" ? (data as { requestId?: unknown }).requestId : undefined;
+    if (event === "approval:requested" && typeof requestId === "string") {
+      const ctx = await this.getApprovalContext(requestId).catch(() => undefined);
+      if (ctx?.decision.kind === "choice") {
+        out.choices = ctx.decision.options.map((o) => ({ key: o.key, label: o.label, ...(o.recommended ? { recommended: true } : {}) }));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A request with what a person needs to decide it: the live task (or the payload snapshot), its
+   * mission and agent, the decision the agent asked for and its outcomes as attachments.
+   */
+  async getApprovalContext(id: string): Promise<ApprovalContext | undefined> {
+    const request = await this.getApprovalRequest(id);
+    if (!request) return undefined;
+    return buildApprovalContext(request, {
+      getTask: (taskId) => this.registry.getTask(taskId),
+      getMission: (missionId) => this.getMission(missionId),
+      getAgent: async (name) => (await this.getAgents()).find((a) => a.name === name),
+      getGate: (gateId) => this.config?.settings.approvalGates?.find((g) => g.id === gateId),
+      canReject: (requestId) => this.canRejectRequest(requestId),
+    });
   }
 
   // ── Store Accessors ──
@@ -1991,6 +2298,11 @@ export class Orchestrator extends TypedEmitter {
     return origin.source ? `system:${origin.source}` : fallback;
   }
 
+  /** API/MCP/chat skill changes without a publish flag are published at once (settings.skills.versioning). */
+  autoPublishSkillUpdates(): boolean {
+    return this.config?.settings?.skills?.versioning?.autoPublishApiUpdates !== false;
+  }
+
   /** API/MCP updates without publish/deploy flags publish and deploy (settings.agents.versioning). */
   autoDeployApiUpdates(): boolean {
     return this.config?.settings?.agents?.versioning?.autoDeployApiUpdates !== false;
@@ -2088,6 +2400,34 @@ export class Orchestrator extends TypedEmitter {
   }
 
   private initAgentVersioning(): void {
+    // skill publishes and rollbacks (any caller: routes, learning, MCP, the CLI) → bus events
+    this.skillLifecycleOff?.();
+    this.skillLifecycleOff = onSkillLifecycle((n) => {
+      if (n.polpoDir !== this.polpoDir && !n.ref.global) return;
+      const base = { scope: n.ref.pool, skillName: n.ref.name, ...(n.ref.global ? { global: true } : {}), timestamp: n.event.at };
+      if (n.action === "published") {
+        this.emit("skill:published", {
+          ...base, version: skillVersionLabel(n.version), versionNumber: n.version.version, ...(n.from ? { previous: n.from } : {}),
+          ...(n.version.bump ? { bump: n.version.bump } : {}), author: n.event.actor, ...(n.event.note ? { note: n.event.note } : {}),
+          ...(n.event.direct ? { direct: true } : {}),
+        });
+      } else {
+        this.emit("skill:rolled-back", {
+          ...base, ...(n.from ? { from: n.from } : {}), to: skillVersionLabel(n.version), versionNumber: n.version.version,
+          author: n.event.actor, ...(n.event.note ? { note: n.event.note } : {}),
+        });
+      }
+    });
+    // computer images: computers with imageRef resolve to this instance's registry; changes (any
+    // caller: routes, MCP, Polpo, builds) → computer-image:changed
+    installComputerImageResolver(this.polpoDir);
+    this.computerImagesOff?.();
+    this.computerImagesOff = onComputerImageChange((n) => {
+      if (n.polpoDir !== this.polpoDir) return;
+      this.emit("computer-image:changed", {
+        id: n.id, action: n.action, ...(n.version ? { version: n.version } : {}), ...(n.target ? { target: n.target } : {}), ...(n.status ? { status: n.status } : {}),
+      });
+    });
     this.agentVersionStore = (this.drizzleStores as { agentVersionStore?: AgentVersionStore } | undefined)?.agentVersionStore
       ?? new FileAgentVersionStore(this.polpoDir);
     this.agentVersions = new AgentVersioning(this.agentVersionStore, {
@@ -2109,6 +2449,13 @@ export class Orchestrator extends TypedEmitter {
   }
 
   private async migrateAgentVersions(): Promise<void> {
+    // skills first: every skill gets a production version (agent versions pin its number)
+    try {
+      const skills = migrateSkillVersions(this.polpoDir);
+      if (skills.length) this.emit("log", { level: "info", message: `Skill versions: ${skills.length} skill(s) at 1.0.0 in production (${skills.slice(0, 20).join(", ")}${skills.length > 20 ? ", …" : ""})` });
+    } catch (err) {
+      this.emit("log", { level: "warn", message: `Skill versions: migration failed: ${err instanceof Error ? err.message : String(err)}` });
+    }
     try {
       const { initialized, reconciled } = await this.agentVersions.migrateAll();
       if (initialized.length) this.emit("log", { level: "info", message: `Agent versions: ${initialized.length} agent(s) at 1.0.0 in production (${initialized.join(", ")})` });
@@ -2138,6 +2485,8 @@ export class Orchestrator extends TypedEmitter {
 
   async saveMission(opts: { data: string; prompt?: string; name?: string; status?: MissionStatus; notifications?: ScopedNotificationRules; budgetUsd?: number; owner?: string; origin?: WorkOrigin }): Promise<Mission> {
     await this.checkMissionToolScopes(opts.data);
+    await this.checkMissionComputers(opts.data);
+    await this.checkMissionEngineOverrides(opts.data);
     // its owner: the member who creates it (its schedule's runs are their work)
     const owner = opts.owner ?? originMember();
     return this.engine.saveMission({ ...opts, ...(owner ? { owner } : {}) });
@@ -2175,6 +2524,8 @@ export class Orchestrator extends TypedEmitter {
   async getAllMissions(): Promise<Mission[]> { return this.engine.getAllMissions(); }
   async updateMission(missionId: string, updates: Partial<Omit<Mission, "id">>): Promise<Mission> {
     await this.checkMissionToolScopes(updates.data);
+    await this.checkMissionComputers(updates.data);
+    await this.checkMissionEngineOverrides(updates.data);
     // a schedule belongs to the member who sets it: its runs are their work
     const member = updates.schedule && !("owner" in updates) ? originMember() : undefined;
     return this.engine.updateMission(missionId, member ? { ...updates, owner: member } : updates);
@@ -2183,12 +2534,14 @@ export class Orchestrator extends TypedEmitter {
 
   // ─── Atomic Mission Data Operations (delegates to OrchestratorEngine → MissionExecutor) ──
 
-  async addMissionTask(missionId: string, task: { title: string; description: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("@polpo-ai/core").TaskToolScope | null }): Promise<Mission> {
+  async addMissionTask(missionId: string, task: { title: string; description: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("@polpo-ai/core").TaskToolScope | null; engineOverride?: TaskEngineOverride | null }): Promise<Mission> {
     if (task.toolScope) task = { ...task, toolScope: await requireTaskToolScope(this.toolScopeHost(), task.assignTo, task.toolScope, { live: true }) ?? null };
     if (task.toolScope === null) { const { toolScope: _drop, ...rest } = task; task = rest; }
+    if (task.engineOverride) task = { ...task, engineOverride: await this.missionTaskEngineOverride(missionId, task.assignTo, task.engineOverride) ?? null };
+    if (task.engineOverride === null) { const { engineOverride: _drop, ...rest } = task; task = rest; }
     return this.engine.addMissionTask(missionId, task);
   }
-  async updateMissionTask(missionId: string, taskTitle: string, updates: { title?: string; description?: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("@polpo-ai/core").TaskToolScope | null }): Promise<Mission> {
+  async updateMissionTask(missionId: string, taskTitle: string, updates: { title?: string; description?: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("@polpo-ai/core").TaskToolScope | null; engineOverride?: TaskEngineOverride | null }): Promise<Mission> {
     if (updates.toolScope) {
       // checked against the agent it will have: the new one, else the task's current one
       let agent = updates.assignTo;
@@ -2198,7 +2551,33 @@ export class Orchestrator extends TypedEmitter {
       }
       updates = { ...updates, toolScope: await requireTaskToolScope(this.toolScopeHost(), agent, updates.toolScope, { live: true }) ?? null };
     }
+    if (updates.engineOverride) {
+      // checked against the agent it will have: the new one, else the task's current one
+      let agent = updates.assignTo;
+      if (!agent) {
+        const mission = await this.getMission(missionId);
+        try { agent = (JSON.parse(mission?.data ?? "{}") as { tasks?: Array<{ title?: string; assignTo?: string }> }).tasks?.find((t) => t.title === taskTitle)?.assignTo; } catch { /* checked by the executor */ }
+      }
+      updates = { ...updates, engineOverride: await this.missionTaskEngineOverride(missionId, agent, updates.engineOverride) ?? null };
+    }
     return this.engine.updateMissionTask(missionId, taskTitle, updates);
+  }
+
+  /**
+   * A mission task's engine override checked against its agent (assignTo, "name@1.2.0" pinned;
+   * none: the first agent, as executeMission does; the mission's own volatile team counts too).
+   */
+  private async missionTaskEngineOverride(missionId: string, assignTo: string | undefined, value: unknown): Promise<TaskEngineOverride | undefined> {
+    const agents = await this.getAgents();
+    const ref: { name: string; ref?: string } = assignTo ? parseAgentRef(assignTo) : { name: agents[0]?.name ?? "" };
+    let agent: { name: string; engine?: unknown } | undefined;
+    try {
+      const team = (JSON.parse((await this.getMission(missionId))?.data ?? "{}") as { team?: Array<{ name?: string; engine?: unknown }> }).team;
+      const member = Array.isArray(team) ? team.find((a) => a?.name === ref.name) : undefined;
+      if (member) agent = { name: ref.name, engine: member.engine };
+    } catch { /* no team */ }
+    agent ??= (await this.agentVersions?.resolve(ref.name, ref.ref).catch(() => undefined))?.agent ?? agents.find((a) => a.name === ref.name);
+    return requireTaskEngineOverride(agent, value, ref.name, { missingProviderKeys: (specs) => validateProviderKeys(specs) });
   }
   async removeMissionTask(missionId: string, taskTitle: string): Promise<Mission> {
     return this.engine.removeMissionTask(missionId, taskTitle);
@@ -2407,6 +2786,10 @@ export class Orchestrator extends TypedEmitter {
   /** Stop the supervisor loop (non-graceful — use gracefulStop for clean shutdown) */
   stop(): void {
     this.stopped = true;
+    this.skillLifecycleOff?.();
+    this.skillLifecycleOff = undefined;
+    this.computerImagesOff?.();
+    this.computerImagesOff = undefined;
     this.backgroundWaitMgr?.dispose();
     this.conversationCheckMgr?.dispose();
     this.driveMgr?.dispose();
@@ -2421,6 +2804,10 @@ export class Orchestrator extends TypedEmitter {
   async gracefulStop(timeoutMs = 5000): Promise<void> {
     await this.hookRegistry.runBefore("orchestrator:shutdown", {});
     this.stopped = true;
+    this.skillLifecycleOff?.();
+    this.skillLifecycleOff = undefined;
+    this.computerImagesOff?.();
+    this.computerImagesOff = undefined;
     this.backgroundWaitMgr?.dispose();
     this.conversationCheckMgr?.dispose();
     this.driveMgr?.dispose();
@@ -2493,6 +2880,10 @@ export class Orchestrator extends TypedEmitter {
     this.slack = undefined;
     this.slackGateways.clear();
     this.notificationServer?.close();
+    this.unregisterAgentNotifier?.();
+    this.unregisterAgentNotifier = undefined;
+    this.unregisterComputerTakeover?.();
+    this.unregisterComputerTakeover = undefined;
     this.approvalMgr?.dispose();
     this.notificationRouter?.dispose();
     this.escalationMgr?.dispose();
@@ -2590,7 +2981,7 @@ export class Orchestrator extends TypedEmitter {
 
     // Approval gates
     if (this.config.settings.approvalGates && this.config.settings.approvalGates.length > 0) {
-      const approvalStore = this.drizzleStores?.approvalStore ?? new FileApprovalStore(this.polpoDir);
+      const approvalStore = ctx.approvalStore ?? this.fileApprovalStore();
       this.approvalMgr = new ApprovalManager(ctx, approvalStore);
       this.approvalMgr.init();
     }
@@ -2601,6 +2992,7 @@ export class Orchestrator extends TypedEmitter {
       this.notificationRouter.init(this.config.settings.notifications, this.polpoDir);
       const notifStore = this.drizzleStores?.notificationStore ?? new FileNotificationStore(this.polpoDir);
       this.notificationRouter.setStore(notifStore);
+      this.notificationRouter.setPushHintsResolver((event, data) => this.pushHints(event, data));
       this.notificationRouter.start();
 
       // Restore scope resolver

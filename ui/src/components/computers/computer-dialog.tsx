@@ -2,7 +2,8 @@
  * Create / edit a computer. Shared by the Computers page and the agent's Computer tab, which
  * prefills it (`initial`: the agent's name as id and name) and adds its own fields (children).
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { NETWORK_MODES } from "@/lib/sandbox-api";
 import {
-  EMPTY_COMPUTER_FORM, computerInput, computersApi, formFromComputer, validateComputerForm,
+  DEFAULT_DESKTOP_SIZE, DESKTOP_SIZE_PRESETS, EMPTY_COMPUTER_FORM, computerInput, computersApi, formFromComputer, validateComputerForm,
   type Computer, type ComputerForm, type ComputerKind,
 } from "@/lib/computers-api";
 
@@ -47,6 +48,15 @@ export function ComputerDialog({
   const errors = validateComputerForm(form, existingIds, !!editing);
   const visible = showErrors ? errors : {};
   const set = <K extends keyof ComputerForm>(key: K, value: ComputerForm[K]) => setForm((f) => ({ ...f, [key]: value }));
+  // the registry's computer images (Computers → Images): none listed when the server has none (or cannot say)
+  const [images, setImages] = useState<Awaited<ReturnType<typeof computersApi.images>>>([]);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    computersApi.images().then((list) => { if (!cancelled) setImages(Array.isArray(list) ? list : []); }).catch(() => { if (!cancelled) setImages([]); });
+    return () => { cancelled = true; };
+  }, [open]);
+  const chosen = images.find((i) => i.id === form.imageRef);
 
   const submit = async () => {
     if (Object.keys(errors).length) { setShowErrors(true); return; }
@@ -57,6 +67,7 @@ export function ComputerDialog({
         : await computersApi.create(computerInput(form) as never);
       toast.success(editing ? `Saved ${saved.name}` : `Created ${saved.name}`);
       if (saved.note) toast.info(saved.note);
+      if (saved.warning) toast.warning(saved.warning);
       await onSaved(saved);
       onOpenChange(false);
     } catch (e) {
@@ -96,7 +107,28 @@ export function ComputerDialog({
               </select>
             </Field>
           )}
-          {kind === "daytona" && (
+          {kind !== "host" && (images.length > 0 || form.imageRef) && (
+            <div className="grid grid-cols-[1fr_8rem] gap-2" data-testid="computer-image-fields">
+              <Field label="Computer image" hint={chosen ? chosen.description : "A ready-made image from Computers → Images, or none: the image by name below"}>
+                <select className={selectClass} value={form.imageRef} onChange={(e) => set("imageRef", e.target.value)} aria-label="Computer image">
+                  <option value="">None (by name)</option>
+                  {form.imageRef && !chosen && <option value={form.imageRef}>{form.imageRef}</option>}
+                  {images.map((i) => <option key={i.id} value={i.id}>{i.name}{i.production ? ` · ${i.production}` : " · not published"}</option>)}
+                </select>
+              </Field>
+              {form.imageRef && (
+                <Field label="Version" hint={`Empty: latest${chosen?.production ? ` (${chosen.production})` : ""}`} error={visible.imageRefVersion}>
+                  <Input value={form.imageRefVersion} onChange={(e) => set("imageRefVersion", e.target.value)} placeholder="latest" aria-label="Image version" aria-invalid={!!visible.imageRefVersion} />
+                </Field>
+              )}
+              {form.imageRef && (
+                <p className="col-span-2 -mt-1 text-xs text-muted-foreground">
+                  Build it on this computer's provider first (<Link className="underline" to={`/computers/images/${encodeURIComponent(form.imageRef)}`}>its page</Link>); it applies to a new machine (Reset).
+                </p>
+              )}
+            </div>
+          )}
+          {kind === "daytona" && !form.imageRef && (
             <div className="grid grid-cols-[8rem_1fr] gap-2">
               <Field label="From">
                 <select className={selectClass} value={form.imageKind} onChange={(e) => set("imageKind", e.target.value as "snapshot" | "image")} aria-label="From">
@@ -109,7 +141,7 @@ export function ComputerDialog({
               </Field>
             </div>
           )}
-          {kind === "e2b" && (
+          {kind === "e2b" && !form.imageRef && (
             <Field label="Template" hint="Empty: the instance's (Settings → Sandbox)">
               <Input value={form.image} onChange={(e) => set("image", e.target.value)} placeholder="polpo-runner-…" />
             </Field>
@@ -154,6 +186,13 @@ export function ComputerDialog({
               </Field>
               <p className="col-span-3 -mt-1 text-xs text-muted-foreground">With a Docker image (a snapshot has its own size). Size, image and network apply to a new machine (Reset); on Daytona v2 the network applies at the next start or wake.</p>
             </div>
+          )}
+          {kind !== "host" && (
+            <Field label="Desktop size" hint="Its XFCE desktop and its agents' Chrome windows (live view). A running desktop keeps its size until the machine restarts." error={visible.desktopSize}>
+              <Input value={form.desktopSize} onChange={(e) => set("desktopSize", e.target.value)} placeholder={DEFAULT_DESKTOP_SIZE} list="computer-desktop-sizes"
+                aria-label="Desktop size" aria-invalid={!!visible.desktopSize} data-testid="computer-desktop-size" />
+              <datalist id="computer-desktop-sizes">{DESKTOP_SIZE_PRESETS.map((s) => <option key={s} value={s} />)}</datalist>
+            </Field>
           )}
           <Field
             label="Egress proxy"

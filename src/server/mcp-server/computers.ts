@@ -1,9 +1,12 @@
 /**
  * Computers: persistent machines agents work on (a Daytona or E2B machine that keeps its files,
  * installed tools and browser profile between chats and tasks). List with live status, create or
- * change, start/stop/restart/reset, delete. Changes need polpo:computers (or polpo:admin) (they cost money and change
+ * change, start/stop/restart/reset, delete; a computer's live view (polpo_computer_desktop: status,
+ * start, stop, the agents waiting for a person) and take control (polpo_computer_takeover,
+ * polpo_computer_release); never a VNC password (it never leaves the server). Changes need polpo:computers (or polpo:admin) (they cost money and change
  * where agents run); reset and delete need confirm: true.
  */
+import { describeTakeoverWait } from "../../sandbox/computer-control.js";
 import { z } from "zod";
 import type { ComputerConfig } from "@polpo-ai/core";
 import { describeComputerEgress, type ComputerEgressStatus } from "../../sandbox/computers.js";
@@ -16,9 +19,18 @@ import { setupHandoff } from "./setup.js";
 type Computer = {
   id: string; name: string; kind: string; status: string; builtin?: boolean; snapshot?: string; image?: string; template?: string;
   lastUsedAt?: string; uptimeMinutes?: number; lastError?: string; agents?: Array<{ name: string; isDefault: boolean }>;
-  lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number }; note?: string;
-  lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string;
+  lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number }; desktop?: { size?: string }; note?: string;
+  lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string; warning?: string;
+  imageRef?: { image: string; version?: string };
+  registryImage?: { image: string; name?: string; requested: string; version?: string; providerName?: string; target?: string; build?: { status: string }; production?: string; newer?: string; warning?: string };
 };
+
+/** "image python-data 1.2.0 (newer 1.3.0 published)" */
+function registryLine(c: Computer): string {
+  const r = c.registryImage;
+  if (!r) return c.imageRef ? `image ${c.imageRef.image} ${c.imageRef.version ?? "latest"}` : "";
+  return `image ${r.image} ${r.version ?? r.requested}${r.requested === "latest" ? " (latest)" : ""}${r.build ? ` [${r.build.status} on its provider]` : ""}${r.newer ? ` (newer ${r.newer} published)` : ""}`;
+}
 
 /** A provider webhook delivery, as the event log keeps it (sandbox/computer-webhook-events.ts). */
 type WebhookEvent = {
@@ -52,13 +64,37 @@ function snapshotLine(s: NonNullable<Computer["lastSnapshot"]>): string {
 const computerItem = z.object({ id: z.string(), name: z.string(), kind: z.string(), status: z.string() }).passthrough();
 
 const line = (c: Computer) => {
-  const image = c.snapshot ? `snapshot ${c.snapshot}` : c.image ? `image ${c.image}` : c.template ? `template ${c.template}` : "";
+  const image = c.imageRef ? registryLine(c) : c.snapshot ? `snapshot ${c.snapshot}` : c.image ? `image ${c.image}` : c.template ? `template ${c.template}` : "";
   const users = (c.agents ?? []).map((a) => `${a.name}${a.isDefault ? " (default)" : ""}`).join(", ");
   return `- ${c.id}${c.builtin ? " (this server)" : ` "${c.name}"`} [${c.kind}${image ? `, ${image}` : ""}]: ${c.status}${c.status === "hibernated" ? " (resumes in a few seconds on its next use)" : c.status === "deleted" ? " (deleted at the provider: its next use makes a new machine from the image)" : ""}`
     + `${c.lastUsedAt ? `, last used ${c.lastUsedAt}` : ""}${c.uptimeMinutes ? `, ${c.uptimeMinutes} min running so far` : ""}`
     + `${c.lastSnapshot ? `, ${snapshotLine(c.lastSnapshot)}` : ""}${c.notice ? `, note: ${c.notice}` : ""}`
     + `${c.lastError ? `, error: ${c.lastError}` : ""}${users ? ` · agents: ${users}` : ""}`;
 };
+
+type TakeoverRequest = { id: string; computerId: string; agent: string; reason: string; url?: string; whatToDo?: string; createdAt: string; expiresAt: string; status: string; takenBy?: string; note?: string; taskId?: string; level?: "soft" | "hard"; parkedAt?: string };
+type ControlView = { computerId: string; holder: "agent" | "person"; person?: string; since?: string; lastNote?: string; requests: TakeoverRequest[]; open: TakeoverRequest[] };
+/** What the desktop routes answer (never a password: the server answers the VM's VNC authentication itself). */
+type DesktopView = { desktop: { state: string; display: string; size?: string; note?: string; error?: string; startedAt?: string; processes?: Record<string, unknown> }; control: ControlView };
+
+function desktopLine(id: string, d: DesktopView["desktop"]): string {
+  const what = d.state === "running" ? `running${d.startedAt ? ` since ${d.startedAt}` : ""} (open it in the dashboard: Computers → ${id} → Live)`
+    : d.state === "machine-off" ? "off: its machine is not running (start starts it)" : d.state === "unsupported" ? "not available" : "stopped";
+  const session = d.processes?.session === "xfce" ? "XFCE desktop" : d.processes?.session === "openbox" ? "openbox (XFCE could not be installed)" : "";
+  const screen = [d.size, session].filter(Boolean).join(", ");
+  return `Live view of ${id}: ${what}${screen ? ` [${screen}]` : ""}${d.note ? `. ${d.note}` : ""}${d.error ? `. Error: ${d.error}` : ""}`;
+}
+
+function controlLine(c: ControlView): string {
+  return c.holder === "person"
+    ? `${c.person ?? "A person"} has control of ${c.computerId} since ${c.since ?? "?"} (its agents' browsers wait).`
+    : `The agent has control of ${c.computerId}${c.lastNote ? ` (last note from a person: ${c.lastNote})` : ""}.`;
+}
+
+function requestLines(reqs: TakeoverRequest[]): string[] {
+  return reqs.map((r) => `- [${r.id}] ${r.agent} on ${r.computerId}: ${r.status}${r.takenBy ? ` (${r.takenBy})` : ""} — ${r.reason}`
+    + `${r.url ? ` · page ${r.url}` : ""}${r.whatToDo ? ` · to do: ${r.whatToDo}` : ""} · ${describeTakeoverWait(r)}${r.note ? ` · note: ${r.note}` : ""}${r.taskId ? ` · task ${r.taskId}` : ""}`);
+}
 
 const notFound = (id: string) => fail(`There is no computer "${id}". List them with polpo_computers_list.`);
 
@@ -97,7 +133,14 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       const size = m.resources ? [m.resources.cpus ? `${m.resources.cpus} CPU` : "", m.resources.memoryMb ? `${m.resources.memoryMb} MB memory` : "", m.resources.diskMb ? `${m.resources.diskMb} MB disk` : ""].filter(Boolean).join(", ") : "";
       lines.push(`New machine from: ${m.snapshot ? `snapshot ${m.snapshot}` : m.image ? `image ${m.image}` : m.template ? `template ${m.template}` : "the provider's default"}${m.region ? `, region ${m.region}` : ""}${size ? `, ${size}` : ""}`);
     }
+    if (c.registryImage) {
+      const r = c.registryImage;
+      lines.push(`Computer image: ${r.name ? `${r.name} ` : ""}[${r.image}] ${r.version ?? "?"}${r.requested === "latest" ? " (follows production)" : " (pinned)"}${r.providerName ? ` → ${r.providerName}` : ""}`
+        + `${r.build ? `, ${r.build.status} on ${r.target}` : r.target ? `, not built on ${r.target}` : ""}${r.newer ? `; a newer version is published: ${r.newer} (point imageRef at it and reset to use it)` : ""}`);
+      if (r.warning) lines.push(`Warning: ${r.warning}`);
+    }
     if (c.idleStopAt) lines.push(`${c.status === "running" && c.hibernate ? "Hibernates" : "Stops"} by itself at ${c.idleStopAt} unless used`);
+    if (c.kind === "daytona" || c.kind === "e2b") lines.push(`Desktop: ${c.desktop?.size ?? "1280x800"} (XFCE)`);
     if (c.snapshots?.length) lines.push(`Snapshots (${c.snapshots.length}${c.hibernate ? `, keeps ${c.hibernate.keepSnapshots}` : ""}): ${c.snapshots.map((s) => `${s.at} ${s.status}`).join("; ")}`);
     lines.push(`Spent: $${c.cost.totalUsd.toFixed(2)} (task runs $${c.cost.runsUsd.toFixed(2)}, chat harness sessions $${c.cost.chatSessionsUsd.toFixed(2)})`);
     if (c.sessions.length) {
@@ -210,7 +253,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     title: "Create or change a computer",
     description: "Create a computer (a persistent machine for agents) or change one. Its machine is created on first use or with start: true, "
       + "stops (or pauses) after lifecycle.idleStopMinutes without use (default 15) and is never deleted automatically. Image, snapshot, "
-      + "template and size apply to a new machine (reset); so does the network, except on Daytona v2 where it applies at the next start or wake "
+      + "template, imageRef (a computer image of the registry: polpo_computer_images_list) and size apply to a new machine (reset); so does the network, except on Daytona v2 where it applies at the next start or wake "
       + "(and v2 allowlists take host names only: IP addresses are refused). Allowlist entries are checked when saved. Make it an agent's default with polpo_agent_update defaultComputer. "
       + "Ask the person first: a running machine costs money.",
     inputSchema: {
@@ -221,6 +264,10 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       snapshot: z.string().nullable().optional().describe("Daytona snapshot (default: the instance's; its class decides container or linux-vm)"),
       image: z.string().nullable().optional().describe("Daytona Docker image instead of a snapshot (sized by resources)"),
       template: z.string().nullable().optional().describe("E2B template (default: the instance's)"),
+      imageRef: z.object({
+        image: z.string().min(1).describe("A computer image id (polpo_computer_images_list)"),
+        version: z.string().optional().describe("A published version, e.g. 1.2.0 (default: latest = the image's production version)"),
+      }).nullable().optional().describe("A computer image from the registry instead of image / snapshot / template: it resolves to that version's build on the computer's provider (Daytona v2 image, Daytona v0 snapshot, E2B template). Build it there first (polpo_computer_image_build)"),
       resources: z.object({ cpus: z.number().positive().optional(), memoryMb: z.number().positive().optional(), diskMb: z.number().positive().optional() }).nullable().optional()
         .describe("CPU, memory and disk (Daytona with an image; snapshots and E2B templates have a fixed size)"),
       lifecycle: z.object({
@@ -231,6 +278,10 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
         .describe("Network rule; default the instance's. allow: host names (\"*.example.com\" covers subdomains); Daytona v2 takes host names only"),
       egress: z.string().nullable().optional().describe("Egress proxy name (settings.egressProxies) for its agents' browsers; a remote computer reaches it through Tailscale in its VM (needs settings.tailscale and a SOCKS5 proxy on a tailnet address)"),
       volumes: z.array(z.union([z.string(), looseObject])).nullable().optional().describe("Volumes attached to runs on it (names granted to the agent)"),
+      desktop: z.object({
+        size: z.string().regex(/^\d{3,4}x\d{3,4}$/, "WIDTHxHEIGHT, e.g. 1600x900").optional()
+          .describe("Screen size WIDTHxHEIGHT, 800x600 to 3840x2160 (default 1280x800): its virtual display and its agents' Chrome windows; a running display keeps its size until the machine restarts"),
+      }).nullable().optional().describe("Its desktop (Daytona/E2B): the XFCE screen the live view shows and headed browsers open on"),
       start: z.boolean().optional().describe("Create: start the machine now"),
     },
     outputSchema: { computer: computerItem, created: z.boolean() },
@@ -243,7 +294,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       const r = await apiSend(deps, "PATCH", `/computers/${enc(id)}`, patch);
       if (!r.ok) return apiError(r, `Changing computer ${id}`);
       const c = r.data as Computer;
-      return ok(`Changed computer ${id}.${c.note ? ` Note: ${c.note}.` : ""}\n${line(c)}`, { computer: c, created: false });
+      return ok(`Changed computer ${id}.${c.note ? ` Note: ${c.note}.` : ""}${c.warning ? `\nWarning: ${c.warning}.` : ""}\n${line(c)}`, { computer: c, created: false });
     }
     if (cur.status !== 404) return apiError(cur, `Reading computer ${id}`);
     if (!fields.kind) return fail(`There is no computer "${id}" yet: give kind (daytona, e2b or host) to create it.`);
@@ -251,27 +302,38 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     const r = await apiSend(deps, "POST", "/computers", body);
     if (!r.ok) return apiError(r, `Creating computer ${id}`);
     const c = r.data as Computer;
-    return ok(`Created computer ${id}${start ? " and started it" : " (its machine is created on first use)"}. Make it an agent's default with polpo_agent_update defaultComputer.\n${line(c)}`, { computer: c, created: true });
+    return ok(`Created computer ${id}${start ? " and started it" : " (its machine is created on first use)"}. Make it an agent's default with polpo_agent_update defaultComputer.${c.warning ? `\nWarning: ${c.warning}.` : ""}\n${line(c)}`, { computer: c, created: true });
   });
 
   tool("computers", "polpo_computer_control", {
     title: "Start, stop, restart or reset a computer",
     description: "Start (or resume, or wake a hibernated one) a computer's machine, stop it (Daytona v0: disk kept; E2B/VM: paused, memory kept; "
       + "Daytona v2: hibernated = memory and disk snapshot, VM deleted, wakes in a few seconds), restart it, or reset it: "
-      + "delete the machine (and its snapshots) and create a new one — everything on its disk is lost, so reset needs confirm: true.",
+      + "delete the machine (and its snapshots) and create a new one — everything on its disk is lost, so reset needs confirm: true. "
+      + "Stop and restart are refused while the computer is busy (task runs in progress on it, live agent harness or chat sessions): "
+      + "the refusal lists them; tell the person, and only with their go-ahead call again with force: true (it interrupts them). "
+      + "Stop returns at once with status \"stopping\" (a hibernation takes minutes): check it later with polpo_computer_get; "
+      + "a stop that fails later shows in its activity and error.",
     inputSchema: {
       id: z.string().min(1).describe("The computer's id (polpo_computers_list)"),
       action: z.enum(["start", "stop", "restart", "reset"]).describe("What to do"),
       confirm: confirmParam("reset it (its disk is lost)"),
+      force: z.boolean().optional().describe("stop/restart: do it even though tasks or sessions run on it (they are interrupted). Only after the person agreed"),
     },
     outputSchema: { computer: computerItem },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-  }, async ({ id, action, confirm }) => {
+  }, async ({ id, action, confirm, force }) => {
     if (action === "reset" && confirm !== true) return fail(`Resetting ${id} deletes its machine and everything on its disk: ask the person, then call again with confirm: true.`);
-    const r = await apiSend(deps, "POST", `/computers/${enc(id)}/${action}`, action === "reset" ? { confirm: true } : undefined);
-    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `${action} of computer ${id}`);
+    const body = action === "reset" ? { confirm: true } : force === true && (action === "stop" || action === "restart") ? { force: true } : undefined;
+    const r = await apiSend(deps, "POST", `/computers/${enc(id)}/${action}`, body);
+    if (!r.ok) {
+      if (r.status === 404) return notFound(id);
+      if (r.code === "COMPUTER_BUSY") return fail(`${r.error}. Ask the person: wait for the work to finish, or call again with force: true to ${action} it anyway.`);
+      return apiError(r, `${action} of computer ${id}`);
+    }
     const c = r.data as Computer;
-    return ok(`${action[0]!.toUpperCase()}${action.slice(1)}: ${line(c).slice(2)}${c.note ? `\nNote: ${c.note}.` : ""}`, { computer: c });
+    const started = action === "stop" && r.status === 202 ? "\nThe stop goes on in the background (a hibernation takes minutes): check it with polpo_computer_get." : "";
+    return ok(`${action[0]!.toUpperCase()}${action.slice(1)}: ${line(c).slice(2)}${c.note ? `\nNote: ${c.note}.` : ""}${started}`, { computer: c });
   });
 
   tool("computers", "polpo_egress_status", {
@@ -307,6 +369,74 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       ...(o.computers.length ? ["Remote computers (through Tailscale in their VM):", ...o.computers.map((s) => `- ${describeComputerEgress({ id: s!.computerId, kind: s!.kind as ComputerConfig["kind"] }, s!)}`)] : []),
     ];
     return ok(lines.join("\n"), o as unknown as Record<string, unknown>);
+  });
+
+  tool("computers", "polpo_computer_desktop", {
+    title: "A computer's live view",
+    description: "A remote computer's desktop (Daytona v2): a full XFCE desktop (panel, menu, files, terminal, editor; the agent's language, timezone and keyboard) "
+      + "where its agents' headed browsers open (agent browserHeaded), with a \"Chrome di <agent>\" launcher that reopens the agent's own Chrome; its size is the computer's desktop.size (default 1280x800), "
+      + "watched live and taken control of from its page in the dashboard (Computers → the computer → Live). action status (default): whether the live view runs, "
+      + "who holds the desktop (the agent, or a person since when) and its agents' open takeover requests; never starts the computer. start: start the live "
+      + "view (starts or wakes the computer: it costs money while it runs; packages missing on an older image are installed once). stop: stop the live view "
+      + "(the display and browser windows stay). Without id: every agent waiting for a person (request_computer_takeover: a login, 2FA, a CAPTCHA), oldest first. "
+      + "An agent's takeover request starts the live view by itself, and it survives a server restart. No VNC password ever leaves the server "
+      + "(it answers the VM's VNC authentication itself): the person opens the live view in the dashboard.",
+    inputSchema: {
+      id: z.string().min(1).optional().describe("The computer's id (polpo_computers_list); omit to list the agents waiting for a person on any computer"),
+      action: z.enum(["status", "start", "stop"]).optional().describe("status (default), start or stop"),
+    },
+    outputSchema: { desktop: looseObject.optional(), control: looseObject.optional(), requests: z.array(looseObject).optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, async ({ id, action = "status" }) => {
+    if (!id) {
+      if (action !== "status") return fail("Say which computer to start or stop (id).");
+      const all = await apiGet(deps, "/computer-takeovers");
+      if (!all.ok) return apiError(all, "Reading the takeover requests");
+      const reqs = (all.data as { requests: TakeoverRequest[] }).requests;
+      return ok(reqs.length ? requestLines(reqs).join("\n") : "No agent is waiting for a person.", { requests: reqs as unknown as Record<string, unknown>[] });
+    }
+    const r = action === "status" ? await apiGet(deps, `/computers/${enc(id)}/desktop`) : await apiSend(deps, "POST", `/computers/${enc(id)}/desktop/${action}`);
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `${action === "status" ? "Reading" : action === "start" ? "Starting" : "Stopping"} the live view of ${id}`);
+    const v = r.data as DesktopView;
+    const recent = v.control.requests.filter((x) => x.status !== "pending" && x.status !== "in_control").slice(0, 5);
+    return ok([desktopLine(id, v.desktop), controlLine(v.control), ...requestLines(v.control.open), ...(recent.length ? ["Recent requests:", ...requestLines(recent)] : [])].join("\n"),
+      { desktop: v.desktop as unknown as Record<string, unknown>, control: v.control as unknown as Record<string, unknown>, requests: v.control.requests as unknown as Record<string, unknown>[] });
+  });
+
+  tool("computers", "polpo_computer_takeover", {
+    title: "Take control of a computer",
+    description: "The person takes control of a remote computer's desktop: from now on their live view (dashboard → the computer → Live) is interactive and "
+      + "the computer's agents' browser tools wait; an agent's open takeover request is now theirs. Use it when the person says they will do something there "
+      + "(a login, 2FA, a CAPTCHA). They type in the live view, never in chat. Give it back with polpo_computer_release. force: take it from another person.",
+    inputSchema: {
+      id: z.string().min(1).describe("The computer's id"),
+      force: z.boolean().optional().describe("Take it from another person who holds it"),
+    },
+    outputSchema: { control: looseObject },
+    annotations: UPDATE,
+  }, async ({ id, force }) => {
+    const r = await apiSend(deps, "POST", `/computers/${enc(id)}/takeover`, force ? { force: true } : {});
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Taking control of ${id}`, r.status === 409 ? "Someone else has it: ask them, or call again with force: true." : undefined);
+    const v = r.data as DesktopView;
+    return ok(`${controlLine(v.control)}\nThe person works in the live view (dashboard → Computers → ${id} → Live); give control back with polpo_computer_release.`, { control: v.control as unknown as Record<string, unknown> });
+  });
+
+  tool("computers", "polpo_computer_release", {
+    title: "Give control back to the agent",
+    description: "The person gives a remote computer's desktop back to its agent, with an optional note the waiting agent reads (what was done, what to know: "
+      + "never a password or a code). The agent's request_computer_takeover returns with that note and its browser goes on. force: give it back for another person.",
+    inputSchema: {
+      id: z.string().min(1).describe("The computer's id"),
+      note: z.string().max(2000).optional().describe("For the agent: e.g. \"Signed in, 2FA done; you are on the feed\""),
+      force: z.boolean().optional().describe("Give it back although another person holds it"),
+    },
+    outputSchema: { control: looseObject },
+    annotations: UPDATE,
+  }, async ({ id, note, force }) => {
+    const r = await apiSend(deps, "POST", `/computers/${enc(id)}/release`, { ...(note ? { note } : {}), ...(force ? { force: true } : {}) });
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Giving control of ${id} back`);
+    const v = r.data as DesktopView;
+    return ok(controlLine(v.control), { control: v.control as unknown as Record<string, unknown> });
   });
 
   tool("computers", "polpo_computer_delete", {

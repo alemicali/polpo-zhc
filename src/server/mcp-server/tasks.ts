@@ -6,7 +6,10 @@ import { describeTaskRun, summarizeTaskRun, type TaskRunContext, type TaskRunSum
 import { describeTaskFailure, taskFailure, type TaskFailure } from "@polpo-ai/core/task-failure";
 import { computeTaskCost, describeTaskCost, summarizeTaskCost, usdText, type TaskCost, type TaskCostSummary } from "@polpo-ai/core/task-cost";
 import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-tool-scope";
+import { describeTaskEngineOverride, TASK_ENGINE_EFFORTS, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
+import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip";
 import { parseSince } from "@polpo-ai/core/iso-duration";
+import { computeTaskFacets, type TaskFacets } from "@polpo-ai/core/task-facets";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import {
   BAD_CURSOR, DESTRUCTIVE, MAX_WAIT_SECONDS, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, cursorParam, decodeCursor,
@@ -14,13 +17,21 @@ import {
   type McpDeps, type Register,
 } from "./kit.js";
 
-export const TASK_STATUSES = ["draft", "pending", "awaiting_approval", "assigned", "in_progress", "review", "done", "failed"] as const;
+export const TASK_STATUSES = ["draft", "pending", "awaiting_approval", "assigned", "in_progress", "review", "done", "failed", "paused"] as const;
 type TaskStatus = (typeof TASK_STATUSES)[number];
 /** Where a task waits for someone or is finished: what polpo_task_wait waits for by default. */
-const SETTLED: TaskStatus[] = ["done", "failed", "review", "awaiting_approval"];
+const SETTLED: TaskStatus[] = ["done", "failed", "review", "awaiting_approval", "paused"];
+
+export const notReachedShape = z.object({ node: z.string(), branch: z.string().nullable(), answer: z.string().optional(), confidence: z.number().optional() }).passthrough()
+  .describe("A mission decision node took another branch: the task was closed (status done) without running. Not reached is not done: never count it as work that ran");
 
 const failureShape = z.object({ reason: z.string(), retryable: z.boolean(), kind: z.string() }).passthrough()
   .describe("Why it failed: the labelled reason of its last run; retryable false: not retried automatically (a re-run would fail the same way); kind: model_access, auth, budget, killed, assessment, error");
+
+export const pauseShape = z.object({
+  at: z.string(), by: z.string().optional(), reason: z.string().optional(), from: z.string(), runId: z.string().optional(),
+  takeover: z.object({ requestId: z.string(), computerId: z.string() }).optional(), resumedAt: z.string().optional(), resumedBy: z.string().optional(),
+}).passthrough().describe("Paused: why, who paused it and when; runId: the run it stopped (resuming continues it); takeover: a blocking computer takeover nobody took paused it (completing the takeover resumes it)");
 
 export const taskSummary = z.object({
   id: z.string(), title: z.string(), status: z.string(), assignTo: z.string().optional(),
@@ -30,11 +41,38 @@ export const taskSummary = z.object({
   cost: z.object({ usd: z.number(), tokens: z.number(), runs: z.number(), partial: z.boolean().optional() }).passthrough().optional()
     .describe("What every run of it cost in all (first run, retries, continuations), USD; partial: older runs were dropped"),
   failure: failureShape.optional(),
+  not_reached: notReachedShape.optional(),
+  pause: pauseShape.optional(),
 }).passthrough();
+
+/** Aggregates of every task matching a list's filters (server side, not the page). */
+export const taskCountsShape = z.object({
+  total: z.number().int().describe("Tasks matching every filter, status included"),
+  byStatus: z.record(z.string(), z.number().int()).describe("Tasks per status, the status filter left out; done includes the not-reached ones"),
+  notReached: z.number().int().describe("Done tasks a decision node left out (did not run)"),
+  byGroup: z.record(z.string(), z.number().int()).describe("Tasks per group (mission name); \"\" is the tasks with no group"),
+  byAssignTo: z.record(z.string(), z.number().int()).describe("Tasks per agent"),
+}).passthrough();
+
+/** "12 tasks: 3 running, 5 done, 2 failed, 2 queued" — every matching task, not the page. */
+export function taskCountsLine(c: Pick<TaskFacets, "total" | "byStatus" | "notReached">): string {
+  const n = (k: string) => c.byStatus[k] ?? 0;
+  const parts = [
+    [n("in_progress"), "running"], [n("review"), "in review"], [n("done") - c.notReached, "done"], [n("failed"), "failed"],
+    [n("pending") + n("assigned"), "queued"], [n("paused"), "paused"], [n("awaiting_approval"), "awaiting approval"], [n("draft"), "draft"],
+    [c.notReached, "not reached"],
+  ].filter(([v]) => (v as number) > 0).map(([v, label]) => `${v} ${label}`);
+  return `${c.total} task${c.total === 1 ? "" : "s"} match${parts.length ? ` (all statuses: ${parts.join(", ")})` : ""}`;
+}
+
+/** The facets without the buckets (the MCP output keeps them short). */
+const countsOut = (c: TaskFacets) => ({ total: c.total, byStatus: c.byStatus, notReached: c.notReached, byGroup: c.byGroup, byAssignTo: c.byAssignTo });
 
 type TaskRow = {
   id: string; title: string; status: string; assignTo?: string; group?: string; missionId?: string; createdAt?: string; updatedAt?: string; phase?: string;
   lastRun?: TaskRunSummary; failure?: TaskFailure; toolScope?: TaskToolScope;
+  /** A decision node left it out (the API's, from result.skipped or the legacy result text). */
+  notReached?: TaskSkip;
   /** Slim lists: every run's total; GET /tasks/:id: the full breakdown. */
   cost?: TaskCostSummary | TaskCost;
 };
@@ -50,8 +88,16 @@ type FullTask = TaskRow & {
   /** Where and with what each run executed (engine, model, computer, egress, session, cost), newest last. */
   runs?: TaskRunContext[];
   toolScope?: TaskToolScope;
+  /** The task level of the sandbox cascade: `computer` is the machine it runs on (absent: the agent's default). */
+  sandbox?: { computer?: string; [key: string]: unknown };
+  /** Reasoning effort and/or model for its runs over its agent's (absent: the agent's). */
+  engineOverride?: TaskEngineOverride;
   /** What of the tool scope its agent no longer has. */
   toolScopeStale?: string[];
+  /** The current pause (status paused) or the last one (resumedAt). */
+  pause?: { at: string; by?: string; reason?: string; from: string; runId?: string; takeover?: { requestId: string; computerId: string }; resumedAt?: string; resumedBy?: string };
+  /** The approval gates it met and how they were resolved (GET /tasks/:id), oldest first. */
+  approvals?: Array<{ requestId: string; gateName: string; status: string; note?: string; resolvedBy?: string; requestedAt?: string; resolvedAt?: string }>;
 };
 
 /** A task's optional tool scope, as MCP arguments (they map to Task.toolScope). */
@@ -74,6 +120,46 @@ export function toolScopeFromArgs(a: { connectors?: string[] | "none"; connector
   };
 }
 
+/** The MCP `computer` argument of polpo_task_create / polpo_task_update (it maps to Task.sandbox.computer). */
+export const computerInput = z.string().min(1).optional()
+  .describe("Which of the agent's computers the task runs on (polpo_agents_get shows its computers and defaultComputer; \"host\" is this server, \"ephemeral\" a fresh sandbox). Omit for the agent's default computer");
+
+/** Task.sandbox from the MCP `computer` argument (undefined when none is given). */
+export function sandboxFromArgs(computer: string | undefined): { computer: string } | undefined {
+  return computer ? { computer } : undefined;
+}
+
+/** A task's sandbox with its computer set (or dropped: null when nothing else is left). */
+export function withComputer(current: Record<string, unknown> | undefined, computer: string | undefined): Record<string, unknown> | null {
+  const { computer: _previous, ...others } = current ?? {};
+  if (computer) return { ...others, computer };
+  return Object.keys(others).length ? others : null;
+}
+
+/** The MCP `effort` / `model` arguments of polpo_task_create / polpo_task_update (Task.engineOverride). */
+export const engineOverrideInput = {
+  effort: z.enum(TASK_ENGINE_EFFORTS as unknown as [string, ...string[]]).optional()
+    .describe("Reasoning effort for this task's runs only (low, medium, high, xhigh, max), over its agent's. Omit to use the agent's"),
+  model: z.string().min(1).max(200).optional()
+    .describe("Model for this task's runs only, over its agent's: \"provider:model\" on Polpo's engine, the runtime's model id on Claude Code / Codex / OpenCode or the CLI engine (polpo_agents_get shows the agent's engine and model). Omit to use the agent's"),
+};
+
+/** Task.engineOverride from the MCP arguments, merged over the current one (undefined when none is given). */
+export function engineOverrideFromArgs(a: { effort?: string; model?: string }, current?: TaskEngineOverride): TaskEngineOverride | undefined {
+  if (a.effort === undefined && a.model === undefined) return undefined;
+  return { ...current, ...(a.effort !== undefined ? { effort: a.effort as TaskEngineOverride["effort"] } : {}), ...(a.model !== undefined ? { model: a.model } : {}) };
+}
+
+/** "effort high (override) · model as the agent", for task text outputs. */
+export function engineOverrideLine(o: TaskEngineOverride | undefined): string {
+  if (!o || (!o.effort && !o.model)) return "engine: effort and model as the agent";
+  return `engine: ${o.effort ? `effort ${o.effort} (override)` : "effort as the agent"} · ${o.model ? `model ${o.model} (override)` : "model as the agent"}`;
+}
+
+const ENGINE_OVERRIDE_HINT = "The effort is one of low, medium, high, xhigh, max; the model must be one the agent's engine takes: polpo_agents_get shows its engine and model, polpo_models_list the models with credentials (\"provider:model\" on Polpo's engine).";
+
+const COMPUTER_HINT = "A task may only run on one of its agent's computers: polpo_agents_get shows them (computers, defaultComputer), polpo_computers_list every computer; add one to the agent with polpo_agent_update first.";
+
 const TOOL_SCOPE_HINT = "The scope may only narrow what the agent has: polpo_connectors_list { agent } shows its connectors and tools, polpo_agents_get its allowedTools. "
   + "A scope never grants: when the agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope.";
 
@@ -81,12 +167,19 @@ const TOOL_SCOPE_HINT = "The scope may only narrow what the agent has: polpo_con
 /** A row's total in a list line: " · $1.50 over 2 runs". */
 const costText = (c: TaskCostSummary | undefined) => (c?.runs && c.usd > 0 ? ` · ${usdText(c.usd)}${c.partial ? "+" : ""}${c.runs > 1 ? ` over ${c.runs} runs` : ""}` : "");
 
-export const taskLine = (t: TaskRow & { runs?: TaskRunContext[] }) => `- ${t.id} [${t.status}] ${short(t.title, 100)}${t.assignTo ? ` → ${t.assignTo}` : ""}${t.group ? ` (${t.group})` : ""}`
+/** A row's "not reached" marker: the API's, else from its result. */
+export const notReachedOf = (t: TaskRow & { result?: unknown }): TaskSkip | undefined => t.notReached ?? taskSkip(t as Parameters<typeof taskSkip>[0]);
+
+/** The status to show: "not reached" for a task a decision node left out (it is done without running). */
+export const taskStatusText = (t: TaskRow & { result?: unknown }) => (notReachedOf(t) ? "not reached" : t.status);
+
+export const taskLine = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) => `- ${t.id} [${taskStatusText(t)}] ${short(t.title, 100)}${t.assignTo ? ` → ${t.assignTo}` : ""}${t.group ? ` (${t.group})` : ""}`
   + `${t.lastRun && t.lastRun.engine !== "polpo" ? ` · ${t.lastRun.model ? modelWithEngineText(t.lastRun.model, t.lastRun.engine) : engineTypeText(t.lastRun.engine)}${t.lastRun.computerId !== "host" ? ` on ${t.lastRun.computerName ?? t.lastRun.computerId}` : ""}` : ""}`
   + costText(costOf(t))
   + `${t.updatedAt ? ` · updated ${t.updatedAt}` : ""}`
   + `${t.toolScope ? " · tools restricted" : ""}`
-  + `${t.failure ? ` · failed: ${short(t.failure.reason, 160)}${t.failure.retryable ? "" : " (not retried)"}` : ""}`;
+  + `${t.failure ? ` · failed: ${short(t.failure.reason, 160)}${t.failure.retryable ? "" : " (not retried)"}` : ""}`
+  + `${notReachedOf(t) ? ` · ${taskSkipLabel(notReachedOf(t)!)}` : ""}`;
 
 /** A row's failure: the API's (slim lists, GET /tasks/:id), else from its result. */
 const failureOf = (t: TaskRow & { result?: unknown }) => t.failure ?? taskFailure(t as Parameters<typeof taskFailure>[0]);
@@ -100,6 +193,7 @@ const summarize = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) =
   const last = t.lastRun ?? summarizeTaskRun(t.runs?.at(-1));
   const failure = failureOf(t);
   const cost = costOf(t);
+  const skip = notReachedOf(t);
   return {
     id: t.id, title: t.title, status: t.status,
     ...(t.assignTo ? { assignTo: t.assignTo } : {}), ...(t.group ? { group: t.group } : {}),
@@ -108,6 +202,7 @@ const summarize = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) =
     ...(last ? { last_run: last } : {}),
     ...(cost ? { cost } : {}),
     ...(failure ? { failure } : {}),
+    ...(skip ? { not_reached: skip } : {}),
   };
 };
 
@@ -156,8 +251,9 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
   tool("tasks", "polpo_tasks_list", {
     title: "List tasks",
     description: "Tasks, most recently updated first: id, title, status, agent, mission, when it was last updated, what it cost and, for a failed one, "
-      + "why (the labelled reason; whether it was retried). Filter by status, agent, mission, words or time (updated_since: \"24h\", \"7d\" or an ISO date, "
-      + "for \"in the last 24 hours\"); page with cursor. Use polpo_task_get for one task in full.",
+      + "why (the labelled reason; whether it was retried); a task a decision node left out shows as not reached (not done). Filter by status, agent, mission, words or time (updated_since: \"24h\", \"7d\" or an ISO date, "
+      + "for \"in the last 24 hours\"); page with cursor. The first page also gives total and counts: how many tasks match in all (not just this page), per status "
+      + "(the status filter left out), per group and per agent — use them for \"how many\" questions instead of counting rows. Use polpo_task_get for one task in full.",
     inputSchema: {
       status: z.enum(TASK_STATUSES).optional().describe("Only tasks in this status"),
       agent: z.string().optional().describe("Only tasks assigned to this agent"),
@@ -168,7 +264,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       limit: limitParam(20, 100),
       cursor: cursorParam(),
     },
-    outputSchema: pageOutput(taskSummary),
+    outputSchema: { ...pageOutput(taskSummary), counts: taskCountsShape.optional().describe("Aggregates of every matching task (first page only)") },
     annotations: READ,
   }, async ({ status, agent, mission_id, group, text, updated_since, limit, cursor }) => {
     const c = decodeCursor(cursor);
@@ -182,24 +278,31 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     }
     // a mission's tasks: all of them (one mission's runs), filtered here
     if (mission_id) {
-      const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent })}`);
+      const r = await apiGet(deps, `/tasks${qs({ slim: "true", assignTo: agent })}`);
       if (!r.ok) return apiError(r, "Listing tasks");
       const words = (text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-      const all = ((r.data as TaskRow[]) ?? [])
+      // the mission's tasks under every filter but status (the counts), then the status
+      const scope = ((r.data as TaskRow[]) ?? [])
         .filter((t) => t.missionId === mission_id && (!group || t.group === group) && words.every((w) => t.title.toLowerCase().includes(w))
-          && (!since || (t.updatedAt ?? t.createdAt ?? "") >= since))
+          && (!since || (t.updatedAt ?? t.createdAt ?? "") >= since));
+      const counts = computeTaskFacets(scope, { status: status ? [status] : null });
+      const all = scope.filter((t) => !status || t.status === status)
         .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
       const start = c.o ?? 0;
       const items = all.slice(start, start + n).map(summarize);
       const next = start + n < all.length ? encodeCursor({ o: start + n }) : null;
-      return ok(`${all.slice(start, start + n).map(taskLine).join("\n") || `No tasks for mission ${mission_id}.`}${next ? `\n(more: cursor ${next})` : ""}`, { items, next_cursor: next, total: all.length });
+      return ok(`${start === 0 ? `${taskCountsLine(counts)}\n` : ""}${all.slice(start, start + n).map(taskLine).join("\n") || `No tasks for mission ${mission_id}.`}${next ? `\n(more: cursor ${next})` : ""}`,
+        { items, next_cursor: next, total: all.length, ...(start === 0 ? { counts: countsOut(counts) } : {}) });
     }
-    const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent, group, limit: n, updatedSince: since, ...(text ? { q: text } : { cursor: c.u }) })}`);
+    // a search pages by its own cursor (the position in the ranked results), a list by [updatedAt, id]
+    const first = !c.u;
+    const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent, group, limit: n, updatedSince: since, ...(text ? { q: text } : {}), cursor: c.u, ...(first ? { counts: "true" } : {}) })}`);
     if (!r.ok) return apiError(r, "Listing tasks");
-    const data = r.data as { tasks?: TaskRow[]; nextCursor?: string | null; hasMore?: boolean };
+    const data = r.data as { tasks?: TaskRow[]; nextCursor?: string | null; hasMore?: boolean; total?: number; counts?: TaskFacets };
     const items = (data.tasks ?? []).map(summarize);
-    const next = !text && data.hasMore && data.nextCursor ? encodeCursor({ u: data.nextCursor }) : null;
-    return ok(`${(data.tasks ?? []).map(taskLine).join("\n") || "No tasks match."}${next ? `\n(more: cursor ${next})` : ""}`, { items, next_cursor: next });
+    const next = data.hasMore && data.nextCursor ? encodeCursor({ u: data.nextCursor }) : null;
+    return ok(`${data.counts ? `${taskCountsLine(data.counts)}\n` : ""}${(data.tasks ?? []).map(taskLine).join("\n") || "No tasks match."}${next ? `\n(more: cursor ${next})` : ""}`,
+      { items, next_cursor: next, ...(data.counts ? { total: data.counts.total, counts: countsOut(data.counts) } : {}) });
   });
 
   tool("tasks", "polpo_task_get", {
@@ -214,6 +317,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     outputSchema: {
       task: looseObject,
       failure: failureShape.optional(),
+      not_reached: notReachedShape.optional(),
       dependencies: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() }).passthrough()).optional()
         .describe("The tasks it depends on (their results reach its prompt; it reads them in full with task_result / dependency_results)"),
       runs: z.array(looseObject).describe("Where and with what each run executed: engine (polpo, claude-code, codex, opencode), model, auth kind, computer (id, kind, provider, VM id), sandbox, egress, session (resumed, bootstrapMs), cost (harnessUsd, modelUsd, tokens), budgetUsd, status, duration; newest last"),
@@ -232,6 +336,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     }
     const res = t.result;
     const failure = failureOf(t);
+    const skip = notReachedOf(t);
     // every run's total: the API's (it recovers runs dropped past the latest 20), else from the runs
     const cost: TaskCost = t.cost && "perRun" in t.cost ? t.cost : computeTaskCost(t);
     let dependencies: Array<{ id: string; title: string; status: string; failure?: TaskFailure }> = [];
@@ -240,11 +345,12 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       const rows = all.ok && Array.isArray(all.data) ? (all.data as TaskRow[]) : [];
       dependencies = t.dependsOn.map((d) => {
         const found = rows.find((x) => x.id === d) ?? rows.find((x) => x.title === d && (t.missionId ? x.missionId === t.missionId : x.group === t.group));
-        return found ? { id: found.id, title: found.title, status: found.status, ...(found.failure ? { failure: found.failure } : {}) } : { id: d, title: d, status: "missing" };
+        return found ? { id: found.id, title: found.title, status: taskStatusText(found), ...(found.failure ? { failure: found.failure } : {}) } : { id: d, title: d, status: "missing" };
       });
     }
     const lines = [
-      `${t.id} [${t.status}${t.phase ? `/${t.phase}` : ""}] ${t.title}`,
+      `${t.id} [${skip ? "not reached" : t.status}${t.phase && !skip ? `/${t.phase}` : ""}] ${t.title}`,
+      ...(skip ? [`${taskSkipLabel(skip)}${skip.answer ? ` (answer: ${skip.answer})` : ""}: closed without running (status done, but no work was done)`] : []),
       `agent: ${t.assignTo ?? "-"}${t.group ? ` · group: ${t.group}` : ""}${t.missionId ? ` · mission: ${t.missionId}` : ""}`,
       `retries: ${t.retries ?? 0}/${t.maxRetries ?? "-"}${t.sideEffects ? " · side effects" : ""}`,
       ...(dependencies.length ? [`depends on: ${dependencies.map((d) => `${d.id} [${d.status}] ${short(d.title, 60)}`).join(", ")}`] : []),
@@ -252,6 +358,8 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(t.requestedBy ? [`for: ${t.requestedBy}`] : []),
       ...(t.origin ? [`started by trigger ${t.origin.triggerName ?? t.origin.triggerId} [${t.origin.triggerId}], delivery ${t.origin.deliveryId} (polpo_trigger_deliveries)`] : []),
       ...(t.toolScope ? [`tools: ${describeTaskToolScope(t.toolScope)}${t.toolScopeStale?.length ? ` · stale: ${t.toolScopeStale.join("; ")}` : ""}`] : []),
+      ...(t.sandbox?.computer ? [`computer: ${t.sandbox.computer} (chosen for this task)`] : []),
+      engineOverrideLine(t.engineOverride),
       `created ${t.createdAt ?? "?"} · updated ${t.updatedAt ?? "?"}`,
       "",
       short(t.description, 2000),
@@ -259,6 +367,8 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
         + `${res.assessment ? ` · assessment: ${res.assessment.passed ? "passed" : "not passed"}${res.assessment.globalScore !== undefined ? ` (${res.assessment.globalScore})` : ""}` : ""}`,
       ...(res.assessment?.feedback ? [`feedback: ${short(res.assessment.feedback, 600)}`] : []),
       ...(res.stdout ? [`output: ${short(res.stdout, 1500)}`] : [])] : []),
+      ...(t.approvals?.length ? ["", "approval gates (the latest resolution and its note reach the tasks that depend on it):",
+        ...t.approvals.map((a) => `- ${a.gateName}: ${a.status}${a.resolvedBy ? ` by ${a.resolvedBy}` : ""}${a.resolvedAt ? ` at ${a.resolvedAt}` : ""}${a.note ? ` — note: ${short(a.note, 1500)}` : ""}`)] : []),
       ...(t.outcomes?.length ? ["", "outcomes:", ...t.outcomes.map((o) => `- ${o.type ?? "?"}: ${o.label ?? ""} ${o.path ?? o.url ?? short(o.text, 120)}`)] : []),
       ...(t.runs?.length ? ["", describeTaskCost(cost), "", "runs (where and with what):", ...t.runs.map((r) => `- ${describeTaskRun(r)}`)] : []),
       ...(recent.length ? ["", "recent activity:", ...recent.map(activityLine)] : []),
@@ -266,6 +376,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     return ok(lines.join("\n"), {
       task: t as Record<string, unknown>,
       ...(failure ? { failure } : {}),
+      ...(skip ? { not_reached: skip } : {}),
       ...(dependencies.length ? { dependencies } : {}),
       runs: (t.runs ?? []) as unknown as Array<Record<string, unknown>>,
       ...(t.runs?.length ? { cost: cost as unknown as Record<string, unknown> } : {}),
@@ -289,12 +400,16 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       max_duration_minutes: z.number().positive().max(24 * 60).optional().describe("Stop it after this many minutes"),
       side_effects: z.boolean().optional().describe("true if it does something irreversible (sends, pays, deletes): it is then never retried automatically"),
       draft: z.boolean().optional().describe("true to create it without starting it (polpo_task_update with start: true starts it)"),
+      computer: computerInput,
+      ...engineOverrideInput,
       ...toolScopeInput,
     },
     outputSchema: { task: looseObject },
     annotations: WRITE,
-  }, async ({ max_retries, max_duration_minutes, side_effects, connectors, connector_tools, allowed_tools, ...rest }) => {
+  }, async ({ max_retries, max_duration_minutes, side_effects, computer, effort, model, connectors, connector_tools, allowed_tools, ...rest }) => {
+    const engineOverride = engineOverrideFromArgs({ effort, model });
     const toolScope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
+    const sandbox = sandboxFromArgs(computer);
     const missing = await unknownAgents(deps, [rest.assignTo]);
     if (missing) return fail(missing);
     const r = await apiSend(deps, "POST", "/tasks", {
@@ -303,21 +418,25 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(max_duration_minutes !== undefined ? { maxDuration: Math.round(max_duration_minutes * 60_000) } : {}),
       ...(side_effects !== undefined ? { sideEffects: side_effects } : {}),
       ...(toolScope ? { toolScope } : {}),
+      ...(sandbox ? { sandbox } : {}),
+      ...(engineOverride ? { engineOverride } : {}),
     });
     if (!r.ok) {
       if (r.code === "INVALID_TOOL_SCOPE") return apiError(r, "Creating the task", TOOL_SCOPE_HINT);
+      if (r.code === "INVALID_COMPUTER") return apiError(r, "Creating the task", COMPUTER_HINT);
+      if (r.code === "INVALID_ENGINE_OVERRIDE") return apiError(r, "Creating the task", ENGINE_OVERRIDE_HINT);
       if (r.status === 409) return fail(`${r.error}: give it another title, or use the existing task (polpo_tasks_list with text).`);
       if (r.code === "UNKNOWN_DEPENDENCY") return apiError(r, "Creating the task", "Find the ids with polpo_tasks_list; a task waits for every task in dependsOn.");
       if (/agent/i.test(r.error)) return apiError(r, "Creating the task", "Check the agent's name with polpo_agents_list.");
       return apiError(r, "Creating the task");
     }
     const t = r.data as FullTask;
-    return ok(`Created task ${t.id} [${t.status}] ${t.title} → ${t.assignTo}${t.toolScope ? ` (tools ${describeTaskToolScope(t.toolScope)})` : ""}. Follow it with polpo_task_wait.`, { task: r.data as Record<string, unknown> });
+    return ok(`Created task ${t.id} [${t.status}] ${t.title} → ${t.assignTo}${t.sandbox?.computer ? ` on ${t.sandbox.computer}` : ""}${t.engineOverride ? ` (engine override: ${describeTaskEngineOverride(t.engineOverride)})` : ""}${t.toolScope ? ` (tools ${describeTaskToolScope(t.toolScope)})` : ""}. Follow it with polpo_task_wait.`, { task: r.data as Record<string, unknown> });
   });
 
   tool("tasks", "polpo_task_update", {
     title: "Update a task",
-    description: "Change a task's description, agent, retries, side-effects flag or tool scope (connectors, connector_tools, allowed_tools; inherit_tools drops it), or start a draft. Only the fields given change; "
+    description: "Change a task's description, agent, retries, side-effects flag, computer (default_computer goes back to the agent's default), engine override (effort and/or model for this task only; inherit_engine goes back to the agent's) or tool scope (connectors, connector_tools, allowed_tools; inherit_tools drops it), or start a draft. Only the fields given change; "
       + "the result lists what changed. A running task keeps its current run: use polpo_task_direct to steer it.",
     inputSchema: {
       id: z.string().min(1).describe("The task's id"),
@@ -326,12 +445,17 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       max_retries: z.number().int().min(0).max(10).optional().describe("Retries after a failure"),
       side_effects: z.boolean().optional().describe("Whether it does something irreversible"),
       start: z.boolean().optional().describe("true to start a draft task (it becomes pending)"),
+      computer: computerInput,
+      default_computer: z.boolean().optional().describe("true to drop the task's own computer: it runs on its agent's default computer again"),
+      ...engineOverrideInput,
+      inherit_engine: z.boolean().optional().describe("true to drop the task's engine override: its runs use the agent's effort and model again"),
       ...toolScopeInput,
       inherit_tools: z.boolean().optional().describe("true to drop the task's tool scope: it uses everything its agent has again"),
     },
     outputSchema: { task: looseObject, changed: z.array(z.string()) },
     annotations: UPDATE,
-  }, async ({ id, description, assignTo, max_retries, side_effects, start, connectors, connector_tools, allowed_tools, inherit_tools }) => {
+  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
+    const sandbox = default_computer ? null : sandboxFromArgs(computer);
     // any of connectors / connector_tools / allowed_tools replaces the task's whole tool scope
     const toolScope = inherit_tools ? null : toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
     const before = await loadTask(deps, id);
@@ -344,12 +468,16 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(side_effects !== undefined ? { sideEffects: side_effects } : {}),
       ...(start ? { status: "pending" } : {}),
       ...(toolScope !== undefined ? { toolScope } : {}),
+      // only the computer changes: the task's other sandbox settings stay
+      ...(sandbox !== undefined ? { sandbox: withComputer(before.task.sandbox, sandbox?.computer) } : {}),
+      // effort / model change only what is given (the other stays); inherit_engine drops both
+      ...(inherit_engine ? { engineOverride: null } : engineOverrideFromArgs({ effort, model }, before.task.engineOverride) ? { engineOverride: engineOverrideFromArgs({ effort, model }, before.task.engineOverride) } : {}),
     };
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, connectors, connector_tools, allowed_tools, inherit_tools.");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
     const missing = await unknownAgents(deps, [assignTo]);
     if (missing) return fail(missing);
     const r = await apiSend(deps, "PATCH", `/tasks/${enc(id)}`, body);
-    if (!r.ok) return apiError(r, `Updating task ${id}`, r.code === "INVALID_TOOL_SCOPE" ? TOOL_SCOPE_HINT : /agent/i.test(r.error) ? "Check the agent's name with polpo_agents_list." : undefined);
+    if (!r.ok) return apiError(r, `Updating task ${id}`, r.code === "INVALID_TOOL_SCOPE" ? TOOL_SCOPE_HINT : r.code === "INVALID_COMPUTER" ? COMPUTER_HINT : r.code === "INVALID_ENGINE_OVERRIDE" ? ENGINE_OVERRIDE_HINT : /agent/i.test(r.error) ? "Check the agent's name with polpo_agents_list." : undefined);
     const after = (r.data ?? {}) as FullTask;
     const fields: Array<[string, unknown, unknown]> = [
       ["description", before.task.description, after.description], ["assignTo", before.task.assignTo, after.assignTo],
@@ -358,6 +486,8 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     ];
     const changed = fields.filter(([, a, b]) => b !== undefined && JSON.stringify(a) !== JSON.stringify(b)).map(([k]) => k);
     if (toolScope !== undefined && JSON.stringify(before.task.toolScope ?? null) !== JSON.stringify(after.toolScope ?? null)) changed.push("toolScope");
+    if (sandbox !== undefined && (before.task.sandbox?.computer ?? null) !== (after.sandbox?.computer ?? null)) changed.push("computer");
+    if (JSON.stringify(before.task.engineOverride ?? null) !== JSON.stringify(after.engineOverride ?? null)) changed.push("engineOverride");
     return ok(changed.length ? `Updated ${id}: ${changed.join(", ")}.` : `Nothing changed on ${id} (the values were the same).`, { task: after as Record<string, unknown>, changed });
   });
 
@@ -397,6 +527,53 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     return ok(`Stopped task ${id} (was ${t.task.status}).`, { id, killed: true, previous_status: t.task.status });
   });
 
+  tool("tasks", "polpo_task_pause", {
+    title: "Pause a task",
+    description: "Pause a pending, assigned or running task until someone resumes it (polpo_task_resume): it is not scheduled, its mission stays "
+      + "active without completing and tasks that depend on it wait. A running task's run is stopped but not failed: its session is kept and "
+      + "resuming continues it where it was. Give the reason: it is recorded on the task with who paused it and when.",
+    inputSchema: {
+      id: z.string().min(1).describe("The task's id"),
+      reason: z.string().max(2000).optional().describe("Why it is paused (shown on the task, and told to the agent when it resumes)"),
+    },
+    outputSchema: { id: z.string(), status: z.string(), previous_status: z.string(), stopped_run: z.boolean(), pause: pauseShape.optional() },
+    annotations: WRITE,
+  }, async ({ id, reason }) => {
+    const t = await loadTask(deps, id);
+    if (!t.ok) return t.status === 404 ? notFound(id) : apiError(t, `Reading task ${id}`);
+    if (t.task.status === "paused") return fail(`Task ${id} is already paused${t.task.pause?.reason ? ` (${t.task.pause.reason})` : ""}: resume it with polpo_task_resume.`);
+    if (!["pending", "assigned", "in_progress"].includes(t.task.status)) {
+      return fail(`Task ${id} is ${t.task.status}: only pending, assigned or in-progress tasks can be paused${t.task.status === "failed" ? " (polpo_task_retry runs a failed one again)" : ""}.`);
+    }
+    const r = await apiSend(deps, "POST", `/tasks/${enc(id)}/pause`, { ...(reason?.trim() ? { reason: reason.trim() } : {}) });
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Pausing ${id}`);
+    const task = ((r.data as { task?: FullTask } | undefined)?.task ?? {}) as FullTask;
+    const stopped = !!task.pause?.runId;
+    return ok(`Paused task ${id} (was ${t.task.status})${stopped ? ": its run was stopped and will continue where it was when resumed" : ""}. Resume it with polpo_task_resume.`,
+      { id, status: "paused", previous_status: t.task.status, stopped_run: stopped, ...(task.pause ? { pause: task.pause } : {}) });
+  });
+
+  tool("tasks", "polpo_task_resume", {
+    title: "Resume a task",
+    description: "Resume a paused task: it is pending again and an agent picks it up. If its pause stopped a run, the run continues where it was "
+      + "(same session), and the agent is told it was paused and resumed, with your message if you give one.",
+    inputSchema: {
+      id: z.string().min(1).describe("The paused task's id"),
+      message: z.string().max(2000).optional().describe("Something to tell the agent as it resumes (e.g. what changed meanwhile)"),
+    },
+    outputSchema: { id: z.string(), status: z.string(), continued: z.boolean() },
+    annotations: WRITE,
+  }, async ({ id, message }) => {
+    const t = await loadTask(deps, id);
+    if (!t.ok) return t.status === 404 ? notFound(id) : apiError(t, `Reading task ${id}`);
+    if (t.task.status !== "paused") return fail(`Task ${id} is ${t.task.status}, not paused: there is nothing to resume${t.task.status === "failed" ? " (polpo_task_retry runs a failed one again)" : ""}.`);
+    const r = await apiSend(deps, "POST", `/tasks/${enc(id)}/resume`, { ...(message?.trim() ? { message: message.trim() } : {}) });
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Resuming ${id}`);
+    const continued = !!(r.data as { continued?: boolean } | undefined)?.continued;
+    return ok(`Resumed task ${id}: it is pending again${continued ? " and its stopped run continues where it was" : ""}. Follow it with polpo_task_wait.`,
+      { id, status: "pending", continued });
+  });
+
   tool("tasks", "polpo_task_delete", {
     title: "Delete a task",
     description: "Delete a task and its record (result, activity) for good. A running task must be stopped first (polpo_task_kill). "
@@ -429,7 +606,10 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       mode: z.enum(["auto", "steer", "follow_up", "continue"]).optional().describe("auto (default), steer a running task, follow_up after the current step, continue a finished task"),
       confirm_side_effects: z.boolean().optional().describe("For a task with side effects: true to allow continuing it, after the person agreed"),
     },
-    outputSchema: { action: z.string(), direction: looseObject },
+    outputSchema: {
+      action: z.string(), direction: looseObject,
+      reopened_mission: z.object({ id: z.string(), name: z.string(), previous_status: z.string() }).optional(),
+    },
     annotations: WRITE,
   }, async ({ id, message, mode, confirm_side_effects }) => {
     const r = await apiSend(deps, "POST", `/tasks/${enc(id)}/directions`, { message, mode: mode ?? "auto", ...(confirm_side_effects !== undefined ? { confirmSideEffects: confirm_side_effects } : {}) });
@@ -438,8 +618,16 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       if (r.status === 409) return fail(`The task cannot take this direction now: ${r.error}.${/side.?effect/i.test(r.error) ? " Ask the person, then call again with confirm_side_effects: true." : " Check its status with polpo_task_get."}`);
       return apiError(r, `Sending the direction to ${id}`);
     }
-    const d = r.data as { action: string; direction: Record<string, unknown> };
-    return ok(`Direction sent to ${id} (${d.action}).`, { action: d.action, direction: d.direction });
+    const d = r.data as { action: string; direction: Record<string, unknown>; reopenedMission?: { id: string; name: string; prevStatus: string } };
+    const reopened = d.reopenedMission;
+    return ok(
+      `Direction sent to ${id} (${d.action}).`
+        + (reopened ? ` Its mission "${reopened.name}" was ${reopened.prevStatus} and is active again while the task runs: it closes again when its tasks end.` : ""),
+      {
+        action: d.action, direction: d.direction,
+        ...(reopened ? { reopened_mission: { id: reopened.id, name: reopened.name, previous_status: reopened.prevStatus } } : {}),
+      },
+    );
   });
 
   tool("tasks", "polpo_task_wait", {

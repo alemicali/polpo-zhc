@@ -46,6 +46,7 @@ vi.mock("@polpo-ai/react", async (importOriginal) => {
   };
 });
 vi.mock("@/hooks/use-computers", () => ({ useComputers: () => ({ computers: [] }) }));
+vi.mock("@/hooks/use-pending-approvals", () => ({ usePendingApprovals: () => ({ pending: [], refetch: () => {} }) }));
 
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { TooltipProvider } from "../src/components/ui/tooltip";
@@ -211,6 +212,91 @@ describe("task page header and Details tab", () => {
   });
 });
 
+describe("the tab the page opens on", () => {
+  const activeTab = () => qa("[role=tab]").find((t) => t.getAttribute("data-state") === "active")?.textContent?.trim();
+
+  test("a running task opens on Execution", async () => {
+    store.task = makeTask({ status: "in_progress", failure: undefined });
+    await renderAt("/tasks/task-123456789abc");
+    expect(activeTab()).toBe("Execution");
+    expect(q("[data-testid=task-execution-tab]")).not.toBeNull();
+  });
+
+  test.each(["pending", "assigned", "review", "done", "failed", "paused", "awaiting_approval", "draft"] as const)("a %s task opens on Details", async (status) => {
+    store.task = makeTask({ status, failure: undefined });
+    await renderAt("/tasks/task-123456789abc");
+    expect(activeTab()).toBe("Details");
+  });
+
+  test("a tab in the link wins over the status", async () => {
+    store.task = makeTask({ status: "in_progress", failure: undefined });
+    await renderAt("/tasks/task-123456789abc?tab=details");
+    expect(activeTab()).toBe("Details");
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    store.task = makeTask({ status: "done", failure: undefined });
+    await renderAt("/tasks/task-123456789abc?tab=execution");
+    expect(activeTab()).toBe("Execution");
+  });
+
+  test("a status change while the page is open does not move the reader", async () => {
+    store.task = makeTask({ status: "in_progress", failure: undefined });
+    await renderAt("/tasks/task-123456789abc");
+    expect(activeTab()).toBe("Execution");
+    await act(async () => { store.task = makeTask({ status: "done", failure: undefined }); store.bump(); });
+    await flush();
+    expect(activeTab()).toBe("Execution");
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    store.task = makeTask({ status: "pending", failure: undefined });
+    await renderAt("/tasks/task-123456789abc");
+    expect(activeTab()).toBe("Details");
+    await act(async () => { store.task = makeTask({ status: "in_progress", failure: undefined }); store.bump(); });
+    await flush();
+    expect(activeTab()).toBe("Details");
+    // a tab the reader picks stays picked as well
+    await openTab("Execution");
+    await act(async () => { store.task = makeTask({ status: "done", failure: undefined }); store.bump(); });
+    await flush();
+    expect(activeTab()).toBe("Execution");
+  });
+
+  test("the tab bar never scrolls vertically (sideways only, on a narrow screen)", async () => {
+    await renderAt("/tasks/task-123456789abc");
+    const bar = q("[data-testid=task-tabs-list]")!;
+    expect(bar.getAttribute("role")).toBe("tablist");
+    expect(bar.className).toContain("overflow-y-hidden");
+    expect(bar.className).toContain("overflow-x-auto");
+    expect(bar.className).toContain("shrink-0");
+    expect(bar.className).not.toMatch(/(^|\s)overflow-(auto|scroll|y-auto|y-scroll)(\s|$)/);
+  });
+});
+
+describe("a task a decision left out", () => {
+  test("shows Not reached (not done) with the decision that chose another branch", async () => {
+    store.task = makeTask({
+      status: "done", failure: undefined, runs: [],
+      result: { exitCode: 0, stdout: 'Skipped: the decision "route" took the branch "support" (decision: support (0.81))', stderr: "", duration: 0,
+        skipped: { reason: "decision", node: "route", branch: "support", answer: "decision: support (0.81)", confidence: 0.81 } },
+    });
+    await renderAt("/tasks/task-123456789abc");
+    const badge = q("[data-testid=task-status-badge]")!;
+    expect(badge.textContent).toBe("Not reached");
+    expect(badge.getAttribute("title")).toBe("Decision route chose support");
+    expect(badge.className).not.toContain("text-success");
+    expect(text("[data-testid=task-not-reached]")).toContain("Decision route chose support");
+    expect(text("[data-testid=task-overview]")).not.toMatch(/\bDone\b/);
+  });
+
+  test("a task skipped before the marker existed is recognised from its result text", async () => {
+    store.task = makeTask({ status: "done", failure: undefined, runs: [], result: { exitCode: 0, stdout: 'Skipped: the decision "route" took no branch (no answer)', stderr: "", duration: 0 } });
+    await renderAt("/tasks/task-123456789abc");
+    expect(text("[data-testid=task-status-badge]")).toBe("Not reached");
+    expect(text("[data-testid=task-not-reached]")).toContain("Decision route chose no branch");
+  });
+});
+
 describe("Execution tab", () => {
   test("steer / continue lives only in Execution; the Log view is the event list", async () => {
     await renderAt("/tasks/task-123456789abc");
@@ -276,7 +362,8 @@ describe("Execution → Chat", () => {
     const view = q("[data-testid=task-chat-view]")!;
     const users = qa("[data-testid=task-chat-user]");
     expect(users.map((u) => u.getAttribute("data-kind"))).toEqual(["prompt", "steer"]);
-    expect(users[0]!.querySelector("[data-testid=chat-user-bubble]")!.textContent).toContain("Make **the test suite** green again.");
+    // the prompt is the user's text: Markdown once the renderer has loaded, plain text until then
+    expect(users[0]!.querySelector("[data-testid=chat-user-bubble]")!.textContent).toMatch(/Make (\*\*)?the test suite(\*\*)? green again\./);
     expect(users[1]!.textContent).toContain("Use vitest, not jest");
     // the chat's tool grouping line, failures counted
     const group = view.querySelector("[data-testid=tool-call-group-line]")!;

@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -6,80 +7,30 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   ShieldCheck,
   ShieldAlert,
-  ShieldX,
-  Clock,
   CheckCircle2,
   XCircle,
   Loader2,
   RefreshCw,
   Search,
-  Timer,
-  User,
-  FileText,
-  MessageSquare,
-  ThumbsUp,
-  ThumbsDown,
 } from "lucide-react";
 import { useApprovals } from "@polpo-ai/react";
-import type { ApprovalRequest, ApprovalStatus } from "@polpo-ai/react";
+import type { ApprovalRequest } from "@polpo-ai/react";
 import { useAsyncAction } from "@/hooks/use-polpo";
-import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { StatValue } from "@/components/shared/stat-value";
-import { JsonBlock } from "@/components/json-block";
+import { ApprovalCard } from "@/components/approvals/approval-card";
 
-// ── Status styling ──
-
-const approvalStatusConfig: Record<
-  ApprovalStatus,
-  { icon: React.ElementType; color: string; bg: string; label: string; ring: string }
-> = {
-  pending: {
-    icon: Clock,
-    color: "text-warning",
-    bg: "bg-warning/10",
-    label: "Pending",
-    ring: "ring-warning/30",
-  },
-  approved: {
-    icon: CheckCircle2,
-    color: "text-success",
-    bg: "bg-success/10",
-    label: "Approved",
-    ring: "ring-success/30",
-  },
-  rejected: {
-    icon: XCircle,
-    color: "text-destructive",
-    bg: "bg-destructive/10",
-    label: "Rejected",
-    ring: "ring-destructive/30",
-  },
-  timeout: {
-    icon: Timer,
-    color: "text-muted-foreground",
-    bg: "bg-muted-foreground/10",
-    label: "Timed Out",
-    ring: "ring-muted-foreground/30",
-  },
-};
+/** Words of a request's payload snapshot to search in (task title, group). */
+function payloadWords(a: ApprovalRequest): string {
+  const p = a.payload as { task?: { title?: unknown; group?: unknown; assignTo?: unknown } } | null | undefined;
+  const t = p && typeof p === "object" ? p.task : undefined;
+  return t ? [t.title, t.group, t.assignTo].filter((x) => typeof x === "string").join(" ").toLowerCase() : "";
+}
 
 // ── Stat card ──
 
@@ -123,258 +74,45 @@ function StatCard({
   );
 }
 
-// ── Approval action dialog ──
-
-function RejectDialog({
-  open,
-  onOpenChange,
-  onConfirm,
-  submitting,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onConfirm: (feedback: string) => void;
-  submitting: boolean;
-}) {
-  const [feedback, setFeedback] = useState("");
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md bg-popover/95 backdrop-blur-surface border-border/40">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-sm">
-            <ShieldX className="h-4 w-4 text-destructive" />
-            Reject Approval Request
-          </DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3 pt-2">
-          <div>
-            <label className="text-label text-muted-foreground">
-              Feedback (required)
-            </label>
-            <Textarea
-              className="mt-1 text-sm min-h-[100px] resize-none"
-              placeholder="Explain why this request is being rejected..."
-              value={feedback}
-              onChange={(e) => setFeedback(e.target.value)}
-              autoFocus
-            />
-          </div>
-          <div className="flex gap-2 justify-end">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-              disabled={submitting}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                onConfirm(feedback);
-                setFeedback("");
-              }}
-              disabled={!feedback.trim() || submitting}
-            >
-              {submitting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <ThumbsDown className="h-3.5 w-3.5" />
-              )}
-              Reject
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ── Approval card ──
-
-function ApprovalCard({
-  request,
-  onApprove,
-  onReject,
-  disabled,
-}: {
-  request: ApprovalRequest;
-  onApprove: (id: string) => void;
-  onReject: (id: string) => void;
-  disabled?: boolean;
-}) {
-  const cfg = approvalStatusConfig[request.status];
-  const StatusIcon = cfg.icon;
-  const isPending = request.status === "pending";
-
-  return (
-    <Card className={cn(
-      "transition-all bg-card/80 backdrop-blur-surface border-border/40",
-      isPending && "ring-1 ring-warning/20 glow-warning",
-    )}>
-      <CardContent className="p-4">
-        <div className="flex items-start gap-3">
-          {/* Status badge */}
-          <div className={cn(
-            "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl backdrop-blur-surface",
-            cfg.bg,
-            isPending && "animate-pulse"
-          )}>
-            <StatusIcon className={cn("h-5 w-5", cfg.color)} />
-          </div>
-
-          {/* Content */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm font-semibold">{request.gateName}</span>
-              <Badge
-                variant="outline"
-                className={cn("text-micro px-1.5 py-0", cfg.color)}
-              >
-                {cfg.label}
-              </Badge>
-              {request.gateId !== request.gateName && (
-                <span className="text-micro font-mono text-muted-foreground">
-                  {request.gateId}
-                </span>
-              )}
-            </div>
-
-            {/* Metadata row */}
-            <div className="flex items-center gap-3 mt-1.5 flex-wrap">
-              {request.taskId && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Badge variant="secondary" className="text-micro gap-1 px-1.5 py-0 cursor-help">
-                      <FileText className="h-2 w-2" />
-                      Task {request.taskId.slice(0, 8)}
-                    </Badge>
-                  </TooltipTrigger>
-                  <TooltipContent className="text-xs font-mono">{request.taskId}</TooltipContent>
-                </Tooltip>
-              )}
-              {request.missionId && (
-                <Badge variant="secondary" className="text-micro gap-1 px-1.5 py-0">
-                  Mission {request.missionId.slice(0, 8)}
-                </Badge>
-              )}
-              <span className="text-micro text-muted-foreground flex items-center gap-1">
-                <Clock className="h-2.5 w-2.5" />
-                Requested {formatDistanceToNow(new Date(request.requestedAt), { addSuffix: true })}
-              </span>
-            </div>
-
-            {/* Resolution info */}
-            {!!request.resolvedAt && (
-              <div className="flex items-center gap-3 mt-1 flex-wrap">
-                {request.resolvedBy && (
-                  <span className="text-micro text-muted-foreground flex items-center gap-1">
-                    <User className="h-2.5 w-2.5" />
-                    {request.resolvedBy}
-                  </span>
-                )}
-                <span className="text-micro text-muted-foreground">
-                  Resolved {formatDistanceToNow(new Date(request.resolvedAt), { addSuffix: true })}
-                </span>
-              </div>
-            )}
-
-            {/* Note */}
-            {request.note && (
-              <div className="flex items-start gap-1.5 mt-2 bg-muted/30 rounded-md px-2.5 py-2">
-                <MessageSquare className="h-3 w-3 text-muted-foreground mt-0.5 shrink-0" />
-                <p className="text-xs text-muted-foreground">{request.note}</p>
-              </div>
-            )}
-
-            {/* Payload preview */}
-            {request.payload != null && (
-              <details className="mt-2 group/payload">
-                <summary className="text-micro text-muted-foreground cursor-pointer hover:text-foreground transition-colors">
-                  View payload
-                </summary>
-                <JsonBlock
-                  data={request.payload}
-                  className="text-micro leading-relaxed font-mono bg-muted/30 rounded-md p-2 mt-1 whitespace-pre-wrap overflow-x-auto max-h-40 overflow-y-auto border border-border/20"
-                />
-              </details>
-            )}
-          </div>
-
-          {/* Actions (pending only) */}
-          {isPending && (
-            <div className="flex flex-col gap-1.5 shrink-0">
-              <Button
-                size="sm"
-                className="h-8 gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground"
-                disabled={disabled}
-                onClick={() => onApprove(request.id)}
-              >
-                {disabled ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ThumbsUp className="h-3.5 w-3.5" />}
-                Approve
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
-                disabled={disabled}
-                onClick={() => onReject(request.id)}
-              >
-                <ThumbsDown className="h-3.5 w-3.5" />
-                Reject
-              </Button>
-            </div>
-          )}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
 // ── Main page ──
 
 export function ApprovalsPage() {
   const { approvals, pending, approve, reject, refetch, loading } = useApprovals();
   const [search, setSearch] = useState("");
   const [tab, setTab] = useState<"pending" | "all" | "approved" | "rejected">("pending");
-  const [rejectTarget, setRejectTarget] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [searchParams] = useSearchParams();
+  // /approvals?request=<id>: a link from a notification, the task page or the chat.
+  const focusId = searchParams.get("request");
   const [handleRefresh, isRefreshing] = useAsyncAction(async () => {
     await refetch();
   });
 
-  const handleApprove = async (id: string) => {
-    setSubmitting(true);
+  const handleApprove = async (id: string, note?: string) => {
     try {
-      await approve(id, { resolvedBy: "ui-operator" });
-      toast.success("Request approved");
+      await approve(id, { resolvedBy: "ui-operator", ...(note ? { note } : {}) });
+      toast.success(note ? `Approved: ${note.length > 60 ? `${note.slice(0, 60)}…` : note}` : "Request approved");
     } catch (e) {
       toast.error(`Approval failed: ${(e as Error).message}`);
-    } finally {
-      setSubmitting(false);
     }
   };
 
-  const handleReject = async (feedback: string) => {
-    if (!rejectTarget) return;
-    setSubmitting(true);
+  const handleReject = async (id: string, feedback: string) => {
     try {
-      await reject(rejectTarget, feedback, "ui-operator");
-      toast.success("Request rejected");
-      setRejectTarget(null);
+      await reject(id, feedback, "ui-operator");
+      toast.success("Rejected: the agent gets your note");
     } catch (e) {
       toast.error(`Rejection failed: ${(e as Error).message}`);
-    } finally {
-      setSubmitting(false);
     }
   };
 
   // Filtered list
   const filtered = useMemo(() => {
     let list = approvals;
+    const focused = focusId ? approvals.find((a) => a.id === focusId) : undefined;
+    if (focused && !search) {
+      const rest = approvals.filter((a) => a.id !== focusId && (tab === "all" || a.status === "pending"));
+      return [focused, ...rest.sort((a, b) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime())];
+    }
     if (tab === "pending") list = list.filter((a) => a.status === "pending");
     else if (tab === "approved") list = list.filter((a) => a.status === "approved");
     else if (tab === "rejected") list = list.filter((a) => a.status === "rejected" || a.status === "timeout");
@@ -388,14 +126,15 @@ export function ApprovalsPage() {
           (a.taskId ?? "").toLowerCase().includes(q) ||
           (a.missionId ?? "").toLowerCase().includes(q) ||
           (a.note ?? "").toLowerCase().includes(q) ||
-          (a.resolvedBy ?? "").toLowerCase().includes(q)
+          (a.resolvedBy ?? "").toLowerCase().includes(q) ||
+          payloadWords(a).includes(q)
       );
     }
 
     return list.sort(
       (a, b) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime()
     );
-  }, [approvals, tab, search]);
+  }, [approvals, tab, search, focusId]);
 
   // Counts for tabs
   const counts = useMemo(() => ({
@@ -534,27 +273,20 @@ export function ApprovalsPage() {
         </Card>
       ) : (
         <ScrollArea className="flex-1 min-h-0">
-          <div className="space-y-2 pr-1 pb-bottom-nav sm:pr-4 lg:pb-0">
+          <div className="mx-auto max-w-4xl space-y-3 pr-1 pb-bottom-nav sm:pr-4 lg:pb-0">
             {filtered.map((req) => (
               <ApprovalCard
                 key={req.id}
                 request={req}
                 onApprove={handleApprove}
-                onReject={(id) => setRejectTarget(id)}
-                disabled={submitting}
+                onReject={handleReject}
+                highlighted={req.id === focusId}
               />
             ))}
           </div>
         </ScrollArea>
       )}
 
-      {/* ── Reject dialog ── */}
-      <RejectDialog
-        open={rejectTarget !== null}
-        onOpenChange={(open) => { if (!open) setRejectTarget(null); }}
-        onConfirm={handleReject}
-        submitting={submitting}
-      />
     </div>
   );
 }

@@ -41,13 +41,59 @@ function compactText(value: unknown, limit: number): string {
   return `${normalized.slice(0, edge)} ... [truncated] ... ${normalized.slice(-edge)}`;
 }
 
+/**
+ * What an image costs in the prompt. Providers bill images by their pixels, not by their bytes
+ * (Claude: about width×height/750, at most ~1,600 tokens once scaled to 1,568 px; OpenAI and Gemini
+ * less), so an image counts as this many tokens whatever the size of its base64 data. Counting the
+ * base64 as text made a photo of a few MB look like a million tokens: the compactor then shortened
+ * the message and the model received the text "[image]" instead of the picture.
+ */
+export const IMAGE_TOKEN_ESTIMATE = 1_600;
+
+const DATA_URL_RE = /^data:[^;,]+;base64,/;
+
+/** Whether a content part is an image (pi-ai `image` or OpenAI `image_url`). */
+export function isImagePart(part: unknown): boolean {
+  const type = (part as { type?: unknown } | null)?.type;
+  return type === "image" || type === "image_url";
+}
+
+/** Length of a value as JSON with each image's data left out, and how many images it holds. */
+function measureWithoutImageData(value: unknown): { chars: number; images: number } {
+  let images = 0;
+  let text: string;
+  try {
+    text = JSON.stringify(value, (_key, part: unknown) => {
+      if (part && typeof part === "object" && !Array.isArray(part) && isImagePart(part)) {
+        images += 1;
+        return { type: (part as { type: string }).type };
+      }
+      if (typeof part === "string" && part.length > 1_000 && DATA_URL_RE.test(part)) {
+        images += 1;
+        return "[data url]";
+      }
+      return part;
+    }) ?? "";
+  } catch {
+    text = "[unserializable]";
+  }
+  return { chars: text.length, images };
+}
+
 export function estimateMessageTokens(message: ContextMessageLike): number {
-  return Math.ceil(safeStringify(message).length / CHARS_PER_TOKEN);
+  const { chars, images } = measureWithoutImageData(message);
+  return Math.ceil(chars / CHARS_PER_TOKEN) + images * IMAGE_TOKEN_ESTIMATE;
 }
 
 export function estimateContextTokens(input: ContextEstimateInput): number {
   let chars = input.systemPrompt?.length ?? 0;
-  for (const message of input.messages) chars += safeStringify(message).length;
+  let images = 0;
+  for (const message of input.messages) {
+    const measured = measureWithoutImageData(message);
+    chars += measured.chars;
+    images += measured.images;
+  }
+  chars += images * IMAGE_TOKEN_ESTIMATE * CHARS_PER_TOKEN;
   if (input.tools?.length) {
     for (const tool of input.tools) {
       if (tool && typeof tool === "object") {

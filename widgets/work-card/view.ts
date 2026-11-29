@@ -16,6 +16,7 @@ export const STRINGS = {
     askMission: (n: string) => `How is the mission "${n}" going, and what has it cost so far?`,
     ask: "Ask about it", agent: "Agent", failed: "Failed", notRetried: "Not retried", notRetriedWhy: "a re-run would fail the same way",
     tools: "Tools", toolsRestricted: "Tools restricted", staleScope: "the agent no longer has",
+    engine: "Engine", engineOverride: "override", engineEffort: "effort", engineModel: "model",
     lastRun: "Latest run", runs: "Runs", noRuns: "Not run yet", dependsOn: "Depends on", result: "Result", outcomes: "Outcomes",
     cost: "Cost", budget: "Budget", noBudget: "No budget", overBudget: "Over budget", pausedBudget: "Paused: over budget",
     byEngine: "By engine", byAgent: "By agent", tasks: "Tasks", noTasks: "No tasks yet", runsN: (n: number) => `${n} run${n === 1 ? "" : "s"}`,
@@ -23,8 +24,12 @@ export const STRINGS = {
     of: "of", left: "left", partial: "older runs not counted", superseded: "There is a newer card for this below",
     totalCost: (n: number) => `In all, ${n} run${n === 1 ? "" : "s"}`, latest: "latest",
     kind: { model_access: "Model not enabled", auth: "Authentication", budget: "Spend limit", killed: "Stopped", assessment: "Review", error: "Error" } as Record<string, string>,
-    status: { pending: "Pending", assigned: "Assigned", in_progress: "In progress", review: "In review", done: "Done", failed: "Failed", awaiting_approval: "To approve", draft: "Draft", missing: "Missing", running: "Running", completed: "Completed", killed: "Stopped", active: "Active", paused: "Paused", cancelled: "Cancelled", scheduled: "Scheduled", recurring: "Recurring" } as Record<string, string>,
+    status: { pending: "Pending", assigned: "Assigned", in_progress: "In progress", review: "In review", done: "Done", failed: "Failed", awaiting_approval: "To approve", draft: "Draft", missing: "Missing", not_reached: "Not reached", running: "Running", completed: "Completed", killed: "Stopped", active: "Active", paused: "Paused", cancelled: "Cancelled", scheduled: "Scheduled", recurring: "Recurring" } as Record<string, string>,
     error: "Could not load the card",
+    pause: "Pause", resume: "Resume", pausedBy: (by: string | undefined, at: string) => `Paused${by ? ` by ${by}` : ""} ${at}`,
+    pausedTakeover: "Waiting for a person to take over the computer: completing the takeover resumes it.",
+    chose: (node: string, branch: string | null) => `Decision ${node} chose ${branch ?? "no branch"}`,
+    notReachedWhy: "The decision took another branch: this task was closed without running.",
   },
   it: {
     open: "Apri", refresh: "Aggiorna", updated: "Aggiornato",
@@ -32,6 +37,7 @@ export const STRINGS = {
     askMission: (n: string) => `Come sta andando la missione "${n}", e quanto è costata finora?`,
     ask: "Chiedi", agent: "Agente", failed: "Fallito", notRetried: "Non ritentato", notRetriedWhy: "un nuovo tentativo fallirebbe allo stesso modo",
     tools: "Strumenti", toolsRestricted: "Strumenti ristretti", staleScope: "l'agente non ha più",
+    engine: "Motore", engineOverride: "override", engineEffort: "ragionamento", engineModel: "modello",
     lastRun: "Ultima esecuzione", runs: "Esecuzioni", noRuns: "Non ancora eseguito", dependsOn: "Dipende da", result: "Risultato", outcomes: "Risultati",
     cost: "Costo", budget: "Budget", noBudget: "Nessun budget", overBudget: "Oltre il budget", pausedBudget: "In pausa: oltre il budget",
     byEngine: "Per motore", byAgent: "Per agente", tasks: "Task", noTasks: "Ancora nessun task", runsN: (n: number) => `${n} esecuzion${n === 1 ? "e" : "i"}`,
@@ -39,8 +45,12 @@ export const STRINGS = {
     of: "di", left: "restanti", partial: "esecuzioni più vecchie non contate", superseded: "C'è una scheda più recente più sotto",
     totalCost: (n: number) => `Totale ${n} esecuzion${n === 1 ? "e" : "i"}`, latest: "ultima",
     kind: { model_access: "Modello non abilitato", auth: "Autenticazione", budget: "Limite di spesa", killed: "Fermato", assessment: "Verifica", error: "Errore" } as Record<string, string>,
-    status: { pending: "In coda", assigned: "Assegnato", in_progress: "In corso", review: "In verifica", done: "Fatto", failed: "Fallito", awaiting_approval: "Da approvare", draft: "Bozza", missing: "Mancante", running: "In corso", completed: "Completata", killed: "Fermata", active: "Attiva", paused: "In pausa", cancelled: "Annullata", scheduled: "Programmata", recurring: "Ricorrente" } as Record<string, string>,
+    status: { pending: "In coda", assigned: "Assegnato", in_progress: "In corso", review: "In verifica", done: "Fatto", failed: "Fallito", awaiting_approval: "Da approvare", draft: "Bozza", missing: "Mancante", not_reached: "Non raggiunto", running: "In corso", completed: "Completata", killed: "Fermata", active: "Attiva", paused: "In pausa", cancelled: "Annullata", scheduled: "Programmata", recurring: "Ricorrente" } as Record<string, string>,
     error: "Non riesco a caricare la scheda",
+    pause: "Metti in pausa", resume: "Riprendi", pausedBy: (by: string | undefined, at: string) => `In pausa${by ? ` da ${by}` : ""} ${at}`,
+    pausedTakeover: "In attesa che una persona prenda il controllo del computer: completare la presa di controllo lo riprende.",
+    chose: (node: string, branch: string | null) => `La decisione ${node} ha scelto ${branch ?? "nessun ramo"}`,
+    notReachedWhy: "La decisione ha preso un altro ramo: questo task è stato chiuso senza essere eseguito.",
   },
 };
 export type Strings = typeof STRINGS.en;
@@ -62,6 +72,9 @@ export interface ViewEnv {
   onOpen?: () => void;
   onAsk?: () => void;
   onRefresh?: () => void;
+  /** Pause (pending, assigned, in progress) or resume (paused) the card's task. */
+  onPause?: () => void;
+  onResume?: () => void;
 }
 
 let env: ViewEnv = { full: false, canFullscreen: false, busy: false, superseded: false };
@@ -96,8 +109,12 @@ function formatTime(iso: string | undefined): string {
 
 const usd = (v: number | undefined) => (v === undefined || !Number.isFinite(v) ? "" : v === 0 ? "$0" : v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
 const dur = (ms: number | undefined) => (ms === undefined ? "" : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
-const tone = (s: string) => (s === "done" || s === "completed" ? "success" : s === "failed" || s === "missing" || s === "killed" ? "danger" : s === "awaiting_approval" || s === "paused" ? "warning" : ["in_progress", "assigned", "review", "running", "active"].includes(s) ? "info" : "neutral");
+const tone = (s: string) => (s === "not_reached" ? "not-reached" : s === "done" || s === "completed" ? "success" : s === "failed" || s === "missing" || s === "killed" ? "danger" : s === "awaiting_approval" || s === "paused" ? "warning" : ["in_progress", "assigned", "review", "running", "active"].includes(s) ? "info" : "neutral");
 const chip = (s: Strings, status: string, small = true) => h("span", { class: `chip${small ? " chip-sm" : ""} chip-${tone(status)}` }, s.status[status] ?? status);
+/** A task a decision node left out: its own dashed, muted chip (never the done one), the decision in the tooltip. */
+const taskChip = (s: Strings, x: Pick<CardTaskRef, "status" | "notReached">, small = true) => x.notReached
+  ? h("span", { class: `chip${small ? " chip-sm" : ""} chip-not-reached`, title: s.chose(x.notReached.node, x.notReached.branch) }, s.status.not_reached)
+  : chip(s, x.status, small);
 
 function bar(used: number, label: string, over: boolean): HTMLElement {
   const pct = Math.round(used * 100);
@@ -130,7 +147,7 @@ function failureBox(f: NonNullable<CardTaskRef["failure"]>, s: Strings): HTMLEle
 }
 
 function taskRow(x: CardTaskRef & { lastRun?: MissionCard["tasks"][number]["lastRun"]; costUsd?: number }, s: Strings): HTMLElement {
-  return h("div", { class: "row" },
+  return h("div", { class: x.notReached ? "row row-not-reached" : "row" },
     h("div", { class: "row-main" },
       h("div", {}, x.title, x.toolScoped ? h("span", { class: "chip chip-sm chip-info" }, s.toolsRestricted) : null),
       h("div", { class: "muted small marks" },
@@ -138,8 +155,9 @@ function taskRow(x: CardTaskRef & { lastRun?: MissionCard["tasks"][number]["last
         // a list row: the model with the engine's mark only (its label in the tooltip)
         x.lastRun ? modelWithEngine(x.lastRun.modelLabel, { mark: x.lastRun.engineMark, label: x.lastRun.engineLabel, kind: x.lastRun.engineKind, id: x.lastRun.engine }, { compact: true }) : null,
         h("span", {}, [x.lastRun ? x.lastRun.computer.label : "", usd(x.costUsd)].filter(Boolean).join(" · "))),
-      x.failure ? h("div", { class: "small danger-text" }, `${x.failure.reason}${x.failure.retryable ? "" : ` (${s.notRetried.toLowerCase()})`}`) : null),
-    chip(s, x.status));
+      x.failure ? h("div", { class: "small danger-text" }, `${x.failure.reason}${x.failure.retryable ? "" : ` (${s.notRetried.toLowerCase()})`}`) : null,
+      x.notReached ? h("div", { class: "small muted" }, s.chose(x.notReached.node, x.notReached.branch)) : null),
+    taskChip(s, x));
 }
 
 function header(title: string, subtitle: string, status: string, s: Strings, extra?: Child): HTMLElement {
@@ -148,9 +166,14 @@ function header(title: string, subtitle: string, status: string, s: Strings, ext
     extra, chip(s, status, false));
 }
 
-function actions(s: Strings): HTMLElement {
+/** Statuses a task can be paused from (state-machine.ts PAUSABLE_STATUSES). */
+const PAUSABLE = new Set(["pending", "assigned", "in_progress"]);
+
+function actions(s: Strings, task?: Pick<CardTaskRef, "status">): HTMLElement {
   return h("div", { class: "actions" },
     env.canFullscreen && !env.full ? h("button", { class: "btn btn-primary", disabled: env.superseded, onclick: () => env.onOpen?.() }, s.open) : null,
+    task?.status === "paused" && env.onResume ? h("button", { class: "btn btn-primary", disabled: env.superseded || env.busy, onclick: () => env.onResume?.() }, s.resume) : null,
+    task && PAUSABLE.has(task.status) && env.onPause ? h("button", { class: "btn", disabled: env.superseded || env.busy, onclick: () => env.onPause?.() }, s.pause) : null,
     h("button", { class: "btn", disabled: env.superseded, onclick: () => env.onAsk?.() }, s.ask),
     h("button", { class: "btn", disabled: env.superseded || env.busy, onclick: () => env.onRefresh?.() }, s.refresh));
 }
@@ -172,20 +195,31 @@ export function taskView(c: TaskCard, s: Strings, full: boolean): HTMLElement {
   const facts: Array<[string, Node | string]> = [];
   if (tk.assignTo) facts.push([s.agent, tk.assignTo]);
   if (c.toolScope) facts.push([s.tools, h("span", { class: "scope" }, c.toolScope.label, c.toolScope.stale?.length ? h("span", { class: "small danger-text" }, ` · ${s.staleScope}: ${c.toolScope.stale.join("; ")}`) : null)]);
+  if (c.engineOverride) {
+    const parts = [c.engineOverride.effort ? `${s.engineEffort} ${c.engineOverride.effort}` : "", c.engineOverride.model ? `${s.engineModel} ${c.engineOverride.model}` : ""].filter(Boolean).join(" · ");
+    facts.push([s.engine, h("span", {}, parts || c.engineOverride.label, h("span", { class: "chip chip-sm chip-info" }, s.engineOverride))]);
+  }
   facts.push([s.lastRun, last ? runLine(last, s, full) : s.noRuns]);
   if (c.cost) facts.push([s.cost, taskCostLine(c.cost, s)]);
   else if (c.costUsd !== undefined) facts.push([s.cost, `${usd(c.costUsd)} · ${s.runsN(c.runs.length)}`]);
-  if (c.dependencies.length) facts.push([s.dependsOn, h("div", { class: "deps" }, ...c.dependencies.map((d) => h("span", { class: "dep" }, d.title, chip(s, d.status))))]);
+  if (c.dependencies.length) facts.push([s.dependsOn, h("div", { class: "deps" }, ...c.dependencies.map((d) => h("span", { class: "dep" }, d.title, taskChip(s, d))))]);
   return h("div", { class: full ? "full" : "card" },
-    header(tk.title, [tk.id, tk.group].filter(Boolean).join(" · "), tk.status, s,
+    header(tk.title, [tk.id, tk.group].filter(Boolean).join(" · "), tk.notReached ? "not_reached" : tk.status, s,
       c.toolScope ? h("span", { class: "chip chip-info", title: c.toolScope.label }, s.toolsRestricted) : null),
     tk.failure ? failureBox(tk.failure, s) : null,
+    tk.status === "paused" && tk.pause ? h("div", { class: "paused", role: "status" },
+      h("div", {}, s.pausedBy(tk.pause.by, formatTime(tk.pause.at))),
+      tk.pause.reason ? h("p", { class: "prose" }, tk.pause.reason) : null,
+      tk.pause.takeover ? h("div", { class: "small muted" }, s.pausedTakeover) : null) : null,
+    tk.notReached ? h("div", { class: "not-reached", title: s.chose(tk.notReached.node, tk.notReached.branch) },
+      h("div", {}, s.chose(tk.notReached.node, tk.notReached.branch), tk.notReached.answer ? h("span", { class: "muted" }, ` (${tk.notReached.answer})`) : null),
+      h("div", { class: "small muted" }, s.notReachedWhy)) : null,
     h("dl", { class: "facts" }, ...facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
     full && c.runs.length > 1 ? h("section", {}, h("h3", {}, s.runs), ...c.runs.map((r) => h("div", { class: "row" },
       h("div", { class: "row-main" }, runLine(r, s, true), h("div", { class: "muted small" }, `${r.runId} · ${formatTime(r.startedAt)}`)), chip(s, r.status)))) : null,
     full && c.result?.text ? h("section", {}, h("h3", {}, s.result), h("p", { class: "prose" }, c.result.text)) : null,
     full && c.outcomes.length ? h("section", {}, h("h3", {}, s.outcomes), ...c.outcomes.map((o) => h("div", { class: "row" }, h("div", { class: "row-main" }, h("div", {}, o.label), o.ref ? h("div", { class: "muted small" }, o.ref) : null), h("span", { class: "chip chip-sm" }, o.type)))) : null,
-    actions(s),
+    actions(s, tk),
     full ? h("p", { class: "muted small foot" }, `${s.updated} ${formatTime(c.generatedAt)}`) : null);
 }
 

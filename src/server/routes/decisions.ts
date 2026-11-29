@@ -2,7 +2,8 @@
  * Decisions: typed judgments with probabilities from a decision model (decide()).
  *
  *   POST /api/v1/decide                      { state, questions, model?, thresholds?, fallback? } → the answers
- *   GET  /api/v1/decisions                   the decision log: ?limit&cursor&caller&callerId&uncertain&status
+ *   GET  /api/v1/decisions                   the decision log: ?limit&offset|cursor&type&outcome&caller&agent&model&since&until&q
+ *                                            &callerId&uncertain&status&facets (lists comma separated)
  *   GET  /api/v1/decisions/status            what is configured (model, gateway, where the key is: never the key)
  *   GET  /api/v1/decisions/nodes             missions' decision nodes (deciding, decided, waiting for a person)
  *   POST /api/v1/decisions/nodes/resolve     { group, node, branch } a person chooses a waiting node's branch
@@ -12,7 +13,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { DecisionNodeState } from "@polpo-ai/core";
 import { currentEventOrigin } from "../../core/events.js";
 import { DecisionError, type DecisionService } from "../../decisions/service.js";
-import type { DecisionCaller } from "../../decisions/store.js";
+import { DECISION_CALLER_KINDS, DECISION_OUTCOMES, type DecisionCaller } from "../../decisions/store.js";
 
 export interface DecisionRouteDeps {
   service: () => DecisionService | undefined;
@@ -64,13 +65,22 @@ const resultSchema = z.object({
 }).openapi("DecideResult");
 const callerSchema = z.object({
   kind: z.enum(["api", "mcp", "chat", "agent", "mission", "suite", "playground"]), id: z.string().optional(), label: z.string().optional(), by: z.string().optional(),
+  taskId: z.string().optional(), runId: z.string().optional(),
 });
+const nodeOutcomeSchema = z.object({
+  group: z.string(), missionId: z.string().optional(), node: z.string(), status: z.enum(["awaiting", "decided"]),
+  branch: z.string().nullable().optional(), suggested: z.string().nullable().optional(), decidedBy: z.string().optional(), reason: z.string().optional(), at: z.string(),
+}).openapi("DecisionNodeOutcome", { description: "What a mission's decision node did with the decision: waiting for a person, or the branch taken and who chose it (model, onUncertain, a person)" });
 const summaryShape = {
   id: z.string(), at: z.string(), caller: callerSchema, status: z.enum(["ok", "error"]), error: z.string().optional(),
   model: z.string(), gateway: z.string().optional(), calibrated: z.boolean(), latencyMs: z.number(), costUsd: z.number(), usage: usageSchema,
-  answers: z.array(answerSchema), uncertain: z.boolean(), stateHash: z.string(), stateChars: z.number(),
+  answers: z.array(answerSchema), uncertain: z.boolean(), stateHash: z.string(), stateChars: z.number(), node: nodeOutcomeSchema.optional(),
 };
-const summarySchema = z.object({ ...summaryShape, questions: z.array(z.object({ name: z.string(), type: typeEnum })) }).openapi("DecisionLogSummary");
+const summarySchema = z.object({ ...summaryShape, questions: z.array(z.object({ name: z.string(), type: typeEnum, instructions: z.string().optional() })) }).openapi("DecisionLogSummary");
+const countsSchema = z.record(z.string(), z.number());
+const facetsSchema = z.object({ type: countsSchema, outcome: countsSchema, caller: countsSchema, agent: countsSchema, model: countsSchema })
+  .openapi("DecisionFacets", { description: "Counts per filter value, each over the decisions matching every other filter" });
+const listOf = (v: string | undefined) => (v ? v.split(",").map((x) => x.trim()).filter(Boolean) : undefined);
 const entrySchema = z.object({
   ...summaryShape, questions: z.array(questionSchema), state: z.string().optional(), stateTruncated: z.boolean().optional(),
 }).openapi("DecisionLogEntry");
@@ -141,22 +151,44 @@ export function decisionRoutes(deps: DecisionRouteDeps): OpenAPIHono {
 
   app.openapi(createRoute({
     method: "get", path: "/", tags: ["Decisions"], summary: "The decision log",
-    description: "Every decision (who called it, the questions, the answers, the model, the cost), newest first.",
+    description: "Every decision (who called it, the questions, the answers, the model, the cost, what a mission's decision node did with it), newest first. "
+      + "Paginated with limit (1–200, default 50) and offset (or cursor: the previous page's nextCursor); total counts every match. "
+      + "Filters (lists comma separated, any value matches; absent: all): type (question types), outcome (certain, uncertain, error, awaiting a person, resolved by a person), "
+      + "caller (kind), agent (an agent's name), model, since / until (ISO), q (text). facets=true adds counts per filter value.",
     request: {
       query: z.object({
-        limit: z.string().optional(), cursor: z.string().optional(),
-        caller: z.enum(["api", "mcp", "chat", "agent", "mission", "suite", "playground"]).optional(), callerId: z.string().optional(),
+        limit: z.string().optional(), offset: z.string().optional().openapi({ description: "The first row (0-based)" }),
+        cursor: z.string().optional().openapi({ description: "The previous page's nextCursor (an offset)" }),
+        type: z.string().optional().openapi({ description: `Question types: ${typeEnum.options.join(", ")}`, example: "choice,score" }),
+        outcome: z.string().optional().openapi({ description: `Outcomes: ${DECISION_OUTCOMES.join(", ")}`, example: "uncertain,awaiting" }),
+        caller: z.string().optional().openapi({ description: `Caller kinds: ${DECISION_CALLER_KINDS.join(", ")}`, example: "agent,mission" }),
+        agent: z.string().optional().openapi({ description: "Agents' names (decisions from an agent's decide tool)" }),
+        model: z.string().optional().openapi({ description: "Models, as logged (\"gateway:model\")" }),
+        since: z.string().optional().openapi({ description: "ISO time: decisions at or after it" }),
+        until: z.string().optional().openapi({ description: "ISO time: decisions before it" }),
+        q: z.string().optional().openapi({ description: "Text in the questions, answers, caller, model, error or node" }),
+        callerId: z.string().optional(),
         uncertain: z.enum(["true", "false"]).optional(), status: z.enum(["ok", "error"]).optional(),
+        facets: z.enum(["true", "false"]).optional().openapi({ description: "Add counts per filter value" }),
       }),
     },
-    responses: { 200: json(okOf(z.object({ decisions: z.array(summarySchema), nextCursor: z.string().optional(), total: z.number() })), "A page of decisions") },
+    responses: {
+      200: json(okOf(z.object({
+        decisions: z.array(summarySchema), nextCursor: z.string().optional(), total: z.number(), offset: z.number().optional(), limit: z.number().optional(), facets: facetsSchema.optional(),
+      })), "A page of decisions"),
+    },
   }), (c) => guard(c, () => {
     const q = c.req.valid("query");
+    const offset = q.offset !== undefined && /^\d+$/.test(q.offset) ? Number(q.offset) : undefined;
     return c.json({
       ok: true as const,
       data: need().store.list({
-        ...(q.limit ? { limit: Number(q.limit) || 50 } : {}), ...(q.cursor ? { cursor: q.cursor } : {}), ...(q.caller ? { caller: q.caller } : {}),
-        ...(q.callerId ? { callerId: q.callerId } : {}), ...(q.uncertain ? { uncertain: q.uncertain === "true" } : {}), ...(q.status ? { status: q.status } : {}),
+        ...(q.limit ? { limit: Number(q.limit) || 50 } : {}), ...(offset !== undefined ? { offset } : {}), ...(q.cursor ? { cursor: q.cursor } : {}),
+        ...(listOf(q.caller) ? { caller: listOf(q.caller) } : {}), ...(listOf(q.callerId) ? { callerId: listOf(q.callerId) } : {}),
+        ...(listOf(q.agent) ? { agent: listOf(q.agent) } : {}), ...(listOf(q.type) ? { type: listOf(q.type) } : {}),
+        ...(listOf(q.outcome) ? { outcome: listOf(q.outcome) } : {}), ...(listOf(q.model) ? { model: listOf(q.model) } : {}),
+        ...(q.since ? { since: q.since } : {}), ...(q.until ? { until: q.until } : {}), ...(q.q?.trim() ? { q: q.q.trim() } : {}),
+        ...(q.uncertain ? { uncertain: q.uncertain === "true" } : {}), ...(q.status ? { status: q.status } : {}), ...(q.facets === "true" ? { facets: true } : {}),
       }),
     }, 200);
   }));

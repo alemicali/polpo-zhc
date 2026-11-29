@@ -15,8 +15,8 @@ export type ClaudeCodeAuth = "api-key" | "bedrock" | "vertex" | "ai-gateway" | "
 export const CLAUDE_CODE_AUTH_LABELS: Record<ClaudeCodeAuth, string> = {
   "api-key": "Anthropic API key", bedrock: "Amazon Bedrock", vertex: "Google Vertex AI", "ai-gateway": "Vercel AI Gateway", gateway: "Model gateway",
 };
-export type CodexAuth = "api-key" | "ai-gateway" | "gateway";
-export const CODEX_AUTH_LABELS: Record<CodexAuth, string> = { "api-key": "OpenAI API key", "ai-gateway": "Vercel AI Gateway", gateway: "Model gateway" };
+export type CodexAuth = "api-key" | "ai-gateway" | "gateway" | "chatgpt";
+export const CODEX_AUTH_LABELS: Record<CodexAuth, string> = { "api-key": "OpenAI API key", "ai-gateway": "Vercel AI Gateway", gateway: "Model gateway", chatgpt: "ChatGPT sign-in" };
 export type OpenCodeAuth = "api-key" | "bedrock" | "ai-gateway" | "gateway";
 export const OPENCODE_AUTH_LABELS: Record<OpenCodeAuth, string> = {
   "api-key": "Provider API key", bedrock: "Amazon Bedrock (API key)", "ai-gateway": "Vercel AI Gateway", gateway: "Model gateway",
@@ -60,6 +60,9 @@ export interface GatewayHeader {
   credentialFound?: boolean;
 }
 
+/** A model's price on a gateway, USD per million tokens (cache prices default to the input price). */
+export interface GatewayModelPrice { inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number }
+
 export interface HarnessGateway {
   preset?: GatewayPreset;
   format?: GatewayFormat;
@@ -69,6 +72,8 @@ export interface HarnessGateway {
   headers?: GatewayHeader[];
   models?: { main: string; haiku?: string; sonnet?: string; opus?: string };
   nonClaude?: boolean;
+  /** How runs are priced when the gateway reports no cost: neurons (Workers AI) at neuronUsdPer1k (default 0.011), else per-model prices, else the catalog's. */
+  pricing?: { neuronUsdPer1k?: number; models?: Record<string, GatewayModelPrice> };
 }
 
 export interface AgentHarnessEngine {
@@ -77,9 +82,15 @@ export interface AgentHarnessEngine {
   permissionMode?: HarnessPermissionMode;
   effort?: HarnessEffort;
   maxBudgetUsd?: number;
+  /** Loop guard: close a turn after this many model steps in a row without a tool call (0: off; default 3 for OpenCode, off for the others). */
+  loopGuardSteps?: number;
   /** This agent's own key (cost separation): replaces the harness's API key or gateway key. */
   credentialRef?: VaultRef;
+  /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */
+  openCode?: OpenCodeEngineSetting;
 }
+/** An agent's own OpenCode upstream: the OpenCode setting without its model (engine.model is the model). */
+export type OpenCodeEngineSetting = Omit<OpenCodeSetting, "model">;
 
 /** The CLI engine: the official Claude Code / Codex program signed in with a person's own plan. */
 export type CliId = "claude" | "codex";
@@ -115,7 +126,11 @@ export function isCliEngine(e: unknown): e is AgentCliEngine {
 
 export interface ClaudeCodeSetting { auth: ClaudeCodeAuth; credentialRef?: VaultRef; gateway?: HarnessGateway; bedrock?: { region: string }; vertex?: { region: string; projectId: string }; model?: string }
 export interface CodexSetting { auth: CodexAuth; credentialRef?: VaultRef; gateway?: HarnessGateway; model?: string }
-export interface OpenCodeSetting { auth: OpenCodeAuth; provider?: OpenCodeProviderId; credentialRef?: VaultRef; gateway?: HarnessGateway; bedrock?: { region: string }; model?: string }
+export interface OpenCodeSetting {
+  auth: OpenCodeAuth; provider?: OpenCodeProviderId; credentialRef?: VaultRef; gateway?: HarnessGateway; bedrock?: { region: string }; model?: string;
+  /** The model's AI SDK providerOptions (OpenCode sends them on every request), e.g. { gateway: { only: ["moonshotai"] } }. */
+  providerOptions?: Record<string, unknown>;
+}
 
 export interface HarnessItem {
   id: HarnessId;
@@ -135,7 +150,31 @@ export interface HarnessItem {
   settings?: ClaudeCodeSetting | CodexSetting | OpenCodeSetting;
   /** How the model key reaches the model: Polpo's relay, in the VM (no public URL), or not brokerable (Claude Code on Bedrock / Vertex). */
   brokering?: "relay" | "in-vm" | "not-brokered";
+  /** Codex signed in with ChatGPT: whether the vault entry holds a login (never its content). */
+  chatgpt?: CodexChatgptStatus;
   agents: string[];
+}
+
+/** Codex's ChatGPT sign-in, as the dashboard sees it (never the login itself). */
+export interface CodexChatgptStatus { signedIn: boolean; lastRefresh?: string }
+/** POST /harnesses/codex/chatgpt-login: the sign-in terminal on the agent's computer. */
+export interface CodexChatgptLogin extends CodexChatgptStatus {
+  mode: "terminal";
+  agent: string;
+  computer: string;
+  terminal: { agent: "codex-chatgpt-login"; harness_agent: string };
+  command: string;
+  codexHome: string;
+  credentialRef: VaultRef;
+  note: string;
+}
+/** POST /harnesses/codex/chatgpt-login/capture. */
+export interface CodexChatgptCapture extends CodexChatgptStatus {
+  agent: string;
+  computer: string;
+  credentialRef: VaultRef;
+  result: "updated" | "unchanged" | "missing" | "invalid" | "older";
+  message: string;
 }
 
 export interface HarnessesOverview {
@@ -245,6 +284,10 @@ export const harnessesApi = {
   cliLogin: (id: string) => request<CliLogin>(`/harnesses/cli/accounts/${encodeURIComponent(id)}/login`),
   cliInstall: (cli: CliId, computer?: string) => request<{ ok: boolean; output: string; version?: string }>("/harnesses/cli/install", json("POST", { cli, ...(computer ? { computer } : {}) })),
   setCliSettings: (s: { allowInstanceCodex: boolean }) => request<unknown>("/harnesses/cli/settings", json("PATCH", s)),
+  // ── Codex signed in with ChatGPT (the login lives in the vault and the agent's computer; never shown) ──
+  codexChatgptStatus: (agent: string) => request<CodexChatgptStatus & { agent: string; computer: string; credentialRef: VaultRef }>(`/harnesses/codex/chatgpt-login?agent=${encodeURIComponent(agent)}`),
+  codexChatgptLogin: (agent: string) => request<CodexChatgptLogin>("/harnesses/codex/chatgpt-login", json("POST", { agent })),
+  codexChatgptCapture: (agent: string) => request<CodexChatgptCapture>("/harnesses/codex/chatgpt-login/capture", json("POST", { agent })),
 };
 
 /** The settings as saved, from the overview (what the form edits). */
@@ -327,11 +370,24 @@ export const TEST_ERROR_LABELS: Record<NonNullable<HarnessTestResult["errorKind"
 
 export const isGatewayAuth = (auth: string | undefined): auth is "ai-gateway" | "gateway" => auth === "ai-gateway" || auth === "gateway";
 
-/** A gateway as the server takes it: empty headers and model slots dropped; the AI Gateway keeps its two fields. */
+/** Pricing as the server takes it: model rows without an id dropped; empty: none. */
+function cleanPricing(p: HarnessGateway["pricing"]): HarnessGateway["pricing"] {
+  if (!p) return undefined;
+  const models = Object.fromEntries(Object.entries(p.models ?? {}).filter(([id]) => id.trim()));
+  const out: NonNullable<HarnessGateway["pricing"]> = {
+    ...(p.neuronUsdPer1k !== undefined ? { neuronUsdPer1k: p.neuronUsdPer1k } : {}),
+    ...(Object.keys(models).length ? { models } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A gateway as the server takes it: empty headers and model slots dropped; the AI Gateway keeps its two fields (and pricing). */
 function cleanGateway(auth: "ai-gateway" | "gateway", g: HarnessGateway | undefined): HarnessGateway | undefined {
   if (!g) return undefined;
-  if (auth === "ai-gateway") return { ...(g.baseUrl ? { baseUrl: g.baseUrl } : {}), ...(g.credentialRef ? { credentialRef: g.credentialRef } : {}) };
+  const pricing = cleanPricing(g.pricing);
+  if (auth === "ai-gateway") return { ...(g.baseUrl ? { baseUrl: g.baseUrl } : {}), ...(g.credentialRef ? { credentialRef: g.credentialRef } : {}), ...(pricing ? { pricing } : {}) };
   const out: HarnessGateway = { ...g };
+  if (pricing) out.pricing = pricing; else delete out.pricing;
   const headers = (g.headers ?? []).filter((h) => h.name).map(({ credentialFound: _f, ...h }) => h);
   if (headers.length) out.headers = headers; else delete out.headers;
   if (g.models) {
@@ -368,6 +424,7 @@ export function cleanHarnessSettings(form: HarnessesSettings): HarnessesSettings
     if (oc.auth !== "bedrock") delete oc.bedrock;
     if (oc.auth !== "api-key") delete oc.provider;
     if (!oc.model) delete oc.model;
+    if (!oc.providerOptions || !Object.keys(oc.providerOptions).length) delete oc.providerOptions;
     if (isGatewayAuth(oc.auth) ? !oc.gateway : !oc.credentialRef) delete out.opencode; else out.opencode = oc;
   }
   return out;

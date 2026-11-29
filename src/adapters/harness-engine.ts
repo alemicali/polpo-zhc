@@ -15,11 +15,15 @@
  * A run's session is kept per task (key "task:<id>"): a continuation of the task resumes the same
  * runtime conversation; at the end of a run the runtime is stopped (its bridge exits; the
  * conversation stays in the VM for a continuation).
+ *
+ * Codex signed in with ChatGPT (harness/codex-chatgpt.ts): the login cache from the vault is
+ * written into the agent's CODEX_HOME in the computer before the session, and read back into the
+ * vault after each turn, at the end of the run and before the computer's VM goes away.
  */
 import { join } from "node:path";
 import {
-  agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, HARNESS_NAMES, harnessesSettingsOf, isRemoteComputer,
-  type AgentHarnessEngine, type PolpoSettings,
+  agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, HARNESS_NAMES, harnessesSettingsOf, harnessSettingsForEngine, isRemoteComputer, loopGuardStepsOf,
+  type AgentHarnessEngine, type PolpoSettings, type VaultRef,
 } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
 import type { AgentConfig, Task, TaskResult } from "../core/types.js";
@@ -31,7 +35,8 @@ import { WorkspaceFileSystem } from "../sandbox/workspace-fs.js";
 import { loadAgentSkills, type LoadedSkill } from "../llm/skills.js";
 import { readSkillTextFiles } from "../llm/skill-bundle.js";
 import { buildAgentToolset, buildPrompt, collectOutcome, createActivity } from "./engine.js";
-import { brokeredHarnessAuth, resolveHarnessAuth, scrubSecrets, type HarnessBrokering, type ResolvedHarnessAuth } from "../harness/credentials.js";
+import { brokeredHarnessAuth, HarnessCredentialError, resolveHarnessAuth, scrubSecrets, type HarnessBrokering, type ResolvedHarnessAuth } from "../harness/credentials.js";
+import { captureCodexAuth, codexAuthSecrets, codexChatgptHome, hostHarnessHome, readMachineCodexAuth, seedCodexAuth } from "../harness/codex-chatgpt.js";
 import { classifyHarnessError, harnessTurnFailure, type HarnessFailure, type HarnessTurnOutcome } from "../harness/errors.js";
 import { harnessRelayPublicUrl, openRelayLease, type HarnessRelayLease, type RelayLeaseOptions } from "../harness/relay.js";
 import { toHarnessHostTools } from "../harness/host-tools.js";
@@ -44,6 +49,9 @@ import type {
   HarnessEvent, HarnessResumeState, HarnessRuntime, HarnessRuntimeFactory, HarnessRuntimeSession, HarnessSandbox, HarnessSkill, HarnessTurnResult,
 } from "../harness/types.js";
 import type { TokenUsageRecord } from "@polpo-ai/core/token-usage";
+import { DEFAULT_NEURON_USD_PER_1K, usdFromNeurons, usdFromTokens, type ModelListPrice } from "@polpo-ai/core/costs";
+import type { GatewayModelPrice, GatewayPricing } from "@polpo-ai/core/harnesses";
+import type { MeteredUsage } from "../harness/usage-meter.js";
 
 /** pnpm the harness bootstrap needs (lockfile v9 with allowBuilds): baked in polpo-runner-vm-3, else activated here. */
 export const HARNESS_PNPM_VERSION = "10.30.1";
@@ -65,6 +73,69 @@ export interface HarnessEngineDeps {
   publicUrl?: () => string | undefined;
   /** Opens the run's model relay lease (tests inject one). */
   openRelayLease?: (o: RelayLeaseOptions) => Promise<HarnessRelayLease>;
+  /** A model's price for runs through a gateway (default: the gateway's pricing, then the model catalog). */
+  modelPrice?: (model: string | undefined, gatewayPrices: Record<string, GatewayModelPrice> | undefined) => Promise<ModelListPrice | undefined>;
+  /**
+   * How long a computer that stopped answering (the provider's "sandbox not available", a bridge
+   * whose connection could not be re-established) is waited for before the run fails (default 5 min).
+   */
+  unavailableWaitMs?: number;
+  /** Waits (tests make it instant); resolves early when the signal aborts. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+/**
+ * The computer stopped answering for a while — the provider's proxy cannot reach the VM ("bad
+ * gateway: sandbox … not available"), the bridge's connection dropped and could not be
+ * re-established, a gateway error — as opposed to an error of the runtime or the model. Worth
+ * checking again before the run fails (and before an automatic retry fails the same way in seconds).
+ */
+export const TRANSIENT_MACHINE_ERROR = /bad gateway|\bsandbox \S+ (?:is )?not available|bridge closed before the turn finished|reconnect (?:deadline expired|failed)|service unavailable|gateway time-?out|\bHTTP 50[234]\b|\bstatus (?:code )?50[234]\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up/i;
+
+export function isTransientMachineError(message: string): boolean {
+  return TRANSIENT_MACHINE_ERROR.test(message);
+}
+
+const defaultSleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
+  if (signal?.aborted) { resolve(); return; }
+  const t = setTimeout(done, ms);
+  function done() { clearTimeout(t); signal?.removeEventListener("abort", done); resolve(); }
+  signal?.addEventListener("abort", done, { once: true });
+});
+
+/**
+ * Whether the computer answers again within `budgetMs`: a trivial command, tried with backoff
+ * (5 s, 10 s, 20 s, then every 30 s). Each try is bounded (a hung provider call counts as no
+ * answer). false when the budget runs out or the run is killed.
+ */
+export async function waitForMachine(
+  machine: Pick<HarnessMachine, "exec">,
+  o: { budgetMs: number; signal?: AbortSignal; sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; now?: () => number; onWait?: (ms: number, why: string) => void },
+): Promise<boolean> {
+  const sleep = o.sleep ?? defaultSleep;
+  const now = o.now ?? Date.now;
+  const until = now() + o.budgetMs;
+  let delay = 5_000;
+  while (!o.signal?.aborted) {
+    let why = "no answer";
+    try {
+      const r = await Promise.race([
+        machine.exec("true", { timeoutMs: 20_000, ...(o.signal ? { signal: o.signal } : {}) }),
+        sleep(25_000, o.signal).then(() => ({ exitCode: -1, stdout: "", stderr: "no answer within 25 s" })),
+      ]);
+      if (r.exitCode === 0) return true;
+      why = r.stderr || `exit code ${r.exitCode}`;
+    } catch (err) {
+      why = (err as Error)?.message ?? String(err);
+    }
+    const left = until - now();
+    if (left <= 0 || o.signal?.aborted) return false;
+    const ms = Math.min(delay, left);
+    o.onWait?.(ms, why);
+    await sleep(ms, o.signal);
+    delay = Math.min(delay * 2, 30_000);
+  }
+  return false;
 }
 
 export interface OpenedMachine {
@@ -147,7 +218,7 @@ async function defaultOpenMachine(o: { agent: AgentConfig; cwd: string; ctx: Spa
   }
   const polpoDir = o.ctx.polpoDir;
   // never the server's HOME: the runtime's config, credentials cache and bootstrap live here
-  const home = join(polpoDir, "harness", slug(o.agent.name), "home");
+  const home = hostHarnessHome(polpoDir, o.agent.name);
   return { machine: hostHarnessMachine({ workDir: o.cwd, home, label: "host" }), computerId: "host", home };
 }
 
@@ -166,6 +237,11 @@ async function defaultRuntimeFactory(spec: Parameters<HarnessRuntimeFactory>[0])
   return createSdkHarnessRuntime(spec);
 }
 
+async function defaultModelPrice(model: string | undefined, gatewayPrices: Record<string, GatewayModelPrice> | undefined): Promise<ModelListPrice | undefined> {
+  const { gatewayModelPriceOf } = await import("../costs/prices.js");
+  return gatewayModelPriceOf(model, gatewayPrices);
+}
+
 async function defaultRecordUsage(polpoDir: string, r: TokenUsageRecord): Promise<void> {
   const { databaseStoresFor } = await import("../core/storage.js");
   const { FileTokenUsageStore } = await import("../stores/file-token-usage-store.js");
@@ -179,6 +255,8 @@ async function defaultRecordUsage(polpoDir: string, r: TokenUsageRecord): Promis
  */
 export function buildHarnessInstructions(o: {
   agent: AgentConfig; cwd: string; outputDir?: string; agentsMd?: string; connectorNote?: string; hostTools: string[]; harness: AgentHarnessEngine["harness"];
+  /** A remote computer: the folders of it Polpo's tools take paths in (see remoteAllowedRoots). */
+  remoteRoots?: string[];
 }): string {
   const parts = [buildAgentSystemPrompt(o.agent, { skills: [] })];
   parts.push("", "## Working Directory", `Your working directory is ${o.cwd}. Work there; use relative paths.`);
@@ -189,10 +267,34 @@ export function buildHarnessInstructions(o: {
   if (o.hostTools.length) {
     parts.push("", "## Polpo tools",
       `Besides your own tools you have Polpo's tools (they run on the Polpo server with your permissions): ${o.hostTools.join(", ")}.`);
+    if (o.remoteRoots?.length) parts.push(remoteToolPathsNote(o.remoteRoots));
+    if (o.hostTools.includes("run_with_vault")) parts.push(RUN_WITH_VAULT_NOTE);
+    if (o.hostTools.some((t) => t.startsWith("browser_"))) {
+      parts.push("For anything in a browser use Polpo's browser: the browser_* tools above, or from scripts the same browser over $CDP_URL "
+        + "(`agent-browser --session <your session> get cdp-url` when it is not set). Never launch a Chromium, Chrome or Playwright/Puppeteer browser of your own "
+        + "(no `npx playwright install`, no browser launch() in scripts): sites flag those as bots, and they have none of your sign-ins.");
+    }
   }
   if (o.connectorNote) parts.push("", o.connectorNote);
   if (o.agentsMd && o.harness === "claude-code") parts.push("", "## Repository instructions (AGENTS.md)", o.agentsMd.slice(0, 40_000));
   return parts.join("\n");
+}
+
+/** How an agent on a harness uses a vault secret in a command (its own shell cannot read the vault). */
+export const RUN_WITH_VAULT_NOTE = "When a command needs a secret from your vault (API key, token, password), use run_with_vault with env_from_vault, "
+  + "e.g. { \"command\": \"curl -s -H \\\"Authorization: Bearer $OPENAI_API_KEY\\\" https://api.openai.com/v1/models\", \"env_from_vault\": { \"OPENAI_API_KEY\": \"openai.api_key\" } }: "
+  + "the value is set for that command only and shows as *** in its output (vault_list and vault_get show your services and key names, never the values). "
+  + "Never copy secrets into files, the chat or outcomes.";
+
+/**
+ * For an agent on a remote computer: Polpo's tools take paths of the computer (their files are
+ * read and written there), not of the Polpo server.
+ */
+export function remoteToolPathsNote(roots: readonly string[]): string {
+  return "File paths you give Polpo's tools (browser_screenshot, image_analyze, image_edit, register_outcome, pdf_*, excel_*…) are paths of your computer, "
+    + `the same files you see: anything under ${roots.join(", ")} (mounted volumes included). `
+    + "Screenshots are saved there, images are read from there, and register_outcome copies the file into the task output on the Polpo server by itself: "
+    + "do not copy files around for Polpo's tools. Paths outside these folders are rejected.";
 }
 
 /** Spawn a task run on the agent's harness (same contract as spawnEngine). */
@@ -212,7 +314,12 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
   /** Set when the computer's VM went away under a running turn (forced rotation): re-attach and go on. */
   let interrupted: string | undefined;
   let secrets: string[] = [];
-  const scrub = (t: string) => scrubSecrets(t, secrets);
+  // and the secrets the run learns while it runs (a password vault_create_login generated)
+  let learned = ctx.runSecrets;
+  const scrub = (t: string) => {
+    const out = scrubSecrets(t, secrets);
+    return learned ? learned.mask(out) : out;
+  };
 
   const handle: AgentHandle = {
     agentName: agentConfig.name,
@@ -243,6 +350,31 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
     activity.lastUpdate = new Date().toISOString();
     try { handle.onTranscript?.(entry); } catch { /* the log never breaks the run */ }
   };
+  const sleep = deps.sleep ?? defaultSleep;
+  const unavailableWaitMs = deps.unavailableWaitMs ?? 5 * 60_000;
+  /**
+   * `fn` again while it fails because the computer is not answering (with backoff, within
+   * unavailableWaitMs): an automatic retry right after such a failure otherwise fails the same way
+   * in seconds. Other errors, and the last one once the budget is spent, are thrown.
+   */
+  const whileUnavailable = async <T>(what: string, fn: () => Promise<T>): Promise<T> => {
+    const until = Date.now() + unavailableWaitMs;
+    let delay = 5_000;
+    for (;;) {
+      try {
+        return await fn();
+      } catch (err) {
+        const message = (err as Error)?.message ?? String(err);
+        const left = until - Date.now();
+        if (abort.signal.aborted || !isTransientMachineError(message) || left <= 0) throw err;
+        const ms = Math.min(delay, left);
+        transcript({ type: "log", message: `The computer is not answering (${what}: ${scrubSecrets(message, secrets).slice(0, 200)}): checking again in ${Math.round(ms / 1000)} s` });
+        await sleep(ms, abort.signal);
+        if (abort.signal.aborted) throw err;
+        delay = Math.min(delay * 2, 30_000);
+      }
+    }
+  };
 
   handle.done = (async (): Promise<TaskResult> => {
     let workspace: import("@polpo-ai/core/sandbox").Workspace | undefined;
@@ -253,11 +385,32 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
     let lastText = "";
     let harnessName = "The harness";
     let auth: ResolvedHarnessAuth | undefined;
+    /** Codex signed in with ChatGPT: the agent's CODEX_HOME in the computer and the vault entry of its login. */
+    let codexChatgpt: { home: string; ref: VaultRef } | undefined;
+    /**
+     * Codex refreshes its ChatGPT tokens in auth.json: the machine's copy goes back to the vault when
+     * it changed (never logged; a failure is a warning, never the run's).
+     */
+    const writeBackCodexAuth = async (when: string): Promise<void> => {
+      const cx = codexChatgpt;
+      const m = opened?.machine;
+      if (!cx || !m) return;
+      try {
+        const r = await captureCodexAuth({ read: () => readMachineCodexAuth(m, cx.home), vault: ctx.vaultStore, ref: cx.ref });
+        if (r.secrets.length) secrets = [...new Set([...secrets, ...r.secrets])];
+        if (r.status === "updated") transcript({ type: "log", message: `Codex: the refreshed ChatGPT sign-in was saved to the vault (${when})` });
+      } catch (err) {
+        const warning = `Codex: the ChatGPT sign-in could not be saved back to the vault entry ${cx.ref.owner} / ${cx.ref.service} (${when}): ${scrub((err as Error)?.message ?? String(err))}`;
+        console.warn(`[polpo/harness] ${warning}`);
+        transcript({ type: "log", message: warning });
+      }
+    };
     /** What the current turn produced (errors, output after them, usage): see harness/errors.ts. */
     let turnOutcome: HarnessTurnOutcome = { errors: [], outputAfterError: false, output: false, totalTokens: 0 };
     const label = (raw: string): HarnessFailure =>
       classifyHarnessError(raw, {
         harnessName, ...(auth ? { provider: auth.provider } : {}), ...(auth?.providerLabel ? { providerLabel: auth.providerLabel } : {}), ...(auth?.model ? { model: auth.model } : {}),
+        ...(agentHarness(agentConfig)?.maxBudgetUsd ? { maxBudgetUsd: agentHarness(agentConfig)!.maxBudgetUsd } : {}),
       });
     try {
       const settings = deps.settings ? deps.settings() : loadPolpoConfig(polpoDir)?.settings;
@@ -272,7 +425,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       // ── where it runs, and the agent's Polpo tools (run here) ──
       const outputDir = ctx.outputDir;
       const remoteRun = ctx.sandbox?.provider === "daytona" || ctx.sandbox?.provider === "e2b";
-      workspace = ctx.sandbox && !deps.openMachine
+      const makeWorkspace = () => ctx.sandbox && !deps.openMachine
         ? createWorkspace(ctx.sandbox, {
             root: cwd,
             writable: [...(outputDir ? [outputDir] : [])],
@@ -284,9 +437,19 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
             onNetworkDenied: ctx.onNetworkDenied,
           })
         : undefined;
+      workspace = makeWorkspace();
+      let opening = 0;
+      opened = await whileUnavailable("opening the computer", async () => {
+        // a workspace whose first acquire failed stays failed: a fresh one for the next try (a
+        // computer's workspace never stops or deletes the computer when released)
+        if (opening++ > 0 && workspace) {
+          await workspace.dispose().catch(() => undefined);
+          workspace = makeWorkspace();
+        }
+        return (deps.openMachine ?? defaultOpenMachine)({ agent: agentConfig, cwd, ctx, settings, workspace });
+      });
       const shell = workspace ? new WorkspaceShell(workspace) : undefined;
       const remoteFs = isRemoteWorkspace(workspace) ? new WorkspaceFileSystem(workspace!) : undefined;
-      opened = await (deps.openMachine ?? defaultOpenMachine)({ agent: agentConfig, cwd, ctx, settings, workspace });
       const machine = opened.machine;
 
       const toolset = await buildAgentToolset({
@@ -296,7 +459,9 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         hasExtendedTools: (agentConfig.allowedTools ?? []).some((t) => /^(browser|email|image|video|audio|excel|pdf|docx|search|whatsapp|phone)_/i.test(t)),
         log: (line) => transcript({ type: "log", message: line }),
         task,
+        harnessHost: true,
       });
+      learned = toolset.secrets;
       toolsetCleanup = [
         async () => toolset.connectorManager?.closeAll(),
         async () => toolset.browserNetwork?.close(),
@@ -349,6 +514,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         // OpenCode: Polpo wrote its provider config, so the placeholder's rule is Polpo's own
         ...(auth.credentialRules?.length ? { credentialRules: auth.credentialRules } : {}),
       };
+      if (resolved.chatgpt) transcript({ type: "log", message: `${name}: signed in with ChatGPT (the login cache from the vault entry ${resolved.chatgpt.ref.owner} / ${resolved.chatgpt.ref.service}, in the agent's CODEX_HOME in the computer)` });
       if (resolved.route) transcript({ type: "log", message: `${name}: model credential ${brokering === "none" ? "in the computer (not brokered)" : brokering === "relay" ? "brokered by Polpo's model relay (placeholders only in the computer)" : "brokered by the computer's provider (placeholders only in the computer)"}` });
       // where and with what this run executes (the task's run context; no secrets)
       activity.runContext = {
@@ -357,7 +523,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       };
 
       // ── the machine: pnpm for the bootstrap, credential files ──
-      const pnpm = await machine.exec(ENSURE_PNPM, {});
+      const pnpm = await whileUnavailable("preparing the computer", () => machine.exec(ENSURE_PNPM, {}));
       if (pnpm.exitCode !== 0) throw new Error(`${name} needs pnpm ${HARNESS_PNPM_VERSION} in the computer (corepack could not activate it): ${scrub(pnpm.stderr || pnpm.stdout).slice(0, 300)}`);
       if (creds.files.length) {
         const homeDir = opened.home ?? (await machine.exec("printf %s \"$HOME\"", {})).stdout.trim();
@@ -368,13 +534,28 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           creds.env[f.envVar] = path;
         }
       }
+      // Codex signed in with ChatGPT: the freshest login in the agent's CODEX_HOME (vault → computer)
+      if (resolved.chatgpt) {
+        const homeDir = opened.home ?? (await machine.exec("printf %s \"$HOME\"", {})).stdout.trim();
+        if (!homeDir) throw new Error(`${name}: the computer's HOME directory could not be read`);
+        const home = codexChatgptHome(homeDir, agentConfig.name);
+        const seeded = await seedCodexAuth(machine, home, resolved.chatgpt.authJson);
+        if (seeded.action === "none") {
+          throw new HarnessCredentialError(`${name} signs in with ChatGPT on this instance, and nobody has signed in for agent "${agentConfig.name}" yet: `
+            + `Settings → Harnesses → Codex → Sign in with ChatGPT (or polpo_harnesses_update codex.chatgpt_login), then run the task again`);
+        }
+        codexChatgpt = { home, ref: resolved.chatgpt.ref };
+        if (seeded.machineRaw) secrets = [...new Set([...secrets, ...codexAuthSecrets(seeded.machineRaw)])];
+        // the computer's copy is fresher (a sign-in there, a refresh the vault missed): save it
+        if (seeded.action === "kept") await writeBackCodexAuth("run start");
+      }
 
       // ── skills and instructions ──
       const skills: HarnessSkill[] = loadAgentSkills(cwd, polpoDir, agentConfig.name, agentConfig.skills)
         .map((s) => harnessSkill(s));
       const agentsMd = await machine.readFile(join(cwd, "AGENTS.md")).then((b) => (b ? Buffer.from(b).toString("utf8") : undefined), () => undefined);
       const instructions = buildHarnessInstructions({
-        agent: agentConfig, cwd, outputDir, agentsMd, connectorNote: toolset.connectorNote, hostTools: hostTools.map((t) => t.name), harness: engine.harness,
+        agent: agentConfig, cwd, outputDir, agentsMd, connectorNote: toolset.connectorNote, hostTools: hostTools.map((t) => t.name), harness: engine.harness, ...(toolset.remoteRoots ? { remoteRoots: toolset.remoteRoots } : {}),
       });
 
       const runtime = await (deps.runtimeFactory ?? defaultRuntimeFactory)({
@@ -401,7 +582,9 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         await store.forgetResumeState(key);
         await store.update(key, () => null).catch(() => undefined);
       }
-      const port = resumeFrom && prior?.bridgePort
+      // the old bridge's port only while that bridge still runs (a detached session re-attaches to
+      // it); a stopped one's port may belong to another run's bridge on this computer by now
+      const port = resumeFrom && prior?.bridgePort && prior.state === "detached"
         ? prior.bridgePort
         : opened.computerId === "host" ? await freeHostPort() : await freeMachinePort(machine);
       const sandbox: HarnessSandbox = createHarnessSandboxSession(machine, {
@@ -409,6 +592,8 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         // OpenCode's bridge builds a provider from these variables when the computer has them: blank
         // them, so its config is Polpo's (the chosen provider and credential) and nothing else
         ...(engine.harness === "opencode" ? { spawnEnv: OPENCODE_BLANK_ENV } : {}),
+        // Codex signed in with ChatGPT: its own CODEX_HOME (auth.json there), per agent
+        ...(codexChatgpt ? { spawnEnv: { CODEX_HOME: codexChatgpt.home } } : {}),
       });
       const now = () => new Date().toISOString();
       const status = (patch: Partial<HarnessSessionStatus>) => store.update(key, (cur) => ({
@@ -437,7 +622,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         });
         return s;
       };
-      session = await open(resumeFrom, wantResume ? prior!.sessionId : undefined);
+      session = await whileUnavailable("starting the session", () => open(resumeFrom, wantResume ? prior!.sessionId : undefined));
       activity.sessionId = session.sessionId;
       resumeFrom = undefined;
       let parked: HarnessResumeState | undefined;
@@ -446,6 +631,8 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       unregister = liveHarnessSessions.register({
         key, agent: agentConfig.name, computerId: opened.computerId,
         suspend: async (mode: HarnessSuspendMode, reason: string) => {
+          // the VM goes away: the refreshed ChatGPT sign-in goes to the vault first
+          await writeBackCodexAuth(`computer ${reason}`);
           if (!session) return;
           if (turnRunning) {
             // a forced rotation under a running turn: the turn breaks; it re-attaches and goes on
@@ -476,27 +663,87 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         return session;
       };
 
+      // ── guards: Polpo closes a turn the runtime would not end (loop guard) or that went over budget ──
+      const loopGuardSteps = loopGuardStepsOf(engine);
+      const maxBudgetUsd = engine.maxBudgetUsd;
+      /** The running turn's guard state: consecutive model steps without a tool call, the steps' own prices. */
+      let turnGuard: { abort: AbortController; idleSteps: number; stepHadTool: boolean; reasons: string[]; stepUsd: number } | undefined;
+      /** Why Polpo closed the running turn. */
+      let turnStop: { kind: "loop-guard" | "budget"; message: string } | undefined;
+      const closeTurn = (kind: "loop-guard" | "budget", message: string) => {
+        if (turnStop || !turnGuard) return;
+        turnStop = { kind, message };
+        transcript({ type: "log", message });
+        turnGuard.abort.abort(new Error(message));
+      };
+      /**
+       * The run's spend so far: the turns already accounted, plus the running turn's (what the
+       * gateway billed through the relay, else the runtime's step prices), live after every step.
+       */
+      const spentUsd = (): number => {
+        const done = activity.runContext?.cost?.harnessUsd ?? 0;
+        const gateway = lease ? lease.costUsd - leaseCostSeen : 0;
+        return done + Math.max(gateway, turnGuard?.stepUsd ?? 0);
+      };
+      const budgetMessage = (spent: number) =>
+        `${name} reached its spend limit (engine maxBudgetUsd $${maxBudgetUsd}): about $${spent.toFixed(2)} spent in this run, the run was stopped`;
+      const onStepGuard = (e: Extract<HarnessEvent, { type: "step-finish" }>) => {
+        const g = turnGuard;
+        if (!g || turnStop) return;
+        if (e.costUsd !== undefined) g.stepUsd += e.costUsd;
+        // a step boundary the bridge inferred while host tools run is not a model call of its own
+        if (!e.inferred) {
+          if (g.stepHadTool) { g.idleSteps = 0; g.reasons = []; } else { g.idleSteps++; g.reasons.push(e.finishReason ?? "?"); }
+          g.stepHadTool = false;
+        }
+        if (maxBudgetUsd) {
+          const spent = spentUsd();
+          if (spent >= maxBudgetUsd) { closeTurn("budget", budgetMessage(spent)); return; }
+        }
+        if (loopGuardSteps > 0 && g.idleSteps >= loopGuardSteps) {
+          const hint = resolved.route?.mode === "ai-gateway" && engine.harness === "opencode"
+            ? " (OpenCode on the Vercel AI Gateway's native API: if it happens again, use auth \"gateway\" with baseUrl https://ai-gateway.vercel.sh/v1 and format openai-chat)"
+            : "";
+          closeTurn("loop-guard", `loop guard: model repeated its final answer, turn closed (${g.idleSteps} model steps in a row without a tool call; finish reasons: ${[...new Set(g.reasons)].join(", ")})${hint}`);
+        }
+      };
+
       const runTurn = async (prompt: string): Promise<HarnessTurnResult> => {
         const s = await ensureSession();
         const release = opened!.hold?.();
         turnRunning = true;
         turnOutcome = { errors: [], outputAfterError: false, output: false, totalTokens: 0 };
+        turnTokensBase = activity.totalTokens;
+        // the turn's own abort: the run's kill, or Polpo closing the turn (loop guard, budget)
+        const turnAbort = new AbortController();
+        const onRunAbort = () => turnAbort.abort(abort.signal.reason);
+        if (abort.signal.aborted) onRunAbort(); else abort.signal.addEventListener("abort", onRunAbort, { once: true });
+        turnGuard = { abort: turnAbort, idleSteps: 0, stepHadTool: false, reasons: [], stepUsd: 0 };
+        turnStop = undefined;
         await status({ state: "running", pid: process.pid });
         try {
           return await s.turn(prompt, {
-            abortSignal: abort.signal,
+            abortSignal: turnAbort.signal,
             onEvent: (e: HarnessEvent) => onEvent(e),
             onApproval: async (req) => {
               transcript({ type: "log", message: `${name} asked to run ${req.toolName}: denied (permission mode ${engine.permissionMode ?? "allow-all"}; a task cannot ask a person)` });
               return { approved: false, reason: "This agent runs unattended: its permission mode does not allow this action. Do it another way, or stop and say what you need." };
             },
           });
+        } catch (err) {
+          // Polpo closed the turn and the runtime threw on the abort: what was said stands
+          if (turnStop && !abort.signal.aborted) return { text: lastText, finishReason: "aborted", usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 } };
+          throw err;
         } finally {
+          abort.signal.removeEventListener("abort", onRunAbort);
           turnRunning = false;
           release?.();
+          await writeBackCodexAuth("after a turn");
         }
       };
 
+      /** The run's tokens before the current turn: steps add to it live, the turn's total replaces them. */
+      let turnTokensBase = activity.totalTokens;
       const onEvent = (e: HarnessEvent) => {
         if (e.type === "text" || e.type === "tool-call") {
           turnOutcome.output = true;
@@ -515,6 +762,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
             transcript({ type: "reasoning", text: scrub(e.text).slice(0, 4000) });
             break;
           case "tool-call": {
+            if (turnGuard) turnGuard.stepHadTool = true;
             activity.toolCalls++;
             activity.lastTool = e.toolName;
             const file = fileOfToolCall(e.toolName, e.input);
@@ -532,6 +780,11 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           case "error":
             transcript({ type: "error", message: scrub(e.message) });
             break;
+          case "step-finish":
+            // live tokens while the turn goes (the turn's own total replaces them when it ends)
+            if (e.usage && e.usage.totalTokens > 0) activity.totalTokens += e.usage.totalTokens;
+            onStepGuard(e);
+            break;
           default:
             break;
         }
@@ -540,28 +793,67 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       // cost: what a gateway reports (relay, response headers) beats the runtime's estimate, which
       // uses Anthropic's list prices: right for Anthropic, approximate through a gateway, wrong for
       // non-Claude models (then only tokens are recorded)
+      // then neurons the relay read from Workers AI's responses (at the gateway's neuron price), then
+      // the tokens at the model's price (the gateway's pricing, else the model catalog), else tokens
+      // only: the cost stays unknown (no harnessUsd), never a made-up 0
+      const pricing: GatewayPricing | undefined = harnessSettingsForEngine(engine, harnessesSettingsOf(settings))?.gateway?.pricing;
       let leaseCostSeen = 0;
-      const turnCost = (r: HarnessTurnResult): { usd?: number; source: "gateway" | "runtime" | "runtime-estimate" | "tokens-only" } => {
+      let meteredSeen: MeteredUsage = lease ? { ...lease.metered } : { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, neurons: 0 };
+      /** What the relay metered since the previous turn. */
+      const meteredDelta = (): MeteredUsage => {
+        if (!lease) return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, neurons: 0 };
+        const m = lease.metered;
+        const d = {
+          inputTokens: m.inputTokens - meteredSeen.inputTokens, outputTokens: m.outputTokens - meteredSeen.outputTokens,
+          cacheReadTokens: m.cacheReadTokens - meteredSeen.cacheReadTokens, cacheWriteTokens: m.cacheWriteTokens - meteredSeen.cacheWriteTokens,
+          neurons: m.neurons - meteredSeen.neurons,
+        };
+        meteredSeen = { ...m };
+        return d;
+      };
+      type CostSource = "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription";
+      const turnCost = async (r: HarnessTurnResult, metered: MeteredUsage, fromRelay: boolean): Promise<{ usd?: number; source: CostSource }> => {
         const gateway = lease ? lease.costUsd - leaseCostSeen : 0;
         if (lease) leaseCostSeen = lease.costUsd;
         if (gateway > 0) return { usd: gateway, source: "gateway" };
-        if (creds.nonClaude || (resolved.route && resolved.route.mode !== "direct" && engine.harness === "codex")) return { source: "tokens-only" };
-        if (r.costUsd === undefined) return { source: "tokens-only" };
-        // OpenCode prices steps from its model catalog: a model it has no price for costs "0"
-        if (engine.harness === "opencode" && r.costUsd === 0 && r.usage.totalTokens > 0) return { source: "tokens-only" };
+        // a ChatGPT plan pays: tokens only, no USD billed by Polpo
+        if (resolved.chatgpt) return { source: "subscription" };
+        if (metered.neurons > 0) return { usd: usdFromNeurons(metered.neurons, pricing?.neuronUsdPer1k ?? DEFAULT_NEURON_USD_PER_1K), source: "neurons" };
+        const noRuntimePrice = creds.nonClaude || (resolved.route && resolved.route.mode !== "direct" && engine.harness === "codex") || r.costUsd === undefined
+          // OpenCode prices steps from its model catalog: a model it has no price for costs "0"
+          || (engine.harness === "opencode" && r.costUsd === 0 && r.usage.totalTokens > 0);
+        if (noRuntimePrice) {
+          if (!(r.usage.totalTokens > 0)) return { source: "tokens-only" };
+          const price = await (deps.modelPrice ?? defaultModelPrice)(creds.model, pricing?.models).catch(() => undefined);
+          if (!price) return { source: "tokens-only" };
+          // OpenCode and Claude Code report the uncached input; Codex counts the cached tokens in it (OpenAI)
+          const cache = r.usage.cacheReadTokens + r.usage.cacheWriteTokens;
+          const inputIncludesCache = !fromRelay && engine.harness === "codex" && cache <= r.usage.inputTokens;
+          return { usd: usdFromTokens(r.usage, price, { inputIncludesCache }), source: "price-list" };
+        }
         return { usd: r.costUsd, source: resolved.route && resolved.route.mode !== "direct" ? "runtime-estimate" : "runtime" };
       };
       const account = async (r0: HarnessTurnResult) => {
-        const c = turnCost(r0);
-        const r: HarnessTurnResult = { ...r0 };
+        const metered = meteredDelta();
+        // the runtime reported no tokens but the upstream did (through the relay): the upstream's count
+        const meteredTotal = metered.inputTokens + metered.outputTokens;
+        const fromRelay = !(r0.usage.totalTokens > 0) && meteredTotal > 0;
+        const r: HarnessTurnResult = fromRelay
+          ? { ...r0, usage: { inputTokens: metered.inputTokens, outputTokens: metered.outputTokens, cacheReadTokens: metered.cacheReadTokens, cacheWriteTokens: metered.cacheWriteTokens, totalTokens: meteredTotal } }
+          : { ...r0 };
+        const c = await turnCost(r, metered, fromRelay);
         if (c.usd === undefined) delete r.costUsd; else r.costUsd = c.usd;
-        activity.totalTokens += r.usage.totalTokens;
+        // the live step counts (onEvent) are replaced by the turn's own total
+        activity.totalTokens = turnTokensBase + r.usage.totalTokens;
+        turnTokensBase = activity.totalTokens;
         const prevCost = activity.runContext?.cost;
+        const cached = (prevCost?.cachedTokens ?? 0) + r.usage.cacheReadTokens + r.usage.cacheWriteTokens;
         activity.runContext = {
           ...activity.runContext,
           cost: {
             ...prevCost,
             tokens: activity.totalTokens,
+            ...(cached > 0 ? { cachedTokens: cached } : {}),
             costSource: c.source,
             ...(r.costUsd !== undefined ? { harnessUsd: (prevCost?.harnessUsd ?? 0) + r.costUsd } : {}),
           },
@@ -580,7 +872,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, cacheReadTokens: r.usage.cacheReadTokens,
           cacheWriteTokens: r.usage.cacheWriteTokens, totalTokens: r.usage.totalTokens, cost: r.costUsd ?? 0,
         }).catch(() => undefined);
-        transcript({ type: "usage", harness: engine.harness, ...r.usage, ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}), costSource: c.source });
+        transcript({ type: "usage", harness: engine.harness, ...r.usage, ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}), costSource: c.source, ...(metered.neurons > 0 ? { neurons: metered.neurons } : {}), ...(fromRelay ? { usageFrom: "relay" } : {}) });
       };
 
       // ── the turns: the task, then queued follow-ups ──
@@ -592,14 +884,58 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       let lastResult: HarnessTurnResult | undefined;
       let retriedAfterRotation = false;
       let failure: HarnessFailure | undefined;
+      let retriedAfterUnavailable = false;
+      let unreachableFor: number | undefined;
+      /**
+       * The computer stopped answering under the turn (its bridge's connection could not be
+       * re-established, the provider's proxy cannot reach the VM): wait for it within
+       * unavailableWaitMs, then re-attach and continue, once. false: not that kind of failure, or the
+       * computer did not come back (the run fails, saying so).
+       */
+      const recoverFromUnavailable = async (why: string): Promise<boolean> => {
+        if (retriedAfterUnavailable || abort.signal.aborted || !isTransientMachineError(why)) return false;
+        retriedAfterUnavailable = true;
+        transcript({ type: "log", message: `${name}: the computer ${opened!.computerId} stopped answering during the turn (${scrub(why).slice(0, 200)}); waiting for it (up to ${Math.round(unavailableWaitMs / 60_000)} min) before giving up` });
+        const t0 = Date.now();
+        const back = await waitForMachine(machine, {
+          budgetMs: unavailableWaitMs, signal: abort.signal, sleep,
+          onWait: (ms, w) => transcript({ type: "log", message: `${name}: the computer is not answering yet (${scrub(w).slice(0, 160)}); checking again in ${Math.round(ms / 1000)} s` }),
+        });
+        if (abort.signal.aborted) return false;
+        if (!back) { unreachableFor = Date.now() - t0; return false; }
+        transcript({ type: "log", message: `${name}: the computer answers again; re-attaching the session` });
+        const s = session;
+        session = undefined;
+        parked = await s?.detach().catch(() => undefined);
+        prompt = "Your previous turn was interrupted because the computer stopped answering for a while. Check the state of your work (commands you started may have been cut) and continue the task.";
+        return true;
+      };
+      const unreachableNote = (why: string) => unreachableFor === undefined
+        ? why
+        : `${why} (the computer ${opened!.computerId} did not answer for ${Math.max(1, Math.round(unreachableFor / 60_000))} min after that)`;
       while (prompt !== undefined && !abort.signal.aborted) {
         const vmAtStart = opened.remoteId?.();
         try {
           lastResult = await runTurn(prompt);
           await account(lastResult);
+          const stopped = turnStop as { kind: "loop-guard" | "budget"; message: string } | undefined;
+          if (stopped && !abort.signal.aborted) {
+            // over budget: the run fails, saying so (not retried: it would spend again)
+            if (stopped.kind === "budget") { failure = { message: stopped.message, retryable: false }; break; }
+            // the loop guard: the model had given its answer; the turn is done (the last text is the result)
+          } else if (maxBudgetUsd && followUps.length && spentUsd() >= maxBudgetUsd) {
+            // the turn ended over budget: no further turns
+            failure = { message: budgetMessage(spentUsd()), retryable: false };
+            break;
+          }
           // an API error, a refused model, no model call: the run fails with the reason (not "done")
-          const why = harnessTurnFailure({ ...turnOutcome, finishReason: lastResult.finishReason, totalTokens: lastResult.usage.totalTokens, text: lastResult.text }, name);
-          if (why && !abort.signal.aborted) { failure = label(scrub(why)); break; }
+          const why = stopped ? undefined : harnessTurnFailure({ ...turnOutcome, finishReason: lastResult.finishReason, totalTokens: lastResult.usage.totalTokens, text: lastResult.text }, name);
+          if (why && !abort.signal.aborted) {
+            if (await recoverFromUnavailable(why)) continue;
+            if (abort.signal.aborted) break;
+            failure = label(scrub(unreachableNote(why)));
+            break;
+          }
         } catch (err) {
           if (abort.signal.aborted) break;
           // the VM was replaced under the turn (a forced rotation, here or by the server process):
@@ -621,6 +957,10 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
             prompt = "Your previous turn was interrupted because the machine was moved to a new VM. Check the state of your work and continue the task.";
             continue;
           }
+          const message = (err as Error)?.message ?? String(err);
+          if (await recoverFromUnavailable(message)) continue;
+          if (abort.signal.aborted) break;
+          if (unreachableFor !== undefined && err instanceof Error) err.message = unreachableNote(err.message);
           throw err;
         }
         const next = followUps.shift();
@@ -663,6 +1003,8 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           await store.update(key, (cur) => (cur ? { ...cur, state: "stopped", pid: undefined } : null)).catch(() => undefined);
         }
       }
+      // the run is over: Codex's refreshed ChatGPT sign-in goes back to the vault
+      await writeBackCodexAuth("end of the run");
       // the run is over: its relay token stops working
       await lease?.revoke().catch(() => undefined);
       opened?.machine.close();

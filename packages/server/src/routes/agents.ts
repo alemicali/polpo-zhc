@@ -1,10 +1,11 @@
 import { normalizeSandboxSettings } from "@polpo-ai/core/sandbox";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { join, extname } from "node:path";
-import { agentLinesChart, normalizeConnectorTools, normalizeTalksTo, unknownComputersProblem, type FileSystem } from "@polpo-ai/core";
+import { agentLinesChart, agentNotifyChannelWarnings, normalizeAgentNotifyChannels, normalizeConnectorTools, normalizeTalksTo, unknownComputersProblem, type FileSystem } from "@polpo-ai/core";
 import { AddAgentSchema, UpdateAgentSchema, RenameTeamSchema, AddTeamSchema } from "../schemas.js";
 import { redactAgentConfig, redactTeam, sanitizeTranscriptEntry } from "../security.js";
 import { buildETag, contentFingerprint, handleConditional } from "../etag.js";
+import { decodeCursor, encodeCursor } from "../pagination.js";
 import { DEPLOY_GATE_MAX_WAIT_MS, registerAgentVersionRoutes, versionErrorResponse, type AgentVersionDeps } from "./agent-versions.js";
 import { deployGateFailures } from "@polpo-ai/core/agent-suites";
 import { registerAgentTestRoutes, type AgentTestRouteDeps } from "./agent-tests.js";
@@ -71,6 +72,39 @@ function compareRunLogs(a: IndexedRunLog, b: IndexedRunLog): number {
 }
 
 /**
+ * Slim agent for list rows (`/agents?summary=true`, `/agents/teams?summary=true`): identity bits the
+ * rows render plus `capabilities` counts; drops prompts, tool lists, skills, MCP servers.
+ */
+function slimAgent(a: any) {
+  const id = a.identity && typeof a.identity === "object" ? a.identity : null;
+  const slimIdentity = id ? {
+    ...(id.displayName ? { displayName: id.displayName } : {}),
+    ...(id.title ? { title: id.title } : {}),
+    ...(id.avatar ? { avatar: id.avatar } : {}),
+    ...(id.company ? { company: id.company } : {}),
+    ...(id.email ? { email: id.email } : {}),
+  } : undefined;
+  return {
+    name: a.name,
+    role: a.role,
+    model: a.model,
+    team: a.team,
+    reportsTo: a.reportsTo,
+    ...(a.talksTo ? { talksTo: a.talksTo } : {}),
+    volatile: a.volatile,
+    createdAt: a.createdAt,
+    ...(slimIdentity && Object.keys(slimIdentity).length > 0 ? { identity: slimIdentity } : {}),
+    capabilities: {
+      tools: Array.isArray(a.allowedTools) ? a.allowedTools.length : 0,
+      skills: Array.isArray(a.skills) ? a.skills.length : 0,
+      mcpServers: a.mcpServers && typeof a.mcpServers === "object"
+        ? Object.keys(a.mcpServers).length
+        : 0,
+    },
+  };
+}
+
+/**
  * Agent/team management routes.
  */
 export function agentRoutes(getDeps: () => {
@@ -89,6 +123,8 @@ export function agentRoutes(getDeps: () => {
   fs?: FileSystem;
   /** The instance's computer ids (settings.computers), to check agents' computers and defaultComputer. */
   computerIds?: () => string[];
+  /** The configured notification channels' names: notifyChannels naming another one gets a warning (not an error). */
+  notificationChannelIds?: () => string[];
   /**
    * Agent versioning (draft → publish → deploy). Absent: updates are written live as before.
    */
@@ -134,6 +170,10 @@ export function agentRoutes(getDeps: () => {
     } catch { return undefined; }
   };
 
+  /** notifyChannels naming channels that are not configured (yet): warnings, the field is kept. */
+  const notifyWarnings = (deps: { notificationChannelIds?: () => string[] }, value: unknown): string[] =>
+    deps.notificationChannelIds ? agentNotifyChannelWarnings(normalizeAgentNotifyChannels(value), deps.notificationChannelIds()) : [];
+
   /** An error for computers/defaultComputer naming a computer the instance does not have, else null. */
   const badComputers = (deps: { computerIds?: () => string[] }, body: { computers?: string[]; defaultComputer?: string }): string | null => {
     const problem = unknownComputersProblem(deps.computerIds?.() ?? [], body);
@@ -171,34 +211,7 @@ export function agentRoutes(getDeps: () => {
     const { summary } = c.req.valid("query");
 
     if (summary === "true") {
-      const slim = redacted.map((a: any) => {
-        const id = a.identity && typeof a.identity === "object" ? a.identity : null;
-        const slimIdentity = id ? {
-          ...(id.displayName ? { displayName: id.displayName } : {}),
-          ...(id.title ? { title: id.title } : {}),
-          ...(id.avatar ? { avatar: id.avatar } : {}),
-          ...(id.company ? { company: id.company } : {}),
-          ...(id.email ? { email: id.email } : {}),
-        } : undefined;
-        return {
-          name: a.name,
-          role: a.role,
-          model: a.model,
-          team: a.team,
-          reportsTo: a.reportsTo,
-          ...(a.talksTo ? { talksTo: a.talksTo } : {}),
-          volatile: a.volatile,
-          createdAt: a.createdAt,
-          ...(slimIdentity && Object.keys(slimIdentity).length > 0 ? { identity: slimIdentity } : {}),
-          capabilities: {
-            tools: Array.isArray(a.allowedTools) ? a.allowedTools.length : 0,
-            skills: Array.isArray(a.skills) ? a.skills.length : 0,
-            mcpServers: a.mcpServers && typeof a.mcpServers === "object"
-              ? Object.keys(a.mcpServers).length
-              : 0,
-          },
-        };
-      });
+      const slim = redacted.map(slimAgent);
       const etag = buildETag(contentFingerprint(slim));
       if (handleConditional(c, etag)) return c.body(null, 304);
       return c.json({ ok: true, data: slim });
@@ -220,7 +233,7 @@ export function agentRoutes(getDeps: () => {
     },
     responses: {
       201: {
-        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.object({ added: z.boolean() }) }) } },
+        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.object({ added: z.boolean(), warnings: z.array(z.string()).optional().openapi({ description: "e.g. notifyChannels naming a channel that is not configured (yet)" }) }) }) } },
         description: "Agent added",
       },
       400: {
@@ -255,12 +268,15 @@ export function agentRoutes(getDeps: () => {
         ...(body.talksTo ? { talksTo: normalizeTalksTo(body.talksTo) } : {}),
         browserProfile: body.browserProfile,
         browserEgress: body.browserEgress,
+        browserHeaded: body.browserHeaded,
         ...(body.computers !== undefined && { computers: body.computers }),
         ...(body.defaultComputer ? { defaultComputer: body.defaultComputer } : {}),
         ...(body.engine && body.engine !== "polpo" ? { engine: body.engine } : {}),
         ...(body.voiceReplies !== undefined && { voiceReplies: body.voiceReplies }),
         ...(body.progressiveTools !== undefined && { progressiveTools: body.progressiveTools }),
         ...(normalizeConnectorTools(body.connectorTools) ? { connectorTools: normalizeConnectorTools(body.connectorTools) } : {}),
+        ...(normalizeAgentNotifyChannels(body.notifyChannels) ? { notifyChannels: normalizeAgentNotifyChannels(body.notifyChannels) } : {}),
+        ...(body.notifyRateLimit !== undefined && { notifyRateLimit: body.notifyRateLimit }),
         ...(body.learning !== undefined && { learning: body.learning }),
         ...(body.drive !== undefined && { drive: body.drive }),
       }, teamName);
@@ -270,7 +286,8 @@ export function agentRoutes(getDeps: () => {
       throw err;
     }
 
-    return c.json({ ok: true, data: { added: true } }, 201);
+    const warnings = notifyWarnings(deps, body.notifyChannels);
+    return c.json({ ok: true, data: { added: true, ...(warnings.length ? { warnings } : {}) } }, 201);
   });
 
   // DELETE /agents/:name — remove agent
@@ -310,6 +327,13 @@ export function agentRoutes(getDeps: () => {
     path: "/teams",
     tags: ["Agents"],
     summary: "List teams",
+    request: {
+      query: z.object({
+        summary: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
+          description: "If `true`, each team's `agents` are the slim projection of `/agents?summary=true` (identity bits and `capabilities` counts, no prompts or tool lists). Default `false`: full agents, as before.",
+        }),
+      }),
+    },
     responses: {
       200: {
         content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.array(z.any()) }) } },
@@ -320,8 +344,11 @@ export function agentRoutes(getDeps: () => {
 
   app.openapi(getTeamsRoute, async (c) => {
     const deps = getDeps();
-    const teams = await deps.getTeams();
-    return c.json({ ok: true, data: teams.map(redactTeam) });
+    const teams = (await deps.getTeams()).map(redactTeam);
+    if (c.req.valid("query").summary === "true") {
+      return c.json({ ok: true, data: teams.map((t: any) => ({ ...t, agents: Array.isArray(t.agents) ? t.agents.map((a: any) => slimAgent(redactAgentConfig(a))) : t.agents })) });
+    }
+    return c.json({ ok: true, data: teams });
   });
 
   // GET /team — get single team (default or by ?name= query)
@@ -451,13 +478,23 @@ export function agentRoutes(getDeps: () => {
     path: "/processes/{taskId}/activity",
     tags: ["Agents"],
     summary: "Get task activity",
+    description: "Every run's transcript entries, oldest first. Without query params: the full array (as before). "
+      + "With `tail`, `after` or `limit`: `{ entries, cursor, hasMore, total }`. `tail=N` returns the last N entries (initial load); "
+      + "`after=<cursor>` returns only the entries logged since that cursor (poll with the `cursor` of the previous response); "
+      + "`limit` caps a page (`hasMore`: more follow, call again with `after=cursor`). The cursor is opaque (the run and line reached); "
+      + "an unknown or stale one returns from the start with `reset: true`, so replace rather than append.",
     request: {
       params: z.object({ taskId: z.string() }),
+      query: z.object({
+        tail: z.string().optional().openapi({ description: "Only the last N entries (1–5000)." }),
+        after: z.string().optional().openapi({ description: "Opaque cursor from a previous response: only newer entries." }),
+        limit: z.string().optional().openapi({ description: "At most N entries (1–5000, default 500 in paged mode), oldest first." }),
+      }),
     },
     responses: {
       200: {
-        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.array(z.any()) }) } },
-        description: "Activity entries",
+        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
+        description: "Activity entries (array), or `{ entries, cursor, hasMore, total, reset? }` with `tail`/`after`/`limit`",
       },
     },
   });
@@ -494,8 +531,15 @@ export function agentRoutes(getDeps: () => {
     }
 
     runLogs.sort(compareRunLogs);
-    const entries: any[] = [];
-    for (const runLog of runLogs) {
+    const query = c.req.valid("query");
+    const paged = query.tail !== undefined || query.after !== undefined || query.limit !== undefined;
+    // Paged: start reading at the cursor's run (earlier runs are complete and already seen).
+    const cursor = paged ? decodeCursor(query.after) : null;
+    const cursorRun = cursor && typeof cursor[0] === "string" ? runLogs.findIndex((r) => r.runId === cursor[0]) : -1;
+    const reset = query.after !== undefined && cursorRun < 0;
+    const firstRun = cursorRun >= 0 ? cursorRun : 0;
+    const perRun: Array<{ runId: string; entries: any[] }> = [];
+    for (const runLog of runLogs.slice(paged ? firstRun : 0)) {
       try {
         const parsed = (await fs.readFile(join(logsDir, runLog.file)))
           .split("\n")
@@ -503,12 +547,46 @@ export function agentRoutes(getDeps: () => {
           .map((line: string) => { try { return JSON.parse(line); } catch { return null; } })
           .filter(Boolean)
           .map(sanitizeTranscriptEntry);
-        entries.push(...parsed);
+        perRun.push({ runId: runLog.runId, entries: parsed });
       } catch {
         // Keep other attempts visible if one log is temporarily unreadable.
+        perRun.push({ runId: runLog.runId, entries: [] });
       }
     }
-    return c.json({ ok: true, data: entries });
+    if (!paged) return c.json({ ok: true, data: perRun.flatMap((r) => r.entries) });
+
+    // Flatten with positions (run, line) so the cursor can resume after the last entry returned.
+    const skip = cursorRun >= 0 && typeof cursor![1] === "number" ? cursor![1] : 0;
+    const positioned: Array<{ runId: string; line: number; entry: any }> = [];
+    perRun.forEach((run, i) => run.entries.forEach((entry, line) => {
+      if (i === 0 && line < skip) return;
+      positioned.push({ runId: run.runId, line, entry });
+    }));
+    const clamp = (raw: string | undefined, fallback: number) => Math.max(1, Math.min(5000, parseInt(raw ?? "", 10) || fallback));
+    let window = positioned;
+    if (query.tail !== undefined) window = window.slice(-clamp(query.tail, 200));
+    // a page is capped by `limit` (default 500 when polling with `after`; a bare `tail` is not capped)
+    const cap = query.limit !== undefined || query.tail === undefined ? clamp(query.limit, 500) : Infinity;
+    const hasMore = window.length > cap;
+    if (hasMore) window = window.slice(0, cap);
+    const last = window[window.length - 1];
+    // cursor: the position after the last entry returned (or where the caller already was)
+    const next = last
+      ? encodeCursor([last.runId, last.line + 1])
+      : cursorRun >= 0 ? query.after!
+      : perRun.length ? encodeCursor([perRun[perRun.length - 1].runId, perRun[perRun.length - 1].entries.length])
+      : null;
+    return c.json({
+      ok: true,
+      data: {
+        entries: window.map((p) => p.entry),
+        cursor: next,
+        hasMore,
+        // every entry of the task (when not resuming from a cursor): "N earlier entries" after a tail
+        ...(cursorRun < 0 ? { total: positioned.length } : {}),
+        ...(reset ? { reset: true } : {}),
+      },
+    });
   });
 
   // /agents/:name/versions, /diff, /draft, /publish, /deploy, /rollback, /deploys (after the static routes)
@@ -592,6 +670,7 @@ export function agentRoutes(getDeps: () => {
       ...(body.pipeline !== undefined && { pipeline: body.pipeline }),
       ...(body.browserProfile !== undefined && { browserProfile: body.browserProfile }),
       ...(body.browserEgress !== undefined && { browserEgress: body.browserEgress }),
+      ...(body.browserHeaded !== undefined && { browserHeaded: body.browserHeaded }),
       // null or [] clears the list (the field goes: only "host" and its default)
       ...(body.computers !== undefined && { computers: body.computers?.length ? body.computers : undefined }),
       // "" clears it (back to this server)
@@ -599,6 +678,9 @@ export function agentRoutes(getDeps: () => {
       // "polpo" or null: back to Polpo's own engine
       ...(body.engine !== undefined && { engine: body.engine && body.engine !== "polpo" ? body.engine : undefined }),
       ...(body.emailAllowedDomains !== undefined && { emailAllowedDomains: body.emailAllowedDomains }),
+      // null or []: no channel (no send_notification)
+      ...(body.notifyChannels !== undefined && { notifyChannels: normalizeAgentNotifyChannels(body.notifyChannels) }),
+      ...(body.notifyRateLimit !== undefined && { notifyRateLimit: body.notifyRateLimit ?? undefined }),
       ...(body.identity && { identity: { ...(identityBase ?? {}), ...body.identity } }),
       ...(body.team !== undefined && { team: body.team }),
     };
@@ -633,7 +715,8 @@ export function agentRoutes(getDeps: () => {
 
     const updated = (await deps.getAgents()).find(a => a.name === name);
     const state = updated ? await versionState(deps, updated) : undefined;
-    return c.json({ ok: true, data: updated ? { ...redactAgentConfig(updated), ...(state ? { versioning: { ...state, ...versioning } } : {}) } : null }, 200);
+    const warnings = body.notifyChannels !== undefined ? notifyWarnings(deps, body.notifyChannels) : [];
+    return c.json({ ok: true, data: updated ? { ...redactAgentConfig(updated), ...(state ? { versioning: { ...state, ...versioning } } : {}), ...(warnings.length ? { warnings } : {}) } : null }, 200);
   });
 
   // GET /agents/lines — the org chart and the communication lines between agents

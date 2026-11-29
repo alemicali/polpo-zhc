@@ -35,6 +35,7 @@ const STATUS_TONE: Record<TaskRunContext["status"], string> = {
   completed: "border-success/30 bg-success/10 text-success",
   failed: "border-destructive/30 bg-destructive/10 text-destructive",
   killed: "border-warning/30 bg-warning/10 text-warning",
+  paused: "border-warning/30 bg-warning/10 text-warning",
 };
 
 /** An engine's mark (and optionally its name and model). Nothing for Polpo's engine unless `showPolpo`. */
@@ -193,7 +194,12 @@ function RunDetail({ run, computer }: { run: TaskRunContext; computer?: Computer
           {budgetPct !== undefined && (
             <Progress value={budgetPct} className={cn("h-1.5", budgetPct >= 90 && "[&>[data-slot=progress-indicator]]:bg-destructive")} aria-label="Budget used" data-testid="run-budget" />
           )}
-          {run.cost?.tokens ? <p className="text-caption text-muted-foreground">{(run.cost.tokens / 1000).toFixed(1)}k tokens</p> : null}
+          {run.cost?.tokens ? (
+            <p className="text-caption text-muted-foreground" data-testid="run-tokens">
+              {(run.cost.tokens / 1000).toFixed(1)}k tokens
+              {run.cost.cachedTokens ? ` + ${formatTokens(run.cost.cachedTokens)} cached` : ""}
+            </p>
+          ) : null}
         </div>
       </Cell>
     </div>

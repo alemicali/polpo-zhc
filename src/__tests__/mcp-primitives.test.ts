@@ -228,7 +228,15 @@ function fakeInstance() {
       if (!c) return notFound("Connector");
       const action = m[2];
       if (!action && method === "GET") return okData(c);
-      if (!action && method === "PATCH") { Object.assign(c, body); return okData(c); }
+      if (!action && method === "PATCH") {
+        // like the API: an agent's own connector keeps only its owner
+        const { scope, access } = body as { scope?: { kind: string; agent?: string }; access?: object };
+        // like the API: access fields not given are kept
+        Object.assign(c, body, access ? { access: { ...(c.access as object), ...access } } : {});
+        if (scope?.kind === "agent") c.access = { ...(c.access as object), agents: [scope.agent] };
+        if (scope?.kind === "org") delete c.scope;
+        return okData(c);
+      }
       if (!action && method === "DELETE") { connectors.delete(c.id as string); return okData({ removed: true }); }
       if (action === "/tools") return okData({ tools: [{ name: "create_issue", description: "Create an issue", policy: "allow" }, { name: "delete_issue", policy: "off" }] });
       if (action === "/oauth/start" && c.id === "slack") return reply(400, { ok: false, error: 'The "slack" OAuth app is not set up' });
@@ -309,8 +317,8 @@ describe("toolsets and scopes", () => {
       "polpo_schedules_list", "polpo_schedule_run", "polpo_checks_list", "polpo_connectors_list", "polpo_connector_add", "polpo_channels_list", "polpo_message_send",
       "polpo_teams_list", "polpo_team_save", "polpo_agent_delete"]) expect(def).toContain(n);
     for (const n of ["polpo_brain_search", "polpo_learning_get", "polpo_watchers_list", "polpo_vault_list", "polpo_apps_list", "polpo_api_get"]) expect(def).not.toContain(n);
-    // the visible default set, every Configuration section included (the settings toolset) the task and mission cards and the computer detail and webhooks, WhatsApp Business, skill bundles (upload prepare/finalize, files), skill versions (list, diff, restore), agent versions (list, get, diff, draft rebase/discard, publish, deploy, rollback, deploys), artifact uploads (prepare/finalize), hosted MCP servers (12: templates and install), agent tests (1), agent suites (10, evals included: trend, baseline, review, the suite card), deploy gates (1), agent suites phase 4 (8: record, replay, cassette, cassette_edit, generate; target_suites, target_suite_save, target_suite_run for hosted servers and missions), agent suites phase 5 (9: benchmark_save, benchmark_delete, benchmark_run, benchmark_get, benchmark_leaderboard, benchmark_compare, playground_send, playground_promote, the benchmark card benchmark_show), for a full-access client; triggers (10: list, get, deliveries, create, update, delete, test, run_actions, auth, the trigger card); decisions (4: decide, decisions, decision_resolve, the decision card); channels parity (8: channel_access_set, peer_presence, peer_link, slack_status, notifications_list, notifications_stats, wabiz_contact, wabiz_contact_erase); media (5: image_generate, image_edit, media_log, media_status, the media card image_show); coding chats (6: list, get, start, send, control, the coding card), communication lines (agent_lines)
-    expect(def.length).toBeLessThanOrEqual(256);
+    // the visible default set, every Configuration section included (the settings toolset) the task and mission cards and the computer detail and webhooks, WhatsApp Business, skill bundles (upload prepare/finalize, files), skill versions (list, diff, restore), agent versions (list, get, diff, draft rebase/discard, publish, deploy, rollback, deploys), artifact uploads (prepare/finalize), hosted MCP servers (12: templates and install), agent tests (1), agent suites (10, evals included: trend, baseline, review, the suite card), deploy gates (1), agent suites phase 4 (8: record, replay, cassette, cassette_edit, generate; target_suites, target_suite_save, target_suite_run for hosted servers and missions), agent suites phase 5 (9: benchmark_save, benchmark_delete, benchmark_run, benchmark_get, benchmark_leaderboard, benchmark_compare, playground_send, playground_promote, the benchmark card benchmark_show), for a full-access client; triggers (10: list, get, deliveries, create, update, delete, test, run_actions, auth, the trigger card); decisions (4: decide, decisions, decision_resolve, the decision card); channels parity (8: channel_access_set, peer_presence, peer_link, slack_status, notifications_list, notifications_stats, wabiz_contact, wabiz_contact_erase); media (5: image_generate, image_edit, media_log, media_status, the media card image_show); coding chats (6: list, get, start, send, control, the coding card), communication lines (agent_lines); computer live view (4: computer_desktop, computer_takeover, computer_release, the computer card); data transactions (1: data_transaction)
+    expect(def.length).toBeLessThanOrEqual(273); // + task pause / resume, skill publish / rollback / draft; per-identity connector accounts (7: accounts, account_add, _update, _connect, _disconnect, _remove, _import)
     const all = await names(deps(f));
     for (const t of all) if (t.name !== "polpo_file_read") expect(t.outputSchema, t.name).toBeTruthy();
     const a = Object.fromEntries(all.map((t) => [t.name, t.annotations]));
@@ -678,10 +686,32 @@ describe("connectors", () => {
     expect(await call(deps(f), "polpo_connector_add", { catalog_id: "notion", detect_only: true })).toMatchObject({ isError: true });
   });
 
+  it("scope: adds an agent's own connector, makes one an agent's own (saying who loses it) and back", async () => {
+    const f = fakeInstance();
+    await call(deps(f), "polpo_connector_add", { catalog_id: "notion", owner: "coach" });
+    expect(f.calls.find((c) => c.method === "POST" && c.path === "/api/v1/connectors")!.body).toMatchObject({ catalogId: "notion", scope: { kind: "agent", agent: "coach" } });
+    expect(await call(deps(f), "polpo_connector_add", { catalog_id: "notion", owner: "coach", agents: ["writer"] })).toMatchObject({ isError: true });
+    expect(await call(deps(f), "polpo_connector_add", { catalog_id: "notion", owner: "ghost" })).toMatchObject({ isError: true });
+
+    await call(deps(f), "polpo_connector_update", { id: "linear", add_agents: ["writer"] });
+    const u = await call(deps(f), "polpo_connector_update", { id: "linear", owner: "coach" });
+    expect(f.calls.filter((c) => c.method === "PATCH").at(-1)!.body).toEqual({ scope: { kind: "agent", agent: "coach" } });
+    expect(u.structuredContent).toMatchObject({ changed: ["agents", "scope"], dropped_agents: ["writer"], connector: { scope: "agent", owner: "coach", agents: ["coach"] } });
+    expect(u.content[0].text).toMatch(/now coach's own: writer can no longer use it/);
+    // the list says whose it is, and never offers it to another agent
+    expect((await call(deps(f), "polpo_connectors_list")).content[0].text).toMatch(/coach's own \(personal\)/);
+    const forWriter = await call(deps(f), "polpo_connectors_list", { agent: "writer" });
+    expect(forWriter.structuredContent.no_access ?? []).not.toContain("linear");
+    expect(await call(deps(f), "polpo_connectors_list", { agent: "writer", id: "linear" })).toMatchObject({ isError: true });
+    const back = await call(deps(f), "polpo_connector_update", { id: "linear", owner: null });
+    expect(f.calls.filter((c) => c.method === "PATCH").at(-1)!.body).toEqual({ scope: { kind: "org" } });
+    expect(back.structuredContent).toMatchObject({ changed: ["scope"], connector: { scope: "org" } });
+  });
+
   it("updates access and tool policy, tests, links OAuth, disconnects and removes with confirm", async () => {
     const f = fakeInstance();
     const u = await call(deps(f), "polpo_connector_update", { id: "linear", add_agents: ["writer"], tool_policy: { delete_issue: "ask" } });
-    expect(f.calls.find((c) => c.method === "PATCH")!.body).toEqual({ access: { agents: ["coach", "writer"], polpo: true }, toolPolicy: { delete_issue: "ask" } });
+    expect(f.calls.find((c) => c.method === "PATCH")!.body).toEqual({ access: { agents: ["coach", "writer"] }, toolPolicy: { delete_issue: "ask" } });
     expect(u.structuredContent.changed).toEqual(["agents", "tool_policy"]);
     expect(await call(deps(f), "polpo_connector_update", { id: "linear", agents: ["ghost"] })).toMatchObject({ isError: true });
     const t = await call(deps(f), "polpo_connector_test", { id: "linear" });

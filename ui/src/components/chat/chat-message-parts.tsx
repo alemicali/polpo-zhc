@@ -7,8 +7,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { ChatAttachments } from "@/components/chat-attachments";
 import { CollapsibleUserMessage } from "@/components/shared/collapsible-user-message";
-import { MentionText } from "@/components/ai-elements/mention-popover";
-import { MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { MessageContent, MessageResponse, UserMessageMarkdown } from "@/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { ToolCallGroup, ToolInvocation } from "@/components/ai-elements/tool";
 import { WidgetCard, WidgetPendingCard } from "@/components/widget-card";
@@ -16,10 +15,12 @@ import { ArtifactChatCard } from "@/components/artifacts/artifact-chat-card";
 import { ArtifactGeneration } from "@/components/artifacts/artifact-generation";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { artifactIdOf } from "@/lib/artifacts-api";
+import { ChatApprovalCards } from "@/components/approvals/approval-panels";
+import { pendingApprovalIds } from "@/lib/approvals";
 import { cn } from "@/lib/utils";
 import type { MessageSegment, ToolCallInfo, WidgetRenderData } from "@/hooks/use-polpo";
 
-/** The user's message: the primary-coloured bubble, attachments on top, long text clipped. */
+/** The user's message: the primary-coloured bubble, attachments on top, Markdown text, long text clipped. */
 export function ChatUserBubble({
   text,
   attachments,
@@ -36,7 +37,7 @@ export function ChatUserBubble({
     <div className={cn("rounded-2xl rounded-br-sm bg-primary text-primary-foreground px-4 py-2.5", className)} data-testid="chat-user-bubble">
       <ChatAttachments attachments={attachments} />
       <CollapsibleUserMessage text={text}>
-        {children ?? <MentionText text={text} variant="inverted" />}
+        {children ?? <UserMessageMarkdown text={text} />}
       </CollapsibleUserMessage>
     </div>
   );
@@ -64,13 +65,15 @@ type SegmentGroup =
   | { type: "widget"; widget: WidgetRenderData; key: string }
   | { type: "widget-pending"; tool: ToolCallInfo }
   | { type: "artifact"; artifactId: string; updated: boolean; key: string }
-  | { type: "artifact-pending"; tool: ToolCallInfo };
+  | { type: "artifact-pending"; tool: ToolCallInfo }
+  | { type: "approvals"; ids: string[]; key: string };
 
 /**
  * An assistant message's body, in the order it happened: consecutive tool calls grouped
  * ("Used 4 tools, 1 failed ›"), consecutive reasoning chunks merged, the N-th render_widget call
- * drawn as the N-th widget right where it was called (not at the bottom of the message), and an
- * artifact made or changed here as a card that opens it.
+ * drawn as the N-th widget right where it was called (not at the bottom of the message), an
+ * artifact made or changed here as a card that opens it, and the approvals a list showed waiting
+ * as compact cards (what is asked, the recommendation, the material) under the tool line.
  */
 export function AssistantSegments({
   segments,
@@ -117,6 +120,9 @@ export function AssistantSegments({
         widgetCounter += 1;
       } else {
         pushTool(seg.tool);
+        const listsApprovals = seg.tool.name === "list_approvals" || seg.tool.name === "polpo_approvals_list";
+        const ids = listsApprovals && seg.tool.state === "completed" ? pendingApprovalIds(seg.tool.result) : [];
+        if (ids.length) groups.push({ type: "approvals", ids, key: seg.tool.id });
       }
     }
   }
@@ -142,6 +148,7 @@ export function AssistantSegments({
         if (g.type === "widget") return <WidgetCard key={`w-${g.key}`} widget={g.widget} />;
         if (g.type === "artifact") return <ArtifactChatCard key={`a-${g.key}`} artifactId={g.artifactId} updated={g.updated} />;
         if (g.type === "artifact-pending") return <ArtifactGeneration key={`a-${g.tool.id}`} tool={g.tool} />;
+        if (g.type === "approvals") return <ChatApprovalCards key={`ap-${g.key}`} ids={g.ids} />;
         if (g.type === "widget-pending") {
           return <WidgetPendingCard key={`wp-${g.tool.id}`} argsBytes={g.tool.argumentsText?.length} />;
         }

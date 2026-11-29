@@ -14,7 +14,34 @@ export type TaskStatus =
   | "in_progress"
   | "review"
   | "done"
-  | "failed";
+  | "failed"
+  /** Held by a person (or a blocking computer takeover) until resumed: not scheduled, not finished. */
+  | "paused";
+
+/** Why and by whom a task is (status "paused") or was last paused (with resumedAt). */
+export interface TaskPause {
+  at: string;
+  /** Who paused it: a member's email, "Polpo", or the agent of a blocking takeover. */
+  by?: string;
+  reason?: string;
+  /** The status it was paused from. */
+  from: TaskStatus;
+  /** The run the pause stopped: resuming continues it. */
+  runId?: string;
+  /** A blocking (hard) computer takeover nobody took paused it: completing the takeover resumes it. */
+  takeover?: { requestId: string; computerId: string };
+  resumedAt?: string;
+  resumedBy?: string;
+}
+
+/** POST /tasks/:id/resume. */
+export interface ResumeTaskResult {
+  resumed: boolean;
+  /** Its pause stopped a run: the next run continues it (same session). */
+  continued: boolean;
+  task: Task;
+  direction?: TaskDirection;
+}
 
 export interface EvalDimension {
   name: string;
@@ -90,6 +117,18 @@ export interface ExpectedOutcome {
   tags?: string[];
 }
 
+/** An approval gate's request on a task and its resolution (GET /tasks/:id `approvals`). */
+export interface TaskApprovalInfo {
+  requestId: string;
+  gateId: string;
+  gateName: string;
+  status: "pending" | "approved" | "rejected" | "timeout";
+  note?: string;
+  resolvedBy?: string;
+  requestedAt: string;
+  resolvedAt?: string;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -131,14 +170,27 @@ export interface Task {
   runs?: TaskRunContext[];
   /** Why it failed, in a line (GET /tasks/:id and slim lists; failed tasks only). */
   failure?: TaskFailure;
+  /** A mission decision node took another branch: closed (done) without running (GET /tasks and /tasks/:id). */
+  notReached?: import("./task-skip.js").TaskSkip;
   /** Optional narrowing of the run's tools; absent: everything the agent has. */
   toolScope?: TaskToolScope;
+  /** Where its runs execute: `computer` is one of its agent's computers (absent: the agent's default). */
+  sandbox?: TaskSandbox;
+  /** Reasoning effort and/or model for its runs over its agent's (absent: the agent's). Retries and continuations keep it. */
+  engineOverride?: TaskEngineOverride;
   /** The member (email) who started it, when known: a CLI engine on a personal sign-in runs only its owner's tasks. */
   requestedBy?: string;
   /** What started it, when not a person: a trigger's delivery (open it from the task). */
   origin?: WorkOrigin;
+  /** The current pause (status "paused") or the last one (resumedAt set). */
+  pause?: TaskPause;
   /** GET /tasks/:id: what of the tool scope the agent no longer has (connector removed, access revoked…). */
   toolScopeStale?: string[];
+  /**
+   * GET /tasks/:id: the approval gates the task met and how a person resolved them, oldest first.
+   * The latest resolution and its note also reach the prompt of the tasks that depend on it.
+   */
+  approvals?: TaskApprovalInfo[];
   /**
    * What every run cost in all (first run, retries, continuations, directions): the breakdown on
    * GET /tasks/:id, the compact total in slim lists. Absent on records from events (compute it from `runs`).
@@ -173,6 +225,36 @@ export interface TaskToolScope {
   allowedTools?: string[];
 }
 
+/** Reasoning efforts a task may ask for (the agent engine enum). */
+export type TaskEngineEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/**
+ * Optional reasoning effort and/or model for one task's runs, on top of its agent's engine settings
+ * (production's, or the pinned agentVersion's). Absent fields: the agent's. Applied on every engine:
+ * Polpo's (model + thinking level), Claude Code / Codex / OpenCode and the CLI engine (their model
+ * and effort). An effort or model the agent's engine does not accept: 400 INVALID_ENGINE_OVERRIDE.
+ */
+export interface TaskEngineOverride {
+  effort?: TaskEngineEffort;
+  /** "provider:model" on Polpo's engine; the runtime's model id on a harness or CLI engine. */
+  model?: string;
+}
+
+/**
+ * The task level of the sandbox cascade (it may only tighten what the agent allows). Above all
+ * `computer`: which of the assigned agent's computers the task runs on.
+ */
+export interface TaskSandbox {
+  /**
+   * One of the agent's computers (its `computers`, its `defaultComputer`, or "host" for the server),
+   * or "ephemeral" for a fresh sandbox. Absent: the agent's default computer. Any other id is
+   * rejected with 400 INVALID_COMPUTER.
+   */
+  computer?: string;
+  /** Other sandbox settings (network, resources, isolation, volumes…), normalized server-side. */
+  [key: string]: unknown;
+}
+
 /**
  * An agent's CLI engine (agent.engine { type: "cli" }): the official Claude Code / Codex program,
  * signed in with a person's own plan through a CLI account (a config directory, never a token).
@@ -184,6 +266,54 @@ export interface AgentCliEngine {
   model?: string;
   permissionMode?: "allow-all" | "allow-edits" | "allow-reads";
   args?: string[];
+}
+
+/** A vault entry (owner + service): where a credential is, never the credential. */
+export interface HarnessVaultRef { owner: string; service: string }
+
+/**
+ * OpenCode: an agent's own upstream (engine.openCode), in place of settings.harnesses.opencode
+ * (same shape, without model: the model is engine.model or gateway.models.main).
+ */
+export interface OpenCodeEngineSettings {
+  auth: "api-key" | "bedrock" | "ai-gateway" | "gateway";
+  /** api-key: OpenCode's provider id (anthropic, openai, google, xai, openrouter…). */
+  provider?: string;
+  /** The key's vault entry (default: engine.credentialRef). */
+  credentialRef?: HarnessVaultRef;
+  /** ai-gateway: { baseUrl? (default https://ai-gateway.vercel.sh), credentialRef?, pricing? }; gateway: { format, baseUrl, authScheme, headers?, models?, pricing? }. */
+  gateway?: {
+    preset?: string;
+    format?: "anthropic" | "openai-responses" | "openai-chat";
+    baseUrl?: string;
+    credentialRef?: HarnessVaultRef;
+    authScheme?: "x-api-key" | "bearer" | "none";
+    headers?: Array<{ name: string; credentialRef?: HarnessVaultRef; field?: string; prefix?: string; value?: string }>;
+    models?: { main: string; haiku?: string; sonnet?: string; opus?: string };
+    pricing?: { neuronUsdPer1k?: number; models?: Record<string, { inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number }> };
+  };
+  bedrock?: { region: string };
+  /**
+   * The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, at most
+   * 4 KB, no secrets). Vercel AI Gateway: `{ gateway: { only: ["moonshotai"] } }` (also order,
+   * models…); an OpenAI-compatible gateway: its keys are merged into the request body.
+   */
+  providerOptions?: Record<string, unknown>;
+}
+
+/** An agent's harness engine (agent.engine { harness }): Claude Code, Codex or OpenCode in its computer. */
+export interface AgentHarnessEngine {
+  harness: "claude-code" | "codex" | "opencode";
+  model?: string;
+  permissionMode?: "allow-all" | "allow-edits" | "allow-reads";
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  maxBudgetUsd?: number;
+  /** Loop guard: close a turn after this many model steps in a row without a tool call (0: off; default 3 for OpenCode, off for the others). */
+  loopGuardSteps?: number;
+  /** This agent's own key (cost separation): replaces the harness's API key or gateway key. */
+  credentialRef?: HarnessVaultRef;
+  /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */
+  openCode?: OpenCodeEngineSettings;
 }
 
 /** A CLI account (settings.harnesses.cli.accounts; GET /harnesses/cli/accounts adds report, agents, manageable). */
@@ -209,7 +339,8 @@ export interface TaskRunContext {
   runId: string;
   startedAt: string;
   endedAt?: string;
-  status: "running" | "completed" | "failed" | "killed";
+  /** paused: stopped by a pause of its task (resuming continues it). */
+  status: "running" | "completed" | "failed" | "killed" | "paused";
   /** The run continued the previous one (a "continue" direction). */
   continuation?: boolean;
   /** The agent that ran it. */
@@ -238,12 +369,16 @@ export interface TaskRunContext {
     harnessUsd?: number;
     modelUsd?: number;
     tokens?: number;
+    /** Cached input tokens (cache read + write), not in tokens. */
+    cachedTokens?: number;
     /** Where harnessUsd comes from (gateway, the runtime's estimate, tokens only). */
-    costSource?: "gateway" | "runtime" | "runtime-estimate" | "tokens-only" | "subscription";
+    costSource?: "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription";
   };
   budgetUsd?: number;
   durationMs?: number;
   exitCode?: number;
+  /** The task's engine override this run had (model / effort above are the effective ones). */
+  engineOverride?: TaskEngineOverride;
 }
 
 /** One run in a task's cost breakdown (oldest first). */
@@ -330,8 +465,16 @@ export interface TaskSlim {
   cost?: TaskCostSummary;
   /** Why it failed, in a line (failed tasks only). */
   failure?: TaskFailure;
+  /** A mission decision node took another branch: closed (done) without running. */
+  notReached?: import("./task-skip.js").TaskSkip;
   /** Its runs get only part of the agent's tools. */
   toolScope?: TaskToolScope;
+  /** The task's priority (when set): the list's priority sort. */
+  priority?: number;
+  /** How many expectations it has (the full record's `expectations` are left out). */
+  expectationsCount?: number;
+  /** Paused: why, by whom, when (paused tasks only). */
+  pause?: TaskPause;
 }
 
 export interface TaskResult {
@@ -347,6 +490,11 @@ export interface TaskResult {
   assessment?: AssessmentResult;
   /** All previous assessments (oldest first). Current assessment is always in `assessment`. */
   assessmentHistory?: AssessmentResult[];
+  /**
+   * Set when a mission decision node took another branch: the task was closed (done) without
+   * running ("not reached"). Read it with `taskSkip()`, which also understands older skipped tasks.
+   */
+  skipped?: import("./task-skip.js").TaskSkip;
 }
 
 // === Agent ===
@@ -491,16 +639,46 @@ export interface AgentConfig {
 
   // Tool categories are activated via allowedTools (e.g. ["browser_*", "email_*", "image_*", "video_*", "audio_*", "excel_*", "pdf_*", "docx_*", "search_*", "whatsapp_*", "phone_*"])
   // Note: HTTP tools (http_fetch, http_download) and vault tools (vault_get, vault_list) are always available as core tools.
+  // Agents on a Claude Code / Codex / OpenCode harness also get run_with_vault (granted by "run_with_vault" or "bash", or no list).
   /** Browser profile name for persistent context (cookies, auth). Used with agent-browser --profile. */
   browserProfile?: string;
   /** Name of an egress proxy (settings.egressProxies) its browser goes out through. */
   browserEgress?: string;
+  /** Headed browser (a visible window on its computer's display, watchable and controllable live). Unset: headed on a remote computer, headless on this server. */
+  browserHeaded?: boolean;
   /** Computers (settings.computers ids) it may use; "host" (this server) always. */
   computers?: string[];
   /** Its default machine for chats and tasks: a computer id or "host" (unset: this server). */
   defaultComputer?: string;
   /** Allowed recipient email domains for email_send. Overrides global setting. */
   emailAllowedDomains?: string[];
+  /** Notification channels it may post to with send_notification (also needs send_notification in allowedTools). */
+  notifyChannels?: AgentNotifyChannels;
+  /** send_notification messages per minute (default 5, at most 60). */
+  notifyRateLimit?: number;
+  /** Its engine: "polpo" (default), an official harness, or a CLI on a person's plan. */
+  engine?: "polpo" | AgentHarnessEngine | AgentCliEngine;
+}
+
+/** A notification channel an agent may post to, and the targets it may pick with `to`. */
+export interface AgentNotifyChannel {
+  /** A configured channel's name (settings.notifications.channels). */
+  channel: string;
+  /** Slack channel ids, Telegram chat ids, email addresses, or "*" for any; absent = the channel's default target only. */
+  targets?: string[];
+}
+
+/** "*" = every configured channel's default target. */
+export type AgentNotifyChannels = "*" | AgentNotifyChannel[];
+
+/** Who sent a notification that no rule sent: an agent with its task, mission or chat. */
+export interface NotificationOrigin {
+  kind: "agent";
+  agent: string;
+  taskId?: string;
+  missionId?: string;
+  sessionId?: string;
+  runId?: string;
 }
 
 export type AgentSuggestion = string | AgentSuggestionConfig;
@@ -795,11 +973,15 @@ export interface MissionReport {
     filesCreated: string[];
     filesEdited: string[];
     outcomes?: TaskOutcome[];
+    /** A decision node took another branch: done without running. */
+    notReached?: boolean;
   }[];
   filesCreated: string[];
   filesEdited: string[];
   outcomes?: TaskOutcome[];
   avgScore?: number;
+  /** Tasks a decision node left out (done without running), when any. */
+  notReached?: number;
 }
 
 // === Notifications ===
@@ -850,6 +1032,18 @@ export interface WaBusinessSettings {
   limits?: { businessInitiatedPerDay?: number; perAgentPerDay?: Record<string, number> };
   /** [90] */
   retentionDays?: number;
+  /** Inbound media (images, documents, audio, voice notes, video, stickers): downloaded [true] and kept up to maxBytes [16 MB]. */
+  media?: { download?: boolean; maxBytes?: number };
+  /** The Commerce catalog connected to the account (product and multi-product messages). */
+  catalogId?: string;
+  /** Payments inside WhatsApp (order_details): India (a payment configuration) or Brazil (Pix, boleto, payment links). */
+  payments?: { market: "IN" | "BR"; configurationName?: string };
+  /** Marketing templates go out through the Marketing Messages API [false]. */
+  marketingMessagesApi?: boolean;
+  /** The Meta app's id: needed to upload the business profile photo. */
+  appId?: string;
+  /** One Meta app shared by several instances: phone_number_id → the owning instance's webhook URL (https). */
+  sharedApp?: { routes?: Record<string, string> };
 }
 
 export interface NotificationChannelConfig {
@@ -922,6 +1116,8 @@ export interface NotificationRecord {
   sourceEvent: string;
   attachmentCount: number;
   attachmentTypes?: OutcomeType[];
+  /** Who sent it (an agent's send_notification); absent for rules. */
+  origin?: NotificationOrigin;
 }
 
 export interface NotificationStats {
@@ -1013,6 +1209,73 @@ export interface ApprovalRequest {
   note?: string;
 }
 
+/** One choice the agent offers in an approval (A, B, …). Mirrors @polpo-ai/core approval-context. */
+export interface ApprovalOption {
+  key: string;
+  label: string;
+  detail?: string;
+  recommended?: boolean;
+}
+
+/** What an approval asks: a choice between options (with the recommended one) or approve/reject a summary. */
+export interface ApprovalDecision {
+  kind: "choice" | "summary";
+  prompt?: string;
+  options: ApprovalOption[];
+  recommended?: string;
+  recommendationReason?: string;
+  summary?: string;
+}
+
+export type ApprovalAttachmentKind =
+  | "image" | "svg" | "csv" | "markdown" | "pdf" | "html" | "json" | "text" | "audio" | "video" | "url" | "file";
+
+/** A task outcome shown as supporting material of an approval. Files are read through fileUrl / downloadUrl. */
+export interface ApprovalAttachment {
+  id: string;
+  label: string;
+  kind: ApprovalAttachmentKind;
+  path?: string;
+  fileName?: string;
+  mimeType?: string;
+  size?: number;
+  text?: string;
+  data?: unknown;
+  url?: string;
+  /** Files API path (relative to the server root) to read the file inline. */
+  fileUrl?: string;
+  /** Files API path to download the file. */
+  downloadUrl?: string;
+}
+
+/** GET /approvals/:id/context — the request with what a person needs to decide it. */
+export interface ApprovalContext {
+  request: ApprovalRequest;
+  /** The question: the gate's human name. */
+  question: string;
+  gate?: { id: string; name: string; hook: string; handler: string; maxRevisions?: number; includeOutcomes?: boolean };
+  task?: {
+    id: string;
+    title: string;
+    status: TaskStatus;
+    assignTo?: string;
+    group?: string;
+    missionId?: string;
+    revisionCount?: number;
+    /** The agent's final message (markdown); links to its outcome files point at the files API. */
+    resultText?: string;
+  };
+  mission?: { id: string; name: string; status?: string };
+  agent?: { name: string; displayName?: string; title?: string; avatar?: string; color?: string };
+  /** Lead / zone codes in the task title ("LAV-001", "TP-91100G"). */
+  codes: string[];
+  decision: ApprovalDecision;
+  attachments: ApprovalAttachment[];
+  rejections?: { count: number; max: number; allowed: boolean };
+  /** The task came from the request's payload snapshot (it no longer exists). */
+  fromSnapshot?: boolean;
+}
+
 // === Scheduling ===
 
 export interface ScheduleEntry {
@@ -1080,6 +1343,8 @@ export interface PlaybookInfo {
   name: string;
   description: string;
   parameters: PlaybookParameter[];
+  /** Template for the name of the mission a run creates. */
+  missionName?: string;
   /** Absolute path to the playbook directory. */
   path: string;
 }
@@ -1090,6 +1355,8 @@ export interface PlaybookDefinition {
   description: string;
   mission: Record<string, unknown>;
   parameters?: PlaybookParameter[];
+  /** Name of the mission a run creates, with {{param}} placeholders (default: the playbook's name). */
+  missionName?: string;
 }
 
 /** Result of running a playbook. */
@@ -1212,6 +1479,8 @@ export interface PolpoSettings {
   /** The orchestrator's display name (default "Polpo"). */
   orchestratorName?: string;
   imageModel?: string;
+  /** Vision model for image analysis (image_analyze) when the agent's own model does not see images: "provider:model". */
+  visionModel?: string;
   /** Decision model for decide(): "vercel-ai-gateway:typesafe-ai/jev" or the object form. */
   decisionModel?: import("./decision-types.js").DecisionModelSetting;
   /** Decisions: the policy without a decision model, the log's retention. */
@@ -1313,6 +1582,8 @@ export type ErrorCode =
   | "CONFLICT"
   /** A deploy the agent's required suites blocked (details: { status, gate, entry }). */
   | "GATE_BLOCKED"
+  /** A computer has tasks or sessions running on it: stop/restart need force (details: { busy: ComputerBusy }). */
+  | "COMPUTER_BUSY"
   | "INTERNAL_ERROR";
 
 export interface ApiResponse<T> {
@@ -1347,6 +1618,10 @@ export interface CreateTaskRequest {
   sideEffects?: boolean;
   /** Narrow the run's tools (rejected with INVALID_TOOL_SCOPE if it asks for more than the agent has). */
   toolScope?: TaskToolScope;
+  /** Where it runs: `{ computer: "<id>" }`, one of the agent's computers (else 400 INVALID_COMPUTER). */
+  sandbox?: TaskSandbox;
+  /** Reasoning effort and/or model for its runs over the agent's (else 400 INVALID_ENGINE_OVERRIDE). */
+  engineOverride?: TaskEngineOverride;
 }
 
 export interface UpdateTaskRequest {
@@ -1357,6 +1632,12 @@ export interface UpdateTaskRequest {
   sideEffects?: boolean;
   /** Narrow the run's tools; null clears it (everything the agent has). */
   toolScope?: TaskToolScope | null;
+  /** Where its next runs execute (`{ computer: "<id>" }`); null clears it (the agent's default computer). */
+  sandbox?: TaskSandbox | null;
+  /** Reasoning effort and/or model for its next runs (replaces the whole override); null clears it (the agent's). */
+  engineOverride?: TaskEngineOverride | null;
+  /** true: drop the engine override (same as engineOverride: null). */
+  inheritEngine?: true;
 }
 
 export type TaskDirectionMode = "steer" | "follow_up" | "continue";
@@ -1384,6 +1665,8 @@ export interface SendTaskDirectionRequest {
 export interface SendTaskDirectionResult {
   action: TaskDirectionMode;
   direction: TaskDirection;
+  /** A continuation of a task of a finished mission (completed or failed) reopens it: active while the task runs. */
+  reopenedMission?: { id: string; name: string; prevStatus: MissionStatus };
 }
 
 export interface CreateMissionRequest {
@@ -1419,6 +1702,8 @@ export interface AddMissionTaskRequest {
   notifications?: ScopedNotificationRules;
   sideEffects?: boolean;
   toolScope?: TaskToolScope;
+  /** Reasoning effort and/or model for the task's runs (absent: its agent's). */
+  engineOverride?: TaskEngineOverride;
 }
 
 export interface UpdateMissionTaskRequest {
@@ -1433,6 +1718,8 @@ export interface UpdateMissionTaskRequest {
   notifications?: ScopedNotificationRules;
   sideEffects?: boolean;
   toolScope?: TaskToolScope | null;
+  /** null clears it (the agent's effort and model). */
+  engineOverride?: TaskEngineOverride | null;
 }
 
 export interface ReorderMissionTasksRequest {
@@ -1572,6 +1859,10 @@ export interface AddAgentRequest {
   pipeline?: Pipeline;
   /** Allowed email recipient domains (overrides global setting). */
   emailAllowedDomains?: string[];
+  /** Notification channels it may post to with send_notification (also needs send_notification in allowedTools). */
+  notifyChannels?: AgentNotifyChannels;
+  /** send_notification messages per minute (default 5). */
+  notifyRateLimit?: number;
   // Tool categories activated via allowedTools (e.g. ["browser_*", "email_*", "image_*", "video_*", "audio_*", "excel_*", "pdf_*", "docx_*", "search_*"])
 }
 
@@ -1596,11 +1887,17 @@ export interface UpdateAgentRequest {
   browserProfile?: string;
   /** Name of an egress proxy (settings.egressProxies) its browser goes out through. */
   browserEgress?: string;
+  /** Headed browser (a visible window on its computer's display); false: headless. */
+  browserHeaded?: boolean;
   /** Computers (settings.computers ids) it may use; "host" always. */
   computers?: string[];
   /** Its default machine for chats and tasks (a computer id, or "host"); "" clears it. */
   defaultComputer?: string;
   emailAllowedDomains?: string[];
+  /** Notification channels it may post to with send_notification; null or [] removes them (no tool). */
+  notifyChannels?: AgentNotifyChannels | null;
+  /** send_notification messages per minute (default 5); null resets it. */
+  notifyRateLimit?: number | null;
   /** Move agent to a different team. */
   team?: string;
   /**
@@ -1806,6 +2103,8 @@ export interface UpdateSettingsRequest {
   /** The orchestrator's display name (default "Polpo"); in an update, null or "" restores the default. */
   orchestratorName?: string | null;
   imageModel?: string | null;
+  /** The vision model for image analysis ("provider:model"); null removes it (the first connected vision model is used). */
+  visionModel?: string | null;
   /** The decision model for decide(); null removes it. */
   decisionModel?: import("./decision-types.js").DecisionModelSetting | null;
   /** Decisions settings; null removes them. */
@@ -1856,16 +2155,133 @@ export interface TasksPageResponse<T = Task | TaskSlim> {
   tasks: T[];
   nextCursor: string | null;
   hasMore: boolean;
+  /** Every task matching the filters (not just this page). With `counts: true`. */
+  total?: number;
+  /** Aggregates of every task matching the filters, computed server side. With `counts: true`. */
+  counts?: TaskFacets;
+}
+
+/** How many tasks share one (status, group, assignTo, notReached) combination. */
+export interface TaskFacetBucket {
+  status: TaskStatus | string;
+  /** null: the task has no group (no mission). */
+  group: string | null;
+  assignTo: string;
+  /** A decision node left it out (always with status `done`). */
+  notReached: boolean;
+  count: number;
+}
+
+/**
+ * Aggregates of every task matching a task list's filters (`counts: true` on
+ * {@link PolpoClient.getTasksPage}). Show these, never counts of the loaded pages.
+ *
+ * `byStatus`, `notReached`, `byGroup`, `byAssignTo` and `buckets` leave the status filters
+ * (`status`, `notReached`) out, so a status tab bar shows how many tasks each tab would list;
+ * `total` applies every filter. Any grouping (by status, mission, agent, team, or two crossed)
+ * is a sum over `buckets`.
+ */
+export interface TaskFacets {
+  /** Tasks matching every filter, status included. */
+  total: number;
+  /** Tasks per status. `done` includes the not-reached ones. */
+  byStatus: Record<string, number>;
+  /** Done tasks a decision node left out. Tasks that ran: `byStatus.done - notReached`. */
+  notReached: number;
+  /** Tasks per group; "" is the tasks with no group. */
+  byGroup: Record<string, number>;
+  /** Tasks per agent. */
+  byAssignTo: Record<string, number>;
+  /** Every (status, group, assignTo, notReached) combination with its count. */
+  buckets: TaskFacetBucket[];
+}
+
+/**
+ * A cursor page of a list endpoint (`limit`/`cursor` query params): the rows under the
+ * resource's key (`missions`, `sessions`, `approvals`, …), `nextCursor` (opaque: pass it back as
+ * `cursor`; `null` on the last page) and `hasMore`.
+ */
+export type CursorPage<K extends string, T> = { [key in K]: T[] } & { nextCursor: string | null; hasMore: boolean };
+
+/** `limit` (1–200) and `cursor` (the previous page's `nextCursor`; omit for the first page). */
+export interface CursorPageRequest {
+  limit?: number;
+  cursor?: string | null;
+}
+
+/**
+ * Entries of an append-only log read incrementally (task activity, log sessions): `cursor` is
+ * opaque, pass it as `after` to get only what was logged since. `total` (every entry) comes with
+ * a first load; `reset` means the cursor no longer applied and `entries` start over: replace, don't append.
+ */
+export interface LogTailPage<T> {
+  entries: T[];
+  cursor: string | null;
+  hasMore: boolean;
+  total?: number;
+  reset?: boolean;
+}
+
+/** `tail` (the last N, initial load), `after` (a previous `cursor`: only newer), `limit` (page cap). */
+export interface LogTailRequest {
+  tail?: number;
+  after?: string | null;
+  limit?: number;
+}
+
+/** Slim agent of `/agents?summary=true` and `/agents/teams?summary=true`. */
+export interface AgentSlim {
+  name: string;
+  role?: string;
+  model?: string;
+  team?: string;
+  reportsTo?: string;
+  talksTo?: unknown;
+  volatile?: boolean;
+  createdAt?: string;
+  identity?: { displayName?: string; title?: string; avatar?: string; company?: string; email?: string };
+  capabilities: { tools: number; skills: number; mcpServers: number };
+}
+
+/** GET /memory/agents: the shared memory and every agent's, previewed. */
+export interface MemoryPreview {
+  exists: boolean;
+  length: number;
+  preview: string;
+}
+export interface MemoryOverview {
+  shared: MemoryPreview;
+  agents: Array<MemoryPreview & { agent: string }>;
+}
+
+/** GET /counts. `tasksByStatus` with `{ byStatus: true }`. */
+export interface Counts {
+  tasks: number | null;
+  missions: number | null;
+  agents: number | null;
+  tasksByStatus?: Record<string, number> | null;
 }
 
 export interface TasksPageRequest {
+  /** Page size (default 50, max 500). */
   limit?: number;
   cursor?: string | null;
   q?: string;
-  status?: TaskStatus | string;
-  group?: string;
-  assignTo?: string;
+  /** A status, or several (any of them). */
+  status?: TaskStatus | string | ReadonlyArray<TaskStatus | string>;
+  /** true: only the tasks a decision node left out; false: none of them. */
+  notReached?: boolean;
+  /** A group (mission name), or several (any of them). */
+  group?: string | readonly string[];
+  /** An agent, or several (any of them). */
+  assignTo?: string | readonly string[];
+  /** Updated at or after: an ISO date/time or a duration back from now (`24h`, `7d`). */
+  updatedSince?: string;
+  /** Created at or after: an ISO date/time or a duration back from now (`24h`, `7d`). */
+  createdSince?: string;
   slim?: boolean;
+  /** Also return `total` and `counts` (aggregates of every matching task). Ask with the first page. */
+  counts?: boolean;
 }
 
 // === Execution results ===
@@ -1966,6 +2382,10 @@ export interface SkillInfo {
 export interface LoadedSkill extends SkillInfo {
   /** Full SKILL.md content (markdown body without frontmatter). */
   content: string;
+  /** production (what agents run, the default) or draft (the skill's folder). */
+  view?: "production" | "draft";
+  /** The lifecycle state: production, latest, the draft. */
+  versioning?: SkillVersionState;
 }
 
 /** Skill with agent assignment info (returned by GET /skills). */
@@ -2004,14 +2424,22 @@ export interface SkillFileList {
   totalBytes: number;
 }
 
-/** How a skill version came to be. "external": found on disk (the skill before versioning, or files changed outside Polpo). */
-export type SkillVersionSource = "create" | "upload" | "git" | "local" | "edit" | "restore" | "external";
+/**
+ * How a skill version (or its draft) came to be. "external": found on disk (the skill before
+ * versioning, or files changed outside Polpo); "publish": the draft published.
+ */
+export type SkillVersionSource = "create" | "upload" | "git" | "local" | "edit" | "restore" | "external" | "publish";
+
+export type SkillVersionBump = "major" | "minor" | "patch";
 
 /** One version of a skill: a copy of the whole folder at that time. */
 export interface SkillVersion {
+  /** Its storage number (1, 2, 3…). */
   version: number;
+  /** Its semver ("1.3.0"). */
+  semver?: string;
   createdAt: string;
-  /** "person:<email>", an agent's name, "polpo", "mcp:<client>", "cli" or "unknown". */
+  /** "person:<email>", an agent's name, "polpo", "mcp:<client>", "cli", "system:…" or "unknown". */
   author: string;
   source: SkillVersionSource;
   files: number;
@@ -2022,6 +2450,60 @@ export interface SkillVersion {
   /** The version a restore brought back. */
   restoredFrom?: number;
   hash: string;
+  /** The release note. */
+  note?: string;
+  bump?: SkillVersionBump | "custom" | "initial" | "migration";
+  /** The version it was edited from. */
+  previous?: string;
+  /** It holds files changed outside Polpo. */
+  external?: boolean;
+}
+
+/** One step of a skill's lifecycle: a publish, rollback, discard or rebase, by whom and when. */
+export interface SkillVersionEvent {
+  id: string;
+  action: "initial" | "migration" | "publish" | "rollback" | "discard" | "rebase";
+  from?: string;
+  fromVersion?: number;
+  to?: string;
+  toVersion?: number;
+  actor: string;
+  at: string;
+  note?: string;
+  /** Published in the same call as the change ("Applied directly"). */
+  direct?: boolean;
+}
+
+/** A skill's lifecycle state (GET /skills/:name/versioning): production, latest and the draft. */
+export interface SkillVersionState {
+  skill: string;
+  pool: SkillPool;
+  scope: "project" | "global";
+  /** The version agents run. */
+  production?: { version: number; semver: string; createdAt: string; author: string; note?: string };
+  /** The highest version. */
+  latest?: string;
+  versions: number;
+  deleted?: boolean;
+  draft: {
+    /** The skill's folder differs from production. */
+    exists: boolean;
+    hasChanges: boolean;
+    /** Files were changed outside Polpo (edited on disk). */
+    external: boolean;
+    baseVersion?: string;
+    base?: number;
+    /** Production moved away from the draft's base: rebase or discard before publishing. */
+    stale: boolean;
+    warning?: string;
+    updatedAt?: string;
+    updatedBy?: string;
+    source?: SkillVersionSource;
+    restoredFrom?: number;
+    changes: Array<{ path: string; status: "added" | "removed" | "changed" }>;
+    suggestedBump?: SkillVersionBump;
+    nextVersion?: string;
+  };
 }
 
 /** A skill's history (GET /skills/:name/versions), newest first. */
@@ -2030,8 +2512,15 @@ export interface SkillVersionList {
   pool: SkillPool;
   scope: "project" | "global";
   versions: SkillVersion[];
-  /** The current state's version (absent for a deleted skill). */
+  /** Production's version number (absent for a deleted skill). */
   current?: number;
+  /** Production's semver. */
+  production?: string;
+  latest?: string;
+  /** The lifecycle state (the draft). */
+  state?: SkillVersionState;
+  /** Publishes, rollbacks, discards, newest first. */
+  events?: SkillVersionEvent[];
   /** The skill was deleted: its history is kept until the grace period ends. */
   deletedAt?: string;
   deletedBy?: string;
@@ -2062,21 +2551,48 @@ export interface SkillFileDiff {
   truncated?: boolean;
 }
 
-/** The diff of two versions (GET /skills/:name/versions/:a/diff/:b). */
+/** The diff of two sides of a skill (GET /skills/:name/diff, /versions/:a/diff/:b). */
 export interface SkillVersionDiff {
   skill: string;
-  a: SkillVersion;
-  b: SkillVersion;
+  /** "1.2.0", "draft", "v3". */
+  from: string;
+  to: string;
+  /** The versions compared (absent for the draft). */
+  a?: SkillVersion;
+  b?: SkillVersion;
   files: SkillFileDiff[];
   unchanged: number;
   summary: { added: number; removed: number; changed: number };
 }
 
-/** A restore (POST /skills/:name/versions/:n/restore): the new version it recorded. */
+/** A restore (POST /skills/:name/versions/:n/restore): published as a new version, or left in the draft. */
 export interface SkillRestoreResult {
   name: string;
   restoredFrom: number;
+  mode: "draft" | "publish";
+  draft: boolean;
+  /** The version published (publish mode, or a deleted skill brought back). */
+  version?: SkillVersion;
+  published?: string;
+  state?: SkillVersionState;
+}
+
+/** A publish (POST /skills/:name/publish). */
+export interface SkillPublishResult {
+  name: string;
   version: SkillVersion;
+  state?: SkillVersionState;
+}
+
+/** A rollback (POST /skills/:name/rollback). */
+export interface SkillRollbackResult {
+  name: string;
+  from?: string;
+  to: SkillVersion;
+  /** The skill's folder followed production (it had no draft changes); false: the draft was kept and is stale. */
+  folderReset: boolean;
+  event: SkillVersionEvent;
+  state?: SkillVersionState;
 }
 
 /** A skill found in an uploaded .skill / .zip archive. */
@@ -2429,6 +2945,54 @@ export interface VaultEntryMeta {
   readOnly?: boolean;
   /** Credential field names (e.g. ["host", "port", "user", "pass"]) — values are NOT exposed */
   keys: string[];
+  /** Who created the entry: an agent (vault_create_login) or a person. Absent on older entries. */
+  createdBy?: VaultEntryProvenance;
+  /** When it was created (ISO). */
+  createdAt?: string;
+  /** When its generated password was last rotated (ISO). */
+  rotatedAt?: string;
+  rotatedBy?: VaultEntryProvenance;
+  /** Keys whose values Polpo generated (never shown to a model). */
+  generated?: string[];
+}
+
+/** Who made or changed a vault entry (non-secret). */
+export interface VaultEntryProvenance {
+  kind: "agent" | "person";
+  agent?: string;
+  taskId?: string;
+  sessionId?: string;
+  runId?: string;
+  /** kind "person": who, when known. */
+  by?: string;
+}
+
+/** Options for a login whose password Polpo generates (POST /vault/entries/{agent}/{service}/generate). */
+export interface GenerateVaultLoginRequest {
+  username?: string;
+  email?: string;
+  url?: string;
+  label?: string;
+  /** 16–64, default 24. */
+  length?: number;
+  /** Default true. */
+  symbols?: boolean;
+  /** Replace the password of an existing login (keeps username, email, url). */
+  rotate?: boolean;
+}
+
+/** The result: names and provenance only — never the password. */
+export interface GenerateVaultLoginResult {
+  agent: string;
+  service: string;
+  action: "created" | "rotated";
+  keys: string[];
+  label?: string;
+  /** How the agent uses it, e.g. browser_fill { from_vault: "site.password" }. */
+  fill: string;
+  createdBy?: VaultEntryProvenance;
+  createdAt?: string;
+  rotatedAt?: string;
 }
 
 // === Auth Profile Metadata (safe — no tokens exposed) ===
@@ -2795,17 +3359,136 @@ export interface Connector {
   hostedVersion?: string;
   /** Who may use it: agent names or "*", and Polpo itself. */
   access: { agents: string[] | "*"; polpo: boolean };
+  /** Who it belongs to; missing = { kind: "org" }. An agent's own connector is only ever enabled for that agent. */
+  scope?: ConnectorScope;
+  /** scope "identity": the accounts the identities connected (no secrets: only which are set). */
+  accounts?: ConnectorAccount[];
+  /** scope "identity": how many accounts, and how many are connected. */
+  accountSummary?: { total: number; connected: number };
   enabled: boolean;
   /** The catalog entry it came from (another account of the same app shares it). */
   catalogId?: string;
   toolPolicy?: Record<string, ConnectorToolPolicy>;
   createdAt: string;
   updatedAt?: string;
-  status?: ConnectorStatus;
+  /** A per-identity connector's comes from its accounts: "partial" when only some are connected. */
+  status?: ConnectorStatus | "partial";
   lastError?: string;
   toolCount?: number;
   lastConnectedAt?: string;
   secrets?: { bearerToken: boolean; headers: string[]; clientSecret: boolean; values: string[]; oauth: { authorized: boolean; clientRegistered?: boolean; pending?: boolean } };
+}
+
+/**
+ * Who a connector belongs to: the organization ("org": its access decides which agents use it), one
+ * agent ("agent": only that agent can ever use it; access.agents is [agent] or [], never "*"), or
+ * per identity ("identity": one connector for the app, each agent / person connects its own
+ * accounts; `fallback` lets identities without one use the organization's shared account).
+ */
+export type ConnectorScope = { kind: "org" } | { kind: "agent"; agent: string } | { kind: "identity"; fallback?: boolean };
+
+/**
+ * Whose an account of a per-identity connector is: "agent:<name>", "person:<email>" (a member;
+ * "person:_shared" without sign-in) or "org" (the fallback account).
+ */
+export type ConnectorIdentity = string;
+
+/** One account of a per-identity connector (its credentials stay in the vault: only which are set). */
+export interface ConnectorAccount {
+  id: string;
+  identity: ConnectorIdentity;
+  /** "agent nina", "ada@acme.com", "the organization (fallback)". */
+  identityLabel?: string;
+  /** A person's account that is the signed-in caller's own. */
+  isMe?: boolean;
+  /** What its owner picks it by (`account: "sitoinchat"` on any of the connector's tools). */
+  label: string;
+  /** Its identity's default account. */
+  default?: boolean;
+  /** The signed-in account (e.g. an email), when known. */
+  account?: string;
+  /** The connector it was imported from. */
+  importedFrom?: string;
+  status?: ConnectorStatus;
+  lastError?: string;
+  toolCount?: number;
+  lastConnectedAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+  secrets?: { bearerToken: boolean; headers: string[]; oauth: { authorized: boolean; pending?: boolean } };
+}
+
+/** POST /connectors/:id/accounts. Token-based apps take the account's token here (write-only). */
+export interface ConnectorAccountCreateInput {
+  /** "agent:<name>", "person:<email>", "org" (the fallback account) or "me" (the person calling). */
+  identity: ConnectorIdentity | "me";
+  label: string;
+  default?: boolean;
+  secrets?: { bearerToken?: string; headers?: Record<string, string> };
+}
+
+/** PATCH /connectors/:id/accounts/:account. */
+export interface ConnectorAccountUpdateInput {
+  label?: string;
+  /** true makes it its identity's default. */
+  default?: true;
+  secrets?: { bearerToken?: string; headers?: Record<string, string> };
+}
+
+/** POST /connectors/:id/accounts/import: another connector of the same app becomes an account. */
+export interface ConnectorAccountImportInput {
+  from: string;
+  /** Default: the source's owner (an agent's own connector). */
+  identity?: ConnectorIdentity | "me";
+  /** Default: the source's signed-in account, else its name. */
+  label?: string;
+  default?: boolean;
+  /** false: turn the source off instead of deleting it (default true). */
+  removeSource?: boolean;
+}
+
+/** POST /connectors/:id/convert: a new per-identity connector made from this one, which becomes its first account. */
+export interface ConnectorConvertInput {
+  /** Default: the catalog id, else the name, made unique. */
+  id?: string;
+  name?: string;
+  /** Default: the source's owner (an agent's own connector). */
+  identity?: ConnectorIdentity | "me";
+  label?: string;
+  fallback?: boolean;
+  removeSource?: boolean;
+}
+
+export interface ConnectorAccountImportResult {
+  account: ConnectorAccount;
+  source: { id: string; removed: boolean; disabled: boolean };
+  renamed: { from: string; to: string };
+  connector: Connector;
+}
+
+/** POST /connectors (the fields an SDK caller sets; secrets are entered in the dashboard). */
+export interface ConnectorCreateInput {
+  catalogId?: string;
+  url?: string;
+  name?: string;
+  id?: string;
+  description?: string;
+  transport?: { type: "http" | "sse" };
+  auth?: { type: "none" | "bearer" | "headers" | "oauth" };
+  access?: { agents?: string[] | "*"; polpo?: boolean };
+  /** Default org. An agent's own: access defaults to that agent only, and Polpo off. */
+  scope?: ConnectorScope;
+  enabled?: boolean;
+}
+
+/** PATCH /connectors/:id: only the fields given change. scope org → agent drops the other agents (droppedAgents). */
+export interface ConnectorUpdateInput {
+  name?: string;
+  description?: string;
+  enabled?: boolean;
+  access?: { agents?: string[] | "*"; polpo?: boolean };
+  scope?: ConnectorScope;
+  toolPolicy?: Record<string, ConnectorToolPolicy>;
 }
 
 export interface ConnectorTool {
@@ -2921,6 +3604,8 @@ export interface TriggerHmacConfig {
   toleranceSeconds?: number;
   /** {body} (default) or e.g. {timestamp}.{body} */
   signedPayload?: string;
+  /** "standard-webhooks": webhook-id / webhook-timestamp / webhook-signature (v1,<base64>), whsec_ secret. */
+  scheme?: "standard-webhooks";
 }
 
 export interface TriggerContract {
@@ -3174,8 +3859,35 @@ export interface WaBusinessStatus {
   pendingApprovals: number;
   sentToday: number;
   limits: { businessInitiatedPerDay: number; perAgentPerDay: Record<string, number> };
-  phone?: { displayPhoneNumber?: string; verifiedName?: string; qualityRating?: string; messagingLimitTier?: string; checkedAt: string };
+  phone?: WaBusinessPhoneInfo;
   templates?: { count: number; approved: number; syncedAt: string };
+  /** What this channel can do beyond text: media, catalog, payments, marketing messages, profile photo, shared app routes. */
+  capabilities?: {
+    media: { download: boolean; maxBytes: number };
+    catalogId?: string;
+    payments?: { market: "IN" | "BR" };
+    marketingMessagesApi: boolean;
+    profilePhoto: boolean;
+    sharedRoutes: string[];
+  };
+  lastAccountEvent?: { field: string; summary: string; at: string };
+}
+
+/** The phone number at Meta (after a test): quality rating, messaging tier, display name review. */
+export interface WaBusinessPhoneInfo {
+  id?: string;
+  displayPhoneNumber?: string;
+  verifiedName?: string;
+  qualityRating?: string;
+  messagingLimitTier?: string;
+  nameStatus?: string;
+  newNameStatus?: string;
+  codeVerificationStatus?: string;
+  throughput?: string;
+  platformType?: string;
+  accountMode?: string;
+  officialBusinessAccount?: string;
+  checkedAt: string;
 }
 
 export interface WaBusinessEventSummary {
@@ -3216,9 +3928,136 @@ export interface WaBusinessContact {
   lastInboundAt?: string;
   optIn: { at: string; source: string } | null;
   optOut: { at: string; keyword: string } | null;
+  lastInboundWamid?: string;
+  /** The contact stopped (or resumed) marketing messages from WhatsApp itself. */
+  marketing?: { value: "stop" | "resume"; at: string };
+  /** Blocked by the business: it can no longer write to the number. */
+  blocked?: { at: string; by: string } | null;
+  /** The answer to a call permission request. */
+  callPermission?: { response: "accept" | "reject"; permanent?: boolean; expiresAt?: string; at: string };
   window?: { open: boolean; closesAt?: string };
   createdAt: string;
   updatedAt: string;
+}
+
+export type WaBizMediaKind = "image" | "audio" | "video" | "document" | "sticker";
+
+/** A message's media: what Meta described, and the file kept with the message (download it with getWaBusinessMedia). */
+export interface WaBizMedia {
+  kind: WaBizMediaKind;
+  mediaId?: string;
+  link?: string;
+  mimeType?: string;
+  sha256?: string;
+  size?: number;
+  filename?: string;
+  caption?: string;
+  /** A voice note. */
+  voice?: boolean;
+  /** An animated sticker. */
+  animated?: boolean;
+  /** Kept locally (the media endpoint serves it). */
+  stored?: string;
+  /** Why it was not downloaded. */
+  skipped?: string;
+}
+
+/** What a message quoted, and how it was forwarded. */
+export interface WaBizContext {
+  id?: string;
+  forwarded?: boolean;
+  frequentlyForwarded?: boolean;
+  referredProduct?: { catalogId?: string; productRetailerId?: string };
+}
+
+/** A header of an interactive message (buttons, CTA URL, flow, order details). */
+export type WaBizInteractiveHeader =
+  | { type: "text"; text: string }
+  | { type: "image" | "video" | "document"; link?: string; mediaId?: string; filename?: string };
+
+/** A contact card shared in a message. */
+export interface WaBizSharedContact {
+  name: string;
+  firstName?: string;
+  lastName?: string;
+  phones?: Array<{ phone: string; type?: string; waId?: string }>;
+  emails?: Array<{ email: string; type?: string }>;
+  company?: string;
+  title?: string;
+  urls?: Array<{ url: string; type?: string }>;
+}
+
+/** A line of an order (amounts in the currency's units). */
+export interface WaBizOrderItem {
+  retailerId?: string;
+  name: string;
+  amount: number;
+  quantity: number;
+  saleAmount?: number;
+}
+
+/**
+ * Any free-form message (inside the 24-hour window). replyTo quotes a message (its wamid). Media go
+ * by Meta media id, a public https link, or a file given next to the message (sendWaBusinessMessage).
+ */
+export type WaBizOutbound = { replyTo?: string } & (
+  | { type: "text"; text: string; previewUrl?: boolean }
+  | { type: "media"; kind: WaBizMediaKind; link?: string; mediaId?: string; caption?: string; filename?: string }
+  | { type: "location"; latitude: number; longitude: number; name?: string; address?: string }
+  | { type: "contacts"; contacts: WaBizSharedContact[] }
+  | { type: "reaction"; messageId: string; emoji: string }
+  | { type: "buttons"; body: string; header?: WaBizInteractiveHeader; footer?: string; buttons: Array<{ id: string; title: string }> }
+  | { type: "list"; body: string; header?: string; footer?: string; button: string; sections: Array<{ title?: string; rows: Array<{ id: string; title: string; description?: string }> }> }
+  | { type: "cta_url"; body: string; header?: WaBizInteractiveHeader; footer?: string; displayText: string; url: string }
+  | { type: "location_request"; body: string }
+  | {
+    type: "flow"; body: string; header?: WaBizInteractiveHeader; footer?: string; flowId?: string; flowName?: string; cta: string;
+    flowToken?: string; mode?: "published" | "draft"; action?: "navigate" | "data_exchange"; screen?: string; data?: Record<string, unknown>;
+  }
+  | { type: "product"; catalogId?: string; productRetailerId: string; body?: string; footer?: string }
+  | { type: "product_list"; catalogId?: string; header: string; body: string; footer?: string; sections: Array<{ title: string; productRetailerIds: string[] }> }
+  | { type: "catalog"; body: string; footer?: string; thumbnailProductRetailerId?: string }
+  | { type: "voice_call"; body: string; displayText?: string; ttlMinutes?: number; payload?: string }
+  | { type: "call_permission_request"; body?: string }
+  | { type: "address"; body: string; country: "IN"; values?: Record<string, string>; savedAddresses?: Array<Record<string, unknown>>; validationErrors?: Record<string, string> }
+  | {
+    type: "order_details"; body: string; header?: WaBizInteractiveHeader; footer?: string; referenceId: string;
+    goods?: "digital-goods" | "physical-goods"; items: WaBizOrderItem[]; tax?: number; shipping?: number; discount?: number;
+    catalogId?: string; expiresAt?: string; expirationText?: string; paymentSettings?: Array<Record<string, unknown>>;
+  }
+  | { type: "order_status"; body: string; referenceId: string; status: "pending" | "processing" | "partially-shipped" | "shipped" | "completed" | "canceled"; description?: string; payment?: { status: string; timestamp?: number } }
+);
+
+export type WaBizOutboundType = WaBizOutbound["type"];
+
+/**
+ * A template's parameters for every component: header (text, media, location), body (positional
+ * in order, or named), buttons by index (quick reply payload, URL suffix, coupon code, flow token,
+ * catalog action), carousel cards, the one-time code of an authentication template.
+ */
+export interface WaBizTemplateInput {
+  header?:
+    | { type: "text"; text: string }
+    | { type: "image" | "video" | "document"; link?: string; mediaId?: string; filename?: string }
+    | { type: "location"; latitude: number; longitude: number; name?: string; address?: string };
+  body?: string[] | Record<string, string>;
+  buttons?: Array<{ index: number; payload?: string; text?: string; couponCode?: string; flowToken?: string; flowActionData?: Record<string, unknown>; action?: Record<string, unknown> }>;
+  /** Limited-time offer templates: when the offer ends (ISO time). */
+  offerExpiresAt?: string;
+  carousel?: Array<{
+    header?: { type: "image" | "video"; link?: string; mediaId?: string };
+    body?: string[] | Record<string, string>;
+    buttons?: Array<{ index: number; payload?: string; text?: string }>;
+  }>;
+  /** Authentication templates: the one-time code. */
+  otp?: string;
+}
+
+/** A file sent with a message or as the profile photo: base64 bytes (at most 20 MB). */
+export interface WaBizFileInput {
+  data: string;
+  mimeType: string;
+  filename: string;
 }
 
 export interface WaBusinessMessage {
@@ -3235,7 +4074,23 @@ export interface WaBusinessMessage {
   statuses: Array<{ status: string; at: string; error?: string }>;
   pricing?: { category?: string; type?: string; billable?: boolean; model?: string };
   error?: { code?: number; title?: string; detail?: string };
-  pending?: { template: string; language: string; params: string[]; requestedBy: string; requestedAt: string; reason?: string };
+  pending?: { template: string; language: string; params: string[]; requestedBy: string; requestedAt: string; reason?: string; components?: WaBizTemplateInput };
+  bodyLength?: number;
+  /** Image, audio, voice note, video, document or sticker. */
+  media?: WaBizMedia;
+  /**
+   * The structured content of the other types: a location, shared contacts, an interactive message
+   * sent (the WaBizOutbound without replyTo) or a reply to one ({ reply: "button" | "list" | "flow" |
+   * "address" | "call_permission" | "template_button", … }), an order, a payment, a template's
+   * components ({ components: WaBizTemplateInput }).
+   */
+  content?: Record<string, unknown>;
+  context?: WaBizContext;
+  reactions?: Array<{ emoji: string; by: "contact" | "business"; at: string }>;
+  edited?: { at: string };
+  revoked?: { at: string };
+  /** Ads that click to WhatsApp: where the conversation came from. */
+  referral?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
 }
@@ -3254,12 +4109,112 @@ export interface WaBusinessTemplate {
   status: string;
   category: string;
   parameterFormat?: "POSITIONAL" | "NAMED";
-  components: Array<{ type: string; format?: string; text?: string }>;
+  components: WaBusinessTemplateComponent[];
+  /** Meta's quality score (GREEN, YELLOW, RED, UNKNOWN). */
+  quality?: string;
+  rejectedReason?: string;
+}
+
+export interface WaBusinessTemplateButton {
+  type?: string;
+  text?: string;
+  url?: string;
+  phone_number?: string;
+  otp_type?: string;
+  flow_id?: string;
+  example?: unknown;
+}
+
+export interface WaBusinessTemplateComponent {
+  type: string;
+  format?: string;
+  text?: string;
+  buttons?: WaBusinessTemplateButton[];
+  /** CAROUSEL: each card's components. */
+  cards?: Array<{ components: WaBusinessTemplateComponent[] }>;
+  example?: unknown;
+  limited_time_offer?: { text?: string; has_expiration?: boolean };
+  add_security_recommendation?: boolean;
+  code_expiration_minutes?: number;
+}
+
+/** A template to create (Meta's shape; it goes to Meta's review). */
+export interface WaBusinessTemplateDefinition {
+  name: string;
+  language: string;
+  category: "UTILITY" | "MARKETING" | "AUTHENTICATION";
+  components: Array<Record<string, unknown>>;
+  parameterFormat?: "POSITIONAL" | "NAMED";
+  allowCategoryChange?: boolean;
 }
 
 export type WaBusinessSendResult =
   | { status: "sent"; ids: string[] }
   | { status: "pending_approval"; id: string; note: string };
+
+/** The business profile shown in WhatsApp (about ≤ 139, description ≤ 512, address ≤ 256, email ≤ 128, up to 2 websites, vertical). */
+export interface WaBusinessProfile {
+  about?: string;
+  address?: string;
+  description?: string;
+  email?: string;
+  profilePictureUrl?: string;
+  websites?: string[];
+  vertical?: string;
+}
+
+export interface WaBusinessBlockResult {
+  done: string[];
+  failed: Array<{ user: string; error: string }>;
+}
+
+export type WaBusinessAnalyticsKind = "messages" | "pricing" | "templates";
+
+/** Analytics query: start / end in Unix seconds. */
+export interface WaBusinessAnalyticsQuery {
+  kind: WaBusinessAnalyticsKind;
+  start: number;
+  end: number;
+  /** messages: HALF_HOUR, DAY, MONTH; pricing: DAILY, HALF_HOUR, MONTHLY; templates: DAILY. */
+  granularity?: string;
+  /** templates: up to 10 template ids. */
+  templateIds?: string[];
+  /** pricing: COUNTRY, PHONE, PRICING_CATEGORY, PRICING_TYPE, TIER. */
+  dimensions?: string[];
+}
+
+export type WaBusinessPhoneAction =
+  | { action: "register"; pin: string }
+  | { action: "deregister" }
+  | { action: "set_pin"; pin: string }
+  | { action: "request_code"; method?: "SMS" | "VOICE"; language?: string }
+  | { action: "verify_code"; code: string }
+  | { action: "subscribe_app" };
+
+/** This number's callback at Meta: the one here, and what Meta has (app, number override, account). */
+export interface WaBusinessWebhookOverride {
+  callbackUrl?: string;
+  current: { application?: string; phoneNumber?: string; whatsappBusinessAccount?: string };
+}
+
+/** An account-level update from Meta (quality, tier, name review, templates, capabilities, alerts). */
+export interface WaBusinessAccountEvent {
+  id: string;
+  channel: string;
+  field: string;
+  at: string;
+  summary: string;
+  value: Record<string, unknown>;
+}
+
+/** The "channel:wabiz-event" payload: a flow completed, an order, a payment, a reply, a reaction, an account update… */
+export interface WaBusinessLiveEvent {
+  channel: string;
+  kind: string;
+  contact?: string;
+  messageId?: string;
+  data: Record<string, unknown>;
+}
 
 
 // ── Hosted MCP servers ─────────────────────────────────────────────────

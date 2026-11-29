@@ -46,6 +46,7 @@ import {
   Webhook,
   Scale,
   Images,
+  Coins,
   Database,
   Shapes,
   BrainCircuit,
@@ -151,6 +152,7 @@ const secondaryGroups: TabGroup[] = [
       { path: "/decisions", icon: Scale, label: "Decisions" },
   { path: "/media", icon: Images, label: "Media" },
       { path: "/media", icon: Images, label: "Media" },
+      { path: "/costs", icon: Coins, label: "Costs" },
     ],
   },
   {
@@ -668,6 +670,7 @@ function resolvePageTitle(pathname: string): string {
     "/triggers": "Triggers",
     "/decisions": "Decisions",
     "/media": "Media",
+    "/costs": "Costs",
     "/approvals": "Approvals",
     "/playbooks": "Playbooks",
     "/files": "Files",

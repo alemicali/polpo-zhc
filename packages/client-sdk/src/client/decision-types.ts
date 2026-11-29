@@ -80,7 +80,7 @@ export type DecisionCallerKind = "api" | "mcp" | "chat" | "agent" | "mission" | 
 export interface DecisionLogSummary {
   id: string;
   at: string;
-  caller: { kind: DecisionCallerKind; id?: string; label?: string; by?: string };
+  caller: { kind: DecisionCallerKind; id?: string; label?: string; by?: string; taskId?: string; runId?: string };
   status: "ok" | "error";
   error?: string;
   model: string;
@@ -93,7 +93,64 @@ export interface DecisionLogSummary {
   uncertain: boolean;
   stateHash: string;
   stateChars: number;
-  questions: Array<{ name: string; type: DecisionQuestionType }>;
+  /** The questions' names, types and instructions (capped; absent on decisions logged before it was kept). */
+  questions: Array<{ name: string; type: DecisionQuestionType; instructions?: string }>;
+  /** A mission's decision node: what it did with the decision (waiting for a person, the branch taken, who chose). */
+  node?: DecisionNodeOutcome;
+}
+
+/** What a mission's decision node did with a decision. */
+export interface DecisionNodeOutcome {
+  group: string;
+  missionId?: string;
+  node: string;
+  status: "awaiting" | "decided";
+  /** The branch taken (null: none). */
+  branch?: string | null;
+  suggested?: string | null;
+  /** "model", "onUncertain" (the node's own branch) or the person who chose. */
+  decidedBy?: string;
+  reason?: string;
+  at: string;
+}
+
+/** The decision log's outcome filter. */
+export type DecisionOutcome = "certain" | "uncertain" | "error" | "awaiting" | "resolved";
+
+/** The decision log's query: lists match any of their values; absent or empty: all. */
+export interface DecisionListQuery {
+  /** 1–200 (default 50). */
+  limit?: number;
+  /** The first row (0-based). */
+  offset?: number;
+  /** The previous page's nextCursor (an offset). */
+  cursor?: string;
+  type?: DecisionQuestionType | DecisionQuestionType[];
+  outcome?: DecisionOutcome | DecisionOutcome[];
+  caller?: DecisionCallerKind | DecisionCallerKind[];
+  /** Agents' names (decisions from an agent's decide tool). */
+  agent?: string | string[];
+  model?: string | string[];
+  /** An agent's name, a mission id… (any caller kind). */
+  callerId?: string | string[];
+  /** ISO times: at >= since, at < until. */
+  since?: string;
+  until?: string;
+  /** Text in the questions, answers, caller, model, error or node. */
+  q?: string;
+  uncertain?: boolean;
+  status?: "ok" | "error";
+  /** Add counts per filter value. */
+  facets?: boolean;
+}
+
+/** Counts per filter value, each over the decisions matching every other filter. */
+export interface DecisionFacets {
+  type: Record<string, number>;
+  outcome: Record<string, number>;
+  caller: Record<string, number>;
+  agent: Record<string, number>;
+  model: Record<string, number>;
 }
 
 export interface DecisionLogEntry extends Omit<DecisionLogSummary, "questions"> {
@@ -103,7 +160,15 @@ export interface DecisionLogEntry extends Omit<DecisionLogSummary, "questions"> 
   stateTruncated?: boolean;
 }
 
-export interface DecisionLogPage { decisions: DecisionLogSummary[]; nextCursor?: string; total: number }
+export interface DecisionLogPage {
+  decisions: DecisionLogSummary[];
+  nextCursor?: string;
+  /** Every matching decision. */
+  total: number;
+  offset?: number;
+  limit?: number;
+  facets?: DecisionFacets;
+}
 
 export interface DecisionStatus {
   configured: boolean;

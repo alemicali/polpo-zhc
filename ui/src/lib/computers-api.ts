@@ -7,7 +7,7 @@
  */
 import { apiUrl, config } from "@/lib/config";
 import type { HarnessSession } from "@/lib/harnesses-api";
-import type { ComputerWebhookEvent, ComputerWebhookEventPage, ComputerWebhookOutcome, ComputerWebhookStatus } from "@polpo-ai/react";
+import type { ComputerDesktopView, ComputerRegistryImage, ComputerWebhookEvent, ComputerWebhookEventPage, ComputerWebhookOutcome, ComputerWebhookStatus } from "@polpo-ai/react";
 
 // ── Types (mirror @polpo-ai/core computers.ts and src/server/routes/computers.ts) ──
 
@@ -28,11 +28,19 @@ export interface Computer {
   image?: string;
   snapshot?: string;
   template?: string;
+  /** A computer image of the registry (Computers → Images): its id and a version (none: the image's production). */
+  imageRef?: { image: string; version?: string };
+  /** Its registry image as the server resolves it: the version, the build on its provider, a newer version, a warning. */
+  registryImage?: ComputerRegistryImage;
+  /** After a save: its registry image is not ready on its provider (it is saved anyway). */
+  warning?: string;
   resources?: { cpus?: number; memoryMb?: number; diskMb?: number };
   lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number };
   network?: ComputerNetwork;
   egress?: string;
   volumes?: Array<string | { name: string; access?: string }>;
+  /** Its desktop (remote computers): the screen size, "WIDTHxHEIGHT" (default 1280x800). */
+  desktop?: { size?: string };
   /** Live. */
   status: ComputerStatus;
   remoteId?: string;
@@ -121,17 +129,33 @@ export interface ComputerEgress {
   machine?: string;
   checkedAt?: string;
   error?: string;
+  /** A stale tailnet node is re-joining (effective and error say so). */
+  rejoining?: boolean;
   note?: string;
 }
 
-export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "resources" | "lifecycle" | "network" | "egress">> & { start?: boolean };
+export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "desktop">> & { start?: boolean };
 
 /** "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image). */
 export type ComputerAction = "start" | "stop" | "restart" | "reset" | "recreate";
 
 export class ComputerRequestError extends Error {
   readonly code?: string;
-  constructor(message: string, code?: string) { super(message); this.name = "ComputerRequestError"; this.code = code; }
+  readonly details?: unknown;
+  constructor(message: string, code?: string, details?: unknown) { super(message); this.name = "ComputerRequestError"; this.code = code; this.details = details; }
+}
+
+/** What runs on a computer: Stop and Restart are refused (COMPUTER_BUSY) with this, unless forced. */
+export interface ComputerBusy {
+  tasks: Array<{ taskId: string; title: string; status: string; runId: string; agent?: string }>;
+  sessions: Array<{ key: string; sessionId?: string; agent: string; harness: string; scope: "task" | "chat"; state: string; taskId?: string; chatSessionId?: string }>;
+}
+
+/** The busy list of a COMPUTER_BUSY refusal, or undefined for any other error. */
+export function computerBusyOf(err: unknown): ComputerBusy | undefined {
+  if (!(err instanceof ComputerRequestError) || err.code !== "COMPUTER_BUSY") return undefined;
+  const busy = (err.details as { busy?: Partial<ComputerBusy> } | undefined)?.busy;
+  return { tasks: busy?.tasks ?? [], sessions: busy?.sessions ?? [] };
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -144,10 +168,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error("Could not reach the Polpo server");
   }
-  const body = await response.json().catch(() => null) as { ok?: boolean; data?: unknown; error?: unknown; code?: unknown } | null;
+  const body = await response.json().catch(() => null) as { ok?: boolean; data?: unknown; error?: unknown; code?: unknown; details?: unknown } | null;
   if (!response.ok || !body?.ok) {
     const error = typeof body?.error === "string" ? body.error : (body?.error as { message?: string } | undefined)?.message;
-    throw new ComputerRequestError(error || `Computers request failed (${response.status})`, typeof body?.code === "string" ? body.code : undefined);
+    throw new ComputerRequestError(error || `Computers request failed (${response.status})`, typeof body?.code === "string" ? body.code : undefined, body?.details);
   }
   return body.data as T;
 }
@@ -165,14 +189,33 @@ export const computersApi = {
   create: (input: ComputerInput) => request<Computer>("/computers", json("POST", input)),
   update: (id: string, patch: Record<string, unknown>) => request<Computer>(at(id), json("PATCH", patch)),
   remove: (id: string) => request<{ deleted: string }>(at(id), json("DELETE", { confirm: true })),
-  control: (id: string, action: ComputerAction) => {
+  /** The computer images a computer can be created from (Computers → Images), for the dialog's picker. */
+  images: () => request<{ images: Array<{ id: string; name: string; description: string; production?: string; latest?: string }> }>("/computer-images").then((d) => d.images),
+  /**
+   * Stop answers at once with status "stopping" (it goes on in the background). Stop and Restart
+   * are refused while tasks or sessions run on it (ComputerRequestError COMPUTER_BUSY, computerBusyOf)
+   * unless force.
+   */
+  control: (id: string, action: ComputerAction, o: { force?: boolean } = {}) => {
     // Recreate is a reset: its machine (and snapshots) are gone already, a new one comes from the image
     const op = action === "recreate" ? "reset" : action;
-    return request<Computer>(`${at(id)}/${op}`, json("POST", op === "reset" ? { confirm: true } : undefined));
+    const body = op === "reset" ? { confirm: true } : o.force && (op === "stop" || op === "restart") ? { force: true } : undefined;
+    return request<Computer>(`${at(id)}/${op}`, json("POST", body));
   },
   /** An agent's default computer ("host" or "" for this server) and the computers it may use. */
   assign: (agent: string, defaultComputer: string, computers?: string[]) =>
     request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { defaultComputer: defaultComputer === "host" ? "" : defaultComputer, ...(computers ? { computers } : {}), publish: false })),
+  /** The live view and who holds the desktop; viewer: also this person's role and the WS path while it runs. Never starts it. */
+  desktop: (id: string, viewer = false) => request<ComputerDesktopView>(`/computers/${encodeURIComponent(id)}/desktop${viewer ? "?viewer=1" : ""}`),
+  /** Start the live view (starts or wakes the computer) / stop it (the display stays). */
+  desktopStart: (id: string) => request<ComputerDesktopView>(`/computers/${encodeURIComponent(id)}/desktop/start`, json("POST", {})),
+  desktopStop: (id: string) => request<ComputerDesktopView>(`/computers/${encodeURIComponent(id)}/desktop/stop`, json("POST", {})),
+  /** Take control (the agent's browser waits) / give it back with a note for the agent. */
+  takeover: (id: string, force = false) => request<ComputerDesktopView>(`/computers/${encodeURIComponent(id)}/takeover`, json("POST", force ? { force: true } : {})),
+  release: (id: string, note?: string) => request<ComputerDesktopView>(`/computers/${encodeURIComponent(id)}/release`, json("POST", note ? { note } : {})),
+  /** The agent's browser headed (a window on its computer's display, watchable live) or headless. */
+  setBrowserHeaded: (agent: string, browserHeaded: boolean) =>
+    request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { browserHeaded, publish: false })),
 };
 
 // ── Presentation ──────────────────────────────────────────────────────────
@@ -243,7 +286,7 @@ export function sortComputers(list: Computer[], key: ComputerSortKey): Computer[
 export function matchesComputer(c: Computer, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [c.name, c.id, kindLabel(c), c.image, c.snapshot, c.template, c.egress, c.description, ...c.agents.map((a) => a.name)]
+  return [c.name, c.id, kindLabel(c), c.image, c.snapshot, c.template, c.imageRef?.image, c.registryImage?.name, c.egress, c.description, ...c.agents.map((a) => a.name)]
     .some((v) => v?.toLowerCase().includes(q));
 }
 
@@ -295,9 +338,15 @@ export interface ComputerForm {
   /** Daytona snapshot, Daytona image or E2B template, by kind ("" = the instance's default). */
   image: string;
   imageKind: "snapshot" | "image";
+  /** A computer image of the registry ("" = none: the image / snapshot / template above). */
+  imageRef: string;
+  /** Its version ("" = latest: the image's production version). */
+  imageRefVersion: string;
   idleStopMinutes: string;
   autoArchiveDays: string;
   egress: string;
+  /** The desktop's screen "WIDTHxHEIGHT" ("" = 1280x800). */
+  desktopSize: string;
   /** "" = the agent's or the instance's rule. */
   networkMode: "" | ComputerNetwork["mode"];
   /** Allowlist: host names, one per line or comma separated. */
@@ -310,7 +359,7 @@ export interface ComputerForm {
 }
 
 export const EMPTY_COMPUTER_FORM: ComputerForm = {
-  id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", idleStopMinutes: "15", autoArchiveDays: "", egress: "",
+  id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", desktopSize: "",
   networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", start: false,
 };
 
@@ -321,9 +370,11 @@ export function formFromComputer(c: Computer): ComputerForm {
     id: c.id, name: c.name, kind: c.kind,
     image: c.snapshot ?? c.image ?? c.template ?? "",
     imageKind: c.image ? "image" : "snapshot",
+    imageRef: c.imageRef?.image ?? "", imageRefVersion: c.imageRef?.version ?? "",
     idleStopMinutes: c.lifecycle?.idleStopMinutes ? String(c.lifecycle.idleStopMinutes) : "15",
     autoArchiveDays: c.lifecycle?.autoArchiveDays ? String(c.lifecycle.autoArchiveDays) : "",
     egress: c.egress ?? "",
+    desktopSize: c.desktop?.size ?? "",
     networkMode: c.network?.mode ?? "", networkAllow: (c.network?.allow ?? []).join("\n"),
     cpus: c.resources?.cpus ? String(c.resources.cpus) : "", memoryGb: gbOf(c.resources?.memoryMb), diskGb: gbOf(c.resources?.diskMb),
     start: false,
@@ -335,7 +386,7 @@ export function allowEntries(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
 }
 
-const RESERVED_COMPUTER_IDS = ["host", "ephemeral", "webhooks"];
+const RESERVED_COMPUTER_IDS = ["host", "ephemeral", "webhooks", "images"];
 
 /** A free computer id from an agent's name ("Nina Bot" → "nina-bot", "nina-bot-2" if taken). */
 export function suggestComputerId(name: string, taken: string[]): string {
@@ -343,6 +394,18 @@ export function suggestComputerId(name: string, taken: string[]): string {
   let id = base;
   for (let i = 2; taken.includes(id) || RESERVED_COMPUTER_IDS.includes(id); i++) id = `${base}-${i}`;
   return id;
+}
+
+/** The desktop's default screen, and the sizes people pick from (any WIDTHxHEIGHT in range works). */
+export const DEFAULT_DESKTOP_SIZE = "1280x800";
+export const DESKTOP_SIZE_PRESETS = ["1280x800", "1366x768", "1440x900", "1600x900", "1920x1080"] as const;
+
+/** A desktop size Polpo accepts: WIDTHxHEIGHT from 800x600 to 3840x2160. */
+export function desktopSizeValid(size: string): boolean {
+  const m = /^(\d{3,4})x(\d{3,4})$/.exec(size.trim().toLowerCase());
+  if (!m) return false;
+  const w = Number(m[1]), h = Number(m[2]);
+  return w >= 800 && h >= 600 && w <= 3840 && h <= 2160;
 }
 
 export function validateComputerForm(form: ComputerForm, existingIds: string[] = [], editing = false): Partial<Record<keyof ComputerForm, string>> {
@@ -359,6 +422,8 @@ export function validateComputerForm(form: ComputerForm, existingIds: string[] =
       const days = Number(form.autoArchiveDays);
       if (!Number.isInteger(days) || days < 1 || days > 30) errors.autoArchiveDays = "Whole days, 1 to 30";
     }
+    if (form.imageRef && form.imageRefVersion.trim() && !/^v?\d+\.\d+\.\d+$/.test(form.imageRefVersion.trim())) errors.imageRefVersion = "A published version, e.g. 1.2.0 (empty: latest)";
+    if (form.desktopSize.trim() !== "" && !desktopSizeValid(form.desktopSize)) errors.desktopSize = "WIDTHxHEIGHT from 800x600 to 3840x2160, e.g. 1600x900";
     if (form.networkMode === "allowlist" && allowEntries(form.networkAllow).length === 0) errors.networkAllow = "Add at least one host (e.g. github.com)";
     for (const key of ["cpus", "memoryGb", "diskGb"] as const) {
       if (form[key] !== "" && !(Number(form[key]) > 0)) errors[key] = "A positive number";
@@ -371,12 +436,17 @@ export function validateComputerForm(form: ComputerForm, existingIds: string[] =
 export function computerInput(form: ComputerForm, editing = false): Record<string, unknown> {
   const out: Record<string, unknown> = { name: form.name.trim() || form.id };
   if (!editing) { out.id = form.id; out.kind = form.kind; }
-  const image = form.image.trim();
+  // a registry image replaces the image / snapshot / template by name
+  const image = form.imageRef ? "" : form.image.trim();
   if (form.kind === "daytona") {
     out.snapshot = form.imageKind === "snapshot" && image ? image : editing ? null : undefined;
     out.image = form.imageKind === "image" && image ? image : editing ? null : undefined;
   }
   if (form.kind === "e2b") out.template = image || (editing ? null : undefined);
+  if (form.kind !== "host") {
+    const version = form.imageRefVersion.trim().replace(/^v/, "");
+    out.imageRef = form.imageRef ? { image: form.imageRef, ...(version ? { version } : {}) } : editing ? null : undefined;
+  }
   // remote computers reach their egress proxy through Tailscale in their VM (settings.tailscale)
   out.egress = form.egress.trim() || (editing ? null : undefined);
   if (form.kind !== "host") {
@@ -393,6 +463,8 @@ export function computerInput(form: ComputerForm, editing = false): Record<strin
       diskMb: form.diskGb !== "" ? Math.round(Number(form.diskGb) * 1024) : undefined,
     }).filter(([, v]) => v !== undefined));
     out.resources = Object.keys(resources).length ? resources : editing ? null : undefined;
+    const size = form.desktopSize.trim().toLowerCase();
+    out.desktop = size ? { size } : editing ? null : undefined;
   }
   if (!editing && form.start && form.kind !== "host") out.start = true;
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));

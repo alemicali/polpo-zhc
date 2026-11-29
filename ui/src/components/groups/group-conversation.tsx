@@ -21,8 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Message, MessageAction, MessageActions, MessageContent, MessageResponse } from "@/components/ai-elements/message";
-import { MentionText } from "@/components/ai-elements/mention-popover";
+import { Message, MessageAction, MessageActions, MessageContent, MessageResponse, UserMessageMarkdown } from "@/components/ai-elements/message";
 import { CollapsibleUserMessage } from "@/components/shared/collapsible-user-message";
 import { ChannelLogo } from "@/components/shared/channel-logo";
 import { useNow } from "@/hooks/use-now";
@@ -219,7 +218,7 @@ export function GroupConversation({
                 {renderReplyHint(message)}
                 <div className="rounded-2xl rounded-br-sm bg-primary px-4 py-2.5 text-primary-foreground">
                   <CollapsibleUserMessage key={message.id} text={message.text}>
-                    <MentionText text={message.text} variant="inverted" />
+                    <UserMessageMarkdown text={message.text} />
                   </CollapsibleUserMessage>
                 </div>
                 <div className="mt-1 flex max-w-full items-center justify-end gap-1.5 text-micro text-muted-foreground">

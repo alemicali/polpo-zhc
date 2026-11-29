@@ -2589,11 +2589,12 @@ function loadProjectInfo(client: ReturnType<typeof usePolpo>["client"], force = 
   const inflight = projectInfoRequests.get(key);
   if (inflight) return inflight;
 
+  // The config carries the project; GET /state (every task in full: megabytes on a busy
+  // instance) is read only when the config does not name it.
   const request = Promise.all([
     client.getConfig().catch(() => null),
     client.getHealth().catch(() => null),
   ]).then(async ([config, health]) => {
-    // The config carries the project; the full state (every task) only when it doesn't.
     const project = inferProjectNameFromConfig(config)
       ?? inferProjectNameFromConfig(await client.getState().catch(() => null));
     if (!project) return null;

@@ -101,7 +101,7 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     names: ["list_orchestrator_skills", "create_orchestrator_skill", "update_orchestrator_skill", "remove_orchestrator_skill",
       "install_orchestrator_skill", "list_agent_skills", "create_agent_skill", "install_agent_skill", "remove_agent_skill",
       "search_skills", "get_skill", "tag_skill", "skill_update",
-      "skill_upload_prepare", "skill_upload_finalize", "skill_files", "skill_file_read", "skill_versions", "skill_version_diff", "skill_restore", "list_playbooks", "get_playbook", "create_playbook", "instantiate_playbook",
+      "skill_upload_prepare", "skill_upload_finalize", "skill_files", "skill_file_read", "skill_versions", "skill_version_diff", "skill_restore", "skill_publish", "skill_rollback", "skill_draft", "list_playbooks", "get_playbook", "create_playbook", "instantiate_playbook",
       "run_playbook", "delete_playbook"],
   },
   { id: "ink", label: "Ink Hub (skills and packages)", prefixes: ["ink_"] },
@@ -113,7 +113,7 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     prefixes: ["browser_"], names: ["egress_status"],
   },
   {
-    id: "computers", label: "Computers (persistent machines: create or change with lifecycle, network, egress; start, stop, restart, reset, delete; hibernation) and sandboxes",
+    id: "computers", label: "Computers (persistent machines: create or change with lifecycle, network, egress; start, stop, restart, reset, delete; hibernation), computer images (versioned ready-made machine images: draft, publish, diff, rollback, build per provider) and sandboxes",
     prefixes: ["computer_"], names: ["computers_list", "sandbox_status"],
   },
   {
@@ -122,7 +122,10 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
   },
   {
     id: "connectors", label: "Connectors: catalog search, settings (name, on/off, tool policy allow/ask/off, access), test, sign out",
-    names: ["connector_catalog", "connector_update", "connector_test", "connector_disconnect"],
+    names: ["connector_catalog", "connector_update", "connector_test", "connector_disconnect",
+      // per-identity connectors: each agent / person's accounts
+      "connector_accounts", "connector_account_add", "connector_account_update", "connector_account_connect", "connector_account_disconnect",
+      "connector_account_remove", "connector_account_import"],
   },
   {
     id: "hosted-servers", label: "Hosted MCP servers Polpo builds and serves (each becomes a connector): create from a template (Printful) or draft from an API / a description, test, publish, deploy, roll back, visibility, logs",
@@ -161,6 +164,10 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
   {
     id: "media", label: "Media: generate and edit images with the instance's image model (kept with their prompt, model and cost), the media log, the image model's status",
     prefixes: ["image_"], names: ["media_log", "media_status"],
+  },
+  {
+    id: "costs", label: "Costs: where the money goes — spend of a period by agent, mission, mission group (lead / site prefix), playbook, phase, engine, model, computer; subscriptions (estimated list price, not billed) and compute estimates apart; external costs (list, report one: an API call, a lookup); the monthly and mission budgets with alert thresholds; compute rates",
+    prefixes: ["costs_", "cost_"],
   },
   {
     id: "coding", label: "Coding chats: Claude Code or Codex sessions in a git worktree of the Coding app, on the person's own CLI account (start one in a worktree and ask it to do something, send messages, read the transcript, stop, approve or deny risky actions the person decided on)",

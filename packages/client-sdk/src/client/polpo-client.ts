@@ -1,16 +1,36 @@
+import type { ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerTakeoverRequest } from "./computer-types.js";
+import type {
+  ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
+  ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
+} from "./computer-image-types.js";
 import { PolpoApiError } from "./errors.js";
+import type { DataTransactionRequest, DataTransactionResult } from "./data-types.js";
 import type {
   AgentDeployGate, AgentSuite, AgentSuiteInput, CaseGenerationRequest, GeneratedCaseProposal, SuiteBaselineComparison, SuiteCase, SuiteCassette, SuiteCassetteEdit,
   SuiteCassetteSummary, SuiteDataset, SuiteRole, SuiteRun, SuiteRunRequest, SuiteDatasetImport, SuiteTargetKind, SuiteTrend,
   BenchmarkCaseComparison, BenchmarkDefinition, BenchmarkEstimate, BenchmarkInput, BenchmarkLeaderboard, BenchmarkMatrix, BenchmarkReport, BenchmarkRun,
   BenchmarkVariantStats, BenchmarkWeights, PlaygroundExchange, PlaygroundPane, PlaygroundPaneInput, PlaygroundSession, PlaygroundStreamEvent, SuiteVariantOverrides,
 } from "./agent-suite-types.js";
-import type { DecideRequest, DecideResult, DecisionCallerKind, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
+import type { DecideRequest, DecideResult, DecisionListQuery, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
 import type { EditImageRequest, GenerateImageRequest, ImageNodeState, MediaCallerKind, MediaLogEntry, MediaLogPage, MediaResult, MediaStatus } from "./media-types.js";
+import type {
+  ComputerCostEstimate, CostBreakdown, CostBudget, CostDimension, CostProviderBreakdown, CostRangeQuery, CostSettingsUpdate, CostSettingsView, CostSummary,
+  ExternalCost, ExternalCostList, ExternalCostQuery, ExternalCostReport,
+} from "./cost-types.js";
 import type { CodingChatAccountInfo, CodingChatApproval, CodingChatCreateRequest, CodingChatEvent, CodingChatKind, CodingChatSession, CodingChatSummary } from "./coding-types.js";
 import type {
   Connector,
+  ConnectorAccount,
+  ConnectorAccountCreateInput,
+  ConnectorAccountImportInput,
+  ConnectorAccountImportResult,
+  ConnectorAccountUpdateInput,
+  ConnectorConvertInput,
+  ConnectorIdentity,
+  ConnectorStatus,
+  ConnectorCreateInput,
   ConnectorTool,
+  ConnectorUpdateInput,
   McpServerSummary, McpServerTemplateInfo, McpServerInstallRequest, McpServerInstallResult, McpSecretRef, McpHostedServer, McpServerSpec, McpServerGenerateRequest, McpServerGenerateResult,
   McpServerTestCase, McpToolTestResult, McpServerVersionInfo, McpServerDeploy, McpServerDeployBlocked, McpServerDiff, McpServerCallLog, McpPendingCall,
   AuthStatusResponse,
@@ -22,6 +42,8 @@ import type {
   SearchAskOptions,
   SearchAskResult,
   VaultEntryMeta,
+  GenerateVaultLoginRequest,
+  GenerateVaultLoginResult,
   Task,
   Mission,
   AgentConfig,
@@ -109,6 +131,10 @@ import type {
   SkillVersionList,
   SkillVersionFiles,
   SkillVersionDiff,
+  SkillVersionBump,
+  SkillVersionState,
+  SkillPublishResult,
+  SkillRollbackResult,
   AgentVersion,
   AgentVersionBump,
   AgentTestRun,
@@ -126,12 +152,14 @@ import type {
   SendNotificationRequest,
   SendNotificationResult,
   ApprovalRequest,
+  ApprovalContext,
   ApprovalStatus,
   ScheduleEntry,
   PlaybookInfo,
   PlaybookDefinition,
   PlaybookRunResult,
   TaskDirection,
+  ResumeTaskResult,
   SendTaskDirectionRequest,
   SendTaskDirectionResult,
   WaBizOutcome,
@@ -168,7 +196,41 @@ import type {
   WaBusinessConversation,
   WaBusinessTemplate,
   WaBusinessSendResult,
+  WaBizOutbound,
+  WaBizFileInput,
+  WaBizTemplateInput,
+  WaBusinessTemplateDefinition,
+  WaBusinessProfile,
+  WaBusinessBlockResult,
+  WaBusinessAnalyticsQuery,
+  WaBusinessPhoneAction,
+  WaBusinessWebhookOverride,
+  WaBusinessAccountEvent,
+  AgentSlim,
+  Counts,
+  CursorPage,
+  CursorPageRequest,
+  LogTailPage,
+  LogTailRequest,
+  MemoryOverview,
 } from "./types.js";
+
+/** `limit` + `cursor` query string of a cursor page (an empty cursor asks for the first page). */
+function pageQuery(opts: CursorPageRequest): string {
+  const params = new URLSearchParams({ limit: String(opts.limit ?? 50) });
+  if (opts.cursor) params.set("cursor", opts.cursor);
+  return params.toString();
+}
+
+/** `tail` / `after` / `limit` query string of an incremental log read (at least one is sent). */
+function logTailQuery(opts: LogTailRequest): string {
+  const params = new URLSearchParams();
+  if (opts.after) params.set("after", opts.after);
+  if (opts.tail !== undefined) params.set("tail", String(opts.tail));
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  if (!params.toString()) params.set("tail", "200");
+  return params.toString();
+}
 
 export interface PolpoClientConfig {
   baseUrl: string;
@@ -587,14 +649,20 @@ export class PolpoClient {
    * filtering — same shape, slower under load.
    */
   getTasksPage(opts?: TasksPageRequest): Promise<TasksPageResponse> {
+    // nextCursor is opaque (the last task's updatedAt + id): pass it back unchanged
     const params = new URLSearchParams();
     params.set("limit", String(opts?.limit ?? 50));
     if (opts?.cursor) params.set("cursor", opts.cursor);
     if (opts?.q) params.set("q", opts.q);
-    if (opts?.status) params.set("status", String(opts.status));
-    if (opts?.group) params.set("group", opts.group);
-    if (opts?.assignTo) params.set("assignTo", opts.assignTo);
+    const list = (v: string | readonly string[] | undefined) => (v === undefined ? "" : typeof v === "string" ? v : v.join(","));
+    if (list(opts?.status)) params.set("status", list(opts?.status));
+    if (opts?.notReached !== undefined) params.set("notReached", String(opts.notReached));
+    if (list(opts?.group)) params.set("group", list(opts?.group));
+    if (list(opts?.assignTo)) params.set("assignTo", list(opts?.assignTo));
+    if (opts?.updatedSince) params.set("updatedSince", opts.updatedSince);
+    if (opts?.createdSince) params.set("createdSince", opts.createdSince);
     if (opts?.slim) params.set("slim", "true");
+    if (opts?.counts) params.set("counts", "true");
     return this.get<TasksPageResponse>(`/tasks?${params.toString()}`);
   }
 
@@ -604,6 +672,15 @@ export class PolpoClient {
 
   updateTask(taskId: string, req: UpdateTaskRequest): Promise<Task> {
     return this.patch<Task>(`/tasks/${taskId}`, req);
+  }
+
+  /**
+   * Set a task's engine override (reasoning effort and/or model for its next runs, over its agent's),
+   * or clear it with null (the agent's again). 400 INVALID_ENGINE_OVERRIDE when the agent's engine
+   * does not accept it. A running task keeps its current run.
+   */
+  setTaskEngineOverride(taskId: string, engineOverride: UpdateTaskRequest["engineOverride"]): Promise<Task> {
+    return this.patch<Task>(`/tasks/${taskId}`, { engineOverride: engineOverride ?? null });
   }
 
   deleteTask(taskId: string): Promise<{ removed: boolean }> {
@@ -616,6 +693,16 @@ export class PolpoClient {
 
   killTask(taskId: string): Promise<{ killed: boolean }> {
     return this.post<{ killed: boolean }>(`/tasks/${taskId}/kill`);
+  }
+
+  /** Pause a pending, assigned or running task (a running one's run stops; resuming continues it). */
+  pauseTask(taskId: string, req: { reason?: string } = {}): Promise<{ paused: boolean; task: Task }> {
+    return this.post<{ paused: boolean; task: Task }>(`/tasks/${taskId}/pause`, req);
+  }
+
+  /** Resume a paused task, with an optional message for its agent. */
+  resumeTask(taskId: string, req: { message?: string } = {}): Promise<ResumeTaskResult> {
+    return this.post<ResumeTaskResult>(`/tasks/${taskId}/resume`, req);
   }
 
   sendTaskDirection(taskId: string, req: SendTaskDirectionRequest): Promise<SendTaskDirectionResult> {
@@ -647,6 +734,19 @@ export class PolpoClient {
    */
   getMissionsSlim(): Promise<MissionSlim[]> {
     return this.get<MissionSlim[]>("/missions?slim=true");
+  }
+
+  /** A page of missions, most recently updated first (`slim`: the MissionSlim projection). */
+  getMissionsPage<S extends boolean = false>(opts: CursorPageRequest & { slim?: S; status?: string } = {}): Promise<CursorPage<"missions", S extends true ? MissionSlim : Mission>> {
+    const params = new URLSearchParams(pageQuery(opts));
+    if (opts.slim) params.set("slim", "true");
+    if (opts.status) params.set("status", opts.status);
+    return this.get(`/missions?${params.toString()}`);
+  }
+
+  /** How many tasks, missions and agents; `byStatus` adds tasks per status (counted in the store). */
+  getCounts(opts: { byStatus?: boolean } = {}): Promise<Counts> {
+    return this.get<Counts>(`/counts${opts.byStatus ? "?byStatus=true" : ""}`);
   }
 
   getResumableMissions(): Promise<Mission[]> {
@@ -794,6 +894,17 @@ export class PolpoClient {
   }
 
   /**
+   * Create a login in an agent's vault with a password Polpo generates. The password is never
+   * returned: the agent fills it with browser_fill { from_vault: "<service>.password" }.
+   */
+  generateVaultLogin(agent: string, service: string, req: GenerateVaultLoginRequest = {}): Promise<GenerateVaultLoginResult> {
+    return this.post<GenerateVaultLoginResult>(
+      `/vault/entries/${encodeURIComponent(agent)}/${encodeURIComponent(service)}/generate`,
+      req,
+    );
+  }
+
+  /**
    * Remove a vault entry from the encrypted store.
    */
   removeVaultEntry(agent: string, service: string): Promise<{ removed: boolean }> {
@@ -913,6 +1024,200 @@ export class PolpoClient {
     return this.get<{ connectors: Connector[] }>("/connectors").then((d) => d.connectors);
   }
 
+  /**
+   * Add a connector (from the catalog or a remote URL). scope { kind: "agent", agent } makes it that
+   * agent's own: only that agent can ever use it. Secrets (tokens, OAuth sign-in) are finished in the dashboard.
+   */
+  createConnector(input: ConnectorCreateInput): Promise<Connector> {
+    return this.post<Connector>("/connectors", input);
+  }
+
+  /**
+   * Change a connector: name, on/off, access, tool policy, scope. Granting an agent's own connector to
+   * another agent or "*" is refused (PolpoApiError, 400); scope org → agent keeps only the owner in access.
+   */
+  updateConnector(id: string, patch: ConnectorUpdateInput): Promise<Connector> {
+    return this.patch<Connector>(`/connectors/${encodeURIComponent(id)}`, patch);
+  }
+
+  // ── Per-identity connectors: accounts ──
+
+  /** A per-identity connector's accounts; `identity` ("agent:nina", "person:<email>", "org", "me") narrows to one identity's. */
+  getConnectorAccounts(id: string, identity?: ConnectorIdentity | "me"): Promise<{ accounts: ConnectorAccount[]; fallback: boolean }> {
+    return this.get(`/connectors/${encodeURIComponent(id)}/accounts${identity ? `?identity=${encodeURIComponent(identity)}` : ""}`);
+  }
+
+  /** Add an account (OAuth apps then sign in: startConnectorAccountOAuth). The identity's first account becomes its default. */
+  addConnectorAccount(id: string, input: ConnectorAccountCreateInput): Promise<{ account: ConnectorAccount; connector: Connector }> {
+    return this.post(`/connectors/${encodeURIComponent(id)}/accounts`, input);
+  }
+
+  /** Rename an account, make it its identity's default, or change its token. */
+  updateConnectorAccount(id: string, account: string, patch: ConnectorAccountUpdateInput): Promise<{ account: ConnectorAccount; connector: Connector }> {
+    return this.patch(`/connectors/${encodeURIComponent(id)}/accounts/${encodeURIComponent(account)}`, patch);
+  }
+
+  /** Remove an account (tokens revoked, secrets deleted). */
+  removeConnectorAccount(id: string, account: string): Promise<{ removed: boolean; connector: Connector }> {
+    return this.del(`/connectors/${encodeURIComponent(id)}/accounts/${encodeURIComponent(account)}`);
+  }
+
+  /** The OAuth link the account's owner opens to sign in (or authorized: true). */
+  startConnectorAccountOAuth(id: string, account: string): Promise<{ authorizationUrl?: string; authorized?: boolean; redirectUri: string }> {
+    return this.post(`/connectors/${encodeURIComponent(id)}/accounts/${encodeURIComponent(account)}/oauth/start`);
+  }
+
+  /** Connect the account and list the tools. */
+  testConnectorAccount(id: string, account: string): Promise<{ ok: boolean; status: ConnectorStatus; error?: string; tools?: Array<{ name: string; title?: string; description?: string }>; connector: Connector }> {
+    return this.post(`/connectors/${encodeURIComponent(id)}/accounts/${encodeURIComponent(account)}/test`);
+  }
+
+  /** Sign the account out (its OAuth tokens revoked and forgotten; the account stays). */
+  disconnectConnectorAccount(id: string, account: string): Promise<Connector> {
+    return this.post(`/connectors/${encodeURIComponent(id)}/accounts/${encodeURIComponent(account)}/disconnect`);
+  }
+
+  /** Turn a separate connector of the same app into an account of this per-identity connector (explicit, opt-in). */
+  importConnectorAccount(id: string, input: ConnectorAccountImportInput): Promise<ConnectorAccountImportResult> {
+    return this.post(`/connectors/${encodeURIComponent(id)}/accounts/import`, input);
+  }
+
+  /**
+   * In one step, a new per-identity connector made from an org / personal connector (same app, sign-in,
+   * tool policy, access), which becomes its first account (explicit, opt-in).
+   */
+  convertConnectorToIdentity(id: string, input: ConnectorConvertInput = {}): Promise<ConnectorAccountImportResult> {
+    return this.post(`/connectors/${encodeURIComponent(id)}/convert`, input);
+  }
+
+  // ── Computers: start, stop, restart, reset ──
+
+  /**
+   * Start, stop, restart or reset a remote computer. stop and restart are refused while it is busy
+   * (PolpoApiError code COMPUTER_BUSY, details.busy: ComputerBusy) unless force; stop answers at once
+   * with status "stopping" (the stop goes on in the background, computer:changed events follow);
+   * reset needs confirm (its disk is lost).
+   */
+  controlComputer(id: string, action: "start" | "stop" | "restart" | "reset", o: { force?: boolean; confirm?: boolean } = {}): Promise<ComputerControlResult> {
+    const body = { ...(o.force ? { force: true } : {}), ...(o.confirm ? { confirm: true } : {}) };
+    return this.post(`/computers/${encodeURIComponent(id)}/${action}`, body);
+  }
+
+  /** Stop (or hibernate) a computer: refused while busy (COMPUTER_BUSY) unless force; answers at once with status "stopping". */
+  stopComputer(id: string, o: { force?: boolean } = {}): Promise<ComputerControlResult> {
+    return this.controlComputer(id, "stop", o);
+  }
+
+  // ── Computers: live view and take control ──
+
+  /** A remote computer's live view and who holds its desktop; viewer: also this person's role and the WS path while it runs. Never starts it. */
+  getComputerDesktop(id: string, o: { viewer?: boolean } = {}): Promise<ComputerDesktopView> {
+    return this.get(`/computers/${encodeURIComponent(id)}/desktop${o.viewer ? "?viewer=1" : ""}`);
+  }
+
+  /** Start the live view (starts or wakes the computer); the answer carries this person's viewer access. */
+  startComputerDesktop(id: string): Promise<ComputerDesktopView> {
+    return this.post(`/computers/${encodeURIComponent(id)}/desktop/start`);
+  }
+
+  /** Stop the live view (the display and the browser windows stay). */
+  stopComputerDesktop(id: string): Promise<ComputerDesktopView> {
+    return this.post(`/computers/${encodeURIComponent(id)}/desktop/stop`);
+  }
+
+  /** Who holds the computer's desktop and its agents' takeover requests (open first). */
+  getComputerControl(id: string): Promise<ComputerControl> {
+    return this.get(`/computers/${encodeURIComponent(id)}/control`);
+  }
+
+  /** The signed-in person takes control (the agent's browser waits); force: take it from another person. */
+  takeoverComputer(id: string, o: { force?: boolean } = {}): Promise<ComputerDesktopView> {
+    return this.post(`/computers/${encodeURIComponent(id)}/takeover`, o.force ? { force: true } : {});
+  }
+
+  /** Give control back to the agent, with an optional note it reads (never a password). */
+  releaseComputer(id: string, o: { note?: string; force?: boolean } = {}): Promise<ComputerDesktopView> {
+    return this.post(`/computers/${encodeURIComponent(id)}/release`, { ...(o.note ? { note: o.note } : {}), ...(o.force ? { force: true } : {}) });
+  }
+
+  /** Every agent waiting for a person (open takeover requests of all computers), oldest first. */
+  getComputerTakeovers(): Promise<ComputerTakeoverRequest[]> {
+    return this.get<{ requests: ComputerTakeoverRequest[] }>("/computer-takeovers").then((d) => d.requests);
+  }
+
+  // ── Computer images (the versioned registry of ready-made machine images) ──
+
+  /** The images (production, draft changes, production's builds) and the providers this instance can build on. */
+  getComputerImages(): Promise<ComputerImageList> {
+    return this.get("/computer-images");
+  }
+
+  /** One image: the draft, its state against production, versions, events, builds. */
+  getComputerImage(id: string): Promise<ComputerImage> {
+    return this.get(`/computer-images/${encodeURIComponent(id)}`);
+  }
+
+  /** Create an image (its draft; publish: true publishes 1.0.0 at once). Every package and step needs why. */
+  createComputerImage(input: { id: string; name: string; description: string } & ComputerImageSpecInput & { publish?: boolean; note?: string }): Promise<ComputerImage> {
+    return this.post("/computer-images", input);
+  }
+
+  /** Change the draft (fields left out stay); publish: true publishes at once (bump, version, note). */
+  updateComputerImage(id: string, input: ComputerImageSpecInput & { publish?: boolean; note?: string; bump?: ComputerImageBump; version?: string }): Promise<ComputerImage> {
+    return this.patch(`/computer-images/${encodeURIComponent(id)}`, input);
+  }
+
+  /** Delete an image and its versions (refused while a computer uses it: IN_USE). */
+  deleteComputerImage(id: string): Promise<{ deleted: string }> {
+    return this.del(`/computer-images/${encodeURIComponent(id)}?confirm=true`);
+  }
+
+  /** Versions newest first, production, the draft's state, the events. */
+  getComputerImageVersions(id: string): Promise<ComputerImageVersionList> {
+    return this.get(`/computer-images/${encodeURIComponent(id)}/versions`);
+  }
+
+  /** One version in full: spec, composed steps, Dockerfile, provider name, builds (a semver, production or latest). */
+  getComputerImageVersion(id: string, version: string): Promise<ComputerImageVersionDetail> {
+    return this.get(`/computer-images/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`);
+  }
+
+  /** What changed from one side to the other (each a version, draft, production or latest; default production → draft). */
+  diffComputerImage(id: string, o: { from?: string; to?: string } = {}): Promise<ComputerImageDiff> {
+    const q = new URLSearchParams({ ...(o.from ? { from: o.from } : {}), ...(o.to ? { to: o.to } : {}) });
+    return this.get(`/computer-images/${encodeURIComponent(id)}/diff${q.size ? `?${q}` : ""}`);
+  }
+
+  /** Publish the draft as a new version in production. */
+  publishComputerImage(id: string, o: { bump?: ComputerImageBump; version?: string; note?: string } = {}): Promise<{ version: ComputerImageVersion; image: ComputerImage }> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/publish`, o);
+  }
+
+  /** Production back to an earlier version (default: the one before). */
+  rollbackComputerImage(id: string, o: { to?: string; note?: string } = {}): Promise<{ from?: string; to: ComputerImageVersion; draftReset: boolean; image: ComputerImage }> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/rollback`, o);
+  }
+
+  /** A version's spec back into the draft (publish: true publishes it at once). */
+  restoreComputerImageVersion(id: string, version: string, o: { publish?: boolean; note?: string } = {}): Promise<{ restored: ComputerImageVersion; published?: ComputerImageVersion; image: ComputerImage }> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/restore`, { version, ...o });
+  }
+
+  /** Throw the draft away. */
+  discardComputerImageDraft(id: string): Promise<{ discarded: boolean; image: ComputerImage }> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/discard`);
+  }
+
+  /** The builds per version and provider (newest first), and the providers this instance can build on. */
+  getComputerImageBuilds(id: string, o: { version?: string } = {}): Promise<{ builds: ComputerImageBuild[]; targets: ComputerImageTargetInfo[] }> {
+    return this.get(`/computer-images/${encodeURIComponent(id)}/builds${o.version ? `?version=${encodeURIComponent(o.version)}` : ""}`);
+  }
+
+  /** Build a published version (default production) on a provider: the queued build (it goes on in the background). */
+  buildComputerImage(id: string, target: ComputerImageTarget, o: { version?: string; force?: boolean } = {}): Promise<ComputerImageBuild> {
+    return this.post(`/computer-images/${encodeURIComponent(id)}/builds`, { target, ...o });
+  }
+
   // ── Decisions (decide(): typed judgments with probabilities from the decision model) ──
 
   /** Ask the decision model typed questions about a state: predicate, choice, score, rank. Throws 409 when no decision model is configured. */
@@ -920,15 +1225,28 @@ export class PolpoClient {
     return this.post("/decide", req);
   }
 
-  /** The decision log, newest first. */
-  getDecisions(o: { limit?: number; cursor?: string; caller?: DecisionCallerKind; callerId?: string; uncertain?: boolean; status?: "ok" | "error" } = {}): Promise<DecisionLogPage> {
+  /** The decision log, newest first: paginated (limit + offset, or cursor), filtered (lists: any value matches), optionally with counts per filter value. */
+  getDecisions(o: DecisionListQuery = {}): Promise<DecisionLogPage> {
     const q = new URLSearchParams();
+    const many = (key: string, v: string | string[] | undefined) => {
+      const values = v === undefined ? [] : Array.isArray(v) ? v : [v];
+      if (values.length) q.set(key, values.join(","));
+    };
     if (o.limit) q.set("limit", String(o.limit));
+    if (o.offset !== undefined) q.set("offset", String(o.offset));
     if (o.cursor) q.set("cursor", o.cursor);
-    if (o.caller) q.set("caller", o.caller);
-    if (o.callerId) q.set("callerId", o.callerId);
+    many("type", o.type);
+    many("outcome", o.outcome);
+    many("caller", o.caller);
+    many("agent", o.agent);
+    many("model", o.model);
+    many("callerId", o.callerId);
+    if (o.since) q.set("since", o.since);
+    if (o.until) q.set("until", o.until);
+    if (o.q?.trim()) q.set("q", o.q.trim());
     if (o.uncertain !== undefined) q.set("uncertain", String(o.uncertain));
     if (o.status) q.set("status", o.status);
+    if (o.facets) q.set("facets", "true");
     const qs = q.toString();
     return this.get(`/decisions${qs ? `?${qs}` : ""}`);
   }
@@ -1000,6 +1318,75 @@ export class PolpoClient {
     if (opts.download) q.set("download", "1");
     const qs = q.toString();
     return this.apiUrl(`/media/images/${encodeURIComponent(id)}/${index}${qs ? `?${qs}` : ""}`);
+  }
+
+  // ── Costs (where the money goes: spend, breakdowns, external costs, compute estimates, budgets) ──
+
+  private costQuery(o: Record<string, string | number | undefined>): string {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== "") q.set(k, String(v));
+    const s = q.toString();
+    return s ? `?${s}` : "";
+  }
+
+  /** A period's metered spend with its daily trend, top rows, subscriptions and compute estimates apart, and the monthly budget. */
+  getCostSummary(range: CostRangeQuery = {}): Promise<CostSummary> {
+    return this.get(`/costs/summary${this.costQuery({ ...range })}`);
+  }
+
+  /** A period's spend grouped by agent, mission, group (mission name prefix), playbook, phase, engine, model, computer… */
+  getCostBreakdown(by: CostDimension, range: CostRangeQuery = {}, limit?: number): Promise<CostBreakdown> {
+    return this.get(`/costs/breakdown${this.costQuery({ ...range, by, limit })}`);
+  }
+
+  /** A period's spend by engine, provider (who bills) and model, with subscription and unpriced tokens apart. */
+  getCostsByProvider(range: CostRangeQuery = {}, limit?: number): Promise<CostProviderBreakdown> {
+    return this.get(`/costs/by-provider${this.costQuery({ ...range, limit })}`);
+  }
+
+  /** Compute estimates per remote computer (uptime × rate): estimates, not invoices. */
+  getComputerCosts(range: CostRangeQuery = {}): Promise<{ computers: ComputerCostEstimate[]; totalUsd: number }> {
+    return this.get(`/costs/computers${this.costQuery({ ...range })}`);
+  }
+
+  /** External costs reported by agents, scripts and people, newest first. */
+  getExternalCosts(q: ExternalCostQuery = {}): Promise<ExternalCostList> {
+    return this.get(`/costs/external${this.costQuery({ ...q })}`);
+  }
+
+  /** Report an external cost (an API call, a lookup, a generated asset…). */
+  reportCost(report: ExternalCostReport): Promise<ExternalCost> {
+    return this.post("/costs/external", report);
+  }
+
+  /** Remove a mistaken external cost report. */
+  deleteExternalCost(id: string): Promise<{ id: string; removed: true }> {
+    return this.del(`/costs/external/${encodeURIComponent(id)}`);
+  }
+
+  /** The monthly budget and every mission budget, with the thresholds reached. */
+  getCostBudget(): Promise<CostBudget> {
+    return this.get("/costs/budget");
+  }
+
+  /** Set or clear (null) the monthly budget and the alert thresholds. */
+  setCostBudget(b: { monthlyBudgetUsd?: number | null; thresholds?: number[] | null }): Promise<CostBudget> {
+    return this.put("/costs/budget", b);
+  }
+
+  /** Set or clear (null) a mission's budget. */
+  setMissionBudget(missionId: string, budgetUsd: number | null): Promise<CostBudget> {
+    return this.put(`/costs/budget/missions/${encodeURIComponent(missionId)}`, { budgetUsd });
+  }
+
+  /** settings.costs with the defaults (estimates). */
+  getCostSettings(): Promise<CostSettingsView> {
+    return this.get("/costs/settings");
+  }
+
+  /** Change settings.costs (null clears a field). */
+  updateCostSettings(change: CostSettingsUpdate): Promise<CostSettingsView> {
+    return this.put("/costs/settings", change);
   }
 
   // ── Triggers (POST /hooks/{id}: forms and webhooks, with actions on accepted deliveries) ──
@@ -1153,14 +1540,118 @@ export class PolpoClient {
     return this.del(`/whatsapp-business/${encodeURIComponent(channel)}/contacts/${encodeURIComponent(waId)}`);
   }
 
-  /** Free-form text, inside the 24-hour window only. */
-  sendWaBusinessText(channel: string, to: string, text: string): Promise<WaBusinessSendResult> {
-    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/send`, { to, text });
+  /** Free-form text, inside the 24-hour window only. replyTo quotes a message (its wamid). */
+  sendWaBusinessText(channel: string, to: string, text: string, o: { replyTo?: string; by?: string } = {}): Promise<WaBusinessSendResult> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/send`, { to, text, ...(o.replyTo ? { replyTo: o.replyTo } : {}), ...(o.by ? { by: o.by } : {}) });
   }
 
-  /** An approved template (business-initiated); queue: wait for an operator's approval. */
-  sendWaBusinessTemplate(channel: string, input: { to: string; template: string; language?: string; params?: string[]; queue?: boolean; reason?: string }): Promise<WaBusinessSendResult> {
+  /**
+   * Any message type inside the 24-hour window: text, media (by Meta media id, public link, or a
+   * base64 file uploaded first), location, contacts, reaction, buttons, list, CTA URL, location
+   * request, flow, product / product list / catalog, call button, call permission request,
+   * address (India), order details (India, Brazil) and order status. Checked against Meta's limits.
+   */
+  sendWaBusinessMessage(channel: string, input: { to: string; message: WaBizOutbound; file?: WaBizFileInput; by?: string }): Promise<{ status: "sent"; ids: string[] }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/messages`, input);
+  }
+
+  /** React to a message (an empty emoji removes the reaction). */
+  reactWaBusiness(channel: string, input: { to: string; messageId: string; emoji: string; by?: string }): Promise<{ status: "sent"; ids: string[] }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/react`, input);
+  }
+
+  /** Mark a contact's message read (blue ticks), optionally showing the typing indicator. */
+  markWaBusinessRead(channel: string, messageId: string, o: { typing?: boolean } = {}): Promise<{ read: string }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/read`, { messageId, ...(o.typing ? { typing: true } : {}) });
+  }
+
+  /** The URL of a message's file (inbound downloads, outbound sends): needs the dashboard's session or the API key in a header. */
+  waBusinessMediaUrl(channel: string, messageId: string): string {
+    return this.apiUrl(`/whatsapp-business/${encodeURIComponent(channel)}/media/${encodeURIComponent(messageId)}`);
+  }
+
+  /** A message's file: its bytes, content type and file name (image, audio, voice note, video, document, sticker). */
+  async getWaBusinessMedia(channel: string, messageId: string): Promise<{ contentType: string; bytes: ArrayBuffer; filename?: string }> {
+    const res = await this.fetchFn(this.waBusinessMediaUrl(channel, messageId), { headers: { ...this.headers }, credentials: "include" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { error?: string; code?: string } | null;
+      throw new PolpoApiError(body?.error ?? "Could not read the media", (body?.code ?? "NOT_FOUND") as never, res.status);
+    }
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const filename = /filename="([^"]+)"/.exec(disposition)?.[1];
+    return { contentType: res.headers.get("content-type") ?? "application/octet-stream", bytes: await res.arrayBuffer(), ...(filename ? { filename } : {}) };
+  }
+
+  /**
+   * An approved template (business-initiated); queue: wait for an operator's approval. params are
+   * the positional body variables; components fills every component (header, named body variables,
+   * buttons, carousel cards, OTP).
+   */
+  sendWaBusinessTemplate(channel: string, input: { to: string; template: string; language?: string; params?: string[]; components?: WaBizTemplateInput; queue?: boolean; reason?: string; by?: string }): Promise<WaBusinessSendResult> {
     return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/send-template`, input);
+  }
+
+  /** Create a template (it goes to Meta's review; its status comes back by webhook and sync). */
+  createWaBusinessTemplate(channel: string, definition: WaBusinessTemplateDefinition): Promise<{ id: string; status: string; category: string }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/templates`, definition);
+  }
+
+  /** Edit a template by its id (it goes back to review). */
+  editWaBusinessTemplate(channel: string, id: string, patch: { components?: Array<Record<string, unknown>>; category?: WaBusinessTemplateDefinition["category"] }): Promise<{ id: string; edited: true }> {
+    return this.patch(`/whatsapp-business/${encodeURIComponent(channel)}/templates/${encodeURIComponent(id)}`, patch);
+  }
+
+  /** Delete a template: every language, or only the one with this id. */
+  deleteWaBusinessTemplate(channel: string, template: string, id?: string): Promise<{ template: string; deleted: true }> {
+    return this.del(`/whatsapp-business/${encodeURIComponent(channel)}/templates/${encodeURIComponent(template)}${id ? `?id=${encodeURIComponent(id)}` : ""}`);
+  }
+
+  getWaBusinessProfile(channel: string): Promise<WaBusinessProfile> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/profile`);
+  }
+
+  /** Update the business profile; the photo (JPEG or PNG ≤ 5 MB, base64) needs business.appId. */
+  updateWaBusinessProfile(channel: string, profile: Omit<WaBusinessProfile, "profilePictureUrl"> & { photo?: WaBizFileInput }): Promise<WaBusinessProfile> {
+    return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/profile`, profile);
+  }
+
+  /** Block (or unblock) contacts at Meta: only people who wrote in the last 24 hours can be blocked. */
+  blockWaBusinessUsers(channel: string, users: string[], block: boolean, by?: string): Promise<WaBusinessBlockResult> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/block`, { users, block, ...(by ? { by } : {}) });
+  }
+
+  /** The contacts blocked at Meta. */
+  getWaBusinessBlocked(channel: string): Promise<string[]> {
+    return this.get<{ blocked: string[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/blocked`).then((d) => d.blocked);
+  }
+
+  /** Meta's analytics: messages sent / delivered, pricing (cost and volume), templates (sent, delivered, read, clicked). */
+  getWaBusinessAnalytics(channel: string, q: WaBusinessAnalyticsQuery): Promise<unknown> {
+    const p = new URLSearchParams({ kind: q.kind, start: String(q.start), end: String(q.end) });
+    if (q.granularity) p.set("granularity", q.granularity);
+    if (q.templateIds?.length) p.set("templateIds", q.templateIds.join(","));
+    if (q.dimensions?.length) p.set("dimensions", q.dimensions.join(","));
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/analytics?${p.toString()}`);
+  }
+
+  /** The phone number at Meta: register (PIN), deregister, set the two-step PIN, request / verify the code, subscribe the app. */
+  waBusinessPhoneAction(channel: string, action: WaBusinessPhoneAction): Promise<{ action: WaBusinessPhoneAction["action"]; done: true }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/phone`, action);
+  }
+
+  /** This number's callback at Meta (one app shared by several instances). */
+  getWaBusinessWebhookOverride(channel: string): Promise<WaBusinessWebhookOverride> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/webhook-override`);
+  }
+
+  /** set: true points this number's deliveries at this instance; false goes back to the app's callback. */
+  setWaBusinessWebhookOverride(channel: string, set: boolean): Promise<WaBusinessWebhookOverride> {
+    return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/webhook-override`, { set });
+  }
+
+  /** Account updates from Meta (quality, tier, name review, templates, capabilities, alerts), newest first. */
+  getWaBusinessAccountEvents(channel: string, limit?: number): Promise<WaBusinessAccountEvent[]> {
+    return this.get<{ events: WaBusinessAccountEvent[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/account-events${limit ? `?limit=${limit}` : ""}`).then((d) => d.events);
   }
 
   getWaBusinessTemplates(channel: string, refresh = false): Promise<{ templates: WaBusinessTemplate[]; syncedAt?: string }> {
@@ -1404,6 +1895,15 @@ export class PolpoClient {
 
   deleteAgentSuite(name: string, id: string): Promise<{ deleted: string }> {
     return this.del<{ deleted: string }>(`/agents/${encodeURIComponent(name)}/suites/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Run several SQL statements in one transaction on a data source (PostgreSQL or SQLite): all
+   * commit, or a failing statement / expectRows mismatch rolls everything back
+   * (status "rolled_back", failed says which statement and why).
+   */
+  runDataTransaction(sourceId: string, req: DataTransactionRequest): Promise<DataTransactionResult> {
+    return this.post<DataTransactionResult>(`/data/${encodeURIComponent(sourceId)}/transaction`, req);
   }
 
   /** Import a dataset from CSV or JSON into a suite. */
@@ -1846,6 +2346,11 @@ export class PolpoClient {
     return this.get<Team[]>("/agents/teams");
   }
 
+  /** Teams whose `agents` are the slim projection of `getAgents({ summary })` (`/agents/teams?summary=true`). */
+  getTeamsSlim(): Promise<Array<Omit<Team, "agents"> & { agents: AgentSlim[] }>> {
+    return this.get<Array<Omit<Team, "agents"> & { agents: AgentSlim[] }>>("/agents/teams?summary=true");
+  }
+
   getTeam(name?: string): Promise<Team | undefined> {
     const qs = name ? `?name=${encodeURIComponent(name)}` : "";
     return this.get<Team | undefined>(`/agents/team${qs}`);
@@ -1907,6 +2412,11 @@ export class PolpoClient {
     return this.request<{ saved: boolean }>("PUT", this.apiUrl("/memory"), { content });
   }
 
+  /** The shared memory and every agent's in one call, each previewed (first `previewChars`, default 200). */
+  getMemoryOverview(previewChars?: number): Promise<MemoryOverview> {
+    return this.get<MemoryOverview>(`/memory/agents${previewChars !== undefined ? `?previewChars=${previewChars}` : ""}`);
+  }
+
   getAgentMemory(agentName: string): Promise<{ exists: boolean; content: string; agent: string }> {
     return this.get<{ exists: boolean; content: string; agent: string }>(`/memory/agent/${encodeURIComponent(agentName)}`);
   }
@@ -1923,11 +2433,21 @@ export class PolpoClient {
     return this.get<LogEntry[]>(`/logs/${sessionId}`);
   }
 
+  /** A log session read incrementally: `{ tail }` first, then `{ after: previous.cursor }` to poll new entries. */
+  getLogEntriesPage(sessionId: string, opts: LogTailRequest = {}): Promise<LogTailPage<LogEntry>> {
+    return this.get<LogTailPage<LogEntry>>(`/logs/${encodeURIComponent(sessionId)}?${logTailQuery(opts)}`);
+  }
+
   // ── Skills ───────────────────────────────────────────────
 
   /** Discover available skills in the agent skill pool with assignment info. */
   getSkills(): Promise<SkillWithAssignment[]> {
     return this.get<SkillWithAssignment[]>("/skills");
+  }
+
+  /** A page of skills, by name. */
+  getSkillsPage(opts: CursorPageRequest = {}): Promise<CursorPage<"skills", SkillWithAssignment>> {
+    return this.get<CursorPage<"skills", SkillWithAssignment>>(`/skills?${pageQuery(opts)}`);
   }
 
   /** Assign a skill to an agent. */
@@ -1945,14 +2465,22 @@ export class PolpoClient {
     return this.get<SkillInfo[]>("/skills/orchestrator");
   }
 
-  /** Get the full content of an agent skill by name. */
-  getSkillContent(name: string): Promise<LoadedSkill> {
-    return this.get<LoadedSkill>(`/skills/${encodeURIComponent(name)}/content`);
+  /** Get the full content of an agent skill by name: as agents run it (production), or its draft (view: "draft"). */
+  getSkillContent(name: string, opts: { view?: "production" | "draft" } = {}): Promise<LoadedSkill> {
+    return this.get<LoadedSkill>(`/skills/${encodeURIComponent(name)}/content${opts.view === "draft" ? "?view=draft" : ""}`);
   }
 
-  /** Get the full content of an orchestrator skill by name. */
-  getOrchestratorSkillContent(name: string): Promise<LoadedSkill> {
-    return this.get<LoadedSkill>(`/skills/orchestrator/${encodeURIComponent(name)}/content`);
+  /** Get the full content of an orchestrator skill by name (production, or view: "draft"). */
+  getOrchestratorSkillContent(name: string, opts: { view?: "production" | "draft" } = {}): Promise<LoadedSkill> {
+    return this.get<LoadedSkill>(`/skills/orchestrator/${encodeURIComponent(name)}/content${opts.view === "draft" ? "?view=draft" : ""}`);
+  }
+
+  /**
+   * Change a skill's description, instructions or expected tools. publish: false writes only the draft;
+   * true publishes at once; absent, the instance setting decides (default: published).
+   */
+  updateSkill(name: string, update: { description?: string; content?: string; allowedTools?: string[]; global?: boolean; publish?: boolean; bump?: SkillVersionBump; version?: string; note?: string }, pool?: SkillPool): Promise<{ name: string; updated?: boolean; versioning?: SkillVersionState & { mode: "draft" | "publish" } }> {
+    return this.put(`${this.skillBase(pool)}/${encodeURIComponent(name)}`, update);
   }
 
   /** Get the full skills index (tags and categories for all skills). */
@@ -2000,24 +2528,58 @@ export class PolpoClient {
 
   // ── Skill versions ──
 
-  /** A skill's history, newest first: every change recorded as a copy of the folder (also for a deleted skill, while kept). */
+  /** A skill's versions newest first, production, the draft's state and the lifecycle history (also for a deleted skill, while kept). */
   getSkillVersions(name: string, pool?: SkillPool): Promise<SkillVersionList> {
     return this.get<SkillVersionList>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/versions`);
   }
 
+  /** A skill's lifecycle state: production, latest, the draft (changes, external, stale, suggested bump). */
+  getSkillVersioning(name: string, pool?: SkillPool): Promise<SkillVersionState> {
+    return this.get<SkillVersionState>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/versioning`);
+  }
+
+  /** Publish a skill's draft as a new version in production (bump default: suggested). */
+  publishSkill(name: string, opts: { bump?: SkillVersionBump; version?: string; note?: string } = {}, pool?: SkillPool): Promise<SkillPublishResult> {
+    return this.post<SkillPublishResult>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/publish`, opts);
+  }
+
+  /** Put an earlier version in production (default: the previous production). */
+  rollbackSkill(name: string, opts: { to?: string | number; note?: string } = {}, pool?: SkillPool): Promise<SkillRollbackResult> {
+    return this.post<SkillRollbackResult>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/rollback`, opts);
+  }
+
+  /** Throw a skill's draft away: its files become production's again. */
+  discardSkillDraft(name: string, pool?: SkillPool): Promise<{ name: string; discarded: boolean; state?: SkillVersionState }> {
+    return this.del<{ name: string; discarded: boolean; state?: SkillVersionState }>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/draft`);
+  }
+
+  /** Move a stale draft onto production (file by file: the files it changed are kept). */
+  rebaseSkillDraft(name: string, pool?: SkillPool): Promise<{ name: string; dropped: boolean; from?: string; to?: string; state?: SkillVersionState }> {
+    return this.post(`${this.skillBase(pool)}/${encodeURIComponent(name)}/draft/rebase`);
+  }
+
+  /** Compare two sides of a skill: "draft", "production", "latest", a semver or a version number (default production → draft). */
+  diffSkill(name: string, opts: { from?: string | number; to?: string | number } = {}, pool?: SkillPool): Promise<SkillVersionDiff> {
+    const q = new URLSearchParams();
+    if (opts.from !== undefined) q.set("from", String(opts.from));
+    if (opts.to !== undefined) q.set("to", String(opts.to));
+    const qs = q.toString();
+    return this.get<SkillVersionDiff>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/diff${qs ? `?${qs}` : ""}`);
+  }
+
   /** The files of one version of a skill. */
-  getSkillVersionFiles(name: string, version: number, pool?: SkillPool): Promise<SkillVersionFiles> {
+  getSkillVersionFiles(name: string, version: number | string, pool?: SkillPool): Promise<SkillVersionFiles> {
     return this.get<SkillVersionFiles>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/versions/${version}/files`);
   }
 
   /** The URL of one file of a version (raw, with its content type). */
-  skillVersionFileUrl(name: string, version: number, path: string, opts: { pool?: SkillPool; download?: boolean } = {}): string {
+  skillVersionFileUrl(name: string, version: number | string, path: string, opts: { pool?: SkillPool; download?: boolean } = {}): string {
     const rel = path.split("/").map(encodeURIComponent).join("/");
     return this.apiUrl(`${this.skillBase(opts.pool)}/${encodeURIComponent(name)}/versions/${version}/files/${rel}${opts.download ? "?download=1" : ""}`);
   }
 
   /** Read one text file of a version. */
-  async getSkillVersionFileText(name: string, version: number, path: string, pool?: SkillPool): Promise<string> {
+  async getSkillVersionFileText(name: string, version: number | string, path: string, pool?: SkillPool): Promise<string> {
     const res = await this.fetchFn(this.skillVersionFileUrl(name, version, path, { pool }), { headers: { ...this.headers }, credentials: "include" });
     if (!res.ok) {
       const body = await res.json().catch(() => null) as { error?: string; code?: string } | null;
@@ -2026,18 +2588,21 @@ export class PolpoClient {
     return new TextDecoder().decode(await res.arrayBuffer());
   }
 
-  /** What changed from version a to version b: files added, removed, changed, with unified diffs of text files. */
-  diffSkillVersions(name: string, a: number, b: number, pool?: SkillPool): Promise<SkillVersionDiff> {
+  /** What changed from version a to version b (numbers, semvers or "draft"): files added, removed, changed, with unified diffs of text files. */
+  diffSkillVersions(name: string, a: number | string, b: number | string, pool?: SkillPool): Promise<SkillVersionDiff> {
     return this.get<SkillVersionDiff>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/versions/${a}/diff/${b}`);
   }
 
-  /** Put a version back (or bring back a deleted skill); the current state is recorded first, the restore is a new version. */
-  restoreSkillVersion(name: string, version: number, pool?: SkillPool): Promise<SkillRestoreResult> {
-    return this.post<SkillRestoreResult>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/versions/${version}/restore`);
+  /**
+   * Put a version's files back (or bring back a deleted skill). publish: false leaves it in the draft;
+   * true publishes it at once as a new version; absent, the instance setting decides (default: published).
+   */
+  restoreSkillVersion(name: string, version: number | string, pool?: SkillPool, opts: { publish?: boolean; note?: string } = {}): Promise<SkillRestoreResult> {
+    return this.post<SkillRestoreResult>(`${this.skillBase(pool)}/${encodeURIComponent(name)}/versions/${encodeURIComponent(String(version))}/restore`, opts);
   }
 
   /** The URL of a version as an archive (.skill by default, or .zip). */
-  skillVersionDownloadUrl(name: string, version: number, opts: { pool?: SkillPool; format?: "skill" | "zip" } = {}): string {
+  skillVersionDownloadUrl(name: string, version: number | string, opts: { pool?: SkillPool; format?: "skill" | "zip" } = {}): string {
     return this.apiUrl(`${this.skillBase(opts.pool)}/${encodeURIComponent(name)}/versions/${version}/download${opts.format === "zip" ? "?format=zip" : ""}`);
   }
 
@@ -2199,6 +2764,11 @@ export class PolpoClient {
     return this.get<RunActivityEntry[]>(`/agents/processes/${taskId}/activity`);
   }
 
+  /** A task's activity read incrementally: `{ tail: 200 }` first, then `{ after: previous.cursor }` to poll new entries. */
+  getTaskActivityPage(taskId: string, opts: LogTailRequest = {}): Promise<LogTailPage<RunActivityEntry>> {
+    return this.get<LogTailPage<RunActivityEntry>>(`/agents/processes/${encodeURIComponent(taskId)}/activity?${logTailQuery(opts)}`);
+  }
+
   // ── Chat Completions (OpenAI-compatible) ─────────────────
 
   /**
@@ -2251,6 +2821,23 @@ export class PolpoClient {
 
   getSessionMessages(sessionId: string): Promise<{ session: ChatSession; messages: ChatMessage[] }> {
     return this.get<{ session: ChatSession; messages: ChatMessage[] }>(`/chat/sessions/${sessionId}/messages`);
+  }
+
+  /** A page of sessions, most recently updated first. */
+  getSessionsPage(opts: CursorPageRequest = {}): Promise<CursorPage<"sessions", ChatSession>> {
+    return this.get<CursorPage<"sessions", ChatSession>>(`/chat/sessions?${pageQuery(opts)}`);
+  }
+
+  /**
+   * A window of a session's messages, oldest first: the newest `limit` (or the `limit` before
+   * `before`, a message id). Scroll back with `before: page.nextCursor` while `hasMore`.
+   * With `after` (a message id): the `limit` newer than it (`nextCursor`: the next `after`).
+   */
+  getSessionMessagesPage(sessionId: string, opts: { limit?: number; before?: string; after?: string } = {}): Promise<{ session: ChatSession; messages: ChatMessage[]; incremental: boolean; hasMore: boolean; nextCursor: string | null }> {
+    const params = new URLSearchParams({ limit: String(opts.limit ?? 50) });
+    if (opts.before) params.set("before", opts.before);
+    if (opts.after) params.set("after", opts.after);
+    return this.get(`/chat/sessions/${encodeURIComponent(sessionId)}/messages?${params.toString()}`);
   }
 
   renameSession(sessionId: string, title: string): Promise<{ renamed: boolean }> {
@@ -2355,6 +2942,16 @@ export class PolpoClient {
     return this.get<NotificationRecord[]>(`/notifications${qs ? `?${qs}` : ""}`);
   }
 
+  /** A page of the notification history, newest first (filters as in getNotifications). */
+  getNotificationsPage(opts: CursorPageRequest & { status?: string; channel?: string; rule?: string } = {}): Promise<CursorPage<"notifications", NotificationRecord>> {
+    const params = new URLSearchParams({ cursor: opts.cursor ?? "" });
+    if (opts.limit) params.set("limit", String(opts.limit));
+    if (opts.status) params.set("status", opts.status);
+    if (opts.channel) params.set("channel", opts.channel);
+    if (opts.rule) params.set("rule", opts.rule);
+    return this.get<CursorPage<"notifications", NotificationRecord>>(`/notifications?${params.toString()}`);
+  }
+
   /** Get notification stats (total, sent, failed). */
   getNotificationStats(): Promise<NotificationStats> {
     return this.get<NotificationStats>("/notifications/stats");
@@ -2367,10 +2964,26 @@ export class PolpoClient {
 
   // ── Approvals ───────────────────────────────────────────
 
-  /** List approval requests. */
-  getApprovals(status?: ApprovalStatus): Promise<ApprovalRequest[]> {
-    const qs = status ? `?status=${status}` : "";
-    return this.get<ApprovalRequest[]>(`/approvals${qs}`);
+  /** List approval requests (optionally by status and/or of one task). */
+  getApprovals(status?: ApprovalStatus, opts?: { taskId?: string }): Promise<ApprovalRequest[]> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (opts?.taskId) params.set("taskId", opts.taskId);
+    const qs = params.toString();
+    return this.get<ApprovalRequest[]>(`/approvals${qs ? `?${qs}` : ""}`);
+  }
+
+  /** A page of approval requests, newest first. */
+  getApprovalsPage(opts: CursorPageRequest & { status?: ApprovalStatus; taskId?: string } = {}): Promise<CursorPage<"approvals", ApprovalRequest>> {
+    const params = new URLSearchParams(pageQuery(opts));
+    if (opts.status) params.set("status", opts.status);
+    if (opts.taskId) params.set("taskId", opts.taskId);
+    return this.get<CursorPage<"approvals", ApprovalRequest>>(`/approvals?${params.toString()}`);
+  }
+
+  /** One request with what a person needs to decide it: task, mission, agent, decision, attachments. */
+  getApprovalContext(requestId: string): Promise<ApprovalContext> {
+    return this.get<ApprovalContext>(`/approvals/${encodeURIComponent(requestId)}/context`);
   }
 
   /** Get pending approval requests. */
@@ -2395,9 +3008,26 @@ export class PolpoClient {
     return this.get<PlaybookInfo[]>("/playbooks");
   }
 
+  /** A page of playbooks, by name. */
+  getPlaybooksPage(opts: CursorPageRequest = {}): Promise<CursorPage<"playbooks", PlaybookInfo>> {
+    return this.get<CursorPage<"playbooks", PlaybookInfo>>(`/playbooks?${pageQuery(opts)}`);
+  }
+
   /** Get full playbook definition including the mission body. */
   getPlaybook(name: string): Promise<PlaybookDefinition> {
     return this.get<PlaybookDefinition>(`/playbooks/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * Save (create or replace) a playbook definition: its mission body may carry {{param}}
+   * placeholders, e.g. a task entry's engineOverride { effort: "{{effort}}" }.
+   */
+  savePlaybook(def: PlaybookDefinition): Promise<{ name: string; path: string }> {
+    return this.post<{ name: string; path: string }>("/playbooks", {
+      name: def.name, description: def.description, mission: def.mission,
+      ...(def.missionName !== undefined ? { missionName: def.missionName } : {}),
+      ...(def.parameters ? { parameters: def.parameters } : {}),
+    });
   }
 
   /** Run a playbook with parameters. Returns the created mission + task count. */
@@ -2428,12 +3058,30 @@ export class PolpoClient {
     return json.data;
   }
 
-  /** Build SSE URL for EventSource (with optional apiKey as query param — EventSource can't send headers) */
+  /**
+   * The live-event (SSE) stream URL. It never carries the API key: the server accepts the key only
+   * in a header (Authorization / X-API-Key) or a signed-in session cookie. With an API key, connect
+   * with {@link getEventsConnection} (headers + fetch) rather than a bare EventSource on this URL.
+   */
   getEventsUrl(filter?: string[]): string {
     const params = new URLSearchParams();
     if (filter?.length) params.set("filter", filter.join(","));
-    if (this.apiKey) params.set("apiKey", this.apiKey);
     const qs = params.toString();
     return `${this.apiUrl("/events")}${qs ? `?${qs}` : ""}`;
+  }
+
+  /**
+   * What an {@link EventSourceManager} needs to follow the live events: the URL, the auth headers
+   * (an API key as `Authorization: Bearer`, so the stream is read over fetch) and this client's
+   * fetch. Without an API key there are no headers: the session cookie authenticates.
+   *
+   * @example new EventSourceManager({ ...client.getEventsConnection(), onEvent, onStatusChange })
+   */
+  getEventsConnection(filter?: string[]): { url: string; headers?: Record<string, string>; fetch: typeof globalThis.fetch } {
+    return {
+      url: this.getEventsUrl(filter),
+      ...(this.apiKey ? { headers: { ...this.headers } } : {}),
+      fetch: this.fetchFn,
+    };
   }
 }

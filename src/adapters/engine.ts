@@ -9,7 +9,8 @@
 import type { EffectiveSandbox, ResolvedSandboxVolume } from "@polpo-ai/core/sandbox";
 import type { AgentConfig, AgentActivity, Task, TaskResult, TaskOutcome, OutcomeType } from "../core/types.js";
 import type { AgentHandle, SpawnContext } from "../core/adapter.js";
-import { resolveAgentVault, loadAgentVaultEntries } from "../vault/index.js";
+import { resolveAgentVault, loadAgentVaultEntries, createRunSecrets, type RunSecrets } from "../vault/index.js";
+import { createVaultLoginTools, localVaultLoginAccess, agentHasVaultLoginTool } from "../tools/vault-tools.js";
 import {
   buildAgentSystemPrompt,
   buildSummaryPrompt,
@@ -18,6 +19,8 @@ import {
   estimateContextTokens,
   isContextOverflowError,
   parseSummary,
+  isRemoteComputer,
+  computerDesktopSize,
   type CompactionInfo,
 } from "@polpo-ai/core";
 import {
@@ -50,7 +53,7 @@ import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-age
 import { join, sep } from "node:path";
 import { resolveModel, resolveSummaryModel, streamSimpleWithAuth, completeSimpleWithAuth, enforceModelAllowlist } from "../llm/pi-client.js";
 import { createSystemTools, createAllTools, expandToolWildcards, ALL_EXTENDED_TOOL_NAMES } from "../tools/system-tools.js";
-import { canonicalPath } from "../tools/path-sandbox.js";
+import { canonicalPath, isRemoteRoots, remoteAllowedRoots, withAllowedPaths } from "../tools/path-sandbox.js";
 import { getGlobalPolpoDir } from "../core/constants.js";
 import { createInkTools as createInkToolsFn } from "../tools/ink-tools.js";
 import { loadAgentSkills, buildSkillPrompt } from "../llm/skills.js";
@@ -61,6 +64,13 @@ import { getArtifactStore } from "../server/artifact-runtime.js";
 import { createStorageAgentTools } from "../tools/storage-tools.js";
 import { createCompanyBrainAgentTools } from "../tools/company-brain-tools.js";
 import { createDecisionTools } from "../tools/decision-tools.js";
+import { createCostTools } from "../tools/cost-tools.js";
+import { createAgentNotifyTools } from "../tools/notify-tools.js";
+import { COMPUTER_TAKEOVER_TOOL, createComputerTakeoverTools } from "../tools/computer-takeover-tools.js";
+import { computerTakeoverFor } from "../core/computer-takeover.js";
+import { computerControlStore } from "../sandbox/computer-control.js";
+import { browserPromptNote, effectiveBrowserHeaded } from "../tools/browser-tools.js";
+import { agentNotifierFor } from "../notifications/agent-notify.js";
 import { createTaskResultTools, wantsTaskResultTools } from "../tools/task-result-tools.js";
 import { createAgentTalkTools } from "../tools/agent-talk-tools.js";
 import { databaseStoresFor } from "../core/storage.js";
@@ -144,6 +154,9 @@ export function describeToolsForAgent(agent: AgentConfig): string {
     "- `register_outcome` — declare task deliverables (files, URLs, text, data)",
     "- `vault_get` — retrieve stored credentials/secrets",
     "- `vault_list` — list available vault entries",
+    ...(agentHasVaultLoginTool(agent)
+      ? ["- `vault_create_login` — create a login for a site in your vault with a password Polpo generates (you never see it): fill it with browser_fill { from_vault: \"<service>.password\" }"]
+      : []),
   );
 
   // --- Extended tools (only if configured in allowedTools) ---
@@ -155,7 +168,7 @@ export function describeToolsForAgent(agent: AgentConfig): string {
   if (hasPattern("browser_")) {
     extended.push(
       "",
-      "**Browser (agent-browser):**",
+      "**Browser (Polpo's real Google Chrome, via agent-browser):**",
       "- `browser_navigate` — open a URL",
       "- `browser_snapshot` — capture page accessibility snapshot",
       "- `browser_click` / `browser_fill` / `browser_select` — interact with page elements",
@@ -163,6 +176,7 @@ export function describeToolsForAgent(agent: AgentConfig): string {
       "- `browser_screenshot` — take a screenshot",
       "- Plus: browser_scroll, browser_back, browser_forward, browser_wait, browser_tabs, browser_tab_new, browser_tab_close, browser_tab_switch, browser_pdf, browser_drag, browser_hover, browser_keypress",
       "Use browser tools instead of curl/wget for pages that require JavaScript rendering or authentication.",
+      "Always use Polpo's browser (these browser_* tools, or $CDP_URL / `agent-browser --session <your session> get cdp-url` from scripts): never launch your own Chromium, Chrome or Playwright/Puppeteer browser — sites like Google Maps, Instagram and Facebook flag those as bots, and they have none of your sign-ins.",
     );
   }
 
@@ -291,6 +305,7 @@ export function describeToolsForAgent(agent: AgentConfig): string {
       "- `data_create_view` / `data_update_view` — compose native interactive views from live source bindings, bounded inline data, or both",
       "- `data_sql` — optional read-only SQL escape hatch",
       "- `data_mutate` — change records only when explicitly assigned and requested",
+      "- `data_transaction` — several SQL statements atomically in one transaction (PostgreSQL/SQLite): multi-row writes that must succeed together, `INSERT … ON CONFLICT DO NOTHING`, conditional updates with `expectRows` (e.g. `UPDATE … WHERE id = $1 AND state = $2` touching exactly 1 row), `settings` applied as SET LOCAL for triggers; values always in `params`, never in the SQL text; any failure rolls everything back",
       "Use data tools instead of shell/database clients so grants, audit, limits, and generated views remain enforced.",
     );
   }
@@ -438,6 +453,17 @@ export function buildSystemPrompt(agent: AgentConfig, cwd: string, polpoDir?: st
   // Sandbox boundaries — tell the agent exactly where it can read/write.
   // Without this, agents waste tokens trying /tmp, /home, etc. and hitting sandbox errors.
   const sandboxDirs = allowedPaths ?? [cwd];
+  if (isRemoteRoots(sandboxDirs)) {
+    // a remote computer: the tools work on its files, in its own folders
+    parts.push(
+      "",
+      "## File Access",
+      "You work on a remote computer: every path you give a tool (read, write, browser_screenshot, image_analyze, register_outcome…) is a path of that computer, within:",
+      ...sandboxDirs.map((p) => `- ${p}`),
+      "Paths elsewhere are rejected. register_outcome copies a file of these folders (volumes included) into the task output on the Polpo server: no need to copy it there yourself.",
+    );
+    return parts.join("\n");
+  }
   parts.push(
     "",
     "## File Access Sandbox",
@@ -635,6 +661,12 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
   // Remote sandboxes keep the agent's files in the VM: every tool that touches the agent's files
   // (read/write/edit, pdf, excel, docx, images, audio, downloads, outcomes…) reads and writes there.
   const remoteFs = isRemoteWorkspace(workspace) ? new WorkspaceFileSystem(workspace!) : undefined;
+  // ...and their path arguments are the VM's paths: its working and output directories, home,
+  // /tmp and the run's volumes (plus the global skills, copied in readable), not this server's.
+  if (remoteFs) {
+    const roots = remoteRunRoots(cwd, outputDir, ctx);
+    effectiveAllowedPaths = globalSkillsDir ? withAllowedPaths(roots, globalSkillsDir) : roots;
+  }
 
   // Vault resolution is async — will be resolved in handle.done before tools are used.
   // Start with core coding tools WITHOUT vault; vault tools are added in the async phase.
@@ -998,6 +1030,19 @@ export interface AgentToolset {
   connectorNote: string;
   connectorManager?: ConnectorManager;
   browserNetwork?: BrowserNetworkGuard;
+  /** The run's secrets learned while it runs (vault_create_login): mask output with them. */
+  secrets: RunSecrets;
+  /** A run on a remote computer: the computer's folders its tools' paths may point to. */
+  remoteRoots?: string[];
+}
+
+/**
+ * The folders of a remote computer Polpo's tools may use for a run there (remoteAllowedRoots):
+ * the working directory, the output directory, home, /tmp and the volumes attached to the run.
+ */
+export function remoteRunRoots(cwd: string, outputDir: string | undefined, ctx: Pick<SpawnContext, "volumes"> | undefined, given?: string[]): string[] {
+  if (given && isRemoteRoots(given)) return given;
+  return remoteAllowedRoots({ cwd, ...(outputDir ? { outputDir } : {}), volumes: (ctx?.volumes ?? []).filter((v) => v.remote) });
 }
 
 /** The project's task store in this process: the database's, else the JSON files (read fresh each time). */
@@ -1025,8 +1070,19 @@ export async function buildAgentToolset(o: {
   log?: (line: string) => void;
   /** The task of this run: with dependencies or a mission, it gets task_result / dependency_results. */
   task?: Task;
+  /** Without a task (a chat): where send_notification records it came from. */
+  notifyOrigin?: { sessionId?: string };
+  /**
+   * The tools become host tools of an agent on an external harness (Claude Code, Codex, OpenCode:
+   * toHarnessHostTools): run_with_vault is added (its own shell cannot read the vault), and
+   * vault_get / vault_list never return secret values and point to it.
+   */
+  harnessHost?: boolean;
 }): Promise<AgentToolset> {
-  const { agentConfig, cwd, ctx, effectiveAllowedPaths, outputDir, remoteFs, shell, browserProfileDir } = o;
+  const { agentConfig, cwd, ctx, outputDir, remoteFs, shell, browserProfileDir } = o;
+  // A remote computer: the tools' path arguments are the computer's paths (their I/O goes through
+  // its workspace), within its own folders rather than this server's working directory.
+  const effectiveAllowedPaths = remoteFs ? remoteRunRoots(cwd, outputDir, ctx, o.effectiveAllowedPaths) : o.effectiveAllowedPaths;
   const sandboxProvider = o.sandboxProvider as any;
   let browserNetwork: BrowserNetworkGuard | undefined;
   let connectorManager: ConnectorManager | undefined;
@@ -1036,11 +1092,20 @@ export async function buildAgentToolset(o: {
   const vault = resolveAgentVault(vaultEntries);
 
   // Rebuild tools with vault resolved
-  let allTools = createSystemTools(cwd, agentConfig.allowedTools, effectiveAllowedPaths, outputDir, vault, remoteFs, shell, { sandboxProvider });
+  // the run's secrets learned while it runs (vault_create_login): output is masked with them
+  const runSecrets = ctx?.runSecrets ?? createRunSecrets();
+  // an external harness's host tools: run_with_vault, and vault_get / vault_list without values
+  const harnessHost = o.harnessHost === true;
+  let allTools = createSystemTools(cwd, agentConfig.allowedTools, effectiveAllowedPaths, outputDir, vault, remoteFs, shell, {
+    sandboxProvider, ...(harnessHost ? { harnessHost: true, runMask: runSecrets.mask } : {}),
+  });
   if (ctx?.polpoDir) {
     allTools.push(...createInkToolsFn(ctx.polpoDir, agentConfig.allowedTools));
   }
 
+  // the computer the run is on: a remote one has a desktop a person can watch and take control of
+  const runComputer = ctx?.sandbox?.computer;
+  const remoteComputer = runComputer && isRemoteComputer(runComputer) ? runComputer : undefined;
   if (o.hasExtendedTools) {
     // a browser on this machine follows the sandbox network rule; in a remote VM, the VM's network
     browserNetwork = createBrowserNetworkGuard({ sandbox: ctx?.sandbox, session: agentConfig.name, onDenied: ctx?.onNetworkDenied });
@@ -1063,8 +1128,21 @@ export async function buildAgentToolset(o: {
       shell,
       fs: remoteFs,
       sandboxProvider,
+      ...(harnessHost ? { harnessHost: true, runMask: runSecrets.mask } : {}),
       agentName: agentConfig.name,
       ...(o.task ? { mediaContext: { taskId: o.task.id, ...(o.task.missionId ? { missionId: o.task.missionId } : {}) } } : {}),
+      // a task run's image tools reach the server's media service over the socket (this process has none)
+      ...(ctx?.media ? { media: ctx.media } : {}),
+      // unset: headed on a remote computer, headless here
+      ...(typeof agentConfig.browserHeaded === "boolean" ? { browserHeaded: agentConfig.browserHeaded } : {}),
+      // while a person holds the computer's desktop, its browser waits
+      ...(remoteComputer && ctx?.polpoDir ? { browserControl: { computerId: remoteComputer.id, store: computerControlStore(ctx.polpoDir) } } : {}),
+      // its own Chrome's language and timezone on a remote computer
+      ...(agentConfig.identity?.locale || agentConfig.identity?.timezone
+        ? { browserIdentity: { ...(agentConfig.identity.locale ? { locale: agentConfig.identity.locale } : {}), ...(agentConfig.identity.timezone ? { timezone: agentConfig.identity.timezone } : {}) } }
+        : {}),
+      // its computer's desktop: the screen size and its "Chrome di <name>" launcher
+      ...(remoteComputer ? { browserDesktop: { size: computerDesktopSize(remoteComputer), label: agentConfig.identity?.displayName?.trim() || agentConfig.name } } : {}),
     });
   }
   if (ctx?.polpoDir) {
@@ -1083,13 +1161,51 @@ export async function buildAgentToolset(o: {
     })));
     allTools.push(...createCompanyBrainAgentTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools, ctx.vaultStore as any));
     allTools.push(...createStorageAgentTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools, { vaultStore: ctx.vaultStore as any, cwd, allowedPaths: effectiveAllowedPaths, outputDir, fs: remoteFs }));
-    // decide: typed judgments from the decision model (allowedTools "decide")
-    allTools.push(...createDecisionTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools, o.task ? { taskId: o.task.id } : {}));
+    // decide: typed judgments from the decision model (allowedTools "decide"). A task run asks the
+    // server over the socket (ctx.decide); in the server process the instance's service directly.
+    allTools.push(...createDecisionTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools,
+      o.task ? { taskId: o.task.id, ...(ctx.runId ? { runId: ctx.runId } : {}) } : {}, ctx.decide));
+    // report_cost: external spend linked to the task and its mission (allowedTools "report_cost"); the
+    // runner shares this machine's .polpo, so it appends to the file the server reads
+    allTools.push(...createCostTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools,
+      o.task ? { taskId: o.task.id, ...(o.task.missionId ? { missionId: o.task.missionId } : {}) } : {}));
     // the results of the tasks it depends on and of its mission's tasks (read fresh from the task store)
     if (wantsTaskResultTools(o.task)) {
       const taskPolpoDir = ctx.polpoDir;
       allTools.push(...createTaskResultTools(o.task!, () => taskStoreFor(taskPolpoDir).getAllTasks()));
     }
+  }
+  // send_notification: post to the notification channels the owner allows (allowedTools +
+  // notifyChannels). A task run asks the server over the socket; in the server process (CLI chats,
+  // agent tests) the instance's sender is used directly. Every engine: a harness or a CLI gets it as
+  // a host tool.
+  {
+    const taken = new Set(allTools.map((tool) => tool.name));
+    const local = agentNotifierFor(ctx?.polpoDir);
+    const origin = o.task ? { taskId: o.task.id, ...(o.task.missionId ? { missionId: o.task.missionId } : {}) } : (o.notifyOrigin ?? {});
+    const access = ctx?.agentNotify ?? (local ? { send: (req: Parameters<typeof local.send>[1]) => local.send(agentConfig, req, origin) } : undefined);
+    allTools.push(...createAgentNotifyTools(agentConfig, access).filter((tool) => !taken.has(tool.name)));
+  }
+  // request_computer_takeover: a person takes control of the computer's desktop (a login, 2FA, a
+  // CAPTCHA) and gives it back. A task run asks the server over the socket; in the server process
+  // (chats, agent tests) the instance's service directly. Every engine (host tool for harnesses).
+  if (remoteComputer) {
+    const taken = new Set(allTools.map((tool) => tool.name));
+    const local = computerTakeoverFor(ctx?.polpoDir);
+    const origin = o.task ? { taskId: o.task.id, ...(o.task.missionId ? { missionId: o.task.missionId } : {}) } : (o.notifyOrigin ?? {});
+    const access = ctx?.computerTakeover?.(remoteComputer.id) ?? local?.accessFor(agentConfig, remoteComputer.id, origin);
+    allTools.push(...createComputerTakeoverTools(agentConfig, remoteComputer, access).filter((tool) => !taken.has(tool.name)));
+  }
+  // vault_create_login: a login with a password Polpo generates, in the agent's own vault (allowedTools
+  // "vault_create_login" / "vault_*"). A task run asks the server over the socket (the agent comes from
+  // the run record); in the server process the vault store directly. The value goes to the run's
+  // masker and its resolved vault (browser_fill from_vault finds it at once). Every engine (host tool).
+  {
+    const taken = new Set(allTools.map((tool) => tool.name));
+    const origin = o.task ? { taskId: o.task.id, ...(ctx?.runId ? { runId: ctx.runId } : {}) } : (o.notifyOrigin ?? {});
+    const access = ctx?.vaultLogin ?? (ctx?.vaultStore ? localVaultLoginAccess(ctx.vaultStore, agentConfig, origin) : undefined);
+    allTools.push(...createVaultLoginTools(agentConfig, access, { vault, secrets: runSecrets, ...(harnessHost ? { commandTool: "run_with_vault" as const } : {}) })
+      .filter((tool) => !taken.has(tool.name)));
   }
   // Talking to other agents while working the task (every engine: these become host tools for a
   // harness or a CLI), within the agent's communication lines: ask_agent and escalate wait for the
@@ -1118,7 +1234,16 @@ export async function buildAgentToolset(o: {
       connectorNote = connectorsPromptSection(connectorManager.store.list(), agentConfig.name, notes, agentConfig.connectorTools);
     } catch { /* no connectors */ }
   }
-  return { tools: allTools, vault, connectorNote, connectorManager, browserNetwork };
+  // what the prompt says about its browser: CDP_URL, headed, take control
+  if (allTools.some((t) => t.name.startsWith("browser_"))) {
+    const takeover = allTools.some((t) => t.name === COMPUTER_TAKEOVER_TOOL);
+    const note = browserPromptNote({ headed: effectiveBrowserHeaded(agentConfig.browserHeaded, !!remoteComputer), ...(remoteComputer ? { computer: { id: remoteComputer.id, name: remoteComputer.name } } : {}), takeover, session: agentConfig.name });
+    connectorNote = connectorNote ? `${connectorNote}\n${note}` : note.trimStart();
+  }
+  return {
+    tools: allTools, vault, connectorNote, connectorManager, browserNetwork, secrets: runSecrets,
+    ...(effectiveAllowedPaths && isRemoteRoots(effectiveAllowedPaths) ? { remoteRoots: [...effectiveAllowedPaths] } : {}),
+  };
 }
 
 /**

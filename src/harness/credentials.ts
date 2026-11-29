@@ -8,15 +8,18 @@
  * the harness engine brokers the credential (src/harness/relay.ts, or a provider's native egress
  * transformer): the VM gets a placeholder and the base URL of Polpo's relay, never the key.
  * Bedrock and Vertex sign their requests (SigV4, Google OAuth), so they are not brokered.
+ * Codex signed in with ChatGPT (auth "chatgpt") gets no key at all: its login cache (auth.json,
+ * from the vault) is written into the agent's CODEX_HOME in the computer (codex-chatgpt.ts).
  */
 import { randomBytes } from "node:crypto";
 import {
-  CLAUDE_SUBSCRIPTION_REFUSAL, CREDENTIAL_NAMES, DEFAULT_AI_GATEWAY_BASE_URL, HARNESS_NAMES, OPENCODE_AI_GATEWAY_PROVIDER, OPENCODE_BEDROCK_PROVIDER,
-  OPENCODE_GATEWAY_PROVIDER, OPENCODE_PROVIDERS, harnessCredentialRef, openCodeModelId, pickCredential, resolveVaultRef,
+  CLAUDE_SUBSCRIPTION_REFUSAL, CODEX_AUTH_JSON_FIELD, CREDENTIAL_NAMES, DEFAULT_AI_GATEWAY_BASE_URL, HARNESS_NAMES, OPENCODE_AI_GATEWAY_PROVIDER, OPENCODE_BEDROCK_PROVIDER,
+  OPENCODE_GATEWAY_PROVIDER, OPENCODE_PROVIDERS, harnessCredentialRef, harnessSettingsForEngine, openCodeModelId, pickCredential, resolveVaultRef,
   type AgentHarnessEngine, type GatewayAuthScheme, type HarnessesSettings, type HarnessGatewaySettings, type OpenCodeHarnessSettings, type OpenCodeKeyHeader,
   type OpenCodeWireFormat, type VaultRef, type VaultStore,
 } from "@polpo-ai/core";
 import type { HarnessAuth, RequestTransformation } from "./types.js";
+import { codexAuthSecrets, parseCodexAuthJson } from "./codex-chatgpt.js";
 
 export class HarnessCredentialError extends Error {
   constructor(message: string) { super(message); this.name = "HarnessCredentialError"; }
@@ -69,6 +72,11 @@ export interface ResolvedHarnessAuth extends HarnessAuth {
   openCodeConfig?: Record<string, unknown>;
   /** OpenCode, brokered: Polpo's own credential rules (placeholder → key), for the relay or the provider. */
   credentialRules?: RequestTransformation[];
+  /**
+   * Codex signed in with ChatGPT: the vault entry that keeps the login cache, and its auth.json
+   * (absent before the first sign-in). No API key, no route: Codex reads $CODEX_HOME/auth.json.
+   */
+  chatgpt?: { ref: VaultRef; authJson?: string };
 }
 
 /**
@@ -95,6 +103,11 @@ export interface OpenCodeProviderPlan {
   region?: string;
   /** Write the base URL even when nothing is relayed (gateways). */
   explicitBaseUrl: boolean;
+  /**
+   * The model's options (settings providerOptions): written as provider.<id>.models.<model>.options,
+   * which OpenCode merges into every request's AI SDK providerOptions (ProviderTransform.providerOptions).
+   */
+  providerOptions?: Record<string, unknown>;
 }
 
 /** Claude subscription OAuth tokens (Pro/Max): refused by policy. */
@@ -167,7 +180,8 @@ function sendsOf(format: OpenCodeWireFormat): OpenCodeKeyHeader {
  * custom gateway's key. Everything goes in OpenCode's provider config (resolveOpenCodeConfig).
  */
 async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnessSettings, vault: VaultStore | undefined): Promise<ResolvedHarnessAuth> {
-  const w = "settings.harnesses.opencode";
+  // the agent's own upstream (engine.openCode) replaces the instance setting (h is already it)
+  const w = engine.openCode ? "the agent's engine.openCode" : "settings.harnesses.opencode";
   const mainRef = engine.credentialRef ?? harnessCredentialRef(h);
   const refWhere = engine.credentialRef ? "the agent's engine.credentialRef" : h.gateway ? `${w}.gateway.credentialRef` : `${w}.credentialRef`;
   const g = h.gateway;
@@ -178,6 +192,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
   const modelId = openCodeModelId(rawModel, provider);
   const model = `${provider}/${modelId}`;
   const what = `OpenCode (${refWhere})`;
+  const modelOptions = h.providerOptions ? { providerOptions: structuredClone(h.providerOptions) } : {};
 
   if (h.auth === "api-key") {
     const p = OPENCODE_PROVIDERS[h.provider!];
@@ -187,7 +202,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
       auth: {}, env: {}, secrets: [key], files: [], model,
       provider: h.provider === "anthropic" ? "anthropic" : h.provider === "openai" ? "openai" : "other", providerLabel: p.name,
       route: { format: p.format, mode: "direct", upstream: p.baseUrl, key, headers: {} },
-      openCode: { provider, modelId, sends: sendsOf(p.format), keyHeader: p.keyHeader, keyOption: "apiKey", explicitBaseUrl: false },
+      openCode: { provider, modelId, sends: sendsOf(p.format), keyHeader: p.keyHeader, keyOption: "apiKey", explicitBaseUrl: false, ...modelOptions },
     };
   }
 
@@ -207,7 +222,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
       auth: {}, env: {}, secrets: [bearer], files: [], model, provider: "bedrock", providerLabel: "Bedrock",
       cloud: { kind: "bedrock", region, bearer },
       route: { format: "bedrock", mode: "direct", upstream, key: bearer, headers: {} },
-      openCode: { provider, modelId, sends: "bearer", keyHeader: "bearer", keyOption: "apiKey", region, explicitBaseUrl: false },
+      openCode: { provider, modelId, sends: "bearer", keyHeader: "bearer", keyOption: "apiKey", region, explicitBaseUrl: false, ...modelOptions },
     };
   }
 
@@ -224,7 +239,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
     return {
       auth: {}, env: {}, secrets, files: [], model, provider: "other", providerLabel: "Vercel AI Gateway",
       route: { format: "ai-gateway", mode: "ai-gateway", upstream: `${base}/v1/ai`, ...(key ? { key } : {}), headers },
-      openCode: { provider, modelId, sends: "bearer", keyHeader: "bearer", keyOption: "apiKey", explicitBaseUrl: true },
+      openCode: { provider, modelId, sends: "bearer", keyHeader: "bearer", keyOption: "apiKey", explicitBaseUrl: true, ...modelOptions },
     };
   }
   const format = g!.format ?? "openai-chat";
@@ -238,6 +253,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
     openCode: {
       provider, modelId, sends, keyHeader: scheme === "none" ? "none" : scheme, keyOption, explicitBaseUrl: true, name: "Polpo gateway",
       npm: format === "anthropic" ? "@ai-sdk/anthropic" : format === "openai-responses" ? "@ai-sdk/openai" : "@ai-sdk/openai-compatible",
+      ...modelOptions,
     },
   };
 }
@@ -284,8 +300,12 @@ function brokeredOpenCodeAuth(a: ResolvedHarnessAuth, mode: HarnessBrokering, re
         ...(oc.npm ? { npm: oc.npm } : {}),
         ...(oc.name ? { name: oc.name } : {}),
         options,
-        // listed: a model OpenCode's catalog does not know yet still resolves (catalog data is kept)
-        models: { [oc.modelId]: {} },
+        // listed: a model OpenCode's catalog does not know yet still resolves (catalog data is kept).
+        // options: OpenCode merges a model's options into the request's AI SDK providerOptions
+        // (session/llm/request.ts → ProviderTransform.providerOptions): with @ai-sdk/gateway the
+        // "gateway" key is kept as it is (providerOptions.gateway.only…), other keys go under the
+        // model's upstream slug; @ai-sdk/openai-compatible merges them into the request body.
+        models: { [oc.modelId]: oc.providerOptions ? { options: structuredClone(oc.providerOptions) } : {} },
       },
     },
   };
@@ -304,7 +324,7 @@ export async function resolveHarnessAuth(
   const name = HARNESS_NAMES[engine.harness];
   if (!settings?.enabled.includes(engine.harness)) throw new HarnessCredentialError(`${name} is not enabled on this instance (Settings → Harnesses)`);
   const w = where(engine.harness);
-  const h = settings[engine.harness];
+  const h = harnessSettingsForEngine(engine, settings);
   if (!h) throw new HarnessCredentialError(`${name} has no settings (${w})`);
   if (engine.harness === "opencode") return resolveOpenCodeAuth(engine, h as OpenCodeHarnessSettings, vault);
   if (h.auth === "bedrock" && engine.harness !== "claude-code") throw new HarnessCredentialError(`${name} has no Bedrock authentication`);
@@ -314,6 +334,20 @@ export async function resolveHarnessAuth(
   const g = h.gateway;
   const model = engine.model ?? g?.models?.main ?? h.model;
   const secrets: string[] = [];
+
+  // ── Codex signed in with ChatGPT: no key; the login cache goes into the agent's CODEX_HOME ──
+  if (engine.harness === "codex" && h.auth === "chatgpt") {
+    if (!mainRef) throw new HarnessCredentialError(`Codex (${refWhere}): no vault entry for the ChatGPT sign-in (credentialRef)`);
+    const creds = await resolveVaultRef(vault, mainRef);
+    const file = parseCodexAuthJson(creds?.[CODEX_AUTH_JSON_FIELD]);
+    return {
+      // an explicit, empty authentication environment: nothing from this server; Codex in the
+      // computer reads its own $CODEX_HOME/auth.json (no OPENAI_BASE_URL, no CODEX_API_KEY)
+      auth: {}, env: {}, secrets: codexAuthSecrets(file?.raw), files: [], provider: "openai", providerLabel: "ChatGPT",
+      ...(model ? { model } : {}),
+      chatgpt: { ref: mainRef, ...(file ? { authJson: file.raw } : {}) },
+    };
+  }
 
   // ── gateways (both harnesses) ──
   if (h.auth === "ai-gateway" || h.auth === "gateway") {

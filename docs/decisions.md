@@ -95,25 +95,42 @@ and uncertain, the state's sha256 and the state itself capped at 8 000 character
 `settings.decisions`: `retention` (decisions kept, default 1000), `retentionDays` (default 30; 0: no
 age limit), `storeInputs` (`"capped"` default, or `"hash"`: only the hash).
 
+A mission's decision node also writes what it did with the decision onto it (`node`: `awaiting` a
+person, or `decided` with the branch, the branch the model suggested, who chose — `model`, the node's
+`onUncertain` branch, or the person — and why a person was asked), so the outcome stays in the log
+after the run ends.
+
+**Querying the log** (`GET /api/v1/decisions`, newest first): `limit` (1–200, default 50) and `offset`
+(or `cursor`, the previous page's `nextCursor`); `total` counts every match. Filters, lists comma
+separated (any value matches; absent: all): `type` (question types), `outcome` (`certain`,
+`uncertain`, `error`, `awaiting` a person, `resolved` by a person), `caller` (kinds), `agent` (agents'
+names), `model`, `since` / `until` (ISO), `q` (text in the questions, answers, caller, model, error and
+node); `callerId`, `uncertain`, `status` as before. `facets=true` adds counts per value of `type`,
+`outcome`, `caller`, `agent` and `model`, each counted over the decisions matching the other filters.
+
 ## Surfaces
 
-- **REST**: `POST /api/v1/decide`; `GET /api/v1/decisions` (`limit`, `cursor`, `caller`, `callerId`,
-  `uncertain`, `status`), `GET /api/v1/decisions/{id}`, `GET /api/v1/decisions/status`,
+- **REST**: `POST /api/v1/decide`; `GET /api/v1/decisions` (paginated and filtered: see above), `GET /api/v1/decisions/{id}`, `GET /api/v1/decisions/status`,
   `GET /api/v1/decisions/nodes`, `POST /api/v1/decisions/nodes/resolve`. Errors: 400 invalid (with
   `details`), 409 not configured (or the key is missing), 429 the gateway's rate limit, 502 the model
   failed or refused, 504 too slow (60 s).
-- **MCP**: `polpo_decide` (work scope), `polpo_decisions` (read: the log, one decision, the mission
-  nodes), `polpo_decision_resolve` (work) and the **decision card** `polpo_decision_show` (an MCP App:
+- **MCP**: `polpo_decide` (work scope), `polpo_decisions` (read: the log with the same filters and
+  `offset`, one decision, the mission nodes), `polpo_decision_resolve` (work) and the **decision card** `polpo_decision_show` (an MCP App:
   each answer with probability bars).
 - **Polpo's chat**: `decide`, `decisions`, `decision_resolve` (the *decisions* tool group).
 - **Agents**: the `decide` tool, given with `decide` in the agent's `allowedTools`; its calls are logged
   with the agent as caller.
-- **SDK**: `client.decide`, `getDecisions`, `getDecision`, `getDecisionStatus`, `getDecisionNodes`,
+- **SDK**: `client.decide`, `getDecisions` (a `DecisionListQuery`), `getDecision`, `getDecisionStatus`, `getDecisionNodes`,
   `resolveDecisionNode`; React `useDecide`, `useDecisions`, `useDecisionNodes`.
-- **Dashboard**: **Decisions** (try questions on a state, nodes waiting for you, the log) and
-  Settings → **Decisions**.
+- **Dashboard**: **Decisions**: nodes waiting for you; the log as a table (the question → the answer,
+  kind, outcome, confidence against the threshold, source with links, model, time), filters (kind,
+  outcome, source, agent, model, time, text; "All" by default, counts per value, in the URL), a pager
+  with rows per page, a row's sheet (questions and options, answers with probability bars, the
+  mission node's branch and who chose it, the input, cost and latency, the raw record under
+  "Technical details"); **Try a decision** (questions on a state). Settings → **Decisions**.
 - Events: `decision:made` (every logged decision), `decision:node` (a mission node deciding, decided
-  or waiting).
+  or waiting; a waiting node's event carries its `branches`, which the mobile push turns into
+  buttons, see [mobile-push.md](mobile-push.md)).
 
 ## Decision nodes in missions and playbooks
 
@@ -149,8 +166,27 @@ results picks the branch that runs.
   none of them.
 - **Then**: the chosen branch's tasks go on, with the decision (question, answer, ranking) appended to
   their description; the other branches' tasks — and the tasks whose dependencies are all skipped —
-  are **skipped** (done, their result says why). A task that also depends on the chosen branch (a
+  are **not reached**: closed without running. A task that also depends on the chosen branch (a
   join) still runs.
+- **Not reached** is machine-readable: the task's status stays `done` (joins, mission completion,
+  retries and status filters are unchanged) and `result.skipped` is
+  `{ reason: "decision", node, branch, answer?, confidence?, decidedBy?, at? }` (the result text says
+  it too). Every surface reads it — `taskSkip()` in `@polpo-ai/core` / `@polpo-ai/sdk` (also
+  re-exported by `@polpo-ai/react`), which also recognises tasks skipped before the marker existed
+  from their result text:
+  - **REST**: `GET /tasks` (full and `slim=true`) and `GET /tasks/{id}` add `notReached` (the marker);
+    the mission report (`mission:completed`) marks its tasks `notReached: true` and counts them in
+    `notReached`; the `task:transition` event of a skipped task has `skipped: true`.
+  - **MCP**: `polpo_tasks_list`, `polpo_task_get` and `polpo_mission_get` show `[not reached]` (never
+    done) with the decision, `not_reached` in their structured content, and `task_counts.not_reached`;
+    the task and mission cards show "Not reached" (dashed, muted).
+  - **Polpo's chat**: `list_tasks`, `get_task`, `get_mission` say "not reached" and count them apart.
+  - **Dashboard**: the mission and playbook graphs highlight the branch taken (its edge labelled with
+    the answer and confidence, its tasks ringed) and draw the others dashed and muted, "Not reached"
+    (tooltip "Decision <name> chose <answer>"); while the decision is pending the branches are
+    neutral, when uncertain the node waits for you. The mission's task list, the tasks list and
+    board (a "Not reached" tab / column when there are any), the task page and every count show them
+    as not reached, never done (`n not reached`; progress is over the tasks that can still run).
 - **Uncertain or failed** (no decision model, the gateway failing): `onUncertain: "human"` (default)
   pauses the mission at a checkpoint `Decision: <name>` (notified like any checkpoint): resuming it
   takes the model's suggestion; or choose a branch (or none) on the Decisions page,
@@ -162,6 +198,7 @@ results picks the branch that runs.
 
 The mission and playbook graphs draw decision nodes between their after tasks and their branches,
 each edge labelled with its answer, and show the live state (deciding, the branch taken, waiting).
+Once the run ended (the live state is gone) the branch taken is read from the not-reached tasks.
 
 ## Suites: the decision scorer
 

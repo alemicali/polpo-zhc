@@ -1,5 +1,29 @@
 import type { Task, TaskStatus, PolpoState, Mission } from "./types.js";
 
+/** Largest page GET /tasks (and a store's getTasksPage) returns: a desktop list's first page. */
+export const MAX_TASKS_PAGE = 500;
+
+/**
+ * A change stamp a store may attach to the tasks it returns (getTasksPage, getAllTasks): a
+ * non-enumerable symbol property, so it never reaches JSON. It must change whenever anything in
+ * the stored task changes (the SQL stores: the row's `version`, bumped by every writer, and its
+ * `updatedAt`). List routes build their ETag from the stamps before projecting and serializing
+ * the tasks; a task without a stamp makes them hash the content instead.
+ */
+export const TASK_STAMP: unique symbol = Symbol.for("polpo.task.stamp") as never;
+
+/** The task's change stamp, if its store attached one. */
+export function taskStampOf(task: unknown): string | undefined {
+  const v = task && typeof task === "object" ? (task as Record<symbol, unknown>)[TASK_STAMP] : undefined;
+  return typeof v === "string" ? v : undefined;
+}
+
+/** Attach a change stamp to a task (non-enumerable; returns the task). */
+export function withTaskStamp<T extends object>(task: T, stamp: string): T {
+  Object.defineProperty(task, TASK_STAMP, { value: stamp, enumerable: false, configurable: true });
+  return task;
+}
+
 /**
  * Abstract interface for task persistence.
  * Implementations can be JSON file, SQLite, PostgreSQL, or in-memory (for tests).

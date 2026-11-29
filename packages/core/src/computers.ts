@@ -15,7 +15,7 @@
  * A computer's network is fixed when it is created: a task or mission asking for a stricter
  * network than the computer has gets an ephemeral sandbox with that network instead.
  */
-import type { SandboxNetwork, SandboxResources, SandboxVolumeSelection } from "./sandbox.js";
+import type { SandboxNetwork, SandboxResources, SandboxSettings, SandboxVolumeSelection } from "./sandbox.js";
 import { normalizeSandboxSettings } from "./sandbox.js";
 import { remoteEgressProblem } from "./tailnet.js";
 
@@ -58,6 +58,13 @@ export interface ComputerConfig {
   snapshot?: string;
   /** E2B template. */
   template?: string;
+  /**
+   * A computer image from the registry (.polpo/computer-images): its id and a published version
+   * ("1.2.0"; absent: the image's production version, "latest published"). It resolves to the
+   * provider name of that version for the computer's kind (Daytona v2 → image, Daytona v0 →
+   * snapshot, E2B → template); not combined with image / snapshot / template. Applies to a new machine.
+   */
+  imageRef?: ComputerImageRef;
   /** CPU, memory, disk (Daytona with an image; E2B and snapshots have a fixed size). */
   resources?: Pick<SandboxResources, "cpus" | "memoryMb" | "diskMb">;
   lifecycle?: ComputerLifecycle;
@@ -71,6 +78,81 @@ export interface ComputerConfig {
   egress?: string;
   /** Volumes attached to runs on this computer (names granted to the agent on their storage entry). */
   volumes?: SandboxVolumeSelection[];
+  /** Its desktop (remote computers): the screen the live view shows and headed browsers open on. */
+  desktop?: ComputerDesktopConfig;
+}
+
+/** A computer's registry image: { image: "<registry id>", version?: "1.2.0" } (no version: the production one). */
+export interface ComputerImageRef {
+  image: string;
+  version?: string;
+}
+
+/** Where a registry image is built: Daytona v2 (an image), Daytona v0 (a snapshot), E2B (a template). */
+export type ComputerImageTarget = "daytona-v2" | "daytona-v0" | "e2b";
+export const COMPUTER_IMAGE_TARGETS: readonly ComputerImageTarget[] = ["daytona-v2", "daytona-v0", "e2b"];
+/** A registry image id: a slug (part of the provider-side names, which have length limits). */
+export const COMPUTER_IMAGE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const IMAGE_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+/** The target a computer's machine is made on: its kind, and for Daytona the service (providers.daytona.api). */
+export function computerImageTarget(kind: ComputerKind, daytonaApi: string | undefined): ComputerImageTarget | undefined {
+  if (kind === "e2b") return "e2b";
+  if (kind === "daytona") return daytonaApi === "v2" ? "daytona-v2" : "daytona-v0";
+  return undefined;
+}
+
+/** The provider option a target's name goes in: Daytona v2 → image, Daytona v0 → snapshot, E2B → template. */
+export function computerImageField(target: ComputerImageTarget): "image" | "snapshot" | "template" {
+  return target === "e2b" ? "template" : target === "daytona-v0" ? "snapshot" : "image";
+}
+
+/**
+ * The registry's resolver (installed by the server, which knows the instance's .polpo): the
+ * provider name of a registry image version on a target, or undefined when the image or the
+ * version does not exist. Synchronous: it runs while a run's sandbox is resolved.
+ */
+export type ComputerImageResolver = (ref: ComputerImageRef, target: ComputerImageTarget) => string | undefined;
+let imageResolver: ComputerImageResolver | undefined;
+
+export function setComputerImageResolver(resolver: ComputerImageResolver | undefined): void {
+  imageResolver = resolver;
+}
+
+/** The provider name a computer's registry image resolves to on a target (undefined: none, or no resolver installed). */
+export function resolveComputerImageRef(ref: ComputerImageRef | undefined, target: ComputerImageTarget | undefined): string | undefined {
+  if (!ref || !target || !imageResolver) return undefined;
+  try { return imageResolver(ref, target); } catch { return undefined; }
+}
+
+export interface ComputerDesktopConfig {
+  /**
+   * The screen size, "WIDTHxHEIGHT" (default "1280x800"): the virtual display's (Xvfb) and its
+   * agents' Chrome windows. A running display keeps its size until its machine restarts.
+   */
+  size?: string;
+}
+
+/** The desktop's default screen size. */
+export const DEFAULT_COMPUTER_DESKTOP_SIZE = "1280x800";
+export const COMPUTER_DESKTOP_SIZE_PATTERN = /^(\d{3,4})x(\d{3,4})$/;
+/** Smallest and largest desktop: [width, height]. */
+export const COMPUTER_DESKTOP_MIN_SIZE: readonly [number, number] = [800, 600];
+export const COMPUTER_DESKTOP_MAX_SIZE: readonly [number, number] = [3840, 2160];
+
+/** A desktop size ("1600x900") as [width, height], undefined when it is not one Polpo accepts. */
+export function parseDesktopSize(size: string | undefined): [number, number] | undefined {
+  const m = COMPUTER_DESKTOP_SIZE_PATTERN.exec(size?.trim() ?? "");
+  if (!m) return undefined;
+  const w = Number(m[1]), h = Number(m[2]);
+  if (w < COMPUTER_DESKTOP_MIN_SIZE[0] || h < COMPUTER_DESKTOP_MIN_SIZE[1] || w > COMPUTER_DESKTOP_MAX_SIZE[0] || h > COMPUTER_DESKTOP_MAX_SIZE[1]) return undefined;
+  return [w, h];
+}
+
+/** A computer's desktop size ("1280x800" when it sets none). */
+export function computerDesktopSize(c: Pick<ComputerConfig, "desktop"> | undefined): string {
+  const size = c?.desktop?.size?.trim();
+  return size && parseDesktopSize(size) ? size : DEFAULT_COMPUTER_DESKTOP_SIZE;
 }
 
 /** The implicit computer every agent has: this server. */
@@ -109,7 +191,8 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
   const r = raw as Record<string, unknown>;
   const id = str(r.id);
   if (!id || !COMPUTER_ID_PATTERN.test(id)) throw new ComputerConfigError(`${where}.id must be a slug of lowercase letters, digits and - (up to 40), e.g. "nina"`);
-  if (id === HOST_COMPUTER_ID || id === EPHEMERAL_COMPUTER || id === "webhooks") throw new ComputerConfigError(`${where}.id "${id}" is reserved`);
+  // "images": the dashboard's Computers → Images page (/computers/images)
+  if (id === HOST_COMPUTER_ID || id === EPHEMERAL_COMPUTER || id === "webhooks" || id === "images") throw new ComputerConfigError(`${where}.id "${id}" is reserved`);
   const kind = r.kind;
   if (typeof kind !== "string" || !(COMPUTER_KINDS as string[]).includes(kind)) throw new ComputerConfigError(`${where}.kind must be one of ${COMPUTER_KINDS.join(", ")}`);
   const out: ComputerConfig = { id, name: str(r.name) ?? id, kind: kind as ComputerKind };
@@ -124,6 +207,19 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
   if (out.kind !== "daytona" && (out.image || out.snapshot)) throw new ComputerConfigError(`${where}: image and snapshot are Daytona options`);
   if (out.kind !== "e2b" && out.template) throw new ComputerConfigError(`${where}: template is an E2B option`);
   if (out.image && out.snapshot) throw new ComputerConfigError(`${where}: give an image or a snapshot, not both`);
+  if (r.imageRef !== undefined && r.imageRef !== null) {
+    const ref = r.imageRef as Record<string, unknown>;
+    if (typeof ref !== "object" || Array.isArray(ref)) throw new ComputerConfigError(`${where}.imageRef must be { image: "<computer image id>", version?: "1.2.0" | "latest" }`);
+    const image = str(ref.image);
+    if (!image || !COMPUTER_IMAGE_ID_PATTERN.test(image)) throw new ComputerConfigError(`${where}.imageRef.image must be a computer image id (lowercase letters, digits and -, up to 32)`);
+    const version = ref.version === undefined || ref.version === null || ref.version === "" ? undefined : str(ref.version)?.replace(/^v/, "");
+    if (version !== undefined && version !== "latest" && !IMAGE_VERSION_PATTERN.test(version)) {
+      throw new ComputerConfigError(`${where}.imageRef.version must be a published version (e.g. "1.2.0") or "latest"`);
+    }
+    if (out.kind === "host") throw new ComputerConfigError(`${where}: a computer on this server ("host") has no image`);
+    if (out.image || out.snapshot || out.template) throw new ComputerConfigError(`${where}: give a registry image (imageRef) or an image / snapshot / template by name, not both`);
+    out.imageRef = { image, ...(version && version !== "latest" ? { version } : {}) };
+  }
   if (r.resources !== undefined && r.resources !== null) {
     if (typeof r.resources !== "object") throw new ComputerConfigError(`${where}.resources must be an object`);
     const res: Record<string, number> = {};
@@ -171,6 +267,20 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
     if (!volumes) throw new ComputerConfigError(`${where}.volumes must be a list of volume names (or { name, access })`);
     out.volumes = volumes;
   }
+  if (r.desktop !== undefined && r.desktop !== null) {
+    if (typeof r.desktop !== "object" || Array.isArray(r.desktop)) throw new ComputerConfigError(`${where}.desktop must be an object, e.g. { "size": "1600x900" }`);
+    const d = r.desktop as Record<string, unknown>;
+    const desktop: ComputerDesktopConfig = {};
+    if (d.size !== undefined && d.size !== null && d.size !== "") {
+      const size = typeof d.size === "string" ? d.size.trim() : "";
+      if (!parseDesktopSize(size)) {
+        throw new ComputerConfigError(`${where}.desktop.size must be WIDTHxHEIGHT from ${COMPUTER_DESKTOP_MIN_SIZE.join("x")} to ${COMPUTER_DESKTOP_MAX_SIZE.join("x")}, e.g. "1600x900"`);
+      }
+      desktop.size = size;
+    }
+    if (Object.keys(desktop).length) out.desktop = desktop;
+  }
+  if (out.kind === "host" && out.desktop) throw new ComputerConfigError(`${where}: a computer on this server ("host") has no desktop of its own`);
   if (out.kind === "host" && (out.resources || out.volumes || out.lifecycle)) {
     throw new ComputerConfigError(`${where}: a computer on this server ("host") has no size, lifecycle or volumes of its own (the agent's sandbox settings apply)`);
   }
@@ -275,6 +385,64 @@ export function unknownComputersProblem(known: readonly string[], body: { comput
   const ids = new Set([HOST_COMPUTER_ID, ...known]);
   const unknown = [...(body.computers ?? []), ...(body.defaultComputer ? [body.defaultComputer] : [])].filter((id) => !ids.has(id));
   return unknown.length ? `Unknown computer${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")} (create ${unknown.length > 1 ? "them" : "it"} first)` : null;
+}
+
+// ── A task's own computer (Task.sandbox.computer) ──────────────────────────────
+
+/** Sandbox fields only the instance or an agent sets: a task's (or mission task's) sandbox drops them. */
+const INSTANCE_ONLY_SANDBOX_FIELDS = ["allowedProviders", "confineExternalContent", "allowLocal", "chatIdleMinutes", "chatRemote", "warm"] as const;
+
+/** A task's sandbox settings, normalized (unknown keys, wrong types and instance-only fields dropped). */
+export function normalizeTaskSandbox(raw: unknown): SandboxSettings | undefined {
+  const s = normalizeSandboxSettings(raw);
+  if (!s) return undefined;
+  for (const k of INSTANCE_ONLY_SANDBOX_FIELDS) delete (s as Record<string, unknown>)[k];
+  return Object.keys(s).length ? s : undefined;
+}
+
+/** A task (or mission task) names a computer its agent may not use: the API answers 400 INVALID_COMPUTER. */
+export class TaskComputerError extends Error {
+  readonly code = "INVALID_COMPUTER";
+  constructor(message: string, readonly allowed: string[] = []) { super(message); this.name = "TaskComputerError"; }
+}
+
+/** The computers a task assigned to this agent may name: the agent's (with "host") and "ephemeral". */
+export function taskComputerChoices(agent: { computers?: string[]; defaultComputer?: string }): string[] {
+  return [...agentComputerIds(agent), EPHEMERAL_COMPUTER];
+}
+
+/**
+ * Why a task's `sandbox.computer` cannot be used by its agent, else null: it must be one of the
+ * agent's computers (agent.computers, defaultComputer, "host") or "ephemeral".
+ */
+export function taskComputerProblem(
+  agent: { name: string; computers?: string[]; defaultComputer?: string } | undefined,
+  computer: unknown,
+  agentName?: string,
+): string | null {
+  if (computer === undefined || computer === null || computer === "") return null;
+  if (typeof computer !== "string" || !COMPUTER_ID_PATTERN.test(computer)) return `sandbox.computer must be a computer id (lowercase letters, digits and dashes), got ${JSON.stringify(computer)}`;
+  if (computer === EPHEMERAL_COMPUTER) return null;
+  if (!agent) return `Agent "${agentName ?? "?"}" not found: cannot check computer "${computer}"`;
+  const allowed = agentComputerIds(agent);
+  if (allowed.includes(computer)) return null;
+  return `Computer "${computer}" is not one agent "${agent.name}" may use (its computers: ${allowed.join(", ")}; "ephemeral" for a fresh sandbox). Add it to the agent's computers first.`;
+}
+
+/**
+ * A task's sandbox validated against its agent: normalized, or undefined when it sets nothing.
+ * Throws TaskComputerError when it names a computer the agent may not use.
+ */
+export function requireTaskSandbox(
+  agent: { name: string; computers?: string[]; defaultComputer?: string } | undefined,
+  raw: unknown,
+  agentName?: string,
+): SandboxSettings | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new TaskComputerError("sandbox must be an object, e.g. { \"computer\": \"<id>\" }");
+  const problem = taskComputerProblem(agent, (raw as { computer?: unknown }).computer, agentName);
+  if (problem) throw new TaskComputerError(problem, agent ? taskComputerChoices(agent) : []);
+  return normalizeTaskSandbox(raw);
 }
 
 /** The agents that use a computer (as default or in their list). */

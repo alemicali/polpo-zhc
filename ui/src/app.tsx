@@ -16,6 +16,8 @@ const AgentsPage = lazy(() => import("@/pages/agents").then(m => ({ default: m.A
 const ConnectorsPage = lazy(() => import("@/pages/connectors").then(m => ({ default: m.ConnectorsPage })));
 const ComputersPage = lazy(() => import("@/pages/computers").then(m => ({ default: m.ComputersPage })));
 const ComputerDetailPage = lazy(() => import("@/pages/computer-detail").then(m => ({ default: m.ComputerDetailPage })));
+const ComputerImagesPage = lazy(() => import("@/pages/computer-images").then(m => ({ default: m.ComputerImagesPage })));
+const ComputerImageDetailPage = lazy(() => import("@/pages/computer-image-detail").then(m => ({ default: m.ComputerImageDetailPage })));
 const AgentDetailPage = lazy(() => import("@/pages/agent-detail").then(m => ({ default: m.AgentDetailPage })));
 const AgentTalkPage = lazy(() => import("@/pages/agent-talk").then(m => ({ default: m.AgentTalkPage })));
 const BenchmarksPage = lazy(() => import("@/pages/benchmarks").then(m => ({ default: m.BenchmarksPage })));
@@ -36,6 +38,7 @@ const SchedulesPage = lazy(() => import("@/pages/schedules").then(m => ({ defaul
 const TriggersPage = lazy(() => import("@/pages/triggers").then(m => ({ default: m.TriggersPage })));
 const DecisionsPage = lazy(() => import("@/pages/decisions").then(m => ({ default: m.DecisionsPage })));
 const MediaPage = lazy(() => import("@/pages/media").then(m => ({ default: m.MediaPage })));
+const CostsPage = lazy(() => import("@/pages/costs").then(m => ({ default: m.CostsPage })));
 
 const FilesPage = lazy(() => import("@/pages/files").then(m => ({ default: m.FilesPage })));
 const BrowserPage = lazy(() => import("@/pages/browser").then(m => ({ default: m.BrowserPage })));
@@ -202,6 +205,8 @@ export function App() {
           <Route path="agents/:name" element={<Suspense fallback={<PageLoader />}><AgentDetailPage /></Suspense>} />
           <Route path="connectors" element={<Suspense fallback={<PageLoader />}><ConnectorsPage /></Suspense>} />
           <Route path="computers" element={<Suspense fallback={<PageLoader />}><ComputersPage /></Suspense>} />
+          <Route path="computers/images" element={<Suspense fallback={<PageLoader />}><ComputerImagesPage /></Suspense>} />
+          <Route path="computers/images/:id" element={<Suspense fallback={<PageLoader />}><ComputerImageDetailPage /></Suspense>} />
           <Route path="computers/:id" element={<Suspense fallback={<PageLoader />}><ComputerDetailPage /></Suspense>} />
           <Route path="agent-talk" element={<Suspense fallback={<PageLoader />}><AgentTalkPage /></Suspense>} />
           <Route path="benchmarks" element={<Suspense fallback={<PageLoader />}><BenchmarksPage /></Suspense>} />
@@ -224,6 +229,7 @@ export function App() {
           <Route path="triggers" element={<Suspense fallback={<PageLoader />}><TriggersPage /></Suspense>} />
           <Route path="decisions" element={<Suspense fallback={<PageLoader />}><DecisionsPage /></Suspense>} />
           <Route path="media" element={<Suspense fallback={<PageLoader />}><MediaPage /></Suspense>} />
+          <Route path="costs" element={<Suspense fallback={<PageLoader />}><CostsPage /></Suspense>} />
           <Route path="config" element={<Suspense fallback={<PageLoader />}><ConfigPage /></Suspense>} />
           <Route path="files" element={<Suspense fallback={<PageLoader />}><FilesPage /></Suspense>} />
           <Route path="browser" element={<Suspense fallback={<PageLoader />}><BrowserPage /></Suspense>} />

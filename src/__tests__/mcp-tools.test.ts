@@ -82,9 +82,22 @@ function fakeInstance() {
       if (!action && method === "DELETE") { tasks.delete(t.id); return okData({ removed: true }); }
       if (action === "/retry") { t.status = "pending"; return okData({ retried: true }); }
       if (action === "/kill") { t.status = "failed"; return okData({ killed: true }); }
+      if (action === "/pause") {
+        const pause = { at: now(), from: t.status, by: "anna@acme.com", ...((body as { reason?: string })?.reason ? { reason: (body as { reason: string }).reason } : {}), ...(t.status === "in_progress" ? { runId: "r1" } : {}) };
+        Object.assign(t, { status: "paused", pause });
+        return okData({ paused: true, task: { ...t } });
+      }
+      if (action === "/resume") {
+        const continued = !!(t as { pause?: { runId?: string } }).pause?.runId;
+        t.status = "pending";
+        return okData({ resumed: true, continued, task: { ...t } });
+      }
       if (action === "/directions") {
         if (t.status === "done" && (body as { mode?: string }).mode === "steer") return reply(409, { ok: false, error: "Cannot steer a finished task", code: "INVALID_STATE" });
-        return okData({ action: t.status === "done" ? "continue" : "steer", direction: { id: "d1", message: (body as { message: string }).message } }, 202);
+        return okData({
+          action: t.status === "done" ? "continue" : "steer", direction: { id: "d1", message: (body as { message: string }).message },
+          ...(t.status === "done" ? { reopenedMission: { id: "m1", name: "Sito", prevStatus: "completed" } } : {}),
+        }, 202);
       }
     }
     if (p === "/missions" && method === "GET") return okData([...missions.values()].map(({ data: _d, ...x }) => x));
@@ -179,7 +192,7 @@ describe("the tools offered", () => {
     const tools = (await (await rpc(deps(f), "tools/list")).json()).result.tools as Array<{ name: string; annotations: Record<string, unknown>; outputSchema?: unknown }>;
     const names = tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining([
-      "polpo_tasks_list", "polpo_task_get", "polpo_task_create", "polpo_task_update", "polpo_task_retry", "polpo_task_kill", "polpo_task_direct", "polpo_task_wait", "polpo_task_logs",
+      "polpo_tasks_list", "polpo_task_get", "polpo_task_create", "polpo_task_update", "polpo_task_retry", "polpo_task_kill", "polpo_task_pause", "polpo_task_resume", "polpo_task_direct", "polpo_task_wait", "polpo_task_logs",
       "polpo_missions_list", "polpo_mission_get", "polpo_mission_create", "polpo_mission_update", "polpo_mission_run", "polpo_mission_abort", "polpo_mission_wait",
       "polpo_playbooks_list", "polpo_playbook_run",
       "polpo_agent_get", "polpo_agent_create", "polpo_agent_update",
@@ -193,8 +206,9 @@ describe("the tools offered", () => {
     expect(a.polpo_mission_run).toMatchObject({ openWorldHint: true });
     for (const t of tools) if (t.name !== "polpo_file_read") expect(t.outputSchema, t.name).toBeTruthy();
     for (const n of ["polpo_task_delete", "polpo_mission_delete"]) expect(a[n]).toMatchObject({ destructiveHint: true, readOnlyHint: false });
-    // every Configuration section is on by default (the settings toolset), the task and mission cards, computer_get and computer_webhooks, WhatsApp Business (7), skill bundles (4), skill versions (3), agent versions (8), artifact uploads (2), hosted MCP servers (12: templates and install), agent tests (1), agent suites (10: list, get, save, delete, run, run_get; evals: trend, baseline, review, the suite card), deploy gates (1), agent suites phase 4 (8: record, replay, cassette, cassette_edit, generate; target_suites, target_suite_save, target_suite_run for hosted servers and missions), agent suites phase 5 (9: benchmark_save, benchmark_delete, benchmark_run, benchmark_get, benchmark_leaderboard, benchmark_compare, playground_send, playground_promote, the benchmark card benchmark_show), triggers (10: list, get, deliveries, create, update, delete, test, run_actions, auth, the trigger card trigger_show), decisions (4: decide, decisions, decision_resolve, the decision card decision_show), channels parity (8: channel_access_set, peer_presence, peer_link, slack_status, notifications_list, notifications_stats, wabiz_contact, wabiz_contact_erase), communication lines (1: agent_lines): 245 tools at most for a full-access client; media (5: image_generate, image_edit, media_log, media_status, the media card image_show)
-    expect(tools.length).toBeLessThanOrEqual(256);
+    // every Configuration section is on by default (the settings toolset), the task and mission cards, computer_get and computer_webhooks, WhatsApp Business (7), skill bundles (4), skill versions (3), agent versions (8), artifact uploads (2), hosted MCP servers (12: templates and install), agent tests (1), agent suites (10: list, get, save, delete, run, run_get; evals: trend, baseline, review, the suite card), deploy gates (1), agent suites phase 4 (8: record, replay, cassette, cassette_edit, generate; target_suites, target_suite_save, target_suite_run for hosted servers and missions), agent suites phase 5 (9: benchmark_save, benchmark_delete, benchmark_run, benchmark_get, benchmark_leaderboard, benchmark_compare, playground_send, playground_promote, the benchmark card benchmark_show), triggers (10: list, get, deliveries, create, update, delete, test, run_actions, auth, the trigger card trigger_show), decisions (4: decide, decisions, decision_resolve, the decision card decision_show), channels parity (8: channel_access_set, peer_presence, peer_link, slack_status, notifications_list, notifications_stats, wabiz_contact, wabiz_contact_erase), communication lines (1: agent_lines): 245 tools at most for a full-access client; media (5: image_generate, image_edit, media_log, media_status, the media card image_show), computers' live view (4: computer_desktop, computer_takeover, computer_release, the computer card computer_show); data transactions (1: data_transaction); task pause (2: task_pause, task_resume)
+    // per-identity connector accounts (7: accounts, account_add, account_update, account_connect, account_disconnect, account_remove, account_import)
+    expect(tools.length).toBeLessThanOrEqual(273);
   });
 
   it("config and team changes need the admin scope; reads do not", async () => {
@@ -300,11 +314,28 @@ describe("tasks", () => {
     expect(await call(deps(f), "polpo_task_kill", { id: "t1", confirm: true })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/already done/) }] });
   });
 
+  it("pauses and resumes a task, recording why and continuing its stopped run", async () => {
+    const f = fakeInstance();
+    expect(await call(deps(f), "polpo_task_pause", { id: "t1" })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/only pending, assigned or in-progress/) }] });
+    expect(await call(deps(f), "polpo_task_resume", { id: "t2" })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/not paused/) }] });
+    const paused = await call(deps(f), "polpo_task_pause", { id: "t2", reason: "waiting for the client's logo" });
+    expect(paused.structuredContent).toMatchObject({ id: "t2", status: "paused", previous_status: "in_progress", stopped_run: true, pause: { reason: "waiting for the client's logo", by: "anna@acme.com" } });
+    expect(f.calls.at(-1)).toMatchObject({ method: "POST", path: "/api/v1/tasks/t2/pause", body: { reason: "waiting for the client's logo" } });
+    expect(await call(deps(f), "polpo_task_pause", { id: "t2" })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/already paused/) }] });
+    const resumed = await call(deps(f), "polpo_task_resume", { id: "t2", message: "the logo is in the drive" });
+    expect(resumed.structuredContent).toEqual({ id: "t2", status: "pending", continued: true });
+    expect(f.calls.at(-1)).toMatchObject({ method: "POST", path: "/api/v1/tasks/t2/resume", body: { message: "the logo is in the drive" } });
+  });
+
   it("sends directions, explaining a refusal", async () => {
     const f = fakeInstance();
     expect((await call(deps(f), "polpo_task_direct", { id: "t2", message: "use metric units" })).structuredContent).toMatchObject({ action: "steer" });
     expect(f.calls.at(-1)!.body).toEqual({ message: "use metric units", mode: "auto" });
     expect(await call(deps(f), "polpo_task_direct", { id: "t1", message: "x", mode: "steer" })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/cannot take this direction/) }] });
+    // continuing a task of a finished mission reopens it: the tool says so
+    const continued = await call(deps(f), "polpo_task_direct", { id: "t1", message: "go on", mode: "continue" });
+    expect(continued.structuredContent).toMatchObject({ action: "continue", reopened_mission: { id: "m1", name: "Sito", previous_status: "completed" } });
+    expect(continued.content[0].text).toMatch(/mission "Sito" was completed and is active again/);
   });
 
   it("waits until the task settles, or times out with its current state", async () => {
@@ -490,6 +521,28 @@ describe("missions", () => {
     expect((await call(deps(f), "polpo_mission_abort", { id: "m1", confirm: true })).structuredContent).toEqual({ id: "m1", aborted_tasks: 3 });
     expect((await call(deps(f), "polpo_mission_wait", { id: "m1" })).structuredContent).toMatchObject({ reached: true, mission: { status: "cancelled" } });
   }, 20_000); // runs a mission and waits for it: slow on CI runners
+
+  it("tasks a decision left out are not reached (never done): polpo_mission_get counts, polpo_tasks_list rows, polpo_task_get", async () => {
+    const f = fakeInstance();
+    f.missions.set("md", { id: "md", name: "Ticket", status: "completed", data: JSON.stringify(plan), updatedAt: "2026-11-21T10:00:00Z" });
+    const skipped = { reason: "decision", node: "route", branch: "support", answer: "decision: support (0.81)", confidence: 0.81 };
+    const at = "2026-11-21T11:00:00Z";
+    f.tasks.set("d1", { id: "d1", title: "Triage", status: "done", assignTo: "coach", description: "x", missionId: "md", group: "Ticket", updatedAt: at, result: { exitCode: 0, stdout: "read", stderr: "", duration: 1 } } as never);
+    f.tasks.set("d2", { id: "d2", title: "Refund", status: "done", assignTo: "coach", description: "x", missionId: "md", group: "Ticket", updatedAt: at, result: { exitCode: 0, stdout: 'Skipped: the decision "route" took the branch "support" (decision: support (0.81))', stderr: "", duration: 0, skipped } } as never);
+    // skipped before the marker existed: only the result text
+    f.tasks.set("d3", { id: "d3", title: "Escalate", status: "done", assignTo: "coach", description: "x", missionId: "md", group: "Ticket", updatedAt: at, result: { exitCode: 0, stdout: 'Skipped: the decision "route" took the branch "support" (decision: support (0.81))', stderr: "", duration: 0 } } as never);
+    const got = await call(deps(f), "polpo_mission_get", { id: "md" });
+    expect(got.structuredContent.task_counts).toEqual({ done: 1, not_reached: 2 });
+    expect(got.content[0].text).toContain("tasks: 1 done, 2 not reached");
+    expect(got.content[0].text).toMatch(/d2 \[not reached\] Refund.*Not reached: the decision "route" chose "support"/);
+    const list = await call(deps(f), "polpo_tasks_list", { mission_id: "md" });
+    expect(list.structuredContent.items.find((x: { id: string }) => x.id === "d3")).toMatchObject({ status: "done", not_reached: { node: "route", branch: "support" } });
+    expect(list.structuredContent.items.find((x: { id: string }) => x.id === "d1").not_reached).toBeUndefined();
+    const one = await call(deps(f), "polpo_task_get", { id: "d2", activity: 0 });
+    expect(one.structuredContent.not_reached).toMatchObject({ node: "route", branch: "support", confidence: 0.81 });
+    expect(one.content[0].text).toMatch(/^d2 \[not reached\] Refund/);
+    expect(one.content[0].text).toContain("closed without running");
+  });
 
   it("polpo_mission_wait returns for a recurring mission once its run finished, with the run's outcome (live: it never settled)", async () => {
     const f = fakeInstance();

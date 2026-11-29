@@ -24,7 +24,8 @@ export interface PolpoEventMap {
   // Task lifecycle
   "task:created": { task: Task };
   /** `reason` is set when the status was forced (recovery, races, manual set). */
-  "task:transition": { taskId: string; from: TaskStatus; to: TaskStatus; task: Task; reason?: string } & EventOrigin;
+  /** skipped: a decision node closed it without running (Task.result.skipped). */
+  "task:transition": { taskId: string; from: TaskStatus; to: TaskStatus; task: Task; reason?: string; skipped?: boolean } & EventOrigin;
   /** Any change of a task's fields; `fields` names them (status changes are task:transition). */
   "task:updated": { taskId: string; task: Task; fields?: string[] } & EventOrigin;
   "task:removed": { taskId: string; title?: string; group?: string; missionId?: string } & EventOrigin;
@@ -32,6 +33,13 @@ export interface PolpoEventMap {
   "task:retried": { taskId: string; title: string } & EventOrigin;
   /** A running or waiting task was stopped on request. */
   "task:killed": { taskId: string; title: string; runId?: string; pid?: number } & EventOrigin;
+  /**
+   * A task was paused (a person, Polpo, or a blocking computer takeover nobody took): not scheduled
+   * until resumed; `runId`: the run it stopped (resuming continues it). `pausedBy` is who asked.
+   */
+  "task:paused": { taskId: string; title: string; from: TaskStatus; reason?: string; pausedBy?: string; runId?: string; takeover?: { requestId: string; computerId: string } } & EventOrigin;
+  /** A paused task was resumed: pending again; `continued`: its stopped run goes on as a continuation. */
+  "task:resumed": { taskId: string; title: string; continued: boolean; resumedBy?: string; message?: string; reason?: string; pausedMs?: number; takeover?: { requestId: string; computerId: string } } & EventOrigin;
   /** A task was failed on purpose (deadlock, manual force-fail). */
   "task:force-failed": { taskId: string; title: string; reason?: string } & EventOrigin;
   /** The agent produced new outcomes (files, text, media…) for a task. */
@@ -68,7 +76,7 @@ export interface PolpoEventMap {
 
   // Orchestrator lifecycle
   "orchestrator:started": { project: string; agents: string[] };
-  "orchestrator:tick": { pending: number; running: number; done: number; failed: number; queued: number };
+  "orchestrator:tick": { pending: number; running: number; done: number; failed: number; queued: number; paused?: number };
   "orchestrator:deadlock": { taskIds: string[] };
   "orchestrator:shutdown": Record<string, never>;
   /** Graceful shutdown started: `activeRuns` agents are still running. */
@@ -207,6 +215,10 @@ export interface PolpoEventMap {
   "artifact:changed": { artifactId: string; action: "created" | "updated" | "deleted"; type: string; title: string; timestamp: string };
   "data-view:changed": { viewId: string; action: "created" | "updated" | "deleted"; timestamp: string };
   "skill:changed": { scope: "agent" | "orchestrator"; action: "created" | "updated" | "deleted" | "installed" | "assigned" | "unassigned" | "indexed"; skillName?: string; agentName?: string; timestamp: string };
+  /** A skill version was published to production (a draft published, or a change applied directly). */
+  "skill:published": { scope: "agent" | "orchestrator"; skillName: string; global?: boolean; version: string; versionNumber: number; previous?: string; bump?: string; author: string; note?: string; direct?: boolean; timestamp: string };
+  /** A skill's production was rolled back to an earlier version. */
+  "skill:rolled-back": { scope: "agent" | "orchestrator"; skillName: string; global?: boolean; from?: string; to: string; versionNumber: number; author: string; note?: string; timestamp: string };
   "token-usage:recorded": { timestamp: string };
 
   // Notifications
@@ -270,7 +282,7 @@ export interface PolpoEventMap {
   "sandbox:destroyed": { workspaceId: string; provider: string; durationMs: number; reason: "done" | "idle" | "error" | "shutdown" | "expired" | "orphan"; remoteId?: string; outcome?: "pooled" | "destroyed" | "shared" | "kept"; runningMs?: number; agentName?: string; taskId?: string; sessionId?: string };
   /** open Polpo's volume.* events: attached, written back (checkpoint or end), revision conflict. */
   "sandbox:volume": { workspaceId: string; provider: string; step: "prepared" | "checkpointed" | "finalized" | "conflict"; name: string; revision?: number; message?: string; agentName?: string; taskId?: string; sessionId?: string };
-  "storage:changed": { name: string; action: "created" | "updated" | "deleted" | "mounted" | "unmounted" | "mount-failed"; error?: string } & EventOrigin;
+  "storage:changed": { name: string; action: "created" | "updated" | "deleted" | "mounted" | "unmounted" | "mount-failed" | "direct"; error?: string } & EventOrigin;
   /** A connector (MCP server) was added, changed, removed, or its connection status changed. */
   "connector:changed": import("./connectors.js").ConnectorChangedEvent & EventOrigin;
   /** A hosted MCP server changed: created, draft, published, deployed, settings, tests, pending (approval), deleted. */
@@ -289,6 +301,33 @@ export interface PolpoEventMap {
     notice?: string;
   } & EventOrigin;
   /**
+   * Who holds a computer's desktop (its live view): a person took control or gave it back, an
+   * agent asked a person to take over (request_computer_takeover: a login, 2FA, CAPTCHA), the
+   * request timed out or was cancelled, the desktop started or stopped. Never carries the VNC
+   * password or anything the person typed.
+   */
+  "computer:takeover": {
+    id: string;
+    /** parked: a hard (blocking) request nobody took in time: its task was paused, the request stays open. */
+    action: "requested" | "taken" | "released" | "timeout" | "cancelled" | "parked" | "desktop-started" | "desktop-stopped";
+    /** Who holds control now. */
+    holder: "agent" | "person";
+    /** The person (member email, or "someone" without member sign-in). */
+    person?: string;
+    requestId?: string;
+    agent?: string;
+    reason?: string;
+    url?: string;
+    /** The person's note to the agent (release). */
+    note?: string;
+    taskId?: string;
+    sessionId?: string;
+    /** soft (optional help: the agent goes on without it) or hard (blocking: its task pauses when the wait ends). */
+    level?: "soft" | "hard";
+    /** When the agent stops waiting (requested). */
+    expiresAt?: string;
+  } & EventOrigin;
+  /**
    * A computer provider's webhook delivery (Daytona, E2B) was recorded in its event log
    * (`action: "recorded"`), or Polpo finished applying it (`"updated"`: the computer's status change).
    */
@@ -301,6 +340,20 @@ export interface PolpoEventMap {
     eventType?: string;
     computerId?: string;
   };
+  /**
+   * A computer image (the registry in .polpo/computer-images) was created, its draft saved, a
+   * version published, production rolled back, a version restored, the draft discarded, the image
+   * deleted, or a build of a version for a provider changed status (queued, building, ready, failed).
+   */
+  "computer-image:changed": {
+    id: string;
+    action: "created" | "draft" | "published" | "rolled-back" | "restored" | "discarded" | "deleted" | "build";
+    /** The version (semver) published, rolled back to, restored or built. */
+    version?: string;
+    /** build: where (daytona-v2, daytona-v0, e2b) and the build's status. */
+    target?: string;
+    status?: "queued" | "building" | "ready" | "failed";
+  } & EventOrigin;
 
   /** A trigger (POST /hooks/{id}) was created, changed, deleted, or its secret rotated / HMAC secret set. */
   "trigger:changed": {
@@ -375,6 +428,8 @@ export interface PolpoEventMap {
     status: "deciding" | "decided" | "awaiting";
     branch?: string | null;
     suggested?: string | null;
+    /** The node's branches (on "awaiting"): what a person can choose from. */
+    branches?: string[];
     decidedBy?: string;
     decisionId?: string;
     reason?: string;
@@ -396,6 +451,35 @@ export interface PolpoEventMap {
     status: "ok" | "error";
     error?: string;
   };
+  /**
+   * A budget reached one of its alert thresholds (settings.costs.thresholds, default 80% and 100%):
+   * the instance's monthly budget (metered spend this month) or a mission's (Mission.budgetUsd).
+   * Each threshold fires once per budget and period (a month, or the mission's budget value).
+   */
+  "costs:budget-threshold": {
+    scope: "instance" | "mission";
+    /** The threshold reached, a fraction of the budget (0.8, 1). */
+    threshold: number;
+    spentUsd: number;
+    budgetUsd: number;
+    /** spent / budget. */
+    used: number;
+    /** instance: the month, YYYY-MM. */
+    period?: string;
+    missionId?: string;
+    name?: string;
+  };
+  /** An external cost was reported (an API call, a lookup, a generated asset...) by an agent, a script or a person. */
+  "costs:reported": {
+    id: string;
+    source: string;
+    amountUsd: number;
+    estimated?: boolean;
+    taskId?: string;
+    missionId?: string;
+    agent?: string;
+    reportedBy?: string;
+  } & EventOrigin;
   /** A mission's image node is generating, made its image, or failed. */
   "media:node": {
     group: string;
@@ -420,6 +504,19 @@ export interface PolpoEventMap {
     contact?: string;
     error?: string;
     pricingCategory?: string;
+  };
+  /**
+   * A structured WhatsApp Business event: a flow completed, an order, a payment, a button or list
+   * reply, an address, a call permission answer, a reaction, a marketing preference, an account
+   * update (quality, name review, templates, capabilities). `data` is the structured content.
+   */
+  "channel:wabiz-event": {
+    channel: string;
+    kind: string;
+    /** The contact, masked (39•••••567). */
+    contact?: string;
+    messageId?: string;
+    data: Record<string, unknown>;
   };
   /** A WhatsApp Business webhook delivery was recorded in the channel's event log, or its processing finished. */
   "channel:webhook": {
