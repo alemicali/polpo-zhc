@@ -191,6 +191,23 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 /** Days of orchestrator event logs kept when settings.logRetentionDays is not set. */
 const DEFAULT_LOG_RETENTION_DAYS = 30;
 
+/** polpo.json as text (undefined when it can't be read). */
+function readConfigText(path: string): string | undefined {
+  try { return readFileSync(path, "utf-8"); } catch { return undefined; }
+}
+
+/** The config's parts a reload can change, each serialized: "providers" and "settings.<key>". */
+export function configSections(config: PolpoConfig | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!config) return out;
+  const providers = config.providers && Object.keys(config.providers).length > 0 ? config.providers : null;
+  out.set("providers", JSON.stringify(providers));
+  for (const [key, value] of Object.entries(config.settings ?? {})) {
+    if (value !== undefined) out.set(`settings.${key}`, JSON.stringify(value));
+  }
+  return out;
+}
+
 function supportsBackgroundWaits(store: TaskControlStore): store is TaskControlStore & BackgroundWaitStore {
   return typeof store.createBackgroundWait === "function"
     && typeof store.getBackgroundWait === "function"
@@ -288,6 +305,10 @@ export class Orchestrator extends TypedEmitter {
   private contextCheckpointStore?: ContextCheckpointStore;
   private configWatcher?: FSWatcher;
   private configReloadTimer?: ReturnType<typeof setTimeout>;
+  /** polpo.json as last applied (the watcher skips a change event when the file still reads the same). */
+  private loadedConfigText?: string;
+  /** Reloads run one at a time (a save's reload and the watcher's never overlap). */
+  private reloadQueue: Promise<unknown> = Promise.resolve();
   private logRetentionTimer?: ReturnType<typeof setTimeout>;
   private vaultStore?: VaultStore;
   private playbookStore!: PlaybookStore;
@@ -1658,12 +1679,16 @@ export class Orchestrator extends TypedEmitter {
   private startConfigWatcher(): void {
     const configPath = join(this.polpoDir, "polpo.json");
     if (!existsSync(configPath)) return;
+    this.loadedConfigText ??= readConfigText(configPath);
 
     try {
       this.configWatcher = watch(configPath, () => {
         // Debounce: wait 500ms after the last change event
         if (this.configReloadTimer) clearTimeout(this.configReloadTimer);
         this.configReloadTimer = setTimeout(() => {
+          // A save through the API already reloaded (and announced) this content: reloading it
+          // again would restart every subsystem and send the dashboards a second config:reloaded.
+          if (readConfigText(configPath) === this.loadedConfigText) return;
           this.emit("log", { level: "info", message: "[watch] polpo.json changed on disk — auto-reloading config" });
           this.reloadConfig().catch(() => {});
         }, 500);
@@ -2892,11 +2917,20 @@ export class Orchestrator extends TypedEmitter {
    * Returns `true` if the config was successfully reloaded.
    */
   async reloadConfig(): Promise<boolean> {
+    const run = this.reloadQueue.then(() => this.reloadConfigNow(), () => this.reloadConfigNow());
+    this.reloadQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async reloadConfigNow(): Promise<boolean> {
+    const configText = readConfigText(join(this.polpoDir, "polpo.json"));
     const polpoConfig = loadPolpoConfig(this.polpoDir);
     if (!polpoConfig) {
       this.emit("log", { level: "warn", message: "[reload] polpo.json not found or unparseable — skipping reload" });
       return false;
     }
+    this.loadedConfigText = configText;
+    const before = configSections(this.config);
 
     this.emit("log", { level: "info", message: "[reload] Reloading configuration..." });
 
@@ -3056,7 +3090,10 @@ export class Orchestrator extends TypedEmitter {
     this.engine.setEscalationManager(this.escalationMgr);
 
     this.emit("log", { level: "info", message: "[reload] Configuration reloaded successfully" });
-    this.emit("config:reloaded", { timestamp: new Date().toISOString() });
+    // what changed (settings.<key>, providers): the dashboards refresh only what depends on it
+    const after = configSections(this.config);
+    const changed = [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k)).sort();
+    this.emit("config:reloaded", { timestamp: new Date().toISOString(), changed });
     return true;
   }
 

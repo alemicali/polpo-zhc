@@ -2563,6 +2563,24 @@ function inferProjectNameFromConfig(value: unknown): string | null {
   return null;
 }
 
+function sameProjectInfo(a: ProjectInfo | null, b: ProjectInfo): boolean {
+  return !!a && a.project === b.project && a.version === b.version
+    && JSON.stringify(a.branding ?? {}) === JSON.stringify(b.branding ?? {});
+}
+
+/** The parts of the config a reload can change that the project info shows (branding, orchestrator name). */
+const PROJECT_INFO_SECTIONS = new Set(["settings.branding", "settings.orchestratorName"]);
+
+/**
+ * Does a config:reloaded event change the project info? Its `changed` list says which parts of the
+ * config changed; a server that doesn't send one (older) is answered with a refresh.
+ */
+export function configChangeAffectsProjectInfo(data: unknown): boolean {
+  const changed = (data as { changed?: unknown } | null | undefined)?.changed;
+  if (!Array.isArray(changed)) return true;
+  return changed.some((part) => typeof part === "string" && PROJECT_INFO_SECTIONS.has(part));
+}
+
 function loadProjectInfo(client: ReturnType<typeof usePolpo>["client"], force = false): Promise<ProjectInfo | null> {
   const key = client as object;
   if (force) projectInfoCache.delete(key);
@@ -2607,7 +2625,8 @@ export function useProjectInfo() {
   // State is only updated in the promise callback (never synchronously), so
   // effects can trigger a refresh.
   const refresh = useCallback((force = false) => loadProjectInfo(client, force).then((value) => {
-    if (value) setInfo(value);
+    // same project, version and branding: keep the object (the header and sidebar don't re-render)
+    if (value) setInfo((prev) => (sameProjectInfo(prev, value) ? prev : value));
     setLoading(false);
   }), [client]);
 
@@ -2626,13 +2645,16 @@ export function useProjectInfo() {
     };
   }, [client, refresh]);
 
-  const latestConfigEventId = configEvents.at(-1)?.id;
+  const latestConfigEvent = configEvents.at(-1);
+  const latestConfigEventId = latestConfigEvent?.id;
   const handledConfigEventRef = useRef(latestConfigEventId);
   useEffect(() => {
     if (!latestConfigEventId || handledConfigEventRef.current === latestConfigEventId) return;
     handledConfigEventRef.current = latestConfigEventId;
+    // a settings save elsewhere (a CLI account, a harness, the sandbox) doesn't touch the project info
+    if (!configChangeAffectsProjectInfo(latestConfigEvent?.data)) return;
     void refresh(true);
-  }, [latestConfigEventId, refresh]);
+  }, [latestConfigEventId, latestConfigEvent, refresh]);
 
   return { info, loading };
 }
