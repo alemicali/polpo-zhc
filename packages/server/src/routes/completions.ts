@@ -489,9 +489,19 @@ export interface CliChatTurnResult {
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; totalTokens: number };
 }
 
-/** An agent's chat on the CLI engine: one turn of the official program, its conversation resumed per chat session. */
+/**
+ * An agent's chat on its own engine: one turn of the official program (CLI engine), or of its
+ * harness (Claude Code / Codex / OpenCode) when another agent asks it something; its conversation
+ * resumed per chat session.
+ */
 export interface CliChatRunner {
-  readonly cli: "claude" | "codex";
+  /** The CLI engine's program (its usage is recorded here, at no cost: the plan pays). */
+  readonly cli?: "claude" | "codex";
+  /**
+   * The harness engine's runtime ("claude-code", "codex", "opencode"): the runner records its own
+   * usage and cost on the agent (harness session), so nothing is recorded here.
+   */
+  readonly harness?: string;
   turn(o: {
     sessionId: string | null;
     prompt: string;
@@ -512,8 +522,12 @@ export interface CliChatRunner {
 }
 
 export interface CompletionRouteDeps {
-  /** Agents on the CLI engine (agent.engine { type: "cli" }): their chats run the official program. */
-  cliChat?: (agentConfig: any) => CliChatRunner | undefined;
+  /**
+   * Agents on the CLI engine (agent.engine { type: "cli" }): their chats run the official program.
+   * Agents on a harness answer other agents (a turn with an agent chain: ask_agent, message_agent,
+   * escalate) on their harness. Undefined: the turn runs on Polpo's engine.
+   */
+  cliChat?: (agentConfig: any, context?: { chain: string[] }) => CliChatRunner | undefined;
   /** What a messaging channel can do, for turns that come from one (internal x-polpo-chat-origin). */
   channelTurnPrompt?: (origin: ConversationCheckTarget) => string | undefined;
   getAgents: () => Promise<any[]>;
@@ -745,7 +759,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
         return c.json({ error: { message: `Agent "${body.agent}" not found`, type: "invalid_request_error", code: "agent_not_found" } }, 404);
       }
 
-      cliRunner = deps.cliChat?.(agentConfig);
+      cliRunner = deps.cliChat?.(agentConfig, { chain });
       agentCompactionSettings = agentConfig.compaction;
       progressiveMode = progressiveModeFor(agentConfig, toolsSettings);
       deferrableGroups = AGENT_TOOL_GROUPS;
@@ -973,7 +987,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
     // reasoning, tool calls, steers, previews of messages to send.
     if (cliRunner) {
       if (body.compact) {
-        return c.json({ error: { message: "This agent runs on the CLI engine: the CLI manages its own context (no manual compaction)", type: "invalid_request_error", code: "cli_engine" } }, 400);
+        return c.json({ error: { message: `This agent runs on ${cliRunner.harness ? "its harness" : "the CLI engine"}: it manages its own context (no manual compaction)`, type: "invalid_request_error", code: "cli_engine" } }, 400);
       }
       const member = (() => { const v = c.get("polpoUserEmail" as never) as unknown; return typeof v === "string" && v ? v.toLowerCase() : undefined; })();
       const textOf = (content: unknown): string => typeof content === "string"
@@ -989,11 +1003,13 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
           sessionId, prompt: cliPrompt, history: history.slice(-20).join("\n\n").slice(-20_000), isFirstTurn,
           ...(member ? { member } : {}), ...(origin ? { origin } : {}), ...o,
         });
+      const engineLabel = cliRunner.harness ?? `${cliRunner.cli ?? "cli"}-cli`;
       const recordCliUsage = async (u: CliChatTurnResult["usage"], model: string | undefined) => {
-        if (!u || !deps.recordTokenUsage) return;
+        // a harness runner records its own usage and cost (on the agent's harness session)
+        if (!u || !deps.recordTokenUsage || cliRunner!.harness) return;
         try {
           await deps.recordTokenUsage({
-            timestamp: new Date().toISOString(), source: "agent_chat", provider: `${cliRunner!.cli}-cli`, model: model ?? cliRunner!.cli, sessionId: sessionId ?? undefined,
+            timestamp: new Date().toISOString(), source: "agent_chat", provider: engineLabel, model: model ?? cliRunner!.cli ?? engineLabel, sessionId: sessionId ?? undefined,
             inputTokens: u.inputTokens, outputTokens: u.outputTokens, cacheReadTokens: u.cacheReadTokens, cacheWriteTokens: u.cacheWriteTokens, totalTokens: u.totalTokens, cost: 0,
           });
         } catch { /* metrics never fail the chat */ }
@@ -1021,8 +1037,12 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
         const segmentsAccum: MessageSegment[] = [];
         let finalText = "";
         let turnOutcome: TurnOutcome = "completed";
+        // the caller gives up (ask_agent's time limit): the turn stops
+        const ac = new AbortController();
+        const reqSignal = c.req.raw.signal;
+        const onGone = () => ac.abort();
         try {
-          const ac = new AbortController();
+          if (reqSignal?.aborted) ac.abort(); else reqSignal?.addEventListener("abort", onGone, { once: true });
           const r = await runTurn({
             signal: ac.signal,
             onEvent: (e) => {
@@ -1036,7 +1056,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
           if (!finalText && r.text) { finalText = r.text; appendTextSegment(segmentsAccum, r.text); }
           await recordCliUsage(r.usage, r.model);
           return c.json({
-            id: completionId, object: "chat.completion", created: Math.floor(Date.now() / 1000), model: r.model ?? `${cliRunner.cli}-cli`,
+            id: completionId, object: "chat.completion", created: Math.floor(Date.now() / 1000), model: r.model ?? engineLabel,
             choices: [{ index: 0, message: { role: "assistant", content: finalText }, finish_reason: "stop" }],
             usage: { prompt_tokens: r.usage?.inputTokens ?? 0, completion_tokens: r.usage?.outputTokens ?? 0, total_tokens: (r.usage?.inputTokens ?? 0) + (r.usage?.outputTokens ?? 0) },
           });
@@ -1044,6 +1064,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
           turnOutcome = "error";
           return c.json({ error: { message: (err as Error).message, type: "server_error", code: "cli_engine_failed" } }, 502 as any);
         } finally {
+          reqSignal?.removeEventListener("abort", onGone);
           if (sessionStore && sessionId && assistantMsgId) {
             await persistAssistantMessage(sessionStore, sessionId, assistantMsgId, finalText, redactVaultToolCalls(toolCallsAccum), segmentsAccum).catch(() => undefined);
             deps.emit("message:added", { sessionId, messageId: assistantMsgId, role: "assistant" });

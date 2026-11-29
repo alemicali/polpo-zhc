@@ -53,8 +53,23 @@ export interface HarnessSessionStatus {
   costUsd: number;
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
   lastError?: string;
+  /** A chat answering another agent: who asked last (an agent's name, "polpo"). */
+  caller?: string;
+  /** Chat sessions: the latest turns' cost, one line per turn (the costs page dates each one). */
+  turnLog?: HarnessChatTurnCost[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** One chat turn's cost on its harness session. */
+export interface HarnessChatTurnCost {
+  at: string;
+  /** USD; absent when the turn's cost is unknown (tokens without a price). */
+  usd?: number;
+  tokens: number;
+  /** Who asked (an agent's name, "polpo"). */
+  caller?: string;
+  model?: string;
 }
 
 export function harnessSessionKey(o: { scope: "task"; taskId: string } | { scope: "chat"; agent: string; chatSessionId: string }): string {

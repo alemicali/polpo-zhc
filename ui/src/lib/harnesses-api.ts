@@ -210,6 +210,8 @@ export interface HarnessSession {
   costUsd: number;
   tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number };
   chatSessionId?: string;
+  /** A chat answering other agents (ask_agent): who asked last. */
+  caller?: string;
   lastError?: string;
   createdAt?: string;
   updatedAt: string;

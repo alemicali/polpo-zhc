@@ -12,7 +12,7 @@ alerts. The same numbers are on the REST API, the MCP server (with a card), Polp
 |---|---|---|
 | **Task runs** | every recorded run of every task (`Task.runs`): the harness runtime's estimate (`harnessUsd`: Claude Code, Codex, OpenCode) or the model cost the provider reports (`modelUsd`: Polpo's engine) — the same numbers a task's and a mission's cost add up. A task keeps its last 20 runs; the dropped runs' harness cost comes back from the token-usage records. | metered (`runtime-estimate` runs are flagged as estimates) |
 | **Chats and other model calls** | token-usage records: Polpo's chat, agent chats, background waits, search answers, decisions | metered |
-| **Harness chat sessions** | a Claude Code / Codex chat's session cost, when no token-usage record already priced that chat | metered |
+| **Harness chat sessions** | a Claude Code / Codex / OpenCode chat's cost, when no token-usage record already priced that chat: one entry per logged turn (an agent answering `ask_agent` / `message_agent` / `escalate`, with `caller` = the asker), else the session's total at its last turn | metered |
 | **Media** | the media log: every image request with its cost and who asked (an agent's task, a mission's image node…). The log keeps its latest requests only (`settings.media` retention). | metered |
 | **External services** | reported costs (below) | metered (flagged when reported as estimates) |
 | **Subscriptions** | runs and chats on a person's plan: Codex signed in with ChatGPT (costSource `subscription`), Claude Code / Codex CLI accounts | tokens + an **estimated list-price equivalent**, never in the metered spend |
