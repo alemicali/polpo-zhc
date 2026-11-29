@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { BrandIcon } from "@/components/shared/brand-icon";
 import { VaultRefPicker } from "@/components/vault/vault-ref-picker";
 import { CliAccountStatusBadge } from "@/components/config/cli-accounts-section";
+import { ProviderOptionsField } from "@/components/shared/provider-options-field";
 import {
   CLI_NAMES, isCliEngine, OPENCODE_AUTH_LABELS, OPENCODE_PROVIDERS, openCodeModelExample,
   type OpenCodeAuth, type OpenCodeEngineSetting, type OpenCodeProviderId, type GatewayFormat,
@@ -191,6 +192,14 @@ function OpenCodeUpstreamFields({ value, onChange }: { value: OpenCodeEngineSett
             }}
             placeholder={value.auth === "ai-gateway" ? "AI Gateway key (vault)" : "Key (vault)"} aria-label="OpenCode upstream key" />
         </div>
+      )}
+      {value && (
+        <ProviderOptionsField className="w-full max-w-md text-xs" value={value.providerOptions} testId="agent-opencode-provider-options"
+          label="Own upstream · provider options (JSON)"
+          onChange={(providerOptions) => {
+            const { providerOptions: _drop, ...rest } = value;
+            onChange({ ...rest, ...(providerOptions ? { providerOptions } : {}) });
+          }} />
       )}
     </>
   );

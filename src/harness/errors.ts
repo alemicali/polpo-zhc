@@ -52,6 +52,21 @@ const AUTH = /authentication failed|authentication_error|invalid (?:x-)?api[ -]?
 
 const BUDGET = /budget|max_budget|spend limit/i;
 
+/**
+ * The upstream refused the request for money: HTTP 402, a key's budget (Vercel AI Gateway: "API key
+ * budget exceeded"), no credits or quota left. Not the engine's own maxBudgetUsd stop.
+ */
+const UPSTREAM_BUDGET = /(?:status(?:Code)?|code|HTTP(?:\/[\d.]+)?|API Error)["'\s:=]*402\b|^402\b|payment required|insufficient[_ -]?(?:credits?|funds|balance|quota)|credit balance is too low|out of credits|no credits|api key budget|key budget|budget (?:has been )?exceeded|exceeded your current quota|quota exceeded/i;
+
+/** The upstream's own words in an error ("message": "…" in a JSON body, else the text without error prefixes). */
+function upstreamMessage(text: string): string {
+  const m = text.match(/"message"\s*:\s*"((?:[^"\\]|\\.){1,300})"/);
+  if (m) {
+    try { return JSON.parse(`"${m[1]}"`) as string; } catch { return m[1]!; }
+  }
+  return text.replace(/^(?:[A-Za-z_]*Error:\s*)+/, "").replace(/^(?:API Error:\s*)?(?:402\s*)?/i, "").trim().slice(0, 300) || text.slice(0, 300);
+}
+
 /** The provider's model id in an error ("API Error: 403 anthropic.claude-sonnet-5-5 is not available …"). */
 function modelInError(raw: string): string | undefined {
   return raw.match(/\b((?:[a-z]{2,6}\.)?(?:anthropic|moonshotai|zai|qwen|deepseek|meta|mistral|openai)\.[a-z0-9.:-]+|claude-[a-z0-9.:-]+|gpt-[a-z0-9.:-]+)\b/i)?.[1]?.replace(/[.:]+$/, "");
@@ -61,7 +76,7 @@ function modelInError(raw: string): string | undefined {
  * An error message from a harness, labelled: model access and authentication errors say what to
  * change (and are not retryable); anything else is kept as it is.
  */
-export function classifyHarnessError(raw: string, o: { harnessName: string; provider?: HarnessProvider; providerLabel?: string; model?: string }): HarnessFailure {
+export function classifyHarnessError(raw: string, o: { harnessName: string; provider?: HarnessProvider; providerLabel?: string; model?: string; maxBudgetUsd?: number }): HarnessFailure {
   const text = raw.trim() || "unknown error";
   const provider = o.providerLabel ?? (o.provider ? PROVIDER_LABEL[o.provider] : o.harnessName);
   const model = o.model ?? modelInError(text);
@@ -80,7 +95,19 @@ export function classifyHarnessError(raw: string, o: { harnessName: string; prov
       retryable: false,
     };
   }
-  if (BUDGET.test(text)) return { message: `${o.harnessName} reached its spend limit (engine maxBudgetUsd): ${text}`, retryable: true };
+  // the upstream's budget or credits (a 402, a gateway key's budget): a re-run fails the same way.
+  // The engine's own maxBudgetUsd stop only when the agent has one and the upstream did not refuse.
+  if (UPSTREAM_BUDGET.test(text) || (BUDGET.test(text) && !o.maxBudgetUsd)) {
+    const fix = /vercel ai gateway/i.test(provider)
+      ? "raise it in AI Gateway → Budgets (Vercel dashboard), add credits, or use another key"
+      : "add credits or raise the key's budget at the provider, or use another key";
+    const own = upstreamMessage(text);
+    return {
+      message: `${provider}: ${own} — ${fix} (the vault entry of Settings → Harnesses or the agent's engine).${own === text ? "" : ` ${o.harnessName}: ${text}`}`,
+      retryable: false,
+    };
+  }
+  if (BUDGET.test(text)) return { message: `${o.harnessName} reached its spend limit (engine maxBudgetUsd $${o.maxBudgetUsd}): ${text}`, retryable: true };
   return { message: `${o.harnessName}: ${text}`, retryable: true };
 }
 

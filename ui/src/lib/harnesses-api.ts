@@ -124,7 +124,11 @@ export function isCliEngine(e: unknown): e is AgentCliEngine {
 
 export interface ClaudeCodeSetting { auth: ClaudeCodeAuth; credentialRef?: VaultRef; gateway?: HarnessGateway; bedrock?: { region: string }; vertex?: { region: string; projectId: string }; model?: string }
 export interface CodexSetting { auth: CodexAuth; credentialRef?: VaultRef; gateway?: HarnessGateway; model?: string }
-export interface OpenCodeSetting { auth: OpenCodeAuth; provider?: OpenCodeProviderId; credentialRef?: VaultRef; gateway?: HarnessGateway; bedrock?: { region: string }; model?: string }
+export interface OpenCodeSetting {
+  auth: OpenCodeAuth; provider?: OpenCodeProviderId; credentialRef?: VaultRef; gateway?: HarnessGateway; bedrock?: { region: string }; model?: string;
+  /** The model's AI SDK providerOptions (OpenCode sends them on every request), e.g. { gateway: { only: ["moonshotai"] } }. */
+  providerOptions?: Record<string, unknown>;
+}
 
 export interface HarnessItem {
   id: HarnessId;
@@ -418,6 +422,7 @@ export function cleanHarnessSettings(form: HarnessesSettings): HarnessesSettings
     if (oc.auth !== "bedrock") delete oc.bedrock;
     if (oc.auth !== "api-key") delete oc.provider;
     if (!oc.model) delete oc.model;
+    if (!oc.providerOptions || !Object.keys(oc.providerOptions).length) delete oc.providerOptions;
     if (isGatewayAuth(oc.auth) ? !oc.gateway : !oc.credentialRef) delete out.opencode; else out.opencode = oc;
   }
   return out;

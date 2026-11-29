@@ -103,6 +103,11 @@ export interface OpenCodeProviderPlan {
   region?: string;
   /** Write the base URL even when nothing is relayed (gateways). */
   explicitBaseUrl: boolean;
+  /**
+   * The model's options (settings providerOptions): written as provider.<id>.models.<model>.options,
+   * which OpenCode merges into every request's AI SDK providerOptions (ProviderTransform.providerOptions).
+   */
+  providerOptions?: Record<string, unknown>;
 }
 
 /** Claude subscription OAuth tokens (Pro/Max): refused by policy. */
@@ -187,6 +192,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
   const modelId = openCodeModelId(rawModel, provider);
   const model = `${provider}/${modelId}`;
   const what = `OpenCode (${refWhere})`;
+  const modelOptions = h.providerOptions ? { providerOptions: structuredClone(h.providerOptions) } : {};
 
   if (h.auth === "api-key") {
     const p = OPENCODE_PROVIDERS[h.provider!];
@@ -196,7 +202,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
       auth: {}, env: {}, secrets: [key], files: [], model,
       provider: h.provider === "anthropic" ? "anthropic" : h.provider === "openai" ? "openai" : "other", providerLabel: p.name,
       route: { format: p.format, mode: "direct", upstream: p.baseUrl, key, headers: {} },
-      openCode: { provider, modelId, sends: sendsOf(p.format), keyHeader: p.keyHeader, keyOption: "apiKey", explicitBaseUrl: false },
+      openCode: { provider, modelId, sends: sendsOf(p.format), keyHeader: p.keyHeader, keyOption: "apiKey", explicitBaseUrl: false, ...modelOptions },
     };
   }
 
@@ -216,7 +222,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
       auth: {}, env: {}, secrets: [bearer], files: [], model, provider: "bedrock", providerLabel: "Bedrock",
       cloud: { kind: "bedrock", region, bearer },
       route: { format: "bedrock", mode: "direct", upstream, key: bearer, headers: {} },
-      openCode: { provider, modelId, sends: "bearer", keyHeader: "bearer", keyOption: "apiKey", region, explicitBaseUrl: false },
+      openCode: { provider, modelId, sends: "bearer", keyHeader: "bearer", keyOption: "apiKey", region, explicitBaseUrl: false, ...modelOptions },
     };
   }
 
@@ -233,7 +239,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
     return {
       auth: {}, env: {}, secrets, files: [], model, provider: "other", providerLabel: "Vercel AI Gateway",
       route: { format: "ai-gateway", mode: "ai-gateway", upstream: `${base}/v1/ai`, ...(key ? { key } : {}), headers },
-      openCode: { provider, modelId, sends: "bearer", keyHeader: "bearer", keyOption: "apiKey", explicitBaseUrl: true },
+      openCode: { provider, modelId, sends: "bearer", keyHeader: "bearer", keyOption: "apiKey", explicitBaseUrl: true, ...modelOptions },
     };
   }
   const format = g!.format ?? "openai-chat";
@@ -247,6 +253,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
     openCode: {
       provider, modelId, sends, keyHeader: scheme === "none" ? "none" : scheme, keyOption, explicitBaseUrl: true, name: "Polpo gateway",
       npm: format === "anthropic" ? "@ai-sdk/anthropic" : format === "openai-responses" ? "@ai-sdk/openai" : "@ai-sdk/openai-compatible",
+      ...modelOptions,
     },
   };
 }
@@ -293,8 +300,12 @@ function brokeredOpenCodeAuth(a: ResolvedHarnessAuth, mode: HarnessBrokering, re
         ...(oc.npm ? { npm: oc.npm } : {}),
         ...(oc.name ? { name: oc.name } : {}),
         options,
-        // listed: a model OpenCode's catalog does not know yet still resolves (catalog data is kept)
-        models: { [oc.modelId]: {} },
+        // listed: a model OpenCode's catalog does not know yet still resolves (catalog data is kept).
+        // options: OpenCode merges a model's options into the request's AI SDK providerOptions
+        // (session/llm/request.ts → ProviderTransform.providerOptions): with @ai-sdk/gateway the
+        // "gateway" key is kept as it is (providerOptions.gateway.only…), other keys go under the
+        // model's upstream slug; @ai-sdk/openai-compatible merges them into the request body.
+        models: { [oc.modelId]: oc.providerOptions ? { options: structuredClone(oc.providerOptions) } : {} },
       },
     },
   };

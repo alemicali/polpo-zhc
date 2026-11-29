@@ -293,6 +293,12 @@ export interface OpenCodeEngineSettings {
     pricing?: { neuronUsdPer1k?: number; models?: Record<string, { inputPerM: number; outputPerM: number; cacheReadPerM?: number; cacheWritePerM?: number }> };
   };
   bedrock?: { region: string };
+  /**
+   * The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, at most
+   * 4 KB, no secrets). Vercel AI Gateway: `{ gateway: { only: ["moonshotai"] } }` (also order,
+   * models…); an OpenAI-compatible gateway: its keys are merged into the request body.
+   */
+  providerOptions?: Record<string, unknown>;
 }
 
 /** An agent's harness engine (agent.engine { harness }): Claude Code, Codex or OpenCode in its computer. */
