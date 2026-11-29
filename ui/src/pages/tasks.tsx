@@ -84,6 +84,20 @@ import type {
 import { TimeRangeFilter } from "@/components/shared/time-range-filter";
 import { getTimeRangeLabel } from "@/lib/time-filter";
 
+// ── Slim rows ──
+// The list loads the slim projection (counts instead of the arrays); a task updated by a live
+// event is the full record. Both read the same here.
+
+/** An assessment's checks: the full record's list, or the slim row's count. */
+function checksCountOf(assessment: { checks?: readonly unknown[]; checksCount?: number }): number {
+  return assessment.checks?.length ?? assessment.checksCount ?? 0;
+}
+
+/** A task's expectations: the full record's list, or the slim row's count. */
+function expectationsCountOf(task: { expectations?: readonly unknown[]; expectationsCount?: number }): number {
+  return task.expectations?.length ?? task.expectationsCount ?? 0;
+}
+
 // ── Card settings context (avoids prop drilling) ──
 
 interface CardSettingsCtx {
@@ -225,7 +239,7 @@ const TaskRow = memo(function TaskRow({
             </div>
           </TooltipTrigger>
           <TooltipContent className="text-xs">
-            {assessment.passed ? "Passed" : "Failed"} — {assessment.checks.length} check{assessment.checks.length !== 1 ? "s" : ""}
+            {assessment.passed ? "Passed" : "Failed"} — {checksCountOf(assessment)} check{checksCountOf(assessment) !== 1 ? "s" : ""}
           </TooltipContent>
         </Tooltip>
       )}
@@ -617,7 +631,7 @@ const TaskCard = memo(function TaskCard({
                   </div>
                 </TooltipTrigger>
                 <TooltipContent className="text-xs">
-                  {assessment.passed ? "Passed" : "Failed"} — {assessment.checks.length} check{assessment.checks.length !== 1 ? "s" : ""}
+                  {assessment.passed ? "Passed" : "Failed"} — {checksCountOf(assessment)} check{checksCountOf(assessment) !== 1 ? "s" : ""}
                 </TooltipContent>
               </Tooltip>
             )}
@@ -640,9 +654,9 @@ const TaskCard = memo(function TaskCard({
               </span>
             )}
             {fields.cost && <TaskCostBadge cost={taskCostSummaryOf(task)} />}
-            {fields.expectations && task.expectations.length > 0 && !assessment && (
+            {fields.expectations && expectationsCountOf(task) > 0 && !assessment && (
               <span className="inline-flex items-center gap-0.5 text-micro text-muted-foreground">
-                <Wrench className="h-2.5 w-2.5" />{task.expectations.length}
+                <Wrench className="h-2.5 w-2.5" />{expectationsCountOf(task)}
               </span>
             )}
           </div>

@@ -419,6 +419,12 @@ export interface TaskSlim {
   notReached?: import("./task-skip.js").TaskSkip;
   /** Its runs get only part of the agent's tools. */
   toolScope?: TaskToolScope;
+  /** The task's priority (when set): the list's priority sort. */
+  priority?: number;
+  /** How many expectations it has (the full record's `expectations` are left out). */
+  expectationsCount?: number;
+  /** Paused: why, by whom, when (paused tasks only). */
+  pause?: TaskPause;
 }
 
 export interface TaskResult {
@@ -2201,6 +2207,7 @@ export interface Counts {
 }
 
 export interface TasksPageRequest {
+  /** Page size (default 50, max 500). */
   limit?: number;
   cursor?: string | null;
   q?: string;

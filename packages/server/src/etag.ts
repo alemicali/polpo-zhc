@@ -121,10 +121,15 @@ export function conditionalGet(opts: { match?: (path: string) => boolean } = {})
     if (!(res.headers.get("content-type") ?? "").includes("application/json")) return;
     const length = Number(res.headers.get("content-length") ?? "0");
     if (length > MAX_HASHED_BODY) return;
-    const text = await res.clone().text();
-    if (text.length > MAX_HASHED_BODY) return;
-    const etag = buildWeakETag(createHash("md5").update(text).digest("hex").slice(0, 20));
+    // read the body once, as bytes (no clone, no UTF-8 decode and re-encode), and send those bytes
+    const body = Buffer.from(await res.arrayBuffer());
     const headers = new Headers(res.headers);
+    if (body.length > MAX_HASHED_BODY) {
+      c.res = undefined;
+      c.res = new Response(body, { status: res.status, statusText: res.statusText, headers });
+      return;
+    }
+    const etag = buildWeakETag(createHash("md5").update(body).digest("hex").slice(0, 20));
     headers.set("ETag", etag);
     if (!headers.has("cache-control")) headers.set("Cache-Control", "private, must-revalidate");
     if (ifNoneMatchMatches(c.req.header("if-none-match"), etag)) {
@@ -135,6 +140,6 @@ export function conditionalGet(opts: { match?: (path: string) => boolean } = {})
       return;
     }
     c.res = undefined;
-    c.res = new Response(text, { status: res.status, statusText: res.statusText, headers });
+    c.res = new Response(body, { status: res.status, statusText: res.statusText, headers });
   };
 }

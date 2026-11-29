@@ -4,7 +4,7 @@ import { useStableValue } from "./use-stable-value.js";
 import type { Task, TaskSlim, TaskFacets, TasksPageRequest, TasksPageResponse } from "@polpo-ai/sdk";
 
 export interface UseTasksInfiniteOpts {
-  /** Page size. Default 50, capped at 200 server-side. */
+  /** Page size. Default 50, capped at 500 server-side. */
   limit?: number;
   /** Full-text search string. Auto-debounced 300ms before firing. */
   q?: string;
@@ -51,6 +51,36 @@ export interface UseTasksInfiniteReturn<T = Task | TaskSlim> {
   refresh: () => Promise<void>;
   /** Last fetch error, if any. */
   error: Error | null;
+}
+
+/** The counts re-read waits this long after the first change (later changes ride along). */
+const COUNTS_DEBOUNCE_MS = 1000;
+/** ...and goes out at most this often while tasks keep changing. */
+const COUNTS_MIN_INTERVAL_MS = 3000;
+
+/**
+ * Can this store change move the list's aggregates? A new or removed task, a status / group /
+ * agent change (notReached comes with the move to done), a task entering the updatedSince window,
+ * a title or description change under a search. Progress on a running task (output, runs,
+ * activity) cannot.
+ */
+export function countsMayMove(
+  prev: ReadonlyMap<string, Task>,
+  next: ReadonlyMap<string, Task>,
+  opts: { q?: string; updatedSince?: string },
+): boolean {
+  if (prev.size !== next.size) return true;
+  const since = opts.updatedSince !== undefined ? Date.parse(opts.updatedSince) : NaN;
+  for (const [id, t] of next) {
+    const p = prev.get(id);
+    if (!p) return true;
+    if (p === t) continue;
+    if (p.status !== t.status || p.group !== t.group || p.assignTo !== t.assignTo) return true;
+    // a duration ("24h") is not resolved here: any change may cross it
+    if (opts.updatedSince !== undefined && (Number.isNaN(since) || !(Date.parse(p.updatedAt) >= since))) return true;
+    if (opts.q && (p.title !== t.title || p.description !== t.description)) return true;
+  }
+  return false;
 }
 
 /** A list filter as one string, so inline arrays do not change the hook's identity every render. */
@@ -108,6 +138,8 @@ export function useTasksInfinite<T = Task | TaskSlim>(
   // Latest-request guard — drops stale responses when the user types fast.
   const reqIdRef = useRef(0);
   const countsReqRef = useRef(0);
+  /** When the last request carrying the counts (a first page or a counts re-read) went out. */
+  const countsAtRef = useRef(0);
 
   const buildRequest = useCallback(
     (cur: string | null): TasksPageRequest => ({
@@ -134,7 +166,10 @@ export function useTasksInfinite<T = Task | TaskSlim>(
       try {
         // the aggregates come with the first page only: they describe the whole list
         const withCounts = stableOpts.counts && cur === null;
-        if (withCounts) ++countsReqRef.current;
+        if (withCounts) {
+          ++countsReqRef.current;
+          countsAtRef.current = Date.now();
+        }
         const page = (await client.getTasksPage({ ...buildRequest(cur), ...(withCounts ? { counts: true } : {}) })) as TasksPageResponse<T>;
         if (myReq !== reqIdRef.current) return; // stale response
         setTasks((prev) => (append ? [...prev, ...page.tasks] : page.tasks));
@@ -158,6 +193,7 @@ export function useTasksInfinite<T = Task | TaskSlim>(
   const fetchCounts = useCallback(async () => {
     if (!stableOpts.counts) return;
     const myReq = ++countsReqRef.current;
+    countsAtRef.current = Date.now();
     try {
       const page = await client.getTasksPage({ ...buildRequest(null), limit: 1, slim: true, counts: true });
       if (myReq !== countsReqRef.current) return;
@@ -191,19 +227,38 @@ export function useTasksInfinite<T = Task | TaskSlim>(
   // Live-merge SSE updates onto the loaded slice. The store fans out events
   // for task creates / updates / status changes — we patch in place when
   // the affected task is already loaded. The aggregates are re-read from the
-  // server (debounced) whenever the store's tasks change: a status change or a
-  // new task moves the counts even when the task is not on a loaded page.
+  // server only when a change can move them (a new or removed task, a status /
+  // group / agent change, a task entering the updatedSince window, a title or
+  // description change under a search): most task events are progress on a
+  // running task and leave every count as it is. The re-reads are coalesced: one
+  // request COUNTS_DEBOUNCE_MS after the first change covers every change until
+  // it goes out, at most one per COUNTS_MIN_INTERVAL_MS, and none when a first
+  // page (which carries the counts) went out meanwhile.
   const fetchCountsRef = useRef(fetchCounts);
   fetchCountsRef.current = fetchCounts;
+  const optsRef = useRef(stableOpts);
+  optsRef.current = stableOpts;
   useEffect(() => {
     let lastTasks = store.getSnapshot().tasks;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastRun = 0;
+    const scheduleCounts = () => {
+      if (timer) return; // the pending re-read covers this change too
+      const scheduledAt = Date.now();
+      const wait = Math.max(COUNTS_DEBOUNCE_MS, lastRun + COUNTS_MIN_INTERVAL_MS - scheduledAt);
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (countsAtRef.current >= scheduledAt) return; // a first page brought them already
+        lastRun = Date.now();
+        void fetchCountsRef.current();
+      }, wait);
+    };
     const unsubscribe = store.subscribe(() => {
       const snap = store.getSnapshot();
       if (snap.tasks !== lastTasks) {
+        const prevTasks = lastTasks;
         lastTasks = snap.tasks;
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => void fetchCountsRef.current(), 1000);
+        if (optsRef.current.counts && countsMayMove(prevTasks, snap.tasks, optsRef.current)) scheduleCounts();
       }
       setTasks((prev) => {
         if (prev.length === 0) return prev;

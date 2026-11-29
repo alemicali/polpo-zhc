@@ -17,6 +17,7 @@ import {
   type TimeFilterState,
 } from "@/lib/time-filter";
 import { useAsyncAction } from "@/hooks/use-polpo";
+import { tasksPageSize } from "@/lib/tasks-page-size";
 import { toast } from "sonner";
 import { Target, Users } from "lucide-react";
 
@@ -194,12 +195,13 @@ export function useTasksPageState() {
   const tabFilter = viewMode === "list" ? statusTabFilter(statusTab) : {};
   const timeSince = timeFilter ? new Date(timeFilter.after).toISOString() : undefined;
 
-  // Cursor pagination + FTS5 search. Server returns 50 tasks per page by
-  // default; Virtuoso fires fetchNextPage() when the user scrolls within
-  // the buffer. `q` is the debounced full-text query (handled inside the
-  // hook). Using full payloads (slim:false) keeps the page wire-format
-  // compatible with the existing card/row renderers — the cold-load win
-  // comes entirely from pagination (50 rows instead of 483).
+  // Cursor pagination + FTS5 search. A desktop asks for TASKS_PAGE_SIZE.desktop
+  // (500) tasks per page, a phone 50 (see lib/tasks-page-size); Virtuoso fires
+  // fetchNextPage() when the user scrolls within the buffer. `q` is the
+  // debounced full-text query (handled inside the hook). The rows are the slim
+  // projection (~1 KB a task instead of ~3-5 KB: no description, output,
+  // outcomes or runs); the task page reads the full record.
+  const [pageSize] = useState(tasksPageSize);
   const {
     tasks,
     total,
@@ -210,7 +212,8 @@ export function useTasksPageState() {
     fetchNextPage,
     refresh: refetch,
   } = useTasksInfinite({
-    limit: 50,
+    limit: pageSize,
+    slim: true,
     q: search,
     group: selectedMissions.size > 0 ? [...selectedMissions].sort() : undefined,
     assignTo: teamAgents,

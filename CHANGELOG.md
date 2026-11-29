@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Tasks page and dashboard load faster** (2026-11-29). JSON responses are compressed (brotli/gzip; a 50-task page 143 → 33 KB, missions 1.1 MB → 47 KB); the Tasks page loads slim rows, 500 per page on desktop (50 on phones) instead of 50 full records; `GET /tasks` validates its ETag from the rows' store stamps before serializing (no hash of megabytes of JSON per request); the `conditionalGet` middleware reads the body once (no clone: half the cost); the dashboard no longer downloads `GET /state` (every task, 3.4 MB here) just for the project name; the Tasks page's counts are re-read only when a change can move them, coalesced (at most one every 3 s). `GET /tasks?limit=` now takes up to 500; slim rows carry `priority` and `expectationsCount`. docs/api-pagination.md
+
 ### Added
 - **Per-task engine override: reasoning effort and model** (2026-11-29; a task always ran with its agent's engine settings). docs/tasks.md, docs/playbooks.md
   - **`Task.engineOverride { effort?, model? }`** (`@polpo-ai/core/task-engine-override`): effort is the agent engine enum (low, medium, high, xhigh, max), model the engine's model id. Absent: inherit, exactly the previous behaviour. Applied in the task runner on top of the resolved agent config (production, or the `agentVersion` pin: the override wins on its fields only), for every engine: Polpo's (agent.model, agent.reasoning), Claude Code / Codex / OpenCode (engine.model / engine.effort, passed to the runtime as the agent-level settings are) and the CLI engine. Stored in `tasks.engine_override` (SQLite 0025, PostgreSQL 0026); retries, fixes and continuations keep it.
