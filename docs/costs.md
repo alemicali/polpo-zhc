@@ -61,13 +61,39 @@ egress and plan fees are not counted — set your real prices):
 | `group` | the mission name's prefix before ` · ` — missions named `<lead> · …` give the **cost per lead / site**, with how many missions and the spend per mission |
 | `playbook` | the playbook a mission was started from: playbook runs set its prompt to `playbook:<name> (params)` |
 | `phase` | the task title's numeric prefix: `04 logo — …` → `04 logo`, `05. Sito: home` → `05 sito` |
-| `engine`, `model` | the run's engine (polpo, claude-code, codex, opencode, claude-cli, codex-cli) or a chat's provider; the model |
+| `engine` | the run's engine (polpo, claude-code, codex, opencode, claude-cli, codex-cli; a chat runs on Polpo's engine unless its provider is a harness or a CLI); image generation and external costs by kind (`media`, `external`) |
+| `provider` | who bills it (see [By engine, provider and model](#by-engine-provider-and-model)) |
+| `model` | the model |
 | `computer` | where a run ran (`host`, a computer id, `ephemeral`), with each remote computer's compute estimate |
 | `kind`, `source` | run / chat / media / external; runs, each chat source, media, each external service |
 | `task`, `day` | one row per task, per local day |
 
 Rows are sorted by spend, with each row's share of the period's metered spend and its subscription
-tokens and estimate alongside.
+tokens and estimate alongside. Each row says how it is billed (`billing`): `metered`, `subscription`
+(only a personal plan), `unpriced` (only tokens without a known price) or `mixed`.
+
+### By engine, provider and model
+
+`GET /api/v1/costs/by-provider` (the dashboard's **Engines, providers and models** card, MCP
+`polpo_costs_by_provider`) splits the period at once by engine, by provider and by model, with totals:
+metered USD and tokens, subscription tokens with their list-price estimate, unpriced tokens. Provider
+rows list the engines they ran on; engine rows the providers that billed them; model rows both.
+
+The provider is who bills the entry:
+
+| Entry | Provider |
+|---|---|
+| Claude Code / Codex / OpenCode harness | by its authentication: `api-key` → `anthropic` / `openai` (OpenCode: its own provider, e.g. `openrouter`), `bedrock` → `amazon-bedrock`, `vertex` → `google-vertex`, `ai-gateway` → `vercel-ai-gateway`, `gateway` → `gateway` (a custom gateway), `subscription` (ChatGPT sign-in) → `openai-codex` |
+| Workers AI models (`@cf/…`) or runs priced in neurons | `cloudflare-workers-ai` |
+| Claude Code CLI / Codex CLI | `claude-subscription` / `openai-codex` (the person's plan) |
+| Polpo's engine, chats | the model id's provider: `anthropic:…`, `amazon-bedrock/…`, `openai-codex:…` (a ChatGPT plan: subscription) |
+| Images | the image gateway (`vercel-ai-gateway` by default) |
+| External costs | their service (`google-places`, …) |
+
+**Subscription** entries (a plan: Codex signed in with ChatGPT, Polpo's engine on `openai-codex`, the
+CLIs) show their tokens and a list-price estimate and read "subscription", never "$0". **Unpriced**
+entries are metered runs or chats with tokens but no known price (costSource `tokens-only`, or no USD
+recorded): they read "unpriced" with their tokens, never "$0" (`totals.unpriced` in the summary).
 
 ## External costs
 
@@ -137,6 +163,7 @@ Invalid parts are left out with a warning at load; the API answers 400 with the 
 |---|---|---|
 | GET | `/api/v1/costs/summary?range=&from=&to=` | totals, daily trend, top agents / missions / sources, computers' estimates, monthly budget, notes |
 | GET | `/api/v1/costs/breakdown?by=&range=&from=&to=&limit=` | rows for a dimension |
+| GET | `/api/v1/costs/by-provider?range=&from=&to=&limit=` | totals and the split by engine, provider and model |
 | GET | `/api/v1/costs/computers?range=…` | compute estimates |
 | GET / POST | `/api/v1/costs/external` | list (filters: `source`, `missionId`, `taskId`, `agent`, `limit`) / report |
 | DELETE | `/api/v1/costs/external/{id}` | remove a report |
@@ -149,13 +176,13 @@ Invalid parts are left out with a warning at load; the API answers 400 with the 
 
 ## MCP, Polpo's chat, SDKs
 
-- **MCP**: `polpo_costs_summary`, `polpo_costs_breakdown`, `polpo_costs_external` (read), `polpo_cost_report` (work),
+- **MCP**: `polpo_costs_summary`, `polpo_costs_breakdown`, `polpo_costs_by_provider`, `polpo_costs_external` (read), `polpo_cost_report` (work),
   `polpo_costs_budget_get` (read), `polpo_costs_budget_set` and `polpo_costs_settings_update` (admin), and the card
-  **`polpo_costs_show`** (MCP App: tiles, budget bar, daily bars, top rows, period chips). See [mcp.md](mcp.md).
+  **`polpo_costs_show`** (MCP App: tiles, budget bar, daily bars, top rows with the top engines and providers, period chips). See [mcp.md](mcp.md).
 - **Polpo's chat**: the same tools without the prefix (`costs_summary`, `cost_report`…) in the **Costs** group.
-- **Client SDK**: `getCostSummary`, `getCostBreakdown`, `getComputerCosts`, `getExternalCosts`, `reportCost`,
+- **Client SDK**: `getCostSummary`, `getCostBreakdown`, `getCostsByProvider`, `getComputerCosts`, `getExternalCosts`, `reportCost`,
   `deleteExternalCost`, `getCostBudget`, `setCostBudget`, `setMissionBudget`, `getCostSettings`, `updateCostSettings`.
-- **React SDK**: `useCostSummary(range)`, `useCostBreakdown(by, range, limit?)`, `useExternalCosts(query)`,
+- **React SDK**: `useCostSummary(range)`, `useCostBreakdown(by, range, limit?)`, `useCostsByProvider(range, limit?)`, `useExternalCosts(query)`,
   `useCostBudget()` — live on `agent:finished`, `token-usage:recorded`, `media:generated`, `costs:*`.
 
 ## Exact and estimated

@@ -413,6 +413,7 @@ export type {
 } from "./client/media-types.js";
 export type {
   CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,
+  CostRowBilling, CostProviderTotals, CostProviderBreakdown,
   ExternalCost, ExternalCostReport, ExternalCostList, ExternalCostQuery, MissionBudget, CostBudget, ComputeRate, CostSettings, CostSettingsView,
   CostSettingsUpdate, CostBudgetThresholdEvent, CostReportedEvent,
 } from "./client/cost-types.js";

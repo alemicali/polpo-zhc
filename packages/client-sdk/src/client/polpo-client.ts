@@ -14,7 +14,7 @@ import type {
 import type { DecideRequest, DecideResult, DecisionListQuery, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
 import type { EditImageRequest, GenerateImageRequest, ImageNodeState, MediaCallerKind, MediaLogEntry, MediaLogPage, MediaResult, MediaStatus } from "./media-types.js";
 import type {
-  ComputerCostEstimate, CostBreakdown, CostBudget, CostDimension, CostRangeQuery, CostSettingsUpdate, CostSettingsView, CostSummary,
+  ComputerCostEstimate, CostBreakdown, CostBudget, CostDimension, CostProviderBreakdown, CostRangeQuery, CostSettingsUpdate, CostSettingsView, CostSummary,
   ExternalCost, ExternalCostList, ExternalCostQuery, ExternalCostReport,
 } from "./cost-types.js";
 import type { CodingChatAccountInfo, CodingChatApproval, CodingChatCreateRequest, CodingChatEvent, CodingChatKind, CodingChatSession, CodingChatSummary } from "./coding-types.js";
@@ -1337,6 +1337,11 @@ export class PolpoClient {
   /** A period's spend grouped by agent, mission, group (mission name prefix), playbook, phase, engine, model, computer… */
   getCostBreakdown(by: CostDimension, range: CostRangeQuery = {}, limit?: number): Promise<CostBreakdown> {
     return this.get(`/costs/breakdown${this.costQuery({ ...range, by, limit })}`);
+  }
+
+  /** A period's spend by engine, provider (who bills) and model, with subscription and unpriced tokens apart. */
+  getCostsByProvider(range: CostRangeQuery = {}, limit?: number): Promise<CostProviderBreakdown> {
+    return this.get(`/costs/by-provider${this.costQuery({ ...range, limit })}`);
   }
 
   /** Compute estimates per remote computer (uptime × rate): estimates, not invoices. */

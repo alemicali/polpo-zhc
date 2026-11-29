@@ -5,18 +5,23 @@
  * - Tiles: metered spend (runs, chats, media, external costs); subscriptions (personal plans: an
  *   estimated list-price equivalent, not billed) and compute (an estimate: uptime × rate) apart.
  * - Daily trend: the metered spend stacked by kind, the compute estimate on top (same USD axis).
+ * - Engines, providers and models: the spend by engine (Polpo, Claude Code, Codex, OpenCode, CLIs),
+ *   by provider (who bills: API key, Bedrock, Vertex, a gateway, a personal plan, an external
+ *   service) and by model — a compact chart and a table; subscription rows read "subscription"
+ *   (tokens, not billed per call) and rows without a price "unpriced" (tokens), never "$0".
  * - Breakdowns: by agent, mission, group (the mission name's prefix before " · ": cost per lead or
- *   site, with the missions counted and the cost per mission), playbook, phase, engine, model, computer.
+ *   site, with the missions counted and the cost per mission), playbook, phase, computer, source.
+ * - The page scrolls itself: the outlet it renders in is a fixed, overflow-hidden box.
  * - Budgets: the monthly one with its thresholds, the missions'. External costs: list and report.
  * - Computers: the estimates with their rate and where it comes from (a computer's own rate can be set).
  */
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Coins, Cpu, Loader2, Plus, Receipt, Trash2, Wallet } from "lucide-react";
+import { AlertTriangle, Coins, Cpu, Layers, Loader2, Plus, Receipt, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { useCostBreakdown, useCostBudget, useCostSummary, useExternalCosts } from "@polpo-ai/react";
-import type { CostBreakdownRow, CostDimension, CostRangeQuery, CostSummary } from "@polpo-ai/react";
+import { useCostBreakdown, useCostBudget, useCostSummary, useCostsByProvider, useExternalCosts } from "@polpo-ai/react";
+import type { CostBreakdownRow, CostDimension, CostRangeQuery, CostRowBilling, CostSummary } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +30,7 @@ import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart";
 import { PageHeader } from "@/components/shared/page-header";
 import { cn } from "@/lib/utils";
-import { BREAKDOWN_TABS, costUsd, parseUsdInput, periodLabel, type RangeChoice } from "@/lib/costs";
+import { BILLING_LABELS, BREAKDOWN_TABS, costUsd, parseUsdInput, periodLabel, rowAmount, SPLIT_TABS, tokensText, type RangeChoice, type SplitBy } from "@/lib/costs";
 
 /** The metered kinds in a fixed order (their colour follows the kind, never its rank), the compute estimate last. */
 const trendConfig = {
@@ -105,7 +110,7 @@ function BreakdownTable({ rows, by }: { rows: CostBreakdownRow[]; by: CostDimens
                   <div className="h-full rounded-pill bg-chart-1" style={{ width: `${max > 0 ? ((r.meteredUsd + (r.computeEstimateUsd ?? 0)) / max) * 100 : 0}%` }} />
                 </div>
               </td>
-              <td className="py-2 pr-3 text-right font-mono tabular-nums">{costUsd(r.meteredUsd)}</td>
+              <td className={cn("py-2 pr-3 text-right font-mono tabular-nums", (r.billing === "subscription" || r.billing === "unpriced") && "text-muted-foreground")}>{rowAmount(r)}</td>
               <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">{r.share ? `${Math.round(r.share * 100)}%` : "—"}</td>
               {perOutcome && <td className="py-2 pr-3 text-right tabular-nums">{r.missions ?? "—"}</td>}
               {perOutcome && <td className="py-2 pr-3 text-right font-mono tabular-nums">{r.perMissionUsd !== undefined ? costUsd(r.perMissionUsd) : "—"}</td>}
@@ -119,6 +124,129 @@ function BreakdownTable({ rows, by }: { rows: CostBreakdownRow[]; by: CostDimens
         </tbody>
       </table>
     </div>
+  );
+}
+
+const SPLIT_KINDS = ["runsUsd", "chatUsd", "mediaUsd", "externalUsd"] as const;
+const splitConfig = Object.fromEntries(SPLIT_KINDS.map((k) => [k, trendConfig[k]])) as Pick<typeof trendConfig, (typeof SPLIT_KINDS)[number]>;
+
+function BillingBadge({ billing }: { billing: CostRowBilling }) {
+  if (billing === "metered") return null;
+  return (
+    <Badge variant="outline" className={cn("text-micro", billing === "unpriced" && "border-warning/40 text-warning")} title={BILLING_LABELS[billing].hint} data-billing={billing}>
+      {BILLING_LABELS[billing].label}
+    </Badge>
+  );
+}
+
+/** The most expensive rows' metered spend stacked by kind (subscription-only and unpriced rows have none to draw). */
+function SplitChart({ rows }: { rows: CostBreakdownRow[] }) {
+  const data = rows.filter((r) => r.meteredUsd > 0).slice(0, 6).map((r) => ({ ...r, name: r.label }));
+  if (!data.length) return null;
+  return (
+    <ChartContainer config={splitConfig} className="aspect-auto h-44 w-full" data-testid="costs-split-chart">
+      <BarChart data={data} layout="vertical" margin={{ left: 0, right: 8, top: 0, bottom: 0 }}>
+        <CartesianGrid horizontal={false} />
+        <XAxis type="number" tickLine={false} axisLine={false} tickFormatter={(v: number) => costUsd(v)} />
+        <YAxis type="category" dataKey="name" tickLine={false} axisLine={false} width={120} interval={0}
+          tickFormatter={(v: string) => (v.length > 18 ? `${v.slice(0, 17)}…` : v)} />
+        <ChartTooltip content={<ChartTooltipContent formatter={(value, name) => (
+          <div className="flex w-full justify-between gap-3"><span className="text-muted-foreground">{splitConfig[name as keyof typeof splitConfig]?.label ?? name}</span><span className="font-mono tabular-nums">{costUsd(Number(value))}</span></div>
+        )} />} />
+        {SPLIT_KINDS.map((k, i) => (
+          <Bar key={k} dataKey={k} stackId="split" fill={`var(--color-${k})`} stroke="var(--card)" strokeWidth={1}
+            radius={i === SPLIT_KINDS.length - 1 ? [0, 4, 4, 0] : 0} isAnimationActive={false} />
+        ))}
+      </BarChart>
+    </ChartContainer>
+  );
+}
+
+function SplitTable({ rows, by }: { rows: CostBreakdownRow[]; by: SplitBy }) {
+  if (!rows.length) return <p className="py-6 text-center text-sm text-muted-foreground">No spend in this period</p>;
+  const max = Math.max(...rows.map((r) => r.meteredUsd), 0);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm" data-testid="costs-split-table">
+        <thead>
+          <tr className="text-left text-caption text-muted-foreground">
+            <th className="py-2 pr-3 font-medium">{SPLIT_TABS.find((t) => t.by === by)?.label}</th>
+            <th className="py-2 pr-3 text-right font-medium">Metered</th>
+            <th className="py-2 pr-3 text-right font-medium">Share</th>
+            <th className="py-2 pr-3 text-right font-medium">Tokens</th>
+            <th className="py-2 pr-3 text-right font-medium">Subscription (not billed)</th>
+            <th className="py-2 pr-3 text-right font-medium">Unpriced</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const related = [...(r.engines ?? []), ...(r.providers ?? [])].filter((x, i, a) => a.indexOf(x) === i);
+            return (
+              <tr key={r.key || "(none)"} className="border-t border-border/40" data-row={r.key}>
+                <td className="py-2 pr-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={cn("truncate", !r.key && "text-muted-foreground")}>{r.label}</span>
+                    <BillingBadge billing={r.billing} />
+                  </div>
+                  {related.length > 0 && <div className="truncate text-caption text-muted-foreground">{related.join(" · ")}</div>}
+                  <div className="mt-1 h-1.5 w-full max-w-60 overflow-hidden rounded-pill bg-muted/50" aria-hidden>
+                    <div className="h-full rounded-pill bg-chart-1" style={{ width: `${max > 0 ? (r.meteredUsd / max) * 100 : 0}%` }} />
+                  </div>
+                </td>
+                <td className={cn("py-2 pr-3 text-right font-mono tabular-nums", r.billing !== "metered" && r.billing !== "mixed" && "text-muted-foreground")}>{rowAmount(r)}</td>
+                <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">{r.share ? `${Math.round(r.share * 100)}%` : "—"}</td>
+                <td className="py-2 pr-3 text-right tabular-nums">{r.tokens ? tokensText(r.tokens) : "—"}</td>
+                <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">
+                  {r.subscriptionTokens ? `${tokensText(r.subscriptionTokens)} tok${r.subscriptionListUsd ? ` ≈ ${costUsd(r.subscriptionListUsd)}` : ""}` : "—"}
+                </td>
+                <td className={cn("py-2 pr-3 text-right tabular-nums", r.unpricedTokens ? "text-warning" : "text-muted-foreground")}>
+                  {r.unpricedTokens ? `${tokensText(r.unpricedTokens)} tok` : "—"}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Spend by engine, provider (who bills) and model: subscriptions as tokens on a plan, unpriced tokens apart — never "$0". */
+function ProviderSplit({ range }: { range: CostRangeQuery }) {
+  const [by, setBy] = useState<SplitBy>("engines");
+  const { split, isLoading, error } = useCostsByProvider(range);
+  const t = split?.totals;
+  return (
+    <section className="space-y-3 rounded-lg border bg-card p-4 shadow-card" aria-label="Engines and providers" data-testid="costs-split">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2"><Layers className="h-4 w-4 text-muted-foreground" /><h2 className="text-h3 font-heading">Engines, providers and models</h2></div>
+        <SegmentedControl size="sm" aria-label="Split by" value={by} onValueChange={setBy} className="flex-wrap">
+          {SPLIT_TABS.map((s) => <ToggleGroupItem key={s.by} value={s.by} data-testid={`costs-split-${s.by}`}>{s.label}</ToggleGroupItem>)}
+        </SegmentedControl>
+      </div>
+      <p className="text-caption text-muted-foreground">{SPLIT_TABS.find((s) => s.by === by)?.hint}</p>
+      {t && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-caption" data-testid="costs-split-totals">
+          <span><span className="text-muted-foreground">Metered </span><span className="font-mono tabular-nums">{costUsd(t.meteredUsd)}</span><span className="text-muted-foreground"> · {tokensText(t.tokens)} tok</span></span>
+          {t.subscriptionEntries > 0 && (
+            <span className="text-muted-foreground" title={BILLING_LABELS.subscription.hint}>
+              Subscription {tokensText(t.subscriptionTokens)} tok{t.subscriptionListUsd ? ` ≈ ${costUsd(t.subscriptionListUsd)} list price` : ""} · not billed
+            </span>
+          )}
+          {t.unpricedEntries > 0 && (
+            <span className="text-warning" title={BILLING_LABELS.unpriced.hint}>Unpriced {tokensText(t.unpricedTokens)} tok · cost unknown</span>
+          )}
+        </div>
+      )}
+      {error ? <p className="text-caption text-destructive">{error.message}</p>
+        : isLoading && !split ? <div className="flex justify-center py-6"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
+          : split && (
+            <>
+              <SplitChart rows={split[by]} />
+              <SplitTable rows={split[by]} by={by} />
+            </>
+          )}
+    </section>
   );
 }
 
@@ -333,7 +461,7 @@ export function CostsPage() {
   };
   const t = summary?.totals;
   return (
-    <div className="space-y-4 p-4 md:p-6" data-testid="costs-page">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6" data-testid="costs-page">
       <PageHeader title="Costs" icon={Coins} description="Where the money goes: task runs, chats, media and external services, with subscriptions and compute estimates kept apart." />
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedControl size="sm" aria-label="Period" value={choice} onValueChange={setRange}>
@@ -351,7 +479,7 @@ export function CostsPage() {
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Tile icon={Coins} label="Metered spend" value={costUsd(t.meteredUsd)} testId="costs-metered"
-              sub={`runs ${costUsd(t.runsUsd)} · chats ${costUsd(t.chatUsd)} · media ${costUsd(t.mediaUsd)} · external ${costUsd(t.externalUsd)}`} />
+              sub={`runs ${costUsd(t.runsUsd)} · chats ${costUsd(t.chatUsd)} · media ${costUsd(t.mediaUsd)} · external ${costUsd(t.externalUsd)}${t.unpriced?.entries ? ` · ${tokensText(t.unpriced.tokens)} tok unpriced` : ""}`} />
             <Tile icon={Receipt} label="External services" value={costUsd(t.externalUsd + t.mediaUsd)} sub="Reported costs and image generation" />
             <Tile icon={Wallet} label="Subscriptions (not billed)" value={`≈ ${costUsd(t.subscription.listUsd)}`} muted testId="costs-subscription"
               sub={`${t.subscription.tokens.toLocaleString()} tokens on personal plans · estimated list price, not in the spend`} />
@@ -362,6 +490,7 @@ export function CostsPage() {
             <ul className="list-disc space-y-0.5 pl-5 text-caption text-muted-foreground" data-testid="costs-notes">{summary.notes.map((n) => <li key={n}>{n}</li>)}</ul>
           )}
           <Trend summary={summary} />
+          <ProviderSplit range={customReady ? range : { range: "30d" }} />
           <div className="grid gap-4 xl:grid-cols-3">
             <div className="space-y-4 xl:col-span-2">
               <Breakdowns range={customReady ? range : { range: "30d" }} />

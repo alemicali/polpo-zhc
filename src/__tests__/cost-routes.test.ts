@@ -95,6 +95,21 @@ describe("cost routes", () => {
     expect((await req("GET", "/breakdown?by=weather")).status).toBe(400);
   });
 
+  it("by provider: totals and the split by engine, provider and model; subscriptions apart; provider as a breakdown dimension", async () => {
+    const { req } = setup();
+    const r = await req("GET", "/by-provider?range=7d");
+    expect(r.status).toBe(200);
+    expect(r.body.data.totals).toMatchObject({ meteredUsd: 4.75, subscriptionTokens: 50_000, subscriptionEntries: 1, unpricedTokens: 0, entries: 4 });
+    expect(r.body.data.engines.find((x: any) => x.key === "codex")).toMatchObject({ label: "Codex Harness", billing: "subscription", subscriptionTokens: 50_000, meteredUsd: 0 });
+    expect(r.body.data.providers.map((x: any) => x.key)).toEqual(["anthropic", "", "gw", "openai-codex"]);
+    expect(r.body.data.providers[0]).toMatchObject({ label: "Anthropic API", meteredUsd: 4, engines: ["Claude Code Harness"] });
+    expect(r.body.data.models.length).toBeGreaterThan(0);
+    expect((await req("GET", "/by-provider?range=7d&limit=1")).body.data.providers).toHaveLength(1);
+    expect((await req("GET", "/by-provider?range=forever")).status).toBe(400);
+    const p = await req("GET", "/breakdown?by=provider&range=7d");
+    expect(p.body.data.rows[0]).toMatchObject({ key: "anthropic", meteredUsd: 4, billing: "metered" });
+  });
+
   it("external costs: report (who reported it), list, remove; invalid reports are 400 with the problems", async () => {
     const { req, events } = setup();
     const r = await req("POST", "/external", { source: "Google Places", units: 10, unitCostUsd: 0.017, missionId: "m1", estimated: true });
@@ -177,7 +192,11 @@ describe("MCP cost tools", () => {
     expect(s.content[0].text).toMatch(/subscriptions \(not billed\): 50,000 tokens/);
     expect(s.content[0].text).toMatch(/compute \(estimate\)/);
     const b = await call("polpo_costs_breakdown", { by: "group", range: "30d" });
-    expect(b.content[0].text).toContain("- RM-014: $4.00 (84%) · 1 mission, $4.00 each");
+    expect(b.content[0].text).toContain("- RM-014: $4.00 (84%) · 1,000 tokens · 1 mission, $4.00 each");
+    const bp = await call("polpo_costs_by_provider", { range: "7d" });
+    expect(bp.content[0].text).toMatch(/by provider:\n- Anthropic API: \$4\.00 \(84%\)/);
+    expect(bp.content[0].text).toMatch(/- OpenAI Codex \(ChatGPT plan\): subscription \(not billed\)/);
+    expect(bp.structuredContent.totals).toMatchObject({ meteredUsd: 4.75, subscriptionTokens: 50_000 });
     const r = await call("polpo_cost_report", { source: "google-places", amount_usd: 1.2, mission_id: "m2", description: "Places details" });
     expect(r.content[0].text).toMatch(/Recorded cost_[a-f0-9]+ .* google-places \$1\.20 · mission m2 · Places details/);
     const ext = await call("polpo_costs_external", { mission_id: "m2" });
@@ -197,8 +216,8 @@ describe("MCP cost tools", () => {
 
   it("reads need polpo:read; reporting needs work; budgets and settings need admin", async () => {
     const names = async (scopes: string[]) => ((await (await mcp(scopes)).rpc("tools/list")).tools as Array<{ name: string }>).map((x) => x.name).filter((n) => n.includes("cost"));
-    expect((await names(["polpo:read"])).sort()).toEqual(["polpo_costs_breakdown", "polpo_costs_budget_get", "polpo_costs_external", "polpo_costs_show", "polpo_costs_summary"]);
-    expect((await names(["polpo:work"])).sort()).toEqual(["polpo_cost_report", "polpo_costs_breakdown", "polpo_costs_budget_get", "polpo_costs_external", "polpo_costs_show", "polpo_costs_summary"]);
-    expect(await names(["polpo:admin"])).toEqual(["polpo_costs_summary", "polpo_costs_breakdown", "polpo_costs_external", "polpo_cost_report", "polpo_costs_budget_get", "polpo_costs_budget_set", "polpo_costs_settings_update", "polpo_costs_show"]);
+    expect((await names(["polpo:read"])).sort()).toEqual(["polpo_costs_breakdown", "polpo_costs_budget_get", "polpo_costs_by_provider", "polpo_costs_external", "polpo_costs_show", "polpo_costs_summary"]);
+    expect((await names(["polpo:work"])).sort()).toEqual(["polpo_cost_report", "polpo_costs_breakdown", "polpo_costs_budget_get", "polpo_costs_by_provider", "polpo_costs_external", "polpo_costs_show", "polpo_costs_summary"]);
+    expect(await names(["polpo:admin"])).toEqual(["polpo_costs_summary", "polpo_costs_breakdown", "polpo_costs_by_provider", "polpo_costs_external", "polpo_cost_report", "polpo_costs_budget_get", "polpo_costs_budget_set", "polpo_costs_settings_update", "polpo_costs_show"]);
   });
 });

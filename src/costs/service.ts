@@ -12,11 +12,11 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  breakdownCosts, budgetStatus, computerCostEstimates, DEFAULT_BUDGET_THRESHOLDS, enrichCostEntries, externalCostEntries,
+  breakdownCosts, budgetStatus, computerCostEstimates, costsByProvider, DEFAULT_BUDGET_THRESHOLDS, enrichCostEntries, externalCostEntries,
   harnessChatCostEntries, inRange, mediaCostEntries, missionSpentUsd, monthKey, newThresholds, resolveCostRange, runCostEntries,
   summarizeCosts, tasksOfMission, usageCostEntries,
   type BudgetStatus, type ComputerCostEstimate, type CostBreakdownRow, type CostComputerInput, type CostComputerRuntimeInput, type CostDimension,
-  type CostEntry, type CostHarnessSessionInput, type CostMediaInput, type CostMissionInput, type CostRange, type CostSettings, type CostSummary,
+  type CostEntry, type CostHarnessSessionInput, type CostProviderBreakdown, type CostMediaInput, type CostMissionInput, type CostRange, type CostSettings, type CostSummary,
   type CostTaskInput, type CostUsageInput, type ExternalCostInput, type ExternalCostRecord, type ListPriceOf,
 } from "@polpo-ai/core";
 import { FileExternalCostStore } from "./external-store.js";
@@ -156,6 +156,13 @@ export class CostService {
       ...(limit ? { limit } : {}), missions, ...(by === "computer" ? { computers: this.computers(range) } : {}),
     });
     return { range, rows };
+  }
+
+  /** A period's spend by engine, provider (who bills) and model, subscriptions and unpriced tokens apart. */
+  async byProvider(input: RangeInput, limit?: number): Promise<{ range: CostRange } & CostProviderBreakdown> {
+    const range = this.range(input);
+    const { entries } = await this.collect();
+    return { range, ...costsByProvider(entries.filter((e) => inRange(e.at, range)), limit ? { limit } : {}) };
   }
 
   /** External costs of a period, newest first, filtered. */

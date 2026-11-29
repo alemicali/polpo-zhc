@@ -5,7 +5,8 @@
  *   totals    metered spend; subscriptions (estimated list price, not billed) and compute (estimate) apart
  *   trend     the daily metered spend as bars (compute estimate stacked, lighter)
  *   budget    the monthly budget's bar
- *   top       agents, missions, sources with their share
+ *   top       agents, missions, sources, engines and providers with their share (a plan reads
+ *             "subscription", tokens without a price "unpriced": never $0)
  */
 import type { CostsCard, CostsCardRow } from "../../src/server/mcp-costs-card.js";
 import { costsPeriodLabel } from "../../src/server/mcp-costs-card.js";
@@ -14,6 +15,7 @@ export const STRINGS = {
   en: {
     open: "Open", refresh: "Refresh", ask: "Ask about it", title: "Costs", metered: "Metered spend", subscription: "Subscriptions (not billed)",
     compute: "Compute (estimate)", estimate: "est.", budget: "Monthly budget", over: "Over budget", agents: "Agents", missions: "Missions", sources: "Sources",
+    engines: "Engines", providers: "Providers", subscriptionShort: "subscription", unpriced: "unpriced", unpricedTile: "Unpriced (cost unknown)",
     trend: "Daily spend", empty: "No spend in this period", error: "Could not load the card", superseded: "There is a newer card for this below",
     ranges: { today: "Today", "7d": "7 days", "30d": "30 days", month: "Month" } as Record<string, string>,
     of: (a: string, b: string) => `${a} of ${b}`, tokens: (n: string) => `${n} tokens`,
@@ -22,6 +24,7 @@ export const STRINGS = {
   it: {
     open: "Apri", refresh: "Aggiorna", ask: "Chiedi", title: "Costi", metered: "Spesa a consumo", subscription: "Abbonamenti (non fatturati)",
     compute: "Calcolo (stima)", estimate: "stima", budget: "Budget mensile", over: "Budget superato", agents: "Agenti", missions: "Missioni", sources: "Fonti",
+    engines: "Motori", providers: "Provider", subscriptionShort: "abbonamento", unpriced: "non prezzato", unpricedTile: "Non prezzato (costo ignoto)",
     trend: "Spesa giornaliera", empty: "Nessuna spesa nel periodo", error: "Non riesco a caricare la scheda", superseded: "C'è una scheda più recente più sotto",
     ranges: { today: "Oggi", "7d": "7 giorni", "30d": "30 giorni", month: "Mese" } as Record<string, string>,
     of: (a: string, b: string) => `${a} di ${b}`, tokens: (n: string) => `${n} token`,
@@ -72,13 +75,21 @@ function tile(label: string, value: string, sub?: string, cls = ""): HTMLElement
   return h("div", { class: `tile ${cls}` }, h("div", { class: "muted small" }, label), h("div", { class: "tile-value" }, value), sub ? h("div", { class: "muted small" }, sub) : null);
 }
 
-function rows(title: string, list: CostsCardRow[]): HTMLElement | null {
-  if (!list.length) return null;
+/** A row's value: a plan reads "subscription" with its tokens, tokens without a price "unpriced" — never $0. */
+function rowValue(r: CostsCardRow, str: Strings): string {
+  const tok = (n: number) => str.tokens(n.toLocaleString(env.locale));
+  if (r.billing === "subscription") return `${str.subscriptionShort}${r.subscriptionTokens ? ` · ${tok(r.subscriptionTokens)}` : ""}`;
+  if (r.billing === "unpriced") return `${str.unpriced}${r.unpricedTokens ? ` · ${tok(r.unpricedTokens)}` : ""}`;
+  return `${usd(r.usd)}${r.share ? ` · ${pct(r.share)}` : ""}`;
+}
+
+function rows(title: string, list: CostsCardRow[] | undefined, str: Strings): HTMLElement | null {
+  if (!list?.length) return null;
   const max = Math.max(...list.map((r) => r.usd), 0);
   return h("section", {},
     h("div", { class: "section-title" }, title),
     ...list.map((r) => h("div", { class: "cost-row", "data-row": r.label },
-      h("div", { class: "cost-row-head" }, h("span", { class: "cost-row-label" }, r.label), h("span", { class: "cost-row-value" }, `${usd(r.usd)}${r.share ? ` · ${pct(r.share)}` : ""}`)),
+      h("div", { class: "cost-row-head" }, h("span", { class: "cost-row-label" }, r.label), h("span", { class: `cost-row-value${r.billing === "subscription" || r.billing === "unpriced" ? " muted" : ""}`, "data-billing": r.billing ?? "metered" }, rowValue(r, str))),
       h("div", { class: "bar" }, h("div", { class: "bar-fill", style: `width:${size(r.usd, max)}%` })))));
 }
 
@@ -109,6 +120,7 @@ export function costsView(c: CostsCard, str: Strings): HTMLElement {
     h("div", { class: "tiles" },
       tile(str.metered, usd(t.meteredUsd), str.tokens(t.tokens.toLocaleString(env.locale))),
       t.subscriptionTokens ? tile(str.subscription, `≈ ${usd(t.subscriptionListUsd)}`, `${str.tokens(t.subscriptionTokens.toLocaleString(env.locale))} · ${str.estimate}`, "tile-muted") : null,
+      t.unpricedTokens ? tile(str.unpricedTile, str.tokens(t.unpricedTokens.toLocaleString(env.locale)), undefined, "tile-muted") : null,
       c.computers.length ? tile(str.compute, `≈ ${usd(t.computeEstimateUsd)}`, c.computers.map((x) => `${x.name} ${x.hours} h`).join(", "), "tile-muted") : null),
     b ? h("section", { class: "budget", "data-budget": b.over ? "over" : "ok" },
       h("div", { class: "cost-row-head" }, h("span", { class: "section-title" }, `${str.budget}${b.period ? ` · ${b.period}` : ""}`),
@@ -116,9 +128,11 @@ export function costsView(c: CostsCard, str: Strings): HTMLElement {
       h("div", { class: "bar" }, h("div", { class: `bar-fill${b.over ? " bar-over" : b.used >= (b.thresholds[0] ?? 0.8) ? " bar-warn" : ""}`, style: `width:${size(b.used, 1)}%` }))) : null,
     t.meteredUsd === 0 && !t.subscriptionTokens && !t.computeEstimateUsd ? h("p", { class: "muted empty" }, str.empty) : null,
     trend(c, str),
-    rows(str.agents, c.agents),
-    rows(str.missions, c.missions),
-    rows(str.sources, c.sources),
+    rows(str.agents, c.agents, str),
+    rows(str.missions, c.missions, str),
+    rows(str.engines, c.engines, str),
+    rows(str.providers, c.providers, str),
+    rows(str.sources, c.sources, str),
     c.notes.length ? h("ul", { class: "notes muted small" }, ...c.notes.map((n) => h("li", {}, n))) : null,
     h("div", { class: "actions" },
       env.canFullscreen && !env.full ? h("button", { class: "btn btn-primary", disabled: env.superseded, onclick: () => env.onOpen?.() }, str.open) : null,

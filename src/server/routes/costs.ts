@@ -2,7 +2,8 @@
  * Costs: where the money goes (docs/costs.md).
  *
  *   GET    /api/v1/costs/summary                    ?range=today|7d|30d|month|custom&from&to → totals, daily trend, top rows, computers, budget
- *   GET    /api/v1/costs/breakdown                  ?by=agent|mission|group|playbook|phase|engine|model|computer|kind|source|task|day&range…&limit
+ *   GET    /api/v1/costs/breakdown                  ?by=agent|mission|group|playbook|phase|engine|provider|model|computer|kind|source|task|day&range…&limit
+ *   GET    /api/v1/costs/by-provider                ?range…&limit → totals and the split by engine, provider and model (subscriptions, unpriced apart)
  *   GET    /api/v1/costs/computers                  ?range… → compute estimates (uptime × rate) per remote computer
  *   GET    /api/v1/costs/external                   ?range…&source&missionId&taskId&agent&limit → reported external costs, newest first
  *   POST   /api/v1/costs/external                   { source, amountUsd | units+unitCostUsd, description?, estimated?, category?, taskId?, missionId?, agent?, at? }
@@ -40,7 +41,12 @@ const rangeQuery = {
 };
 const rowSchema = z.object({
   key: z.string(), label: z.string(), meteredUsd: z.number(), runsUsd: z.number(), chatUsd: z.number(), mediaUsd: z.number(), externalUsd: z.number(),
-  tokens: z.number(), subscriptionTokens: z.number(), subscriptionListUsd: z.number(), entries: z.number(), share: z.number(),
+  tokens: z.number(), subscriptionTokens: z.number(), subscriptionListUsd: z.number(), subscriptionEntries: z.number(),
+  unpricedTokens: z.number().openapi({ description: "Metered tokens without a known price (part of tokens): their cost is unknown, not $0" }), unpricedEntries: z.number(),
+  entries: z.number(), billing: z.enum(["metered", "subscription", "unpriced", "mixed"]).openapi({ description: "metered (priced), subscription (a personal plan: not billed per call), unpriced (tokens, no price) or mixed" }),
+  share: z.number(),
+  engines: z.array(z.string()).optional().openapi({ description: "by-provider: the engines a provider's or a model's spend ran on" }),
+  providers: z.array(z.string()).optional().openapi({ description: "by-provider: the providers that billed an engine's or a model's spend" }),
   missions: z.number().optional(), perMissionUsd: z.number().optional(), computeEstimateUsd: z.number().optional(), budgetUsd: z.number().optional(), status: z.string().optional(),
 }).openapi("CostBreakdownRow");
 const computerSchema = z.object({
@@ -54,15 +60,24 @@ const budgetStatusSchema = z.object({
 }).openapi("BudgetStatus");
 const totalsSchema = z.object({
   meteredUsd: z.number(), runsUsd: z.number(), chatUsd: z.number(), mediaUsd: z.number(), externalUsd: z.number(), estimatedUsd: z.number(), tokens: z.number(),
-  subscription: z.object({ tokens: z.number(), listUsd: z.number(), entries: z.number() }), computeEstimateUsd: z.number(), entries: z.number(),
+  subscription: z.object({ tokens: z.number(), listUsd: z.number(), entries: z.number() }),
+  unpriced: z.object({ tokens: z.number(), entries: z.number() }).openapi({ description: "Metered entries without a known price (in tokens and entries, $0 in the spend): cost unknown" }),
+  computeEstimateUsd: z.number(), entries: z.number(),
 });
+const providerTotalsSchema = z.object({
+  meteredUsd: z.number(), tokens: z.number(), subscriptionTokens: z.number(), subscriptionListUsd: z.number(), subscriptionEntries: z.number(),
+  unpricedTokens: z.number(), unpricedEntries: z.number(), entries: z.number(),
+});
+const byProviderSchema = z.object({
+  from: z.string(), to: z.string(), totals: providerTotalsSchema, engines: z.array(rowSchema), providers: z.array(rowSchema), models: z.array(rowSchema),
+}).openapi("CostProviderBreakdown");
 const daySchema = z.object({
   date: z.string(), meteredUsd: z.number(), runsUsd: z.number(), chatUsd: z.number(), mediaUsd: z.number(), externalUsd: z.number(), computeUsd: z.number(),
   subscriptionListUsd: z.number(), tokens: z.number(),
 });
 const summarySchema = z.object({
   currency: z.literal("USD"), range: z.string(), from: z.string(), to: z.string(), totals: totalsSchema, daily: z.array(daySchema),
-  top: z.object({ agents: z.array(rowSchema), missions: z.array(rowSchema), sources: z.array(rowSchema) }), computers: z.array(computerSchema),
+  top: z.object({ agents: z.array(rowSchema), missions: z.array(rowSchema), sources: z.array(rowSchema), engines: z.array(rowSchema), providers: z.array(rowSchema) }), computers: z.array(computerSchema),
   budget: budgetStatusSchema.optional(), notes: z.array(z.string()),
 }).openapi("CostSummary");
 const externalSchema = z.object({
@@ -163,6 +178,20 @@ export function costRoutes(deps: CostRouteDeps): OpenAPIHono {
     const limit = q.limit ? Math.max(1, Math.min(Number(q.limit) || 50, 500)) : undefined;
     const { range, rows } = await need().breakdown(q, by, limit);
     return c.json({ ok: true as const, data: { by, from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(), rows } }, 200);
+  }));
+
+  app.openapi(createRoute({
+    method: "get", path: "/by-provider", tags: ["Costs"], summary: "Costs by engine, provider and model",
+    description: "The period's spend split by engine (Polpo, Claude Code, Codex, OpenCode, the CLIs), by provider — who bills it: the API key's provider (anthropic, openai…), "
+      + "amazon-bedrock, google-vertex, vercel-ai-gateway, cloudflare-workers-ai, a custom gateway, a personal plan (openai-codex, claude-subscription), the image gateway, "
+      + "an external service (google-places…) — and by model, with totals. Subscription runs count tokens and an estimated list price (not billed); "
+      + "runs without a known price count their tokens as unpriced (cost unknown, never $0).",
+    request: { query: z.object({ ...rangeQuery, limit: z.string().optional().openapi({ description: "The most expensive rows of each split (default all)" }) }) },
+    responses: { 200: json(okOf(byProviderSchema), "The split"), ...bad },
+  }), (c) => guard(c, async () => {
+    const { limit, ...q } = c.req.valid("query");
+    const { range, ...split } = await need().byProvider(q, limit ? Math.max(1, Math.min(Number(limit) || 50, 500)) : undefined);
+    return c.json({ ok: true as const, data: { from: new Date(range.from).toISOString(), to: new Date(range.to).toISOString(), ...split } }, 200);
   }));
 
   app.openapi(createRoute({
