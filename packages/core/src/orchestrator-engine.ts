@@ -606,6 +606,7 @@ export class OrchestratorEngine {
   async updateTaskAssignment(taskId: string, agentName: string): Promise<void> { return this.taskMgr.updateTaskAssignment(taskId, agentName); }
   async updateTaskExpectations(taskId: string, expectations: TaskExpectation[]): Promise<void> { return this.taskMgr.updateTaskExpectations(taskId, expectations); }
   async retryTask(taskId: string): Promise<void> { return this.taskMgr.retryTask(taskId); }
+  async startDraftTask(taskId: string): Promise<Task> { return this.taskMgr.startDraftTask(taskId); }
 
   async sendDirection(
     taskId: string,

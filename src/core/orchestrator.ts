@@ -1795,6 +1795,8 @@ export class Orchestrator extends TypedEmitter {
   async updateTaskAssignment(taskId: string, agentName: string): Promise<void> { return this.engine.updateTaskAssignment(taskId, agentName); }
   async updateTaskExpectations(taskId: string, expectations: TaskExpectation[]): Promise<void> { return this.engine.updateTaskExpectations(taskId, expectations); }
   async retryTask(taskId: string): Promise<void> { return this.engine.retryTask(taskId); }
+  /** Start a draft task (pending): a finished mission of it is reopened, a cancelled one refuses it. */
+  async startDraftTask(taskId: string): Promise<Task> { return this.engine.startDraftTask(taskId); }
   async sendDirection(
     taskId: string,
     message: string,

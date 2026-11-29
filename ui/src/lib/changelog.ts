@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-29-pause-resume-search-fixes",
+    date: "2026-11-29",
+    kind: "fixed",
+    title: "Pausa e ripresa affidabili, approvazioni nella ricerca, aggiunte alle missioni finite",
+    summary: "Un'attività messa in pausa appena partita ora riparte alla ripresa, la ricerca trova le approvazioni e un'attività aggiunta a una missione finita viene eseguita.",
+    body: [
+      "- **Pausa nei primi secondi**: un'attività messa in pausa mentre il suo computer si stava ancora avviando, una volta ripresa restava \"in attesa\" per sempre (serviva fermarla e riprovare). Ora riparte: se il suo avvio finisce dopo la pausa, viene fermato e l'attività riprende da dove era.",
+      "- **Ricerca**: la ricerca globale non trovava mai le approvazioni. Ora le trova tutte, in attesa e già decise.",
+      "- **Missioni finite**: un'attività aggiunta a una missione già completata o fallita (per esempio un rifacimento) restava in attesa per sempre. Ora la missione torna attiva e l'attività viene eseguita; lo stesso quando avvii una bozza di quella missione. Una missione annullata la rifiuta: va rilanciata.",
+      "- **App con chiave API**: gli aggiornamenti in tempo reale funzionano di nuovo nelle app costruite con l'SDK di Polpo, che non mette più la chiave nell'indirizzo.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-29-api-pagination-etags",
     date: "2026-11-29",
     kind: "improved",

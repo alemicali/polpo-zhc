@@ -11,7 +11,7 @@ const listApprovalsRoute = createRoute({
   summary: "List approval requests",
   request: {
     query: z.object({
-      status: z.string().optional(),
+      status: z.string().optional().openapi({ description: "pending, approved, rejected or timeout; absent or \"all\": every status" }),
       taskId: z.string().optional(),
       ...pageQuery,
     }),
@@ -131,7 +131,7 @@ const rejectRoute = createRoute({
 /**
  * Approval routes.
  *
- * GET  /approvals           — list approvals (optional ?status=pending|approved|rejected|timeout)
+ * GET  /approvals           — list approvals (optional ?status=pending|approved|rejected|timeout; absent or all: every status)
  * GET  /approvals/:id       — get single approval request
  * GET  /approvals/:id/context — the request with its task, mission, agent, decision and attachments
  * POST /approvals/:id/approve — approve a pending request
@@ -152,7 +152,8 @@ export function approvalRoutes(getDeps: () => {
   app.openapi(listApprovalsRoute, async (c) => {
     const deps = getDeps();
     const query = c.req.valid("query");
-    const status = query.status as "pending" | "approved" | "rejected" | "timeout" | undefined;
+    // no status, or "all": every request (pending and resolved)
+    const status = (query.status && query.status !== "all" ? query.status : undefined) as "pending" | "approved" | "rejected" | "timeout" | undefined;
     const taskId = query.taskId;
 
     let data;

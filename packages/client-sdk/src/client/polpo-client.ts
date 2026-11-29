@@ -2959,12 +2959,30 @@ export class PolpoClient {
     return json.data;
   }
 
-  /** Build SSE URL for EventSource (with optional apiKey as query param — EventSource can't send headers) */
+  /**
+   * The live-event (SSE) stream URL. It never carries the API key: the server accepts the key only
+   * in a header (Authorization / X-API-Key) or a signed-in session cookie. With an API key, connect
+   * with {@link getEventsConnection} (headers + fetch) rather than a bare EventSource on this URL.
+   */
   getEventsUrl(filter?: string[]): string {
     const params = new URLSearchParams();
     if (filter?.length) params.set("filter", filter.join(","));
-    if (this.apiKey) params.set("apiKey", this.apiKey);
     const qs = params.toString();
     return `${this.apiUrl("/events")}${qs ? `?${qs}` : ""}`;
+  }
+
+  /**
+   * What an {@link EventSourceManager} needs to follow the live events: the URL, the auth headers
+   * (an API key as `Authorization: Bearer`, so the stream is read over fetch) and this client's
+   * fetch. Without an API key there are no headers: the session cookie authenticates.
+   *
+   * @example new EventSourceManager({ ...client.getEventsConnection(), onEvent, onStatusChange })
+   */
+  getEventsConnection(filter?: string[]): { url: string; headers?: Record<string, string>; fetch: typeof globalThis.fetch } {
+    return {
+      url: this.getEventsUrl(filter),
+      ...(this.apiKey ? { headers: { ...this.headers } } : {}),
+      fetch: this.fetchFn,
+    };
   }
 }
