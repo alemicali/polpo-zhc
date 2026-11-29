@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { apiUrl } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import { TerminalSession } from "@/pages/coding/terminal-session";
+import { PageFill } from "@/components/layout/page-scroll";
 
 type TerminalStatus = {
   enabled: boolean;
@@ -143,7 +144,7 @@ export function TerminalPage() {
 
   return (
     <TerminalShell>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card text-card-foreground">
+      <PageFill className="bg-card text-card-foreground">
         <div className="flex h-9 shrink-0 items-center border-b border-border bg-muted/40 px-1">
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((tab) => {
@@ -216,7 +217,7 @@ export function TerminalPage() {
             />
           ))}
         </div>
-      </div>
+      </PageFill>
     </TerminalShell>
   );
 }

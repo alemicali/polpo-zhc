@@ -18,6 +18,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { PageHeader } from "@/components/shared/page-header";
 import { BUILD_STATUS_LABELS, IMAGE_ID_PATTERN, RUNNER_BASE_NOTE, TARGET_LABELS, buildTone } from "@/lib/computer-images";
 import { cn } from "@/lib/utils";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: ReactNode }) {
   return (
@@ -92,7 +93,7 @@ export function ComputerImagesPage() {
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
   return (
-    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-4 overflow-y-auto p-4 pb-bottom-nav sm:p-6 lg:pb-6">
+    <PageScroll className="mx-auto max-w-6xl gap-4 p-4 pb-bottom-nav sm:p-6 lg:pb-6">
       <PageHeader
         title="Computer images"
         icon={Layers}
@@ -157,6 +158,6 @@ export function ComputerImagesPage() {
             navigate(`/computers/images/${encodeURIComponent(input.id)}`);
           }} />
       )}
-    </div>
+    </PageScroll>
   );
 }

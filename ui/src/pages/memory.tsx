@@ -29,6 +29,7 @@ import { MessageResponse } from "@/components/ai-elements/message";
 import { useMemory, useAgentMemory, useAgents } from "@polpo-ai/react";
 import { toast } from "sonner";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { PageFill } from "@/components/layout/page-scroll";
 
 // ── Memory stats ──
 
@@ -297,7 +298,7 @@ export function MemoryPage() {
   const [scope, setScope] = useState<string>("shared");
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col">
+    <PageFill>
       <Card className="flex flex-col h-full overflow-hidden">
         {/* Scope selector */}
         <div className="flex items-center gap-3 px-6 pt-4 pb-0 shrink-0">
@@ -332,6 +333,6 @@ export function MemoryPage() {
           <AgentMemoryEditor agentName={scope.replace("agent:", "")} />
         )}
       </Card>
-    </div>
+    </PageFill>
   );
 }

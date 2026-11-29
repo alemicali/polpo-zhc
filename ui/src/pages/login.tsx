@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { config } from "@/lib/config";
 import { BrandMark } from "@/components/shared/brand-mark";
 import { productName, useInstanceBranding } from "@/lib/branding";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 async function authApi(path: string, init?: RequestInit) {
   const headers: Record<string, string> = { ...(init?.headers as Record<string, string> | undefined) };
@@ -73,14 +74,14 @@ export function LoginPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+      <div className="flex h-dvh items-center justify-center bg-background">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-6">
+    <PageScroll className="h-dvh items-center justify-center-safe bg-background p-6">
       <Card className="w-full max-w-md border-border/60 shadow-raised">
         <CardContent className="pt-6 pb-6 px-6 space-y-6">
           <div className="text-center space-y-2">
@@ -126,6 +127,6 @@ export function LoginPage() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageScroll>
   );
 }

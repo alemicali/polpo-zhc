@@ -22,6 +22,7 @@ import { StatusBadge, TriggerSheet, type TriggerTab } from "@/components/trigger
 import { focusSetupField, readSetupParams } from "@/lib/setup-link";
 import { CONTENT_TYPES, DELIVERY_STATUSES, STATUS_LABEL } from "@/lib/triggers";
 import { cn } from "@/lib/utils";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 const ago = (iso?: string) => {
   if (!iso) return "no deliveries yet";
@@ -176,7 +177,7 @@ export function TriggersPage() {
   const visible = triggers.filter((t) => !query.trim() || `${t.name} ${t.id} ${t.description ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
+    <PageScroll className="gap-4 p-4 sm:p-6">
       <PageHeader title="Triggers" icon={Webhook}
         description="Public endpoints that receive form submissions and webhooks: checked (secret, signature, IP, contract), filtered, de-duplicated, recorded with their mapped values, and acted on: run a playbook, start a mission, create a task, an agent turn, a notification."
         actions={<Button size="sm" onClick={() => setCreating(true)}><Plus className="h-3.5 w-3.5" /> New trigger</Button>} />
@@ -215,6 +216,6 @@ export function TriggersPage() {
           try { await deleteTrigger(id); toast.success("Trigger deleted"); open(undefined); } catch (e) { toast.error((e as Error).message); }
         }} />
       <SecretDialog secret={secret} onClose={() => setSecret(null)} />
-    </div>
+    </PageScroll>
   );
 }

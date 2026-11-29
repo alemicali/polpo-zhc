@@ -44,6 +44,7 @@ import { StatValue, type StatTone } from "@/components/shared/stat-value";
 import { useTokenUsage, type TokenUsageRange } from "@/hooks/use-token-usage";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { MessageResponse } from "@/components/ai-elements/message";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 const DASHBOARD_RANGES: { value: TokenUsageRange; label: string; shortLabel: string }[] = [
   { value: "today", label: "Today", shortLabel: "Today" },
@@ -784,7 +785,7 @@ export function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6 flex-1 min-h-0 overflow-auto pb-bottom-nav lg:pb-0">
+    <PageScroll className="space-y-6 pb-bottom-nav lg:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
         <LiveTicker stats={stats} />
         <DashboardRangeControl range={range} onChange={setRange} />
@@ -844,6 +845,6 @@ export function DashboardPage() {
       </div>
 
       <ActiveAgents processes={processes} agents={agents} tasks={tasks} />
-    </div>
+    </PageScroll>
   );
 }

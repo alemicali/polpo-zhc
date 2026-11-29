@@ -35,6 +35,7 @@ import {
 import { useSkills, useOrchestratorSkills, useAgents, usePolpo, useSkillFiles, useSkillVersions } from "@polpo-ai/react";
 import type { SkillInfo, Team, LoadedSkill, SkillPool, SkillVersionFiles, SkillVersionState } from "@polpo-ai/react";
 import { cn } from "@/lib/utils";
+import { PageFill } from "@/components/layout/page-scroll";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -364,7 +365,7 @@ export function SkillDetailPage() {
   // Not found: a deleted skill whose history is kept can be restored from here
   if (!skill && versions.data?.deletedAt) {
     return (
-      <div className="flex flex-col flex-1 min-h-0 gap-4">
+      <PageFill className="gap-4">
         <div className="flex items-center gap-3 shrink-0">
           <Button variant="ghost" size="sm" aria-label="Back" onClick={() => navigate(pool === "orchestrator" ? "/config" : "/skills")}>
             <ArrowLeft className="h-4 w-4" />
@@ -375,7 +376,7 @@ export function SkillDetailPage() {
         <div className="flex-1 min-h-0 overflow-auto pb-bottom-nav lg:pb-2">
           <SkillVersionsPanel versions={versions} />
         </div>
-      </div>
+      </PageFill>
     );
   }
   if (!skill) {
@@ -415,7 +416,7 @@ export function SkillDetailPage() {
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageFill className="gap-4">
       {/* ── Title bar ── */}
       <div className="flex items-center gap-3 shrink-0">
         <Button variant="ghost" size="sm" aria-label="Back" onClick={() => navigate(pool === "orchestrator" ? "/config" : "/skills")}>
@@ -577,6 +578,6 @@ export function SkillDetailPage() {
         loading={restoring}
         onConfirm={() => void restoreViewed()}
       />
-    </div>
+    </PageFill>
   );
 }

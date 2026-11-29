@@ -7,7 +7,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   ShieldCheck,
   ShieldAlert,
@@ -24,6 +23,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { StatValue } from "@/components/shared/stat-value";
 import { ApprovalCard } from "@/components/approvals/approval-card";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 /** Words of a request's payload snapshot to search in (task title, group). */
 function payloadWords(a: ApprovalRequest): string {
@@ -160,7 +160,7 @@ export function ApprovalsPage() {
   ];
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 min-w-0 gap-4">
+    <PageScroll className="gap-4">
       {/* ── Stats row ── */}
       <div className="grid grid-cols-2 gap-2 shrink-0 sm:grid-cols-4 sm:gap-3">
         <StatCard
@@ -272,8 +272,8 @@ export function ApprovalsPage() {
           </CardContent>
         </Card>
       ) : (
-        <ScrollArea className="flex-1 min-h-0">
-          <div className="mx-auto max-w-4xl space-y-3 pr-1 pb-bottom-nav sm:pr-4 lg:pb-0">
+        <div>
+          <div className="mx-auto max-w-4xl space-y-3 pb-bottom-nav lg:pb-0">
             {filtered.map((req) => (
               <ApprovalCard
                 key={req.id}
@@ -284,9 +284,9 @@ export function ApprovalsPage() {
               />
             ))}
           </div>
-        </ScrollArea>
+        </div>
       )}
 
-    </div>
+    </PageScroll>
   );
 }

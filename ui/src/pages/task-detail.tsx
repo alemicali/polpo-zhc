@@ -100,6 +100,7 @@ import { formatDistanceToNow, format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { taskStatusStyles, taskPhaseStyles, tones, scoreTone } from "@/lib/status-tokens";
 import { confidenceText, notReachedOf, notReachedTooltip, taskDisplayStyle } from "@/lib/task-not-reached";
+import { PageFill } from "@/components/layout/page-scroll";
 
 // ── Heavy-content helpers ──
 //
@@ -936,7 +937,7 @@ export function TaskDetailPage() {
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageFill className="gap-4">
       {/* Slim header: back, title, status, the actions. Everything else is in Details. */}
       <div className="flex items-start justify-between gap-2 shrink-0" data-testid="task-header">
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
@@ -2245,7 +2246,7 @@ export function TaskDetailPage() {
 
       {/* File preview dialog */}
       <FilePreviewDialog preview={previewState} onClose={closePreview} />
-    </div>
+    </PageFill>
   );
 }
 

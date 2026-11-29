@@ -9,7 +9,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Tooltip,
   TooltipContent,
@@ -55,6 +54,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { StatValue } from "@/components/shared/stat-value";
 import { PendingApprovalsStrip } from "@/components/approvals/approval-panels";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 // ── Severity styling ──
 
@@ -430,7 +430,7 @@ export function NotificationsPage() {
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 min-w-0 gap-4">
+    <PageScroll className="gap-4 pb-bottom-nav lg:pb-0">
       {/* ── Waiting for a decision: what is asked, at a glance ── */}
       <PendingApprovalsStrip max={2} />
 
@@ -522,7 +522,7 @@ export function NotificationsPage() {
       </div>
 
       {/* ── Notification list ── */}
-      <Card className="flex-1 flex flex-col overflow-hidden">
+      <Card className="flex flex-col overflow-hidden">
         <CardHeader className="pb-0 pt-3 px-4 shrink-0">
           <div className="flex items-center gap-2">
             <Bell className="h-4 w-4 text-muted-foreground" />
@@ -548,7 +548,7 @@ export function NotificationsPage() {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="flex-1 overflow-hidden p-0 mt-2">
+        <CardContent className="p-0 mt-2">
           {filtered.length === 0 ? (
             <Card className="bg-card/60 border-0 shadow-none">
               <div className="flex flex-col items-center justify-center py-20 text-muted-foreground">
@@ -566,16 +566,16 @@ export function NotificationsPage() {
               </div>
             </Card>
           ) : (
-            <ScrollArea className="h-full">
+            <div>
               <div className="divide-y divide-border/30">
                 {filtered.map((n) => (
                   <NotificationRow key={n.id} record={n} />
                 ))}
               </div>
-            </ScrollArea>
+            </div>
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageScroll>
   );
 }

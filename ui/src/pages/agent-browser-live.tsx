@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { apiUrl, config, websocketUrl } from "@/lib/config";
 import { cn } from "@/lib/utils";
+import { PageFill } from "@/components/layout/page-scroll";
 
 type DashboardStatus = { running: boolean; port: number };
 type BrowserSession = { engine: string; port: number; session: string };
@@ -314,7 +315,7 @@ export function AgentBrowserLivePage() {
   }, []);
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <PageFill className="bg-background">
       {statusError && (
         <div className="shrink-0 border-b border-warning/30 bg-warning/10 px-2 py-1.5 text-xs text-warning">
           <TriangleAlert className="mr-1.5 inline h-3.5 w-3.5 align-text-bottom" />
@@ -451,7 +452,7 @@ export function AgentBrowserLivePage() {
           starting={chromeBusy}
         />
       )}
-    </section>
+    </PageFill>
   );
 }
 

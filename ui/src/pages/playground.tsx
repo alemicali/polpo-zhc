@@ -29,6 +29,7 @@ import { AssistantSegments, ChatUserBubble } from "@/components/chat/chat-messag
 import { formatMs, formatUsd, traceAsChat } from "@/lib/agent-suites";
 import { blankPane, cleanOverrides, overridesText, panesUseRealTools } from "@/lib/benchmarks";
 import { cn } from "@/lib/utils";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 const GRID: Record<number, string> = { 1: "lg:grid-cols-1", 2: "lg:grid-cols-2", 3: "lg:grid-cols-3", 4: "lg:grid-cols-2 2xl:grid-cols-4" };
 
@@ -225,7 +226,7 @@ export function PlaygroundPage() {
   };
 
   return (
-    <div className="flex flex-1 flex-col gap-4 pb-bottom-nav lg:pb-4" data-testid="playground-page">
+    <PageScroll className="gap-4 pb-bottom-nav lg:pb-4" data-testid="playground-page">
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 text-sm font-medium"><MessagesSquare className="h-4 w-4 text-muted-foreground" /> Playground</p>
@@ -312,6 +313,6 @@ export function PlaygroundPage() {
         <SaveCaseDialog agent={saving.agent} onClose={() => setSaving(null)}
           load={(o) => pg.saveCase({ paneId: saving.paneId, exchange: saving.index, mockModel: o.mockModel, ...(o.name ? { name: o.name } : {}) })} />
       )}
-    </div>
+    </PageScroll>
   );
 }

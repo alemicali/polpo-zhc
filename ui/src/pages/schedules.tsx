@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Calendar,
@@ -32,6 +31,7 @@ import { useNow } from "@/hooks/use-now";
 import { formatDistanceToNow, format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { cronToHuman } from "@/lib/cron";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 // ── Schedule row ──
 
@@ -190,7 +190,7 @@ export function SchedulesPage() {
   ].filter(s => s.schedules.length > 0);
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageScroll className="gap-4">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 lg:gap-3 shrink-0">
         <div className="relative w-full sm:w-64">
@@ -234,8 +234,8 @@ export function SchedulesPage() {
           </CardContent>
         </Card>
       ) : (
-        <ScrollArea className="flex-1 min-h-0">
-          <div className="space-y-6 pr-4">
+        <div className="pb-bottom-nav lg:pb-0">
+          <div className="space-y-6">
             {sections.map(({ label, schedules: sectionSchedules }) => (
               <section key={label}>
                 <div className="mb-3">
@@ -257,8 +257,8 @@ export function SchedulesPage() {
               </section>
             ))}
           </div>
-        </ScrollArea>
+        </div>
       )}
-    </div>
+    </PageScroll>
   );
 }

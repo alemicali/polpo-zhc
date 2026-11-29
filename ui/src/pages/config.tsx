@@ -108,6 +108,7 @@ import { MediaSection } from "@/components/config/media-section";
 import { ComputerWebhooksSection } from "@/components/config/computer-webhooks-section";
 import { SectionHeader } from "@/components/shared/section-header";
 import { ChannelsSection } from "@/components/channels/channels-section";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 // ── API helper (same pattern as setup.tsx) ──
 
@@ -1634,7 +1635,7 @@ export function ConfigPage() {
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageScroll className="gap-4">
       {/* ── Section bar (the drill-in sidebar lists the sections: the page shows the title) ── */}
       <ConfigSectionBar
         active={activeSection}
@@ -1647,7 +1648,7 @@ export function ConfigPage() {
       />
 
       {/* ── Tab content ── */}
-      <div className="flex-1 overflow-auto pb-bottom-nav lg:pb-2 space-y-3">
+      <div className="pb-bottom-nav lg:pb-2 space-y-3">
 
         {/* ═══ GENERAL (merged with Settings) ═══ */}
         {activeSection === "general" && (
@@ -2341,7 +2342,7 @@ export function ConfigPage() {
         loading={gateBusy}
         onConfirm={() => deleteGateId && removeGate(deleteGateId)}
       />
-    </div>
+    </PageScroll>
   );
 }
 

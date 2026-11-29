@@ -7,7 +7,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Tooltip,
   TooltipContent,
@@ -45,6 +44,7 @@ import type {
 } from "@polpo-ai/react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 // ── Parameter type badge colors ──
 
@@ -424,7 +424,7 @@ export function PlaybooksPage() {
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageScroll className="gap-4">
       {/* Toolbar */}
       <div className="flex items-center gap-3 shrink-0">
         <div className="relative w-72">
@@ -471,8 +471,8 @@ export function PlaybooksPage() {
           </CardContent>
         </Card>
       ) : (
-        <ScrollArea className="flex-1 min-h-0">
-          <div className="space-y-2 pr-4">
+        <div className="pb-bottom-nav lg:pb-0">
+          <div className="space-y-2">
             {filtered.map((w) => (
               <PlaybookCard
                 key={w.name}
@@ -482,7 +482,7 @@ export function PlaybooksPage() {
               />
             ))}
           </div>
-        </ScrollArea>
+        </div>
       )}
 
       {/* Run dialog */}
@@ -495,6 +495,6 @@ export function PlaybooksPage() {
         />
       )}
 
-    </div>
+    </PageScroll>
   );
 }

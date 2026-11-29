@@ -81,6 +81,7 @@ import { VolumeDialog } from "@/components/files/volume-dialog";
 import { UnmountedVolumeNotice } from "@/components/files/unmounted-volume";
 import { readFilesSidebarOpen, writeFilesSidebarOpen } from "@/lib/files-sidebar";
 import { productName, useInstanceBranding } from "@/lib/branding";
+import { PageFill } from "@/components/layout/page-scroll";
 
 // ── Types ──
 
@@ -1593,7 +1594,7 @@ export function FilesPage() {
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 min-w-0 gap-0">
+    <PageFill className="gap-0">
       {/* Hidden file input */}
       <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileInputChange} />
       <input
@@ -1944,6 +1945,6 @@ export function FilesPage() {
         storage={storage}
         onClose={() => { setVolumeDialog({ open: false }); refreshRoots(); }}
       />
-    </div>
+    </PageFill>
   );
 }

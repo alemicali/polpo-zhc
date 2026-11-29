@@ -34,6 +34,7 @@ import {
   activeFilterCount, decisionQuery, draftToQuestion, newQuestionDraft, parseDecisionState, readDecisionFilters, writeDecisionFilters,
   type DecisionFilters, type DecisionTimeRange, type QuestionDraft,
 } from "@/lib/decisions";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 const selectClass = "h-8 rounded-md border bg-transparent px-2 text-xs";
 
@@ -215,7 +216,7 @@ export function DecisionsPage() {
   }, [page, isFetching, decisions.length, total, offset, filters.size, update]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
+    <PageScroll className="gap-4 p-4 sm:p-6">
       <PageHeader title="Decisions" icon={Scale}
         description="Typed judgments with probabilities from a decision model: yes/no, choice, score and rank. Agents, missions, playbooks and suites use them for cheap, calibrated classification and routing."
         actions={<>
@@ -308,6 +309,6 @@ export function DecisionsPage() {
 
       <DecisionSheet id={openId} onClose={() => open(undefined)} avatars={avatars} />
       <PlaygroundSheet open={tryOpen} onOpenChange={setTryOpen} configured={!!status?.configured || status?.unconfigured === "orchestrator"} onDone={() => void refetch()} />
-    </div>
+    </PageScroll>
   );
 }

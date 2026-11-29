@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Progress } from "@/components/ui/progress";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,6 +58,7 @@ import {
   getTimeRangeLabel,
   type TimeFilterState,
 } from "@/lib/time-filter";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 // ── Schedule type filter ──
 
@@ -579,7 +579,7 @@ export function MissionsPage() {
   ].filter(s => s.missions.length > 0);
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-4">
+    <PageScroll className="gap-4">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 lg:gap-3 shrink-0">
         {/* Search */}
@@ -708,8 +708,8 @@ export function MissionsPage() {
           </CardContent>
         </Card>
       ) : (
-        <ScrollArea className="flex-1 min-h-0">
-          <div className="space-y-6 pr-4">
+        <div className="pb-bottom-nav lg:pb-0">
+          <div className="space-y-6">
             {sections.map(({ label, missions: sectionMissions }) => (
               <section key={label}>
                 <div className="mb-3">
@@ -734,8 +734,8 @@ export function MissionsPage() {
               </section>
             ))}
           </div>
-        </ScrollArea>
+        </div>
       )}
-    </div>
+    </PageScroll>
   );
 }

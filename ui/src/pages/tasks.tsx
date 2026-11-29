@@ -83,6 +83,7 @@ import type {
 } from "@/hooks/use-tasks-page";
 import { TimeRangeFilter } from "@/components/shared/time-range-filter";
 import { getTimeRangeLabel } from "@/lib/time-filter";
+import { PageFill } from "@/components/layout/page-scroll";
 
 // ── Slim rows ──
 // The list loads the slim projection (counts instead of the arrays); a task updated by a live
@@ -1330,7 +1331,7 @@ export function TasksPage() {
   return (
     <TaskActionsProvider actions={taskActions}>
       <CardSettingsContext value={cardSettingsCtx}>
-      <div className="flex flex-col flex-1 min-h-0 min-w-0 gap-2">
+      <PageFill className="gap-2">
         {/* ── Row 1: Search + data filters + active chips ── */}
         <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">
           <div className="relative min-w-0 flex-1 sm:max-w-xs">
@@ -1586,7 +1587,7 @@ export function TasksPage() {
             loading={loading}
           />
         )}
-      </div>
+      </PageFill>
       </CardSettingsContext>
     </TaskActionsProvider>
   );

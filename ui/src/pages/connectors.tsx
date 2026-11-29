@@ -37,6 +37,7 @@ import {
 import { cn } from "@/lib/utils";
 import { productName, useInstanceBranding } from "@/lib/branding";
 import { PageHeader } from "@/components/shared/page-header";
+import { PageScroll } from "@/components/layout/page-scroll";
 
 function accessSummary(connector: Connector, agentLabel: (name: string) => string, product: string): string {
   const parts: string[] = [];
@@ -244,7 +245,7 @@ export function ConnectorsPage() {
   const stay = () => setTab((t) => t ?? activeTab);
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-4 overflow-y-auto p-4 pb-bottom-nav sm:p-6 lg:pb-6">
+    <PageScroll className="mx-auto max-w-6xl gap-4 p-4 pb-bottom-nav sm:p-6 lg:pb-6">
       <PageHeader
         title="Connectors"
         icon={Plug}
@@ -474,7 +475,7 @@ export function ConnectorsPage() {
         onAddAccount={selectedEntry ? () => addAccount(selectedEntry) : undefined}
         onOpenHostedServer={(id) => { setSelectedId(null); setServerId(id); }}
       />
-    </div>
+    </PageScroll>
   );
 }
 

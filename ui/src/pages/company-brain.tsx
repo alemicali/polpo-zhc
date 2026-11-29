@@ -24,6 +24,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCompanyBrain, type BrainEntity, type BrainEntityDetail, type BrainGraph, type BrainRelation, type BrainRun, type BrainStatus } from "@/hooks/use-company-brain";
 import { useDataSources, type DataDataset } from "@/hooks/use-data";
 import { cn } from "@/lib/utils";
+import { PageFill } from "@/components/layout/page-scroll";
 
 type BrainTab = "graph" | "entities" | "runs" | "access";
 type BrainNodeData = { entity: BrainEntity; degree: number };
@@ -91,7 +92,7 @@ export function CompanyBrainPage() {
   const filtered = useMemo(() => filterGraph(brain.graph, query, typeFilter, statusFilter), [brain.graph, query, statusFilter, typeFilter]);
   const types = brain.graph?.stats.entityTypes ?? [];
 
-  return <div className="flex h-full min-h-0 flex-col bg-background">
+  return <PageFill className="bg-background">
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border pb-3">
       <Tabs value={tab} onValueChange={(value) => setTab(value as BrainTab)}>
         <TabsList variant="line" className="h-8">
@@ -122,7 +123,7 @@ export function CompanyBrainPage() {
 
     {entityOpen && <EntityDialog open onClose={() => setEntityOpen(false)} onSave={async (input) => { await brain.createEntity(input); toast.success("Entity created"); setEntityOpen(false); }} />}
     {enrichOpen && <EnrichDialog open onClose={() => setEnrichOpen(false)} brain={brain} />}
-  </div>;
+  </PageFill>;
 }
 
 function GraphWorkspace({ graph, types, query, onQuery, typeFilter, onTypeFilter, statusFilter, onStatusFilter, selectedId, onSelect, detail, detailLoading, brain, onCloseDetail }: {
@@ -194,7 +195,7 @@ function AccessWorkspace({ brain, types }: { brain: ReturnType<typeof useCompany
   const { agents } = useAgents();
   const [saving, setSaving] = useState<string | null>(null);
   const update = async (agent: string, capability: "none" | "read" | "write" | "admin") => { setSaving(agent); try { await brain.setGrant(agent, capability, ["*"]); toast.success(`Brain access updated for ${agent}`); } catch (error) { toast.error(message(error)); } finally { setSaving(null); } };
-  return <div className="mx-auto mt-3 w-full max-w-4xl"><div className="mb-4 flex gap-3 border-y border-border py-3"><ShieldCheck className="mt-0.5 h-4 w-4 text-primary" /><div><h3 className="text-xs font-semibold">Scoped semantic access</h3><p className="mt-1 text-caption text-muted-foreground">Tool assignment enables Company Brain capabilities. Grants restrict which entity types each agent can read or modify. {types.length} types are currently mapped.</p></div></div><div className="divide-y divide-border border-y border-border">{agents.map((agent) => { const grant = brain.grants.find((item) => item.agent === agent.name); const value = grant?.capabilities.includes("admin") ? "admin" : grant?.capabilities.includes("write") ? "write" : grant?.capabilities.includes("read") ? "read" : "none"; return <div key={agent.name} className="flex items-center gap-3 py-3"><div className="flex h-8 w-8 items-center justify-center border border-border bg-muted/30 text-xs font-semibold">{agent.name.slice(0, 1).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="truncate text-xs font-medium">{agent.identity?.displayName ?? agent.name}</div><div className="truncate text-micro text-muted-foreground">{grant ? grant.entityTypes.join(", ") : "No Company Brain access"}</div></div>{saving === agent.name && <Loader2 className="h-3.5 w-3.5 animate-spin" />}<Select value={value} onValueChange={(next) => void update(agent.name, next as typeof value)}><SelectTrigger className="h-8 w-32 text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No access</SelectItem><SelectItem value="read">Reader</SelectItem><SelectItem value="write">Editor</SelectItem><SelectItem value="admin">Steward</SelectItem></SelectContent></Select></div>; })}</div></div>;
+  return <div className="mx-auto mt-3 min-h-0 w-full max-w-4xl flex-1 overflow-auto"><div className="mb-4 flex gap-3 border-y border-border py-3"><ShieldCheck className="mt-0.5 h-4 w-4 text-primary" /><div><h3 className="text-xs font-semibold">Scoped semantic access</h3><p className="mt-1 text-caption text-muted-foreground">Tool assignment enables Company Brain capabilities. Grants restrict which entity types each agent can read or modify. {types.length} types are currently mapped.</p></div></div><div className="divide-y divide-border border-y border-border">{agents.map((agent) => { const grant = brain.grants.find((item) => item.agent === agent.name); const value = grant?.capabilities.includes("admin") ? "admin" : grant?.capabilities.includes("write") ? "write" : grant?.capabilities.includes("read") ? "read" : "none"; return <div key={agent.name} className="flex items-center gap-3 py-3"><div className="flex h-8 w-8 items-center justify-center border border-border bg-muted/30 text-xs font-semibold">{agent.name.slice(0, 1).toUpperCase()}</div><div className="min-w-0 flex-1"><div className="truncate text-xs font-medium">{agent.identity?.displayName ?? agent.name}</div><div className="truncate text-micro text-muted-foreground">{grant ? grant.entityTypes.join(", ") : "No Company Brain access"}</div></div>{saving === agent.name && <Loader2 className="h-3.5 w-3.5 animate-spin" />}<Select value={value} onValueChange={(next) => void update(agent.name, next as typeof value)}><SelectTrigger className="h-8 w-32 text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No access</SelectItem><SelectItem value="read">Reader</SelectItem><SelectItem value="write">Editor</SelectItem><SelectItem value="admin">Steward</SelectItem></SelectContent></Select></div>; })}</div></div>;
 }
 
 function EntityDialog({ open, onClose, onSave }: { open: boolean; onClose: () => void; onSave: (input: { name: string; type: string; summary?: string; status: BrainStatus }) => Promise<void> }) {
