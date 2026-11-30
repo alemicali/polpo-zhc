@@ -4,12 +4,14 @@
  * the user's bubble, the assistant's avatar and the assistant's message body (text, reasoning,
  * tool calls grouped as "Used N tools ›", widgets and artifacts in their place in the flow).
  */
-import type { ComponentProps, ReactNode } from "react";
+import { useMemo, type ComponentProps, type ReactNode } from "react";
 import { ChatAttachments } from "@/components/chat-attachments";
 import { CollapsibleUserMessage } from "@/components/shared/collapsible-user-message";
 import { MessageContent, MessageResponse, UserMessageMarkdown } from "@/components/ai-elements/message";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { ToolCallGroup, ToolInvocation } from "@/components/ai-elements/tool";
+import { ToolBrowserContext } from "@/components/ai-elements/tool-context";
+import { browserContexts } from "@/components/ai-elements/tool-kinds";
 import { WidgetCard, WidgetPendingCard } from "@/components/widget-card";
 import { ArtifactChatCard } from "@/components/artifacts/artifact-chat-card";
 import { ArtifactGeneration } from "@/components/artifacts/artifact-generation";
@@ -60,7 +62,7 @@ export function ChatAssistantAvatar({ avatar, name, isAgent }: { avatar?: string
 
 type SegmentGroup =
   | { type: "text"; content: string }
-  | { type: "thinking"; content: string }
+  | { type: "thinking"; content: string; durationMs?: number }
   | { type: "tools"; tools: ToolCallInfo[] }
   | { type: "widget"; widget: WidgetRenderData; key: string }
   | { type: "widget-pending"; tool: ToolCallInfo }
@@ -84,6 +86,11 @@ export function AssistantSegments({
   widgets?: WidgetRenderData[];
   isStreaming: boolean;
 }) {
+  // the page each browser call happened on and the element its ref named, once per message
+  const browserCtx = useMemo(() => {
+    const tools = segments.flatMap((s) => (s.type === "tool" ? [s.tool] : []));
+    return tools.some((t) => t.name.startsWith("browser_")) ? browserContexts(tools) : null;
+  }, [segments]);
   const groups: SegmentGroup[] = [];
   const widgetsArr = widgets ?? [];
   let widgetCounter = 0;
@@ -97,8 +104,10 @@ export function AssistantSegments({
       groups.push({ type: "text", content: seg.content });
     } else if (seg.type === "thinking") {
       const last = groups[groups.length - 1];
-      if (last && last.type === "thinking") last.content += seg.content;
-      else groups.push({ type: "thinking", content: seg.content });
+      if (last && last.type === "thinking") {
+        last.content += seg.content;
+        if (seg.durationMs) last.durationMs = (last.durationMs ?? 0) + seg.durationMs;
+      } else groups.push({ type: "thinking", content: seg.content, durationMs: seg.durationMs });
     } else if (seg.type === "tool") {
       const isArtifactTool = seg.tool.name === "artifact_create" || seg.tool.name === "artifact_update";
       // published from a file or an upload: the card too, once done (nothing to stream before)
@@ -128,7 +137,7 @@ export function AssistantSegments({
   }
 
   return (
-    <>
+    <ToolBrowserContext.Provider value={browserCtx}>
       {groups.map((g, gi) => {
         if (g.type === "text") {
           return (
@@ -139,7 +148,12 @@ export function AssistantSegments({
         }
         if (g.type === "thinking") {
           return (
-            <Reasoning key={`r-${gi}`} isStreaming={isStreaming}>
+            // one small row (brain icon and seconds); still thinking only while it is the last part
+            <Reasoning
+              key={`r-${gi}`}
+              isStreaming={isStreaming && gi === groups.length - 1}
+              duration={g.durationMs ? Math.max(1, Math.round(g.durationMs / 1000)) : undefined}
+            >
               <ReasoningTrigger />
               <ReasoningContent>{g.content}</ReasoningContent>
             </Reasoning>
@@ -158,6 +172,6 @@ export function AssistantSegments({
           <ToolCallGroup key={`tg-${gi}`} tools={g.tools} />
         );
       })}
-    </>
+    </ToolBrowserContext.Provider>
   );
 }

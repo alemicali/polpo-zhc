@@ -171,7 +171,7 @@ describe("ToolCallGroup", () => {
 });
 
 describe("thinking", () => {
-  test("a plain 'Thought for …' line, the text in one light box on click", async () => {
+  test("one small row: a thought icon and the seconds, the text in one light box on click", async () => {
     await render(
       <Reasoning duration={4}>
         <ReasoningTrigger />
@@ -179,8 +179,11 @@ describe("thinking", () => {
       </Reasoning>,
     );
     const trigger = container.querySelector("button")!;
-    expect(trigger.textContent).toBe("Thought for 4 seconds");
-    expect(trigger.querySelectorAll("svg").length).toBe(1); // chevron only
+    expect(trigger.textContent).toBe("4 s");
+    expect(trigger.querySelector("[title]")!.getAttribute("title")).toBe("Thought for 4 seconds");
+    expect(trigger.querySelector("[data-testid=reasoning-icon]")).not.toBeNull();
+    expect(trigger.querySelectorAll("svg").length).toBe(2); // the thought icon and the chevron
+    expect(container.textContent).not.toContain("Let me check the file first.");
     await click(trigger);
     expect(container.textContent).toContain("Let me check the file first.");
   });

@@ -4,6 +4,8 @@
  * kept out of tool.tsx so that file only exports components.
  */
 
+import { friendlyLine, type BrowserContext } from "./tool-kinds";
+
 export type ToolState = "preparing" | "calling" | "completed" | "error" | "interrupted";
 
 export interface ToolCallInfo {
@@ -127,7 +129,15 @@ export interface ToolSummary {
 }
 
 /** The single muted line a tool call collapses to, like claude.ai. */
-export function describeTool(tool: ToolCallInfo): ToolSummary {
+export function describeTool(tool: ToolCallInfo, ctx?: BrowserContext): ToolSummary {
+  // browser actions, images, agents, data, decisions…: a sentence of their own
+  const friendly = friendlyLine(tool, ctx);
+  if (friendly) {
+    const target = friendly.target ? oneLine(friendly.target) : undefined;
+    const quoted = !!target && target.startsWith("“");
+    const text = target ? (quoted ? `${friendly.label} ${target}` : `${friendly.label} · ${target}`) : friendly.label;
+    return { label: friendly.label, target, text };
+  }
   const running = tool.state === "preparing" || tool.state === "calling";
   const verbs = verbsOf(tool.name);
   const label = verbs ? verbs[running ? 0 : 1] : formatToolName(tool.name);

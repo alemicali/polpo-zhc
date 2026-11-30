@@ -281,7 +281,7 @@ export interface ToolCallInfo {
 /** Ordered segment — text, model thinking, or a tool invocation */
 export type MessageSegment =
   | { type: "text"; content: string }
-  | { type: "thinking"; content: string }
+  | { type: "thinking"; content: string; /** How long the model thought, when known (task runs: from the log's times). */ durationMs?: number }
   | { type: "tool"; tool: ToolCallInfo };
 
 /** A chat message enriched with optional ask_user questions, tool calls, mission preview, vault preview, and client-side actions.

@@ -369,8 +369,10 @@ describe("Execution → Chat", () => {
     const group = view.querySelector("[data-testid=tool-call-group-line]")!;
     expect(group.textContent).toContain("Used 2 tools");
     expect(group.textContent).toContain("1 failed");
-    // the chat's reasoning block
-    expect(view.textContent).toMatch(/Thought|Thinking|Reasoning/);
+    // the chat's reasoning: one small row, a thought icon and the seconds from the log
+    const reasoning = view.querySelector("[data-testid=reasoning] button")!;
+    expect(reasoning.querySelector("[data-testid=reasoning-icon]")).not.toBeNull();
+    expect(reasoning.textContent).toMatch(/^\d+ s$/);
     // assistant turns carry the agent's name
     expect(qa("[data-testid=task-chat-assistant]").length).toBeGreaterThanOrEqual(2);
     expect(qa("[data-testid=task-chat-assistant]")[0]!.textContent).toContain("Cody");
