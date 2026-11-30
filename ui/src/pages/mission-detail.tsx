@@ -57,9 +57,12 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useMission, useTasks, useSchedules, useActiveDelays, useDecisionNodes, useAgents } from "@polpo-ai/react";
+import { useMission, useTasks, useSchedules, useActiveDelays, useDecisionNodes, useAgents, useEngines, usePolpo } from "@polpo-ai/react";
 import { TaskEngineControl, TaskEngineOverrideBadge } from "@/components/tasks/task-engine";
-import type { TaskEngineOverrideValue } from "@/lib/task-engine";
+import type { TaskEngineOverrideValue, TaskEngineProfileOption } from "@/lib/task-engine";
+import { ProfileBadge } from "@/components/shared/profile-badge";
+import { MissionEngineButton, type MissionEngineInput } from "@/components/missions/mission-engine";
+import { taskProfileOf } from "@/lib/engines";
 import type { MissionReport, TaskStatus, Task, ActiveDelay, Mission, ScheduleEntry } from "@polpo-ai/react";
 import { toast } from "sonner";
 import { formatDistanceToNow, format } from "date-fns";
@@ -340,6 +343,7 @@ export function TaskNodeComponent({ data, selected }: NodeProps<Node<TaskNodeDat
             </Badge>
           )}
           {liveTask && <TaskEngineBadge task={liveTask} size={12} />}
+          <ProfileBadge id={taskProfileOf(liveTask)?.profile ?? taskDef.engineOverride?.profile} />
           {liveTask && <TaskCostBadge cost={taskCostSummaryOf(liveTask)} />}
           {taskDef.dependsOn && taskDef.dependsOn.length > 0 && (
             <Badge variant="secondary" className="text-micro px-1 py-0 gap-0.5">
@@ -1376,6 +1380,7 @@ export function TaskStepCard({
   navigate,
   agent,
   onEngineOverrideChange,
+  profiles,
 }: {
   taskDef: MissionTaskDef;
   index: number;
@@ -1386,8 +1391,12 @@ export function TaskStepCard({
   agent?: { name: string; model?: string; reasoning?: string; engine?: unknown };
   /** Editable plan (no live task yet): change the task entry's engine override (null: inherit). */
   onEngineOverrideChange?: (engineOverride: TaskEngineOverrideValue | null) => Promise<unknown>;
+  /** The engine profiles the engine control offers. */
+  profiles?: TaskEngineProfileOption[];
 }) {
   const [expanded, setExpanded] = useState(false);
+  // the profile its latest run used (an override on the entry shows in the override badge)
+  const ranProfile = taskProfileOf(liveTask);
   // a decision took another branch: "Not reached", never done
   const skip = notReachedOf(liveTask);
   const statusCfg = liveTask ? (skip ? notReachedNodeStatus : taskStatusConfig[liveTask.status]) : null;
@@ -1510,6 +1519,7 @@ export function TaskStepCard({
                 </span>
               )}
               {liveTask && <TaskEngineBadge task={liveTask} size={13} />}
+              {ranProfile?.source === "run" && <ProfileBadge id={ranProfile.profile} />}
               <TaskEngineOverrideBadge override={liveTask?.engineOverride ?? taskDef.engineOverride} />
               {liveTask && <TaskCostBadge cost={taskCostSummaryOf(liveTask)} />}
               {taskDef.dependsOn && taskDef.dependsOn.length > 0 && (
@@ -1558,6 +1568,7 @@ export function TaskStepCard({
                   override={taskDef.engineOverride as TaskEngineOverrideValue | undefined}
                   agent={agent}
                   onSave={onEngineOverrideChange}
+                  profiles={profiles}
                   compact
                 />
               )}
@@ -1886,6 +1897,10 @@ export interface MissionDetailViewProps {
   onAbort?: () => Promise<unknown>;
   /** Change a task entry of the plan (PATCH /missions/:id/tasks/:title): the engine control uses it. */
   onUpdateTaskDef?: (taskTitle: string, updates: { engineOverride: TaskEngineOverrideValue | null }) => Promise<unknown>;
+  /** The engine profiles (Settings → Engines) for the mission's engine and the task entries' control. */
+  engineProfiles?: TaskEngineProfileOption[];
+  /** Set the mission's profile and its agents' (PUT /engines/missions/:id); absent: no engine control. */
+  onSetEngineProfiles?: (input: MissionEngineInput) => Promise<unknown>;
 }
 
 export function MissionDetailView({
@@ -1901,6 +1916,8 @@ export function MissionDetailView({
   onResume,
   onAbort,
   onUpdateTaskDef,
+  engineProfiles,
+  onSetEngineProfiles,
 }: MissionDetailViewProps) {
   const parsed = useMemo(() => parseMissionData(mission.data), [mission.data]);
   const { agents } = useAgents();
@@ -2017,6 +2034,15 @@ export function MissionDetailView({
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {onSetEngineProfiles && (
+            <MissionEngineButton
+              key={mission.data}
+              data={mission.data}
+              agents={[...new Set((parsed?.tasks ?? []).map((t) => (t.assignTo ?? "").split("@")[0]!).filter(Boolean))]}
+              profiles={engineProfiles ?? []}
+              onSave={onSetEngineProfiles}
+            />
+          )}
           <MissionCostButton
             cost={cost}
             budgetUsd={mission.budgetUsd}
@@ -2266,6 +2292,7 @@ export function MissionDetailView({
                       navigate={navigate}
                       agent={agents.find((a) => a.name === (taskDef.assignTo ?? "").split("@")[0])}
                       onEngineOverrideChange={onUpdateTaskDef ? (engineOverride) => onUpdateTaskDef(taskDef.title, { engineOverride }) : undefined}
+                      profiles={engineProfiles}
                     />
                   ))}
                 </div>
@@ -2480,6 +2507,8 @@ export function MissionDetailPage() {
   const { tasks: allTasks } = useTasks();
   const { schedules } = useSchedules();
   const { activeDelays: liveDelays } = useActiveDelays();
+  const { engines } = useEngines();
+  const { client } = usePolpo();
 
   // Only this mission's tasks: missions created before names were unique can share a group.
   const groupTasks = useMemo(
@@ -2528,6 +2557,8 @@ export function MissionDetailPage() {
         onResume={() => resumeMission()}
         onAbort={abortMission}
         onUpdateTaskDef={(title, updates) => updateMissionTask(title, updates)}
+        engineProfiles={engines.profiles}
+        onSetEngineProfiles={(input) => client.setMissionEngineProfiles(mission.id, input)}
       />
     </PageFill>
   );

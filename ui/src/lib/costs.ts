@@ -59,5 +59,7 @@ export const BREAKDOWN_TABS: Array<{ by: CostDimension; label: string; hint: str
   { by: "playbook", label: "Playbook", hint: "The playbook each mission was started from, with the cost per mission." },
   { by: "phase", label: "Phase", hint: "The task title's numeric prefix, e.g. \"04 logo\", \"05 sito\"." },
   { by: "computer", label: "Computer", hint: "Where runs ran, with each remote computer's compute estimate." },
+  { by: "profile", label: "Profile", hint: "The engine profile each run resolved (Settings → Engines); runs before profiles have none." },
+  { by: "gateway", label: "Gateway", hint: "The model gateway each run went through (its credential, pricing and budget: Settings → Engines)." },
   { by: "source", label: "Source", hint: "Task runs, chats by kind, media, each external service." },
 ];

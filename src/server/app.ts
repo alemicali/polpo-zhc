@@ -81,6 +81,11 @@ import { computerDesktopsFor } from "../sandbox/desktop.js";
 import { harnessUsageByTask } from "@polpo-ai/core/task-cost";
 import { computerRoutes, egressRoutes, type ComputerRouteDeps } from "./routes/computers.js";
 import { computerImageRoutes } from "./routes/computer-images.js";
+import { engineRoutes } from "./routes/engines.js";
+import { EngineConfigError } from "./engine-config.js";
+import { engineConfigFor, engineSelectionProblemFor, materializeAgentEngine } from "./engine-host.js";
+import { migrateCloneAgents } from "./engine-migrations.js";
+import { migrateProviderSecrets } from "../vault/application-secrets.js";
 import { computerImageInfo } from "../sandbox/computer-images.js";
 import { computerImageTarget } from "@polpo-ai/core";
 import { harnessRoutes } from "./routes/harnesses.js";
@@ -467,7 +472,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const roleAgent = currentSuiteCase()?.roleAgent;
       if (roleAgent && name === roleAgent.name && !ref) return { agent: roleAgent };
       const overrides = currentSuiteCase()?.overrides;
-      const withOverrides = <T extends { agent: any } | undefined>(r: T): T => (r && overrides ? { ...r, agent: applySuiteOverrides(r.agent, overrides) } : r);
+      // its engine profile (the agent's, or the variant's) materialized: the same agent, the profile's engine
+      const withOverrides = async <T extends { agent: any } | undefined>(r: T): Promise<T> => {
+        if (!r) return r;
+        const agent = overrides ? applySuiteOverrides(r.agent, overrides) : r.agent;
+        return { ...r, agent: await materializeAgentEngine(o, agent) };
+      };
       if (ref !== "draft") return withOverrides(await o.getAgentVersioning().resolve(name, ref));
       const live = (await o.getAgents()).find((a) => a.name === name);
       if (!live) return undefined;
@@ -1697,6 +1707,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     polpoDir: o.getPolpoDir(),
     computerIds: () => (o.getConfig()?.settings?.computers ?? []).map((c) => c.id),
     notificationChannelIds: () => Object.keys(o.getConfig()?.settings?.notifications?.channels ?? {}),
+    engineSelectionProblem: async (selection) => engineSelectionProblemFor(o, selection),
     fs: new NodeFileSystem(),
     versions: {
       versioning: () => o.getAgentVersioning(),
@@ -1926,6 +1937,31 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       return { id: m.id, name: m.name, ...(m.budgetUsd !== undefined ? { budgetUsd: m.budgetUsd } : {}) };
     },
     reportedBy: (c) => requestAuthor(c),
+  }));
+  // gateway budgets for the task runner's hold-new check: the cost service's monthly spend per gateway
+  o.setGatewayBudgetSource((g) => costServiceFor(o).gatewayBudget(g));
+  // Gateways and engine profiles (docs/engine-profiles.md): CRUD, change log, budgets, resolution preview, migrations
+  authed.route("/engines", engineRoutes({
+    service: () => (o.isInitialized ? engineConfigFor(o) : undefined),
+    author: (c) => requestAuthor(c),
+    getMission: (id) => o.getMission(id),
+    updateMission: (id, updates) => o.updateMission(id, updates),
+    migrateSecrets: async ({ dryRun }) => {
+      const vault = o.getVaultStore();
+      if (!vault) throw new EngineConfigError("No vault on this server", 409, "NO_VAULT");
+      const r = await migrateProviderSecrets(vault, o.detectedProvidersCached(), { dryRun });
+      if (!dryRun && r.moved) { o.invalidateDetectedProviders(); o.emit("engine:changed", { kind: "migration", id: "secrets", action: "migrated" } as never); }
+      return r;
+    },
+    migrateClones: async (opts) => {
+      const r = await migrateCloneAgents({
+        catalog: () => o.engineCatalog(), engines: engineConfigFor(o), agents: () => o.getAgents(), tasks: () => o.getStore().getAllTasks(),
+        missions: () => o.getAllMissions(), updateAgent: (name, updates) => o.updateAgent(name, updates as never),
+        updateTask: (id, updates) => o.getStore().updateTask(id, updates), updateMission: (id, updates) => o.updateMission(id, updates),
+      }, opts);
+      if (!r.dryRun && r.steps.some((s) => s.status === "migrated")) o.emit("engine:changed", { kind: "migration", id: "clones", action: "migrated" } as never);
+      return r;
+    },
   }));
   // budget alerts (costs:budget-threshold): checked every few minutes and after spend lands
   {

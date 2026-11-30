@@ -44,6 +44,35 @@ export async function resolveVaultRef(store: VaultStore | undefined | null, ref:
   return entry?.credentials;
 }
 
+/**
+ * Polpo's own application sections a gateway or harness credential may point to (vault-store.ts
+ * PROVIDERS / GATEWAYS / OAUTH owners, repeated here: this module has no value imports). Only Polpo
+ * resolves them (resolveGatewayVaultRef); agents' references (isVaultRef, resolveVaultRef) never do.
+ */
+export const GATEWAY_APPLICATION_OWNERS: readonly string[] = ["$providers", "$gateways", "$oauth"];
+
+/** A gateway / harness credential reference: an agent's entry, or one of Polpo's application sections. */
+export function normalizeGatewayVaultRef(value: unknown): VaultRef | undefined {
+  if (value && typeof value === "object" && typeof (value as VaultRef).owner === "string" && typeof (value as VaultRef).service === "string") {
+    const owner = (value as VaultRef).owner.trim();
+    const service = (value as VaultRef).service.trim();
+    if (GATEWAY_APPLICATION_OWNERS.includes(owner) && service) return { owner, service };
+  }
+  return normalizeVaultRef(value);
+}
+
+/**
+ * The credentials of a gateway / harness reference, resolved by Polpo itself: agent entries as
+ * resolveVaultRef, plus Polpo's application sections ("$providers", "$gateways", "$oauth"). Never
+ * offered to agents' own references.
+ */
+export async function resolveGatewayVaultRef(store: VaultStore | undefined | null, ref: VaultRef | undefined): Promise<Record<string, string> | undefined> {
+  const r = normalizeGatewayVaultRef(ref);
+  if (!store || !r) return undefined;
+  const entry = await store.get(r.owner, r.service).catch(() => undefined);
+  return entry?.credentials;
+}
+
 /** Normalized name: lower case, no separators ("Access-Key_ID" → "accesskeyid"). */
 const norm = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, "");
 

@@ -29,7 +29,7 @@
  *   server only when the instance allows it (settings.harnesses.allowHost), and then with an
  *   isolated HOME under the run's working directory (never the server's ~/.claude or ~/.codex).
  */
-import { normalizeVaultRef, type VaultRef } from "./vault-ref.js";
+import { normalizeGatewayVaultRef, type VaultRef } from "./vault-ref.js";
 import { HOST_COMPUTER_ID, isRemoteComputer, type ComputerConfig } from "./computers.js";
 import { cliEngineProblem, isCliEngineInput, parseAgentCliEngine, parseCliSettings, type AgentCliEngine, type CliSettings } from "./cli-engine.js";
 
@@ -339,7 +339,9 @@ function parseRef(raw: unknown, where: string): VaultRef {
   if (typeof raw === "string") {
     throw new HarnessConfigError(`${where} must be a vault reference { owner, service }, never the key itself: store the key in an agent's vault and point to that entry`);
   }
-  const ref = normalizeVaultRef(raw);
+  // an agent's entry, or Polpo's own application sections ($providers, $gateways, $oauth: env / OAuth
+  // secrets moved into the vault), which only Polpo resolves (resolveGatewayVaultRef)
+  const ref = normalizeGatewayVaultRef(raw);
   if (!ref) throw new HarnessConfigError(`${where} must be a vault reference { owner: <agent>, service: <entry> }`);
   return ref;
 }

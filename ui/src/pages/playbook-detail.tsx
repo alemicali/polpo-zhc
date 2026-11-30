@@ -18,7 +18,7 @@ import {
 import { RunPlaybookDialog } from "@/pages/playbooks";
 import { ReactFlowProvider } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { usePlaybooks, useAgents } from "@polpo-ai/react";
+import { usePlaybooks, useAgents, useEngines } from "@polpo-ai/react";
 import { withPlaybookTaskEngineOverride, isTemplatedEngineOverride } from "@/lib/task-engine";
 import type {
   PlaybookDefinition,
@@ -74,6 +74,7 @@ export function PlaybookDetailPage() {
   const navigate = useNavigate();
   const { getPlaybook, savePlaybook, runPlaybook } = usePlaybooks();
   const { agents } = useAgents();
+  const { engines } = useEngines();
   const [runOpen, setRunOpen] = useState(false);
 
   // Runs the playbook: it becomes a mission, opened right away.
@@ -274,6 +275,7 @@ export function PlaybookDetailPage() {
                       await savePlaybook(next);
                       setLoaded({ name: playbook.name, playbook: next });
                     } : undefined}
+                    profiles={engines.profiles}
                   />
                 ))}
               </div>

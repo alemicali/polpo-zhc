@@ -40,6 +40,7 @@ export * from "./task-cost.js";
 export * from "./error-action.js";
 export * from "./dependency-results.js";
 export * from "./task-failure.js";
+export * from "./rate-limit.js";
 export * from "./task-tool-scope.js";
 export * from "./task-engine-override.js";
 export * from "./task-engine-override-check.js";
@@ -286,6 +287,8 @@ export * from "./cli-engine.js";
 export * from "./model-gateways.js";
 export * from "./engine-profiles.js";
 export * from "./engine-legacy.js";
+export * from "./engine-runtime.js";
+export * from "./engine-context.js";
 export { computerSelection } from "./sandbox.js";
 // open Polpo's sandbox ports and runtime policy (copied as is from lumea-labs/polpo)
 export { resolveRuntimeSandboxOptions } from "./runtime-sandbox.js";
@@ -310,7 +313,7 @@ export type {
   ConversationCheck, ConversationCheckState, ConversationCheckStore, ConversationCheckTarget, NewConversationCheck,
 } from "./conversation-checks.js";
 
-export { isVaultRef, normalizeVaultRef, describeVaultRef, resolveVaultRef, pickCredential, CREDENTIAL_NAMES } from "./vault-ref.js";
+export { isVaultRef, normalizeVaultRef, describeVaultRef, resolveVaultRef, resolveGatewayVaultRef, normalizeGatewayVaultRef, GATEWAY_APPLICATION_OWNERS, pickCredential, CREDENTIAL_NAMES } from "./vault-ref.js";
 export type { VaultRef } from "./vault-ref.js";
 
 // Artifacts: documents, dashboards, designs, diagrams

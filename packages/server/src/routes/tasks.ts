@@ -44,7 +44,7 @@ const listTasksRoute = createRoute({
       // by convention (matches `/agents?slim=true`). Either flag triggers
       // the same projection; kept distinct so docs can keep both names.
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause).",
+        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
       }),
       // Cursor pagination. Activating `limit` or `cursor` switches the
       // response envelope from `{ tasks: Task[] }` to
@@ -422,6 +422,8 @@ function projectSlim(t: any): any {
     ...(t.priority !== undefined ? { priority: t.priority } : {}),
     expectationsCount: Array.isArray(t.expectations) ? t.expectations.length : 0,
     ...(slimAssessment ? { result: { assessment: slimAssessment } } : {}),
+    // the engine profile its runs use (Task.engineOverride.profile): the list's profile badge before a run
+    ...(t.engineOverride?.profile ? { engineProfile: t.engineOverride.profile } : {}),
     // where and with what the latest run executed (engine, model, computer): list badges
     ...(Array.isArray(t.runs) && t.runs.length ? { lastRun: summarizeTaskRun(t.runs[t.runs.length - 1]) } : {}),
     // what every run cost in all (not just the latest): list rows and board cards
@@ -434,6 +436,8 @@ function projectSlim(t: any): any {
     ...(t.toolScope ? { toolScope: t.toolScope } : {}),
     // paused: why, by whom, when (the paused badge in lists)
     ...(t.status === "paused" && t.pause ? { pause: t.pause } : {}),
+    // waiting out a provider's rate limit: when it runs again (the "retry at" in lists)
+    ...(t.status === "pending" && t.rateLimit ? { rateLimit: t.rateLimit } : {}),
   };
 }
 /** The signed-in member (instance sign-in sets it on the context), if any. */

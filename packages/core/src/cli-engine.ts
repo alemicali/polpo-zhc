@@ -20,6 +20,7 @@
  * Shared by the config file, the API, the MCP tools and the dashboard; the runtime is
  * src/cli-engine/ and src/adapters/cli-engine.ts.
  */
+import { isRateLimitError } from "./rate-limit.js";
 import type { HarnessEffort } from "./harnesses.js";
 
 /** harnesses.ts HARNESS_EFFORTS, repeated: harnesses.ts imports this module (no runtime cycle). */
@@ -344,10 +345,13 @@ export function parseCliVersion(out: string): string | undefined {
   return /(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/.exec(out)?.[1];
 }
 
-export type CliFailureKind = "not-signed-in" | "usage-limit" | "not-installed" | "other";
+export type CliFailureKind = "not-signed-in" | "usage-limit" | "rate-limit" | "not-installed" | "other";
 
-/** A CLI failure, labelled: "not signed in" and "usage limit" are not retried. */
-export function classifyCliError(cli: CliId, raw: string, account?: Pick<CliAccount, "id">): { kind: CliFailureKind; retryable: boolean; message: string } {
+/**
+ * A CLI failure, labelled: "not signed in" and "usage limit" (the plan's, resets in hours) are not
+ * retried; a provider's rate limit (429) is run again later without counting a retry.
+ */
+export function classifyCliError(cli: CliId, raw: string, account?: Pick<CliAccount, "id">): { kind: CliFailureKind; retryable: boolean; message: string; rateLimited?: boolean } {
   const name = CLI_NAMES[cli];
   const acc = account ? ` account "${account.id}"` : "";
   if (/command not found|ENOENT|not found: (claude|codex)|No such file or directory.*(claude|codex)/i.test(raw)) {
@@ -359,6 +363,9 @@ export function classifyCliError(cli: CliId, raw: string, account?: Pick<CliAcco
   if (/usage limit|rate[_ ]limit.*(reached|exceeded)|hit your (usage )?limit|limit reached|quota exceeded|usage_limit_reached|out of (extra )?usage/i.test(raw)) {
     const reset = /resets? (?:at |in )?([^.\n]{1,60})/i.exec(raw)?.[1];
     return { kind: "usage-limit", retryable: false, message: `${name}${acc} reached its plan's usage limit${reset ? ` (resets ${reset.trim()})` : ""}: run the task again later, or use an API key` };
+  }
+  if (isRateLimitError(raw)) {
+    return { kind: "rate-limit", retryable: true, rateLimited: true, message: `${name}${acc}: rate limited — ${raw.slice(0, 1800)}` };
   }
   return { kind: "other", retryable: true, message: raw.slice(0, 2000) };
 }

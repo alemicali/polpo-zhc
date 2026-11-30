@@ -34,6 +34,25 @@ export interface TaskPause {
   resumedBy?: string;
 }
 
+/**
+ * Set while a task waits out a model provider's rate limit (HTTP 429): pending, not started again
+ * before `retryAt`; these waits do not count as retries (after 8 in a row it fails).
+ */
+export interface TaskRateLimit {
+  /** Rate limits in a row. */
+  retries: number;
+  /** When it runs again (ISO). */
+  retryAt: string;
+  /** Who rate limited it ("Cloudflare Workers AI", "Anthropic", …). */
+  provider: string;
+  /** The cool-down key (engine + model). */
+  key?: string;
+  /** The provider's message, in a line. */
+  message?: string;
+  /** When the rate limit was seen (ISO). */
+  at: string;
+}
+
 /** POST /tasks/:id/resume. */
 export interface ResumeTaskResult {
   resumed: boolean;
@@ -184,6 +203,8 @@ export interface Task {
   origin?: WorkOrigin;
   /** The current pause (status "paused") or the last one (resumedAt set). */
   pause?: TaskPause;
+  /** Waiting out a provider's rate limit: it runs again at `retryAt` (not counted as a retry). */
+  rateLimit?: TaskRateLimit;
   /** GET /tasks/:id: what of the tool scope the agent no longer has (connector removed, access revoked…). */
   toolScopeStale?: string[];
   /**
@@ -235,9 +256,13 @@ export type TaskEngineEffort = "low" | "medium" | "high" | "xhigh" | "max";
  * and effort). An effort or model the agent's engine does not accept: 400 INVALID_ENGINE_OVERRIDE.
  */
 export interface TaskEngineOverride {
+  /** Engine profile for this task's runs (Settings → Engines); resets the agent's and mission's choice. */
+  profile?: string;
   effort?: TaskEngineEffort;
   /** "provider:model" on Polpo's engine; the runtime's model id on a harness or CLI engine. */
   model?: string;
+  /** The next run only ({ profile?, effort?, model? }); cleared when that run starts. */
+  run?: Omit<TaskEngineOverride, "run">;
 }
 
 /**
@@ -388,6 +413,14 @@ export interface TaskRunContext {
   exitCode?: number;
   /** The task's engine override this run had (model / effort above are the effective ones). */
   engineOverride?: TaskEngineOverride;
+  /** The model gateway the run went through (never a credential). */
+  gateway?: { id: string; label?: string; kind: string };
+  /** The engine profile the run resolved. */
+  profile?: string;
+  /** How the engine was chosen, level by level (instance → agent → mission → task → run). */
+  selectionTrace?: Array<{ level: string; profile?: string; fields: string[] }>;
+  /** The full resolved engine as the run used it. */
+  engineSnapshot?: import("./engine-types.js").EngineSnapshot;
 }
 
 /** One run in a task's cost breakdown (oldest first). */
@@ -440,6 +473,9 @@ export interface TaskRunSummary {
   computerKind: TaskRunContext["computer"]["kind"];
   provider?: string;
   status: TaskRunContext["status"];
+  /** The engine profile and gateway (id) the run resolved. */
+  profile?: string;
+  gateway?: string;
 }
 
 /**
@@ -470,6 +506,8 @@ export interface TaskSlim {
   };
   /** Where and with what the latest run executed. */
   lastRun?: TaskRunSummary;
+  /** The engine profile its runs use (engineOverride.profile), when set. */
+  engineProfile?: string;
   /** What every run cost in all (not just the latest). */
   cost?: TaskCostSummary;
   /** Why it failed, in a line (failed tasks only). */
@@ -484,6 +522,8 @@ export interface TaskSlim {
   expectationsCount?: number;
   /** Paused: why, by whom, when (paused tasks only). */
   pause?: TaskPause;
+  /** Pending, waiting out a provider's rate limit until `retryAt` (pending tasks only). */
+  rateLimit?: TaskRateLimit;
 }
 
 export interface TaskResult {
@@ -496,6 +536,9 @@ export interface TaskResult {
    * enabled for the account, the credentials are refused): no automatic retry. Omitted: retryable.
    */
   retryable?: boolean;
+  /** true: the provider rate limited the run (429): the task waits and runs again, no retry counted. */
+  rateLimited?: boolean;
+  rateLimitProvider?: string;
   assessment?: AssessmentResult;
   /** All previous assessments (oldest first). Current assessment is always in `assessment`. */
   assessmentHistory?: AssessmentResult[];
@@ -667,6 +710,10 @@ export interface AgentConfig {
   notifyRateLimit?: number;
   /** Its engine: "polpo" (default), an official harness, or a CLI on a person's plan. */
   engine?: "polpo" | AgentHarnessEngine | AgentCliEngine;
+  /** Engine profile (Settings → Engines): set, it is the agent's engine (engine above is ignored at run time). */
+  engineProfile?: import("./engine-types.js").EngineSelection;
+  /** Disabled: takes no new work (its tasks wait). */
+  disabled?: boolean;
 }
 
 /** A notification channel an agent may post to, and the targets it may pick with `to`. */

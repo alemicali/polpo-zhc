@@ -799,13 +799,13 @@ export class CodingChatManager {
       if (live.conv?.session.model) s.model = live.conv.session.model;
       if (end && !end.ok && !live.stopped) {
         const c = classifyCliError(s.kind, [end.error, live.conv?.proc.stderrTail()].filter(Boolean).join("\n"), account);
-        failure = { message: c.message, kind: c.kind === "other" ? "other" : c.kind };
+        failure = { message: c.message, kind: c.kind === "other" || c.kind === "rate-limit" ? "other" : c.kind };
       }
     } catch (err) {
       if (!live.stopped) {
         const raw = err instanceof Error ? err.message : String(err);
         const c = classifyCliError(s.kind, raw, account);
-        failure = { message: c.message, kind: c.kind === "other" ? "other" : c.kind };
+        failure = { message: c.message, kind: c.kind === "other" || c.kind === "rate-limit" ? "other" : c.kind };
       }
     } finally {
       await live.conv?.close().catch(() => undefined);

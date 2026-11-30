@@ -51,6 +51,8 @@ import { registerTriggerCards } from "./mcp-server/trigger-cards.js";
 import { registerComputerCards } from "./mcp-server/computer-cards.js";
 import { registerComputerImageTools } from "./mcp-server/computer-images.js";
 import { registerComputerImageCards } from "./mcp-server/computer-image-cards.js";
+import { registerEngineTools } from "./mcp-server/engines.js";
+import { registerEngineCards } from "./mcp-server/engine-cards.js";
 import { registerDecisionTools } from "./mcp-server/decisions.js";
 import { registerDecisionCards } from "./mcp-server/decision-cards.js";
 import { registerMediaTools } from "./mcp-server/media.js";
@@ -127,6 +129,8 @@ const declareAll: Declare = (tool, app, deps) => {
   registerWaBusinessTools(tool, deps);
   registerWabizCards(app, deps);
   registerHarnessTools(tool, deps);
+  registerEngineTools(tool, deps);
+  registerEngineCards(app, deps);
   registerAdminTools(tool, deps);
 };
 

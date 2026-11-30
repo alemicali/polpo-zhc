@@ -6,7 +6,7 @@
  */
 
 export type CostRangePreset = "today" | "7d" | "30d" | "month" | "custom";
-export type CostDimension = "agent" | "mission" | "group" | "playbook" | "phase" | "engine" | "provider" | "model" | "computer" | "kind" | "source" | "task" | "day";
+export type CostDimension = "agent" | "mission" | "group" | "playbook" | "phase" | "engine" | "provider" | "model" | "computer" | "kind" | "source" | "task" | "day" | "profile" | "gateway";
 
 /** How a breakdown row is billed: metered (priced), subscription (a personal plan: not billed per call), unpriced (tokens without a price), or mixed. */
 export type CostRowBilling = "metered" | "subscription" | "unpriced" | "mixed";
@@ -212,6 +212,8 @@ export interface CostBudget {
   instance?: BudgetStatus;
   thresholds: number[];
   missions: MissionBudget[];
+  /** Model gateways with a monthly budget (levels: alert / hold-new), the most used first. */
+  gateways?: import("./engine-types.js").GatewayBudgetStatus[];
 }
 
 export interface ComputeRate {

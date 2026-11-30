@@ -6,6 +6,7 @@
  * Works with any LLM provider (Anthropic, OpenAI, Google, Groq, etc.)
  */
 
+import { isRateLimitError } from "@polpo-ai/core/rate-limit";
 import type { EffectiveSandbox, ResolvedSandboxVolume } from "@polpo-ai/core/sandbox";
 import type { AgentConfig, AgentActivity, Task, TaskResult, TaskOutcome, OutcomeType } from "../core/types.js";
 import type { AgentHandle, SpawnContext } from "../core/adapter.js";
@@ -1003,6 +1004,7 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
         stdout: "",
         stderr: msg,
         duration: Date.now() - start,
+        ...(isRateLimitError(msg) ? { rateLimited: true } : {}),
       };
     } finally {
       // Close agent-browser session (profile data auto-persisted by --profile); a browser in a
@@ -1256,11 +1258,13 @@ export async function buildAgentToolset(o: {
  * with an error too, but that is not a model error: the run ends as before, its expectations
  * decide whether the work is done, and the output says the limit was reached.
  */
-export function runResult(messages: readonly unknown[], opts: { turnLimit?: number } = {}): { exitCode: number; stdout: string; stderr: string } {
+export function runResult(messages: readonly unknown[], opts: { turnLimit?: number } = {}): { exitCode: number; stdout: string; stderr: string; rateLimited?: boolean } {
   const last = messages[messages.length - 1] as { role?: string; stopReason?: string; errorMessage?: string } | undefined;
   const failed = last?.role === "assistant" && (last.stopReason === "error" || last.stopReason === "aborted");
   if (failed && !opts.turnLimit) {
-    return { exitCode: 1, stdout: "", stderr: `Model error: ${last.errorMessage || "the model returned an error"}` };
+    // a provider's rate limit (429): the task waits and runs again without counting a retry
+    const rateLimited = last.stopReason === "error" && isRateLimitError(last.errorMessage);
+    return { exitCode: 1, stdout: "", stderr: `Model error: ${last.errorMessage || "the model returned an error"}`, ...(rateLimited ? { rateLimited: true } : {}) };
   }
   let resultText = "";
   for (let i = messages.length - 1; i >= 0 && !resultText; i--) {

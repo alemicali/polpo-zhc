@@ -84,6 +84,8 @@ export interface AgentSuiteDeps {
   resolveAgent: (name: string, ref?: string) => Promise<AgentConfig | undefined>;
   /** The production version of a versioned agent. */
   productionVersion?: (name: string) => Promise<string | undefined>;
+  /** The agent with its engine profile materialized (engine-host.ts materializeAgentEngine); absent: as given. */
+  materializeEngine?: (agent: AgentConfig) => Promise<AgentConfig>;
   /**
    * One chat turn with the agent (`agent`, `agent@draft`, `agent@1.2.0`) through the chat
    * completions pipeline, run inside the case's hooks; the chat is deleted afterwards.
@@ -597,7 +599,8 @@ export class AgentSuiteRunner {
     let config: AgentConfig | undefined;
     try { config = await this.deps.resolveAgent(agent, ref); } catch (err) { throw new AgentSuiteError(errorText(err), "NOT_FOUND"); }
     if (!config) throw new AgentSuiteError(`Agent "${agent}" not found`, "NOT_FOUND");
-    const effective = applySuiteOverrides(config, overrides);
+    const applied = applySuiteOverrides(config, overrides);
+    const effective = this.deps.materializeEngine ? await this.deps.materializeEngine(applied).catch(() => applied) : applied;
     const engine = engineOf(effective);
     const version = target === "production" ? await this.deps.productionVersion?.(agent).catch(() => undefined) : target === "draft" ? undefined : target;
     const out = [...notes];

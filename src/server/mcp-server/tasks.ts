@@ -11,6 +11,7 @@ import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { type TaskFacets } from "@polpo-ai/core/task-facets";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
+import { RATE_LIMIT_MAX_RETRIES, rateLimitWaiting, type TaskRateLimit } from "@polpo-ai/core/rate-limit";
 import {
   BAD_CURSOR, DESTRUCTIVE, MAX_WAIT_SECONDS, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, cursorParam, decodeCursor,
   encodeCursor, enc, fail, limitParam, looseObject, ok, pageOutput, progress, qs, short, sleep,
@@ -26,7 +27,15 @@ export const notReachedShape = z.object({ node: z.string(), branch: z.string().n
   .describe("A mission decision node took another branch: the task was closed (status done) without running. Not reached is not done: never count it as work that ran");
 
 const failureShape = z.object({ reason: z.string(), retryable: z.boolean(), kind: z.string() }).passthrough()
-  .describe("Why it failed: the labelled reason of its last run; retryable false: not retried automatically (a re-run would fail the same way); kind: model_access, auth, budget, killed, assessment, error");
+  .describe("Why it failed: the labelled reason of its last run; retryable false: not retried automatically (a re-run would fail the same way); kind: model_access, auth, budget, rate_limit, killed, assessment, error");
+
+export const rateLimitShape = z.object({
+  retries: z.number().int(), retryAt: z.string(), provider: z.string(), message: z.string().optional(), at: z.string(),
+}).passthrough().describe(`Waiting out a model provider's rate limit (429): pending, it runs again at retryAt; these waits do not count as retries (retries: rate limits in a row, it fails after ${RATE_LIMIT_MAX_RETRIES})`);
+
+/** " · rate limited by X, retry at …" for a pending task waiting out a rate limit. */
+export const rateLimitText = (t: { status?: string; rateLimit?: TaskRateLimit }) =>
+  rateLimitWaiting(t) ? `rate limited by ${t.rateLimit!.provider}, retry at ${t.rateLimit!.retryAt} (${t.rateLimit!.retries}/${RATE_LIMIT_MAX_RETRIES}, not counted as a retry)` : "";
 
 export const pauseShape = z.object({
   at: z.string(), by: z.string().optional(), reason: z.string().optional(), from: z.string(), runId: z.string().optional(),
@@ -43,6 +52,7 @@ export const taskSummary = z.object({
   failure: failureShape.optional(),
   not_reached: notReachedShape.optional(),
   pause: pauseShape.optional(),
+  rate_limit: rateLimitShape.optional(),
 }).passthrough();
 
 /** Aggregates of every task matching a list's filters (server side, not the page). */
@@ -75,6 +85,8 @@ type TaskRow = {
   notReached?: TaskSkip;
   /** Slim lists: every run's total; GET /tasks/:id: the full breakdown. */
   cost?: TaskCostSummary | TaskCost;
+  /** Pending, waiting out a provider's rate limit until retryAt. */
+  rateLimit?: TaskRateLimit;
 };
 type FullTask = TaskRow & {
   description?: string; dependsOn?: string[]; retries?: number; maxRetries?: number;
@@ -136,8 +148,12 @@ export function withComputer(current: Record<string, unknown> | undefined, compu
   return Object.keys(others).length ? others : null;
 }
 
-/** The MCP `effort` / `model` arguments of polpo_task_create / polpo_task_update (Task.engineOverride). */
+/** The MCP `profile` / `next_run_profile` / `effort` / `model` arguments of polpo_task_create / polpo_task_update (Task.engineOverride). */
 export const engineOverrideInput = {
+  profile: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/).optional()
+    .describe("Engine profile for this task's runs (polpo_engines_list): the agent keeps its identity, skills and computers, the engine is the profile's; effort / model apply on top. Omit to use the agent's"),
+  next_run_profile: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/).optional()
+    .describe("Engine profile for the next run only (then the task's again), e.g. before polpo_task_retry"),
   effort: z.enum(TASK_ENGINE_EFFORTS as unknown as [string, ...string[]]).optional()
     .describe("Reasoning effort for this task's runs only (low, medium, high, xhigh, max), over its agent's. Omit to use the agent's"),
   model: z.string().min(1).max(200).optional()
@@ -145,15 +161,22 @@ export const engineOverrideInput = {
 };
 
 /** Task.engineOverride from the MCP arguments, merged over the current one (undefined when none is given). */
-export function engineOverrideFromArgs(a: { effort?: string; model?: string }, current?: TaskEngineOverride): TaskEngineOverride | undefined {
-  if (a.effort === undefined && a.model === undefined) return undefined;
-  return { ...current, ...(a.effort !== undefined ? { effort: a.effort as TaskEngineOverride["effort"] } : {}), ...(a.model !== undefined ? { model: a.model } : {}) };
+export function engineOverrideFromArgs(a: { effort?: string; model?: string; profile?: string; next_run_profile?: string }, current?: TaskEngineOverride): TaskEngineOverride | undefined {
+  if (a.effort === undefined && a.model === undefined && a.profile === undefined && a.next_run_profile === undefined) return undefined;
+  return {
+    ...current,
+    ...(a.profile !== undefined ? { profile: a.profile } : {}),
+    ...(a.effort !== undefined ? { effort: a.effort as TaskEngineOverride["effort"] } : {}),
+    ...(a.model !== undefined ? { model: a.model } : {}),
+    ...(a.next_run_profile !== undefined ? { run: { ...(current?.run ?? {}), profile: a.next_run_profile } } : {}),
+  };
 }
 
 /** "effort high (override) · model as the agent", for task text outputs. */
 export function engineOverrideLine(o: TaskEngineOverride | undefined): string {
-  if (!o || (!o.effort && !o.model)) return "engine: effort and model as the agent";
-  return `engine: ${o.effort ? `effort ${o.effort} (override)` : "effort as the agent"} · ${o.model ? `model ${o.model} (override)` : "model as the agent"}`;
+  if (!o || (!o.effort && !o.model && !o.profile && !o.run)) return "engine: effort and model as the agent";
+  return `engine: ${o.profile ? `profile ${o.profile} · ` : ""}${o.effort ? `effort ${o.effort} (override)` : "effort as the agent"} · ${o.model ? `model ${o.model} (override)` : o.profile ? "model as the profile" : "model as the agent"}`
+    + (o.run?.profile ? ` · next run: profile ${o.run.profile}` : "");
 }
 
 const ENGINE_OVERRIDE_HINT = "The effort is one of low, medium, high, xhigh, max; the model must be one the agent's engine takes: polpo_agents_get shows its engine and model, polpo_models_list the models with credentials (\"provider:model\" on Polpo's engine).";
@@ -179,6 +202,7 @@ export const taskLine = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknow
   + `${t.updatedAt ? ` · updated ${t.updatedAt}` : ""}`
   + `${t.toolScope ? " · tools restricted" : ""}`
   + `${t.failure ? ` · failed: ${short(t.failure.reason, 160)}${t.failure.retryable ? "" : " (not retried)"}` : ""}`
+  + `${rateLimitText(t) ? ` · ${rateLimitText(t)}` : ""}`
   + `${notReachedOf(t) ? ` · ${taskSkipLabel(notReachedOf(t)!)}` : ""}`;
 
 /** A row's failure: the API's (slim lists, GET /tasks/:id), else from its result. */
@@ -203,6 +227,7 @@ const summarize = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) =
     ...(cost ? { cost } : {}),
     ...(failure ? { failure } : {}),
     ...(skip ? { not_reached: skip } : {}),
+    ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
   };
 };
 
@@ -300,6 +325,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       task: looseObject,
       failure: failureShape.optional(),
       not_reached: notReachedShape.optional(),
+      rate_limit: rateLimitShape.optional(),
       dependencies: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() }).passthrough()).optional()
         .describe("The tasks it depends on (their results reach its prompt; it reads them in full with task_result / dependency_results)"),
       runs: z.array(looseObject).describe("Where and with what each run executed: engine (polpo, claude-code, codex, opencode), model, auth kind, computer (id, kind, provider, VM id), sandbox, egress, session (resumed, bootstrapMs), cost (harnessUsd, modelUsd, tokens), budgetUsd, status, duration; newest last"),
@@ -337,6 +363,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       `retries: ${t.retries ?? 0}/${t.maxRetries ?? "-"}${t.sideEffects ? " · side effects" : ""}`,
       ...(dependencies.length ? [`depends on: ${dependencies.map((d) => `${d.id} [${d.status}] ${short(d.title, 60)}`).join(", ")}`] : []),
       ...(failure ? [`failed: ${describeTaskFailure(failure)}`] : []),
+      ...(rateLimitText(t) ? [`${rateLimitText(t)}${t.rateLimit!.message ? ` — ${short(t.rateLimit!.message, 300)}` : ""}`] : []),
       ...(t.requestedBy ? [`for: ${t.requestedBy}`] : []),
       ...(t.origin ? [`started by trigger ${t.origin.triggerName ?? t.origin.triggerId} [${t.origin.triggerId}], delivery ${t.origin.deliveryId} (polpo_trigger_deliveries)`] : []),
       ...(t.toolScope ? [`tools: ${describeTaskToolScope(t.toolScope)}${t.toolScopeStale?.length ? ` · stale: ${t.toolScopeStale.join("; ")}` : ""}`] : []),
@@ -359,6 +386,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       task: t as Record<string, unknown>,
       ...(failure ? { failure } : {}),
       ...(skip ? { not_reached: skip } : {}),
+      ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
       ...(dependencies.length ? { dependencies } : {}),
       runs: (t.runs ?? []) as unknown as Array<Record<string, unknown>>,
       ...(t.runs?.length ? { cost: cost as unknown as Record<string, unknown> } : {}),
@@ -388,8 +416,8 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     },
     outputSchema: { task: looseObject },
     annotations: WRITE,
-  }, async ({ max_retries, max_duration_minutes, side_effects, computer, effort, model, connectors, connector_tools, allowed_tools, ...rest }) => {
-    const engineOverride = engineOverrideFromArgs({ effort, model });
+  }, async ({ max_retries, max_duration_minutes, side_effects, computer, effort, model, profile, next_run_profile, connectors, connector_tools, allowed_tools, ...rest }) => {
+    const engineOverride = engineOverrideFromArgs({ effort, model, profile, next_run_profile });
     const toolScope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
     const sandbox = sandboxFromArgs(computer);
     const missing = await unknownAgents(deps, [rest.assignTo]);
@@ -430,13 +458,13 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       computer: computerInput,
       default_computer: z.boolean().optional().describe("true to drop the task's own computer: it runs on its agent's default computer again"),
       ...engineOverrideInput,
-      inherit_engine: z.boolean().optional().describe("true to drop the task's engine override: its runs use the agent's effort and model again"),
+      inherit_engine: z.boolean().optional().describe("true to drop the task's engine override (profile, effort, model): its runs use the agent's engine again"),
       ...toolScopeInput,
       inherit_tools: z.boolean().optional().describe("true to drop the task's tool scope: it uses everything its agent has again"),
     },
     outputSchema: { task: looseObject, changed: z.array(z.string()) },
     annotations: UPDATE,
-  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
+  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, profile, next_run_profile, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
     const sandbox = default_computer ? null : sandboxFromArgs(computer);
     // any of connectors / connector_tools / allowed_tools replaces the task's whole tool scope
     const toolScope = inherit_tools ? null : toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
@@ -453,9 +481,9 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       // only the computer changes: the task's other sandbox settings stay
       ...(sandbox !== undefined ? { sandbox: withComputer(before.task.sandbox, sandbox?.computer) } : {}),
       // effort / model change only what is given (the other stays); inherit_engine drops both
-      ...(inherit_engine ? { engineOverride: null } : engineOverrideFromArgs({ effort, model }, before.task.engineOverride) ? { engineOverride: engineOverrideFromArgs({ effort, model }, before.task.engineOverride) } : {}),
+      ...(inherit_engine ? { engineOverride: null } : engineOverrideFromArgs({ effort, model, profile, next_run_profile }, before.task.engineOverride) ? { engineOverride: engineOverrideFromArgs({ effort, model, profile, next_run_profile }, before.task.engineOverride) } : {}),
     };
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, profile, next_run_profile, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
     const missing = await unknownAgents(deps, [assignTo]);
     if (missing) return fail(missing);
     const r = await apiSend(deps, "PATCH", `/tasks/${enc(id)}`, body);
