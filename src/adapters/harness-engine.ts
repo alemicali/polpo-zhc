@@ -23,7 +23,7 @@
 import { join } from "node:path";
 import {
   agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, EPHEMERAL_RUN_LABEL, ephemeralMachineId, effectiveLifecycle, HARNESS_NAMES, harnessesSettingsOf, harnessSettingsForEngine,
-  isEphemeralRemoteSandbox, isRemoteComputer, loopGuardStepsOf,
+  harnessChatSandbox, isEphemeralRemoteSandbox, isRemoteComputer, loopGuardStepsOf,
   type AgentHarnessEngine, type PolpoSettings, type VaultRef,
 } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
@@ -71,7 +71,7 @@ export interface HarnessEngineDeps {
   /** Settings (default: .polpo/polpo.json). */
   settings?: () => PolpoSettings | undefined;
   /** The machine the runtime runs on (tests inject one; default from the run's sandbox). */
-  openMachine?: (o: { agent: AgentConfig; cwd: string; ctx: SpawnContext; settings: PolpoSettings | undefined; workspace?: import("@polpo-ai/core/sandbox").Workspace }) => Promise<OpenedMachine>;
+  openMachine?: (o: { agent: AgentConfig; cwd: string; ctx: SpawnContext; settings: PolpoSettings | undefined; workspace?: import("@polpo-ai/core/sandbox").Workspace; chat?: boolean }) => Promise<OpenedMachine>;
   /** Creates the run's workspace (tests inject a fake remote provider; default: the sandbox manager's). */
   createWorkspace?: typeof createWorkspace;
   /** Token usage sink (default: the project's token usage store). */
@@ -303,9 +303,9 @@ export function ephemeralLifetimeMinutes(maxDurationMs: number | undefined): num
  * run's workspace creates it from the runner image and deletes it when the run ends), or this
  * server with an isolated HOME.
  */
-async function defaultOpenMachine(o: { agent: AgentConfig; cwd: string; ctx: SpawnContext; settings: PolpoSettings | undefined; workspace?: import("@polpo-ai/core/sandbox").Workspace }): Promise<OpenedMachine> {
+async function defaultOpenMachine(o: { agent: AgentConfig; cwd: string; ctx: SpawnContext; settings: PolpoSettings | undefined; workspace?: import("@polpo-ai/core/sandbox").Workspace; chat?: boolean }): Promise<OpenedMachine> {
   const computer = o.ctx.sandbox?.computer;
-  const ephemeral = isEphemeralRemoteSandbox(o.ctx.sandbox) ? o.ctx.sandbox!.provider as "daytona" | "e2b" : undefined;
+  const ephemeral = !o.chat && isEphemeralRemoteSandbox(o.ctx.sandbox) ? o.ctx.sandbox!.provider as "daytona" | "e2b" : undefined;
   if ((computer && isRemoteComputer(computer)) || ephemeral) {
     const id = computer?.id ?? ephemeralMachineId(o.ctx.runId ?? "run");
     const what = computer ? `Computer "${computer.id}"` : `The ephemeral ${ephemeral === "daytona" ? "Daytona" : "E2B"} machine`;
@@ -333,6 +333,7 @@ async function defaultOpenMachine(o: { agent: AgentConfig; cwd: string; ctx: Spa
     };
   }
   if (!harnessesSettingsOf(o.settings)?.allowHost) {
+    if (o.chat) throw new Error(`Agent "${o.agent.name}" has no computer for its chats: chats never create ephemeral machines (those are for tasks only), and agent harnesses run on this server only with settings.harnesses.allowHost. Give it a persistent Daytona v2 computer (it hibernates when idle and is woken when a chat needs it).`);
     throw new Error(`Agent "${o.agent.name}" works on this server: agent harnesses run there only with settings.harnesses.allowHost (with an isolated HOME). Give it a Daytona v2 computer, or run the task on an ephemeral Daytona v2 machine (sandbox.computer "ephemeral" with sandbox.provider "daytona").`);
   }
   const polpoDir = o.ctx.polpoDir;
@@ -427,6 +428,11 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
   if (!polpoDir) throw new Error("spawnHarnessEngine: ctx.polpoDir is required");
   const store = deps.store ?? new HarnessSessionStore(polpoDir, ctx.vaultStore);
   const chat = deps.chat;
+  // chats never create ephemeral machines (those are for task runs only): a chat's remote sandbox
+  // without a declared computer runs on this server (allowHost) or fails, as before ephemeral runs
+  if (chat && isEphemeralRemoteSandbox(ctx.sandbox)) {
+    ctx = { ...ctx, sandbox: harnessChatSandbox(ctx.sandbox!), ...(ctx.volumes ? { volumes: ctx.volumes.filter((v) => !v.remote) } : {}) };
+  }
   const key = chat
     ? harnessSessionKey({ scope: "chat", agent: agentConfig.name, chatSessionId: chat.chatSessionId })
     : harnessSessionKey({ scope: "task", taskId: task.id });
@@ -540,8 +546,9 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       if (!engine) throw new Error(`Agent "${agentConfig.name}" has no harness engine`);
       const daytonaApi = daytonaApiVersion((settings?.sandbox as any)?.providers?.daytona) as "v0" | "v2";
       // an ephemeral machine (a Daytona v2 VM made for this run) stands for the agent's computer
-      const ephemeralRun = isEphemeralRemoteSandbox(ctx.sandbox) ? ctx.sandbox!.provider as "daytona" | "e2b" : undefined;
-      const problem = agentEngineProblem(agentConfig, settings as any, { daytonaApi, ephemeral: ephemeralRun ?? false });
+      // (a task run's only: never a chat's, see above)
+      const ephemeralRun = !chat && isEphemeralRemoteSandbox(ctx.sandbox) ? ctx.sandbox!.provider as "daytona" | "e2b" : undefined;
+      const problem = agentEngineProblem(agentConfig, settings as any, { daytonaApi, ephemeral: ephemeralRun ?? false, ...(chat ? { scope: "chat" as const } : {}) });
       if (problem) throw new Error(problem);
       const name = HARNESS_NAMES[engine.harness];
       harnessName = name;
@@ -580,7 +587,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           await workspace.dispose().catch(() => undefined);
           workspace = makeWorkspace();
         }
-        return (deps.openMachine ?? defaultOpenMachine)({ agent: agentConfig, cwd, ctx, settings, workspace });
+        return (deps.openMachine ?? defaultOpenMachine)({ agent: agentConfig, cwd, ctx, settings, workspace, ...(chat ? { chat: true } : {}) });
       });
       // egressScope "all": Polpo's own commands in the machine (run_with_vault…) go out through the proxy too
       const shell = workspace

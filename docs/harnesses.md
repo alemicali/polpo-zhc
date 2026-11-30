@@ -610,6 +610,23 @@ default computer is a remote one, gets a fresh machine of that computer's provid
   (provisioning → running → deleted; "deletion pending" when the reaper still has to delete it) and
   its compute time; the costs page estimates ephemeral compute per provider (`ephemeral-daytona`).
 
+### Chats never get an ephemeral machine
+
+Ephemeral machines are for **task runs only**. A chat of an agent on a harness (an answer to
+another agent through `ask_agent` / `message_agent` / escalate, a person's chat with it, a coding
+chat) never creates one, even when the agent's `sandbox.provider` is `"daytona"` and remote chats
+are on (`chatRemote`). A chat runs:
+
+- on the agent's **persistent computer** (its `defaultComputer`, a Daytona v2 computer that
+  hibernates when idle): the chat wakes it, as a task run does; or
+- on **this server**, where `settings.harnesses.allowHost` allows it (isolated HOME; commands in a
+  local jail, `bwrap`, instead of the remote provider; volumes resolved for remote VMs are not
+  attached).
+
+With neither, the chat fails with a clear message (*chats never create ephemeral machines…: give it
+a persistent Daytona v2 computer, or allow harnesses on this server*) and no machine is created.
+Agents on Polpo's engine keep their remote chats (Cowork) as before.
+
 ## Where and with what a run executed
 
 Every run of a task is recorded on the task, in `runs` (newest last, at most 20; no secret ever:
@@ -681,7 +698,8 @@ sessions that are live and sessions updated in the last 10 minutes.
   (the VM has a placeholder). Bedrock / Vertex credentials, and every key when `POLPO_PUBLIC_URL` is
   not set, are visible to processes inside the VM: use a dedicated, scoped key per instance.
 - Phase 1 runs **tasks**. Chats with an agent on a harness still run on Polpo's engine (with the
-  agent's model). Codex has no budget limit and no Polpo-side cost (OpenAI does not report one in the
+  agent's model); its answers to other agents run on its harness, on its computer or on this server,
+  never on an ephemeral machine (see [Chats never get an ephemeral machine](#chats-never-get-an-ephemeral-machine)). Codex has no budget limit and no Polpo-side cost (OpenAI does not report one in the
   stream). E2B and Daytona v0 computers are refused. Interactive approvals for `allow-edits` /
   `allow-reads` (a person answering in the dashboard) come later.
 

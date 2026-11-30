@@ -29,7 +29,7 @@ import { analyzeBlockedTasks, resolveDeadlock, isResolving } from "./deadlock-re
 import { OrchestratorEngine } from "@polpo-ai/core";
 import type { DeadlockResolverPort, DeadlockFacade, MissionEdit } from "@polpo-ai/core";
 import { MISSION_EDIT, mayTalk } from "@polpo-ai/core";
-import { agentEngineProblem, HarnessConfigError, parseAgentEngine } from "@polpo-ai/core";
+import { agentEngineProblem, agentHarness, harnessChatSandbox, HarnessConfigError, parseAgentEngine } from "@polpo-ai/core";
 import { agentHarnessBudgetUsd, computeMissionCost, plannedAgentsOf, summarizeMissionCost, tasksOfMission, type MissionCost, type MissionCostSummary } from "@polpo-ai/core";
 import { taskApprovals, type TaskApproval } from "@polpo-ai/core";
 import { buildApprovalContext, type ApprovalContext } from "@polpo-ai/core";
@@ -494,6 +494,9 @@ export class Orchestrator extends TypedEmitter {
     });
     // Polpo's own commands manage this instance: they never run in a remote VM
     if (!agent && (sandbox.provider === "daytona" || sandbox.provider === "e2b")) sandbox = { ...sandbox, provider: "bwrap" };
+    // an agent on a harness never gets an ephemeral machine for a chat (those are for task runs):
+    // its chats run on this server or on its persistent computer (woken when the chat needs it)
+    if (agent && agentHarness(agent)) sandbox = harnessChatSandbox(sandbox);
     const remote = sandbox.provider === "daytona" || sandbox.provider === "e2b";
     // a selected volume that is not granted is left out of the chat (tasks fail instead)
     const volumes = sandbox.volumes?.length
