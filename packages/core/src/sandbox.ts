@@ -549,7 +549,8 @@ function stricterNetwork(requested: SandboxNetwork, have: SandboxNetwork): boole
 
 /**
  * Which computer a run uses (precedence in computers.ts): none when the task or mission asks for
- * an ephemeral sandbox, one it names (if the agent may use it), else the agent's default.
+ * an ephemeral sandbox, one it names (if the agent may use it), else the agent's default, else the
+ * first of its engine profile's preferred computers the agent may use.
  */
 export function computerSelection(cascade: SandboxCascade, ctx: ComputerContext | undefined): { computer?: ComputerConfig; denied?: EffectiveSandbox["denied"][number] } {
   if (!ctx) return {};
@@ -566,7 +567,13 @@ export function computerSelection(cascade: SandboxCascade, ctx: ComputerContext 
       return { ...(fallback ? { computer: fallback } : {}), denied: { level, field: "computer", requested: s.computer, applied: fallback?.id ?? HOST_COMPUTER_ID } };
     }
   }
-  return ctx.defaultComputer ? { computer: find(ctx.defaultComputer) } : {};
+  if (ctx.defaultComputer) return { computer: find(ctx.defaultComputer) };
+  // the engine profile's preferred computers (the first the agent may use)
+  for (const id of ctx.preferred ?? []) {
+    const c = find(id);
+    if (c && ctx.allowed.includes(c.id)) return { computer: c };
+  }
+  return {};
 }
 
 /**

@@ -57,6 +57,7 @@ export function costServiceFor(o: Orchestrator): CostService {
     listPrice: () => listPriceOf(),
     harnessUsage: (records, taskIds) => harnessUsageByTask(records, taskIds),
     emit: (event, payload) => o.emit(event, payload as never),
+    gateways: async () => (o.isInitialized ? (await o.engineCatalog()).gateways : []),
   });
   services.set(o, { polpoDir, service });
   return service;

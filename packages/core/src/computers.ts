@@ -11,7 +11,8 @@
  *      "ephemeral"`, an explicit `sandbox.provider`, or `sandbox.isolation: "fresh"`.
  *   2. A task or mission may name one of the agent's computers (`sandbox.computer: "<id>"`).
  *   3. Otherwise the agent's defaultComputer, for its chats and its tasks alike.
- *   4. No default (or "host"): the sandbox cascade instance → agent → mission → task, as before.
+ *   4. Otherwise the first of the run's engine profile's preferred computers the agent may use.
+ *   5. None (or "host"): the sandbox cascade instance → agent → mission → task, as before.
  * A computer's network is fixed when it is created: a task or mission asking for a stricter
  * network than the computer has gets an ephemeral sandbox with that network instead.
  */
@@ -346,16 +347,22 @@ export interface ComputerContext {
   computers: readonly ComputerConfig[];
   defaultComputer?: string;
   allowed: string[];
+  /**
+   * The engine profile's preferred computers (engine-profiles.ts), in order: used when neither the
+   * task, the mission nor the agent (defaultComputer) names one. Ones the agent may not use are skipped.
+   */
+  preferred?: string[];
 }
 
 export function computerContext(
   agent: { computers?: string[]; defaultComputer?: string } | undefined,
   settings: { computers?: unknown } | undefined,
+  preferred?: readonly string[],
 ): ComputerContext | undefined {
   if (!agent) return undefined;
   let computers: ComputerConfig[];
   try { computers = parseComputers(settings?.computers); } catch { computers = []; }
-  return { computers, defaultComputer: agent.defaultComputer, allowed: agentComputerIds(agent) };
+  return { computers, defaultComputer: agent.defaultComputer, allowed: agentComputerIds(agent), ...(preferred?.length ? { preferred: [...preferred] } : {}) };
 }
 
 /**

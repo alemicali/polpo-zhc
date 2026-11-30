@@ -125,6 +125,8 @@ export function agentRoutes(getDeps: () => {
   computerIds?: () => string[];
   /** The configured notification channels' names: notifyChannels naming another one gets a warning (not an error). */
   notificationChannelIds?: () => string[];
+  /** Why an engine selection (agent.engineProfile) cannot be used (unknown profile, gateway…): null when it can. */
+  engineSelectionProblem?: (selection: unknown) => Promise<string | null>;
   /**
    * Agent versioning (draft → publish → deploy). Absent: updates are written live as before.
    */
@@ -248,6 +250,10 @@ export function agentRoutes(getDeps: () => {
     const body = c.req.valid("json");
     const computersError = badComputers(deps, body);
     if (computersError) return c.json({ ok: false, error: computersError, code: "VALIDATION_ERROR" }, 400);
+    if (body.engineProfile) {
+      const problem = await deps.engineSelectionProblem?.(body.engineProfile);
+      if (problem) return c.json({ ok: false, error: `engineProfile: ${problem}`, code: "INVALID_ENGINE_PROFILE" }, 400);
+    }
     const teamName = c.req.query("team");
 
     try {
@@ -272,6 +278,8 @@ export function agentRoutes(getDeps: () => {
         ...(body.computers !== undefined && { computers: body.computers }),
         ...(body.defaultComputer ? { defaultComputer: body.defaultComputer } : {}),
         ...(body.engine && body.engine !== "polpo" ? { engine: body.engine } : {}),
+        ...(body.engineProfile ? { engineProfile: body.engineProfile } : {}),
+        ...(body.disabled ? { disabled: true } : {}),
         ...(body.voiceReplies !== undefined && { voiceReplies: body.voiceReplies }),
         ...(body.progressiveTools !== undefined && { progressiveTools: body.progressiveTools }),
         ...(normalizeConnectorTools(body.connectorTools) ? { connectorTools: normalizeConnectorTools(body.connectorTools) } : {}),
@@ -637,6 +645,10 @@ export function agentRoutes(getDeps: () => {
       : existing.identity;
     const computersError = badComputers(deps, { computers: body.computers ?? undefined, defaultComputer: body.defaultComputer || undefined });
     if (computersError) return c.json({ ok: false, error: computersError, code: "VALIDATION_ERROR" }, 400);
+    if (body.engineProfile) {
+      const problem = await deps.engineSelectionProblem?.(body.engineProfile);
+      if (problem) return c.json({ ok: false, error: `engineProfile: ${problem}`, code: "INVALID_ENGINE_PROFILE" }, 400);
+    }
 
     // Handle reportsTo: empty string clears it
     let reportsTo: string | undefined = undefined;
@@ -677,6 +689,9 @@ export function agentRoutes(getDeps: () => {
       ...(body.defaultComputer !== undefined && { defaultComputer: body.defaultComputer || undefined }),
       // "polpo" or null: back to Polpo's own engine
       ...(body.engine !== undefined && { engine: body.engine && body.engine !== "polpo" ? body.engine : undefined }),
+      // null clears it (back to its own engine)
+      ...(body.engineProfile !== undefined && { engineProfile: body.engineProfile ?? undefined }),
+      ...(body.disabled !== undefined && { disabled: body.disabled || undefined }),
       ...(body.emailAllowedDomains !== undefined && { emailAllowedDomains: body.emailAllowedDomains }),
       // null or []: no channel (no send_notification)
       ...(body.notifyChannels !== undefined && { notifyChannels: normalizeAgentNotifyChannels(body.notifyChannels) }),

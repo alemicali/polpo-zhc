@@ -268,6 +268,19 @@ const missionTaskSchema = z.object({
 
 // ── Mission Document Schema ─────────────────────────────────────────
 
+const ENGINE_PROFILE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const ENGINE_SELECTION_KEYS = ["profile", "harness", "gateway", "model", "params", "computers"];
+
+/** The shape of an engine selection (engine-profiles.ts parseEngineSelection checks the fields). */
+function engineSelectionShapeProblem(value: unknown, where: string): string | null {
+  if (typeof value === "string") return ENGINE_PROFILE_ID.test(value.trim()) ? null : `${where} must be an engine profile id`;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return `${where} must be a profile id or { ${ENGINE_SELECTION_KEYS.join(", ")} }`;
+  for (const k of Object.keys(value)) if (!ENGINE_SELECTION_KEYS.includes(k)) return `${where}.${k} is not a selection field (${ENGINE_SELECTION_KEYS.join(", ")})`;
+  const p = (value as { profile?: unknown }).profile;
+  if (p !== undefined && (typeof p !== "string" || !ENGINE_PROFILE_ID.test(p.trim()))) return `${where}.profile must be an engine profile id`;
+  return null;
+}
+
 export const missionDocumentSchema = z.object({
   tasks: z.array(missionTaskSchema).min(1, "mission requires at least one task"),
   team: z.array(z.any()).optional(),
@@ -281,7 +294,21 @@ export const missionDocumentSchema = z.object({
   notifications: z.any().optional(),
   /** Sandbox for the mission's runs: may only tighten what the agents allow. */
   sandbox: z.any().optional(),
+  /**
+   * Engine profile for the mission's runs (the mission level of the engine cascade): a profile id or
+   * { profile?, harness?, gateway?, model?, params?, computers? }. Naming a profile resets the agents'.
+   */
+  engineProfile: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  /** Per agent (by name): the mission-per-agent level of the engine cascade (wins over engineProfile). */
+  agentEngineProfiles: z.record(z.string(), z.union([z.string(), z.record(z.string(), z.unknown())])).optional(),
 }).superRefine((doc, ctx) => {
+  for (const [path, value] of [["engineProfile", doc.engineProfile], ...Object.entries(doc.agentEngineProfiles ?? {}).map(([a, v]) => [`agentEngineProfiles.${a}`, v])] as Array<[string, unknown]>) {
+    if (value === undefined) continue;
+    // the shape only (no value import of engine-profiles.ts here: see task-engine-override.ts);
+    // profiles and their fields are checked when the mission is saved and when a run resolves them
+    const problem = engineSelectionShapeProblem(value, path);
+    if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem, path: path.split(".") });
+  }
   // Enforce unique task titles within a mission document
   const seen = new Set<string>();
   for (let i = 0; i < doc.tasks.length; i++) {

@@ -95,6 +95,10 @@ export function defaultTitle(ctx: TemplateContext): string {
       return `${emoji} Mission Over Budget: ${str(data, "name")} ($${numFixed(data, "spentUsd", 2)} of $${numFixed(data, "budgetUsd", 2)})`;
     case "mission:budget-resumed":
       return `${emoji} Mission Budget Raised: ${str(data, "name")} goes on`;
+    case "costs:gateway-budget":
+      return `${emoji} Gateway ${str(data, "label") || str(data, "gateway")} at ${numFixed(data, "percent", 0)}% of its budget${str(data, "action") === "hold-new" ? ": new runs wait" : ""}`;
+    case "costs:gateway-hold":
+      return `${emoji} Task held: gateway ${str(data, "label") || str(data, "gateway")} over budget`;
 
     case "approval:requested":
       return `${emoji} Approval Required: ${str(data, "gateName")}`;
@@ -176,6 +180,16 @@ export function defaultBody(ctx: TemplateContext): string {
     case "mission:budget-exceeded":
       lines.push(`Mission **${str(data, "name")}** ${str(data, "reason")}.`);
       lines.push("Running tasks finish; raise or clear its budget to let it go on.");
+      break;
+    case "costs:gateway-budget":
+      lines.push(`Gateway **${str(data, "label") || str(data, "gateway")}** spent $${numFixed(data, "spentUsd", 2)} of its $${numFixed(data, "monthlyUsd", 2)} monthly budget (${numFixed(data, "percent", 0)}%, level ${numFixed(data, "atPercent", 0)}%).`);
+      lines.push(str(data, "action") === "hold-new"
+        ? "New runs through it wait; running runs finish. Raise its budget or pick another profile (Settings → Engines)."
+        : "Alert only: runs go on.");
+      break;
+    case "costs:gateway-hold":
+      lines.push(`Task **${str(data, "title")}** (${str(data, "agentName")}) waits: gateway **${str(data, "label") || str(data, "gateway")}** is at ${numFixed(data, "percent", 0)}% of its monthly budget.`);
+      lines.push("It starts when the budget is raised, the month turns, or the task gets another engine profile.");
       break;
     case "approval:requested":
       lines.push(`Gate **${str(data, "gateName")}** requires approval.`);

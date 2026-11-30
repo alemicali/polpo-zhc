@@ -96,6 +96,15 @@ export interface OrchestratorContext {
   /** Build execution summary from JSONL log. */
   readonly buildExecutionSummary?: (logPath: string) => { summary: string; toolsSummary?: string };
 
+  /** Providers this server detects (env keys, OAuth sign-ins): the engine catalog's derived, read-only gateways. */
+  readonly detectedProviders?: () => import("./engine-legacy.js").DetectedProviderInput[];
+
+  /**
+   * A gateway's monthly budget at this month's spend (the cost service's figure). Absent: the spend of
+   * the tasks' recorded runs through it (Task.runs[].gateway).
+   */
+  readonly gatewayBudget?: (gateway: import("./model-gateways.js").ModelGateway) => Promise<import("./engine-runtime.js").GatewayBudgetStatus | undefined>;
+
   /** Validate that provider API keys are configured for the given model specs. */
   readonly validateProviderKeys?: (modelSpecs: string[]) => { provider: string; modelSpec: string }[];
 

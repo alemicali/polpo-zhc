@@ -366,6 +366,10 @@
       "types": "./dist/engine-legacy.d.ts",
       "import": "./dist/engine-legacy.js"
     },
+    "./engine-runtime": {
+      "types": "./dist/engine-runtime.d.ts",
+      "import": "./dist/engine-runtime.js"
+    },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",
       "import": "./dist/sandbox.js"

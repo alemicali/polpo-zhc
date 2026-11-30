@@ -16,6 +16,11 @@ export interface TaskEngineOverrideCheckOptions {
   missingProviderKeys?: (modelSpecs: string[]) => Array<{ provider: string; modelSpec: string }>;
   /** The agent's name for messages when the agent is not found. */
   agentName?: string;
+  /**
+   * Why an engine profile cannot be used (unknown, or it cannot run): null when it can. Without it,
+   * a profile is accepted as given (the run reports an unknown profile).
+   */
+  profileProblem?: (profile: string) => string | null;
 }
 
 /**
@@ -23,17 +28,39 @@ export interface TaskEngineOverrideCheckOptions {
  * as the agent's own engine settings: the effort enum, a model id the engine accepts.
  */
 export function taskEngineOverrideProblem(
-  agent: { name?: string; engine?: unknown } | undefined,
+  agent: { name?: string; engine?: unknown; engineProfile?: unknown } | undefined,
   value: unknown,
   opts: TaskEngineOverrideCheckOptions = {},
 ): string | null {
   const shape = taskEngineOverrideShapeProblems(value);
   if (shape.length) return shape.join("; ");
-  const o = normalizeTaskEngineOverride(value);
-  if (!o) return null;
+  const all = normalizeTaskEngineOverride(value);
+  if (!all) return null;
   const name = agent?.name ?? opts.agentName;
   const who = name ? `Agent "${name}"` : "The agent";
   if (!agent) return `${who} does not exist: an engine override needs the task's agent`;
+  for (const [p, where] of [[all.profile, "engineOverride.profile"], [all.run?.profile, "engineOverride.run.profile"]] as const) {
+    const problem = p ? opts.profileProblem?.(p) : null;
+    if (problem) return `${where} "${p}": ${problem}`;
+  }
+  // with a profile, effort and model apply to the profile's engine (checked when the run resolves it)
+  const levels = [{ ...all, run: undefined }, ...(all.run ? [all.run] : [])];
+  for (const o of levels) {
+    // an agent on a profile: effort and model apply to its profile's engine
+    if (all.profile || o.profile || agent.engineProfile) continue;
+    const problem = agentLevelProblem(agent, o, who, opts);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+function agentLevelProblem(
+  agent: { name?: string; engine?: unknown },
+  o: { effort?: string; model?: string },
+  who: string,
+  opts: TaskEngineOverrideCheckOptions,
+): string | null {
+  if (!o.effort && !o.model) return null;
   const kind = taskEngineKind(agent);
   if (kind === "polpo") {
     if (o.model) {
@@ -46,7 +73,7 @@ export function taskEngineOverrideProblem(
   // harness / CLI: the agent's engine with the override, through the agent engine parser
   try {
     const base = typeof agent.engine === "string" ? { harness: agent.engine } : (agent.engine as Record<string, unknown>);
-    parseAgentEngine({ ...base, ...o }, "engineOverride");
+    parseAgentEngine({ ...base, ...(o.effort ? { effort: o.effort } : {}), ...(o.model ? { model: o.model } : {}) }, "engineOverride");
   } catch (err) {
     return `${who}: ${(err as Error).message}`;
   }
@@ -55,7 +82,7 @@ export function taskEngineOverrideProblem(
 
 /** The validated override (undefined when it sets nothing), or TaskEngineOverrideError. */
 export function requireTaskEngineOverride(
-  agent: { name?: string; engine?: unknown } | undefined,
+  agent: { name?: string; engine?: unknown; engineProfile?: unknown } | undefined,
   value: unknown,
   agentName?: string,
   opts: TaskEngineOverrideCheckOptions = {},
