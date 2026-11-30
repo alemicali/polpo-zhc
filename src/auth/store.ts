@@ -340,6 +340,23 @@ function writeProfiles(data: AuthProfilesFile): void {
   }
 }
 
+// ─── Mirror (the vault's "$oauth" section) ────────────
+
+let profileMirror: ((provider: string) => void) | undefined;
+
+/**
+ * Called after a provider's sign-ins change (saved, refreshed, deleted), with the provider: the
+ * vault mirror (src/vault/application-secrets.ts) keeps "$oauth" / <provider> in step. Best effort.
+ */
+export function setProfileMirror(fn: ((provider: string) => void) | undefined): void {
+  profileMirror = fn;
+}
+
+function mirror(provider: string | undefined): void {
+  if (!provider || !profileMirror) return;
+  try { profileMirror(provider); } catch { /* best effort */ }
+}
+
 // ─── Public API ─────────────────────────────────────
 
 /**
@@ -384,6 +401,7 @@ export function saveProfile(id: string, profile: OAuthProfile): void {
   const data = readProfiles();
   data.profiles[id] = profile;
   writeProfiles(data);
+  mirror(profile.provider);
 }
 
 /**
@@ -423,8 +441,10 @@ export function deleteProfile(id: string): boolean {
   validateProfileId(id);
   const data = readProfiles();
   if (!Object.prototype.hasOwnProperty.call(data.profiles, id)) return false;
+  const provider = data.profiles[id]?.provider;
   delete data.profiles[id];
   writeProfiles(data);
+  mirror(provider);
   return true;
 }
 
@@ -441,7 +461,7 @@ export function deleteProviderProfiles(provider: string): number {
       count++;
     }
   }
-  if (count > 0) writeProfiles(data);
+  if (count > 0) { writeProfiles(data); mirror(provider); }
   return count;
 }
 
@@ -491,6 +511,7 @@ export function updateProfileCredentials(
   }
   profile.lastUsed = new Date().toISOString();
   writeProfiles(data);
+  mirror(profile.provider);
 }
 
 // ─── Usage Stats ────────────────────────────────────

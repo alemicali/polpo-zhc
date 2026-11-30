@@ -256,9 +256,13 @@ export type TaskEngineEffort = "low" | "medium" | "high" | "xhigh" | "max";
  * and effort). An effort or model the agent's engine does not accept: 400 INVALID_ENGINE_OVERRIDE.
  */
 export interface TaskEngineOverride {
+  /** Engine profile for this task's runs (Settings → Engines); resets the agent's and mission's choice. */
+  profile?: string;
   effort?: TaskEngineEffort;
   /** "provider:model" on Polpo's engine; the runtime's model id on a harness or CLI engine. */
   model?: string;
+  /** The next run only ({ profile?, effort?, model? }); cleared when that run starts. */
+  run?: Omit<TaskEngineOverride, "run">;
 }
 
 /**
@@ -409,6 +413,14 @@ export interface TaskRunContext {
   exitCode?: number;
   /** The task's engine override this run had (model / effort above are the effective ones). */
   engineOverride?: TaskEngineOverride;
+  /** The model gateway the run went through (never a credential). */
+  gateway?: { id: string; label?: string; kind: string };
+  /** The engine profile the run resolved. */
+  profile?: string;
+  /** How the engine was chosen, level by level (instance → agent → mission → task → run). */
+  selectionTrace?: Array<{ level: string; profile?: string; fields: string[] }>;
+  /** The full resolved engine as the run used it. */
+  engineSnapshot?: import("./engine-types.js").EngineSnapshot;
 }
 
 /** One run in a task's cost breakdown (oldest first). */
@@ -461,6 +473,9 @@ export interface TaskRunSummary {
   computerKind: TaskRunContext["computer"]["kind"];
   provider?: string;
   status: TaskRunContext["status"];
+  /** The engine profile and gateway (id) the run resolved. */
+  profile?: string;
+  gateway?: string;
 }
 
 /**
@@ -491,6 +506,8 @@ export interface TaskSlim {
   };
   /** Where and with what the latest run executed. */
   lastRun?: TaskRunSummary;
+  /** The engine profile its runs use (engineOverride.profile), when set. */
+  engineProfile?: string;
   /** What every run cost in all (not just the latest). */
   cost?: TaskCostSummary;
   /** Why it failed, in a line (failed tasks only). */
@@ -693,6 +710,10 @@ export interface AgentConfig {
   notifyRateLimit?: number;
   /** Its engine: "polpo" (default), an official harness, or a CLI on a person's plan. */
   engine?: "polpo" | AgentHarnessEngine | AgentCliEngine;
+  /** Engine profile (Settings → Engines): set, it is the agent's engine (engine above is ignored at run time). */
+  engineProfile?: import("./engine-types.js").EngineSelection;
+  /** Disabled: takes no new work (its tasks wait). */
+  disabled?: boolean;
 }
 
 /** A notification channel an agent may post to, and the targets it may pick with `to`. */

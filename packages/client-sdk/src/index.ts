@@ -401,6 +401,12 @@ export type {
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
 } from "./client/computer-types.js";
 export type {
+  ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,
+  GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
+  EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, SecretMigrationItem, SecretMigrationResult,
+  CloneMigrationStep, CloneMigrationResult, EngineChangedEvent,
+} from "./client/engine-types.js";
+export type {
   ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
   ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,
   ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,

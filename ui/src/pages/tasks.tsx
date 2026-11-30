@@ -67,6 +67,8 @@ import { isNotReached, notReachedOf, notReachedTooltip, taskDisplayStyle } from 
 import { MultiSelectFilter } from "@/components/shared/multi-select-filter";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { TaskCostBadge, TaskEngineBadge } from "@/components/shared/run-context";
+import { ProfileBadge } from "@/components/shared/profile-badge";
+import { taskProfileOf } from "@/lib/engines";
 import { taskCostSummaryOf } from "@/lib/task-cost";
 import { canPauseTask, pauseSummary } from "@/lib/task-pause";
 import {
@@ -88,6 +90,12 @@ import { PageFill } from "@/components/layout/page-scroll";
 // ── Slim rows ──
 // The list loads the slim projection (counts instead of the arrays); a task updated by a live
 // event is the full record. Both read the same here.
+
+/** The engine profile its latest run used (else the one set on the task, or for its next run). */
+function TaskProfileBadge({ task }: { task: object }) {
+  const p = taskProfileOf(task as Parameters<typeof taskProfileOf>[0]);
+  return p ? <ProfileBadge id={p.profile} prefix={p.source === "next-run" ? "next" : undefined} className="shrink-0" /> : null;
+}
 
 /** An assessment's checks: the full record's list, or the slim row's count. */
 function checksCountOf(assessment: { checks?: readonly unknown[]; checksCount?: number }): number {
@@ -222,6 +230,7 @@ const TaskRow = memo(function TaskRow({
             {fields.identityName && identity?.displayName ? identity.displayName : task.assignTo}
           </span>
           <TaskEngineBadge task={task} agentEngine={(agent as { engine?: unknown } | undefined)?.engine} size={12} />
+          <TaskProfileBadge task={task} />
         </div>
       )}
 
@@ -613,6 +622,7 @@ const TaskCard = memo(function TaskCard({
                 )}
               </div>
               <TaskEngineBadge task={task} agentEngine={(agent as { engine?: unknown } | undefined)?.engine} size={12} className="ml-auto" />
+              <TaskProfileBadge task={task} />
             </div>
           )}
 

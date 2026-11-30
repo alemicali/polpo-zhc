@@ -12,7 +12,10 @@
  * - Breakdowns: by agent, mission, group (the mission name's prefix before " · ": cost per lead or
  *   site, with the missions counted and the cost per mission), playbook, phase, computer, source.
  * - The page scrolls itself: the outlet it renders in is a fixed, overflow-hidden box.
- * - Budgets: the monthly one with its thresholds, the missions'. External costs: list and report.
+ * - Budgets: the monthly one with its thresholds, the model gateways' (Settings → Engines: levels
+ *   reached, new runs held), the missions'. External costs: list and report.
+ * - Breakdowns also by engine profile and by model gateway ("(no profile)" / "(no gateway)" rows
+ *   are labelled by the server).
  * - Computers: the estimates with their rate and where it comes from (a computer's own rate can be set).
  */
 import { useMemo, useState } from "react";
@@ -316,6 +319,28 @@ function Budgets() {
         </label>
         <Button size="sm" onClick={save} disabled={saving}>{amount.trim() || thresholds.trim() ? "Save" : inst ? "Clear" : "Save"}</Button>
       </div>
+      {!!budget?.gateways?.length && (
+        <div className="space-y-2 border-t border-border/40 pt-3" data-testid="costs-gateway-budgets">
+          <p className="text-caption font-medium text-muted-foreground">Gateways with a budget <Link className="font-normal underline" to="/config?section=engines">Settings → Engines</Link></p>
+          {budget.gateways.map((g) => (
+            <div key={g.gateway} className="space-y-1" data-gateway={g.gateway}>
+              <div className="flex justify-between gap-2 text-sm">
+                <span className="truncate font-mono">{g.gateway}</span>
+                <span className={cn("flex-none tabular-nums", g.percent >= 100 && "text-destructive")}>{costUsd(g.spentUsd)} of {costUsd(g.monthlyUsd)} · {Math.round(g.percent)}%</span>
+              </div>
+              <Progress value={Math.min(100, g.percent)} aria-label={`${g.gateway} budget used`}
+                className={cn(g.percent >= 100 ? "[&>[data-slot=progress-indicator]]:bg-destructive" : g.reached.length ? "[&>[data-slot=progress-indicator]]:bg-warning" : "")} />
+              {(g.reached.length > 0 || g.holdsNew) && (
+                <p className={cn("flex items-center gap-1 text-caption", g.holdsNew ? "text-warning" : "text-muted-foreground")}>
+                  {g.holdsNew && <AlertTriangle className="h-3 w-3" />}
+                  {g.reached.length > 0 && `Reached ${g.reached.map((l) => `${l.atPercent}% (${l.action === "hold-new" ? "hold new runs" : "alert"})`).join(", ")}`}
+                  {g.holdsNew && " · new runs held, running runs continue"}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {!!budget?.missions.length && (
         <div className="space-y-2 border-t border-border/40 pt-3">
           <p className="text-caption font-medium text-muted-foreground">Missions with a budget</p>

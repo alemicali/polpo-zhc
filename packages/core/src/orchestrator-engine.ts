@@ -518,6 +518,8 @@ export class OrchestratorEngine {
       // Per-agent concurrency limit
       const agentName = task.assignTo;
       const agentConfig = await this.agentMgr.findAgent(agentName);
+      // a disabled agent takes no new work (a former clone migrated to a profile): its tasks wait
+      if (agentConfig?.disabled) { queued++; continue; }
 
       // Provider cool-down: another task on the same engine and model waits out a rate limit, so a
       // new run there waits too (a task back from its own wait follows its own retryAt)

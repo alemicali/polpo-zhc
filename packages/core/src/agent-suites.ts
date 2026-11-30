@@ -530,6 +530,11 @@ export interface SuiteVariantOverrides {
   reasoning?: string;
   /** The engine (Polpo's, a harness, a CLI account), as agent.engine. */
   engine?: unknown;
+  /**
+   * An engine profile (docs/engine-profiles.md): a profile id or { profile?, model?, params? }, as
+   * agent.engineProfile — the same agent, another engine (playground, benchmarks, suites).
+   */
+  engineProfile?: string | Record<string, unknown>;
   /** Replaces the agent's instructions (systemPrompt). */
   instructions?: string;
   /** Appended to the agent's instructions. */

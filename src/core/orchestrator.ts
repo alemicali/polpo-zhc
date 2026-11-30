@@ -34,6 +34,12 @@ import { agentHarnessBudgetUsd, computeMissionCost, plannedAgentsOf, summarizeMi
 import { taskApprovals, type TaskApproval } from "@polpo-ai/core";
 import { buildApprovalContext, type ApprovalContext } from "@polpo-ai/core";
 import { requireTaskSandbox, taskComputerProblem, TaskComputerError, type SandboxSettings } from "@polpo-ai/core";
+import {
+  budgetMonthStart, buildEngineCatalog, engineProfileProblem, gatewayBudgetStatus, gatewaySpendFromRuns, parseEngineSelection,
+  type DetectedProviderInput, type EngineCatalog, type GatewayBudgetStatus, type ModelGateway,
+} from "@polpo-ai/core";
+import { detectProviders } from "../setup/providers.js";
+import { initApplicationSecrets } from "../vault/application-secrets.js";
 import { applyTaskEngineOverride, requireTaskEngineOverride, taskEngineOverrideProblem, TaskEngineOverrideError, type TaskEngineOverride } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
 import { TypedEmitter, currentEventOrigin, withEventOrigin } from "./events.js";
@@ -1024,6 +1030,8 @@ export class Orchestrator extends TypedEmitter {
     // must see them (otherwise vault-only custom providers are reported as missing).
     this.initVaultStore();
     await refreshCustomProviderSecretStatus();
+    // provider secrets moved into the vault ("$gateways" env keys, "$oauth" sign-ins): read path + mirror
+    await initApplicationSecrets(this.vaultStore).catch(() => undefined);
 
     // Validate API keys (after stores are available so we can read per-agent models)
     await this.validateProviders();
@@ -1156,6 +1164,11 @@ export class Orchestrator extends TypedEmitter {
       findLogForTask: (polpoDir, taskId, runId) => findLogForTask(polpoDir, taskId, runId),
       buildExecutionSummary: (logPath) => buildExecutionSummary(logPath),
       validateProviderKeys: (modelSpecs) => validateProviderKeys(modelSpecs),
+      detectedProviders: () => this.detectedProvidersCached(),
+      gatewayBudget: async (g) => {
+        if (this.gatewayBudgetSource) return this.gatewayBudgetSource(g);
+        return gatewayBudgetStatus(g, gatewaySpendFromRuns(await this.registry.getAllTasks(), budgetMonthStart())[g.id] ?? 0);
+      },
       readRunLog: (runId) => {
         const logPath = join(this.polpoDir, "logs", `run-${runId}.jsonl`);
         if (!existsSync(logPath)) return null;
@@ -1654,6 +1667,7 @@ export class Orchestrator extends TypedEmitter {
 
     this.initVaultStore();
     await refreshCustomProviderSecretStatus();
+    await initApplicationSecrets(this.vaultStore).catch(() => undefined);
     this.playbookStore = this.withPlaybookEvents(this.drizzleStores?.playbookStore ?? new FilePlaybookStore(this.workDir, this.polpoDir));
     this.interactive = true;
     await this.registry.setState({
@@ -1799,6 +1813,69 @@ export class Orchestrator extends TypedEmitter {
     return this.engine.updateTaskEngineOverride(taskId, value);
   }
 
+  private gatewayBudgetSource: ((g: ModelGateway) => Promise<GatewayBudgetStatus | undefined>) | undefined;
+
+  /** Where gateway budgets get this month's spend (the server's cost service); default: the tasks' recorded runs. */
+  setGatewayBudgetSource(fn: ((g: ModelGateway) => Promise<GatewayBudgetStatus | undefined>) | undefined): void {
+    this.gatewayBudgetSource = fn;
+  }
+
+  private detectedCache: { at: number; list: DetectedProviderInput[] } | undefined;
+
+  /** The providers this server detects (env keys, OAuth sign-ins), cached briefly: the engine catalog's derived gateways. */
+  detectedProvidersCached(): DetectedProviderInput[] {
+    const now = Date.now();
+    if (!this.detectedCache || now - this.detectedCache.at > 30_000) {
+      let list: DetectedProviderInput[] = [];
+      try { list = detectProviders().map((d) => ({ name: d.name, source: d.source, ...(d.envVar ? { envVar: d.envVar } : {}) })); } catch { /* none */ }
+      this.detectedCache = { at: now, list };
+    }
+    return this.detectedCache.list;
+  }
+
+  /** Forget the detected providers (a key or sign-in was added or removed). */
+  invalidateDetectedProviders(): void { this.detectedCache = undefined; }
+
+  /** The instance's gateways and engine profiles (settings + derived from today's configuration). */
+  async engineCatalog(agent?: AgentConfig): Promise<EngineCatalog> {
+    return buildEngineCatalog({
+      settings: this.config.settings as never,
+      providers: this.config.providers as never,
+      agents: await (async () => {
+        const all = await this.getAgents().catch(() => [] as AgentConfig[]);
+        return agent ? [...all.filter((a) => a.name !== agent.name), agent] : all;
+      })(),
+    }, { detected: this.detectedProvidersCached() });
+  }
+
+  /**
+   * Reject a mission document whose engine profiles (engineProfile, agentEngineProfiles) or whose
+   * tasks' profiles are unknown or cannot run.
+   */
+  private async checkMissionEngineProfiles(data: string | undefined): Promise<void> {
+    if (!data) return;
+    let doc: { engineProfile?: unknown; agentEngineProfiles?: unknown };
+    try { doc = JSON.parse(data); } catch { return; }
+    const sels: Array<[string, unknown]> = [];
+    if (doc?.engineProfile !== undefined && doc.engineProfile !== null) sels.push(["engineProfile", doc.engineProfile]);
+    if (doc?.agentEngineProfiles && typeof doc.agentEngineProfiles === "object") {
+      for (const [a, v] of Object.entries(doc.agentEngineProfiles as Record<string, unknown>)) sels.push([`agentEngineProfiles.${a}`, v]);
+    }
+    if (!sels.length) return;
+    const catalog = await this.engineCatalog();
+    const problems: string[] = [];
+    for (const [where, v] of sels) {
+      let sel;
+      try { sel = parseEngineSelection(v, where); } catch (err) { problems.push((err as Error).message); continue; }
+      if (sel?.profile) {
+        const p = engineProfileProblem(catalog, sel.profile);
+        if (p) problems.push(`${where} "${sel.profile}": ${p}`);
+      }
+      if (sel?.gateway && !catalog.gateways.some((g) => g.id === sel!.gateway)) problems.push(`${where}.gateway "${sel.gateway}": unknown gateway`);
+    }
+    if (problems.length) throw new TaskEngineOverrideError(problems.join("; "));
+  }
+
   /**
    * Reject a mission document whose tasks carry an engine override their agent's engine does not
    * accept (the effort enum, a model id that engine takes). A playbook's {{param}} placeholders are
@@ -1811,6 +1888,8 @@ export class Orchestrator extends TypedEmitter {
     const tasks = Array.isArray(doc?.tasks) ? doc.tasks : [];
     if (!tasks.some((t) => t?.engineOverride !== undefined && t?.engineOverride !== null)) return;
     const agents = await this.getAgents();
+    const catalog = tasks.some((t) => (t?.engineOverride as { profile?: unknown; run?: { profile?: unknown } } | undefined)?.profile || (t?.engineOverride as { run?: { profile?: unknown } } | undefined)?.run?.profile)
+      ? await this.engineCatalog() : undefined;
     // a mission's own volatile team (created when it runs) counts too
     const team = Array.isArray(doc.team) ? doc.team.filter((a) => a && typeof a.name === "string") as Array<{ name: string; engine?: unknown }> : [];
     const problems: string[] = [];
@@ -1820,7 +1899,10 @@ export class Orchestrator extends TypedEmitter {
       const ref: { name: string; ref?: string } = t.assignTo ? parseAgentRef(t.assignTo) : { name: agents[0]?.name ?? "" };
       let agent: AgentConfig | { name: string; engine?: unknown } | undefined = team.find((a) => a.name === ref.name);
       if (!agent) agent = (await this.agentVersions?.resolve(ref.name, ref.ref).catch(() => undefined))?.agent ?? agents.find((a) => a.name === ref.name);
-      const p = taskEngineOverrideProblem(agent, t.engineOverride, { agentName: ref.name, missingProviderKeys: (specs) => validateProviderKeys(specs) });
+      const p = taskEngineOverrideProblem(agent, t.engineOverride, {
+        agentName: ref.name, missingProviderKeys: (specs) => validateProviderKeys(specs),
+        ...(catalog ? { profileProblem: (id: string) => engineProfileProblem(catalog, id) } : {}),
+      });
       if (p) problems.push(`task "${t.title ?? "?"}": ${p}`);
     }
     if (problems.length) throw new TaskEngineOverrideError(problems.join("; "));
@@ -2487,6 +2569,7 @@ export class Orchestrator extends TypedEmitter {
     await this.checkMissionToolScopes(opts.data);
     await this.checkMissionComputers(opts.data);
     await this.checkMissionEngineOverrides(opts.data);
+    await this.checkMissionEngineProfiles(opts.data);
     // its owner: the member who creates it (its schedule's runs are their work)
     const owner = opts.owner ?? originMember();
     return this.engine.saveMission({ ...opts, ...(owner ? { owner } : {}) });
@@ -2526,6 +2609,7 @@ export class Orchestrator extends TypedEmitter {
     await this.checkMissionToolScopes(updates.data);
     await this.checkMissionComputers(updates.data);
     await this.checkMissionEngineOverrides(updates.data);
+    await this.checkMissionEngineProfiles(updates.data);
     // a schedule belongs to the member who sets it: its runs are their work
     const member = updates.schedule && !("owner" in updates) ? originMember() : undefined;
     return this.engine.updateMission(missionId, member ? { ...updates, owner: member } : updates);
@@ -2577,7 +2661,11 @@ export class Orchestrator extends TypedEmitter {
       if (member) agent = { name: ref.name, engine: member.engine };
     } catch { /* no team */ }
     agent ??= (await this.agentVersions?.resolve(ref.name, ref.ref).catch(() => undefined))?.agent ?? agents.find((a) => a.name === ref.name);
-    return requireTaskEngineOverride(agent, value, ref.name, { missingProviderKeys: (specs) => validateProviderKeys(specs) });
+    const catalog = await this.engineCatalog().catch(() => undefined);
+    return requireTaskEngineOverride(agent, value, ref.name, {
+      missingProviderKeys: (specs) => validateProviderKeys(specs),
+      ...(catalog ? { profileProblem: (id: string) => engineProfileProblem(catalog, id) } : {}),
+    });
   }
   async removeMissionTask(missionId: string, taskTitle: string): Promise<Mission> {
     return this.engine.removeMissionTask(missionId, taskTitle);

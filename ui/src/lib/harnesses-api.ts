@@ -7,6 +7,7 @@
  */
 import { apiUrl, config } from "@/lib/config";
 import type { VaultRef } from "@/lib/vault-ref";
+import type { EnginesView } from "@polpo-ai/react";
 
 export type HarnessId = "claude-code" | "codex" | "opencode";
 export const HARNESS_IDS: readonly HarnessId[] = ["claude-code", "codex", "opencode"];
@@ -276,6 +277,10 @@ export const harnessesApi = {
     request<HarnessTestResult>("/harnesses/test", json("POST", { harness, ...o })),
   /** An agent's engine: "polpo" (Polpo's own), a harness, or the CLI engine. */
   setEngine: (agent: string, engine: "polpo" | AgentHarnessEngine | AgentCliEngine) => request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { engine, publish: false })),
+  /** An agent's engine profile (Settings → Engines; null: its own engine), same update path. */
+  setEngineProfile: (agent: string, engineProfile: string | null) => request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { engineProfile, publish: false })),
+  /** The engine profiles and gateways (GET /engines), for the agent's profile picker. */
+  engines: () => request<EnginesView>("/engines"),
   // ── CLI accounts (personal sign-ins; Polpo never sees a token) ──
   cliAccounts: (o: { status?: boolean } = {}) => request<CliOverview>(`/harnesses/cli/accounts${o.status === false ? "?status=0" : ""}`),
   addCliAccount: (a: { cli: CliId; computer?: string; label?: string; id?: string }) => request<CliAccount>("/harnesses/cli/accounts", json("POST", a)),

@@ -205,6 +205,8 @@ export function applySuiteOverrides<A extends Record<string, any>>(agent: A, ove
   if (overrides.model) out.model = overrides.model;
   if (overrides.reasoning) out.reasoning = overrides.reasoning;
   if (overrides.engine !== undefined) out.engine = overrides.engine;
+  // an engine profile: materialized by the host (engine-host.ts materializeAgentEngine) when the turn resolves the agent
+  if (overrides.engineProfile !== undefined) out.engineProfile = overrides.engineProfile;
   if (overrides.allowedTools) out.allowedTools = overrides.allowedTools;
   if (overrides.maxTurns) out.maxTurns = overrides.maxTurns;
   if (overrides.instructions !== undefined) out.systemPrompt = overrides.instructions;

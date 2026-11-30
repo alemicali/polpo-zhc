@@ -45,6 +45,7 @@ import {
   Palette,
   Plug,
   Radio,
+  Route,
   Send,
   Settings2,
   Shapes,
@@ -168,6 +169,7 @@ export const DRILL_IN_NAV: NavNode[] = [
       section("settings-models", "Models & agents"),
       settings("providers", "Providers", Key),
       settings("harnesses", "Harnesses", Cpu),
+      settings("engines", "Engines", Route),
       settings("decisions", "Decisions", Scale),
       settings("media", "Media", Images),
       // the section configures Polpo itself, the master agent (its id stays "agent")
