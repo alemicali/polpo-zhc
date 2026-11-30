@@ -249,3 +249,6 @@ export function decisionQuery(f: DecisionFilters, now = Date.now()): DecisionLis
     ...(range ? { since: new Date(minute - range.ms).toISOString() } : {}), ...(f.q.trim() ? { q: f.q.trim() } : {}),
   };
 }
+
+/** A decision's time in full (the tooltip of its relative time). */
+export const whenText = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

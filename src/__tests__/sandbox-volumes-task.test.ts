@@ -26,6 +26,8 @@ function harness(opts: { agentVolumes?: unknown; missionVolumes?: unknown; grant
     registry: {
       transition: async (_id: string, to: string) => { transitions.push(to); },
       updateTask: async (_id: string, patch: any) => { updates.push(patch); },
+      // the task as the transitions left it (spawnForTask reads it back to notice a pause meanwhile)
+      getTask: async (id: string) => ({ id, status: transitions.at(-1) ?? "pending" }),
       getMission: async () => ({ data: JSON.stringify({ sandbox: { volumes: opts.missionVolumes } }) }),
       getAllTasks: async () => [],
     },

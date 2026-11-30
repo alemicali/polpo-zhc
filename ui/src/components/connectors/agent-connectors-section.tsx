@@ -26,7 +26,8 @@ import {
   connectorVisibleTo, connectorsApi, fallbackOn, isIdentityConnector, toggleAgentAccess,
   type AgentConnectorTools as Selection, type Connector,
 } from "@/lib/connectors-api";
-import { AccountRow, AddAccountForm, useAccountSignIn } from "./connector-accounts";
+import { AccountRow, AddAccountForm } from "./connector-accounts";
+import { useAccountSignIn } from "./use-account-sign-in";
 import { cn } from "@/lib/utils";
 import { AgentConnectorTools } from "./agent-connector-tools";
 import { ConnectorIcon } from "./connector-icon";

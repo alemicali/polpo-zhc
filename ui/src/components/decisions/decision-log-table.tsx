@@ -14,12 +14,11 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { relativeTime } from "@/components/data/data-utils";
-import { KIND_LABEL, SOURCE_LABEL, decidedByText, decisionSentence, outcomesOf, primaryAnswer } from "@/lib/decisions";
+import { KIND_LABEL, SOURCE_LABEL, decidedByText, decisionSentence, outcomesOf, primaryAnswer, whenText } from "@/lib/decisions";
 import { cn } from "@/lib/utils";
 
 const stop = (e: MouseEvent | KeyboardEvent) => e.stopPropagation();
 const pct = (v: number) => `${Math.round(Math.max(0, Math.min(1, v)) * 100)}%`;
-export const whenText = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 const SOURCE_ICON: Record<DecisionCallerKind, typeof Bot> = {
   agent: Bot, mission: Target, chat: MessageSquare, api: Braces, mcp: Plug, suite: TestTube2, playground: Users,
