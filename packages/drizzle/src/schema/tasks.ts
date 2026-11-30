@@ -41,6 +41,8 @@ export const tasksSqlite = sqliteTable("tasks", {
   pause: text("pause"),
   /** Reasoning effort and/or model for the task's runs over its agent's, JSON: Task.engineOverride. */
   engineOverride: text("engine_override"),
+  /** The provider's rate limit it waits out (retryAt, how many in a row, who), JSON: Task.rateLimit. */
+  rateLimit: text("rate_limit"),
   /** The member (email) who started the task, when known: Task.requestedBy. */
   requestedBy: text("requested_by"),
   /** The assignee's published version the task is pinned to (absent: production): Task.agentVersion. */
@@ -139,6 +141,8 @@ export const tasksPg = pgTable("tasks", {
   pause: jsonb("pause"),
   /** Reasoning effort and/or model for the task's runs over its agent's: Task.engineOverride. */
   engineOverride: jsonb("engine_override"),
+  /** The provider's rate limit it waits out (retryAt, how many in a row, who): Task.rateLimit. */
+  rateLimit: jsonb("rate_limit"),
   /** The member (email) who started the task, when known: Task.requestedBy. */
   requestedBy: pgText("requested_by"),
   /** The assignee's published version the task is pinned to (absent: production): Task.agentVersion. */

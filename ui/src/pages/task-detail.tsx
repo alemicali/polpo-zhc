@@ -91,6 +91,7 @@ import { TaskToolScopeCard } from "@/components/tasks/task-tool-scope";
 import { TaskComputerSelect } from "@/components/tasks/task-computer";
 import { TaskEngineControl } from "@/components/tasks/task-engine";
 import { TaskPauseControl, TaskPausedBanner } from "@/components/tasks/task-pause";
+import { TaskRateLimitBanner } from "@/components/tasks/task-rate-limit";
 import { TaskChatView } from "@/components/tasks/task-chat-view";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { groupActivityRuns, type ActivityRunGroup } from "@/lib/task-transcript";
@@ -1008,6 +1009,7 @@ export function TaskDetailPage() {
 
       {/* Paused: why, who, when (and what resumes it) */}
       <TaskPausedBanner task={task} className="shrink-0" />
+      <TaskRateLimitBanner task={task} className="shrink-0" />
 
       {/* Content — tabs: Assessment (conditional) | Details | Execution | Rules */}
       <Tabs value={activeTab} onValueChange={setTab} className="flex flex-col flex-1 min-h-0">

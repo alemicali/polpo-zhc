@@ -136,6 +136,7 @@ export type {
   TaskEngineOverride,
   TaskEngineEffort,
   TaskPause,
+  TaskRateLimit,
   ResumeTaskResult,
   TaskRunEngine,
   AgentCliEngine,

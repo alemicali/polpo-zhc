@@ -11,6 +11,7 @@ import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { type TaskFacets } from "@polpo-ai/core/task-facets";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
+import { RATE_LIMIT_MAX_RETRIES, rateLimitWaiting, type TaskRateLimit } from "@polpo-ai/core/rate-limit";
 import {
   BAD_CURSOR, DESTRUCTIVE, MAX_WAIT_SECONDS, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, cursorParam, decodeCursor,
   encodeCursor, enc, fail, limitParam, looseObject, ok, pageOutput, progress, qs, short, sleep,
@@ -26,7 +27,15 @@ export const notReachedShape = z.object({ node: z.string(), branch: z.string().n
   .describe("A mission decision node took another branch: the task was closed (status done) without running. Not reached is not done: never count it as work that ran");
 
 const failureShape = z.object({ reason: z.string(), retryable: z.boolean(), kind: z.string() }).passthrough()
-  .describe("Why it failed: the labelled reason of its last run; retryable false: not retried automatically (a re-run would fail the same way); kind: model_access, auth, budget, killed, assessment, error");
+  .describe("Why it failed: the labelled reason of its last run; retryable false: not retried automatically (a re-run would fail the same way); kind: model_access, auth, budget, rate_limit, killed, assessment, error");
+
+export const rateLimitShape = z.object({
+  retries: z.number().int(), retryAt: z.string(), provider: z.string(), message: z.string().optional(), at: z.string(),
+}).passthrough().describe(`Waiting out a model provider's rate limit (429): pending, it runs again at retryAt; these waits do not count as retries (retries: rate limits in a row, it fails after ${RATE_LIMIT_MAX_RETRIES})`);
+
+/** " · rate limited by X, retry at …" for a pending task waiting out a rate limit. */
+export const rateLimitText = (t: { status?: string; rateLimit?: TaskRateLimit }) =>
+  rateLimitWaiting(t) ? `rate limited by ${t.rateLimit!.provider}, retry at ${t.rateLimit!.retryAt} (${t.rateLimit!.retries}/${RATE_LIMIT_MAX_RETRIES}, not counted as a retry)` : "";
 
 export const pauseShape = z.object({
   at: z.string(), by: z.string().optional(), reason: z.string().optional(), from: z.string(), runId: z.string().optional(),
@@ -43,6 +52,7 @@ export const taskSummary = z.object({
   failure: failureShape.optional(),
   not_reached: notReachedShape.optional(),
   pause: pauseShape.optional(),
+  rate_limit: rateLimitShape.optional(),
 }).passthrough();
 
 /** Aggregates of every task matching a list's filters (server side, not the page). */
@@ -75,6 +85,8 @@ type TaskRow = {
   notReached?: TaskSkip;
   /** Slim lists: every run's total; GET /tasks/:id: the full breakdown. */
   cost?: TaskCostSummary | TaskCost;
+  /** Pending, waiting out a provider's rate limit until retryAt. */
+  rateLimit?: TaskRateLimit;
 };
 type FullTask = TaskRow & {
   description?: string; dependsOn?: string[]; retries?: number; maxRetries?: number;
@@ -190,6 +202,7 @@ export const taskLine = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknow
   + `${t.updatedAt ? ` · updated ${t.updatedAt}` : ""}`
   + `${t.toolScope ? " · tools restricted" : ""}`
   + `${t.failure ? ` · failed: ${short(t.failure.reason, 160)}${t.failure.retryable ? "" : " (not retried)"}` : ""}`
+  + `${rateLimitText(t) ? ` · ${rateLimitText(t)}` : ""}`
   + `${notReachedOf(t) ? ` · ${taskSkipLabel(notReachedOf(t)!)}` : ""}`;
 
 /** A row's failure: the API's (slim lists, GET /tasks/:id), else from its result. */
@@ -214,6 +227,7 @@ const summarize = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) =
     ...(cost ? { cost } : {}),
     ...(failure ? { failure } : {}),
     ...(skip ? { not_reached: skip } : {}),
+    ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
   };
 };
 
@@ -311,6 +325,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       task: looseObject,
       failure: failureShape.optional(),
       not_reached: notReachedShape.optional(),
+      rate_limit: rateLimitShape.optional(),
       dependencies: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() }).passthrough()).optional()
         .describe("The tasks it depends on (their results reach its prompt; it reads them in full with task_result / dependency_results)"),
       runs: z.array(looseObject).describe("Where and with what each run executed: engine (polpo, claude-code, codex, opencode), model, auth kind, computer (id, kind, provider, VM id), sandbox, egress, session (resumed, bootstrapMs), cost (harnessUsd, modelUsd, tokens), budgetUsd, status, duration; newest last"),
@@ -348,6 +363,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       `retries: ${t.retries ?? 0}/${t.maxRetries ?? "-"}${t.sideEffects ? " · side effects" : ""}`,
       ...(dependencies.length ? [`depends on: ${dependencies.map((d) => `${d.id} [${d.status}] ${short(d.title, 60)}`).join(", ")}`] : []),
       ...(failure ? [`failed: ${describeTaskFailure(failure)}`] : []),
+      ...(rateLimitText(t) ? [`${rateLimitText(t)}${t.rateLimit!.message ? ` — ${short(t.rateLimit!.message, 300)}` : ""}`] : []),
       ...(t.requestedBy ? [`for: ${t.requestedBy}`] : []),
       ...(t.origin ? [`started by trigger ${t.origin.triggerName ?? t.origin.triggerId} [${t.origin.triggerId}], delivery ${t.origin.deliveryId} (polpo_trigger_deliveries)`] : []),
       ...(t.toolScope ? [`tools: ${describeTaskToolScope(t.toolScope)}${t.toolScopeStale?.length ? ` · stale: ${t.toolScopeStale.join("; ")}` : ""}`] : []),
@@ -370,6 +386,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       task: t as Record<string, unknown>,
       ...(failure ? { failure } : {}),
       ...(skip ? { not_reached: skip } : {}),
+      ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
       ...(dependencies.length ? { dependencies } : {}),
       runs: (t.runs ?? []) as unknown as Array<Record<string, unknown>>,
       ...(t.runs?.length ? { cost: cost as unknown as Record<string, unknown> } : {}),

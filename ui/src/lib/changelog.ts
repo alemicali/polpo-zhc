@@ -32,6 +32,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-rate-limit-backoff",
+    date: "2026-11-30",
+    kind: "fixed",
+    title: "Un limite di richieste del provider non consuma più i tentativi",
+    summary: "Quando il provider del modello risponde «Too Many Requests» (429), il task aspetta e riparte da solo, senza contare un nuovo tentativo: prima falliva in pochi secondi e bloccava la catena.",
+    body: [
+      "- Un run fermato da un limite di richieste (429, «Too Many Requests», limite al minuto, per esempio Cloudflare Workers AI su OpenCode) **non conta come tentativo**: il task torna in coda e riparte dopo un'attesa che raddoppia (1, 2, 4 minuti… fino a 10 minuti).",
+      "- Mentre un task aspetta, gli altri task sullo stesso motore e modello aspettano anche loro, così non martellano il provider; quelli su altri modelli partono.",
+      "- L'orario di ripartenza resta salvato sul task (anche dopo un riavvio) e si vede nella pagina del task: «Rate limited by …: retry at …».",
+      "- Dopo 8 limiti di fila il task fallisce con un messaggio chiaro; un nuovo tentativo a mano riparte da zero.",
+      "- Vale per Claude Code, Codex e OpenCode (harness e CLI) e per il motore di Polpo.",
     id: "2026-11-30-engine-profiles-dashboard",
     date: "2026-11-30",
     kind: "new",

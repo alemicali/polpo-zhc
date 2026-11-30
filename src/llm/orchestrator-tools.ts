@@ -45,6 +45,7 @@ import { agentEffectiveModel, agentEngineIdOf, modelWithEngineText } from "@polp
 import { computeTaskCost, describeTaskCost, usdText } from "@polpo-ai/core/task-cost";
 import { describeTaskRun } from "@polpo-ai/core/run-context";
 import { describeTaskFailure, taskFailure } from "@polpo-ai/core/task-failure";
+import { RATE_LIMIT_MAX_RETRIES, rateLimitWaiting } from "@polpo-ai/core/rate-limit";
 import { countTaskOutcomes, taskSkip, taskSkipLabel } from "@polpo-ai/core/task-skip";
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { resolveDependencies } from "@polpo-ai/core";
@@ -3964,6 +3965,7 @@ async function execListTasks(polpo: Orchestrator, args: Record<string, unknown>)
       + (t.toolScope ? " · tools restricted" : "")
       + (cost && cost.usd > 0 ? ` · ${usdText(cost.usd)}${cost.partial ? "+" : ""}${cost.runs > 1 ? ` over ${cost.runs} runs` : ""}` : "")
       + (failure ? ` — failed (${failure.kind}): ${failure.reason.slice(0, 300)}${failure.retryable ? "" : " (not retried)"}` : "")
+      + (rateLimitWaiting(t) ? ` — rate limited by ${t.rateLimit!.provider}, retry at ${t.rateLimit!.retryAt}` : "")
       + (skip ? ` — ${taskSkipLabel(skip)} (closed without running: not work done)` : "");
   });
   return `${tasks.length} task(s)${window.length ? ` ${window.join(", ")}` : ""}${shown.length < tasks.length ? `, newest ${shown.length} shown` : ""} (now ${new Date(now).toISOString()}):\n${lines.join("\n")}`;
@@ -3981,6 +3983,9 @@ async function execGetTask(polpo: Orchestrator, args: Record<string, unknown>): 
   const summary: string[] = [];
   const failure = taskFailure(task);
   if (failure) summary.push(`Failed: ${describeTaskFailure(failure)}`);
+  if (rateLimitWaiting(task)) {
+    summary.push(`Rate limited by ${task.rateLimit!.provider}: it runs again at ${task.rateLimit!.retryAt} on its own (${task.rateLimit!.retries}/${RATE_LIMIT_MAX_RETRIES} rate limits in a row; these waits do not count as retries).`);
+  }
   const skip = taskSkip(task);
   if (skip) summary.push(`${taskSkipLabel(skip)}${skip.answer ? ` (answer: ${skip.answer})` : ""}: it was closed (status done) without running. Say it was not reached, never that it was done.`);
   if (task.dependsOn?.length) {

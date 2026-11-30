@@ -34,6 +34,25 @@ export interface TaskPause {
   resumedBy?: string;
 }
 
+/**
+ * Set while a task waits out a model provider's rate limit (HTTP 429): pending, not started again
+ * before `retryAt`; these waits do not count as retries (after 8 in a row it fails).
+ */
+export interface TaskRateLimit {
+  /** Rate limits in a row. */
+  retries: number;
+  /** When it runs again (ISO). */
+  retryAt: string;
+  /** Who rate limited it ("Cloudflare Workers AI", "Anthropic", …). */
+  provider: string;
+  /** The cool-down key (engine + model). */
+  key?: string;
+  /** The provider's message, in a line. */
+  message?: string;
+  /** When the rate limit was seen (ISO). */
+  at: string;
+}
+
 /** POST /tasks/:id/resume. */
 export interface ResumeTaskResult {
   resumed: boolean;
@@ -184,6 +203,8 @@ export interface Task {
   origin?: WorkOrigin;
   /** The current pause (status "paused") or the last one (resumedAt set). */
   pause?: TaskPause;
+  /** Waiting out a provider's rate limit: it runs again at `retryAt` (not counted as a retry). */
+  rateLimit?: TaskRateLimit;
   /** GET /tasks/:id: what of the tool scope the agent no longer has (connector removed, access revoked…). */
   toolScopeStale?: string[];
   /**
@@ -501,6 +522,8 @@ export interface TaskSlim {
   expectationsCount?: number;
   /** Paused: why, by whom, when (paused tasks only). */
   pause?: TaskPause;
+  /** Pending, waiting out a provider's rate limit until `retryAt` (pending tasks only). */
+  rateLimit?: TaskRateLimit;
 }
 
 export interface TaskResult {
@@ -513,6 +536,9 @@ export interface TaskResult {
    * enabled for the account, the credentials are refused): no automatic retry. Omitted: retryable.
    */
   retryable?: boolean;
+  /** true: the provider rate limited the run (429): the task waits and runs again, no retry counted. */
+  rateLimited?: boolean;
+  rateLimitProvider?: string;
   assessment?: AssessmentResult;
   /** All previous assessments (oldest first). Current assessment is always in `assessment`. */
   assessmentHistory?: AssessmentResult[];

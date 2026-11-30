@@ -29,6 +29,7 @@ import type { TeamStore } from "./team-store.js";
 import type { AgentStore } from "./agent-store.js";
 import { agentMemoryScope } from "./memory-store.js";
 import { isValidBudgetUsd, missionSpentUsd, tasksOfMission } from "./mission-cost.js";
+import { rateLimitCooldownsOf, rateLimitKey, rateLimitWaiting } from "./rate-limit.js";
 import type {
   PolpoConfig,
   AgentConfig,
@@ -362,6 +363,9 @@ export class OrchestratorEngine {
     };
     // A paused mission waits for a person (checkpoint, budget), it is not a deadlock.
     let waitingOnPausedMission = false;
+    // Tasks waiting out a provider's rate limit (Task.rateLimit.retryAt): not a deadlock either.
+    const now = Date.now();
+    const rateLimitCooldowns = rateLimitCooldownsOf(pending, now);
     // Mission budgets: what each mission spent (its tasks' recorded runs), once per tick
     const budgetSettled = new Set<string>();
     const settleBudget = async (task: Task & { group: string }, mission: Mission): Promise<Mission> => {
@@ -373,6 +377,8 @@ export class OrchestratorEngine {
     };
     for (const task of pending) {
       let isReady = true;
+      // rate limited: not started again before its retryAt (no retry was counted)
+      if (rateLimitWaiting(task, now)) continue;
       if (task.group) {
         let mission = await lookupMission(task as Task & { group: string });
         if (mission) mission = await settleBudget(task as Task & { group: string }, mission);
@@ -454,7 +460,7 @@ export class OrchestratorEngine {
     const hasActiveCheckpoints = this.missionExec.getActiveCheckpoints().length > 0;
     const hasActiveDelays = this.missionExec.getActiveDelays().length > 0 || !!this.missionExec.hasPendingDecisions?.() || !!this.missionExec.hasPendingImages?.();
     // A paused task is not a deadlock either: its dependents wait until it is resumed.
-    if (ready.length === 0 && inProgress.length === 0 && pending.length > 0 && awaitingApproval.length === 0 && paused.length === 0 && !hasActiveCheckpoints && !hasActiveDelays && !waitingOnPausedMission) {
+    if (ready.length === 0 && inProgress.length === 0 && pending.length > 0 && awaitingApproval.length === 0 && paused.length === 0 && !hasActiveCheckpoints && !hasActiveDelays && !waitingOnPausedMission && rateLimitCooldowns.size === 0) {
       if (this.deadlockResolver) {
         // Async resolution already in progress — wait for next tick
         if (this.deadlockResolver.isResolving()) return false;
@@ -514,6 +520,13 @@ export class OrchestratorEngine {
       const agentConfig = await this.agentMgr.findAgent(agentName);
       // a disabled agent takes no new work (a former clone migrated to a profile): its tasks wait
       if (agentConfig?.disabled) { queued++; continue; }
+
+      // Provider cool-down: another task on the same engine and model waits out a rate limit, so a
+      // new run there waits too (a task back from its own wait follows its own retryAt)
+      if (rateLimitCooldowns.size > 0 && !task.rateLimit) {
+        const until = rateLimitCooldowns.get(rateLimitKey(agentConfig, task.engineOverride?.model));
+        if (until !== undefined && until > now) { queued++; continue; }
+      }
       if (agentConfig?.maxConcurrency) {
         if ((agentActiveCounts.get(agentName) ?? 0) >= agentConfig.maxConcurrency) {
           queued++;

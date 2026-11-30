@@ -117,6 +117,20 @@ describe.each(DIALECTS)("%s", (dialect) => {
       expect((await stores.taskStore.getTask(task.id))!.engineOverride).toBeUndefined();
     });
 
+    it("keeps a task's rate-limit wait (retryAt survives a restart), and clears it", async () => {
+      const task = await stores.taskStore.addTask({
+        title: "Upload", description: "x", assignTo: "kimi", dependsOn: [], maxRetries: 2, expectations: [], metrics: [],
+      });
+      const rateLimit = { retries: 2, retryAt: "2026-11-30T10:02:00.000Z", provider: "Cloudflare Workers AI", key: "opencode|workers-ai/@cf/kimi", at: "2026-11-30T10:00:00.000Z", message: "Too Many Requests" };
+      await stores.taskStore.updateTask(task.id, { rateLimit });
+      expect((await stores.taskStore.getTask(task.id))!.rateLimit).toEqual(rateLimit);
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.rateLimit).toEqual(rateLimit);
+      await stores.taskStore.updateTask(task.id, { title: "Upload 2" });
+      expect((await stores.taskStore.getTask(task.id))!.rateLimit).toEqual(rateLimit);
+      await stores.taskStore.updateTask(task.id, { rateLimit: undefined });
+      expect((await stores.taskStore.getTask(task.id))!.rateLimit).toBeUndefined();
+    });
+
     it("keeps a task's tool scope, and clears it (back to the agent's tools)", async () => {
       const toolScope = { connectors: ["gmail-2"], connectorTools: { "gmail-2": ["send_email"] }, allowedTools: ["read"] };
       const task = await stores.taskStore.addTask({

@@ -19,6 +19,7 @@ import { computeTaskCost, type TaskCost } from "@polpo-ai/core/task-cost";
 import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-tool-scope";
 import { describeTaskEngineOverride, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
+import { RATE_LIMIT_MAX_RETRIES, rateLimitWaiting, type TaskRateLimit } from "@polpo-ai/core/rate-limit";
 import { ENGINE_LABELS, engineMark, formatMs, formatUsd, runView, runViewLine, type BrandMark, type RunView } from "./mcp-run-view.js";
 
 export interface CardKey { createdAt: number; seq: number }
@@ -35,6 +36,8 @@ export interface CardTaskRef {
   toolScoped?: boolean;
   /** Paused (status "paused"): why, who and when; takeover: a blocking computer takeover paused it. */
   pause?: { at: string; by?: string; reason?: string; takeover?: { requestId: string; computerId: string } };
+  /** Pending, waiting out a provider's rate limit: it runs again at retryAt (not counted as a retry). */
+  rateLimit?: { retryAt: string; provider: string; retries: number; maxRetries: number };
 }
 
 export interface TaskCard {
@@ -126,6 +129,7 @@ type InTask = {
   toolScopeStale?: string[];
   engineOverride?: TaskEngineOverride;
   pause?: { at: string; by?: string; reason?: string; takeover?: { requestId: string; computerId: string } };
+  rateLimit?: TaskRateLimit;
   /** GET /tasks/:id: every run's cost in all (it recovers runs dropped past the latest 20). */
   cost?: Partial<TaskCost>;
 };
@@ -146,6 +150,9 @@ const ref = (t: InTask): CardTaskRef => {
         at: t.pause.at, ...(t.pause.by ? { by: t.pause.by } : {}), ...(t.pause.reason ? { reason: t.pause.reason } : {}),
         ...(t.pause.takeover ? { takeover: t.pause.takeover } : {}),
       },
+    } : {}),
+    ...(t.rateLimit && rateLimitWaiting(t) ? {
+      rateLimit: { retryAt: t.rateLimit.retryAt, provider: t.rateLimit.provider, retries: t.rateLimit.retries, maxRetries: RATE_LIMIT_MAX_RETRIES },
     } : {}),
   };
 };
