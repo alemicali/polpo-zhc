@@ -32,6 +32,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-friendly-tool-cards",
+    date: "2026-11-30",
+    kind: "improved",
+    title: "Strumenti in chat: schede chiare, con anteprime",
+    summary: "Nelle chat e nell'esecuzione dei task ogni strumento si legge a colpo d'occhio: la pagina aperta dal browser, gli screenshot e le immagini generate come miniature, la risposta dell'altro agente, i risultati delle ricerche.",
+    body: [
+      "- **Browser**: la pagina aperta come scheda con titolo e sito; gli screenshot come miniatura (clic per vederli interi); le azioni in una frase, per esempio «Clicked «Accedi»» o «Typed into «Cerca»».",
+      "- **Immagini**: le immagini generate o modificate come miniature con il prompt sotto; per un'analisi, l'immagine guardata e l'inizio della risposta.",
+      "- **File**: nome e percorso, righe lette o scritte, le righe aggiunte e tolte; nei dettagli il contenuto scritto o la modifica come differenza, non più il JSON grezzo.",
+      "- **Comandi**: il comando su una riga con il codice d'uscita (in rosso se non è 0); l'output nei dettagli.",
+      "- **Ricerche**: i primi risultati come link con il sito; **ask_agent**: l'avatar dell'agente e la sua risposta, domanda e risposta come fumetti nei dettagli.",
+      "- **Dati, decisioni, risultati, piano**: una frase chiara (righe restituite, elementi decisi e incerti, il risultato registrato, i passi fatti).",
+      "- **Ragionamento**: una sola riga piccola con l'icona del pensiero e i secondi; il testo si apre con un clic, niente più blocchi grandi.",
+      "- Un gruppo di strumenti chiuso mostra sotto le miniature degli screenshot e delle immagini prodotte. Gli strumenti sconosciuti restano come prima.",
+    ].join("\n"),
+    highlight: true,
+  },
+  {
     id: "2026-11-29-task-details-layout",
     date: "2026-11-29",
     kind: "improved",

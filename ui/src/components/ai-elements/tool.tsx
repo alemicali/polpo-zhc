@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import {
   Collapsible,
   CollapsibleTrigger,
@@ -28,6 +28,9 @@ import { PLACEMENT_INFO, toolPlacement } from "@/lib/sandbox-api";
 import { EnvFromVaultChips } from "@/components/ai-elements/env-from-vault-chips";
 import { envFromVaultRefs } from "@/components/ai-elements/env-from-vault";
 import { describeTool, isRunning, toolErrorReason, type ToolCallInfo } from "./tool-summary";
+import { ToolKindDetails, ToolKindIcon, ToolLineBadges, ToolPreview, ToolThumbStrip } from "./tool-cards";
+import { fileInfoOf, planItemsOf, agentAnswerOf, agentQuestionOf, toolKind } from "./tool-kinds";
+import { ToolBrowserContext, useToolBrowserContext } from "./tool-context";
 
 // ── Types ──
 
@@ -90,6 +93,16 @@ function looksLikeDiff(text: string): boolean {
 
 function prettyJson(text: string): string {
   try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+/** Calls whose details read better as their own block (file, question and answer, plan) than as raw input. */
+function kindDetailsOf(tool: ToolCallInfo): "file" | "agent" | "plan" | undefined {
+  if (tool.diff) return undefined;
+  const kind = toolKind(tool.name);
+  if (kind === "file" && fileInfoOf(tool)) return "file";
+  if (kind === "agent" && (agentQuestionOf(tool) || agentAnswerOf(tool))) return "agent";
+  if (kind === "plan" && planItemsOf(tool).length > 0) return "plan";
+  return undefined;
 }
 
 // ── Small pieces ──
@@ -188,6 +201,8 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
   const mono = !!result && (MONO_RESULT_TOOLS.has(lower) || looksLikeJson(result) || isError);
   // an edit with its diff: the change instead of the raw input
   const diff = tool.diff;
+  // a file (name, path, content or change), a question and its answer, a plan: their own block
+  const kindDetails = kindDetailsOf(tool);
 
   const hasAnything = !!tool.progress || !!args || !!tool.argumentsText || !!result || !!diff;
   if (!hasAnything) {
@@ -206,7 +221,9 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
         </p>
       )}
 
-      {command !== undefined ? (
+      {kindDetails ? (
+        <ToolKindDetails tool={tool} renderDiff={(text) => <div data-testid="tool-call-diff"><DiffText text={text} /></div>} />
+      ) : command !== undefined ? (
         <Section title="Command" copyText={command}>
           <pre className={cn(MONO, "text-muted-foreground")}>$ {command}</pre>
         </Section>
@@ -226,7 +243,7 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
         </Section>
       )}
 
-      {result && (
+      {result && ((kindDetails !== "agent" && kindDetails !== "plan") || isError) && (
         <Section title={isError ? "Error" : "Output"} copyText={result}>
           {isError ? (
             <pre className={cn(MONO, "text-destructive")}>{result}</pre>
@@ -266,6 +283,7 @@ export function ToolInvocation({
   const shouldOpenForStreamingInput = tool.state === "preparing" && !!tool.argumentsText;
   const [open, setOpen] = useState(defaultOpen ?? shouldOpenForStreamingInput);
   const [movingToBackground, setMovingToBackground] = useState(false);
+  const browserCtx = useToolBrowserContext(tool.id);
   const filePath = extractFilePath(tool);
   const vaultEnv = tool.name === "bash" ? envFromVaultRefs(tool.arguments) : [];
   const { previewState, openPreview, closePreview } = useFilePreview();
@@ -290,6 +308,10 @@ export function ToolInvocation({
       path: filePath,
       mimeType: mimeFromPath(filePath),
     });
+  };
+
+  const openImage = (path: string) => {
+    openPreview({ label: path.split("/").pop() ?? path, path, mimeType: mimeFromPath(path) });
   };
 
   const moveToBackground = async () => {
@@ -334,7 +356,7 @@ export function ToolInvocation({
     if (tool.state !== "preparing") return null;
   }
 
-  const summary = describeTool(tool);
+  const summary = describeTool(tool, browserCtx);
   const running = isRunning(tool.state);
   const isError = tool.state === "error";
   const reason = isError ? toolErrorReason(tool) : undefined;
@@ -355,6 +377,7 @@ export function ToolInvocation({
             data-testid="tool-call-line"
             title={summary.text}
           >
+            <ToolKindIcon name={tool.name} />
             <span
               className={cn(
                 "min-w-0 truncate",
@@ -381,6 +404,7 @@ export function ToolInvocation({
               aria-hidden
             />
           </CollapsibleTrigger>
+          <ToolLineBadges tool={tool} />
           {filePath && tool.state === "completed" && (
             <button
               type="button"
@@ -413,6 +437,9 @@ export function ToolInvocation({
             </Tooltip>
           )}
         </div>
+
+        {/* the page, screenshot, images, answer or results: visible without opening the call */}
+        <ToolPreview tool={tool} ctx={browserCtx} onOpenImage={openImage} expanded={open} />
 
         <CollapsibleContent>
           <div
@@ -472,8 +499,15 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
     }
   }
 
+  const browserContexts = useContext(ToolBrowserContext);
+  const { previewState, openPreview, closePreview } = useFilePreview();
+  const openImage = (path: string) => {
+    openPreview({ label: path.split("/").pop() ?? path, path, mimeType: mimeFromPath(path) });
+  };
+
   const n = listTools.length;
-  const current = isCalling ? describeTool(active[active.length - 1]).text : undefined;
+  const currentTool = isCalling ? active[active.length - 1] : undefined;
+  const current = currentTool ? describeTool(currentTool, browserContexts?.get(currentTool.id)).text : undefined;
 
   return (
     <>
@@ -513,6 +547,9 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
             />
           </CollapsibleTrigger>
 
+          {/* collapsed: the screenshots and images these calls made, as thumbnails */}
+          {!open && <ToolThumbStrip tools={listTools} onOpen={openImage} />}
+
           <CollapsibleContent>
             <div className="mt-1 min-w-0 rounded-control bg-muted/30 px-2.5 py-1">
               {listTools.map((tool) => (
@@ -522,6 +559,7 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
           </CollapsibleContent>
         </Collapsible>
       )}
+      <FilePreviewDialog preview={previewState} onClose={closePreview} />
     </>
   );
 }

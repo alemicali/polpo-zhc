@@ -113,6 +113,8 @@ function runMessages(
   let assistant: TaskChatMessage | undefined;
   let status: string | undefined;
   const keyBase = group.header?.runId ?? `run-${group.attempt}`;
+  // the time of the last thing the run did (heartbeats aside): how long a reasoning took
+  let lastTs = time(group.header?.startedAt);
 
   const ensureAssistant = (ts?: string): TaskChatMessage => {
     if (!assistant) {
@@ -127,6 +129,9 @@ function runMessages(
   };
 
   group.entries.forEach((entry, index) => {
+    const entryTs = time(entry.ts);
+    const previousTs = lastTs;
+    if (entryTs && entry.event !== "activity") lastTs = entryTs;
     if (entry.event === "direction:applied") {
       const ids = (entry.data as { directionIds?: unknown } | undefined)?.directionIds;
       const list = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
@@ -157,7 +162,13 @@ function runMessages(
       return;
     }
     if (entry.type === "reasoning" && entry.text?.trim()) {
-      ensureAssistant(entry.ts).segments.push({ type: "thinking", content: entry.text });
+      // logged when the thought is complete: it lasted since the previous step (capped at 10 min)
+      const durationMs = entryTs && previousTs ? entryTs - previousTs : 0;
+      ensureAssistant(entry.ts).segments.push(
+        durationMs > 0 && durationMs < 600_000
+          ? { type: "thinking", content: entry.text, durationMs }
+          : { type: "thinking", content: entry.text },
+      );
       return;
     }
     if (entry.type === "tool_use") {
