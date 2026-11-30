@@ -21,7 +21,7 @@
  * Pure: no Node API, no network. The service (src/decisions/service.ts) does the calls.
  */
 import { parseJsonLoose } from "./agent-suite-evals.js";
-import type { GatewayCredential } from "./gateways.js";
+import type { GatewayCredential } from "./hosted-gateways.js";
 import { normalizeVaultRef } from "./vault-ref.js";
 import type { MissionDecision } from "./types.js";
 

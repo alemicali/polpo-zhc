@@ -280,25 +280,39 @@ export interface AgentHarnessEngine {
    */
   credentialRef?: VaultRef;
   /**
-   * OpenCode only: this agent's own upstream, in place of settings.harnesses.opencode (same shape,
-   * without `model`: the model is engine.model or gateway.models.main). E.g. an agent on the Vercel
-   * AI Gateway while the instance setting uses a Cloudflare gateway. OpenCode must still be enabled.
+   * This agent's own upstream, in place of the instance's settings.harnesses.<harness> (same shape,
+   * without `model`: the model is engine.model or gateway.models.main), for any harness. E.g. an
+   * agent on the Vercel AI Gateway while the instance setting uses a Cloudflare gateway, or a Claude
+   * Code agent on its own Bedrock account. The harness must still be enabled.
    */
+  upstream?: HarnessUpstreamSettings;
+  /** OpenCode: the former name of `upstream` (still accepted and kept as given). */
   openCode?: OpenCodeEngineSettings;
 }
 
-/** An agent's own OpenCode upstream (engine.openCode): settings.harnesses.opencode without the model. */
+/** An agent's own upstream per harness: the instance's harness settings without the model. */
+export type ClaudeCodeEngineSettings = Omit<ClaudeCodeHarnessSettings, "model">;
+export type CodexEngineSettings = Omit<CodexHarnessSettings, "model">;
+/** An agent's own OpenCode upstream (engine.upstream / engine.openCode): settings.harnesses.opencode without the model. */
 export type OpenCodeEngineSettings = Omit<OpenCodeHarnessSettings, "model">;
+export type HarnessUpstreamSettings = ClaudeCodeEngineSettings | CodexEngineSettings | OpenCodeEngineSettings;
+
+/** The agent's own upstream: engine.upstream, else (OpenCode) the former engine.openCode. */
+export function engineUpstream(engine: { harness: HarnessId; upstream?: HarnessUpstreamSettings; openCode?: OpenCodeEngineSettings }): HarnessUpstreamSettings | undefined {
+  return engine.upstream ?? (engine.harness === "opencode" ? engine.openCode : undefined);
+}
 
 /**
- * The harness settings an agent's runs use: its own upstream (engine.openCode) when it has one,
- * else the instance setting. The agent's own upstream inherits nothing from the instance setting.
+ * The harness settings an agent's runs use: its own upstream (engine.upstream, or OpenCode's former
+ * engine.openCode) when it has one, else the instance setting. The agent's own upstream inherits
+ * nothing from the instance setting.
  */
 export function harnessSettingsForEngine<H extends HarnessId>(
-  engine: { harness: H; openCode?: OpenCodeEngineSettings },
+  engine: { harness: H; upstream?: HarnessUpstreamSettings; openCode?: OpenCodeEngineSettings },
   settings: HarnessesSettings | undefined,
 ): HarnessesSettings[H] | undefined {
-  if (engine.harness === "opencode" && engine.openCode) return { ...engine.openCode } as HarnessesSettings[H];
+  const own = engineUpstream(engine);
+  if (own) return { ...own } as HarnessesSettings[H];
   return settings?.[engine.harness];
 }
 
@@ -316,6 +330,10 @@ const REGION = /^[a-z]{2}(-[a-z]+)+-\d$|^global$|^[a-z]+-[a-z]+\d$/;
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}$/;
 /** Headers a gateway setting may not set: the relay and the runtime own them. */
 const RESERVED_HEADER = /^(host|content-length|content-type|transfer-encoding|connection|keep-alive|upgrade|te|trailer|proxy-.*|authorization|x-api-key|cookie|anthropic-.*|x-stainless-.*)$/i;
+
+export function parseHarnessVaultRef(raw: unknown, where: string): VaultRef {
+  return parseRef(raw, where);
+}
 
 function parseRef(raw: unknown, where: string): VaultRef {
   if (typeof raw === "string") {
@@ -430,7 +448,7 @@ export function parseGatewayBaseUrl(raw: unknown, where: string): string {
 /** Cloudflare AI Gateway's OpenAI endpoint: https://gateway.ai.cloudflare.com/v1/{account}/{gateway}/openai (no /v1 at the end). */
 const CLOUDFLARE_OPENAI = /^https:\/\/gateway\.ai\.cloudflare\.com\/v1\/[^/]+\/[^/]+\/(openai|compat)$/;
 
-function parseGatewayHeaders(raw: unknown, where: string): GatewayHeader[] | undefined {
+export function parseGatewayHeaders(raw: unknown, where: string): GatewayHeader[] | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!Array.isArray(raw)) throw new HarnessConfigError(`${where} must be a list of { name, credentialRef?, field?, prefix?, value? }`);
   if (raw.length > 20) throw new HarnessConfigError(`${where}: at most 20 headers`);
@@ -587,7 +605,7 @@ function parseGateway(raw: unknown, auth: "ai-gateway" | "gateway", harness: Har
   return out;
 }
 
-function parseClaudeCode(raw: unknown, where: string): ClaudeCodeHarnessSettings {
+function parseClaudeCode(raw: unknown, where: string, fallbackModel?: string): ClaudeCodeHarnessSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, credentialRef | gateway, bedrock?, vertex?, model? }`);
   const r = raw as Record<string, unknown>;
   refuseSecrets(r, where);
@@ -597,7 +615,7 @@ function parseClaudeCode(raw: unknown, where: string): ClaudeCodeHarnessSettings
   const model = parseModel(r.model, `${where}.model`);
   const out: ClaudeCodeHarnessSettings = { auth: auth as ClaudeCodeAuth };
   if (auth === "ai-gateway" || auth === "gateway") {
-    out.gateway = parseGateway(r.gateway, auth, "claude-code", `${where}.gateway`, model);
+    out.gateway = parseGateway(r.gateway, auth, "claude-code", `${where}.gateway`, model ?? fallbackModel);
     // a top-level credentialRef is the gateway's key when the gateway has none
     if (r.credentialRef !== undefined && r.credentialRef !== null) {
       const ref = parseRef(r.credentialRef, `${where}.credentialRef`);
@@ -628,7 +646,7 @@ function parseClaudeCode(raw: unknown, where: string): ClaudeCodeHarnessSettings
   return out;
 }
 
-function parseCodex(raw: unknown, where: string): CodexHarnessSettings {
+function parseCodex(raw: unknown, where: string, fallbackModel?: string): CodexHarnessSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, credentialRef | gateway, model? }`);
   const r = raw as Record<string, unknown>;
   refuseSecrets(r, where);
@@ -639,7 +657,7 @@ function parseCodex(raw: unknown, where: string): CodexHarnessSettings {
   const model = parseModel(r.model, `${where}.model`);
   const out: CodexHarnessSettings = { auth: auth as CodexAuth };
   if (auth === "ai-gateway" || auth === "gateway") {
-    out.gateway = parseGateway(r.gateway, auth, "codex", `${where}.gateway`, model);
+    out.gateway = parseGateway(r.gateway, auth, "codex", `${where}.gateway`, model ?? fallbackModel);
     if (r.credentialRef !== undefined && r.credentialRef !== null) {
       const ref = parseRef(r.credentialRef, `${where}.credentialRef`);
       if (!out.gateway.credentialRef && out.gateway.authScheme !== "none") out.gateway.credentialRef = ref;
@@ -813,19 +831,29 @@ export function parseAgentEngine(raw: unknown, where = "engine"): AgentHarnessEn
     out.loopGuardSteps = r.loopGuardSteps;
   }
   if (r.credentialRef !== undefined && r.credentialRef !== null) out.credentialRef = parseRef(r.credentialRef, `${where}.credentialRef`);
-  if (r.openCode !== undefined && r.openCode !== null) {
-    if (out.harness !== "opencode") throw new HarnessConfigError(`${where}.openCode is for harness "opencode"`);
-    out.openCode = parseOpenCodeEngineSettings(r.openCode, `${where}.openCode`, out);
+  const hasUpstream = r.upstream !== undefined && r.upstream !== null;
+  const hasOpenCode = r.openCode !== undefined && r.openCode !== null;
+  if (hasUpstream && hasOpenCode) throw new HarnessConfigError(`${where}: set the agent's own upstream once (engine.upstream; engine.openCode is its former name)`);
+  if (hasUpstream) out.upstream = parseEngineUpstream(r.upstream, `${where}.upstream`, out);
+  if (hasOpenCode) {
+    if (out.harness !== "opencode") throw new HarnessConfigError(`${where}.openCode is for harness "opencode" (any harness: engine.upstream)`);
+    out.openCode = parseEngineUpstream(r.openCode, `${where}.openCode`, out) as OpenCodeEngineSettings;
   }
   return out;
 }
 
 /**
- * engine.openCode: { auth, provider?, credentialRef?, gateway?, bedrock?, providerOptions? } (settings.harnesses.opencode
- * without model). The credential may be engine.credentialRef; auth "ai-gateway" may omit gateway.
+ * engine.upstream (any harness) / engine.openCode (OpenCode, the former name): the instance's
+ * harness settings shape without the model, e.g. OpenCode { auth, provider?, credentialRef?,
+ * gateway?, bedrock?, providerOptions? }. The credential may be engine.credentialRef; auth
+ * "ai-gateway" may omit gateway.
  */
-function parseOpenCodeEngineSettings(raw: unknown, where: string, engine: AgentHarnessEngine): OpenCodeEngineSettings {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be an object { auth, provider?, credentialRef?, gateway?, bedrock?, providerOptions? }`);
+function parseEngineUpstream(raw: unknown, where: string, engine: AgentHarnessEngine): HarnessUpstreamSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new HarnessConfigError(engine.harness === "opencode"
+      ? `${where} must be an object { auth, provider?, credentialRef?, gateway?, bedrock?, providerOptions? }`
+      : `${where} must be an object { auth, credentialRef?, gateway?${engine.harness === "claude-code" ? ", bedrock?, vertex?" : ""} } (settings.harnesses.${engine.harness} without model)`);
+  }
   const r = { ...(raw as Record<string, unknown>) };
   refuseSecrets(r, where);
   if (r.model !== undefined && r.model !== null && r.model !== "") throw new HarnessConfigError(`${where}.model: the agent's model is engine.model`);
@@ -845,6 +873,14 @@ function parseOpenCodeEngineSettings(raw: unknown, where: string, engine: AgentH
       if (gg.authScheme === "none") delete r.credentialRef;
     }
     r.gateway = g;
+  }
+  if (engine.harness === "claude-code") {
+    const { model: _m, ...out } = parseClaudeCode(r, where, engine.model);
+    return out;
+  }
+  if (engine.harness === "codex") {
+    const { model: _m, ...out } = parseCodex(r, where, engine.model);
+    return out;
   }
   const parsed = parseOpenCode(r, where, engine.model);
   const { model: _m, ...out } = parsed;
@@ -883,7 +919,8 @@ export function agentEngineProblem(
   }
   if (engine.credentialRef) {
     const s = harnessSettingsForEngine(engine, h);
-    if (s && engine.harness !== "opencode" && (s.auth === "bedrock" || s.auth === "vertex")) return `${who}: its own credential (engine.credentialRef) replaces an API key or a gateway key; ${name} uses ${s.auth} here`;
+    // with its own upstream the agent's credential is that upstream's (folded in when it names none)
+    if (s && engine.harness !== "opencode" && !engineUpstream(engine) && (s.auth === "bedrock" || s.auth === "vertex")) return `${who}: its own credential (engine.credentialRef) replaces an API key or a gateway key; ${name} uses ${s.auth} here`;
     if (s?.gateway?.authScheme === "none") return `${who}: its own credential (engine.credentialRef) replaces the gateway key, and this gateway sends none (authScheme "none")`;
   }
   const computerId = agent.defaultComputer && agent.defaultComputer !== HOST_COMPUTER_ID ? agent.defaultComputer : undefined;
