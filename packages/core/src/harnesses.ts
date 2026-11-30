@@ -914,6 +914,11 @@ export function agentEngineProblem(
      * provider is "daytona" counts as running on ephemeral machines.
      */
     ephemeral?: false | "daytona" | "e2b";
+    /**
+     * "chat": a chat turn (a person's chat, an answer to another agent): chats never run on
+     * ephemeral machines, only on this server (allowHost) or on the agent's persistent computer.
+     */
+    scope?: "chat" | "task";
   } = {},
 ): string | null {
   if (isCliEngineInput(agent.engine)) return cliEngineProblem(agent, settings);
@@ -936,8 +941,12 @@ export function agentEngineProblem(
   // an ephemeral Daytona machine for this run (a task's sandbox.computer "ephemeral", or the agent's
   // own sandbox provider "daytona"): made from the runner image and deleted when the run ends
   const computerId = agent.defaultComputer && agent.defaultComputer !== HOST_COMPUTER_ID ? agent.defaultComputer : undefined;
-  const ephemeral = opts.ephemeral !== undefined ? opts.ephemeral : agent.sandbox?.provider === "daytona" && !computerId ? "daytona" : false;
-  if (opts.ephemeral === "e2b") return `${who}: ${name} does not run on E2B sandboxes yet: ask for an ephemeral Daytona v2 machine (sandbox.provider "daytona")`;
+  const chat = opts.scope === "chat";
+  if (chat && !computerId && !h.allowHost) {
+    return `${who}: chats never create ephemeral machines (those are for tasks only), and this agent has no computer of its own to answer on. Give it a persistent Daytona v2 computer (defaultComputer: it hibernates when idle and is woken when a chat needs it), or allow harnesses on this server (settings.harnesses.allowHost: they run with an isolated HOME, never the server's)`;
+  }
+  const ephemeral = chat ? false : opts.ephemeral !== undefined ? opts.ephemeral : agent.sandbox?.provider === "daytona" && !computerId ? "daytona" : false;
+  if (!chat && opts.ephemeral === "e2b") return `${who}: ${name} does not run on E2B sandboxes yet: ask for an ephemeral Daytona v2 machine (sandbox.provider "daytona")`;
   if (ephemeral) {
     if (opts.daytonaApi && opts.daytonaApi !== "v2") return `${who}: ${name} on an ephemeral machine needs Daytona v2 (settings.sandbox.providers.daytona.api "v2"), whose VMs run long-lived processes and expose ports`;
     return null;

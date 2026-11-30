@@ -262,7 +262,7 @@ export { withRetry, isTransientError, type RetryOptions } from "./retry.js";
 
 // ── Sandboxes and storage mounts ────────────────────────────────────────
 export {
-  resolveSandbox, normalizeSandboxSettings, isEphemeralRemoteSandbox, SANDBOX_EGRESS_SCOPES, toolPlacement, TOOL_PLACEMENT, DEFAULT_LIFECYCLE, DEFAULT_ISOLATION, REMOTE_SANDBOX_PROVIDERS, effectiveLifecycle, resolveRuntimeLevels, SandboxVolumeGrantError, SANDBOX_VOLUME_ROOT, SANDBOX_VOLUME_NAME_PATTERN, readsExternalContent, LOCAL_PROVIDERS, PROVIDER_ISOLATION, EXTERNAL_CONTENT_TOOLS,
+  resolveSandbox, normalizeSandboxSettings, isEphemeralRemoteSandbox, harnessChatSandbox, SANDBOX_EGRESS_SCOPES, toolPlacement, TOOL_PLACEMENT, DEFAULT_LIFECYCLE, DEFAULT_ISOLATION, REMOTE_SANDBOX_PROVIDERS, effectiveLifecycle, resolveRuntimeLevels, SandboxVolumeGrantError, SANDBOX_VOLUME_ROOT, SANDBOX_VOLUME_NAME_PATTERN, readsExternalContent, LOCAL_PROVIDERS, PROVIDER_ISOLATION, EXTERNAL_CONTENT_TOOLS,
 } from "./sandbox.js";
 export type {
   Workspace, ExecOptions, ExecResult, WorkspaceFileStat, WorkspaceEntry, SandboxProviderId, SandboxNetwork,

@@ -409,6 +409,18 @@ export function isEphemeralRemoteSandbox(sandbox: Pick<EffectiveSandbox, "provid
 }
 
 /**
+ * The sandbox a chat of an agent on a harness (Claude Code, Codex, OpenCode) runs in: chats never
+ * create ephemeral machines (those are for task runs only). A remote provider without a declared
+ * computer (an ephemeral machine) becomes a jail on this server ("bwrap"); a persistent computer
+ * (woken when the chat needs it) and local providers are kept as they are.
+ */
+export function harnessChatSandbox(sandbox: EffectiveSandbox): EffectiveSandbox {
+  if (!isEphemeralRemoteSandbox(sandbox)) return sandbox;
+  const { egress: _egress, egressScope: _scope, ...rest } = sandbox;
+  return { ...rest, provider: "bwrap", providerOptions: {} };
+}
+
+/**
  * A remote sandbox's provider options with the registry image the cascade names (imageRef: task →
  * mission → agent): its provider name for this provider (Daytona v2 → image, v0 → snapshot, E2B →
  * template). An image that does not resolve leaves the options as they are (the runner image).

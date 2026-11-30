@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-harness-chat-no-ephemeral",
+    date: "2026-11-30",
+    kind: "fixed",
+    title: "Le chat non creano più macchine usa e getta",
+    summary: "Le macchine usa e getta servono solo ai task: una chat con un agente su Claude Code, Codex o OpenCode gira sul suo computer o su questo server, mai su una VM nuova per ogni risposta.",
+    body: [
+      "- Prima un agente su **Claude Code, Codex o OpenCode** con provider Daytona, chat remote attive e nessun computer apriva una **VM Daytona nuova per ogni risposta** a un altro agente (`ask_agent`, `message_agent`).",
+      "- Ora una chat gira sul **computer persistente** dell'agente (un computer Daytona v2 che va in letargo quando è inattivo e si risveglia quando la chat ne ha bisogno) oppure **su questo server**, se le impostazioni lo permettono (`settings.harnesses.allowHost`).",
+      "- Se non c'è né l'uno né l'altro, la chat si ferma con un messaggio chiaro che dice cosa fare (assegnare un computer o permettere gli harness sul server), senza creare nessuna macchina.",
+      "- I **task** continuano a usare le macchine usa e getta come prima.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-harness-ephemeral-machines",
     date: "2026-11-30",
     kind: "new",
