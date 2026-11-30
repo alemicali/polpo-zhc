@@ -31,7 +31,7 @@ export interface RunView {
   modelLabel?: string;
   /** How the harness authenticated (the kind only, never a secret). */
   auth?: { kind: string; label: string; mark: BrandMark; region?: string; provider?: string };
-  computer: { id: string; name?: string; label: string; kindLabel: string; mark: BrandMark; remoteId?: string };
+  computer: { id: string; name?: string; label: string; kindLabel: string; mark: BrandMark; remoteId?: string; /** An ephemeral machine: provisioning, running, destroyed, leaked. */ state?: string; /** An ephemeral machine's compute time, ms. */ runningMs?: number };
   egress: { mode: "direct" | "proxy"; label: string; tailscale?: boolean };
   session?: { resumed: boolean; bootstrapMs?: number };
   /** USD: the harness estimate, else the model cost. */
@@ -162,6 +162,8 @@ export function runView(run: TaskRunContext): RunView {
       kindLabel: computerKindLabel(run.computer),
       mark: computerMark(run.computer),
       ...(run.computer.remoteId ? { remoteId: run.computer.remoteId } : {}),
+      ...(run.computer.state ? { state: run.computer.state } : {}),
+      ...(run.computer.runningMs !== undefined ? { runningMs: run.computer.runningMs } : {}),
     },
     egress: run.egress.mode === "proxy"
       ? { mode: "proxy", label: run.egress.proxy ?? "proxy", ...(run.egress.tailscale ? { tailscale: true } : {}) }
@@ -180,7 +182,7 @@ export function runViewLine(r: RunView): string {
   const cost = formatUsd(r.costUsd);
   return [
     `${r.modelLabel ? `${r.modelLabel} (${engineTypeText(r.engine)})` : engineTypeText(r.engine)}${r.auth ? ` via ${r.auth.label}` : ""}`,
-    `on ${r.computer.label}${r.computer.kindLabel !== "Host" ? ` (${r.computer.kindLabel})` : ""}`,
+    `on ${r.computer.label}${r.computer.kindLabel !== "Host" ? ` (${r.computer.kindLabel}${r.computer.state ? `, machine ${r.computer.state}` : ""})` : ""}`,
     cost ? `${cost}${r.budgetUsd ? ` of $${r.budgetUsd}` : ""}` : "",
   ].filter(Boolean).join(" · ");
 }

@@ -31,7 +31,7 @@ import {
   restoreToolAnnouncements,
 } from "@polpo-ai/core/progressive-tools";
 import { effectiveCompactionSettings, loadPolpoConfig } from "../core/config.js";
-import { createWorkspace, hostVolumeMounts, WorkspaceShell, isRemoteWorkspace } from "../sandbox/manager.js";
+import { createWorkspace, hostVolumeMounts, tailnetCommandEnv, WorkspaceShell, isRemoteWorkspace } from "../sandbox/manager.js";
 import { RemoteWorkspace } from "../sandbox/remote.js";
 import { createSandboxVolumeCheckpointTool } from "../tools/sandbox-volume-tools.js";
 import { WorkspaceFileSystem } from "../sandbox/workspace-fs.js";
@@ -654,7 +654,12 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
         onNetworkDenied: ctx.onNetworkDenied,
       })
     : undefined;
-  const shell = workspace ? new WorkspaceShell(workspace) : undefined;
+  // sandbox.egressScope "all" on a remote machine with a tailnet egress: commands go out through the proxy too
+  const egressTailnet = ctx?.browserEgress?.tailnet;
+  const commandEnv = workspace && remoteRun && egressTailnet && ctx?.sandbox?.egressScope === "all"
+    ? tailnetCommandEnv(workspace, { name: ctx.browserEgress!.name, tailnet: egressTailnet })
+    : undefined;
+  const shell = workspace ? new WorkspaceShell(workspace, commandEnv) : undefined;
   // The provider commands really run in (a missing remote provider falls back to bwrap): anything
   // but "local" keeps secret values away from the model (vault_get → env_from_vault).
   const sandboxProvider = workspace?.provider ?? "local";

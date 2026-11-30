@@ -36,7 +36,20 @@ export interface RunComputerContext {
   daytonaApi?: "v0" | "v2";
   /** The provider's machine id (sandbox / VM id), when known. */
   remoteId?: string;
+  /**
+   * An ephemeral machine (made for this run, deleted at its end): where it is in its life.
+   * "leaked": it could not be deleted (the server's reaper deletes it later, found by its labels).
+   */
+  state?: RunMachineState;
+  /** An ephemeral machine: how long it ran (its compute time, ms: what the provider bills). */
+  runningMs?: number;
+  /** An ephemeral machine: its size (the compute estimate uses it). */
+  cpus?: number;
+  memoryMb?: number;
 }
+
+/** The life of an ephemeral machine (RunComputerContext.state). */
+export type RunMachineState = "provisioning" | "running" | "destroyed" | "leaked";
 
 export interface RunEgressContext {
   /** "direct": the run's own network; "proxy": the browser goes out through an egress proxy. */
@@ -45,6 +58,8 @@ export interface RunEgressContext {
   proxy?: string;
   /** The proxy is reached through Tailscale (a remote computer's VM, or a tailnet address). */
   tailscale?: boolean;
+  /** "all": the commands go out through the proxy too (HTTP(S)_PROXY / ALL_PROXY); absent: the browser only. */
+  scope?: "browser" | "all";
 }
 
 export interface RunSessionContext {
@@ -83,6 +98,8 @@ export interface RunCostContext {
 export interface RunContextRuntime {
   model?: string;
   remoteId?: string;
+  /** An ephemeral machine's state, compute time and size (merged into the run's computer). */
+  machine?: Pick<RunComputerContext, "state" | "runningMs" | "cpus" | "memoryMb">;
   session?: RunSessionContext;
   cost?: RunCostContext;
 }
@@ -153,7 +170,7 @@ export interface BuildRunContextInput {
   /** The agent config the run uses (the task's engine override already applied). */
   agent: { name: string; model?: string; engine?: unknown; reasoning?: unknown };
   settings?: { harnesses?: unknown; sandbox?: unknown; egressProxies?: Record<string, string> } | undefined;
-  sandbox?: { provider: SandboxProviderId | string; computer?: Pick<ComputerConfig, "id" | "name" | "kind">; fallback?: { from: string } };
+  sandbox?: { provider: SandboxProviderId | string; computer?: Pick<ComputerConfig, "id" | "name" | "kind">; fallback?: { from: string }; resources?: { cpus?: number; memoryMb?: number }; egressScope?: "browser" | "all" };
   browserEgress?: { name: string; url: string; tailnet?: unknown };
   continuation?: boolean;
   /** The task's tool scope (Task.toolScope), recorded as the run had it. */
@@ -226,9 +243,15 @@ export function buildRunContext(i: BuildRunContextInput): TaskRunContext {
   if (remote) {
     computer.provider = provider as "daytona" | "e2b";
     if (provider === "daytona") computer.daytonaApi = daytonaApi(i.settings);
+    // an ephemeral machine: made for this run (its engine reports running, then destroyed)
+    if (!c) {
+      computer.state = "provisioning";
+      if (i.sandbox?.resources?.cpus) computer.cpus = i.sandbox.resources.cpus;
+      if (i.sandbox?.resources?.memoryMb) computer.memoryMb = i.sandbox.resources.memoryMb;
+    }
   }
   const egress: RunEgressContext = i.browserEgress
-    ? { mode: "proxy", proxy: i.browserEgress.name, ...(i.browserEgress.tailnet || proxyOnTailnet(i.browserEgress.url) ? { tailscale: true } : {}) }
+    ? { mode: "proxy", proxy: i.browserEgress.name, ...(i.browserEgress.tailnet || proxyOnTailnet(i.browserEgress.url) ? { tailscale: true } : {}), ...(i.browserEgress.tailnet && i.sandbox?.egressScope === "all" ? { scope: "all" as const } : {}) }
     : { mode: "direct" };
   const ctx: TaskRunContext = {
     runId: i.runId,
@@ -273,7 +296,7 @@ export function mergeRunContext(ctx: TaskRunContext, rt: RunContextRuntime | und
   return {
     ...ctx,
     ...(rt.model ? { model: rt.model } : {}),
-    ...(rt.remoteId ? { computer: { ...ctx.computer, remoteId: rt.remoteId } } : {}),
+    ...(rt.remoteId || rt.machine ? { computer: { ...ctx.computer, ...(rt.remoteId ? { remoteId: rt.remoteId } : {}), ...(rt.machine ?? {}) } } : {}),
     ...(rt.session ? { session: { ...ctx.session, ...rt.session } } : {}),
     ...(rt.cost ? { cost: { ...ctx.cost, ...rt.cost } } : {}),
   };
@@ -288,8 +311,13 @@ export function finishRunContext(
   const merged = mergeRunContext(ctx, rt);
   const endedAt = end.endedAt ?? new Date().toISOString();
   const duration = end.durationMs ?? Math.max(0, Date.parse(endedAt) - Date.parse(ctx.startedAt));
+  // an ephemeral machine whose engine never said it was deleted (Polpo's own engine pools its
+  // sandboxes; a runner that died): its state at the end is not known
+  const { state: machineState, ...computer } = merged.computer;
+  const settled = merged.computer.kind !== "ephemeral" || (machineState !== "provisioning" && machineState !== "running");
   return {
     ...merged,
+    ...(settled ? {} : { computer }),
     status: end.status,
     endedAt,
     ...(Number.isFinite(duration) ? { durationMs: duration } : {}),

@@ -38,6 +38,22 @@ const STATUS_TONE: Record<TaskRunContext["status"], string> = {
   paused: "border-warning/30 bg-warning/10 text-warning",
 };
 
+/** An ephemeral machine's life (made for the run, deleted at its end). */
+type MachineState = NonNullable<TaskRunContext["computer"]["state"]>;
+const MACHINE_STATE_LABEL: Record<MachineState, string> = { provisioning: "Provisioning", running: "Machine running", destroyed: "Machine deleted", leaked: "Deletion pending" };
+const MACHINE_STATE_TITLE: Record<MachineState, string> = {
+  provisioning: "The machine for this run is being created",
+  running: "The machine made for this run is running",
+  destroyed: "The machine was deleted when the run ended",
+  leaked: "The machine could not be deleted when the run ended: the server deletes it shortly",
+};
+const MACHINE_STATE_CLASS: Record<MachineState, string> = {
+  provisioning: "border-status-running/30 bg-status-running/10 text-status-running",
+  running: "border-status-running/30 bg-status-running/10 text-status-running",
+  destroyed: "",
+  leaked: "border-warning/30 bg-warning/10 text-warning",
+};
+
 /** An engine's mark (and optionally its name and model). Nothing for Polpo's engine unless `showPolpo`. */
 export function EngineBadge({
   engine, model, withLabel = false, showPolpo = false, size = 14, className,
@@ -153,6 +169,17 @@ function RunDetail({ run, computer }: { run: TaskRunContext; computer?: Computer
         )}
         <Badge variant="outline" className="text-micro font-normal" data-testid="run-computer-kind">{computerKindLabel(c)}</Badge>
         {computer && <StatusBadge computer={computer} className="text-micro" />}
+        {c.kind === "ephemeral" && c.state && (
+          <Badge variant="outline" className={cn("text-micro font-normal", MACHINE_STATE_CLASS[c.state])} data-testid="run-machine-state"
+            title={MACHINE_STATE_TITLE[c.state]}>
+            {MACHINE_STATE_LABEL[c.state]}
+          </Badge>
+        )}
+        {c.kind === "ephemeral" && c.runningMs !== undefined && (
+          <span className="inline-flex items-center gap-0.5 text-caption text-muted-foreground" title="Compute time of the machine (what the provider bills)" data-testid="run-machine-time">
+            <Timer className="h-3 w-3" />{formatMs(c.runningMs)}
+          </span>
+        )}
         {c.remoteId && <span className="truncate font-mono text-micro text-muted-foreground" title="The provider's machine id">{c.remoteId}</span>}
       </Cell>
 

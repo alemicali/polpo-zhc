@@ -49,6 +49,27 @@ export const TAILNET_SOCKS_PORT = 1055;
 export const TAILNET_FORWARD_PORT = 1081;
 /** What the browser in the VM is started with when it goes out through the tailnet. */
 export const TAILNET_BROWSER_PROXY = `socks5://127.0.0.1:${TAILNET_FORWARD_PORT}`;
+/** The same forwarder for commands (socks5h: names are resolved at the proxy, as the browser's are). */
+export const TAILNET_COMMAND_PROXY = `socks5h://127.0.0.1:${TAILNET_FORWARD_PORT}`;
+
+/**
+ * The environment that sends a VM's commands through the tailnet forwarder (sandbox.egressScope
+ * "all"): HTTP_PROXY, HTTPS_PROXY and ALL_PROXY (both cases) at the forwarder, and NO_PROXY for
+ * this machine and `direct` hosts (the model relay, the model's API: model calls never go out
+ * through a person's home connection). Programs that honour these variables (curl, wget, git,
+ * pip, Python requests with SOCKS support…) go out through the proxy; others go out directly.
+ */
+export function tailnetCommandProxyEnv(direct: ReadonlyArray<string | undefined> = []): Record<string, string> {
+  const noProxy = [...new Set(["localhost", "127.0.0.1", "::1", ...direct.filter((h): h is string => !!h && /^[A-Za-z0-9.:_-]+$/.test(h))])].join(",");
+  const env: Record<string, string> = {};
+  for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]) {
+    env[k] = TAILNET_COMMAND_PROXY;
+    env[k.toLowerCase()] = TAILNET_COMMAND_PROXY;
+  }
+  env.NO_PROXY = noProxy;
+  env.no_proxy = noProxy;
+  return env;
+}
 /** How long a check of a computer's tailnet is trusted. */
 export const TAILNET_STATUS_TTL_MS = 30_000;
 /**
@@ -554,6 +575,14 @@ export class TailnetEgress {
         });
       }
     } else this.cache.clear();
+  }
+
+  /** Drop what is known of a machine that is gone for good (an ephemeral machine deleted with its run). */
+  forget(computerId: string): void {
+    this.cache.delete(computerId);
+    this.restored.delete(computerId);
+    const file = this.stateFile();
+    if (file) updateSharedState(file, (state) => { delete state.computers[computerId]; });
   }
 
   /**

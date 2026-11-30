@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-harness-ephemeral-machines",
+    date: "2026-11-30",
+    kind: "new",
+    title: "Claude Code, Codex e OpenCode su una macchina usa e getta",
+    summary: "Un task può girare su una macchina Daytona creata solo per lui e cancellata alla fine, anche per gli agenti su Claude Code, Codex e OpenCode: niente computer da dichiarare.",
+    body: [
+      "- Con **`sandbox.computer: \"ephemeral\"`** e **`provider: \"daytona\"`** il task ha una VM Daytona v2 nuova per ogni esecuzione, dall'immagine standard di Polpo (o da un'immagine del registro), con i volumi richiesti in `/volumes/<nome>` e la dimensione scelta; alla fine — completato, fallito, fermato o scaduto — la macchina viene cancellata.",
+      "- Gli agenti su **Claude Code, Codex e OpenCode** ci lavorano come su un computer dichiarato: la chiave del modello non entra mai nella VM, `run_with_vault` passa da Polpo, skill e cartella di lavoro come sempre. Una continuazione apre una macchina nuova e una sessione nuova.",
+      "- **Uscita da casa**: con `egress` (per esempio `\"home\"`) la VM entra nella tailnet come i computer remoti; con `egressScope: \"all\"` anche i comandi passano dal proxy, non solo il browser.",
+      "- Conta sul limite di concorrenza dell'agente, non su un computer; `settings.sandbox.ephemeralMax` limita quante macchine usa e getta girano insieme. Il server cancella da solo le macchine rimaste orfane dopo un riavvio.",
+      "- Nella pagina del task: **Ephemeral · Daytona**, lo stato della macchina e il suo tempo di calcolo; nei costi una stima per le macchine usa e getta.",
+      "- Anche da MCP (`polpo_task_create` con `computer: \"ephemeral\"`, `sandbox_provider`, `egress`, `egress_scope`), dalla chat di Polpo e dalle API; il parametro `computer` dei playbook accetta `\"ephemeral\"`.",
+    ].join("\n"),
+    highlight: true,
+  },
+  {
     id: "2026-11-30-engine-upstream-all-harnesses",
     date: "2026-11-30",
     kind: "improved",

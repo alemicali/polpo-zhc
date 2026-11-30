@@ -85,6 +85,99 @@
             "type": "string",
             "minLength": 1,
             "description": "One of the assigned agent's computers (its `computers`, its `defaultComputer`, or \"host\" for this server), or \"ephemeral\" for a fresh sandbox. Absent: the agent's default computer. Any other id: 400 INVALID_COMPUTER."
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "local",
+              "bwrap",
+              "docker",
+              "daytona",
+              "e2b"
+            ],
+            "description": "The sandbox provider (with computer \"ephemeral\": the machine made for each run and deleted when it ends). \"daytona\" on Daytona v2: agent harnesses (Claude Code, Codex, OpenCode) run there too."
+          },
+          "resources": {
+            "type": "object",
+            "properties": {
+              "cpus": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMinimum": true
+              },
+              "memoryMb": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMinimum": true
+              },
+              "diskMb": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMinimum": true
+              },
+              "timeoutMin": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMinimum": true
+              }
+            },
+            "description": "An ephemeral machine's size (within what the agent and the instance allow)."
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "access": {
+                  "type": "string",
+                  "enum": [
+                    "read-only",
+                    "read-write"
+                  ]
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": {
+                "nullable": true
+              }
+            },
+            "description": "Volumes attached at /volumes/<name> (each must be granted to the agent on its storage entry)."
+          },
+          "egress": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "An egress proxy name (settings.egressProxies) an ephemeral remote machine goes out through: the VM joins the tailnet (settings.tailscale). Absent: the agent's browserEgress."
+          },
+          "egressScope": {
+            "type": "string",
+            "enum": [
+              "browser",
+              "all"
+            ],
+            "description": "What goes through the egress proxy on a remote machine: \"browser\" (default) or \"all\" (also the commands: HTTP_PROXY / HTTPS_PROXY / ALL_PROXY)."
+          },
+          "imageRef": {
+            "type": "object",
+            "properties": {
+              "image": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "image"
+            ],
+            "description": "A computer image from the registry an ephemeral machine is created from (absent: the runner image)."
           }
         },
         "additionalProperties": {
@@ -27605,7 +27698,7 @@
           "Costs"
         ],
         "summary": "Compute estimates",
-        "description": "Per remote computer: running hours in the period × its hourly rate (settings.costs.computerHourlyUsd, settings.costs.computeRates, else the documented defaults). An ESTIMATE, not a provider invoice.",
+        "description": "Per remote computer: running hours in the period × its hourly rate (settings.costs.computerHourlyUsd, settings.costs.computeRates, else the documented defaults); ephemeral machines (a sandbox made for one task run): one row per provider (id \"ephemeral-daytona\"), from the runs' compute time. An ESTIMATE, not a provider invoice.",
         "parameters": [
           {
             "schema": {

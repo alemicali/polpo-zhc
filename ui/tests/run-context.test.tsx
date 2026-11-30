@@ -208,3 +208,21 @@ test("TaskCostBadge: every run's total for headers, rows and cards; nothing befo
   // no run recorded a cost yet: nothing
   expect(q('[data-testid="d"]')!.innerHTML).toBe("");
 });
+
+test("an ephemeral Daytona machine: its kind, its state (provisioning, deleted, deletion pending) and its compute time", async () => {
+  const ephemeral: TaskRunContext = {
+    ...harnessRun, runId: "e1", continuation: undefined, engine: "codex", model: "gpt-5.5", auth: undefined, session: { resumed: false, bootstrapMs: 9_000 },
+    computer: { id: "ephemeral", kind: "ephemeral", provider: "daytona", daytonaApi: "v2", remoteId: "sbx_9", state: "destroyed", runningMs: 1_260_000, cpus: 2, memoryMb: 4096 },
+    sandbox: { provider: "daytona", ephemeral: true },
+  };
+  await render(<RunContextCard runs={[ephemeral]} />);
+  expect(q('[data-testid="run-computer"]')!.textContent).toBe("Ephemeral sandbox");
+  expect(q('[data-testid="run-computer-kind"]')!.textContent).toBe("Ephemeral · Daytona v2");
+  expect(q('[data-testid="run-machine-state"]')!.textContent).toBe("Machine deleted");
+  expect(q('[data-testid="run-machine-time"]')!.textContent).toBe("21 min 0 s");
+  await render(<RunContextCard runs={[{ ...ephemeral, status: "running", computer: { ...ephemeral.computer, state: "provisioning", runningMs: undefined } }]} />);
+  expect(q('[data-testid="run-machine-state"]')!.textContent).toBe("Provisioning");
+  expect(q('[data-testid="run-machine-time"]')).toBeNull();
+  await render(<RunContextCard runs={[{ ...ephemeral, computer: { ...ephemeral.computer, state: "leaked" } }]} />);
+  expect(q('[data-testid="run-machine-state"]')!.getAttribute("title")).toMatch(/server deletes it shortly/);
+});

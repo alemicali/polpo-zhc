@@ -392,6 +392,22 @@ const toolScopeParam = Type.Object({
 }, { description: "Set it whenever the person limits the task's connectors or tools (\"only Linear\", \"only send from Gmail 2\", \"no connectors\"), and for runs that must be deterministic. "
   + "It only narrows what the agent has (never grants: check connectors_list { agent } first; a connector the agent has no access to must be granted first). Omit it to inherit everything from the agent." });
 
+/** The task's ephemeral machine (Task.sandbox.provider / egress / egressScope), for create_task and update_task. */
+const machineParams = {
+  sandboxProvider: Type.Optional(Type.Union([Type.Literal("daytona"), Type.Literal("e2b")], { description: "With computer \"ephemeral\": the provider of the machine made for each run (\"daytona\": a Daytona v2 VM from the runner image, deleted when the run ends)." })),
+  egress: Type.Optional(Type.String({ description: "An egress proxy name (settings.egressProxies, e.g. \"home\") the ephemeral machine goes out through (the VM joins the tailnet). Omit for the agent's browserEgress." })),
+  egressScope: Type.Optional(Type.Union([Type.Literal("browser"), Type.Literal("all")], { description: "\"browser\" (default): only the browser goes out through the egress proxy; \"all\": the commands too (HTTP_PROXY / ALL_PROXY)." })),
+};
+
+/** The Task.sandbox fields of the machine params (only those given). */
+function machineFromToolArgs(args: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...(args.sandboxProvider === "daytona" || args.sandboxProvider === "e2b" ? { provider: args.sandboxProvider } : {}),
+    ...(typeof args.egress === "string" && args.egress.trim() ? { egress: args.egress.trim() } : {}),
+    ...(args.egressScope === "browser" || args.egressScope === "all" ? { egressScope: args.egressScope } : {}),
+  };
+}
+
 const createTaskTool: Tool = {
   name: "create_task",
   description: "Create a new task and assign it to an agent. Task titles MUST be unique among active tasks.",
@@ -411,7 +427,8 @@ const createTaskTool: Tool = {
     sideEffects: Type.Optional(Type.Boolean({ description: "True if this task produces irreversible external effects (email sends, API calls, etc.). Blocks automatic retry — requires human approval." })),
     draft: Type.Optional(Type.Boolean({ description: "True to create it as a draft (\"in bozza\", \"don't start it yet\"): saved, not started, until update_task start: true starts it — use this, not a mission, for one task to keep as a draft" })),
     toolScope: Type.Optional(toolScopeParam),
-    computer: Type.Optional(Type.String({ description: "Which of the agent's computers the task runs on (get_agent shows its computers and defaultComputer; \"host\" is this server, \"ephemeral\" a fresh sandbox). Omit for the agent's default computer. Use it when the person names a computer/machine for the task." })),
+    computer: Type.Optional(Type.String({ description: "Which of the agent's computers the task runs on (get_agent shows its computers and defaultComputer; \"host\" is this server, \"ephemeral\" a fresh machine made for each run and deleted after it: with sandboxProvider \"daytona\" a Daytona v2 VM, where Claude Code / Codex / OpenCode agents run too). Omit for the agent's default computer. Use it when the person names a computer/machine for the task." })),
+    ...machineParams,
     effort: Type.Optional(effortParam),
     model: Type.Optional(modelOverrideParam),
   }),
@@ -435,6 +452,7 @@ const updateTaskTool: Tool = {
     sideEffects: Type.Optional(Type.Boolean({ description: "True if this task produces irreversible external effects. Blocks automatic retry." })),
     toolScope: Type.Optional(Type.Union([toolScopeParam, Type.Null()], { description: "Narrow the task's tools (see create_task); null goes back to everything the agent has." })),
     computer: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "Which of the agent's computers its next runs use (see create_task); null goes back to the agent's default computer." })),
+    ...machineParams,
     effort: Type.Optional(effortParam),
     model: Type.Optional(modelOverrideParam),
     inheritEngine: Type.Optional(Type.Boolean({ description: "True to drop the task's engine override: its runs use the agent's effort and model again." })),
@@ -4160,7 +4178,9 @@ async function execCreateTask(polpo: Orchestrator, args: Record<string, unknown>
     sideEffects: args.sideEffects as boolean | undefined,
     ...(args.draft === true ? { draft: true } : {}),
     ...(args.toolScope !== undefined && args.toolScope !== null ? { toolScope: args.toolScope } : {}),
-    ...(typeof args.computer === "string" && args.computer ? { sandbox: { computer: args.computer } } : {}),
+    ...((typeof args.computer === "string" && args.computer) || Object.keys(machineFromToolArgs(args)).length
+      ? { sandbox: { ...(typeof args.computer === "string" && args.computer ? { computer: args.computer } : {}), ...machineFromToolArgs(args) } }
+      : {}),
     ...(engineOverrideFromToolArgs(args) ? { engineOverride: engineOverrideFromToolArgs(args) } : {}),
   }).catch((err: unknown) => err instanceof TaskToolScopeError || err instanceof TaskComputerError || err instanceof TaskEngineOverrideError ? err : Promise.reject(err));
   if (task instanceof TaskEngineOverrideError) return `Error: ${task.message} ${ENGINE_OVERRIDE_FIX} The task was NOT created.`;
@@ -4219,13 +4239,17 @@ async function execUpdateTask(polpo: Orchestrator, args: Record<string, unknown>
       throw err;
     }
   }
-  if (args.computer !== undefined) {
+  const machine = machineFromToolArgs(args);
+  if (args.computer !== undefined || Object.keys(machine).length) {
     try {
-      // only the computer changes: the task's other sandbox settings stay
-      const { computer: _previous, ...others } = task.sandbox ?? {};
-      const next = typeof args.computer === "string" && args.computer ? { ...others, computer: args.computer } : Object.keys(others).length ? others : null;
+      // only the computer (and the machine params given) change: the task's other sandbox settings stay
+      const { computer: previous, ...others } = task.sandbox ?? {};
+      const computer = args.computer !== undefined ? args.computer : previous;
+      const rest = { ...others, ...machine };
+      const next = typeof computer === "string" && computer ? { ...rest, computer } : Object.keys(rest).length ? rest : null;
       const updated = await polpo.updateTaskSandbox(taskId, next);
-      changes.push(`computer → ${updated.sandbox?.computer ?? "the agent's default"}`);
+      if (args.computer !== undefined) changes.push(`computer → ${updated.sandbox?.computer ?? "the agent's default"}`);
+      for (const [k, v] of Object.entries(machine)) changes.push(`sandbox.${k} → ${String(v)}`);
     } catch (err) {
       if (err instanceof TaskComputerError) return `Error: ${err.message} The computer was NOT changed.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
       throw err;

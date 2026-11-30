@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  breakdownCosts, budgetStatus, computerCostEstimates, costsByProvider, DEFAULT_BUDGET_THRESHOLDS, enrichCostEntries, externalCostEntries,
+  breakdownCosts, budgetStatus, computerCostEstimates, ephemeralComputeEstimates, costsByProvider, DEFAULT_BUDGET_THRESHOLDS, enrichCostEntries, externalCostEntries,
   harnessChatCostEntries, inRange, mediaCostEntries, missionSpentUsd, monthKey, newThresholds, resolveCostRange, runCostEntries,
   summarizeCosts, tasksOfMission, usageCostEntries,
   type BudgetStatus, type ComputerCostEstimate, type CostBreakdownRow, type CostComputerInput, type CostComputerRuntimeInput, type CostDimension,
@@ -126,9 +126,14 @@ export class CostService {
     return resolveCostRange(input, this.now());
   }
 
-  /** The compute estimates of the remote computers in a period. */
+  /**
+   * The compute estimates of the remote computers in a period, and of the ephemeral machines (one
+   * row per provider, from the runs' compute time: the tasks of the last collect()).
+   */
   computers(range: CostRange): ComputerCostEstimate[] {
-    return computerCostEstimates(safe(() => this.deps.computers(), []), safe(() => this.deps.computerRuntimes(), {}), range, this.deps.settings(), this.now());
+    const computers = computerCostEstimates(safe(() => this.deps.computers(), []), safe(() => this.deps.computerRuntimes(), {}), range, this.deps.settings(), this.now());
+    const ephemeral = ephemeralComputeEstimates(this.cache?.tasks ?? [], range, this.deps.settings());
+    return ephemeral.length ? [...computers, ...ephemeral].sort((a, b) => b.usd - a.usd || b.lifetimeUsd - a.lifetimeUsd) : computers;
   }
 
   /** This month's metered spend (what the monthly budget is checked against). */

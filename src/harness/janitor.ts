@@ -88,6 +88,8 @@ export async function orphanReason(
   known: { agents?: Set<string>; computers?: Set<string>; taskExists: (taskId: string) => Promise<boolean | undefined> },
 ): Promise<string | undefined> {
   if (known.agents && !known.agents.has(s.agent)) return `agent "${s.agent}" no longer exists`;
+  // an ephemeral machine is deleted at the end of its run: its session has nothing to resume
+  if (s.ephemeral) return `its ephemeral ${s.ephemeral.provider} machine ${s.computerId} was deleted with its run`;
   if (known.computers && s.computerId !== "host" && !known.computers.has(s.computerId)) return `computer "${s.computerId}" no longer exists`;
   if (s.scope === "task" && s.taskId && (await known.taskExists(s.taskId).catch(() => undefined)) === false) return `task ${s.taskId} no longer exists`;
   return undefined;
