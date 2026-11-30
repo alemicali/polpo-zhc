@@ -32,6 +32,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-run-with-vault-json-string",
+    date: "2026-11-30",
+    kind: "fixed",
+    title: "I segreti del vault arrivano anche se il modello li scrive come testo",
+    summary: "run_with_vault e bash accettano env_from_vault anche quando il modello lo manda come testo JSON: prima il comando non partiva con «env_from_vault is empty».",
+    body: [
+      "- Alcuni modelli (per esempio GLM su OpenCode) mandano l'elenco dei segreti come testo invece che come oggetto: Polpo lo leggeva come vuoto e il comando non partiva, così un agente non riusciva a caricare l'anteprima di un sito.",
+      "- Ora il testo viene letto come l'elenco che descrive; se non è un elenco valido il comando resta fermo con lo stesso errore di prima.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-friendly-tool-cards",
     date: "2026-11-30",
     kind: "improved",
