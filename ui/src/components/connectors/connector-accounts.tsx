@@ -19,71 +19,17 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import {
   ACCOUNT_LABEL_PATTERN, ORG_IDENTITY, accountIdentities, accountLabelFrom, accountState, accountsOf, accountsSummary, agentHasAccess, agentIdentity,
-  connectorAccountsApi, connectorsApi, fallbackOn, identityName, importCandidates, importIdentity, openAuthWindow, parseIdentity, waitForOAuth,
+  connectorAccountsApi, connectorsApi, fallbackOn, identityName, importCandidates, importIdentity, openAuthWindow, parseIdentity,
   type Connector, type ConnectorAccount, type ConnectorIdentity,
 } from "@/lib/connectors-api";
 import { productName, useInstanceBranding } from "@/lib/branding";
 import { cn } from "@/lib/utils";
 import { FixItLink, StateBadge, Switch } from "./connector-bits";
 import { SecretInput } from "./template-fields";
+import { useAccountSignIn, type AccountSignIn } from "./use-account-sign-in";
 import type { AgentOption } from "./connector-detail-sheet";
 
 const message = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
-
-// ── Sign-in of one account ───────────────────────────────────────────────────
-
-export interface AccountSignIn {
-  /** The account waiting for its sign-in, and the link to open when the window was blocked. */
-  pending: { account: string; fallbackUrl?: string } | null;
-  /** From a click: `popup` was opened synchronously by the caller (openAuthWindow). */
-  start: (connectorId: string, account: ConnectorAccount, popup: Window | null) => Promise<void>;
-  cancel: () => void;
-}
-
-export function useAccountSignIn(onChanged: (connector: Connector) => void): AccountSignIn {
-  const [pending, setPending] = useState<AccountSignIn["pending"]>(null);
-  const abort = useRef<AbortController | null>(null);
-  const changed = useRef(onChanged);
-  useEffect(() => { changed.current = onChanged; });
-  useEffect(() => () => abort.current?.abort(), []);
-
-  const start = async (connectorId: string, account: ConnectorAccount, popup: Window | null) => {
-    abort.current?.abort();
-    const ctrl = new AbortController();
-    abort.current = ctrl;
-    const close = () => { try { popup?.close(); } catch { /* cross-origin */ } };
-    setPending({ account: account.id });
-    try {
-      const startRes = await connectorAccountsApi.startOAuth(connectorId, account.id);
-      if (ctrl.signal.aborted) return;
-      if (startRes.authorized || !startRes.authorizationUrl) {
-        close();
-        changed.current(await connectorsApi.get(connectorId));
-        setPending(null);
-        toast.success(`${account.label}: already signed in`);
-        return;
-      }
-      let opened = false;
-      if (popup && !popup.closed) {
-        try { popup.location.href = startRes.authorizationUrl; opened = true; } catch { opened = false; }
-      }
-      if (!opened) { close(); popup = null; setPending({ account: account.id, fallbackUrl: startRes.authorizationUrl }); }
-      const outcome = await waitForOAuth(connectorId, popup, { signal: ctrl.signal, account: account.id });
-      if (ctrl.signal.aborted) return;
-      setPending(null);
-      if (outcome.kind === "cancelled") { toast.message("Sign-in was cancelled before it finished."); return; }
-      if (outcome.kind === "failed") { toast.error(outcome.error); return; }
-      changed.current(outcome.connector);
-      if (outcome.kind === "authorized_with_error") toast.error(`Signed in, but the first connection failed: ${outcome.error}`);
-      else toast.success(`${account.label} is connected`);
-    } catch (reason) {
-      close();
-      if (!ctrl.signal.aborted) { setPending(null); toast.error(message(reason)); }
-    }
-  };
-  const cancel = () => { abort.current?.abort(); abort.current = null; setPending(null); };
-  return { pending, start, cancel };
-}
 
 // ── One account ──────────────────────────────────────────────────────────────
 
@@ -287,10 +233,10 @@ export function AccountRow({
 
 // ── Add an account ───────────────────────────────────────────────────────────
 
-export interface IdentityOption { value: ConnectorIdentity | "me"; label: string }
+interface IdentityOption { value: ConnectorIdentity | "me"; label: string }
 
 /** Who may connect an account here: agents with access, the signed-in person (when Polpo may use it), the organization. */
-export function identityOptions(connector: Connector, agents: AgentOption[], product: string): IdentityOption[] {
+function identityOptions(connector: Connector, agents: AgentOption[], product: string): IdentityOption[] {
   return [
     ...agents.filter((a) => agentHasAccess(connector.access, a.name)).map((a) => ({ value: agentIdentity(a.name), label: a.label })),
     ...(connector.access.polpo ? [{ value: "me" as const, label: `Me (chatting with ${product})` }] : []),

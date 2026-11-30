@@ -185,7 +185,11 @@ export function DecisionsPage() {
   };
 
   // the search box writes to the URL after a pause (and follows the URL when it changes elsewhere)
-  useEffect(() => { setSearch(filters.q); }, [filters.q]);
+  const [urlQ, setUrlQ] = useState(filters.q);
+  if (urlQ !== filters.q) {
+    setUrlQ(filters.q);
+    setSearch(filters.q);
+  }
   useEffect(() => {
     if (search === filters.q) return;
     const t = setTimeout(() => update({ q: search }), 300);

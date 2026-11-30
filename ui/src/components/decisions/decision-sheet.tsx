@@ -17,7 +17,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { MessageResponse } from "@/components/ai-elements/message";
 import { JsonBlock } from "@/components/json-block";
 import { DecisionAnswerView } from "@/components/decisions/decision-answers";
-import { OutcomeBadges, SourceCell, whenText } from "@/components/decisions/decision-log-table";
+import { OutcomeBadges, SourceCell } from "@/components/decisions/decision-log-table";
+import { whenText } from "@/lib/decisions";
 import { relativeTime } from "@/components/data/data-utils";
 import { KIND_LABEL, decidedByText, decisionSentence } from "@/lib/decisions";
 

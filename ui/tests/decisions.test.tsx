@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -159,7 +159,7 @@ const FACETS: DecisionFacets = {
 let location = "";
 function LocationProbe() {
   const l = useLocation();
-  location = `${l.pathname}${l.search}`;
+  useEffect(() => { location = `${l.pathname}${l.search}`; }, [l.pathname, l.search]);
   return null;
 }
 const lastQuery = () => state.calls.filter((c) => c.fn === "useDecisions").at(-1)!.args[0] as Record<string, unknown>;

@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, memo, createContext, use } from "react";
+import { useState, useMemo, memo, createContext, use } from "react";
 import { Virtuoso } from "react-virtuoso";
 import {
   Card,
@@ -1318,9 +1318,9 @@ export function TasksPage() {
 
   // The full-page spinner is for the first load only: a filter or tab change reloads the list
   // (server-side filters) without unmounting the filter bar.
-  const loadedOnce = useRef(false);
-  if (!loading) loadedOnce.current = true;
-  if (loading && !loadedOnce.current) {
+  const [loadedOnce, setLoadedOnce] = useState(!loading);
+  if (!loading && !loadedOnce) setLoadedOnce(true);
+  if (loading && !loadedOnce) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />

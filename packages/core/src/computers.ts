@@ -16,7 +16,7 @@
  * network than the computer has gets an ephemeral sandbox with that network instead.
  */
 import type { SandboxNetwork, SandboxResources, SandboxSettings, SandboxVolumeSelection } from "./sandbox.js";
-import { normalizeSandboxSettings } from "./sandbox.js";
+import { normalizeSandboxSettings } from "./sandbox-settings.js";
 import { remoteEgressProblem } from "./tailnet.js";
 
 export * from "./tailnet.js";

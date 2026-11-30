@@ -8,7 +8,7 @@ import type { ConnectorKind, ConnectorScope } from "@/lib/connectors-api";
 import { cn } from "@/lib/utils";
 import type { AgentOption } from "./connector-detail-sheet";
 
-export const CONNECTOR_TYPES: Array<{ kind: ConnectorKind; label: string; hint: string; icon: typeof Building2 }> = [
+const CONNECTOR_TYPES: Array<{ kind: ConnectorKind; label: string; hint: string; icon: typeof Building2 }> = [
   { kind: "org", label: "Organization", hint: "One shared sign-in; enable it for any agent", icon: Building2 },
   { kind: "agent", label: "Personal", hint: "One agent's own: only that agent can ever use it", icon: User },
   { kind: "identity", label: "Per identity", hint: "Defined once; each agent and person connects its own accounts", icon: Users },

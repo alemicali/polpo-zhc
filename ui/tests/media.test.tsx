@@ -149,12 +149,14 @@ describe("Settings → Media", () => {
     expect(state.calls.find((c) => c.fn === "updateSettings")!.args[0]).toEqual({
       imageModel: "vercel-ai-gateway:openai/gpt-image-2",
       media: { fallbackModel: "vercel-ai-gateway:bfl/flux-2-pro", credentialRef: { owner: "polpo-infra", service: "vercel-ai-gateway" }, credentialField: "token", retention: 200 },
+      visionModel: null,
     });
   });
 
   test("the form helpers: a bare provider/model, an empty model removes it, who asked", () => {
     expect(splitImageModel("bfl/flux-2-pro")).toEqual({ gateway: "vercel-ai-gateway", model: "bfl/flux-2-pro" });
-    expect(mediaPatchFrom(mediaFormFrom(undefined, { retentionDays: 0 }))).toEqual({ imageModel: null, media: { retentionDays: 0 } });
+    expect(mediaPatchFrom(mediaFormFrom(undefined, { retentionDays: 0 }))).toEqual({ imageModel: null, media: { retentionDays: 0 }, visionModel: null });
+    expect(mediaPatchFrom(mediaFormFrom(undefined, undefined, " vercel-ai-gateway:openai/gpt-5 ")).visionModel).toBe("vercel-ai-gateway:openai/gpt-5");
     expect(mediaCallerText({ caller: { kind: "mission", id: "m1", missionId: "m1", label: "post → cover" } })).toBe("mission · m1");
   });
 });
