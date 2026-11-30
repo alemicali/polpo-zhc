@@ -288,6 +288,22 @@ Polpo's tools) moves everything keyed by the old name to the new one in the same
 Resuming after a restart (`getResumableMissions`, `resumeMission`) finds a mission's tasks by
 `missionId` first, so a renamed mission is resumed and its pending tasks start.
 
+## When a mission ends
+
+A mission is finished (`completed` when every task is done, else `failed`) only when **none of its
+tasks is open**: `pending`, `assigned`, `in_progress`, `review`, `awaiting_approval` or `paused`.
+The check reads all of the mission's tasks again at that moment (by `missionId`, and legacy tasks
+by group), so a stale snapshot or a task of the mission under another group (renamed, added later)
+cannot close it early. A scheduled or recurring mission counts only the tasks of the run that ends.
+
+A finished mission whose task becomes pending again is reopened (`active`), whatever made it
+pending: a retry, a `continue` direction, a resume, a status set by hand (`PATCH /tasks/:id`), an
+escalation. Retry, continue and resume reopen it at once; for the others the next tick does it
+(the scheduler would otherwise skip the pending tasks of a completed mission for ever). At startup
+Polpo also reopens every `completed` / `failed` mission that still has open tasks (log: "Mission
+"…" reopened (completed → active): N task(s) still open … — startup check"). `resumeMission`
+reopens a completed mission that still has open tasks too. Cancelled missions are never reopened.
+
 ## Playbooks: `missionName`
 
 A mission created by running a playbook is named after the playbook (`factory-00`, then

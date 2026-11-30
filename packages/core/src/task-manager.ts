@@ -509,11 +509,14 @@ export class TaskManager {
       : undefined;
     try {
       await this.ctx.registry.updateTask(taskId, { ...(pause ? { pause } : {}), ...(continued ? { phase: "execution" as const } : {}) });
-      try {
-        await this.ctx.registry.transition(taskId, "pending");
-      } catch {
-        await this.ctx.registry.unsafeSetStatus(taskId, "pending", "resume transition race fallback");
-      }
+      // a mission closed meanwhile (before paused tasks kept it open) runs again with it
+      await this.reopeningMissionOf(task, await this.missionOfTask(task), async () => {
+        try {
+          await this.ctx.registry.transition(taskId, "pending");
+        } catch {
+          await this.ctx.registry.unsafeSetStatus(taskId, "pending", "resume transition race fallback");
+        }
+      });
     } catch (error) {
       if (direction) await store!.failDirection(direction.id, error instanceof Error ? error.message : String(error)).catch(() => undefined);
       throw error;

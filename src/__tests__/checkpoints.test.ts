@@ -617,9 +617,14 @@ describe("Checkpoints", () => {
       await missionExec.getBlockingCheckpoint("my-mission", "Task B", "id-b", tasks);
       await missionExec.resumeCheckpoint("my-mission", "review-a");
 
-      // Mark all tasks as done and cleanup
-      const doneTasks = [createDoneTask("Task A", { group: "my-mission" }), createDoneTask("Task B", { group: "my-mission" })];
-      await missionExec.cleanupCompletedGroups(doneTasks);
+      // Mark all tasks as done and cleanup (the mission's real tasks: cleanup reads them again)
+      for (const t of await ctx.registry.getAllTasks()) {
+        await ctx.registry.transition(t.id, "assigned");
+        await ctx.registry.transition(t.id, "in_progress");
+        await ctx.registry.transition(t.id, "review");
+        await ctx.registry.transition(t.id, "done");
+      }
+      await missionExec.cleanupCompletedGroups(await ctx.registry.getAllTasks());
 
       // New executor — should have no checkpoint state for this group
       const missionExec2 = new MissionExecutor(ctx, taskMgr, agentMgr);

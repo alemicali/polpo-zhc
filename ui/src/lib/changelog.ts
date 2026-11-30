@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-mission-open-tasks",
+    date: "2026-11-30",
+    kind: "fixed",
+    title: "Una missione non si chiude più con dei task ancora da fare",
+    summary: "Una missione risulta completata (o fallita) solo quando nessun suo task è in coda, in corso, in verifica, da approvare o in pausa; quelle chiuse troppo presto si riaprono da sole.",
+    body: [
+      "- Prima una missione poteva risultare **completata** con dei passi ancora in coda (per esempio QA, caricamenti o correzioni): Polpo non li faceva più partire e la catena restava ferma per ore.",
+      "- Ora la missione si chiude solo quando tutti i suoi task sono finiti, controllati in quel momento (anche quelli rimasti sotto un vecchio nome della missione).",
+      "- Se un task di una missione finita torna in coda (nuovo tentativo, «continua», ripresa dalla pausa, stato cambiato a mano), la missione torna **attiva** e il task parte.",
+      "- All'avvio Polpo riapre le missioni completate o fallite che hanno ancora task aperti. Le missioni annullate restano annullate.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-engine-upstream-all-harnesses",
     date: "2026-11-30",
     kind: "improved",
