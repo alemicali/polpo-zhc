@@ -32,6 +32,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-engine-profiles-mcp-chat",
+    date: "2026-11-30",
+    kind: "new",
+    title: "Profili motore anche da MCP, dalla chat di Polpo e nei confronti",
+    summary: "Da Claude, ChatGPT o dalla chat di Polpo puoi creare gateway e profili, assegnarli ad agenti, missioni e task e vedere quale motore userà un'esecuzione; playground, benchmark e suite confrontano lo stesso agente su profili diversi.",
+    body: [
+      "- **Strumenti MCP e chat di Polpo**: elenco, creazione e modifica di gateway e profili, assegnazione (agente, missione, singolo agente nella missione, predefinito), anteprima del motore e migrazioni con anteprima prima di applicare.",
+      "- Le chiavi non passano mai in chat: se manca la voce nel vault arriva il link per inserirla.",
+      "- **Scheda Motori** nelle app MCP: profili con chi li usa e se possono partire, gateway con lo stato della chiave e il budget del mese.",
+      "- Nei task: `profile` per tutte le esecuzioni e `next_run_profile` solo per la prossima (per esempio prima di un nuovo tentativo).",
+      "- Playground, benchmark e suite: ogni variante può scegliere un profilo motore.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-engine-profiles-runtime",
     date: "2026-11-30",
     kind: "new",

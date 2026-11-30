@@ -272,6 +272,10 @@ export class EngineConfigService {
     const known = new Set(["host", ...(this.deps.settings()?.computers ?? []).map((c) => c.id)]);
     const unknownComputers = (parsed.computers ?? []).filter((c) => !known.has(c));
     if (unknownComputers.length) warnings.push(`computers ${unknownComputers.join(", ")} are not this instance's computers: ignored`);
+    const enabled = catalog.harnesses?.enabled ?? [];
+    if ((parsed.harness === "claude-code" || parsed.harness === "codex" || parsed.harness === "opencode") && !enabled.includes(parsed.harness)) {
+      warnings.push(`${parsed.harness} is not enabled (Settings → Harnesses): runs on this profile fail until it is`);
+    }
     if (derived && !before) warnings.push(`It adopts the derived profile "${parsed.id}"`);
     const { next, change } = stampChange("profile", before, parsed, { at: this.at(), ...(o.by ? { by: o.by } : {}) });
     const out = before ? list.map((p) => (p.id === next.id ? next : p)) : [...list, next];

@@ -215,3 +215,27 @@ SDK: `client.getEngines()`, `createGateway`, `updateGateway`, `deleteGateway`, `
 `updateEngineProfile`, `deleteEngineProfile`, `setDefaultEngineProfile`, `getEngineHistory`,
 `getGatewayBudgets`, `resolveEngine`, `setMissionEngineProfiles`, `migrateProviderSecrets`,
 `migrateCloneAgents`. React: `useEngines`, `useEngineHistory`, `useEngineResolution`.
+
+## MCP and Polpo's chat
+
+| MCP tool | Polpo's chat | |
+|---|---|---|
+| `polpo_engines_list` | `engines_list` | gateways, profiles (who uses each), default, budgets; `history_of` for one object's change log |
+| `polpo_engine_gateway_save` | `engine_gateway_save` | create / replace a gateway; a missing key returns `setup_url` + `setup_id` (`polpo_setup_wait`) — keys never pass through chat |
+| `polpo_engine_profile_save` | `engine_profile_save` | create / replace a profile |
+| `polpo_engine_delete` | `engine_delete` | a gateway or profile (`confirm`, `force`) |
+| `polpo_engine_assign` | `engine_assign` | the profile of an agent, a mission, a mission's agent or the instance default |
+| `polpo_engine_resolve` | `engine_resolve` | which engine a run would use, level by level |
+| `polpo_engine_migrate` | `engine_migrate` | `secrets` or `clones`, dry run by default |
+| `polpo_engines_show` (card) | `engines_list` | the engines card: profiles and gateways with key status and budget bars |
+
+A task's profile: `polpo_task_create` / `polpo_task_update` (and Polpo's `create_task` / `update_task`,
+mission plan tasks) take `profile` and `next_run_profile` (the next run only, e.g. before a retry).
+Polpo's chat keeps the engine tools in the on-demand group `engines`.
+
+## Playground, benchmarks and suites
+
+A variant's overrides take `engineProfile` (a profile id or `{ profile?, model?, params? }`), next to
+`model`, `reasoning` and `engine`: the playground, a benchmark or a suite run compares the same agent
+on several profiles. The agent's chats resolve its own `engineProfile` (or the variant's) the same
+way tasks do.

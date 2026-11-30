@@ -369,18 +369,28 @@ const effortParam = Type.Union(["low", "medium", "high", "xhigh", "max"].map((e)
 const modelOverrideParam = Type.String({
   description: "Model for this task's runs only, over its agent's: \"provider:model\" on Polpo's engine (models_list shows the ones with credentials), the runtime's model id on Claude Code / Codex / OpenCode or the CLI engine (get_agent shows the agent's engine and model). Omit to use the agent's.",
 });
+const profileParam = Type.String({
+  description: "Engine profile for this task's runs (engines_list shows them): the agent keeps its identity, skills and computers, the engine is the profile's; effort / model apply on top. Omit to use the agent's engine.",
+});
+const nextRunProfileParam = Type.String({ description: "Engine profile for the next run only (then the task's again), e.g. before retry_task." });
 /** A mission task's engine override (the mission document field). */
 const engineOverrideParam = Type.Object({
+  profile: Type.Optional(profileParam),
   effort: Type.Optional(effortParam),
   model: Type.Optional(modelOverrideParam),
-}, { description: "Reasoning effort and/or model for this task's runs only, over its agent's. Omit to use the agent's." });
+}, { description: "Engine profile, reasoning effort and/or model for this task's runs only, over its agent's. Omit to use the agent's." });
 
 /** Task.engineOverride from create_task / update_task's effort and model (merged over the current one). */
 function engineOverrideFromToolArgs(args: Record<string, unknown>, current?: TaskEngineOverride): TaskEngineOverride | undefined {
   const effort = typeof args.effort === "string" && args.effort ? args.effort : undefined;
   const model = typeof args.model === "string" && args.model ? args.model : undefined;
-  if (!effort && !model) return undefined;
-  return { ...current, ...(effort ? { effort: effort as TaskEngineOverride["effort"] } : {}), ...(model ? { model } : {}) };
+  const profile = typeof args.profile === "string" && args.profile ? args.profile : undefined;
+  const nextRun = typeof args.nextRunProfile === "string" && args.nextRunProfile ? args.nextRunProfile : undefined;
+  if (!effort && !model && !profile && !nextRun) return undefined;
+  return {
+    ...current, ...(profile ? { profile } : {}), ...(effort ? { effort: effort as TaskEngineOverride["effort"] } : {}), ...(model ? { model } : {}),
+    ...(nextRun ? { run: { ...(current?.run ?? {}), profile: nextRun } } : {}),
+  };
 }
 
 const ENGINE_OVERRIDE_FIX = "The effort is one of low, medium, high, xhigh, max; the model must be one the agent's engine takes (get_agent shows its engine and model; models_list the models with credentials).";
@@ -412,6 +422,8 @@ const createTaskTool: Tool = {
     draft: Type.Optional(Type.Boolean({ description: "True to create it as a draft (\"in bozza\", \"don't start it yet\"): saved, not started, until update_task start: true starts it — use this, not a mission, for one task to keep as a draft" })),
     toolScope: Type.Optional(toolScopeParam),
     computer: Type.Optional(Type.String({ description: "Which of the agent's computers the task runs on (get_agent shows its computers and defaultComputer; \"host\" is this server, \"ephemeral\" a fresh sandbox). Omit for the agent's default computer. Use it when the person names a computer/machine for the task." })),
+    profile: Type.Optional(profileParam),
+    nextRunProfile: Type.Optional(nextRunProfileParam),
     effort: Type.Optional(effortParam),
     model: Type.Optional(modelOverrideParam),
   }),
@@ -435,6 +447,8 @@ const updateTaskTool: Tool = {
     sideEffects: Type.Optional(Type.Boolean({ description: "True if this task produces irreversible external effects. Blocks automatic retry." })),
     toolScope: Type.Optional(Type.Union([toolScopeParam, Type.Null()], { description: "Narrow the task's tools (see create_task); null goes back to everything the agent has." })),
     computer: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "Which of the agent's computers its next runs use (see create_task); null goes back to the agent's default computer." })),
+    profile: Type.Optional(profileParam),
+    nextRunProfile: Type.Optional(nextRunProfileParam),
     effort: Type.Optional(effortParam),
     model: Type.Optional(modelOverrideParam),
     inheritEngine: Type.Optional(Type.Boolean({ description: "True to drop the task's engine override: its runs use the agent's effort and model again." })),
