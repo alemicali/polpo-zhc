@@ -8,7 +8,7 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { createSqliteStores, migrateSqlite } from "@polpo-ai/drizzle";
 import { taskRoutes } from "@polpo-ai/server";
-import { computeTaskFacets, parseListParam, taskIsNotReached, taskMatchesFilter } from "@polpo-ai/core/task-facets";
+import { computeTaskFacets, parseGroupParam, parseListParam, taskIsNotReached, taskMatchesFilter } from "@polpo-ai/core/task-facets";
 
 type AnyDeps<F extends (...args: any) => any> = Parameters<F>[0];
 const json = async (res: Response) => (await res.json()) as any;
@@ -150,5 +150,66 @@ describe("GET /tasks?counts=true (SQLite store: SQL GROUP BY)", () => {
     expect(next.data.tasks).toHaveLength(4);
     expect(next.data.hasMore).toBe(false);
     expect(new Set([...search.data.tasks, ...next.data.tasks].map((t: any) => t.id)).size).toBe(6);
+  });
+});
+
+/** A mission whose name holds a comma (the group is the mission's name), and a plain one. */
+const COMMA = "TP-91016G-088 · catena dossier→QA (03-06) · sito Claudio, QA Dev-DS";
+function missionTasks() {
+  return Array.from({ length: 6 }, (_, i) => ({
+    id: `mt-${i}`, title: `Step ${i}`, description: "", status: i % 2 ? "done" : "pending", assignTo: "alice",
+    group: i < 4 ? COMMA : "plain", missionId: i < 4 ? "m-comma" : "m-plain", retries: 0,
+    createdAt: `2026-11-0${i + 1}T00:00:00.000Z`, updatedAt: `2026-11-0${i + 1}T00:00:00.000Z`,
+  }));
+}
+
+describe("a group named with a comma, and the missionId filter", () => {
+  it("parseGroupParam keeps the whole value as a group, besides its comma-separated parts", () => {
+    expect(parseGroupParam(COMMA)).toEqual([COMMA, "TP-91016G-088 · catena dossier→QA (03-06) · sito Claudio", "QA Dev-DS"]);
+    expect(parseGroupParam("m1,m2")).toEqual(["m1,m2", "m1", "m2"]);
+    expect(parseGroupParam("m1")).toEqual(["m1"]);
+    expect(parseGroupParam("")).toBeUndefined();
+    expect(taskMatchesFilter(missionTasks()[0], { group: parseGroupParam(COMMA) })).toBe(true);
+    expect(taskMatchesFilter(missionTasks()[0], { missionId: "m-comma" })).toBe(true);
+    expect(taskMatchesFilter(missionTasks()[5], { missionId: "m-comma" })).toBe(false);
+  });
+
+  it("in memory: the list, the page and the counts match the comma name and the mission id", async () => {
+    const tasks = missionTasks();
+    const app = taskRoutes((() => ({ taskStore: { getAllTasks: async () => tasks } })) as unknown as AnyDeps<typeof taskRoutes>);
+    const g = encodeURIComponent(COMMA);
+    expect((await json(await app.request(`/?summary=true&group=${g}`))).data).toHaveLength(4);
+    expect((await json(await app.request(`/?limit=2&counts=true&group=${g}`))).data).toMatchObject({ total: 4, counts: { byStatus: { done: 2, pending: 2 } } });
+    // a real list still matches any of its groups
+    expect((await json(await app.request("/?summary=true&group=plain,nothing"))).data).toHaveLength(2);
+    expect((await json(await app.request("/?summary=true&missionId=m-comma"))).data.map((t: any) => t.id)).toEqual(["mt-0", "mt-1", "mt-2", "mt-3"]);
+    expect((await json(await app.request("/?limit=10&counts=true&missionId=m-plain"))).data.total).toBe(2);
+    expect((await json(await app.request("/?summary=true&missionId=nope"))).data).toHaveLength(0);
+  });
+
+  let sqlite: InstanceType<typeof Database> | undefined;
+  afterEach(() => { sqlite?.close(); sqlite = undefined; });
+
+  it("SQLite: the paged list, the search and the SQL counts match the comma name and the mission id", async () => {
+    sqlite = new Database(":memory:");
+    const db = drizzle(sqlite);
+    migrateSqlite(db);
+    const store = createSqliteStores(db).taskStore as any;
+    for (const t of missionTasks()) {
+      const made = await store.addTask({ title: `${t.title} deploy`, description: "d", assignTo: "alice", group: t.group, missionId: t.missionId, dependsOn: [], expectations: [], metrics: [], maxRetries: 1 });
+      if (t.status === "done") await store.unsafeSetStatus(made.id, "done", "test");
+    }
+    const app = taskRoutes((() => ({ taskStore: store })) as unknown as AnyDeps<typeof taskRoutes>);
+    const g = encodeURIComponent(COMMA);
+    const byGroup = await json(await app.request(`/?limit=2&counts=true&group=${g}`));
+    expect(byGroup.data.total).toBe(4);
+    expect(byGroup.data.counts.byGroup).toEqual({ [COMMA]: 4 });
+    expect((await json(await app.request(`/?limit=10&q=deploy&group=${g}`))).data.tasks).toHaveLength(4);
+    expect((await json(await app.request(`/?summary=true&group=${g}`))).data).toHaveLength(4);
+    const byMission = await json(await app.request("/?limit=10&counts=true&missionId=m-comma"));
+    expect(byMission.data.total).toBe(4);
+    expect(byMission.data.tasks.every((t: any) => t.missionId === "m-comma")).toBe(true);
+    expect((await json(await app.request("/?limit=10&q=deploy&missionId=m-plain"))).data.tasks).toHaveLength(2);
+    expect((await json(await app.request("/?summary=true&missionId=m-comma"))).data).toHaveLength(4);
   });
 });

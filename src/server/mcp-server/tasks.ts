@@ -9,7 +9,7 @@ import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-t
 import { describeTaskEngineOverride, TASK_ENGINE_EFFORTS, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
 import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip";
 import { parseSince } from "@polpo-ai/core/iso-duration";
-import { computeTaskFacets, type TaskFacets } from "@polpo-ai/core/task-facets";
+import { type TaskFacets } from "@polpo-ai/core/task-facets";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import {
   BAD_CURSOR, DESTRUCTIVE, MAX_WAIT_SECONDS, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, cursorParam, decodeCursor,
@@ -276,27 +276,9 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       if (at === undefined) return fail(`updated_since "${updated_since}" is neither a duration (30m, 24h, 7d, 2w) nor an ISO date/time.`);
       since = new Date(at).toISOString();
     }
-    // a mission's tasks: all of them (one mission's runs), filtered here
-    if (mission_id) {
-      const r = await apiGet(deps, `/tasks${qs({ slim: "true", assignTo: agent })}`);
-      if (!r.ok) return apiError(r, "Listing tasks");
-      const words = (text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-      // the mission's tasks under every filter but status (the counts), then the status
-      const scope = ((r.data as TaskRow[]) ?? [])
-        .filter((t) => t.missionId === mission_id && (!group || t.group === group) && words.every((w) => t.title.toLowerCase().includes(w))
-          && (!since || (t.updatedAt ?? t.createdAt ?? "") >= since));
-      const counts = computeTaskFacets(scope, { status: status ? [status] : null });
-      const all = scope.filter((t) => !status || t.status === status)
-        .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
-      const start = c.o ?? 0;
-      const items = all.slice(start, start + n).map(summarize);
-      const next = start + n < all.length ? encodeCursor({ o: start + n }) : null;
-      return ok(`${start === 0 ? `${taskCountsLine(counts)}\n` : ""}${all.slice(start, start + n).map(taskLine).join("\n") || `No tasks for mission ${mission_id}.`}${next ? `\n(more: cursor ${next})` : ""}`,
-        { items, next_cursor: next, total: all.length, ...(start === 0 ? { counts: countsOut(counts) } : {}) });
-    }
     // a search pages by its own cursor (the position in the ranked results), a list by [updatedAt, id]
     const first = !c.u;
-    const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent, group, limit: n, updatedSince: since, ...(text ? { q: text } : {}), cursor: c.u, ...(first ? { counts: "true" } : {}) })}`);
+    const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent, group, missionId: mission_id, limit: n, updatedSince: since, ...(text ? { q: text } : {}), cursor: c.u, ...(first ? { counts: "true" } : {}) })}`);
     if (!r.ok) return apiError(r, "Listing tasks");
     const data = r.data as { tasks?: TaskRow[]; nextCursor?: string | null; hasMore?: boolean; total?: number; counts?: TaskFacets };
     const items = (data.tasks ?? []).map(summarize);

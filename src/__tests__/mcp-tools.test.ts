@@ -55,6 +55,7 @@ function fakeInstance() {
       let all = [...tasks.values()];
       if (q.get("status")) all = all.filter((t) => t.status === q.get("status"));
       if (q.get("assignTo")) all = all.filter((t) => t.assignTo === q.get("assignTo"));
+      if (q.get("missionId")) all = all.filter((t) => t.missionId === q.get("missionId"));
       all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
       if (!q.get("limit")) return okData(all);
       const limit = Number(q.get("limit"));
@@ -512,6 +513,8 @@ describe("missions", () => {
     expect(got.structuredContent.mission.data).toBeUndefined();
     expect(got.content[0].text).toContain("3. Publish (after Write)");
     expect((await call(deps(f), "polpo_tasks_list", { mission_id: "m1" })).structuredContent.items).toHaveLength(3);
+    // the mission's tasks come from the server's missionId filter (not every task, filtered here)
+    expect(new URL(f.calls.filter((c) => c.path.startsWith("/api/v1/tasks?")).at(-1)!.path, "http://x").searchParams.get("missionId")).toBe("m1");
 
     const waited = await call(deps(f), "polpo_mission_wait", { id: "m1", timeout_seconds: 1 });
     expect(waited.structuredContent).toMatchObject({ reached: false, timed_out: true, mission: { status: "active" }, task_counts: { pending: 3 } });

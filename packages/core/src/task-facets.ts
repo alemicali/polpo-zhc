@@ -26,6 +26,8 @@ export interface TaskListFilter {
   notReached?: boolean | null;
   /** Any of these groups (a mission's tasks are grouped by its name). */
   group?: readonly string[] | null;
+  /** The tasks of this mission (exact id). */
+  missionId?: string | null;
   /** Any of these agents. */
   assignTo?: readonly string[] | null;
   /** Updated at or after this ISO time. */
@@ -64,6 +66,7 @@ export interface TaskFacets {
 interface TaskLike {
   status: string;
   group?: string | null;
+  missionId?: string | null;
   assignTo?: string | null;
   title?: string | null;
   description?: string | null;
@@ -79,6 +82,18 @@ export function parseListParam(raw: string | readonly string[] | null | undefine
   return parts.length ? [...new Set(parts)] : undefined;
 }
 
+/**
+ * The `group` query param as values. A group is a mission's name, and a name may hold commas
+ * ("… · sito Claudio, QA Dev-DS"): the whole value is always one of the groups, and its
+ * comma-separated parts are the others (the any-of list form, `a,b`).
+ */
+export function parseGroupParam(raw: string | readonly string[] | null | undefined): string[] | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const whole = (Array.isArray(raw) ? raw : [raw]).map((v: string) => v.trim()).filter((v) => v.includes(","));
+  const values = [...whole, ...(parseListParam(raw) ?? [])];
+  return values.length ? [...new Set(values)] : undefined;
+}
+
 /** Did a decision node leave this task out? (the same rule as taskSkip(), for done tasks) */
 export function taskIsNotReached(task: TaskLike): boolean {
   return task.status === "done" && taskSkip(task) !== undefined;
@@ -92,6 +107,7 @@ export function taskMatchesFilter(task: TaskLike, f: TaskListFilter, opts: { ign
     if (f.notReached === false && taskIsNotReached(task)) return false;
   }
   if (f.group?.length && !f.group.includes(task.group ?? "")) return false;
+  if (f.missionId && task.missionId !== f.missionId) return false;
   if (f.assignTo?.length && !f.assignTo.includes(task.assignTo ?? "")) return false;
   if (f.updatedSince && (task.updatedAt ?? task.createdAt ?? "") < f.updatedSince) return false;
   if (f.createdSince && (task.createdAt ?? "") < f.createdSince) return false;

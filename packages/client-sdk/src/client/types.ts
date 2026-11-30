@@ -2148,7 +2148,10 @@ export interface HealthResponse {
 export interface TaskFilters {
   /** Single status or comma-separated list (e.g. "pending,in_progress") */
   status?: TaskStatus | string;
+  /** A group (mission name; the whole value matches even when it holds commas), or several comma-separated. */
   group?: string;
+  /** The tasks of this mission (its id). Preferred over `group` for a mission's tasks. */
+  missionId?: string;
   assignTo?: string;
 }
 
@@ -2282,6 +2285,8 @@ export interface TasksPageRequest {
   notReached?: boolean;
   /** A group (mission name), or several (any of them). */
   group?: string | readonly string[];
+  /** The tasks of this mission (its id). Preferred over `group` for a mission's tasks. */
+  missionId?: string;
   /** An agent, or several (any of them). */
   assignTo?: string | readonly string[];
   /** Updated at or after: an ISO date/time or a duration back from now (`24h`, `7d`). */

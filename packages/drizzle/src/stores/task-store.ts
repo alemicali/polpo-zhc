@@ -5,7 +5,7 @@ import type {
   Task, TaskStatus, Mission, PolpoState, AgentProcess,
 } from "@polpo-ai/core/types";
 import { assertValidTransition } from "@polpo-ai/core/state-machine";
-import { bucketize, bucketMatchesStatus, parseListParam, summarizeTaskFacets, type TaskFacets, type TaskListFilter } from "@polpo-ai/core/task-facets";
+import { bucketize, bucketMatchesStatus, parseGroupParam, parseListParam, summarizeTaskFacets, type TaskFacets, type TaskListFilter } from "@polpo-ai/core/task-facets";
 import { type Dialect, serializeJson, deserializeJson, affectedRows } from "../utils.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -62,15 +62,18 @@ function toPgTsQuery(raw: string): string {
 function toFilter(o: {
   q?: string | null; status?: string | readonly string[] | null; notReached?: boolean | null;
   group?: string | readonly string[] | null; assignTo?: string | readonly string[] | null;
+  missionId?: string | null;
   updatedSince?: string | null; createdSince?: string | null;
 }): TaskListFilter {
-  // a group may legitimately be "" (no mission) when given as a list
-  const groups = Array.isArray(o.group) ? [...new Set(o.group as string[])] : parseListParam(o.group as string | null | undefined);
+  // a group may legitimately be "" (no mission) when given as a list; as a string, the whole
+  // value is a group too (a mission's name may hold commas), besides its comma-separated parts
+  const groups = Array.isArray(o.group) ? [...new Set(o.group as string[])] : parseGroupParam(o.group as string | null | undefined);
   return {
     q: o.q ?? null,
     status: parseListParam(o.status as string | readonly string[] | null | undefined) ?? null,
     notReached: o.notReached ?? null,
     group: groups?.length ? groups : null,
+    missionId: o.missionId || null,
     assignTo: parseListParam(o.assignTo as string | readonly string[] | null | undefined) ?? null,
     updatedSince: o.updatedSince || null,
     createdSince: o.createdSince || null,
@@ -94,6 +97,7 @@ function rawSqliteFilters(f: TaskListFilter): { clauses: string[]; params: unkno
     if (f.group.includes("")) parts.push(`(t."group" IS NULL OR t."group" = '')`);
     clauses.push(`(${parts.join(" OR ")})`);
   }
+  if (f.missionId) { clauses.push("t.mission_id = ?"); params.push(f.missionId); }
   if (f.assignTo?.length) list("t.assign_to", f.assignTo);
   if (f.updatedSince) { clauses.push("t.updated_at >= ?"); params.push(f.updatedSince); }
   if (f.createdSince) { clauses.push("t.created_at >= ?"); params.push(f.createdSince); }
@@ -412,6 +416,8 @@ export class DrizzleTaskStore implements TaskStore {
     notReached?: boolean | null;
     group?: string | readonly string[] | null;
     assignTo?: string | readonly string[] | null;
+    /** The tasks of this mission (exact id). */
+    missionId?: string | null;
     updatedSince?: string | null;
     createdSince?: string | null;
   }): Promise<{ tasks: Task[]; nextCursor: string | null; hasMore: boolean }> {
@@ -581,6 +587,7 @@ export class DrizzleTaskStore implements TaskStore {
       const some = named.length === 1 ? eq(t.group, named[0]) : named.length ? inArray(t.group, named) : undefined;
       out.push((none && some ? or(none, some) : (none ?? some))!);
     }
+    if (f.missionId) out.push(eq(t.missionId, f.missionId));
     if (f.assignTo?.length) out.push(f.assignTo.length === 1 ? eq(t.assignTo, f.assignTo[0]) : inArray(t.assignTo, [...f.assignTo]));
     if (f.updatedSince) out.push(gte(t.updatedAt, f.updatedSince));
     if (f.createdSince) out.push(gte(t.createdAt, f.createdSince));

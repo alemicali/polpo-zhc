@@ -61,6 +61,7 @@ export function useTasks(filter?: TaskFilter): UseTasksReturn {
       .getTasks(stableFilter ? {
         status: Array.isArray(stableFilter.status) ? stableFilter.status.join(",") : stableFilter.status,
         group: stableFilter.group,
+        missionId: stableFilter.missionId,
         assignTo: stableFilter.assignTo,
       } : undefined)
       .then((t) => {

@@ -6,7 +6,7 @@ import { compareKeys, decodeCursor, encodeCursor } from "../pagination.js";
 import { summarizeTaskRun } from "@polpo-ai/core/run-context";
 import { taskFailure } from "@polpo-ai/core/task-failure";
 import { taskSkip } from "@polpo-ai/core/task-skip";
-import { computeTaskFacets, parseListParam, taskMatchesFilter, type TaskFacets, type TaskListFilter } from "@polpo-ai/core/task-facets";
+import { computeTaskFacets, parseGroupParam, parseListParam, taskMatchesFilter, type TaskFacets, type TaskListFilter } from "@polpo-ai/core/task-facets";
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { MAX_TASKS_PAGE, taskStampOf } from "@polpo-ai/core/task-store";
 import { computeTaskCost, summarizeTaskCost, taskMayHaveDroppedRuns } from "@polpo-ai/core/task-cost";
@@ -21,7 +21,8 @@ const listTasksRoute = createRoute({
   request: {
     query: z.object({
       status: z.string().optional().openapi({ description: "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them." }),
-      group: z.string().optional().openapi({ description: "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them." }),
+      group: z.string().optional().openapi({ description: "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them. The whole value always matches as one group too, so a mission name holding commas works as is. For one mission's tasks prefer `missionId`." }),
+      missionId: z.string().optional().openapi({ description: "Only the tasks of this mission (its id, exact match). Preferred over `group` for a mission's tasks: a mission's name may change or hold commas, its id does not." }),
       assignTo: z.string().optional().openapi({ description: "Only tasks assigned to this agent; several comma-separated match any of them." }),
       notReached: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
         description: "`true`: only the tasks a decision node left out (done without running); `false`: none of them (with `status=done`: the done tasks that really ran).",
@@ -558,7 +559,7 @@ export function taskRoutes(getDeps: () => {
   // GET /tasks — list all tasks, optional filters
   app.openapi(listTasksRoute, async (c) => {
     const deps = getDeps();
-    const { status, group, assignTo, notReached, createdSince, counts, summary, slim, limit, cursor, q, updatedSince } = c.req.valid("query");
+    const { status, group, missionId, assignTo, notReached, createdSince, counts, summary, slim, limit, cursor, q, updatedSince } = c.req.valid("query");
     const badSince = (name: string, raw: string) =>
       c.json({ ok: false, error: `${name} "${raw}" is neither an ISO date/time nor a duration such as 24h or 7d`, code: "INVALID_SINCE" }, 400);
     let since: string | undefined;
@@ -580,7 +581,9 @@ export function taskRoutes(getDeps: () => {
       q: q ?? null,
       status: parseListParam(status) ?? null,
       notReached: notReached === undefined ? null : notReached === "true",
-      group: parseListParam(group) ?? null,
+      // a mission's name may hold commas: the whole value matches too (parseGroupParam)
+      group: parseGroupParam(group) ?? null,
+      missionId: missionId?.trim() || null,
       assignTo: parseListParam(assignTo) ?? null,
       updatedSince: since ?? null,
       createdSince: createdAfter ?? null,
@@ -625,6 +628,7 @@ export function taskRoutes(getDeps: () => {
         status: filter.status,
         notReached: filter.notReached,
         group: filter.group,
+        missionId: filter.missionId,
         assignTo: filter.assignTo,
         updatedSince: filter.updatedSince,
         createdSince: filter.createdSince,
