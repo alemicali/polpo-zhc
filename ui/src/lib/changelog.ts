@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-engine-profiles-dashboard",
+    date: "2026-11-30",
+    kind: "new",
+    title: "Profili motore nella dashboard",
+    summary: "In Impostazioni → Engines gestisci gateway e profili motore; ogni agente, task e missione può scegliere un profilo, e un badge mostra ovunque con quale profilo lavora un agente.",
+    body: [
+      "- **Impostazioni → Engines**: i profili con chi li usa e se possono partire, i gateway con la chiave nel vault (mai digitata nel modulo: solo il riferimento, con il link per aggiungerla), il budget del mese con le soglie, lo storico delle modifiche.",
+      "- **Agente**: nella scheda del motore scegli un profilo oppure il motore dell'agente; le altre impostazioni restano le sue.",
+      "- **Task e missioni**: un profilo per il task (anche solo per la prossima esecuzione) e, nella missione, uno predefinito e uno per ciascun agente.",
+      "- **Badge del profilo** nelle liste dei task, nelle schede, nella pagina del task, nelle missioni e negli elenchi degli agenti; la scheda dell'esecuzione mostra profilo, gateway e come è stato scelto il motore.",
+      "- **Costi**: per profilo e per gateway, con i budget dei gateway.",
+      "- **Migrazioni** con anteprima: le chiavi dell'ambiente e i login OAuth nel vault, gli agenti clone come profili dell'agente base (restano, disattivati).",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli engine", to: "/config?section=engines" },
+  },
+  {
     id: "2026-11-30-engine-profiles-mcp-chat",
     date: "2026-11-30",
     kind: "new",

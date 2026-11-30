@@ -103,6 +103,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SandboxSettingsSection } from "@/components/sandbox/sandbox-settings";
 import { McpAccessSection } from "@/components/config/mcp-access-section";
 import { HarnessesSection } from "@/components/config/harnesses-section";
+import { EnginesSection } from "@/components/config/engines-section";
 import { DecisionsSection } from "@/components/config/decisions-section";
 import { MediaSection } from "@/components/config/media-section";
 import { ComputerWebhooksSection } from "@/components/config/computer-webhooks-section";
@@ -1757,6 +1758,7 @@ export function ConfigPage() {
 
         {/* ═══ HARNESSES ═══ */}
         {activeSection === "harnesses" && <HarnessesSection />}
+        {activeSection === "engines" && <EnginesSection />}
         {activeSection === "decisions" && <DecisionsSection />}
         {activeSection === "media" && <MediaSection />}
         {activeSection === "computers" && <ComputerWebhooksSection />}

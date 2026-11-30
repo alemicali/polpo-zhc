@@ -26,6 +26,8 @@ import {
 import type { AgentConfig, AgentProcess } from "@polpo-ai/react";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelWithEngine } from "@/components/shared/model-with-engine";
+import { ProfileBadge } from "@/components/shared/profile-badge";
+import { agentProfileId } from "@/lib/engines";
 import { useAsyncAction } from "@/hooks/use-polpo";
 import { RemoveAgentDialog } from "./agents-dialogs";
 import { useAgentsPage } from "./agents-page-context";
@@ -128,6 +130,7 @@ function AgentCard({
                 {agent.identity?.title ? <>&middot; </> : ""}
                 <AgentModelWithEngine agent={agent} mono size={12} testId="agent-row-model" />
               </span>
+              <ProfileBadge id={agentProfileId(agent)} />
               {agent.role && !agent.identity?.title && (
                 <span className="text-micro text-muted-foreground truncate max-w-[200px] hidden lg:inline">&middot; {agent.role}</span>
               )}

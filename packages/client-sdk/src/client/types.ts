@@ -452,6 +452,9 @@ export interface TaskRunSummary {
   computerKind: TaskRunContext["computer"]["kind"];
   provider?: string;
   status: TaskRunContext["status"];
+  /** The engine profile and gateway (id) the run resolved. */
+  profile?: string;
+  gateway?: string;
 }
 
 /**
@@ -482,6 +485,8 @@ export interface TaskSlim {
   };
   /** Where and with what the latest run executed. */
   lastRun?: TaskRunSummary;
+  /** The engine profile its runs use (engineOverride.profile), when set. */
+  engineProfile?: string;
   /** What every run cost in all (not just the latest). */
   cost?: TaskCostSummary;
   /** Why it failed, in a line (failed tasks only). */
