@@ -41,6 +41,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- **`engine.upstream`** vale per tutti gli harness: Claude Code (chiave Anthropic, Bedrock, Vertex AI, gateway), Codex (chiave OpenAI, gateway, login ChatGPT) e OpenCode.",
       "- Per OpenCode **`engine.openCode`** continua a funzionare come prima (è il nome precedente).",
       "- Per ora da API (`PATCH /api/v1/agents/:name`) e nella configurazione; le altre superfici arrivano con i profili motore.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-run-with-vault-json-string",
     date: "2026-11-30",
     kind: "fixed",

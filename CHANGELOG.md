@@ -16,7 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Claude Code on Bedrock / Vertex reads the settings it is given** (2026-11-30): `resolveHarnessAuth` read `settings["claude-code"]` directly for the API key, Bedrock and Vertex branches instead of the run's settings (the agent's own upstream); it now uses them everywhere.
-### Fixed
 - **`env_from_vault` sent as a JSON string is read as the object it spells** (2026-11-30). GLM on OpenCode sends `run_with_vault`'s `env_from_vault` as a string (`"{\"API_KEY\": \"svc.key\"}"`); the tool treated it as empty ("env_from_vault is empty… The command was not run") and a site builder could not upload its preview. `normalizeEnvFromVault` (`src/vault/env-from-vault.ts`) parses a string holding a JSON object, for `run_with_vault` and bash alike; anything else is still no mapping. Test: `src/__tests__/run-with-vault.test.ts`.
 
 ### Changed
