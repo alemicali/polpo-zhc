@@ -1,7 +1,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { TaskRateLimitBanner, rateLimitWaiting } from "../src/components/tasks/task-rate-limit";
+import { TaskRateLimitBanner } from "../src/components/tasks/task-rate-limit";
+import { rateLimitWaiting } from "../src/lib/task-rate-limit";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
