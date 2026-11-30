@@ -8,6 +8,18 @@ import type { VaultEntry, VaultEntryProvenance } from "./types.js";
  */
 export const RESERVED_VAULT_OWNER_PREFIX = "$";
 
+/**
+ * The application sections of the vault (all reserved by the "$" prefix): "$providers" holds custom
+ * provider keys, "$data" data-source secrets; "$gateways" (model gateway keys, service = gateway id)
+ * and "$oauth" (OAuth tokens, service = provider id) take the keys and logins that today come from
+ * this server's environment and OAuth profiles (model-gateways.ts reservedCredentialRefFor).
+ */
+export const PROVIDERS_VAULT_OWNER = "$providers";
+export const DATA_VAULT_OWNER = "$data";
+export const GATEWAYS_VAULT_OWNER = "$gateways";
+export const OAUTH_VAULT_OWNER = "$oauth";
+export const APPLICATION_VAULT_OWNERS: readonly string[] = [PROVIDERS_VAULT_OWNER, DATA_VAULT_OWNER, GATEWAYS_VAULT_OWNER, OAUTH_VAULT_OWNER];
+
 /** True when `name` is a reserved system vault namespace (e.g. "$data"). */
 export function isReservedVaultOwner(name: unknown): boolean {
   return typeof name === "string" && name.trim().startsWith(RESERVED_VAULT_OWNER_PREFIX);

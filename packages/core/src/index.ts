@@ -62,7 +62,9 @@ export * from "./agent-notify.js";
 export * from "./agent-tests.js";
 export * from "./agent-suites.js";
 export type { VaultStore } from "./vault-store.js";
-export { isReservedVaultOwner, RESERVED_VAULT_OWNER_PREFIX } from "./vault-store.js";
+export {
+  isReservedVaultOwner, RESERVED_VAULT_OWNER_PREFIX, PROVIDERS_VAULT_OWNER, DATA_VAULT_OWNER, GATEWAYS_VAULT_OWNER, OAUTH_VAULT_OWNER, APPLICATION_VAULT_OWNERS,
+} from "./vault-store.js";
 export {
   generateVaultPassword, generateVaultLogin, vaultLoginRequestProblems, vaultLoginFillHint, vaultPasswordLengthProblem,
   vaultMetadataAfterPatch, vaultEntryProvenanceView,
@@ -271,7 +273,7 @@ export * from "./computers.js";
 // Agent harnesses: official agent runtimes (Claude Code, Codex, OpenCode) as an agent's engine
 export * from "./harnesses.js";
 // Gateways (one resolver: name → base URL, key from the vault or env, allowed hosts) and decisions (typed judgments with probabilities)
-export * from "./gateways.js";
+export * from "./hosted-gateways.js";
 export * from "./decisions.js";
 export * from "./task-skip.js";
 export * from "./task-facets.js";
@@ -280,6 +282,10 @@ export * from "./approval-context.js";
 export * from "./media.js";
 // The CLI engine: the official Claude Code / Codex programs signed in with a person's own account
 export * from "./cli-engine.js";
+// Gateways + engine profiles: model gateways, profiles and the engine cascade (pure model, not wired yet)
+export * from "./model-gateways.js";
+export * from "./engine-profiles.js";
+export * from "./engine-legacy.js";
 export { computerSelection } from "./sandbox.js";
 // open Polpo's sandbox ports and runtime policy (copied as is from lumea-labs/polpo)
 export { resolveRuntimeSandboxOptions } from "./runtime-sandbox.js";

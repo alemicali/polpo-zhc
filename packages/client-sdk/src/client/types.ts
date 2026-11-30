@@ -312,8 +312,17 @@ export interface AgentHarnessEngine {
   loopGuardSteps?: number;
   /** This agent's own key (cost separation): replaces the harness's API key or gateway key. */
   credentialRef?: HarnessVaultRef;
-  /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */
+  /** Any harness: this agent's own upstream (e.g. the Vercel AI Gateway, its own Bedrock account) instead of the instance setting. */
+  upstream?: EngineUpstreamSettings;
+  /** OpenCode only: the former name of upstream. */
   openCode?: OpenCodeEngineSettings;
+}
+
+/** An agent's own upstream for any harness: settings.harnesses.<harness> without the model. */
+export interface EngineUpstreamSettings extends Omit<OpenCodeEngineSettings, "auth" | "gateway"> {
+  auth: "api-key" | "bedrock" | "vertex" | "ai-gateway" | "gateway" | "chatgpt";
+  gateway?: NonNullable<OpenCodeEngineSettings["gateway"]> & { nonClaude?: boolean };
+  vertex?: { region: string; projectId: string };
 }
 
 /** A CLI account (settings.harnesses.cli.accounts; GET /harnesses/cli/accounts adds report, agents, manageable). */

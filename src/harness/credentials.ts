@@ -14,8 +14,8 @@
 import { randomBytes } from "node:crypto";
 import {
   CLAUDE_SUBSCRIPTION_REFUSAL, CODEX_AUTH_JSON_FIELD, CREDENTIAL_NAMES, DEFAULT_AI_GATEWAY_BASE_URL, HARNESS_NAMES, OPENCODE_AI_GATEWAY_PROVIDER, OPENCODE_BEDROCK_PROVIDER,
-  OPENCODE_GATEWAY_PROVIDER, OPENCODE_PROVIDERS, harnessCredentialRef, harnessSettingsForEngine, openCodeModelId, pickCredential, resolveVaultRef,
-  type AgentHarnessEngine, type GatewayAuthScheme, type HarnessesSettings, type HarnessGatewaySettings, type OpenCodeHarnessSettings, type OpenCodeKeyHeader,
+  OPENCODE_GATEWAY_PROVIDER, OPENCODE_PROVIDERS, engineUpstream, harnessCredentialRef, harnessSettingsForEngine, openCodeModelId, pickCredential, resolveVaultRef,
+  type AgentHarnessEngine, type ClaudeCodeHarnessSettings, type GatewayAuthScheme, type HarnessesSettings, type HarnessGatewaySettings, type OpenCodeHarnessSettings, type OpenCodeKeyHeader,
   type OpenCodeWireFormat, type VaultRef, type VaultStore,
 } from "@polpo-ai/core";
 import type { HarnessAuth, RequestTransformation } from "./types.js";
@@ -180,8 +180,8 @@ function sendsOf(format: OpenCodeWireFormat): OpenCodeKeyHeader {
  * custom gateway's key. Everything goes in OpenCode's provider config (resolveOpenCodeConfig).
  */
 async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnessSettings, vault: VaultStore | undefined): Promise<ResolvedHarnessAuth> {
-  // the agent's own upstream (engine.openCode) replaces the instance setting (h is already it)
-  const w = engine.openCode ? "the agent's engine.openCode" : "settings.harnesses.opencode";
+  // the agent's own upstream (engine.upstream / engine.openCode) replaces the instance setting (h is already it)
+  const w = engine.upstream ? "the agent's engine.upstream" : engineUpstream(engine) ? "the agent's engine.openCode" : "settings.harnesses.opencode";
   const mainRef = engine.credentialRef ?? harnessCredentialRef(h);
   const refWhere = engine.credentialRef ? "the agent's engine.credentialRef" : h.gateway ? `${w}.gateway.credentialRef` : `${w}.credentialRef`;
   const g = h.gateway;
@@ -323,7 +323,7 @@ export async function resolveHarnessAuth(
 ): Promise<ResolvedHarnessAuth> {
   const name = HARNESS_NAMES[engine.harness];
   if (!settings?.enabled.includes(engine.harness)) throw new HarnessCredentialError(`${name} is not enabled on this instance (Settings → Harnesses)`);
-  const w = where(engine.harness);
+  const w = engine.upstream ? "the agent's engine.upstream" : where(engine.harness);
   const h = harnessSettingsForEngine(engine, settings);
   if (!h) throw new HarnessCredentialError(`${name} has no settings (${w})`);
   if (engine.harness === "opencode") return resolveOpenCodeAuth(engine, h as OpenCodeHarnessSettings, vault);
@@ -388,7 +388,8 @@ export async function resolveHarnessAuth(
     };
   }
 
-  const cc = settings["claude-code"]!;
+  // the settings this run uses (the agent's own upstream, else the instance's): never a direct settings read
+  const cc = h as ClaudeCodeHarnessSettings;
   if (cc.auth === "api-key") {
     const key = await keyFrom(mainRef, vault, ["ANTHROPIC_API_KEY", "anthropicApiKey", ...CREDENTIAL_NAMES.apiKey], `Claude Code (${refWhere})`);
     if (CLAUDE_OAUTH_TOKEN.test(key)) throw new HarnessCredentialError(`Claude Code: that vault entry holds a Claude subscription token. ${CLAUDE_SUBSCRIPTION_REFUSAL}`);
@@ -405,7 +406,7 @@ export async function resolveHarnessAuth(
 
   if (cc.auth === "bedrock") {
     const region = cc.bedrock?.region;
-    if (!region) throw new HarnessCredentialError("Claude Code on Bedrock needs settings.harnesses[\"claude-code\"].bedrock.region");
+    if (!region) throw new HarnessCredentialError(`Claude Code on Bedrock needs ${w}.bedrock.region`);
     const bearer = pickCredential(creds, ["AWS_BEARER_TOKEN_BEDROCK", "bearerToken", "bedrockApiKey", ...CREDENTIAL_NAMES.apiKey]);
     const accessKeyId = pickCredential(creds, [...CREDENTIAL_NAMES.accessKeyId]);
     const secretAccessKey = pickCredential(creds, [...CREDENTIAL_NAMES.secretAccessKey]);
@@ -436,7 +437,7 @@ export async function resolveHarnessAuth(
 
   // vertex
   const v = cc.vertex;
-  if (!v) throw new HarnessCredentialError("Claude Code on Vertex AI needs settings.harnesses[\"claude-code\"].vertex { region, projectId }");
+  if (!v) throw new HarnessCredentialError(`Claude Code on Vertex AI needs ${w}.vertex { region, projectId }`);
   const json = pickCredential(creds, ["serviceAccountJson", "service_account_json", "GOOGLE_APPLICATION_CREDENTIALS", "credentialsJson", "json", "credentials"]);
   if (!json || !json.trim().startsWith("{")) throw new HarnessCredentialError(`Claude Code on Vertex AI: the vault entry ${cc.credentialRef!.owner} / ${cc.credentialRef!.service} needs a service account key (JSON) in a field named serviceAccountJson`);
   const env: Record<string, string> = {

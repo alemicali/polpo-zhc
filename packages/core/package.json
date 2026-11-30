@@ -350,6 +350,22 @@
       "types": "./dist/gateways.d.ts",
       "import": "./dist/gateways.js"
     },
+    "./hosted-gateways": {
+      "types": "./dist/hosted-gateways.d.ts",
+      "import": "./dist/hosted-gateways.js"
+    },
+    "./model-gateways": {
+      "types": "./dist/model-gateways.d.ts",
+      "import": "./dist/model-gateways.js"
+    },
+    "./engine-profiles": {
+      "types": "./dist/engine-profiles.d.ts",
+      "import": "./dist/engine-profiles.js"
+    },
+    "./engine-legacy": {
+      "types": "./dist/engine-legacy.d.ts",
+      "import": "./dist/engine-legacy.js"
+    },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",
       "import": "./dist/sandbox.js"

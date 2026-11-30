@@ -32,6 +32,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-engine-upstream-all-harnesses",
+    date: "2026-11-30",
+    kind: "improved",
+    title: "Un upstream proprio per ogni harness",
+    summary: "Ogni agente su Claude Code, Codex o OpenCode può avere un proprio upstream (per esempio il proprio account Bedrock o il Vercel AI Gateway) invece di quello dell'istanza.",
+    body: [
+      "- **`engine.upstream`** vale per tutti gli harness: Claude Code (chiave Anthropic, Bedrock, Vertex AI, gateway), Codex (chiave OpenAI, gateway, login ChatGPT) e OpenCode.",
+      "- Per OpenCode **`engine.openCode`** continua a funzionare come prima (è il nome precedente).",
+      "- Per ora da API (`PATCH /api/v1/agents/:name`) e nella configurazione; le altre superfici arrivano con i profili motore.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-friendly-tool-cards",
     date: "2026-11-30",
     kind: "improved",

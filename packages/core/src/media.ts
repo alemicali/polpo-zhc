@@ -18,7 +18,7 @@
  * Generating with reference images goes to the edits endpoint (the documented way to compose
  * several source images). Pure: no Node API, no network. The service (src/media/service.ts) calls.
  */
-import type { GatewayCredential } from "./gateways.js";
+import type { GatewayCredential } from "./hosted-gateways.js";
 import { normalizeVaultRef } from "./vault-ref.js";
 
 // ── Settings ─────────────────────────────────────────────────────────

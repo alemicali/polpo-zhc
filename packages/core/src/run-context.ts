@@ -15,6 +15,7 @@ import type { ComputerConfig, ComputerKind } from "./computers.js";
 import type { SandboxProviderId } from "./sandbox.js";
 import type { TaskToolScope } from "./task-tool-scope.js";
 import type { TaskEngineOverride } from "./task-engine-override.js";
+import type { EngineSnapshot } from "./engine-profiles.js";
 import { agentCliEngine } from "./cli-engine.js";
 import { engineTypeText, modelWithEngineText } from "./engine-label.js";
 
@@ -118,7 +119,23 @@ export interface TaskRunContext {
   toolScope?: TaskToolScope;
   /** The task's engine override this run had (absent: its agent's); `model` / `effort` above are the effective ones. */
   engineOverride?: TaskEngineOverride;
+  /**
+   * Engine profiles (engine-profiles.ts), not populated yet: the model gateway the run went through
+   * (its id, label and kind, never a credential), the engine profile it resolved, and how the
+   * engine was chosen level by level (instance → agent → mission → task → run).
+   */
+  gateway?: RunGatewayContext;
+  profile?: string;
+  selectionTrace?: RunSelectionStep[];
+  /** The full resolved engine as the run used it (profiles and gateways change; the run keeps what it ran). */
+  engineSnapshot?: EngineSnapshot;
 }
+
+/** The model gateway of a run (model-gateways.ts ModelGatewayKind as a string: no import cycle). */
+export interface RunGatewayContext { id: string; label?: string; kind: string }
+
+/** One level of the engine selection (engine-profiles.ts EngineTraceStep). */
+export interface RunSelectionStep { level: string; profile?: string; fields: string[] }
 
 /** Runs kept on a task (newest last). */
 export const MAX_TASK_RUNS = 20;
@@ -164,10 +181,12 @@ function harnessOf(engine: unknown): AgentHarnessEngine | undefined {
 
 /**
  * The harness setting's authentication kind, region and default model (never the credential).
- * OpenCode: the agent's own upstream (engine.openCode) replaces the instance setting.
+ * The agent's own upstream (engine.upstream, or OpenCode's former engine.openCode) replaces the
+ * instance setting.
  */
 function harnessSetting(settings: BuildRunContextInput["settings"], harness: HarnessId, engine?: unknown): { auth?: RunAuthKind; region?: string; model?: string; provider?: string } | undefined {
-  const own = harness === "opencode" && engine && typeof engine === "object" ? (engine as { openCode?: unknown }).openCode : undefined;
+  const e = engine && typeof engine === "object" ? (engine as { upstream?: unknown; openCode?: unknown }) : undefined;
+  const own = e?.upstream ?? (harness === "opencode" ? e?.openCode : undefined);
   const all = settings?.harnesses;
   if (!own && (!all || typeof all !== "object")) return undefined;
   const h = own && typeof own === "object" ? own : (all as Record<string, unknown>)[harness];

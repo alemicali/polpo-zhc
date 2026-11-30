@@ -647,6 +647,17 @@ export const OpenCodeEngineSettingsSchema = z.object({
     .openapi({ description: `The model's AI SDK providerOptions, as OpenCode sends them on every request (plain JSON, max 4 KB, no secrets: no apiKey / token / byok / headers). Vercel AI Gateway: { "gateway": { "only": ["moonshotai"] } } (also order, models...); an OpenAI-compatible gateway: keys merged into the request body` }),
 });
 
+/**
+ * Any harness: an agent's own upstream (engine.upstream), in place of settings.harnesses.<harness>
+ * (same shape without model; validated by @polpo-ai/core parseAgentEngine for the agent's harness).
+ * engine.openCode is its former, OpenCode-only name.
+ */
+export const EngineUpstreamSettingsSchema = OpenCodeEngineSettingsSchema.extend({
+  auth: z.enum(["api-key", "bedrock", "vertex", "ai-gateway", "gateway", "chatgpt"]),
+  vertex: z.object({ region: z.string(), projectId: z.string() }).optional(),
+  gateway: OpenCodeEngineSettingsSchema.shape.gateway.unwrap().extend({ nonClaude: z.boolean().optional() }).optional(),
+});
+
 /** An agent's engine: "polpo" or an official agent harness (see @polpo-ai/core harnesses.ts). */
 export const AgentEngineSchema = z.union([
   z.literal("polpo"),
@@ -660,7 +671,9 @@ export const AgentEngineSchema = z.union([
     loopGuardSteps: z.number().int().min(0).max(100).optional(),
     /** This agent's own credential (cost separation): a vault reference that replaces the harness's API key or gateway key. */
     credentialRef: z.object({ owner: z.string().min(1), service: z.string().min(1) }).optional(),
-    /** OpenCode only: this agent's own upstream (e.g. the Vercel AI Gateway) instead of the instance setting. */
+    /** Any harness: this agent's own upstream (e.g. the Vercel AI Gateway, its own Bedrock account) instead of the instance setting. */
+    upstream: EngineUpstreamSettingsSchema.optional(),
+    /** OpenCode only: the former name of upstream. */
     openCode: OpenCodeEngineSettingsSchema.optional(),
   }),
   /** The CLI engine: the official Claude Code / Codex program signed in with a person's own plan (settings.harnesses.cli.accounts). */
