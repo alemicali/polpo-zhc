@@ -23,6 +23,7 @@ import { ProfileBadge } from "../src/components/shared/profile-badge";
 import { RunContextCard } from "../src/components/shared/run-context";
 import { AgentEngineCard } from "../src/components/agents/agent-engine-card";
 import { describeTaskEngine, normalizeEngineOverride, withEngineField, withRunProfile } from "../src/lib/task-engine";
+import { profileBadgeInfo } from "../src/lib/engines";
 
 const PROFILES = [
   { id: "nina-sol", label: "GPT-6.2 Sol", harness: "codex", gateway: "chatgpt-nina", model: "gpt-6.2-sol" },
@@ -93,6 +94,13 @@ describe("profile badge and run card", () => {
     expect(badges.length).toBe(1);
     expect(badges[0]!.textContent).toBe("nina-sol");
     expect(badges[0]!.getAttribute("title")).toBe("Engine profile GPT-6.2 Sol (nina-sol): Codex · ChatGPT (Nina) · gpt-6.2-sol");
+  });
+
+  test("the badge from the engines view (as Settings → Engines' profile cards draw it): gateway label resolved, unknown profile bare", async () => {
+    const engines = { profiles: PROFILES, gateways: [{ id: "chatgpt-nina", label: "ChatGPT (Nina)" }] };
+    await render(<><ProfileBadge id="nina-sol" info={profileBadgeInfo("nina-sol", engines)} testId="a" /><ProfileBadge id="ghost" info={profileBadgeInfo("ghost", engines)} testId="b" /></>);
+    expect(q('[data-testid="a"]')!.getAttribute("title")).toBe("Engine profile GPT-6.2 Sol (nina-sol): Codex · ChatGPT (Nina) · gpt-6.2-sol");
+    expect(q('[data-testid="b"]')!.getAttribute("title")).toBe("Engine profile ghost");
   });
 
   test("the run card: profile, gateway and how each level chose", async () => {

@@ -5,6 +5,8 @@
  * components (config/engines-section.tsx, shared/profile-badge.tsx, missions/mission-engine.tsx,
  * agents/agent-engine-card.tsx, tasks/task-engine.tsx) and their tests share them.
  */
+import { formatDistanceToNow } from "date-fns";
+import { ENGINE_PARAMS_FOR, engineCompatibilityProblem } from "@polpo-ai/core/engine-profiles";
 import type {
   EngineEffort, EngineHarness, EngineProfile, EngineSelection, GatewayBudgetLevel, GatewayView, ModelGateway, ModelGatewayKind, ProfileView,
 } from "@polpo-ai/react";
@@ -116,6 +118,8 @@ export interface ProfileForm {
   maxBudgetUsd: string;
   loopGuardSteps: string;
   permissionMode: string;
+  /** OpenCode: the model's providerOptions, as JSON text (an object). */
+  providerOptions: string;
   computers: string[];
 }
 
@@ -130,6 +134,7 @@ export function profileFormFrom(p?: Partial<EngineProfile>): ProfileForm {
     maxBudgetUsd: p?.params?.maxBudgetUsd !== undefined ? String(p.params.maxBudgetUsd) : "",
     loopGuardSteps: p?.params?.loopGuardSteps !== undefined ? String(p.params.loopGuardSteps) : "",
     permissionMode: p?.params?.permissionMode ?? "",
+    providerOptions: p?.params?.providerOptions && Object.keys(p.params.providerOptions).length ? JSON.stringify(p.params.providerOptions, null, 2) : "",
     computers: p?.computers ?? [],
   };
 }
@@ -151,14 +156,16 @@ export function profileFromForm(form: ProfileForm, existing?: Partial<EngineProf
   if (form.harness !== "polpo" && !form.gateway) return { error: `${HARNESS_LABELS[form.harness]} needs a gateway` };
   const budget = positive(form.maxBudgetUsd, "The budget per run");
   const steps = positive(form.loopGuardSteps, "The loop guard", true);
-  const error = budget.error ?? steps.error;
+  const options = providerOptionsFrom(form.providerOptions ?? "");
+  const error = budget.error ?? steps.error ?? options.error;
   if (error) return { error };
   const params: Record<string, unknown> = { ...(existing?.params ?? {}) };
-  for (const k of ["effort", "maxBudgetUsd", "loopGuardSteps", "permissionMode"]) delete params[k];
+  for (const k of ["effort", "maxBudgetUsd", "loopGuardSteps", "permissionMode", "providerOptions"]) delete params[k];
   if (form.effort) params.effort = form.effort;
   if (budget.value !== undefined) params.maxBudgetUsd = budget.value;
   if (steps.value !== undefined) params.loopGuardSteps = steps.value;
   if (form.permissionMode.trim()) params.permissionMode = form.permissionMode.trim();
+  if (options.value) params.providerOptions = options.value;
   return {
     profile: {
       id,
@@ -171,6 +178,17 @@ export function profileFromForm(form: ProfileForm, existing?: Partial<EngineProf
       ...(form.computers.length ? { computers: form.computers } : {}),
     },
   };
+}
+
+/** providerOptions typed as JSON: an object, or nothing. */
+export function providerOptionsFrom(raw: string): { value?: Record<string, unknown>; error?: string } {
+  const s = raw.trim();
+  if (!s) return {};
+  const invalid = { error: "Provider options are a JSON object, e.g. { \"temperature\": 0.4 }" };
+  let v: unknown;
+  try { v = JSON.parse(s); } catch { return invalid; }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return invalid;
+  return Object.keys(v).length ? { value: v as Record<string, unknown> } : {};
 }
 
 /** A derived profile adopted into settings (same id, its definition; read-only fields dropped). */
@@ -338,4 +356,99 @@ export function profileBadgeInfo(
   if (!p) return undefined;
   const gw = p.gateway ? engines?.gateways.find((g) => g.id === p.gateway) : undefined;
   return { ...(p.label ? { label: p.label } : {}), harness: p.harness, ...(p.gateway ? { gateway: p.gateway } : {}), ...(gw?.label ? { gatewayLabel: gw.label } : {}), ...(p.model ? { model: p.model } : {}) };
+}
+
+// ── Composition (Settings → Engines: harness → gateway → model → params) ──
+
+/** What each harness runs on, in a line (the composer's step 1). */
+export const HARNESS_HINTS: Record<EngineHarness, string> = {
+  polpo: "Polpo's own engine: any provider; a gateway is optional.",
+  "claude-code": "Anthropic's API, Bedrock, Vertex AI, the AI Gateway or an Anthropic-format endpoint.",
+  codex: "OpenAI's API, the AI Gateway, an OpenAI Responses endpoint, or a ChatGPT plan.",
+  opencode: "A provider key, a Bedrock key, the AI Gateway or any custom endpoint.",
+  cli: "The official Claude or Codex CLI on a person's plan.",
+};
+
+/** When a rate-limited task runs again, in words: "in 4 minutes", or "now" once due. */
+export function retryInText(retryAt: string, now: number = Date.now()): string {
+  const at = new Date(retryAt);
+  return at.getTime() > now ? formatDistanceToNow(at, { addSuffix: true }) : "now";
+}
+
+export type ComposerParam ="effort" | "maxBudgetUsd" | "loopGuardSteps" | "permissionMode" | "providerOptions";
+
+/** Whether an engine takes a param (the server drops the others with a warning). */
+export function harnessTakes(harness: EngineHarness, param: ComposerParam): boolean {
+  return (ENGINE_PARAMS_FOR[harness] as readonly string[] | undefined)?.includes(param) ?? true;
+}
+
+/**
+ * Why this harness cannot run through this gateway with this model (null: it can). The server's
+ * own rules (@polpo-ai/core engineCompatibilityProblem: the harness × gateway matrix and the
+ * gateway's model catalog), so the composer says it before saving.
+ */
+export function compositionProblem(
+  harness: EngineHarness,
+  gateway: (Partial<ModelGateway> & Pick<ModelGateway, "id" | "kind">) | undefined,
+  model?: string,
+): string | null {
+  const m = model?.trim() || undefined;
+  return engineCompatibilityProblem(harness, gateway ? ({ source: "settings", ...gateway } as never) : undefined, m);
+}
+
+/** How a gateway bills: explicit (pricing.billing), else subscription for plans, metered otherwise. */
+export function gatewayBilling(g: Pick<ModelGateway, "kind" | "pricing">): "metered" | "subscription" {
+  return g.pricing?.billing ?? (g.kind === "cli-plan" || g.kind === "chatgpt-subscription" ? "subscription" : "metered");
+}
+
+/** The models a gateway offers (main and the Claude tiers first, then its catalog), without repeats. */
+export function gatewayModelCatalog(g: Pick<ModelGateway, "models"> | undefined): string[] {
+  const m = g?.models;
+  if (!m) return [];
+  return [...new Set([m.main, m.sonnet, m.opus, m.haiku, ...(m.available ?? [])].filter((x): x is string => !!x))];
+}
+
+/** A read-only gateway's origin in words (env, OAuth, a legacy custom provider); undefined for a settings gateway. */
+export function derivedGatewayLabel(g: Pick<GatewayView, "source" | "origin" | "envVar">): string | undefined {
+  if (g.source === "env") return g.envVar ? `derived · env ${g.envVar}` : "derived · env";
+  if (g.source === "oauth") return "derived · OAuth sign-in";
+  if (g.source === "custom-provider") return "legacy · custom provider";
+  return g.origin === "derived" ? "derived" : undefined;
+}
+
+/** Budget levels in a line: "alert at 80% · hold new runs at 100%". */
+export function budgetLevelsText(levels: ReadonlyArray<GatewayBudgetLevel> | undefined): string {
+  return (levels ?? []).map((l) => `${l.action === "alert" ? "alert" : "hold new runs"} at ${l.atPercent}%`).join(" · ");
+}
+
+/** A suggested profile id from what was composed: "cf-workers-glm-5.3". */
+export function suggestProfileId(harness: string, gateway: string | undefined, model: string | undefined): string {
+  const tail = model?.split(/[/:]/).filter(Boolean).at(-1);
+  return [gateway || harness, tail].filter(Boolean).join("-").toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-").replace(/^[-._]+|-+$/g, "").slice(0, 64);
+}
+
+/** A task waiting out a provider's rate limit (HTTP 429). */
+export interface RateLimitWait { taskId: string; title: string; provider: string; retryAt: string; retries: number }
+
+/** Tasks waiting out a rate limit, by the profile they run on (their run's, else the task's, else the default). */
+export function rateLimitWaitsByProfile(tasks: ReadonlyArray<{
+  id: string;
+  title?: string;
+  rateLimit?: { provider: string; retryAt: string; retries: number } | null;
+  runs?: ReadonlyArray<{ profile?: string }>;
+  lastRun?: unknown;
+  engineProfile?: string;
+  engineOverride?: { profile?: string; run?: { profile?: string } } | null;
+}>, defaultProfile?: string): Map<string, RateLimitWait[]> {
+  const out = new Map<string, RateLimitWait[]>();
+  for (const t of tasks) {
+    if (!t.rateLimit) continue;
+    const profile = taskProfileOf(t)?.profile ?? defaultProfile;
+    if (!profile) continue;
+    const list = out.get(profile) ?? [];
+    list.push({ taskId: t.id, title: t.title ?? t.id, provider: t.rateLimit.provider, retryAt: t.rateLimit.retryAt, retries: t.rateLimit.retries });
+    out.set(profile, list);
+  }
+  return out;
 }
