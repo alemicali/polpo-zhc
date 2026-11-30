@@ -4,6 +4,10 @@ import type {
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
 import { PolpoApiError } from "./errors.js";
+import type {
+  CloneMigrationResult, EngineConfigChange, EngineProfile, EngineResolution, EngineSelection, EnginesView, GatewayBudgetStatus, GatewayView, ModelGateway,
+  ProfileView, SaveGatewayResult, SaveProfileResult, SecretMigrationResult,
+} from "./engine-types.js";
 import type { DataTransactionRequest, DataTransactionResult } from "./data-types.js";
 import type {
   AgentDeployGate, AgentSuite, AgentSuiteInput, CaseGenerationRequest, GeneratedCaseProposal, SuiteBaselineComparison, SuiteCase, SuiteCassette, SuiteCassetteEdit,
@@ -1143,6 +1147,88 @@ export class PolpoClient {
   /** Every agent waiting for a person (open takeover requests of all computers), oldest first. */
   getComputerTakeovers(): Promise<ComputerTakeoverRequest[]> {
     return this.get<{ requests: ComputerTakeoverRequest[] }>("/computer-takeovers").then((d) => d.requests);
+  }
+
+  // ── Engines: model gateways and engine profiles (docs/engine-profiles.md) ──
+
+  /** Gateways and profiles (settings + derived, who uses each), the default profile, warnings. */
+  getEngines(): Promise<EnginesView> {
+    return this.get("/engines");
+  }
+
+  getGateway(id: string): Promise<GatewayView> {
+    return this.get(`/engines/gateways/${encodeURIComponent(id)}`);
+  }
+
+  /** Create a settings gateway (its key a vault reference: credentialRef { owner, service }). */
+  createGateway(gateway: Omit<ModelGateway, "source" | "version" | "updatedAt" | "updatedBy">): Promise<SaveGatewayResult> {
+    return this.post("/engines/gateways", gateway);
+  }
+
+  /** Replace a settings gateway (a new version; the change is logged). */
+  updateGateway(id: string, gateway: Partial<ModelGateway>): Promise<SaveGatewayResult> {
+    return this.put(`/engines/gateways/${encodeURIComponent(id)}`, gateway);
+  }
+
+  /** Delete a settings gateway (force: even when profiles / agents / missions use it). */
+  deleteGateway(id: string, opts: { force?: boolean } = {}): Promise<{ change: EngineConfigChange; warnings: string[] }> {
+    return this.del(`/engines/gateways/${encodeURIComponent(id)}${opts.force ? "?force=true" : ""}`);
+  }
+
+  getEngineProfile(id: string): Promise<ProfileView> {
+    return this.get(`/engines/profiles/${encodeURIComponent(id)}`);
+  }
+
+  createEngineProfile(profile: Omit<EngineProfile, "version" | "updatedAt" | "updatedBy">): Promise<SaveProfileResult> {
+    return this.post("/engines/profiles", profile);
+  }
+
+  updateEngineProfile(id: string, profile: Partial<EngineProfile>): Promise<SaveProfileResult> {
+    return this.put(`/engines/profiles/${encodeURIComponent(id)}`, profile);
+  }
+
+  deleteEngineProfile(id: string, opts: { force?: boolean } = {}): Promise<{ change: EngineConfigChange; warnings: string[] }> {
+    return this.del(`/engines/profiles/${encodeURIComponent(id)}${opts.force ? "?force=true" : ""}`);
+  }
+
+  /** The instance level of the cascade (agents with no engine and no model of their own); null clears it. */
+  setDefaultEngineProfile(profile: string | null): Promise<{ defaultProfile?: string }> {
+    return this.put("/engines/default", { profile });
+  }
+
+  /** The gateway / profile change log, newest first. */
+  getEngineHistory(q: { kind?: "gateway" | "profile"; id?: string; limit?: number } = {}): Promise<EngineConfigChange[]> {
+    const p = new URLSearchParams();
+    if (q.kind) p.set("kind", q.kind);
+    if (q.id) p.set("id", q.id);
+    if (q.limit) p.set("limit", String(q.limit));
+    const qs = p.toString();
+    return this.get<{ changes: EngineConfigChange[] }>(`/engines/history${qs ? `?${qs}` : ""}`).then((d) => d.changes);
+  }
+
+  /** The gateways' monthly budgets against this month's spend. */
+  getGatewayBudgets(): Promise<GatewayBudgetStatus[]> {
+    return this.get<{ budgets: GatewayBudgetStatus[] }>("/engines/budgets").then((d) => d.budgets);
+  }
+
+  /** Which engine a run of the agent would use (with a mission's / task's selections and a run-level one). */
+  resolveEngine(input: { agent: string; missionId?: string; taskId?: string; run?: EngineSelection }): Promise<EngineResolution> {
+    return this.post("/engines/resolve", input);
+  }
+
+  /** A mission's engine selections (mission level and per agent); null clears one. */
+  setMissionEngineProfiles(missionId: string, input: { engineProfile?: EngineSelection | null; agentEngineProfiles?: Record<string, EngineSelection | null> | null }): Promise<{ id: string; engineProfile: EngineSelection | null; agentEngineProfiles: Record<string, EngineSelection> | null }> {
+    return this.put(`/engines/missions/${encodeURIComponent(missionId)}`, input);
+  }
+
+  /** Env provider keys → vault "$gateways", OAuth sign-ins → "$oauth" (idempotent; dryRun reports only). */
+  migrateProviderSecrets(opts: { dryRun?: boolean } = {}): Promise<SecretMigrationResult> {
+    return this.post("/engines/migrations/secrets", opts);
+  }
+
+  /** Clone agents → profiles of their base agent (dryRun defaults to true). */
+  migrateCloneAgents(opts: { dryRun?: boolean; clones?: Record<string, string> } = {}): Promise<CloneMigrationResult> {
+    return this.post("/engines/migrations/clones", opts);
   }
 
   // ── Computer images (the versioned registry of ready-made machine images) ──

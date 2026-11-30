@@ -195,3 +195,7 @@ Invalid parts are left out with a warning at load; the API answers 400 with the 
 | External costs | what was reported (flagged when `estimated`) |
 | Subscriptions | **estimate**: tokens × list price |
 | Compute | **estimate**: running hours × rate |
+
+## By engine profile and gateway
+
+`GET /costs/breakdown?by=profile` and `?by=gateway` group runs by the engine profile they resolved and the model gateway they went through (`Task.runs[].profile` / `.gateway`). Gateways can have a monthly budget with alert / hold-new levels (`GET /costs/budget` lists them): see [engine-profiles.md](engine-profiles.md#budgets-per-gateway).

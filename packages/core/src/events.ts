@@ -282,6 +282,8 @@ export interface PolpoEventMap {
   "sandbox:destroyed": { workspaceId: string; provider: string; durationMs: number; reason: "done" | "idle" | "error" | "shutdown" | "expired" | "orphan"; remoteId?: string; outcome?: "pooled" | "destroyed" | "shared" | "kept"; runningMs?: number; agentName?: string; taskId?: string; sessionId?: string };
   /** open Polpo's volume.* events: attached, written back (checkpoint or end), revision conflict. */
   "sandbox:volume": { workspaceId: string; provider: string; step: "prepared" | "checkpointed" | "finalized" | "conflict"; name: string; revision?: number; message?: string; agentName?: string; taskId?: string; sessionId?: string };
+  /** Gateways, engine profiles or the default profile changed (created, updated, deleted, migrated). */
+  "engine:changed": { kind: "gateway" | "profile" | "default" | "migration"; id?: string; action: "created" | "updated" | "deleted" | "migrated"; version?: number } & EventOrigin;
   "storage:changed": { name: string; action: "created" | "updated" | "deleted" | "mounted" | "unmounted" | "mount-failed" | "direct"; error?: string } & EventOrigin;
   /** A connector (MCP server) was added, changed, removed, or its connection status changed. */
   "connector:changed": import("./connectors.js").ConnectorChangedEvent & EventOrigin;
@@ -468,6 +470,35 @@ export interface PolpoEventMap {
     period?: string;
     missionId?: string;
     name?: string;
+  };
+  /**
+   * A model gateway's monthly budget reached one of its levels (settings.gateways[].budget.levels):
+   * "alert" notifies; "hold-new" also makes new runs through it wait (running runs never stop).
+   * Each level fires once per gateway and month.
+   */
+  "costs:gateway-budget": {
+    gateway: string;
+    label?: string;
+    /** The level reached, a percent of monthlyUsd. */
+    atPercent: number;
+    action: "alert" | "hold-new";
+    spentUsd: number;
+    monthlyUsd: number;
+    /** spent / budget, percent. */
+    percent: number;
+    /** The month, YYYY-MM. */
+    period: string;
+  };
+  /** A task did not start: its run would go through a gateway whose budget holds new runs (it stays pending). */
+  "costs:gateway-hold": {
+    taskId: string;
+    title: string;
+    agentName: string;
+    gateway: string;
+    label?: string;
+    spentUsd: number;
+    monthlyUsd: number;
+    percent: number;
   };
   /** An external cost was reported (an API call, a lookup, a generated asset...) by an agent, a script or a person. */
   "costs:reported": {

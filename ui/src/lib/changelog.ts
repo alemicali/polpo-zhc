@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-engine-profiles-runtime",
+    date: "2026-11-30",
+    kind: "new",
+    title: "Profili motore: lo stesso agente con motori diversi",
+    summary: "Un task, una missione o una singola esecuzione possono scegliere un profilo motore (harness, gateway, modello e parametri): l'agente resta lo stesso, cambia solo il motore. Niente più agenti clonati per provare un altro modello.",
+    body: [
+      "- **Profili e gateway**: un gateway è dove vanno le richieste al modello (API di un provider, Bedrock, Vertex, Cloudflare Workers AI, il piano ChatGPT…) con la chiave nel vault; un profilo unisce harness, gateway, modello e parametri.",
+      "- **A cascata**: istanza → agente → missione (anche per singolo agente) → task → singola esecuzione. Un livello che sceglie un profilo azzera le scelte sopra; altrimenti cambia solo quello che indica (per esempio lo stesso profilo con un altro effort).",
+      "- Nina può lavorare con GPT-6.2 Sol sul piano ChatGPT, DeepSeek Flash o GLM-5.3 su Workers AI o Claude via API, con le stesse competenze, lo stesso vault, gli stessi computer e lo stesso browser.",
+      "- Ogni esecuzione registra profilo, gateway e come è stato scelto il motore; i costi si leggono per profilo e per gateway.",
+      "- **Budget per gateway**: soglie di avviso e di blocco dei nuovi task (quelli già partiti finiscono sempre), con notifiche.",
+      "- Migrazioni: le chiavi dell'ambiente e i login OAuth entrano nel vault; gli agenti clone (nina-ds, kimi-k3…) diventano profili dell'agente base, con anteprima prima di applicare.",
+      "- Per ora da API e SDK; dashboard, MCP e chat di Polpo arrivano subito dopo.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-engine-upstream-all-harnesses",
     date: "2026-11-30",
     kind: "improved",

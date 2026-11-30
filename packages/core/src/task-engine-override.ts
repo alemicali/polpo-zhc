@@ -27,11 +27,22 @@ export type TaskEngineEffort = HarnessEffort;
 export const TASK_ENGINE_EFFORTS: readonly TaskEngineEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 export interface TaskEngineOverride {
+  /**
+   * Engine profile for this task's runs (settings.engineProfiles / derived profiles, engine-profiles.ts):
+   * the run uses the profile's engine, gateway, model and params; effort / model below apply on top.
+   * Naming a profile resets what the agent and mission chose (the cascade). Absent: the agent's engine.
+   */
+  profile?: string;
   /** Reasoning effort for this task's runs (Polpo's engine: its thinking level). Absent: the agent's. */
   effort?: TaskEngineEffort;
   /** Model for this task's runs (the engine's model id: "provider:model" on Polpo's engine). Absent: the agent's. */
   model?: string;
+  /** The next run only (the run level of the cascade): { profile?, effort?, model? }; cleared when that run starts. */
+  run?: Omit<TaskEngineOverride, "run">;
 }
+
+/** Engine profile ids (engine-profiles.ts ENGINE_PROFILE_ID_PATTERN, repeated: no value import). */
+const PROFILE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 /** Which kind of engine an agent runs on. */
 export type TaskEngineKind = "polpo" | "harness" | "cli";
@@ -48,17 +59,24 @@ const INHERIT = (v: unknown) => v === undefined || v === null || (typeof v === "
 /** Problems with the shape of an engineOverride value, without its agent (empty when valid). */
 export function taskEngineOverrideShapeProblems(value: unknown): string[] {
   if (value === undefined || value === null) return [];
-  if (typeof value !== "object" || Array.isArray(value)) return ["engineOverride must be an object: { effort?, model? }"];
+  return shapeProblems(value, "engineOverride", true);
+}
+
+function shapeProblems(value: unknown, where: string, top: boolean): string[] {
+  if (value === undefined || value === null) return [];
+  if (typeof value !== "object" || Array.isArray(value)) return [`${where} must be an object: { profile?, effort?, model?${top ? ", run?" : ""} }`];
   const v = value as Record<string, unknown>;
   const problems: string[] = [];
   for (const key of Object.keys(v)) {
-    if (key !== "effort" && key !== "model") problems.push(`engineOverride: unknown field "${key}" (use effort, model)`);
+    if (key !== "effort" && key !== "model" && key !== "profile" && !(top && key === "run")) problems.push(`${where}: unknown field "${key}" (use profile, effort, model${top ? ", run" : ""})`);
   }
+  if (!INHERIT(v.profile) && (typeof v.profile !== "string" || !PROFILE_ID.test(v.profile.trim()))) problems.push(`${where}.profile must be an engine profile id`);
+  if (top && v.run !== undefined && v.run !== null) problems.push(...shapeProblems(v.run, `${where}.run`, false));
   if (!INHERIT(v.effort) && (typeof v.effort !== "string" || !(TASK_ENGINE_EFFORTS as readonly string[]).includes(v.effort.trim()))) {
-    problems.push(`engineOverride.effort must be one of ${TASK_ENGINE_EFFORTS.join(", ")}`);
+    problems.push(`${where}.effort must be one of ${TASK_ENGINE_EFFORTS.join(", ")}`);
   }
   if (!INHERIT(v.model) && (typeof v.model !== "string" || !MODEL.test(v.model.trim()))) {
-    problems.push("engineOverride.model must be a model id");
+    problems.push(`${where}.model must be a model id`);
   }
   return problems;
 }
@@ -67,15 +85,20 @@ export function taskEngineOverrideShapeProblems(value: unknown): string[] {
  * The override with only what it sets (undefined when it sets nothing): empty values and
  * "inherit" are dropped. Lenient: invalid fields are dropped too (validate first).
  */
-export function normalizeTaskEngineOverride(value: unknown): TaskEngineOverride | undefined {
+export function normalizeTaskEngineOverride(value: unknown, top = true): TaskEngineOverride | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const v = value as Record<string, unknown>;
   const out: TaskEngineOverride = {};
+  if (!INHERIT(v.profile) && typeof v.profile === "string" && PROFILE_ID.test(v.profile.trim())) out.profile = v.profile.trim();
   if (!INHERIT(v.effort) && typeof v.effort === "string" && (TASK_ENGINE_EFFORTS as readonly string[]).includes(v.effort.trim())) {
     out.effort = v.effort.trim() as TaskEngineEffort;
   }
   if (!INHERIT(v.model) && typeof v.model === "string" && MODEL.test(v.model.trim())) out.model = v.model.trim();
-  return out.effort || out.model ? out : undefined;
+  if (top) {
+    const run = normalizeTaskEngineOverride(v.run, false);
+    if (run) out.run = run;
+  }
+  return out.profile || out.effort || out.model || out.run ? out : undefined;
 }
 
 /** The engine an agent runs on. */
@@ -95,7 +118,8 @@ export function applyTaskEngineOverride<T extends { engine?: unknown; model?: st
   override: TaskEngineOverride | undefined,
 ): T {
   const o = normalizeTaskEngineOverride(override);
-  if (!o) return agent;
+  // a profile (task or next run) is resolved by the runtime through the cascade (engine-runtime.ts)
+  if (!o || (!o.effort && !o.model)) return agent;
   const kind = taskEngineKind(agent);
   if (kind === "polpo") {
     return {
@@ -130,5 +154,7 @@ export function agentEngineEffortModel(agent: { engine?: unknown; model?: string
 export function describeTaskEngineOverride(value: unknown): string {
   const o = normalizeTaskEngineOverride(value);
   if (!o) return "";
-  return [o.effort ? `effort ${o.effort}` : "", o.model ? `model ${o.model}` : ""].filter(Boolean).join(", ");
+  const parts = (x: Omit<TaskEngineOverride, "run">) => [x.profile ? `profile ${x.profile}` : "", x.effort ? `effort ${x.effort}` : "", x.model ? `model ${x.model}` : ""].filter(Boolean);
+  const run = o.run ? parts(o.run) : [];
+  return [...parts(o), ...(run.length ? [`next run: ${run.join(" ")}`] : [])].join(", ");
 }

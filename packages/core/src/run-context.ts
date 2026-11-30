@@ -120,7 +120,7 @@ export interface TaskRunContext {
   /** The task's engine override this run had (absent: its agent's); `model` / `effort` above are the effective ones. */
   engineOverride?: TaskEngineOverride;
   /**
-   * Engine profiles (engine-profiles.ts), not populated yet: the model gateway the run went through
+   * Engine profiles (engine-profiles.ts, engine-runtime.ts): the model gateway the run went through
    * (its id, label and kind, never a credential), the engine profile it resolved, and how the
    * engine was chosen level by level (instance → agent → mission → task → run).
    */
@@ -162,6 +162,8 @@ export interface BuildRunContextInput {
   agentVersion?: string;
   /** The task's engine override (Task.engineOverride), recorded as the run had it. */
   engineOverride?: TaskEngineOverride;
+  /** The engine the cascade resolved (engine-runtime.ts resolveRunEngine), recorded as the run had it. */
+  engineSnapshot?: EngineSnapshot;
 }
 
 /** The agent's harness engine (lenient: the engine was validated when the agent was saved). */
@@ -244,6 +246,15 @@ export function buildRunContext(i: BuildRunContextInput): TaskRunContext {
     ...(i.toolScope ? { toolScope: i.toolScope } : {}),
     ...(i.engineOverride ? { engineOverride: i.engineOverride } : {}),
   };
+  const snap = i.engineSnapshot;
+  if (snap) {
+    ctx.engineSnapshot = snap;
+    if (snap.profile) ctx.profile = snap.profile;
+    if (snap.gateway) {
+      ctx.gateway = { id: snap.gateway, kind: snap.gatewayInfo?.kind ?? "unknown", ...(snap.gatewayInfo?.label ? { label: snap.gatewayInfo.label } : {}) };
+    }
+    if (snap.trace.length) ctx.selectionTrace = snap.trace.map((t) => ({ level: t.level, fields: [...t.fields], ...(t.profile ? { profile: t.profile } : {}) }));
+  }
   if (harness) {
     const h = harnessSetting(i.settings, harness.harness, i.agent.engine);
     const model = harness.model ?? h?.model;
@@ -315,6 +326,9 @@ export interface TaskRunSummary {
   computerKind: RunComputerContext["kind"];
   provider?: string;
   status: RunContextStatus;
+  /** The engine profile and gateway the run resolved. */
+  profile?: string;
+  gateway?: string;
 }
 
 export function summarizeTaskRun(ctx: TaskRunContext | undefined): TaskRunSummary | undefined {
@@ -327,6 +341,8 @@ export function summarizeTaskRun(ctx: TaskRunContext | undefined): TaskRunSummar
     computerKind: ctx.computer.kind,
     ...(ctx.computer.provider ? { provider: ctx.computer.provider } : {}),
     status: ctx.status,
+    ...(ctx.profile ? { profile: ctx.profile } : {}),
+    ...(ctx.gateway ? { gateway: ctx.gateway.id } : {}),
   };
 }
 
@@ -357,6 +373,8 @@ export function describeTaskRun(ctx: TaskRunContext): string {
   const cost = usd !== undefined ? `$${usd.toFixed(4)}${ctx.budgetUsd ? ` of $${ctx.budgetUsd}` : ""}` : ctx.budgetUsd ? `budget $${ctx.budgetUsd}` : "";
   return [
     `${ctx.runId} [${ctx.status}]${ctx.continuation ? " continuation" : ""} ${engine}${auth}`,
+    ctx.profile ? `profile ${ctx.profile}` : "",
+    ctx.gateway ? `gateway ${ctx.gateway.label ?? ctx.gateway.id}` : "",
     ctx.effort ? `effort ${ctx.effort}${ctx.engineOverride?.effort ? " (task override)" : ""}` : "",
     ctx.engineOverride?.model ? "model: task override" : "",
     `on ${where}`, egress, session, cost,

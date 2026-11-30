@@ -1,3 +1,4 @@
+import { engineCatalogOf, engineProfileProblem } from "./engine-context.js";
 import { isProductionRef, isSemver, parseAgentRef } from "./agent-versions.js";
 import { normalizeTaskToolScope, type TaskToolScope } from "./task-tool-scope.js";
 import type { TaskStore } from "./task-store.js";
@@ -12,6 +13,7 @@ import { requireTaskSandbox } from "./sandbox.js";
 import type { SandboxSettings } from "./sandbox.js";
 import type { TaskEngineOverride } from "./task-engine-override.js";
 import { requireTaskEngineOverride } from "./task-engine-override-check.js";
+import { normalizeTaskEngineOverride } from "./task-engine-override.js";
 
 /**
  * Task CRUD: add, update, retry, reassess, kill, abort, clear.
@@ -271,8 +273,11 @@ export class TaskManager {
     let agent: import("./types.js").AgentConfig | undefined;
     if (this.ctx.agentVersions) agent = (await this.ctx.agentVersions.resolve(agentName, agentVersion).catch(() => undefined))?.agent;
     agent ??= (await this.ctx.agentStore.getAgent(agentName).catch(() => undefined)) ?? undefined;
+    const o = normalizeTaskEngineOverride(value);
+    const catalog = o?.profile || o?.run?.profile ? await engineCatalogOf(this.ctx, agent).catch(() => undefined) : undefined;
     return requireTaskEngineOverride(agent, value, agentName, {
       ...(this.ctx.validateProviderKeys ? { missingProviderKeys: this.ctx.validateProviderKeys } : {}),
+      ...(catalog ? { profileProblem: (id: string) => engineProfileProblem(catalog, id, agent) } : {}),
     });
   }
 

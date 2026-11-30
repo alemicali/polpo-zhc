@@ -512,6 +512,8 @@ export class OrchestratorEngine {
       // Per-agent concurrency limit
       const agentName = task.assignTo;
       const agentConfig = await this.agentMgr.findAgent(agentName);
+      // a disabled agent takes no new work (a former clone migrated to a profile): its tasks wait
+      if (agentConfig?.disabled) { queued++; continue; }
       if (agentConfig?.maxConcurrency) {
         if ((agentActiveCounts.get(agentName) ?? 0) >= agentConfig.maxConcurrency) {
           queued++;
