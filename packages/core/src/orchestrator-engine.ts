@@ -108,6 +108,8 @@ export interface MissionExecutorPort {
   /** Image nodes (optional: an executor without them holds no task). */
   getBlockingImage?(group: string, taskTitle: string, taskId: string, allTasks: Task[], missionData?: string): Promise<{ image: import("./media.js").MissionImage } | undefined>;
   hasPendingImages?(): boolean;
+  /** A finished mission with open tasks goes back to active (optional: an executor without it leaves it as is). */
+  reopenMissionWithOpenTasks?(mission: Mission, open: Array<Pick<Task, "id" | "title" | "status">>, why: string): Promise<Mission>;
   // Atomic mission data operations
   addMissionTask(missionId: string, task: { title: string; description: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("./task-tool-scope.js").TaskToolScope | null; engineOverride?: import("./task-engine-override.js").TaskEngineOverride | null }): Promise<Mission>;
   updateMissionTask(missionId: string, taskTitle: string, updates: { title?: string; description?: string; assignTo?: string; dependsOn?: string[]; expectations?: unknown[]; expectedOutcomes?: unknown[]; maxDuration?: number; retryPolicy?: { escalateAfter?: number; fallbackAgent?: string }; notifications?: unknown; sideEffects?: boolean; toolScope?: import("./task-tool-scope.js").TaskToolScope | null; engineOverride?: import("./task-engine-override.js").TaskEngineOverride | null }): Promise<Mission>;
@@ -381,6 +383,14 @@ export class OrchestratorEngine {
       if (rateLimitWaiting(task, now)) continue;
       if (task.group) {
         let mission = await lookupMission(task as Task & { group: string });
+        // A pending task of a finished (completed / failed) mission: the mission was closed too early
+        // or the task was made pending again by a path that did not reopen it (a status set by hand,
+        // an escalation, a resume…). Reopen it instead of skipping the task for ever (seen live:
+        // completed missions with pending QA / upload / fix steps, their chains stalled for hours).
+        if (mission && (mission.status === "completed" || mission.status === "failed") && this.missionExec.reopenMissionWithOpenTasks) {
+          mission = await this.missionExec.reopenMissionWithOpenTasks(mission, [task], "a pending task of a finished mission");
+          missionLookups.set(task.missionId ? `id:${task.missionId}` : `name:${task.group}`, Promise.resolve(mission));
+        }
         if (mission) mission = await settleBudget(task as Task & { group: string }, mission);
         if (mission && (mission.status === "cancelled" || mission.status === "completed" || mission.status === "paused")) { isReady = false; }
         const missionPaused = mission?.status === "paused";
