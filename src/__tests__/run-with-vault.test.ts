@@ -155,6 +155,16 @@ describe("running a command with run_with_vault on this server", () => {
     expect(textOf(await tool.execute("c", { command: "pwd", cwd: sub, env_from_vault: { K: "openai.org" } } as any))).toContain(sub);
   });
 
+  test.skipIf(process.platform === "win32")("env_from_vault sent as a JSON string (GLM on OpenCode does) is read as the object it spells", async () => {
+    const tool = await runTool(tmp("polpo-rwv-str-"));
+    const out = await tool.execute("s", { command: "echo \"[$K]\"", env_from_vault: JSON.stringify({ K: "openai.api_key" }) } as any);
+    expect((out as any).isError).toBeFalsy();
+    expect(textOf(out)).toContain("[***]");
+    expect(textOf(out)).not.toContain(API_KEY);
+    const bad = await tool.execute("s", { command: "echo hi", env_from_vault: "not json" } as any);
+    expect(textOf(bad)).toMatch(/env_from_vault is empty/);
+  });
+
   test("unknown service or key, someone else's entry, bad names, empty map: an error, and the command does not run", async () => {
     const cwd = tmp("polpo-rwv-err-");
     const tool = await runTool(cwd);

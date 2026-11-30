@@ -94,9 +94,24 @@ function resolveRef(ref: VaultRef, vault: ResolvedVault): { value: string; servi
  * Resolve an env_from_vault map against the agent's vault. Errors never contain values; when
  * there are errors the caller must not run the command.
  */
-export function resolveEnvFromVault(spec: Record<string, VaultRef> | undefined, vault: ResolvedVault | undefined): EnvFromVaultResult {
+/**
+ * env_from_vault as the model sent it: some models (GLM on OpenCode, for one) send the object as a
+ * JSON string ("{\"API_KEY\": \"svc.key\"}"); that string is read as the object it spells.
+ * Anything that is not an object (or a string holding one) is no mapping at all.
+ */
+export function normalizeEnvFromVault(spec: unknown): Record<string, VaultRef> | undefined {
+  if (typeof spec === "string") {
+    const t = spec.trim();
+    if (!t.startsWith("{")) return undefined;
+    try { spec = JSON.parse(t); } catch { return undefined; }
+  }
+  return spec && typeof spec === "object" && !Array.isArray(spec) ? spec as Record<string, VaultRef> : undefined;
+}
+
+export function resolveEnvFromVault(raw: Record<string, VaultRef> | string | undefined, vault: ResolvedVault | undefined): EnvFromVaultResult {
   const out: EnvFromVaultResult = { env: {}, secrets: [], refs: {}, errors: [] };
-  if (!spec || typeof spec !== "object") return out;
+  const spec = normalizeEnvFromVault(raw);
+  if (!spec) return out;
   const entries = Object.entries(spec);
   if (entries.length === 0) return out;
   if (!vault) {
