@@ -41,6 +41,14 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- **`engine.upstream`** vale per tutti gli harness: Claude Code (chiave Anthropic, Bedrock, Vertex AI, gateway), Codex (chiave OpenAI, gateway, login ChatGPT) e OpenCode.",
       "- Per OpenCode **`engine.openCode`** continua a funzionare come prima (è il nome precedente).",
       "- Per ora da API (`PATCH /api/v1/agents/:name`) e nella configurazione; le altre superfici arrivano con i profili motore.",
+    id: "2026-11-30-run-with-vault-json-string",
+    date: "2026-11-30",
+    kind: "fixed",
+    title: "I segreti del vault arrivano anche se il modello li scrive come testo",
+    summary: "run_with_vault e bash accettano env_from_vault anche quando il modello lo manda come testo JSON: prima il comando non partiva con «env_from_vault is empty».",
+    body: [
+      "- Alcuni modelli (per esempio GLM su OpenCode) mandano l'elenco dei segreti come testo invece che come oggetto: Polpo lo leggeva come vuoto e il comando non partiva, così un agente non riusciva a caricare l'anteprima di un sito.",
+      "- Ora il testo viene letto come l'elenco che descrive; se non è un elenco valido il comando resta fermo con lo stesso errore di prima.",
     ].join("\n"),
   },
   {

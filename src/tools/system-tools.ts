@@ -19,7 +19,7 @@ import { createOutcomeTools as createOutcomeToolsCore } from "./outcome-tools.js
 import { createHttpTools as createHttpToolsCore, ALL_HTTP_TOOL_NAMES as CORE_HTTP_TOOL_NAMES } from "./http-tools.js";
 import { createVaultToolsCore } from "./vault-tools.js";
 import type { ResolvedVault } from "../vault/index.js";
-import { createSecretMasker, resolveEnvFromVault, type VaultRef } from "../vault/env-from-vault.js";
+import { createSecretMasker, normalizeEnvFromVault, resolveEnvFromVault, type VaultRef } from "../vault/env-from-vault.js";
 import type { WhatsAppMessageStore } from "@polpo-ai/core/whatsapp-store";
 import { createInkTools, ALL_INK_TOOL_NAMES } from "./ink-tools.js";
 import { copiedLineNumbersError, hasCopiedLineNumbers, hasEscapedLineBreaks, refuseLineNumbers, withoutLineNumbers } from "./line-number-guard.js";
@@ -527,7 +527,7 @@ export function createRunWithVaultTool(cwd: string, shell: Shell, toolOutputDir:
       + "for commands without secrets use your own shell. Default timeout 2 minutes (timeout in ms; below 1000 it is seconds).",
     parameters: RunWithVaultSchema,
     async execute(_toolCallId, params, signal) {
-      const refs = params.env_from_vault && typeof params.env_from_vault === "object" ? params.env_from_vault : {};
+      const refs = normalizeEnvFromVault(params.env_from_vault) ?? {};
       if (Object.keys(refs).length === 0) {
         const message = "env_from_vault is empty: name at least one secret, e.g. { \"API_KEY\": \"service.key\" } (vault_list shows them). "
           + "For a command without secrets use your own shell. The command was not run.";
