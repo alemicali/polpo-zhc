@@ -15,6 +15,7 @@ import type { Tool } from "@earendil-works/pi-ai";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ApiResponse, McpDeps, Register, ToolExtra, ToolSpec } from "../server/mcp-server/kit.js";
 import { registerHarnessTools } from "../server/mcp-server/harnesses.js";
+import { registerEngineTools } from "../server/mcp-server/engines.js";
 import { registerSetupTools } from "../server/mcp-server/setup.js";
 import { registerComputerTools } from "../server/mcp-server/computers.js";
 import { registerComputerImageTools } from "../server/mcp-server/computer-images.js";
@@ -90,6 +91,14 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_harnesses_update", name: "harnesses_update", group: "harnesses" },
   { mcp: "polpo_harness_sessions_list", name: "harness_sessions_list", group: "harnesses" },
   { mcp: "polpo_harness_session_control", name: "harness_session_control", group: "harnesses" },
+  // Gateways and engine profiles (one agent, several engines)
+  { mcp: "polpo_engines_list", name: "engines_list", group: "engines" },
+  { mcp: "polpo_engine_gateway_save", name: "engine_gateway_save", group: "engines" },
+  { mcp: "polpo_engine_profile_save", name: "engine_profile_save", group: "engines" },
+  { mcp: "polpo_engine_delete", name: "engine_delete", group: "engines" },
+  { mcp: "polpo_engine_assign", name: "engine_assign", group: "engines" },
+  { mcp: "polpo_engine_resolve", name: "engine_resolve", group: "engines" },
+  { mcp: "polpo_engine_migrate", name: "engine_migrate", group: "engines" },
   // Computers
   { mcp: "polpo_computer_get", name: "computer_get", group: "computers" },
   { mcp: "polpo_computer_webhooks", name: "computer_webhooks", group: "computers" },
@@ -339,6 +348,8 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_decision_show: "decisions",
   // the media card (an MCP App): image_generate and media_log answer with the same (the images, their provenance)
   polpo_image_show: "media_log",
+  // the engines card (an MCP App): engines_list has the same (profiles, gateways, budgets)
+  polpo_engines_show: "engines_list",
   // the costs card (an MCP App): costs_summary answers with the same (totals, trend, top rows, budget)
   polpo_costs_show: "costs_summary",
   // the coding chat card (an MCP App): coding_chat_get has the same transcript as text
@@ -493,7 +504,7 @@ function capture(): Map<string, Captured> {
     if (wanted.has(name)) out.set(name, { spec: spec as unknown as ToolSpec<z.ZodRawShape>, handler: handler as unknown as Captured["handler"] });
   };
   for (const register of [
-    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerComputerTools, registerComputerImageTools, registerConfigTools,
+    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerComputerTools, registerComputerImageTools, registerConfigTools,
     registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools, registerCostTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,

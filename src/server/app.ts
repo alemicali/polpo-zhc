@@ -83,7 +83,7 @@ import { computerRoutes, egressRoutes, type ComputerRouteDeps } from "./routes/c
 import { computerImageRoutes } from "./routes/computer-images.js";
 import { engineRoutes } from "./routes/engines.js";
 import { EngineConfigError } from "./engine-config.js";
-import { engineConfigFor, engineSelectionProblemFor } from "./engine-host.js";
+import { engineConfigFor, engineSelectionProblemFor, materializeAgentEngine } from "./engine-host.js";
 import { migrateCloneAgents } from "./engine-migrations.js";
 import { migrateProviderSecrets } from "../vault/application-secrets.js";
 import { computerImageInfo } from "../sandbox/computer-images.js";
@@ -472,7 +472,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const roleAgent = currentSuiteCase()?.roleAgent;
       if (roleAgent && name === roleAgent.name && !ref) return { agent: roleAgent };
       const overrides = currentSuiteCase()?.overrides;
-      const withOverrides = <T extends { agent: any } | undefined>(r: T): T => (r && overrides ? { ...r, agent: applySuiteOverrides(r.agent, overrides) } : r);
+      // its engine profile (the agent's, or the variant's) materialized: the same agent, the profile's engine
+      const withOverrides = async <T extends { agent: any } | undefined>(r: T): Promise<T> => {
+        if (!r) return r;
+        const agent = overrides ? applySuiteOverrides(r.agent, overrides) : r.agent;
+        return { ...r, agent: await materializeAgentEngine(o, agent) };
+      };
       if (ref !== "draft") return withOverrides(await o.getAgentVersioning().resolve(name, ref));
       const live = (await o.getAgents()).find((a) => a.name === name);
       if (!live) return undefined;

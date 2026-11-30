@@ -2,7 +2,7 @@
  * The engine configuration service of a running orchestrator (one per orchestrator and polpo dir),
  * shared by the REST routes, the MCP tools and Polpo's chat tools.
  */
-import { engineProfileProblem, parseEngineSelection } from "@polpo-ai/core";
+import { engineProfileProblem, parseEngineSelection, resolveRunEngine, type AgentConfig } from "@polpo-ai/core";
 import type { Orchestrator } from "../core/orchestrator.js";
 import { savePolpoSettingsKey } from "../core/config.js";
 import { FileEngineChangeStore } from "../stores/engine-change-store.js";
@@ -32,6 +32,27 @@ export function engineConfigFor(o: Orchestrator): EngineConfigService {
   });
   services.set(o, { polpoDir, service });
   return service;
+}
+
+/**
+ * An agent config with its engine profile (agent.engineProfile, or a suite / playground / benchmark
+ * variant's) materialized into today's engine fields, for paths that run the agent outside a task
+ * (chats, suite cases). Unchanged without a profile or when it cannot run (the reason is logged).
+ */
+export async function materializeAgentEngine<A extends AgentConfig>(o: Orchestrator, agent: A): Promise<A> {
+  if (!agent?.engineProfile) return agent;
+  try {
+    const catalog = await o.engineCatalog(agent);
+    const r = resolveRunEngine({ catalog, agent });
+    if (!r.profileDriven) return agent;
+    if (r.problem) {
+      o.emit("log", { level: "warn", message: `[${agent.name}] engine profile not applied: ${r.problem}` } as never);
+      return agent;
+    }
+    return r.agent;
+  } catch {
+    return agent;
+  }
 }
 
 /** Why an agent's engine selection (engineProfile) cannot be used; null when it can. */

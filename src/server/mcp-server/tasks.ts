@@ -136,8 +136,12 @@ export function withComputer(current: Record<string, unknown> | undefined, compu
   return Object.keys(others).length ? others : null;
 }
 
-/** The MCP `effort` / `model` arguments of polpo_task_create / polpo_task_update (Task.engineOverride). */
+/** The MCP `profile` / `next_run_profile` / `effort` / `model` arguments of polpo_task_create / polpo_task_update (Task.engineOverride). */
 export const engineOverrideInput = {
+  profile: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/).optional()
+    .describe("Engine profile for this task's runs (polpo_engines_list): the agent keeps its identity, skills and computers, the engine is the profile's; effort / model apply on top. Omit to use the agent's"),
+  next_run_profile: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/).optional()
+    .describe("Engine profile for the next run only (then the task's again), e.g. before polpo_task_retry"),
   effort: z.enum(TASK_ENGINE_EFFORTS as unknown as [string, ...string[]]).optional()
     .describe("Reasoning effort for this task's runs only (low, medium, high, xhigh, max), over its agent's. Omit to use the agent's"),
   model: z.string().min(1).max(200).optional()
@@ -145,15 +149,22 @@ export const engineOverrideInput = {
 };
 
 /** Task.engineOverride from the MCP arguments, merged over the current one (undefined when none is given). */
-export function engineOverrideFromArgs(a: { effort?: string; model?: string }, current?: TaskEngineOverride): TaskEngineOverride | undefined {
-  if (a.effort === undefined && a.model === undefined) return undefined;
-  return { ...current, ...(a.effort !== undefined ? { effort: a.effort as TaskEngineOverride["effort"] } : {}), ...(a.model !== undefined ? { model: a.model } : {}) };
+export function engineOverrideFromArgs(a: { effort?: string; model?: string; profile?: string; next_run_profile?: string }, current?: TaskEngineOverride): TaskEngineOverride | undefined {
+  if (a.effort === undefined && a.model === undefined && a.profile === undefined && a.next_run_profile === undefined) return undefined;
+  return {
+    ...current,
+    ...(a.profile !== undefined ? { profile: a.profile } : {}),
+    ...(a.effort !== undefined ? { effort: a.effort as TaskEngineOverride["effort"] } : {}),
+    ...(a.model !== undefined ? { model: a.model } : {}),
+    ...(a.next_run_profile !== undefined ? { run: { ...(current?.run ?? {}), profile: a.next_run_profile } } : {}),
+  };
 }
 
 /** "effort high (override) · model as the agent", for task text outputs. */
 export function engineOverrideLine(o: TaskEngineOverride | undefined): string {
-  if (!o || (!o.effort && !o.model)) return "engine: effort and model as the agent";
-  return `engine: ${o.effort ? `effort ${o.effort} (override)` : "effort as the agent"} · ${o.model ? `model ${o.model} (override)` : "model as the agent"}`;
+  if (!o || (!o.effort && !o.model && !o.profile && !o.run)) return "engine: effort and model as the agent";
+  return `engine: ${o.profile ? `profile ${o.profile} · ` : ""}${o.effort ? `effort ${o.effort} (override)` : "effort as the agent"} · ${o.model ? `model ${o.model} (override)` : o.profile ? "model as the profile" : "model as the agent"}`
+    + (o.run?.profile ? ` · next run: profile ${o.run.profile}` : "");
 }
 
 const ENGINE_OVERRIDE_HINT = "The effort is one of low, medium, high, xhigh, max; the model must be one the agent's engine takes: polpo_agents_get shows its engine and model, polpo_models_list the models with credentials (\"provider:model\" on Polpo's engine).";
@@ -406,8 +417,8 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     },
     outputSchema: { task: looseObject },
     annotations: WRITE,
-  }, async ({ max_retries, max_duration_minutes, side_effects, computer, effort, model, connectors, connector_tools, allowed_tools, ...rest }) => {
-    const engineOverride = engineOverrideFromArgs({ effort, model });
+  }, async ({ max_retries, max_duration_minutes, side_effects, computer, effort, model, profile, next_run_profile, connectors, connector_tools, allowed_tools, ...rest }) => {
+    const engineOverride = engineOverrideFromArgs({ effort, model, profile, next_run_profile });
     const toolScope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
     const sandbox = sandboxFromArgs(computer);
     const missing = await unknownAgents(deps, [rest.assignTo]);
@@ -448,13 +459,13 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       computer: computerInput,
       default_computer: z.boolean().optional().describe("true to drop the task's own computer: it runs on its agent's default computer again"),
       ...engineOverrideInput,
-      inherit_engine: z.boolean().optional().describe("true to drop the task's engine override: its runs use the agent's effort and model again"),
+      inherit_engine: z.boolean().optional().describe("true to drop the task's engine override (profile, effort, model): its runs use the agent's engine again"),
       ...toolScopeInput,
       inherit_tools: z.boolean().optional().describe("true to drop the task's tool scope: it uses everything its agent has again"),
     },
     outputSchema: { task: looseObject, changed: z.array(z.string()) },
     annotations: UPDATE,
-  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
+  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, profile, next_run_profile, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
     const sandbox = default_computer ? null : sandboxFromArgs(computer);
     // any of connectors / connector_tools / allowed_tools replaces the task's whole tool scope
     const toolScope = inherit_tools ? null : toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
@@ -471,9 +482,9 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       // only the computer changes: the task's other sandbox settings stay
       ...(sandbox !== undefined ? { sandbox: withComputer(before.task.sandbox, sandbox?.computer) } : {}),
       // effort / model change only what is given (the other stays); inherit_engine drops both
-      ...(inherit_engine ? { engineOverride: null } : engineOverrideFromArgs({ effort, model }, before.task.engineOverride) ? { engineOverride: engineOverrideFromArgs({ effort, model }, before.task.engineOverride) } : {}),
+      ...(inherit_engine ? { engineOverride: null } : engineOverrideFromArgs({ effort, model, profile, next_run_profile }, before.task.engineOverride) ? { engineOverride: engineOverrideFromArgs({ effort, model, profile, next_run_profile }, before.task.engineOverride) } : {}),
     };
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, profile, next_run_profile, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
     const missing = await unknownAgents(deps, [assignTo]);
     if (missing) return fail(missing);
     const r = await apiSend(deps, "PATCH", `/tasks/${enc(id)}`, body);

@@ -87,9 +87,9 @@ const planTask = z.object({
  * model its engineOverride (the mission JSON fields).
  */
 function planTaskToDoc(t: Record<string, unknown>): Record<string, unknown> {
-  const { connectors, connector_tools, allowed_tools, effort, model, ...rest } = t as Record<string, unknown> & Parameters<typeof toolScopeFromArgs>[0] & { effort?: string; model?: string };
+  const { connectors, connector_tools, allowed_tools, effort, model, profile, next_run_profile, ...rest } = t as Record<string, unknown> & Parameters<typeof toolScopeFromArgs>[0] & { effort?: string; model?: string; profile?: string; next_run_profile?: string };
   const scope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
-  const engineOverride = engineOverrideFromArgs({ effort, model }, rest.engineOverride as Parameters<typeof engineOverrideFromArgs>[1]);
+  const engineOverride = engineOverrideFromArgs({ effort, model, profile, next_run_profile }, rest.engineOverride as Parameters<typeof engineOverrideFromArgs>[1]);
   return { ...rest, ...(scope ? { toolScope: scope } : {}), ...(engineOverride ? { engineOverride } : {}) };
 }
 

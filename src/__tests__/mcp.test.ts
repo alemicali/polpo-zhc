@@ -167,6 +167,7 @@ describe("Polpo MCP server", () => {
       "polpo_computer_image_rollback", "polpo_computer_image_build", "polpo_computer_image_builds", "polpo_computer_image_delete", "polpo_computer_image_show",
       "polpo_wabiz_contact", "polpo_wabiz_contact_erase", "polpo_wabiz_status", "polpo_wabiz_events", "polpo_wabiz_templates", "polpo_wabiz_conversation", "polpo_wabiz_send", "polpo_wabiz_send_template", "polpo_wabiz_approval",
       "polpo_harnesses_get", "polpo_harnesses_update", "polpo_harness_sessions_list", "polpo_harness_session_control",
+      "polpo_engines_list", "polpo_engine_gateway_save", "polpo_engine_profile_save", "polpo_engine_delete", "polpo_engine_assign", "polpo_engine_resolve", "polpo_engine_migrate", "polpo_engines_show",
     ]);
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
     expect(byName.polpo_file_write!.annotations).toMatchObject({ destructiveHint: true, title: "Write a file" });
