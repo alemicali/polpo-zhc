@@ -904,9 +904,17 @@ export function agentHarness(agent: { engine?: unknown } | undefined): AgentHarn
  * `daytonaApi` says which Daytona API the instance uses ("v2" computers can run harnesses).
  */
 export function agentEngineProblem(
-  agent: { name?: string; engine?: unknown; defaultComputer?: string },
+  agent: { name?: string; engine?: unknown; defaultComputer?: string; sandbox?: { provider?: string } },
   settings: { harnesses?: unknown; computers?: unknown } | undefined,
-  opts: { daytonaApi?: "v0" | "v2" } = {},
+  opts: {
+    daytonaApi?: "v0" | "v2";
+    /**
+     * Before a run: the run's machine is an ephemeral remote sandbox ("daytona"/"e2b") or not
+     * (false: its computer or this server). Absent (saving an agent): an agent whose own sandbox
+     * provider is "daytona" counts as running on ephemeral machines.
+     */
+    ephemeral?: false | "daytona" | "e2b";
+  } = {},
 ): string | null {
   if (isCliEngineInput(agent.engine)) return cliEngineProblem(agent, settings);
   let engine: AgentHarnessEngine | undefined;
@@ -925,10 +933,18 @@ export function agentEngineProblem(
     if (s && engine.harness !== "opencode" && !engineUpstream(engine) && (s.auth === "bedrock" || s.auth === "vertex")) return `${who}: its own credential (engine.credentialRef) replaces an API key or a gateway key; ${name} uses ${s.auth} here`;
     if (s?.gateway?.authScheme === "none") return `${who}: its own credential (engine.credentialRef) replaces the gateway key, and this gateway sends none (authScheme "none")`;
   }
+  // an ephemeral Daytona machine for this run (a task's sandbox.computer "ephemeral", or the agent's
+  // own sandbox provider "daytona"): made from the runner image and deleted when the run ends
   const computerId = agent.defaultComputer && agent.defaultComputer !== HOST_COMPUTER_ID ? agent.defaultComputer : undefined;
+  const ephemeral = opts.ephemeral !== undefined ? opts.ephemeral : agent.sandbox?.provider === "daytona" && !computerId ? "daytona" : false;
+  if (opts.ephemeral === "e2b") return `${who}: ${name} does not run on E2B sandboxes yet: ask for an ephemeral Daytona v2 machine (sandbox.provider "daytona")`;
+  if (ephemeral) {
+    if (opts.daytonaApi && opts.daytonaApi !== "v2") return `${who}: ${name} on an ephemeral machine needs Daytona v2 (settings.sandbox.providers.daytona.api "v2"), whose VMs run long-lived processes and expose ports`;
+    return null;
+  }
   if (!computerId) {
     if (h.allowHost) return null;
-    return `${who}: ${name} runs inside the agent's computer, and this agent works on this server. Give it a remote computer (defaultComputer), or allow harnesses on this server (settings.harnesses.allowHost: they run with an isolated HOME, never the server's)`;
+    return `${who}: ${name} runs inside the agent's computer, and this agent works on this server. Give it a remote computer (defaultComputer), run its tasks on ephemeral Daytona v2 machines (sandbox.provider "daytona", or a task's sandbox.computer "ephemeral"), or allow harnesses on this server (settings.harnesses.allowHost: they run with an isolated HOME, never the server's)`;
   }
   const computers = Array.isArray(settings?.computers) ? (settings!.computers as ComputerConfig[]) : [];
   const c = computers.find((x) => x?.id === computerId);

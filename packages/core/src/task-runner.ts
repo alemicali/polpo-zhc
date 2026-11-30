@@ -3,8 +3,8 @@ import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { AgentConfig, Task, TaskResult, RunnerConfig } from "./types.js";
 import { agentMemoryScope } from "./memory-store.js";
 import { reachableAgents, resolveAgentLines } from "./agent-lines.js";
-import { tailnetEgressFor } from "./tailnet.js";
-import { agentEgressName, computerContext, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
+import { remoteEgressProblem, tailnetEgressFor } from "./tailnet.js";
+import { agentEgressName, computerContext, ephemeralMachineId, isEphemeralRemoteSandbox, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type EffectiveSandbox, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
 import type { RunRecord } from "./run-store.js";
 import { buildRunContext, finishRunContext, mergeRunContext, upsertTaskRun } from "./run-context.js";
 import { applyTaskEngineOverride, describeTaskEngineOverride, normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
@@ -42,6 +42,8 @@ function pathDirname(p: string): string {
  */
 export class TaskRunner {
   private staleWarned = new Set<string>();
+  /** Tasks already told they wait for an ephemeral machine (settings.sandbox.ephemeralMax): said once. */
+  private ephemeralWaitLogged = new Set<string>();
   /** Last known activity snapshot per taskId, used to diff and emit SSE events */
   private lastActivity = new Map<string, string>();
   /** Tracks files already seen per task to emit incremental file:changed events */
@@ -109,6 +111,58 @@ export class TaskRunner {
       } catch { /* best effort */ }
     }
     return out;
+  }
+
+  /**
+   * The tailnet egress of an ephemeral remote machine (a Daytona/E2B sandbox made for this run):
+   * the egress its sandbox asked for (task → mission → agent), else the agent's browserEgress. The
+   * VM joins the tailnet as a remote computer does, under a node name of its own (`eph-<run>`).
+   * Undefined when the run is not on an ephemeral machine, asks for no egress, or the proxy cannot
+   * be reached from a VM (said in the log: the browser then goes out from the VM).
+   */
+  private ephemeralEgress(sandbox: EffectiveSandbox, agent: AgentConfig, runId: string, taskId: string): ReturnType<typeof tailnetEgressFor> {
+    if (!isEphemeralRemoteSandbox(sandbox)) return undefined;
+    const name = sandbox.egress ?? agent.browserEgress;
+    if (!name) return undefined;
+    const settings = this.ctx.config.settings;
+    const machine = { id: ephemeralMachineId(runId), kind: sandbox.provider, egress: name };
+    const egress = tailnetEgressFor(machine, settings, this.ctx.config.project);
+    if (!egress) {
+      const why = remoteEgressProblem(name, settings.egressProxies?.[name], settings) ?? "the proxy cannot be used from a VM";
+      this.ctx.emitter.emit("log", { level: "warn", message: `[${taskId}] Egress "${name}" not applied to the ephemeral ${sandbox.provider} machine: ${why}` });
+    }
+    return egress;
+  }
+
+  /**
+   * settings.sandbox.ephemeralMax: the instance already runs that many ephemeral remote machines
+   * and this task would make one more (its sandbox resolved as the run would). Only read when the
+   * cap is set.
+   */
+  private async ephemeralCapReached(task: Task, agent: AgentConfig): Promise<{ max: number; running: number } | undefined> {
+    const instance = normalizeSandboxSettings(this.ctx.config.settings.sandbox);
+    const max = instance?.ephemeralMax;
+    if (max === undefined) return undefined;
+    let mission: SandboxSettings | undefined;
+    let own: SandboxSettings | undefined = normalizeTaskSandbox(task.sandbox);
+    if (task.missionId || task.group) {
+      try {
+        const m = task.missionId ? await this.ctx.registry.getMission?.(task.missionId) : await this.ctx.registry.getMissionByName?.(task.group!);
+        const doc = m?.data ? JSON.parse(m.data) as { sandbox?: unknown; tasks?: Array<{ title?: string; sandbox?: unknown }> } : undefined;
+        mission = normalizeSandboxSettings(doc?.sandbox);
+        own ??= normalizeTaskSandbox(doc?.tasks?.find((t) => t.title === task.title)?.sandbox);
+      } catch { /* no mission sandbox */ }
+    }
+    let sandbox: EffectiveSandbox;
+    try {
+      sandbox = resolveSandbox(
+        { instance, agent: normalizeSandboxSettings(agent.sandbox), mission, task: own },
+        { scope: "task", agentTools: agent.allowedTools, available: this.ctx.sandboxProviders?.(), computers: computerContext(agent, this.ctx.config.settings) },
+      );
+    } catch { return undefined; }
+    if (!isEphemeralRemoteSandbox(sandbox)) return undefined;
+    const running = (await this.ctx.runStore.getActiveRuns()).filter((r) => isEphemeralRemoteSandbox(r.config?.sandbox)).length;
+    return running >= max ? { max, running } : undefined;
   }
 
   private async agentLinesFor(agentName: string): Promise<Pick<RunnerConfig, "agentLines">> {
@@ -733,6 +787,16 @@ export class TaskRunner {
       }
     }
 
+    // settings.sandbox.ephemeralMax: an ephemeral remote machine over the cap waits (stays pending)
+    const cap = await this.ephemeralCapReached(task, agent).catch(() => undefined);
+    if (cap) {
+      if (this.ephemeralWaitLogged.has(task.id)) return;
+      this.ephemeralWaitLogged.add(task.id);
+      this.ctx.emitter.emit("log", { level: "info", message: `[${task.id}] Waiting: ${cap.running} ephemeral machines already running (settings.sandbox.ephemeralMax ${cap.max})` });
+      return;
+    }
+    this.ephemeralWaitLogged.delete(task.id);
+
     // Run before:task:spawn hook (sync — tick loop is synchronous)
     const hookResult = this.ctx.hooks.runBeforeSync("task:spawn", { task, agent });
     if (hookResult.cancelled) {
@@ -910,9 +974,12 @@ export class TaskRunner {
       }
     }
 
-    // the browser's egress proxy: a remote computer's (through Tailscale in its VM), else the
-    // agent's own, else its host computer's
-    const remoteEgress = tailnetEgressFor(sandbox.computer, this.ctx.config.settings, this.ctx.config.project);
+    // the browser's egress proxy: a remote computer's (through Tailscale in its VM), an ephemeral
+    // remote machine's (the task's, mission's or agent's sandbox.egress, else the agent's
+    // browserEgress: its VM joins the tailnet the same way), else the agent's own, else its host
+    // computer's
+    const remoteEgress = tailnetEgressFor(sandbox.computer, this.ctx.config.settings, this.ctx.config.project)
+      ?? this.ephemeralEgress(sandbox, agent, runId, task.id);
     const egressName = remoteEgress ? undefined : agentEgressName(agent, this.ctx.config.settings);
     const runnerConfig: RunnerConfig = {
       runId,

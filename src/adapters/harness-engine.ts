@@ -22,14 +22,15 @@
  */
 import { join } from "node:path";
 import {
-  agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, HARNESS_NAMES, harnessesSettingsOf, harnessSettingsForEngine, isRemoteComputer, loopGuardStepsOf,
+  agentEngineProblem, agentHarness, buildAgentSystemPrompt, DEPENDENCY_RESULTS_TOOL, EPHEMERAL_RUN_LABEL, ephemeralMachineId, effectiveLifecycle, HARNESS_NAMES, harnessesSettingsOf, harnessSettingsForEngine,
+  isEphemeralRemoteSandbox, isRemoteComputer, loopGuardStepsOf,
   type AgentHarnessEngine, type PolpoSettings, type VaultRef,
 } from "@polpo-ai/core";
 import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
 import type { AgentConfig, Task, TaskResult } from "../core/types.js";
 import type { AgentHandle, SpawnContext } from "../core/adapter.js";
 import { loadPolpoConfig } from "../core/config.js";
-import { createWorkspace, isRemoteWorkspace, WorkspaceShell } from "../sandbox/manager.js";
+import { createWorkspace, isRemoteWorkspace, tailnetCommandEnv, WorkspaceShell } from "../sandbox/manager.js";
 import { RemoteWorkspace } from "../sandbox/remote.js";
 import { WorkspaceFileSystem } from "../sandbox/workspace-fs.js";
 import { loadAgentSkills, type LoadedSkill } from "../llm/skills.js";
@@ -40,6 +41,7 @@ import { captureCodexAuth, codexAuthSecrets, codexChatgptHome, hostHarnessHome, 
 import { classifyHarnessError, harnessTurnFailure, type HarnessFailure, type HarnessTurnOutcome } from "../harness/errors.js";
 import { harnessRelayPublicUrl, openRelayLease, type HarnessRelayLease, type RelayLeaseOptions } from "../harness/relay.js";
 import { toHarnessHostTools } from "../harness/host-tools.js";
+import { tailnetCommandProxyEnv, tailnetEgress } from "../sandbox/tailnet-egress.js";
 import { liveHarnessSessions, type HarnessSuspendMode } from "../harness/live-sessions.js";
 import {
   createHarnessSandboxSession, freeHostPort, freeMachinePort, hostHarnessMachine, remoteHarnessMachine, type HarnessCredentialBroker, type HarnessMachine,
@@ -70,6 +72,8 @@ export interface HarnessEngineDeps {
   settings?: () => PolpoSettings | undefined;
   /** The machine the runtime runs on (tests inject one; default from the run's sandbox). */
   openMachine?: (o: { agent: AgentConfig; cwd: string; ctx: SpawnContext; settings: PolpoSettings | undefined; workspace?: import("@polpo-ai/core/sandbox").Workspace }) => Promise<OpenedMachine>;
+  /** Creates the run's workspace (tests inject a fake remote provider; default: the sandbox manager's). */
+  createWorkspace?: typeof createWorkspace;
   /** Token usage sink (default: the project's token usage store). */
   recordUsage?: (r: TokenUsageRecord) => Promise<void>;
   store?: HarnessSessionStore;
@@ -176,6 +180,11 @@ export interface OpenedMachine {
   remoteId?: () => string | undefined;
   /** This server's isolated HOME (host machines). */
   home?: string;
+  /**
+   * An ephemeral machine: made for this run from the runner image, deleted when the run ends
+   * (`computerId` is its `eph-<run>` id). Its harness session is never resumed by another run.
+   */
+  ephemeral?: { provider: "daytona" | "e2b" };
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "skill";
@@ -217,32 +226,114 @@ function stringify(v: unknown, max = 2000): string {
   try { return JSON.stringify(v).slice(0, max); } catch { return String(v).slice(0, max); }
 }
 
-/** The default machine: the agent's remote computer (Daytona v2), or this server with an isolated HOME. */
+/** Wall clock of an ephemeral harness machine without a task time limit (a safety net: the run deletes it). */
+export const EPHEMERAL_HARNESS_LIFETIME_MINUTES = 12 * 60;
+
+/**
+ * The sandbox an ephemeral harness machine is acquired with: a fresh VM (never one another run
+ * released into the pool) that is destroyed when the run releases it, whatever the lifecycle
+ * settings say for Polpo's own engine.
+ */
+export function ephemeralRunSandbox(sandbox: import("@polpo-ai/core/sandbox").EffectiveSandbox): import("@polpo-ai/core/sandbox").EffectiveSandbox {
+  return { ...sandbox, isolation: "fresh", lifecycle: { ...(sandbox.lifecycle ?? effectiveLifecycle(undefined)), onRelease: "destroy" } };
+}
+
+/** The provider labels of an ephemeral harness machine (besides polpo-instance / polpo-agent / polpo-scope). */
+export function ephemeralRunLabels(runId: string | undefined, harness: string): Record<string, string> {
+  return {
+    [EPHEMERAL_RUN_LABEL]: (runId ?? "").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 63) || "-",
+    "polpo-ephemeral": "1",
+    "polpo-harness": harness,
+  };
+}
+
+/** An ephemeral machine's size as the run context records it (the compute estimate uses it). */
+function ephemeralSize(sandbox: import("@polpo-ai/core/sandbox").EffectiveSandbox | undefined): { cpus?: number; memoryMb?: number } {
+  const r = sandbox?.resources;
+  return { ...(r?.cpus ? { cpus: r.cpus } : {}), ...(r?.memoryMb ? { memoryMb: r.memoryMb } : {}) };
+}
+
+/** The host name of a URL (undefined when there is none or it cannot be read). */
+function hostOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try { return new URL(url).hostname || undefined; } catch { return undefined; }
+}
+
+/**
+ * After an ephemeral machine's workspace was released: its state (destroyed, or "leaked" when the
+ * release did not delete it: the reaper deletes it later, found by its labels) and compute time on
+ * the run context, the tailnet node forgotten, the harness session marked not resumable.
+ */
+export async function finishEphemeralMachine(
+  opened: OpenedMachine,
+  workspace: import("@polpo-ai/core/sandbox").Workspace | undefined,
+  o: { activity: { runContext?: import("@polpo-ai/core").RunContextRuntime }; store: HarnessSessionStore; key: string; transcript: (e: Record<string, unknown>) => void },
+): Promise<void> {
+  const ws = workspace instanceof RemoteWorkspace ? workspace : undefined;
+  const outcome = ws?.releaseOutcome;
+  const remoteId = opened.remoteId?.();
+  // a workspace that never got a VM (the create failed) left nothing behind
+  const state = !remoteId || outcome === "destroyed" ? "destroyed" as const : "leaked" as const;
+  const runningMs = ws?.runningTimeMs;
+  o.activity.runContext = {
+    ...o.activity.runContext,
+    machine: { ...o.activity.runContext?.machine, state, ...(runningMs ? { runningMs } : {}) },
+  };
+  if (remoteId) {
+    o.transcript({
+      type: "log",
+      message: state === "destroyed"
+        ? `Ephemeral machine ${remoteId} deleted${runningMs ? ` (it ran ${Math.max(1, Math.round(runningMs / 60_000))} min)` : ""}`
+        : `Ephemeral machine ${remoteId} could not be deleted now: the server deletes it shortly (it carries this run's labels)`,
+    });
+  }
+  tailnetEgress.forget(opened.computerId);
+  await o.store.forgetResumeState(o.key).catch(() => undefined);
+  await o.store.update(o.key, (cur) => (cur ? { ...cur, resumable: false, pid: undefined, ...(cur.state === "error" ? {} : { state: "stopped" as const }) } : null)).catch(() => undefined);
+}
+
+/** An ephemeral harness machine's wall clock: the task's time limit plus a margin, else EPHEMERAL_HARNESS_LIFETIME_MINUTES. */
+export function ephemeralLifetimeMinutes(maxDurationMs: number | undefined): number {
+  return maxDurationMs && maxDurationMs > 0 ? Math.ceil(maxDurationMs / 60_000) + 15 : EPHEMERAL_HARNESS_LIFETIME_MINUTES;
+}
+
+/**
+ * The default machine: the agent's remote computer (Daytona v2), an ephemeral Daytona v2 machine
+ * made for this run (the task's sandbox.computer "ephemeral" or sandbox.provider "daytona": the
+ * run's workspace creates it from the runner image and deletes it when the run ends), or this
+ * server with an isolated HOME.
+ */
 async function defaultOpenMachine(o: { agent: AgentConfig; cwd: string; ctx: SpawnContext; settings: PolpoSettings | undefined; workspace?: import("@polpo-ai/core/sandbox").Workspace }): Promise<OpenedMachine> {
   const computer = o.ctx.sandbox?.computer;
-  if (computer && isRemoteComputer(computer)) {
-    if (computer.kind !== "daytona") throw new Error(`${computer.kind} computers cannot run agent harnesses yet (computer "${computer.id}"): use a Daytona v2 computer`);
+  const ephemeral = isEphemeralRemoteSandbox(o.ctx.sandbox) ? o.ctx.sandbox!.provider as "daytona" | "e2b" : undefined;
+  if ((computer && isRemoteComputer(computer)) || ephemeral) {
+    const id = computer?.id ?? ephemeralMachineId(o.ctx.runId ?? "run");
+    const what = computer ? `Computer "${computer.id}"` : `The ephemeral ${ephemeral === "daytona" ? "Daytona" : "E2B"} machine`;
+    if (computer && computer.kind !== "daytona") throw new Error(`${computer.kind} computers cannot run agent harnesses yet (computer "${computer.id}"): use a Daytona v2 computer`);
+    if (ephemeral === "e2b") throw new Error(`Agent harnesses do not run on ephemeral E2B sandboxes yet: ask for an ephemeral Daytona v2 machine (sandbox.provider "daytona")`);
     const ws = o.workspace;
-    if (!(ws instanceof RemoteWorkspace)) throw new Error(`Computer "${computer.id}" is not reachable from this server (no Daytona API key here?)`);
+    if (!(ws instanceof RemoteWorkspace)) throw new Error(`${what} is not reachable from this server (no Daytona API key here?)`);
+    // an ephemeral machine is created here (runner image, volumes mounted, working directory made)
     const driver = await ws.driver();
     if (!driver.spawn || !driver.portEndpoint) {
-      throw new Error(`Computer "${computer.id}" runs on Daytona v0: agent harnesses need Daytona v2 (settings.sandbox.providers.daytona.api "v2"), whose VMs run long-lived processes and expose ports`);
+      throw new Error(`${what} runs on Daytona v0: agent harnesses need Daytona v2 (settings.sandbox.providers.daytona.api "v2"), whose VMs run long-lived processes and expose ports`);
     }
     // the session works in the run's working directory, in the VM
     await driver.exec(`mkdir -p '${o.cwd.replace(/'/g, `'\\''`)}'`, {});
     return {
       machine: remoteHarnessMachine({
-        driver: () => ws.driver(), workDir: o.cwd, label: computer.id, portTtlSeconds: PORT_TTL_SECONDS,
+        driver: () => ws.driver(), workDir: o.cwd, label: id, portTtlSeconds: PORT_TTL_SECONDS,
         // a provider that rewrites outbound requests itself brokers the credential natively
         nativeTransformations: !!driver.requestTransformations,
       }),
-      computerId: computer.id,
+      computerId: id,
       hold: () => driver.hold?.() ?? (() => {}),
       remoteId: () => ws.remoteId,
+      ...(ephemeral ? { ephemeral: { provider: ephemeral } } : {}),
     };
   }
   if (!harnessesSettingsOf(o.settings)?.allowHost) {
-    throw new Error(`Agent "${o.agent.name}" works on this server: agent harnesses run there only with settings.harnesses.allowHost (with an isolated HOME). Give it a Daytona v2 computer instead.`);
+    throw new Error(`Agent "${o.agent.name}" works on this server: agent harnesses run there only with settings.harnesses.allowHost (with an isolated HOME). Give it a Daytona v2 computer, or run the task on an ephemeral Daytona v2 machine (sandbox.computer "ephemeral" with sandbox.provider "daytona").`);
   }
   const polpoDir = o.ctx.polpoDir;
   // never the server's HOME: the runtime's config, credentials cache and bootstrap live here
@@ -448,7 +539,9 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       const engine = agentHarness(agentConfig);
       if (!engine) throw new Error(`Agent "${agentConfig.name}" has no harness engine`);
       const daytonaApi = daytonaApiVersion((settings?.sandbox as any)?.providers?.daytona) as "v0" | "v2";
-      const problem = agentEngineProblem(agentConfig, settings as any, { daytonaApi });
+      // an ephemeral machine (a Daytona v2 VM made for this run) stands for the agent's computer
+      const ephemeralRun = isEphemeralRemoteSandbox(ctx.sandbox) ? ctx.sandbox!.provider as "daytona" | "e2b" : undefined;
+      const problem = agentEngineProblem(agentConfig, settings as any, { daytonaApi, ephemeral: ephemeralRun ?? false });
       if (problem) throw new Error(problem);
       const name = HARNESS_NAMES[engine.harness];
       harnessName = name;
@@ -456,8 +549,16 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       // ── where it runs, and the agent's Polpo tools (run here) ──
       const outputDir = ctx.outputDir;
       const remoteRun = ctx.sandbox?.provider === "daytona" || ctx.sandbox?.provider === "e2b";
-      const makeWorkspace = () => ctx.sandbox && !deps.openMachine
-        ? createWorkspace(ctx.sandbox, {
+      // an ephemeral machine is this run's alone: a fresh VM (never one another run released),
+      // deleted when the run ends however it ends; labelled with the run, so the server's reaper
+      // deletes it if this process dies first; its wall clock covers the task's time limit
+      const runSandbox = ctx.sandbox && ephemeralRun ? ephemeralRunSandbox(ctx.sandbox) : ctx.sandbox;
+      const makeWorkspace = () => runSandbox && !deps.openMachine
+        ? (deps.createWorkspace ?? createWorkspace)(runSandbox, {
+            ...(ephemeralRun ? {
+              labels: ephemeralRunLabels(ctx.runId, engine.harness),
+              lifetimeMinutes: ephemeralLifetimeMinutes(task.maxDuration),
+            } : {}),
             root: cwd,
             writable: [...(outputDir ? [outputDir] : [])],
             readable: [join(polpoDir, "skills")],
@@ -481,7 +582,12 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         }
         return (deps.openMachine ?? defaultOpenMachine)({ agent: agentConfig, cwd, ctx, settings, workspace });
       });
-      const shell = workspace ? new WorkspaceShell(workspace) : undefined;
+      // egressScope "all": Polpo's own commands in the machine (run_with_vault…) go out through the proxy too
+      const shell = workspace
+        ? new WorkspaceShell(workspace, ctx.browserEgress?.tailnet && ctx.sandbox?.egressScope === "all" && isRemoteWorkspace(workspace)
+          ? tailnetCommandEnv(workspace, { name: ctx.browserEgress.name, tailnet: ctx.browserEgress.tailnet })
+          : undefined)
+        : undefined;
       const remoteFs = isRemoteWorkspace(workspace) ? new WorkspaceFileSystem(workspace!) : undefined;
       const machine = opened.machine;
 
@@ -553,7 +659,24 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       activity.runContext = {
         ...(creds.model ? { model: creds.model } : {}),
         ...(opened.remoteId?.() ? { remoteId: opened.remoteId!() } : {}),
+        ...(opened.ephemeral ? { machine: { state: "running" as const, ...ephemeralSize(runSandbox) } } : {}),
       };
+      if (opened.ephemeral) {
+        transcript({ type: "log", message: `${name} runs on an ephemeral ${opened.ephemeral.provider === "daytona" ? "Daytona" : "E2B"} machine ${opened.remoteId?.() ?? opened.computerId}, made for this run and deleted when it ends` });
+      }
+
+      // ── egressScope "all": the commands go out through the egress proxy as well ──
+      // (the tailnet the browser uses; the model relay and the model's API stay direct)
+      let proxyEnv: Record<string, string> | undefined;
+      const tailnet = ctx.browserEgress?.tailnet;
+      if (tailnet && ctx.sandbox?.egressScope === "all" && opened.computerId !== "host") {
+        const st = await tailnetEgress.ensure(machine, tailnet);
+        if (!(st.tailnet === "up" && st.proxyReachable)) {
+          throw new Error(`The task asks for all its traffic through the egress proxy "${ctx.browserEgress!.name}" (sandbox.egressScope "all"), and the proxy is not reachable from the machine${st.error ? `: ${scrub(st.error)}` : ""}`);
+        }
+        proxyEnv = tailnetCommandProxyEnv([hostOf(lease?.baseUrl), hostOf(resolved.route?.upstream), hostOf((deps.publicUrl ?? harnessRelayPublicUrl)())]);
+        transcript({ type: "log", message: `${name}: commands go out through the egress proxy "${ctx.browserEgress!.name}" (via Tailscale${st.node ? `, node ${st.node}` : ""})` });
+      }
 
       // ── the machine: pnpm for the bootstrap, credential files ──
       const pnpm = await whileUnavailable("preparing the computer", () => machine.exec(ENSURE_PNPM, {}));
@@ -611,8 +734,17 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       // a chat resumes its conversation turn after turn; a task only for a continuation
       // only a session of this same harness: a task moved to an agent on another harness (or an agent
       // switched harness) starts a new conversation, since one harness can't resume another's state
+      // and only on the same machine: an ephemeral machine was deleted with its run (the conversation
+      // went with it), a run on an ephemeral machine has a VM of its own, and another computer has
+      // none of the old one's state: a new machine means a new session
+      const machineChange = prior && (prior.ephemeral || opened.ephemeral || prior.computerId !== opened.computerId)
+        ? (prior.ephemeral ? `the ephemeral machine ${prior.computerId} of the previous run was deleted` : opened.ephemeral ? `this run has an ephemeral machine of its own (${opened.computerId})` : `the previous run was on ${prior.computerId}, this one on ${opened.computerId}`)
+        : undefined;
       const wantResume = (chat ? true : !!ctx.continuation) && !!prior?.sessionId && !!prior?.resumable
-        && (!prior.harness || prior.harness === engine.harness);
+        && (!prior.harness || prior.harness === engine.harness) && !machineChange;
+      if (machineChange && (chat || ctx.continuation) && prior?.sessionId) {
+        transcript({ type: "log", message: `${name}: a new session on a new machine (${machineChange}), not a resumed one` });
+      }
       let resumeFrom: HarnessResumeState | undefined = wantResume ? await store.loadResumeState(key) : undefined;
       if (!wantResume && prior) {
         // a new run of the task (not a continuation): a new conversation
@@ -624,17 +756,23 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       const port = resumeFrom && prior?.bridgePort && prior.state === "detached"
         ? prior.bridgePort
         : opened.computerId === "host" ? await freeHostPort() : await freeMachinePort(machine);
-      const sandbox: HarnessSandbox = createHarnessSandboxSession(machine, {
-        port, ...(broker ? { broker } : {}),
+      const spawnEnv: Record<string, string> = {
         // OpenCode's bridge builds a provider from these variables when the computer has them: blank
         // them, so its config is Polpo's (the chosen provider and credential) and nothing else
-        ...(engine.harness === "opencode" ? { spawnEnv: OPENCODE_BLANK_ENV } : {}),
+        ...(engine.harness === "opencode" ? OPENCODE_BLANK_ENV : {}),
         // Codex signed in with ChatGPT: its own CODEX_HOME (auth.json there), per agent
-        ...(codexChatgpt ? { spawnEnv: { CODEX_HOME: codexChatgpt.home } } : {}),
+        ...(codexChatgpt ? { CODEX_HOME: codexChatgpt.home } : {}),
+        // egressScope "all": the runtime's commands go out through the egress proxy
+        ...(proxyEnv ?? {}),
+      };
+      const sandbox: HarnessSandbox = createHarnessSandboxSession(machine, {
+        port, ...(broker ? { broker } : {}),
+        ...(Object.keys(spawnEnv).length ? { spawnEnv } : {}),
       });
       const now = () => new Date().toISOString();
       const status = (patch: Partial<HarnessSessionStatus>) => store.update(key, (cur) => ({
         key, agent: agentConfig.name, harness: engine.harness, computerId: opened!.computerId,
+        ...(opened!.ephemeral ? { ephemeral: { provider: opened!.ephemeral.provider, ...(ctx.runId ? { runId: ctx.runId } : {}) } } : {}),
         ...(chat ? { scope: "chat", chatSessionId: chat.chatSessionId } : { scope: "task", taskId: task.id }),
         state: "starting", resumable: false, turns: 0, costUsd: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, createdAt: now(), updatedAt: now(),
         ...(cur ?? {}),
@@ -1058,6 +1196,9 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       opened?.machine.close();
       for (const c of toolsetCleanup) await c().catch(() => undefined);
       await workspace?.dispose().catch(() => undefined);
+      // an ephemeral machine was deleted with the workspace: its compute time, its state, and a
+      // session nothing can resume any more
+      if (opened?.ephemeral) await finishEphemeralMachine(opened, workspace, { activity, store, key, transcript }).catch(() => undefined);
     }
   })();
 

@@ -15,6 +15,7 @@ import {
   type ComputerContext,
   type ComputerConfig,
   normalizeSandboxSettings,
+  type TailnetEgressRef,
   daytonaApiVersion,
 } from "@polpo-ai/core/sandbox";
 import { classifyAllowEntries, daytonaNetworkParams, e2bNetworkOpts, SandboxNetworkConfigError } from "./remote-adapters.js";
@@ -25,6 +26,7 @@ import { DockerWorkspace, dockerAvailable } from "./docker.js";
 import { BwrapWorkspace, LocalWorkspace, bwrapAvailable, type HostWorkspaceOptions } from "./workspaces.js";
 import { configuredRemoteProviders } from "./remote-providers.js";
 import { createRemoteWorkspace, type RemoteWorkspaceOptions } from "./remote.js";
+import { tailnetCommandProxyEnv, tailnetEgress } from "./tailnet-egress.js";
 
 /** Providers this machine can run right now. */
 export function availableProviders(): Set<SandboxProviderId> {
@@ -53,6 +55,9 @@ export interface WorkspaceRequest {
   pool?: RemoteWorkspaceOptions["pool"];
   /** Remote sandboxes in chats: bring changed files back after every command. */
   syncEachExec?: boolean;
+  /** Remote sandboxes: extra provider labels, and the wall-clock lifetime of a machine it creates (minutes). */
+  labels?: RemoteWorkspaceOptions["labels"];
+  lifetimeMinutes?: number;
   /** Remote sandboxes: suspend after this long without tools (default: by provider). */
   idleSuspendMs?: number;
 }
@@ -103,6 +108,7 @@ export function createWorkspace(sandbox: EffectiveSandbox, req: Omit<WorkspaceRe
     return createRemoteWorkspace(sandbox.provider, {
       root: req.root, writable: req.writable, readable: req.readable, volumes: req.volumes, sandbox, onEvent: req.onRemoteEvent,
       pool: req.pool, syncEachExec: req.syncEachExec, idleSuspendMs: req.idleSuspendMs,
+      ...(req.labels ? { labels: req.labels } : {}), ...(req.lifetimeMinutes ? { lifetimeMinutes: req.lifetimeMinutes } : {}),
     });
   }
   // A provider that is not available here falls back to bubblewrap on this server. For a remote
@@ -114,15 +120,49 @@ export function createWorkspace(sandbox: EffectiveSandbox, req: Omit<WorkspaceRe
   throw new Error(`Sandbox provider "${sandbox.provider}" is not available on this server`);
 }
 
+/**
+ * sandbox.egressScope "all" on a remote machine with a tailnet egress: the environment that sends
+ * its commands through the egress proxy, once the machine is in the tailnet and the proxy answers
+ * (throws, saying why, when it does not).
+ */
+export function tailnetCommandEnv(workspace: Workspace, egress: { name: string; tailnet: TailnetEgressRef }, direct: ReadonlyArray<string | undefined> = []): () => Promise<Record<string, string>> {
+  return async () => {
+    const host = {
+      exec: async (command: string, o: { timeoutMs?: number; env?: Record<string, string> } = {}) => workspace.exec(command, { timeoutMs: o.timeoutMs ?? 30_000, ...(o.env ? { env: o.env } : {}) }),
+      writeFile: (path: string, data: Uint8Array) => workspace.writeFile(path, data, { mode: 0o600 }),
+    };
+    const st = await tailnetEgress.ensure(host, egress.tailnet);
+    if (!(st.tailnet === "up" && st.proxyReachable)) {
+      throw new Error(`This task sends all its traffic through the egress proxy "${egress.name}" (sandbox.egressScope "all"), and the proxy is not reachable from the machine${st.error ? `: ${st.error}` : ""}. The command was not run.`);
+    }
+    return tailnetCommandProxyEnv(direct);
+  };
+}
+
 /** The Shell the system tools use (bash, grep, glob), running inside a workspace. */
 export class WorkspaceShell implements Shell {
-  constructor(private readonly workspace: Workspace) {}
+  private env?: Promise<Record<string, string> | undefined>;
+  /**
+   * `commandEnv`: variables every command gets (asked once, on the first command), e.g. the egress
+   * proxy for sandbox.egressScope "all". When it throws, the commands fail saying why instead of
+   * going out another way.
+   */
+  constructor(private readonly workspace: Workspace, private readonly commandEnv?: () => Promise<Record<string, string> | undefined>) {}
   /** Remote VM: the browser and other programs next to the files run through this shell. */
   async isRemote(): Promise<boolean> {
     return isRemoteWorkspace(this.workspace);
   }
   async execute(command: string, options: ShellOptions = {}): Promise<ShellResult> {
-    const result = await this.workspace.exec(command, { cwd: options.cwd, env: options.env, timeoutMs: options.timeout, signal: options.signal });
+    let base: Record<string, string> | undefined;
+    if (this.commandEnv) {
+      this.env ??= this.commandEnv();
+      try { base = await this.env; } catch (err) {
+        this.env = undefined; // tried again on the next command
+        return { stdout: "", stderr: (err as Error)?.message ?? String(err), exitCode: 1 };
+      }
+    }
+    const env = base ? { ...base, ...(options.env ?? {}) } : options.env;
+    const result = await this.workspace.exec(command, { cwd: options.cwd, env, timeoutMs: options.timeout, signal: options.signal });
     return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, ...(result.timedOut ? { timedOut: true } : {}) };
   }
 }

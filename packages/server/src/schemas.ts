@@ -57,6 +57,19 @@ export const TaskToolScopeSchema = z.object({
 export const TaskSandboxSchema = z.object({
   computer: z.string().min(1).optional()
     .openapi({ description: "One of the assigned agent's computers (its `computers`, its `defaultComputer`, or \"host\" for this server), or \"ephemeral\" for a fresh sandbox. Absent: the agent's default computer. Any other id: 400 INVALID_COMPUTER." }),
+  provider: z.enum(["local", "bwrap", "docker", "daytona", "e2b"]).optional()
+    .openapi({ description: "The sandbox provider (with computer \"ephemeral\": the machine made for each run and deleted when it ends). \"daytona\" on Daytona v2: agent harnesses (Claude Code, Codex, OpenCode) run there too." }),
+  resources: z.object({
+    cpus: z.number().positive().optional(), memoryMb: z.number().positive().optional(), diskMb: z.number().positive().optional(), timeoutMin: z.number().positive().optional(),
+  }).optional().openapi({ description: "An ephemeral machine's size (within what the agent and the instance allow)." }),
+  volumes: z.array(z.object({ name: z.string().min(1), access: z.enum(["read-only", "read-write"]).optional() }).passthrough()).optional()
+    .openapi({ description: "Volumes attached at /volumes/<name> (each must be granted to the agent on its storage entry)." }),
+  egress: z.string().min(1).max(64).optional()
+    .openapi({ description: "An egress proxy name (settings.egressProxies) an ephemeral remote machine goes out through: the VM joins the tailnet (settings.tailscale). Absent: the agent's browserEgress." }),
+  egressScope: z.enum(["browser", "all"]).optional()
+    .openapi({ description: "What goes through the egress proxy on a remote machine: \"browser\" (default) or \"all\" (also the commands: HTTP_PROXY / HTTPS_PROXY / ALL_PROXY)." }),
+  imageRef: z.object({ image: z.string().min(1), version: z.string().optional() }).optional()
+    .openapi({ description: "A computer image from the registry an ephemeral machine is created from (absent: the runner image)." }),
 }).passthrough().openapi("TaskSandbox");
 
 /**

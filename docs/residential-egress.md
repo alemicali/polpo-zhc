@@ -209,6 +209,38 @@ Refused, with the reason, unless `settings.tailscale` is set, the proxy is SOCKS
 for remote computers yet. The VM needs to reach Tailscale's coordination and DERP servers: use network
 `open` (an allowlist would have to include Tailscale's hosts, which are not stable names).
 
+### Ephemeral machines
+
+A task on an **ephemeral** remote machine (`sandbox.computer: "ephemeral"` with `sandbox.provider`
+`"daytona"` or `"e2b"`: a VM made for the run and deleted at its end) goes out through an egress
+proxy too, with the same requirements as a computer (settings.tailscale, a SOCKS5 proxy on a tailnet
+address):
+
+```json
+"sandbox": { "computer": "ephemeral", "provider": "daytona", "egress": "home", "egressScope": "browser" }
+```
+
+| Field | Levels | Meaning |
+|---|---|---|
+| `egress` | task → mission → agent sandbox | the proxy name in `settings.egressProxies`; absent: the agent's `browserEgress` (none: direct from the VM) |
+| `egressScope` | task → mission → agent sandbox | `"browser"` (default): only Polpo's browser goes through the proxy; `"all"`: the commands too |
+
+The VM joins the tailnet as an ephemeral node of its own (`<prefix>-<project>-eph-<run>`), which
+leaves the tailnet when the VM is deleted. A proxy that cannot be used from a VM (no
+`settings.tailscale`, not SOCKS5, not a tailnet address) is said in the server log and the browser
+goes out directly from the VM.
+
+With `egressScope: "all"` the run's commands (the harness runtime's, and Polpo's own commands in
+the VM such as `run_with_vault`; on Polpo's engine its `bash`) get `HTTP_PROXY`, `HTTPS_PROXY` and
+`ALL_PROXY` (and the lower-case names) set to `socks5h://127.0.0.1:1081`, the tailnet forwarder,
+with `NO_PROXY` for the machine itself and the model relay / the model's API (model calls never go
+through the home connection). Programs that honour these variables (curl, wget, git, pip, Python
+`requests` with SOCKS support…) go out through the proxy; others, and Node's built-in `fetch`, go
+out directly. If the proxy does not answer from the VM the run fails (harness) or the command is
+not run (Polpo's engine), saying why: a task that asks for all its traffic through home never
+goes out another way silently. `egressScope` also applies on a declared remote computer with an
+`egress`.
+
 ### Status
 
 - `GET /api/v1/computers/nina/egress`: `tailnet` (`up`, `down`, `starting`, or `off` when the computer is

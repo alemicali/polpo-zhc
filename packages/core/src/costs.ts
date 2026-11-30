@@ -79,7 +79,7 @@ export interface CostEntry {
 /** What a run must carry to be priced (Task.runs entries; the SDK's TaskRunContext fits too). */
 export type CostRunInput = Pick<TaskRunContext, "runId" | "startedAt" | "endedAt" | "status" | "agent" | "engine" | "model" | "cost" | "profile"> & {
   auth?: { kind: string; provider?: string };
-  computer?: { id: string };
+  computer?: { id: string; kind?: string; provider?: string; runningMs?: number; cpus?: number; memoryMb?: number };
   gateway?: { id: string; label?: string };
 };
 
@@ -792,6 +792,54 @@ export function computerCostEstimates(
     });
   }
   return out.sort((a, b) => b.usd - a.usd || b.lifetimeUsd - a.lifetimeUsd);
+}
+
+/** The row id of the ephemeral machines of a provider in the compute estimates ("ephemeral-daytona"). */
+export const ephemeralComputeId = (provider: string): string => `ephemeral-${provider}`;
+
+/**
+ * Compute estimates of the ephemeral machines (a Daytona/E2B sandbox made for one task run): one
+ * row per provider, from the runs' recorded compute time (RunComputerContext.runningMs) at the
+ * provider's rate for each run's size (settings.costs.computerHourlyUsd["ephemeral-daytona"] wins).
+ * A run counts on the day it ended. Its own `computerHourlyUsd` id is ephemeralComputeId(provider).
+ */
+export function ephemeralComputeEstimates(
+  tasks: CostTaskInput[],
+  range: Pick<CostRange, "from" | "to">,
+  settings?: CostSettings,
+): ComputerCostEstimate[] {
+  const rows = new Map<string, ComputerCostEstimate>();
+  for (const task of tasks) {
+    for (const run of task.runs ?? []) {
+      const c = run.computer;
+      if (c?.kind !== "ephemeral" || !(c.provider === "daytona" || c.provider === "e2b") || !(fin(c.runningMs) > 0)) continue;
+      const id = ephemeralComputeId(c.provider);
+      const rate = computerHourlyRate({ id, kind: c.provider, resources: { ...(c.cpus ? { cpus: c.cpus } : {}), ...(c.memoryMb ? { memoryMb: c.memoryMb } : {}) } }, settings);
+      if (!rate) continue;
+      const hours = fin(c.runningMs) / 3_600_000;
+      const row = rows.get(id) ?? {
+        id, name: `Ephemeral · ${c.provider === "daytona" ? "Daytona" : "E2B"}`, kind: c.provider, hours: 0, ratePerHourUsd: rate.usd, rateSource: rate.source,
+        usd: 0, lifetimeHours: 0, lifetimeUsd: 0, partial: false, status: "ephemeral", byDay: {},
+      };
+      row.lifetimeHours += hours;
+      row.lifetimeUsd += hours * rate.usd;
+      const at = run.endedAt ?? run.startedAt;
+      if (inRange(at, range)) {
+        row.hours += hours;
+        row.usd += hours * rate.usd;
+        const k = dayKey(Date.parse(at));
+        row.byDay[k] = (row.byDay[k] ?? 0) + hours;
+      }
+      rows.set(id, row);
+    }
+  }
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  return [...rows.values()].map((r) => ({
+    ...r, hours: round2(r.hours), usd: roundUsd(r.usd), lifetimeHours: round2(r.lifetimeHours), lifetimeUsd: roundUsd(r.lifetimeUsd),
+    // the rate of a run's size: the average rate of the period's runs
+    ratePerHourUsd: r.hours > 0 ? Math.round((r.usd / r.hours) * 1e6) / 1e6 : r.ratePerHourUsd,
+    byDay: Object.fromEntries(Object.entries(r.byDay).map(([k, v]) => [k, Math.round(v * 1000) / 1000])),
+  })).sort((a, b) => b.usd - a.usd);
 }
 
 // ── Settings ─────────────────────────────────────────────────────────

@@ -27,8 +27,13 @@ export interface HarnessSessionStatus {
   /** CLI engine: which program and which account. */
   cli?: CliId;
   account?: string;
-  /** "host" or a computer id. */
+  /** "host", a computer id, or an ephemeral machine's id (`eph-<run>`, with `ephemeral`). */
   computerId: string;
+  /**
+   * The session ran on an ephemeral machine (made for one task run, deleted at its end): never
+   * resumed (its conversation went with the machine), a continuation starts a new one.
+   */
+  ephemeral?: { provider: "daytona" | "e2b"; runId?: string };
   scope: "task" | "chat";
   taskId?: string;
   chatSessionId?: string;

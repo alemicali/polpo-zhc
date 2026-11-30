@@ -69,6 +69,13 @@ export interface RemoteWorkspaceOptions {
   pool?: { polpoDir: string; owner: string; scope: "task" | "chat"; runId?: string; sessionKey?: string };
   /** Chats: bring changed files back after every command, not only at the end. */
   syncEachExec?: boolean;
+  /**
+   * Labels the provider-side machine carries besides Polpo's own (an ephemeral harness machine:
+   * its run, so the reaper can tell it apart).
+   */
+  labels?: Record<string, string>;
+  /** Wall-clock lifetime of a machine this workspace creates, minutes (default: the task timeout + 15). */
+  lifetimeMinutes?: number;
   /** Provider adapter (tests inject one). */
   adapter?: RemoteAdapter;
   /** Computers' manager (tests inject one; default: the project's). */
@@ -187,6 +194,7 @@ export class RemoteVmSession implements SandboxSession {
     return {
       polpo: "1",
       ...(pool ? { "polpo-instance": instanceLabel(pool.polpoDir), "polpo-agent": pool.owner || "-", "polpo-scope": pool.scope } : { "polpo-scope": "adhoc" }),
+      ...(this.vm.opts.labels ?? {}),
     };
   }
 
@@ -230,7 +238,7 @@ export class RemoteVmSession implements SandboxSession {
     }
     const keep = !!pool && (this.vm.releaseTimes.onRelease === "pool" || this.vm.isolation === "shared");
     const driver = await this.vm.adapter.create({
-      sandbox: this.vm.opts.sandbox, labels: this.labels(), lifetimeMinutes: lifetimeMinutes(this.vm.opts.sandbox),
+      sandbox: this.vm.opts.sandbox, labels: this.labels(), lifetimeMinutes: this.vm.opts.lifetimeMinutes ?? lifetimeMinutes(this.vm.opts.sandbox),
       deleteAfterStopMinutes: this.vm.releaseTimes.deleteAfterStopMinutes, keep,
       onWarning: (message) => this.vm.emit({ kind: "warning", message }),
       onProgress: (message) => this.vm.emit({ kind: "progress", message }),
@@ -613,6 +621,11 @@ export class RemoteWorkspace implements Workspace {
   /** The provider's id of the VM, once acquired. */
   get remoteId(): string | undefined {
     return this.vm.session?.remoteId;
+  }
+
+  /** What became of the VM when the workspace was released (destroyed, pooled, shared, kept: a computer's). */
+  get releaseOutcome(): "pooled" | "destroyed" | "shared" | "kept" | undefined {
+    return this.vm.session?.outcome;
   }
 
   /** The computer this workspace runs on (remote computers only). */

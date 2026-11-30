@@ -134,11 +134,39 @@ export function toolScopeFromArgs(a: { connectors?: string[] | "none"; connector
 
 /** The MCP `computer` argument of polpo_task_create / polpo_task_update (it maps to Task.sandbox.computer). */
 export const computerInput = z.string().min(1).optional()
-  .describe("Which of the agent's computers the task runs on (polpo_agents_get shows its computers and defaultComputer; \"host\" is this server, \"ephemeral\" a fresh sandbox). Omit for the agent's default computer");
+  .describe("Which of the agent's computers the task runs on (polpo_agents_get shows its computers and defaultComputer; \"host\" is this server, \"ephemeral\" a fresh machine made for each run and deleted after it: with sandbox_provider \"daytona\" a Daytona v2 VM, where agent harnesses run too). Omit for the agent's default computer");
 
 /** Task.sandbox from the MCP `computer` argument (undefined when none is given). */
 export function sandboxFromArgs(computer: string | undefined): { computer: string } | undefined {
   return computer ? { computer } : undefined;
+}
+
+/**
+ * The MCP machine arguments of polpo_task_create / polpo_task_update besides `computer` (they map
+ * to Task.sandbox.provider / egress / egressScope): an ephemeral Daytona machine and its egress.
+ */
+export const machineInput = {
+  sandbox_provider: z.enum(["daytona", "e2b"]).optional()
+    .describe("With computer \"ephemeral\": the provider of the machine made for this task and deleted when its run ends (\"daytona\": a Daytona v2 VM from the runner image; agent harnesses Claude Code, Codex and OpenCode run there too). Omit for the instance's default sandbox"),
+  egress: z.string().min(1).max(64).optional()
+    .describe("An egress proxy name (settings.egressProxies, e.g. \"home\") the task's ephemeral machine goes out through: the VM joins the tailnet (settings.tailscale) like a remote computer. Omit for the agent's browserEgress (or none)"),
+  egress_scope: z.enum(["browser", "all"]).optional()
+    .describe("What goes through the egress proxy: \"browser\" (default, Polpo's browser only) or \"all\" (also the commands: HTTP_PROXY / HTTPS_PROXY / ALL_PROXY; the run fails if the proxy is not reachable)"),
+};
+
+/** The task sandbox fields of the MCP machine arguments (only those given). */
+export function machineFromArgs(a: { sandbox_provider?: string; egress?: string; egress_scope?: string }): Record<string, unknown> {
+  return {
+    ...(a.sandbox_provider ? { provider: a.sandbox_provider } : {}),
+    ...(a.egress ? { egress: a.egress } : {}),
+    ...(a.egress_scope ? { egressScope: a.egress_scope } : {}),
+  };
+}
+
+/** A task's sandbox with the machine arguments set on top (null stays null when there are none). */
+export function withMachine(current: Record<string, unknown> | null | undefined, machine: Record<string, unknown>): Record<string, unknown> | null {
+  if (!Object.keys(machine).length) return current ?? null;
+  return { ...(current ?? {}), ...machine };
 }
 
 /** A task's sandbox with its computer set (or dropped: null when nothing else is left). */
@@ -411,15 +439,17 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       side_effects: z.boolean().optional().describe("true if it does something irreversible (sends, pays, deletes): it is then never retried automatically"),
       draft: z.boolean().optional().describe("true to create it without starting it (polpo_task_update with start: true starts it)"),
       computer: computerInput,
+      ...machineInput,
       ...engineOverrideInput,
       ...toolScopeInput,
     },
     outputSchema: { task: looseObject },
     annotations: WRITE,
-  }, async ({ max_retries, max_duration_minutes, side_effects, computer, effort, model, profile, next_run_profile, connectors, connector_tools, allowed_tools, ...rest }) => {
+  }, async ({ max_retries, max_duration_minutes, side_effects, computer, sandbox_provider, egress, egress_scope, effort, model, profile, next_run_profile, connectors, connector_tools, allowed_tools, ...rest }) => {
     const engineOverride = engineOverrideFromArgs({ effort, model, profile, next_run_profile });
     const toolScope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
-    const sandbox = sandboxFromArgs(computer);
+    const machine = machineFromArgs({ sandbox_provider, egress, egress_scope });
+    const sandbox = computer || Object.keys(machine).length ? { ...(sandboxFromArgs(computer) ?? {}), ...machine } : undefined;
     const missing = await unknownAgents(deps, [rest.assignTo]);
     if (missing) return fail(missing);
     const r = await apiSend(deps, "POST", "/tasks", {
@@ -446,7 +476,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
 
   tool("tasks", "polpo_task_update", {
     title: "Update a task",
-    description: "Change a task's description, agent, retries, side-effects flag, computer (default_computer goes back to the agent's default), engine override (effort and/or model for this task only; inherit_engine goes back to the agent's) or tool scope (connectors, connector_tools, allowed_tools; inherit_tools drops it), or start a draft. Only the fields given change; "
+    description: "Change a task's description, agent, retries, side-effects flag, computer (default_computer goes back to the agent's default; computer \"ephemeral\" with sandbox_provider \"daytona\": a machine made for each run and deleted after it, egress and egress_scope for its egress proxy), engine override (effort and/or model for this task only; inherit_engine goes back to the agent's) or tool scope (connectors, connector_tools, allowed_tools; inherit_tools drops it), or start a draft. Only the fields given change; "
       + "the result lists what changed. A running task keeps its current run: use polpo_task_direct to steer it.",
     inputSchema: {
       id: z.string().min(1).describe("The task's id"),
@@ -457,6 +487,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       start: z.boolean().optional().describe("true to start a draft task (it becomes pending)"),
       computer: computerInput,
       default_computer: z.boolean().optional().describe("true to drop the task's own computer: it runs on its agent's default computer again"),
+      ...machineInput,
       ...engineOverrideInput,
       inherit_engine: z.boolean().optional().describe("true to drop the task's engine override (profile, effort, model): its runs use the agent's engine again"),
       ...toolScopeInput,
@@ -464,8 +495,9 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     },
     outputSchema: { task: looseObject, changed: z.array(z.string()) },
     annotations: UPDATE,
-  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, effort, model, profile, next_run_profile, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
+  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, sandbox_provider, egress, egress_scope, effort, model, profile, next_run_profile, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
     const sandbox = default_computer ? null : sandboxFromArgs(computer);
+    const machine = machineFromArgs({ sandbox_provider, egress, egress_scope });
     // any of connectors / connector_tools / allowed_tools replaces the task's whole tool scope
     const toolScope = inherit_tools ? null : toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
     const before = await loadTask(deps, id);
@@ -479,11 +511,14 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(start ? { status: "pending" } : {}),
       ...(toolScope !== undefined ? { toolScope } : {}),
       // only the computer changes: the task's other sandbox settings stay
-      ...(sandbox !== undefined ? { sandbox: withComputer(before.task.sandbox, sandbox?.computer) } : {}),
+      // the machine arguments set only what they give, on top of that
+      ...(sandbox !== undefined || Object.keys(machine).length
+        ? { sandbox: withMachine(sandbox !== undefined ? withComputer(before.task.sandbox, sandbox?.computer) : before.task.sandbox ?? null, machine) }
+        : {}),
       // effort / model change only what is given (the other stays); inherit_engine drops both
       ...(inherit_engine ? { engineOverride: null } : engineOverrideFromArgs({ effort, model, profile, next_run_profile }, before.task.engineOverride) ? { engineOverride: engineOverrideFromArgs({ effort, model, profile, next_run_profile }, before.task.engineOverride) } : {}),
     };
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, profile, next_run_profile, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, sandbox_provider, egress, egress_scope, profile, next_run_profile, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
     const missing = await unknownAgents(deps, [assignTo]);
     if (missing) return fail(missing);
     const r = await apiSend(deps, "PATCH", `/tasks/${enc(id)}`, body);
@@ -497,6 +532,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     const changed = fields.filter(([, a, b]) => b !== undefined && JSON.stringify(a) !== JSON.stringify(b)).map(([k]) => k);
     if (toolScope !== undefined && JSON.stringify(before.task.toolScope ?? null) !== JSON.stringify(after.toolScope ?? null)) changed.push("toolScope");
     if (sandbox !== undefined && (before.task.sandbox?.computer ?? null) !== (after.sandbox?.computer ?? null)) changed.push("computer");
+    for (const k of Object.keys(machine)) if (JSON.stringify(before.task.sandbox?.[k] ?? null) !== JSON.stringify(after.sandbox?.[k] ?? null)) changed.push(`sandbox.${k}`);
     if (JSON.stringify(before.task.engineOverride ?? null) !== JSON.stringify(after.engineOverride ?? null)) changed.push("engineOverride");
     return ok(changed.length ? `Updated ${id}: ${changed.join(", ")}.` : `Nothing changed on ${id} (the values were the same).`, { task: after as Record<string, unknown>, changed });
   });

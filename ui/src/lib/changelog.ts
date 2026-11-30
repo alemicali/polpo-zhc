@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-harness-ephemeral-machines",
+    date: "2026-11-30",
+    kind: "new",
+    title: "Claude Code, Codex e OpenCode su una macchina usa e getta",
+    summary: "Un task può girare su una macchina Daytona creata solo per lui e cancellata alla fine, anche per gli agenti su Claude Code, Codex e OpenCode: niente computer da dichiarare.",
+    body: [
+      "- Con **`sandbox.computer: \"ephemeral\"`** e **`provider: \"daytona\"`** il task ha una VM Daytona v2 nuova per ogni esecuzione, dall'immagine standard di Polpo (o da un'immagine del registro), con i volumi richiesti in `/volumes/<nome>` e la dimensione scelta; alla fine — completato, fallito, fermato o scaduto — la macchina viene cancellata.",
+      "- Gli agenti su **Claude Code, Codex e OpenCode** ci lavorano come su un computer dichiarato: la chiave del modello non entra mai nella VM, `run_with_vault` passa da Polpo, skill e cartella di lavoro come sempre. Una continuazione apre una macchina nuova e una sessione nuova.",
+      "- **Uscita da casa**: con `egress` (per esempio `\"home\"`) la VM entra nella tailnet come i computer remoti; con `egressScope: \"all\"` anche i comandi passano dal proxy, non solo il browser.",
+      "- Conta sul limite di concorrenza dell'agente, non su un computer; `settings.sandbox.ephemeralMax` limita quante macchine usa e getta girano insieme. Il server cancella da solo le macchine rimaste orfane dopo un riavvio.",
+      "- Nella pagina del task: **Ephemeral · Daytona**, lo stato della macchina e il suo tempo di calcolo; nei costi una stima per le macchine usa e getta.",
+      "- Anche da MCP (`polpo_task_create` con `computer: \"ephemeral\"`, `sandbox_provider`, `egress`, `egress_scope`), dalla chat di Polpo e dalle API; il parametro `computer` dei playbook accetta `\"ephemeral\"`.",
+    ].join("\n"),
+    highlight: true,
+  },
+  {
     id: "2026-11-30-mission-open-tasks",
     date: "2026-11-30",
     kind: "fixed",
@@ -42,6 +58,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- Ora la missione si chiude solo quando tutti i suoi task sono finiti, controllati in quel momento (anche quelli rimasti sotto un vecchio nome della missione).",
       "- Se un task di una missione finita torna in coda (nuovo tentativo, «continua», ripresa dalla pausa, stato cambiato a mano), la missione torna **attiva** e il task parte.",
       "- All'avvio Polpo riapre le missioni completate o fallite che hanno ancora task aperti. Le missioni annullate restano annullate.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-rate-limit-backoff",
     date: "2026-11-30",
     kind: "fixed",
@@ -53,6 +72,9 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- L'orario di ripartenza resta salvato sul task (anche dopo un riavvio) e si vede nella pagina del task: «Rate limited by …: retry at …».",
       "- Dopo 8 limiti di fila il task fallisce con un messaggio chiaro; un nuovo tentativo a mano riparte da zero.",
       "- Vale per Claude Code, Codex e OpenCode (harness e CLI) e per il motore di Polpo.",
+    ].join("\n"),
+  },
+  {
     id: "2026-11-30-engine-profiles-dashboard",
     date: "2026-11-30",
     kind: "new",

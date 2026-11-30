@@ -2308,7 +2308,7 @@ export class Orchestrator extends TypedEmitter {
    * An agent's engine (agent.engine) normalized ("polpo" → unset) and checked against the settings
    * (harness enabled, a computer that can run it): HarnessConfigError otherwise.
    */
-  checkAgentEngine(agent: Pick<AgentConfig, "name" | "engine" | "defaultComputer">): AgentConfig["engine"] {
+  checkAgentEngine(agent: Pick<AgentConfig, "name" | "engine" | "defaultComputer" | "sandbox">): AgentConfig["engine"] {
     const engine = parseAgentEngine(agent.engine, `Agent "${agent.name}": engine`);
     if (!engine) return undefined;
     const settings = this.config?.settings;

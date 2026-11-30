@@ -147,7 +147,7 @@ default one. The choice is the task level of the sandbox cascade, `sandbox.compu
 | absent | the agent's `defaultComputer` (else this server) |
 | one of the agent's `computers` or its `defaultComputer` | that computer |
 | `"host"` | this server |
-| `"ephemeral"` | a fresh sandbox from the cascade |
+| `"ephemeral"` | a fresh sandbox from the cascade (with `provider: "daytona"`: a Daytona VM made for the run and deleted at its end, where agent harnesses run too — see [harnesses.md](harnesses.md#ephemeral-machines-a-daytona-v2-vm-per-run)); without a provider, for an agent whose default computer is remote, a fresh machine of that provider |
 
 Any other id is **refused when the task is created or changed** (400 `INVALID_COMPUTER`, with the
 agent's choices in `allowed`): add the computer to the agent first. (A task whose agent loses the
@@ -164,9 +164,10 @@ Everywhere:
   the agent's default); `GET /tasks/:id` returns `sandbox`. Missions: `tasks[].sandbox.computer`
   in the mission data (checked on `POST`/`PATCH /missions`).
 - **MCP**: `polpo_task_create { …, computer: "daytona-box" }`,
-  `polpo_task_update { id, computer }` or `{ id, default_computer: true }`.
+  `polpo_task_update { id, computer }` or `{ id, default_computer: true }`; an ephemeral machine:
+  `{ computer: "ephemeral", sandbox_provider: "daytona", egress?: "home", egress_scope?: "all" }`.
 - **Polpo's chat**: `create_task { …, computer }`, `update_task { taskId, computer }` (`null`: the
-  agent's default).
+  agent's default); `sandboxProvider`, `egress`, `egressScope` for an ephemeral machine.
 - **SDK**: `CreateTaskRequest.sandbox` / `UpdateTaskRequest.sandbox` (`TaskSandbox`).
 - **Dashboard**: the task page's **Computer** select.
 

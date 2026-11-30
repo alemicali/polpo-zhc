@@ -11,7 +11,7 @@
 import { resolveRuntimeSandboxOptions, type RuntimeSandboxLifecycleOptions, type RuntimeSandboxOptions, type RuntimeSandboxVolumeSelection, type SandboxIsolation, type SandboxVolumeAccess, type SandboxVolumeWriteBack } from "./runtime-sandbox.js";
 import type { SandboxVolumeStrategy } from "./sandbox-provider.js";
 import {
-  EPHEMERAL_COMPUTER, HOST_COMPUTER_ID, computerImageField, computerImageTarget, isRemoteComputer, resolveComputerImageRef, type ComputerConfig, type ComputerContext,
+  EPHEMERAL_COMPUTER, HOST_COMPUTER_ID, computerImageField, computerImageTarget, isRemoteComputer, resolveComputerImageRef, type ComputerConfig, type ComputerContext, type ComputerImageRef,
 } from "./computers.js";
 
 // ── Workspace ────────────────────────────────────────────────────────────
@@ -146,7 +146,34 @@ export interface SandboxSettings {
    * if the agent may use it; "host": this server.
    */
   computer?: string;
+  /**
+   * Agent, mission and task levels: the egress proxy (a name in settings.egressProxies) the run's
+   * remote machine goes out through when it is an ephemeral one (a declared computer has its own
+   * `egress`). The VM joins the tailnet (settings.tailscale) as a remote computer does. The most
+   * specific level wins (task → mission → agent); absent: the agent's browserEgress.
+   */
+  egress?: string;
+  /**
+   * What goes through the egress proxy on a remote machine: "browser" (default: Polpo's browser
+   * only) or "all" (also the commands: HTTP_PROXY / HTTPS_PROXY / ALL_PROXY in their environment).
+   */
+  egressScope?: SandboxEgressScope;
+  /**
+   * Instance level: the most ephemeral remote machines (a Daytona/E2B sandbox made for one task
+   * run) this instance runs at once; a task that would go over waits in the queue. Absent: no cap.
+   */
+  ephemeralMax?: number;
+  /**
+   * Agent, mission and task levels: a computer image from the registry (.polpo/computer-images)
+   * an ephemeral remote machine is created from, instead of the runner image (or
+   * providers.<provider>.image). The most specific level wins.
+   */
+  imageRef?: ComputerImageRef;
 }
+
+/** What a remote machine sends through its egress proxy (SandboxSettings.egressScope). */
+export type SandboxEgressScope = "browser" | "all";
+export const SANDBOX_EGRESS_SCOPES: readonly SandboxEgressScope[] = ["browser", "all"];
 
 /** The settings a workspace is created with, after the cascade. */
 export type RemoteSandboxProvider = "daytona" | "e2b";
@@ -367,6 +394,45 @@ export interface EffectiveSandbox {
    * label, never deleted by the run; "host" kinds: this server (provider from the cascade).
    */
   computer?: ComputerConfig;
+  /** The egress proxy an ephemeral remote machine asked for (task → mission → agent; see SandboxSettings.egress). */
+  egress?: string;
+  /** What goes through the egress proxy on a remote machine (absent: "browser"). */
+  egressScope?: SandboxEgressScope;
+}
+
+/**
+ * Whether a resolved sandbox is an ephemeral remote machine: a Daytona/E2B sandbox made for this
+ * run (created at its start, deleted at its end), not a declared computer.
+ */
+export function isEphemeralRemoteSandbox(sandbox: Pick<EffectiveSandbox, "provider" | "computer"> | undefined): boolean {
+  return !!sandbox && (sandbox.provider === "daytona" || sandbox.provider === "e2b") && !sandbox.computer;
+}
+
+/**
+ * A remote sandbox's provider options with the registry image the cascade names (imageRef: task →
+ * mission → agent): its provider name for this provider (Daytona v2 → image, v0 → snapshot, E2B →
+ * template). An image that does not resolve leaves the options as they are (the runner image).
+ */
+function ephemeralImageOptions(provider: SandboxProviderId, options: Record<string, unknown>, cascade: SandboxCascade): Record<string, unknown> {
+  if (provider !== "daytona" && provider !== "e2b") return options;
+  const ref = [cascade.task, cascade.mission, cascade.agent].find((l) => l?.imageRef)?.imageRef;
+  if (!ref) return options;
+  const target = computerImageTarget(provider, daytonaApiVersion(cascade.instance?.providers?.daytona as Record<string, unknown> | undefined));
+  const name = resolveComputerImageRef(ref, target);
+  if (!target || !name) return options;
+  const field = computerImageField(target);
+  const out = { ...options };
+  if (field !== "template") { delete out.image; delete out.snapshot; }
+  out[field] = name;
+  return out;
+}
+
+/** The most specific level's egress and egress scope (task → mission → agent). */
+function cascadeEgress(cascade: SandboxCascade): Pick<EffectiveSandbox, "egress" | "egressScope"> {
+  const levels = [cascade.task, cascade.mission, cascade.agent];
+  const egress = levels.find((l) => l?.egress)?.egress;
+  const egressScope = levels.find((l) => l?.egressScope)?.egressScope;
+  return { ...(egress ? { egress } : {}), ...(egressScope ? { egressScope } : {}) };
 }
 
 export interface SandboxCascade {
@@ -467,6 +533,10 @@ export function resolveSandbox(
 
   const allowed = new Set<SandboxProviderId>(agent.allowedProviders ?? instance.allowedProviders ?? ["local", "bwrap", "docker", "daytona", "e2b"]);
   let provider: SandboxProviderId = agent.provider ?? instance.provider ?? "local";
+  // "ephemeral" without a provider, for an agent whose default computer is a remote machine: a
+  // fresh machine of that provider (the run was going to be remote anyway), not this server
+  const ephemeralKind = ephemeralDefaultKind(cascade, context.computers);
+  if (ephemeralKind && LOCAL_PROVIDERS.has(provider) && (!context.available || context.available.has(ephemeralKind))) provider = ephemeralKind;
   allowed.add(provider);
   let network: SandboxNetwork = agent.network ?? instance.network ?? { mode: "open" };
   const resources: SandboxResources = { ...(instance.resources ?? {}), ...(agent.resources ?? {}) };
@@ -527,14 +597,30 @@ export function resolveSandbox(
     provider,
     network,
     resources,
-    providerOptions: { ...(instance.providers?.[provider] ?? {}), ...(agent.providers?.[provider] ?? {}) },
+    providerOptions: ephemeralImageOptions(provider, { ...(instance.providers?.[provider] ?? {}), ...(agent.providers?.[provider] ?? {}) }, cascade),
     denied,
     isolation,
     lifecycle,
     ...(volumes ? { volumes } : {}),
     ...(fallbackFrom ? { fallback: { from: fallbackFrom, reason: "unavailable" as const } } : {}),
     ...(hostComputer ? { computer: hostComputer } : {}),
+    ...cascadeEgress(cascade),
   };
+}
+
+/**
+ * The provider of the agent's default computer when the task or mission asks for
+ * `computer: "ephemeral"` and names no provider at any level, and that computer is a remote one
+ * (Daytona, E2B); undefined otherwise.
+ */
+function ephemeralDefaultKind(cascade: SandboxCascade, ctx: ComputerContext | undefined): RemoteSandboxProvider | undefined {
+  if (!ctx?.defaultComputer) return undefined;
+  const levels = [cascade.task, cascade.mission];
+  if (!levels.some((l) => l?.computer === EPHEMERAL_COMPUTER)) return undefined;
+  if ([...levels, cascade.agent, cascade.instance].some((l) => l?.provider && !LOCAL_PROVIDERS.has(l.provider))) return undefined;
+  if (levels.some((l) => l?.provider)) return undefined;
+  const c = ctx.computers.find((x) => x.id === ctx.defaultComputer);
+  return c && isRemoteComputer(c) ? c.kind as RemoteSandboxProvider : undefined;
 }
 
 /** True when `requested` is a stricter network than `have` (or an allowlist `have` does not cover). */
@@ -619,6 +705,7 @@ function remoteComputerSandbox(
   }
   const runtime = resolveRuntimeLevels(cascade);
   const timeoutMin = cascade.task?.resources?.timeoutMin ?? cascade.mission?.resources?.timeoutMin ?? agent.resources?.timeoutMin ?? instance.resources?.timeoutMin;
+  const scope = cascadeEgress(cascade).egressScope;
   return {
     provider,
     network,
@@ -629,6 +716,8 @@ function remoteComputerSandbox(
     lifecycle: effectiveLifecycle(undefined),
     ...(computer.volumes ? { volumes: computer.volumes } : runtime?.volumes ? { volumes: runtime.volumes } : {}),
     computer,
+    // a computer goes out through its own egress: only the scope applies
+    ...(scope ? { egressScope: scope } : {}),
   };
 }
 

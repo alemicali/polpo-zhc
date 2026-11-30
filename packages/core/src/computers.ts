@@ -160,6 +160,16 @@ export function computerDesktopSize(c: Pick<ComputerConfig, "desktop"> | undefin
 export const HOST_COMPUTER_ID = "host";
 /** `sandbox.computer` value with which a task or mission asks for an ephemeral sandbox. */
 export const EPHEMERAL_COMPUTER = "ephemeral";
+/**
+ * The label an ephemeral remote machine (a sandbox made for one task run and deleted at its end)
+ * carries at its provider besides polpo-instance: its run id, so a machine whose run is gone is
+ * found and deleted (src/sandbox/reaper.ts).
+ */
+export const EPHEMERAL_RUN_LABEL = "polpo-run";
+/** The id an ephemeral machine goes by where a computer id is expected (tailnet node name, status): `eph-<run>`. */
+export function ephemeralMachineId(runId: string): string {
+  return `eph-${runId.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 12) || "run"}`;
+}
 export const COMPUTER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const DEFAULT_COMPUTER_IDLE_STOP_MINUTES = 15;
 export const MAX_COMPUTER_IDLE_STOP_MINUTES = 24 * 60;
@@ -397,7 +407,7 @@ export function unknownComputersProblem(known: readonly string[], body: { comput
 // ── A task's own computer (Task.sandbox.computer) ──────────────────────────────
 
 /** Sandbox fields only the instance or an agent sets: a task's (or mission task's) sandbox drops them. */
-const INSTANCE_ONLY_SANDBOX_FIELDS = ["allowedProviders", "confineExternalContent", "allowLocal", "chatIdleMinutes", "chatRemote", "warm"] as const;
+const INSTANCE_ONLY_SANDBOX_FIELDS = ["allowedProviders", "confineExternalContent", "allowLocal", "chatIdleMinutes", "chatRemote", "warm", "ephemeralMax"] as const;
 
 /** A task's sandbox settings, normalized (unknown keys, wrong types and instance-only fields dropped). */
 export function normalizeTaskSandbox(raw: unknown): SandboxSettings | undefined {

@@ -276,6 +276,18 @@ export interface TaskSandbox {
    * rejected with 400 INVALID_COMPUTER.
    */
   computer?: string;
+  /** The sandbox provider; with computer "ephemeral" the machine made for each run ("daytona": a Daytona v2 VM, where agent harnesses run too). */
+  provider?: "local" | "bwrap" | "docker" | "daytona" | "e2b";
+  /** An ephemeral machine's size. */
+  resources?: { cpus?: number; memoryMb?: number; diskMb?: number; timeoutMin?: number };
+  /** Volumes attached at /volumes/<name> (granted to the agent on their storage entry). */
+  volumes?: Array<{ name: string; access?: "read-only" | "read-write"; [key: string]: unknown }>;
+  /** An egress proxy (settings.egressProxies) an ephemeral remote machine goes out through, via Tailscale. */
+  egress?: string;
+  /** What goes through the egress proxy: "browser" (default) or "all" (also the commands). */
+  egressScope?: "browser" | "all";
+  /** A registry computer image an ephemeral machine is created from (absent: the runner image). */
+  imageRef?: { image: string; version?: string };
   /** Other sandbox settings (network, resources, isolation, volumes…), normalized server-side. */
   [key: string]: unknown;
 }
@@ -395,9 +407,15 @@ export interface TaskRunContext {
     provider?: "daytona" | "e2b";
     daytonaApi?: "v0" | "v2";
     remoteId?: string;
+    /** An ephemeral machine: provisioning → running → destroyed ("leaked": not deleted yet, the server's reaper deletes it). */
+    state?: "provisioning" | "running" | "destroyed" | "leaked";
+    /** An ephemeral machine's compute time, ms. */
+    runningMs?: number;
+    cpus?: number;
+    memoryMb?: number;
   };
   sandbox?: { provider: string; ephemeral: boolean; fallbackFrom?: string };
-  egress: { mode: "direct" | "proxy"; proxy?: string; tailscale?: boolean };
+  egress: { mode: "direct" | "proxy"; proxy?: string; tailscale?: boolean; scope?: "browser" | "all" };
   session?: { resumed: boolean; bootstrapMs?: number; sessionId?: string };
   cost?: {
     harnessUsd?: number;

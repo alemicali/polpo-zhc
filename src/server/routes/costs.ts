@@ -196,11 +196,12 @@ export function costRoutes(deps: CostRouteDeps): OpenAPIHono {
 
   app.openapi(createRoute({
     method: "get", path: "/computers", tags: ["Costs"], summary: "Compute estimates",
-    description: "Per remote computer: running hours in the period × its hourly rate (settings.costs.computerHourlyUsd, settings.costs.computeRates, else the documented defaults). An ESTIMATE, not a provider invoice.",
+    description: "Per remote computer: running hours in the period × its hourly rate (settings.costs.computerHourlyUsd, settings.costs.computeRates, else the documented defaults); ephemeral machines (a sandbox made for one task run): one row per provider (id \"ephemeral-daytona\"), from the runs' compute time. An ESTIMATE, not a provider invoice.",
     request: { query: z.object(rangeQuery) },
     responses: { 200: json(okOf(z.object({ computers: z.array(computerSchema), totalUsd: z.number() })), "The estimates"), ...bad },
-  }), (c) => guard(c, () => {
+  }), (c) => guard(c, async () => {
     const s = need();
+    await s.collect(); // the ephemeral machines' rows come from the runs
     const computers = s.computers(s.range(c.req.valid("query")));
     return c.json({ ok: true as const, data: { computers, totalUsd: Math.round(computers.reduce((t, x) => t + x.usd, 0) * 1e6) / 1e6 } }, 200);
   }));

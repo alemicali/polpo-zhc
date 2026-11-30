@@ -14,7 +14,9 @@ versions are pinned exactly and only `src/harness/sdk.ts` imports them).
 
 1. **A Daytona v2 computer** for the agent (`settings.sandbox.providers.daytona.api: "v2"`, see
    [daytona-v2.md](daytona-v2.md) and [computers.md](computers.md)), set as its `defaultComputer`.
-   E2B and Daytona v0 computers cannot run harnesses yet. On this server (no remote computer) only
+   E2B and Daytona v0 computers cannot run harnesses yet. Or, per task, an **ephemeral Daytona v2
+   machine** made for the run (see [Ephemeral machines](#ephemeral-machines-a-daytona-v2-vm-per-run)).
+   On this server (no remote computer) only
    when `settings.harnesses.allowHost` is true, and then with an **isolated HOME**
    (`.polpo/harness/<agent>/home`): never the server's `~/.claude`, `~/.codex` or environment.
 2. **The runner image `polpo-runner-vm-4`** in the Daytona project (pnpm 10.30.1, which the harness
@@ -558,6 +560,55 @@ runtime would have two shells. Instead a harness agent gets the Polpo tool **`ru
 7. Directions: a follow-up runs as the next turn; a steer goes to the running turn; kill aborts it.
 8. At the end the runtime stops (its bridge exits); its conversation stays in the VM, and a
    continuation of the task ("continue" direction) resumes it.
+
+## Ephemeral machines: a Daytona v2 VM per run
+
+A task does not need a declared computer: with
+
+```json
+"sandbox": { "computer": "ephemeral", "provider": "daytona",
+             "volumes": [{ "name": "research", "access": "read-write" }],
+             "resources": { "cpus": 2, "memoryMb": 4096 },
+             "egress": "home", "egressScope": "browser" }
+```
+
+a Claude Code / Codex / OpenCode agent runs it on a **Daytona v2 VM made for that run and deleted
+when the run ends** (completed, failed, killed, timed out). The agent needs no `defaultComputer` and
+no `settings.harnesses.allowHost`; an agent whose own `sandbox.provider` is `"daytona"` (and has no
+default computer) runs every task that way. `"ephemeral"` without a provider, for an agent whose
+default computer is a remote one, gets a fresh machine of that computer's provider (a playbook's
+`computer` parameter set to `"ephemeral"` works this way).
+
+- **Image**: the runner image (`polpo-runner-vm-4`, or `providers.daytona.image`), or a registry
+  image named by `sandbox.imageRef: { "image": "<id>", "version"?: "1.2.0" }` (agent, mission or
+  task level).
+- **Bootstrap**: exactly as on a computer — pnpm, the bridge on a free port behind Daytona's preview
+  proxy, the agent's skills, its working directory; the model key never enters the VM (relay or
+  native brokering), `run_with_vault` goes through Polpo.
+- **Volumes**: at `/volumes/<name>`, checked against the agent's grants like on a computer (a
+  volume that is not granted fails the run before anything is created).
+- **Size**: `sandbox.resources` (`cpus`, `memoryMb`, `diskMb`), within the agent's and the
+  instance's ceiling. Wall clock: the task's `maxDuration` + 15 min, else 12 h (a safety net: the run
+  deletes the VM itself).
+- **Never reused**: the VM is acquired with isolation `fresh` and released with `destroy`,
+  whatever the sandbox lifecycle says for Polpo's own engine.
+- **Leaks**: the VM carries `polpo-instance`, `polpo-agent`, `polpo-scope: task`, `polpo-run`,
+  `polpo-ephemeral: 1` and `polpo-harness` labels and a pool entry held by the run's process: the
+  server's sandbox reaper deletes it when that process is gone (a crash, a restart), and any VM
+  with this instance's label that the pool does not know (older than 5 minutes) at start and every
+  10 minutes.
+- **Continuations**: a continued task gets a **new machine and a new harness session** (the old
+  conversation was deleted with its VM); the transcript says so. More generally a session is
+  resumed only on the machine it ran on.
+- **Concurrency**: a run on an ephemeral machine counts against the agent's `maxConcurrency` (and
+  `settings.maxConcurrency`), never against a computer. `settings.sandbox.ephemeralMax` caps the
+  ephemeral machines the instance runs at once: a task over the cap waits in the queue.
+- **Egress**: `sandbox.egress` (task → mission → agent, else the agent's `browserEgress`) makes the
+  VM join the tailnet like a remote computer (see [residential-egress.md](residential-egress.md));
+  `egressScope: "all"` sends the commands through the proxy too.
+- **Status and cost**: the task page shows **Ephemeral · Daytona v2** with the machine's state
+  (provisioning → running → deleted; "deletion pending" when the reaper still has to delete it) and
+  its compute time; the costs page estimates ephemeral compute per provider (`ephemeral-daytona`).
 
 ## Where and with what a run executed
 

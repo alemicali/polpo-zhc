@@ -37,6 +37,13 @@ export function normalizeSandboxSettings(raw: unknown): SandboxSettings | undefi
   if (typeof r.chatIdleMinutes === "number" && r.chatIdleMinutes > 0) out.chatIdleMinutes = r.chatIdleMinutes;
   if (typeof r.chatRemote === "boolean") out.chatRemote = r.chatRemote;
   if (typeof r.computer === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(r.computer)) out.computer = r.computer;
+  // the egress proxy of an ephemeral remote machine, and what goes through it
+  if (typeof r.egress === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(r.egress.trim())) out.egress = r.egress.trim();
+  if (r.egressScope === "browser" || r.egressScope === "all") out.egressScope = r.egressScope;
+  if (r.imageRef && typeof r.imageRef === "object" && typeof r.imageRef.image === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(r.imageRef.image)) {
+    out.imageRef = { image: r.imageRef.image, ...(typeof r.imageRef.version === "string" && /^\d+\.\d+\.\d+$/.test(r.imageRef.version) ? { version: r.imageRef.version } : {}) };
+  }
+  if (typeof r.ephemeralMax === "number" && Number.isInteger(r.ephemeralMax) && r.ephemeralMax >= 0 && r.ephemeralMax <= 1000) out.ephemeralMax = r.ephemeralMax;
   // isolation, lifecycle and volumes are validated by open Polpo's resolver
   const runtime = resolveRuntimeSandboxOptions({ sandbox: r as RuntimeSandboxOptions });
   if (runtime?.isolation) out.isolation = runtime.isolation;

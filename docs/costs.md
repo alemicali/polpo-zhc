@@ -44,6 +44,12 @@ For each remote computer (Daytona, E2B; `host` is this server and is not estimat
   `settings.costs.computeRates.<provider>.hourlyUsd`; else size × per-resource rates:
   `cpus × cpuHourUsd + memoryGb × memoryGbHourUsd` with the computer's `resources` (or the default size).
 
+**Ephemeral machines** (a Daytona/E2B VM made for one task run and deleted at its end) have one
+row per provider, `ephemeral-daytona` / `ephemeral-e2b` ("Ephemeral · Daytona"): the compute time
+each run recorded (`Task.runs[].computer.runningMs`) at the rate of that run's size
+(`computer.cpus`, `computer.memoryMb`), counted on the day the run ended.
+`settings.costs.computerHourlyUsd["ephemeral-daytona"]` sets a flat rate for them.
+
 Defaults (estimates from the providers' public pay-as-you-go prices, late 2026; disk, snapshots,
 egress and plan fees are not counted — set your real prices):
 
