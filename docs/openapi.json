@@ -9366,10 +9366,10 @@
                   ]
                 }
               ],
-              "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause)."
+              "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`)."
             },
             "required": false,
-            "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause).",
+            "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
             "name": "slim",
             "in": "query"
           },

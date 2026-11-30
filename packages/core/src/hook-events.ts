@@ -155,6 +155,7 @@ const EVENT_CATALOG: { [K in PolpoEvent]: Omit<HookEventDef, "name"> } = {
   // ── Added: every other event the bus carries ─────────────────
   "task:direction": { label: "Task direction", description: "A direction (steering message) was queued or changed for a running task.", category: "task", placeholders: ["taskId", "action", "direction"] },
   "task:retry:blocked": { label: "Retry blocked", description: "Automatic retry/fix was blocked because the task has side effects.", category: "task", placeholders: ["taskId", "reason"] },
+  "task:rate-limited": { label: "Rate limited", description: "The model provider rate limited a run: the task runs again after a delay, without counting a retry.", category: "task", placeholders: ["taskId", "provider", "attempt", "maxAttempts", "delayMs", "retryAt"] },
   "agent:created": { label: "Agent created", description: "An agent was added.", category: "agent", placeholders: ["agentName", "teamName"] },
   "agent:updated": { label: "Agent updated", description: "An agent's configuration changed.", category: "agent", placeholders: ["agentName"] },
   "agent:removed": { label: "Agent removed", description: "An agent was removed.", category: "agent", placeholders: ["agentName"] },

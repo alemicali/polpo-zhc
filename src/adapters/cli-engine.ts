@@ -413,7 +413,7 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
         await record(r);
         if (!r.ok) {
           const c = classifyCliError(engine.cli, [r.error, ...errors, conv.proc.stderrTail()].filter(Boolean).join("\n"), account);
-          return fail(c.message, c.retryable);
+          return fail(c.message, c.retryable, c.rateLimited);
         }
         const next = followUps.shift();
         if (next?.directionId) await handle.onDirectionApplied?.([next.directionId]);
@@ -426,8 +426,8 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
       if (killed) return killedResult();
       if (vmGone) return fail(`The computer's machine went away during the run (${vmGone}): run the task again (a continuation resumes the CLI's conversation)`, true);
       const raw = [err instanceof Error ? err.message : String(err), ...errors, conv?.proc.stderrTail() ?? ""].filter(Boolean).join("\n");
-      const c = engine ? classifyCliError(engine.cli, raw, account) : { message: raw, retryable: true };
-      return fail(c.message, c.retryable);
+      const c = engine ? classifyCliError(engine.cli, raw, account) : { message: raw, retryable: true, rateLimited: false };
+      return fail(c.message, c.retryable, c.rateLimited);
     } finally {
       alive = false;
       unregister?.();
@@ -441,11 +441,14 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
       await opened?.dispose?.().catch(() => undefined);
     }
 
-    function fail(message: string, retryable: boolean): TaskResult {
+    function fail(message: string, retryable: boolean, rateLimited?: boolean): TaskResult {
       alive = false;
       transcript({ type: "error", message });
       failure = message;
-      return { exitCode: 1, stdout: lastText, stderr: message, duration: Date.now() - start, ...(retryable ? {} : { retryable: false }) };
+      return {
+        exitCode: 1, stdout: lastText, stderr: message, duration: Date.now() - start, ...(retryable ? {} : { retryable: false }),
+        ...(rateLimited ? { rateLimited: true, ...(engine ? { rateLimitProvider: CLI_NAMES[engine.cli] } : {}) } : {}),
+      };
     }
     function killedResult(): TaskResult {
       alive = false;

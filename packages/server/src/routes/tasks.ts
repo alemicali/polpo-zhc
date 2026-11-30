@@ -44,7 +44,7 @@ const listTasksRoute = createRoute({
       // by convention (matches `/agents?slim=true`). Either flag triggers
       // the same projection; kept distinct so docs can keep both names.
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause).",
+        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
       }),
       // Cursor pagination. Activating `limit` or `cursor` switches the
       // response envelope from `{ tasks: Task[] }` to
@@ -434,6 +434,8 @@ function projectSlim(t: any): any {
     ...(t.toolScope ? { toolScope: t.toolScope } : {}),
     // paused: why, by whom, when (the paused badge in lists)
     ...(t.status === "paused" && t.pause ? { pause: t.pause } : {}),
+    // waiting out a provider's rate limit: when it runs again (the "retry at" in lists)
+    ...(t.status === "pending" && t.rateLimit ? { rateLimit: t.rateLimit } : {}),
   };
 }
 /** The signed-in member (instance sign-in sets it on the context), if any. */

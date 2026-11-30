@@ -132,3 +132,28 @@ badge, tab and board column in the task lists.
 - `task:resumed` `{ taskId, title, continued, resumedBy?, message?, reason?, pausedMs?, takeover? }`
 
 Both carry `source` / `by` like other change events and can be routed by notification rules.
+
+## Rate limits (HTTP 429)
+
+When a model provider rate limits a run ("Too Many Requests", HTTP 429, a per-minute quota,
+Bedrock `ThrottlingException`, Vertex `RESOURCE_EXHAUSTED`, Workers AI code 3021), the run did
+nothing wrong: the provider asked to slow down. Polpo does **not** spend one of the task's retries
+on it, and does not retry at once:
+
+- the run's result is marked `rateLimited` (Claude Code, Codex and OpenCode harnesses, the Claude
+  Code / Codex CLIs and Polpo's own engine all label it; an unlabelled error that reads like a rate
+  limit counts too). No review and no fix round are run;
+- the task goes back to `pending` with `rateLimit { retries, retryAt, provider, key, message, at }`
+  and is not started before `retryAt`. The wait doubles each time: 60 s, 120 s, 240 s … capped at
+  10 minutes, plus up to 20% jitter, never shorter than a `retry after` the provider gave;
+- while a task waits, new runs on the same engine and model (`key`, e.g. `opencode|workers-ai/@cf/kimi`)
+  wait too, so the other queued tasks do not all hammer the provider; tasks on other models run;
+- `retryAt` is stored on the task (`tasks.rate_limit`), so a restart keeps the wait;
+- after 8 rate limits in a row the task fails with "Rate limited by <provider> 9 times in a row:
+  gave up …" (failure kind `rate_limit`, not retried automatically). A run that is not rate limited
+  clears `rateLimit`; a manual retry starts the count afresh.
+
+The event `task:rate-limited` `{ taskId, provider, attempt, maxAttempts, delayMs, retryAt, message? }`
+is emitted and logged ("Rate limited by <provider>, retrying in 2m"). `GET /tasks/:id` and slim
+rows carry `rateLimit`; `polpo_task_get` / `polpo_tasks_list`, the MCP task card, Polpo's own task
+tools and the dashboard task page show "rate limited by …, retry at …".

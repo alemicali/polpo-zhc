@@ -1,3 +1,5 @@
+import { isRateLimitError } from "@polpo-ai/core/rate-limit";
+
 /**
  * A harness run's failures, as a task result: what counts as a failed turn (an error in the
  * stream with nothing after it, an error finish reason, no model call at all) and what an error
@@ -17,6 +19,10 @@ export interface HarnessFailure {
   message: string;
   /** false: a configuration or access problem; a re-run of the same agent fails the same way. */
   retryable: boolean;
+  /** The provider rate limited the run (429, "Too Many Requests"): it is run again later, without counting a retry. */
+  rateLimited?: boolean;
+  /** Who rate limited it (the provider's label). */
+  provider?: string;
 }
 
 /** What one turn produced, as the engine saw it. */
@@ -94,6 +100,11 @@ export function classifyHarnessError(raw: string, o: { harnessName: string; prov
       message: `${provider}: authentication failed${model ? ` (model "${model}")` : ""} — check the credentials in the vault entry of Settings → Harnesses${o.provider === "bedrock" ? " and the account's Bedrock permissions" : ""}. ${o.harnessName}: ${text}`,
       retryable: false,
     };
+  }
+  // a rate limit (429, "Too Many Requests", a per-minute quota): the provider asked to slow down;
+  // the task waits and runs again without counting a retry (rate-limit.ts)
+  if (isRateLimitError(text)) {
+    return { message: `${provider}: rate limited${modelPart ? ` (model${modelPart})` : ""} — ${o.harnessName}: ${text}`, retryable: true, rateLimited: true, provider };
   }
   // the upstream's budget or credits (a 402, a gateway key's budget): a re-run fails the same way.
   // The engine's own maxBudgetUsd stop only when the agent has one and the upstream did not refuse.

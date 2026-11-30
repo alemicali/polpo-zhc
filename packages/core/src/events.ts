@@ -92,6 +92,11 @@ export interface PolpoEventMap {
   // Retry & Fix
   "task:retry": { taskId: string; attempt: number; maxRetries: number };
   "task:retry:blocked": { taskId: string; reason: string };
+  /**
+   * The provider rate limited a run: the task waits `delayMs` (until `retryAt`) and runs again
+   * without counting a retry (`attempt` of `maxAttempts` rate limits in a row; then it fails).
+   */
+  "task:rate-limited": { taskId: string; provider: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: string; message?: string };
   "task:fix": { taskId: string; attempt: number; maxFix: number };
   "task:maxRetries": { taskId: string };
 

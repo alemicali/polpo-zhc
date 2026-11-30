@@ -7,8 +7,11 @@
  */
 import type { Task } from "./types.js";
 
-/** model_access: the model is not enabled for the account; auth: credentials refused; budget: a spend limit; killed: stopped or timed out. */
-export type TaskFailureKind = "model_access" | "auth" | "budget" | "killed" | "assessment" | "error";
+/**
+ * model_access: the model is not enabled for the account; auth: credentials refused; budget: a
+ * spend limit; rate_limit: the provider kept rate limiting it; killed: stopped or timed out.
+ */
+export type TaskFailureKind = "model_access" | "auth" | "budget" | "rate_limit" | "killed" | "assessment" | "error";
 
 export interface TaskFailure {
   /** The reason in a line (the first line of the error, at most 300 characters). */
@@ -21,6 +24,7 @@ export interface TaskFailure {
 const MODEL_ACCESS = /model[^\n]{0,120}not enabled for this account|not available for this account|model access/i;
 const AUTH = /authentication failed|invalid (?:x-)?api[ -]?key|credentials? (?:are |were )?(?:invalid|expired|missing)/i;
 const BUDGET = /spend limit|maxBudgetUsd|over budget|budget (?:has been )?exceeded|insufficient credits|payment required|add credits/i;
+const RATE_LIMIT = /rate limited|too many requests|rate[ _-]?limit/i;
 const KILLED = /killed by sigterm|timed? ?out|was killed|stopped by/i;
 
 /** The kind of a failure message (the labels harness errors carry; see src/harness/errors.ts). */
@@ -28,6 +32,7 @@ export function failureKind(message: string): TaskFailureKind {
   if (MODEL_ACCESS.test(message)) return "model_access";
   if (AUTH.test(message)) return "auth";
   if (BUDGET.test(message)) return "budget";
+  if (RATE_LIMIT.test(message)) return "rate_limit";
   if (KILLED.test(message)) return "killed";
   return "error";
 }

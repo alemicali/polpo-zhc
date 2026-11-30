@@ -226,6 +226,11 @@ export interface Task {
   origin?: WorkOrigin;
   /** The current pause (status "paused") or the last one (with resumedAt). See TaskPause. */
   pause?: TaskPause;
+  /**
+   * Set while it waits out a provider's rate limit: pending, not started before `retryAt`; these
+   * waits do not count as retries. Cleared by a run that was not rate limited. See rate-limit.ts.
+   */
+  rateLimit?: import("./rate-limit.js").TaskRateLimit;
   createdAt: string;
   updatedAt: string;
 }
@@ -258,6 +263,12 @@ export interface TaskResult {
    * (escalation still applies). Omitted: retryable.
    */
   retryable?: boolean;
+  /**
+   * true: the provider rate limited the run (HTTP 429, "Too Many Requests"): the task waits and
+   * runs again without counting a retry (see rate-limit.ts). `rateLimitProvider` names who.
+   */
+  rateLimited?: boolean;
+  rateLimitProvider?: string;
   assessment?: AssessmentResult;
   /** All previous assessments (oldest first). Current assessment is always in `assessment`. */
   assessmentHistory?: AssessmentResult[];

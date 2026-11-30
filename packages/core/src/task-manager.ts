@@ -320,6 +320,8 @@ export class TaskManager {
     if (!task) throw new Error("Task not found");
     if (task.status !== "failed") throw new Error(`Cannot retry task in "${task.status}" state`);
     await this.reopeningMissionOf(task, await this.missionOfTask(task), async () => {
+      // a person's retry starts the count of rate limits in a row afresh
+      if (task.rateLimit) await this.ctx.registry.updateTask(taskId, { rateLimit: undefined });
       await this.ctx.registry.transition(taskId, "pending");
     });
     this.ctx.emitter.emit("task:retried", { taskId, title: task.title });
