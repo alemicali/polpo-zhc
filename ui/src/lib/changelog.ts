@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-11-30-engines-profile-centric",
+    date: "2026-11-30",
+    kind: "improved",
+    title: "Impostazioni → Engines ridisegnata attorno ai profili",
+    summary: "Ogni profilo si legge come una catena harness → gateway → modello → parametri, con chi lo usa, il budget del gateway e i task fermi per un limite di richieste; un nuovo profilo si compone passo passo.",
+    body: [
+      "- **Un solo elenco di profili**: per ciascuno la catena **harness → gateway → modello → parametri** (sforzo, budget per esecuzione, loop guard, provider options), gli **agenti, le missioni e i task** che lo usano, i computer preferiti, il **budget del mese** del suo gateway e i task in attesa per un **limite di richieste (429)**.",
+      "- Il **profilo predefinito** è in cima e si cambia direttamente dalla scheda di un altro profilo (**Make default**).",
+      "- **Nuovo profilo in quattro passi**: 1 harness, 2 gateway (uno esistente o uno **nuovo creato lì**, con il solo riferimento alla chiave nel vault: la chiave non si digita mai), 3 modello dal catalogo del gateway o scritto a mano, 4 parametri e computer preferiti. I gateway che l'harness non può usare dicono **perché**, e si va avanti solo quando la combinazione funziona.",
+      "- **Modifica** con lo stesso compositore, con la versione del profilo e lo **storico delle modifiche** (chi, cosa, quando).",
+      "- I **gateway** sono in una sezione secondaria richiudibile: tipo, stato della chiave, modelli, fatturazione (a consumo o abbonamento), soglie del budget e spesa; **«Used by N profiles»** filtra l'elenco dei profili. Quelli derivati (ambiente, OAuth, provider legacy) sono indicati come tali.",
+      "- Da telefono una colonna sola: ogni scheda mostra nome e catena, il resto con un tocco.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli engine", to: "/config?section=engines" },
+  },
+  {
     id: "2026-11-30-harness-chat-no-ephemeral",
     date: "2026-11-30",
     kind: "fixed",

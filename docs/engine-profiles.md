@@ -242,12 +242,23 @@ way tasks do.
 
 ## Dashboard
 
-- **Settings → Engines**: the profiles (harness, gateway, model, effort, preferred computers, who uses
-  each, whether it can run; create, edit, delete — forced when in use — and the default profile), the
-  gateways (kind, endpoint, the key's vault entry and its status with a link to add it — keys are
-  never typed here, only owner + service — the budget bar with "new runs held"; create, edit with a
-  budget levels editor, delete), the change history, and the migrations (a dry run shows the plan,
-  then Apply after a confirmation). Derived entries are read-only; Adopt creates a settings copy.
+- **Settings → Engines** is profile-centric. One list of profiles, the default first: each card reads
+  as its composition, harness → gateway → model → params (effort, budget per run, loop guard,
+  provider options), then who uses it (agents, missions, open tasks, with links), its preferred
+  computers, its gateway's budget this month (levels, "new runs held") and the tasks waiting out a
+  rate limit (429) on it, and why it cannot run. "Make default" on a card changes the default
+  profile. **New profile** / **Edit** open a stepped composer: 1 harness, 2 gateway (an existing one,
+  or a new one created inline with only the key's vault reference), 3 model (the gateway's catalog,
+  or typed), 4 params and preferred computers; each step is checked with the server's rules
+  (`engineCompatibilityProblem`: the harness × gateway matrix and the gateway's models), and editing
+  shows the profile's version and change history. **Gateways** sit below, collapsible (a summary of
+  missing keys and held gateways when closed): kind, endpoint, the key's vault entry and its status
+  with a link to add it (keys are never typed here), models, billing (metered / subscription),
+  budget levels and spend, and "Used by N profiles", which filters the profile list. Derived
+  gateways are labelled (env, OAuth, legacy custom provider). Then the change history and the
+  migrations (a dry run shows the plan, then Apply after a confirmation). Derived entries are
+  read-only; Adopt creates a settings copy. On phones: one column, a card shows its name and
+  composition, the rest on tap.
 - **Agent → Computer → Engine**: a profile picker ("own engine" or a profile); with a profile the
   agent's own engine fields are shown as not in use. Disabled agents carry a badge.
 - **Task engine control** (task page, mission task cards, playbooks): a profile next to effort and

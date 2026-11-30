@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   deleteFails: true,
   secretsPlan: undefined as unknown as SecretMigrationResult,
   clonesPlan: undefined as unknown as CloneMigrationResult,
+  historyQueries: [] as Array<{ kind?: string; id?: string }>,
+  tasks: [] as unknown[],
 }));
 
 vi.mock("@polpo-ai/react", () => {
@@ -42,10 +44,14 @@ vi.mock("@polpo-ai/react", () => {
       deleteGateway: async (...args: unknown[]) => { state.calls.push({ fn: "deleteGateway", args }); },
       setDefaultProfile: async (...args: unknown[]) => { state.calls.push({ fn: "setDefaultProfile", args }); },
     }),
-    useEngineHistory: () => ({
-      changes: [{ kind: "profile", id: "nina-sol", version: 3, at: "2026-11-29T10:00:00.000Z", by: "hello@polpo.sh", action: "update", fields: ["model", "params"] }],
-      isLoading: false, error: null, refetch: async () => {},
-    }),
+    useEngineHistory: (q: { kind?: string; id?: string } = {}) => {
+      state.historyQueries.push(q);
+      return {
+        changes: [{ kind: "profile", id: "nina-sol", version: 3, at: "2026-11-29T10:00:00.000Z", by: "hello@polpo.sh", action: "update", fields: ["model", "params"] }],
+        isLoading: false, error: null, refetch: async () => {},
+      };
+    },
+    useTasks: () => ({ tasks: state.tasks }),
   };
 });
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
@@ -53,7 +59,7 @@ vi.mock("@/lib/computers-api", () => ({ computersApi: { list: async () => [{ id:
 
 import { EnginesSection } from "../src/components/config/engines-section";
 import {
-  gatewayFormFrom, gatewayFromForm, missionEngineSelections, profileFormFrom, profileFromForm, taskProfileOf, traceRows, usageText, vaultEntryLink,
+  compositionProblem, derivedGatewayLabel, gatewayBilling, gatewayFormFrom, gatewayFromForm, gatewayModelCatalog, missionEngineSelections, rateLimitWaitsByProfile, suggestProfileId, profileFormFrom, profileFromForm, taskProfileOf, traceRows, usageText, vaultEntryLink,
 } from "../src/lib/engines";
 
 const usage = (o: Partial<EnginesView["profiles"][number]["usage"]> = {}) => ({ agents: [], missions: [], tasks: [], default: false, ...o });
@@ -67,7 +73,7 @@ const ENGINES: EnginesView = {
     { id: "cf-ink", harness: "opencode", gateway: "cf", model: "inkling", origin: "settings", editable: true, problem: "Gateway \"cf\" does not exist", usage: usage() },
   ],
   gateways: [
-    { id: "chatgpt-nina", label: "ChatGPT (Nina)", kind: "chatgpt-subscription", source: "settings", origin: "settings", editable: true, profiles: ["nina-sol"],
+    { id: "chatgpt-nina", label: "ChatGPT (Nina)", kind: "chatgpt-subscription", source: "settings", origin: "settings", editable: true, profiles: ["nina-sol"], models: { available: ["gpt-6.2-sol", "gpt-6.2"] },
       credential: { status: "present", owner: "nina", service: "codex-chatgpt" } },
     { id: "anthropic-api", label: "Anthropic API", kind: "provider-api", provider: "anthropic", source: "settings", origin: "settings", editable: true, profiles: [],
       credential: { status: "missing", owner: "claudio", service: "anthropic" },
@@ -84,6 +90,8 @@ beforeEach(() => {
   state.engines = ENGINES;
   state.calls = [];
   state.deleteFails = true;
+  state.historyQueries = [];
+  state.tasks = [{ id: "t1", title: "Logo", status: "pending", lastRun: { profile: "nina-sol" }, rateLimit: { retries: 2, retryAt: new Date(Date.now() + 240_000).toISOString(), provider: "OpenAI", at: new Date().toISOString() } }, { id: "t9", title: "Other", status: "pending" }];
   state.secretsPlan = { dryRun: true, moved: 0, items: [{ kind: "env", id: "env-anthropic", provider: "anthropic", envVar: "ANTHROPIC_API_KEY", target: { owner: "$gateways", service: "env-anthropic" }, status: "would-move" }] };
   state.clonesPlan = { dryRun: true, steps: [{
     clone: "nina-ds", base: "nina", profile: "nina-ds", status: "planned", definition: { id: "nina-ds", harness: "opencode", gateway: "cf", model: "deepseek-flash" },
@@ -109,28 +117,66 @@ async function render() {
 }
 
 describe("Settings → Engines", () => {
-  test("profiles: engine, gateway, model, effort, preferred computers, usage, default, problem; derived ones read-only", async () => {
+  test("profiles: the composition harness → gateway → model → params, who uses it, computers, default first, problem; derived ones read-only", async () => {
     await render();
+    const ids = ["engine-profile-nina-sol", "engine-profile-polpo", "engine-profile-cf-ink"];
+    const cards = [...document.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")).filter((id) => ids.includes(id!));
+    // the default profile leads the list
+    expect(cards).toEqual(["engine-profile-polpo", "engine-profile-nina-sol", "engine-profile-cf-ink"]);
     const sol = q('[data-testid="engine-profile-nina-sol"]')!;
     expect(sol.textContent).toContain("GPT-6.2 Sol (ChatGPT plan)");
-    expect(sol.textContent).toContain("Codex · ChatGPT (Nina) · gpt-6.2-sol · High · prefers mac-mini");
+    const chain = sol.querySelector('[data-testid="engine-profile-composition"]')!.textContent;
+    expect(chain).toBe("harnessCodexgatewayChatGPT (Nina)modelgpt-6.2-solparamsHigh");
+    expect(sol.querySelector('[data-testid="engine-profile-computers-line"]')!.textContent).toContain("mac-mini");
     expect(sol.querySelector('[data-testid="engine-profile-usage"]')!.textContent).toBe("1 agent · 1 mission · 2 open tasks");
-    expect(sol.textContent).toContain("settings");
+    expect(sol.querySelector<HTMLAnchorElement>('[data-testid="engine-profile-agent"]')!.getAttribute("href")).toBe("/agents/nina");
+    expect(sol.querySelector('[data-testid="engine-profile-users"]')!.textContent).toContain("Lead 1");
+    // the same profile badge as task rows and agent lists
+    const badge = sol.querySelector('[data-testid="profile-badge"]')!;
+    expect(badge.getAttribute("data-profile")).toBe("nina-sol");
+    expect(badge.getAttribute("title")).toBe("Engine profile GPT-6.2 Sol (ChatGPT plan) (nina-sol): Codex · ChatGPT (Nina) · gpt-6.2-sol");
+    expect(sol.textContent).toContain("v3");
     expect(sol.querySelector('button[aria-label="Edit nina-sol"]')).not.toBeNull();
 
     const derived = q('[data-testid="engine-profile-polpo"]')!;
     expect(derived.textContent).toContain("derived");
     expect(derived.querySelector('[data-testid="engine-profile-default"]')).not.toBeNull();
+    expect(derived.querySelector('button[aria-label="Make polpo default"]')).toBeNull();
     expect(derived.querySelector('button[aria-label="Edit polpo"]')).toBeNull();
     expect(derived.querySelector('button[aria-label="Delete polpo"]')).toBeNull();
     expect(derived.querySelector('button[aria-label="Adopt polpo"]')).not.toBeNull();
+    expect(derived.querySelector('[data-testid="engine-profile-composition"]')!.textContent).toContain("by provider");
 
     expect(q('[data-testid="engine-profile-cf-ink"] [data-testid="engine-profile-problem"]')!.textContent).toContain("does not exist");
+    // a profile that cannot run is not offered as the default
+    expect(q('button[aria-label="Make cf-ink default"]')).toBeNull();
     expect(q<HTMLSelectElement>('select[aria-label="Default profile"]')!.value).toBe("polpo");
   });
 
-  test("gateways: kind, target, key status with a link to the owner's vault entry when missing, budget bar and held runs", async () => {
+  test("the default profile changes inline from a card", async () => {
     await render();
+    await click(q('button[aria-label="Make nina-sol default"]'));
+    expect(state.calls).toContainEqual({ fn: "setDefaultProfile", args: ["nina-sol"] });
+  });
+
+  test("a profile shows its tasks waiting out a rate limit (429) and its gateway's budget", async () => {
+    await render();
+    const rl = q('[data-testid="engine-profile-nina-sol"] [data-testid="engine-rate-limits"]')!;
+    expect(rl.textContent).toContain("1 task waiting on a rate limit (429) from OpenAI");
+    expect(rl.textContent).toContain("next retry in 4 minutes");
+    expect(q('[data-testid="engine-profile-polpo"] [data-testid="engine-rate-limits"]')).toBeNull();
+  });
+
+  test("gateways: collapsed with a summary; open: kind, billing, models, key status with a link to the owner's vault entry when missing, budget levels, held runs, derived labelled", async () => {
+    await render();
+    expect(q('[data-testid="engine-gateway-chatgpt-nina"]')).toBeNull();
+    expect(q('[data-testid="engine-gateways-summary"]')!.textContent).toBe("31 key missing1 holding new runs");
+    await click(q('[data-testid="engine-gateways-toggle"]'));
+    expect(q('[data-testid="engine-gateway-chatgpt-nina"] [data-testid="engine-gateway-billing"]')!.textContent).toBe("subscription");
+    expect(q('[data-testid="engine-gateway-chatgpt-nina"] [data-testid="engine-gateway-models"]')!.textContent).toContain("gpt-6.2");
+    expect(q('[data-testid="engine-gateway-anthropic-api"] [data-testid="engine-gateway-billing"]')!.textContent).toBe("metered");
+    expect(q('[data-testid="engine-gateway-anthropic-api"] [data-testid="engine-gateway-levels"]')!.textContent).toBe("Levels: alert at 80% · hold new runs at 100%");
+    expect(q('[data-testid="engine-gateway-env-openai"] [data-testid="engine-gateway-derived"]')!.textContent).toBe("derived · env");
     const present = q('[data-testid="engine-gateway-chatgpt-nina"]')!;
     expect(present.querySelector('[data-testid="engine-gateway-credential"]')!.textContent).toContain("present");
     expect(present.querySelector('[data-testid="engine-gateway-add-key"]')).toBeNull();
@@ -195,27 +241,168 @@ describe("Settings → Engines", () => {
     expect(state.calls.some((c) => c.fn === "migrateCloneAgents" && (c.args[0] as { dryRun: boolean }).dryRun === false)).toBe(false);
   });
 
-  test("a new profile is saved from the form (gateway from the gateways, preferred computers)", async () => {
+  test("gateway filter: 'used by N profiles' narrows the profile list; Show all clears it", async () => {
     await render();
-    await click(q('[data-testid="engine-profile-new"]'));
-    const set = async (label: string, value: string) => {
-      const el = q<HTMLInputElement | HTMLSelectElement>(`[aria-label="${label}"]`)!;
-      await act(async () => {
-        const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
-        el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
-      });
-    };
-    await set("Profile id", "nina-glm");
-    await set("Harness", "opencode");
-    await set("Gateway", "anthropic-api");
+    await click(q('[data-testid="engine-gateways-toggle"]'));
+    expect(q('[data-testid="engine-gateway-filter-chatgpt-nina"]')!.textContent).toBe("Used by 1 profile");
+    expect(q<HTMLButtonElement>('[data-testid="engine-gateway-filter-anthropic-api"]')!.disabled).toBe(true);
+    await click(q('[data-testid="engine-gateway-filter-chatgpt-nina"]'));
+    expect(q('[data-testid="engine-profile-filter"]')!.textContent).toContain("Profiles on gateway ChatGPT (Nina)(1 of 3)");
+    expect(q('[data-testid="engine-profile-nina-sol"]')).not.toBeNull();
+    expect(q('[data-testid="engine-profile-polpo"]')).toBeNull();
+    expect(q('[data-testid="engine-profile-cf-ink"]')).toBeNull();
+    await click(q('[data-testid="engine-profile-filter-clear"]'));
+    expect(q('[data-testid="engine-profile-polpo"]')).not.toBeNull();
+    expect(q('[data-testid="engine-profile-filter"]')).toBeNull();
+  });
+});
+
+describe("the profile composer", () => {
+  const set = async (label: string, value: string) => {
+    const el = q<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[aria-label="${label}"]`)!;
+    await act(async () => {
+      const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+    });
+  };
+  const next = () => click(q('[data-testid="composer-next"]'));
+  const nextDisabled = () => q<HTMLButtonElement>('[data-testid="composer-next"]')!.disabled;
+  const problem = () => q('[data-testid="composer-problem"]')?.textContent ?? "";
+  const open = async () => { await render(); await click(q('[data-testid="engine-profile-new"]')); };
+
+  test("steps: harness → gateway → model → params; the id is suggested; saved with the preferred computers", async () => {
+    await open();
+    expect(q('[aria-current="step"]')!.textContent).toContain("Harness");
+    await click(q('button[aria-label="Harness OpenCode"]'));
+    await next();
+    expect(q('[aria-current="step"]')!.textContent).toContain("Gateway");
+    // OpenCode needs a gateway: no "none" option, Next blocked until one is picked
+    expect(q('button[aria-label="Gateway none"]')).toBeNull();
+    expect(problem()).toContain("needs a gateway");
+    expect(nextDisabled()).toBe(true);
+    await click(q('button[aria-label="Gateway anthropic-api"]'));
+    expect(problem()).toBe("");
+    await next();
     await set("Model", "glm-5.3");
+    expect(q('[data-testid="composer-summary"]')!.textContent).toContain("OpenCode");
+    expect(q('[data-testid="composer-summary"]')!.textContent).toContain("Anthropic API");
+    expect(q('[data-testid="composer-summary"]')!.textContent).toContain("glm-5.3");
+    await next();
+    expect(q<HTMLInputElement>('[aria-label="Profile id"]')!.value).toBe("anthropic-api-glm-5.3");
+    await set("Profile id", "nina-glm");
     await set("Effort", "medium");
     await click(q('button[aria-label="Prefer nina-box"]'));
     await click(q('[data-testid="engine-profile-save"]'));
     expect(state.calls.find((c) => c.fn === "saveProfile")!.args).toEqual([
       { id: "nina-glm", harness: "opencode", gateway: "anthropic-api", model: "glm-5.3", params: { effort: "medium" }, computers: ["nina-box"] },
       { create: true },
+    ]);
+  });
+
+  test("validation: an incompatible gateway says why (harness × gateway matrix) and blocks Next; a model outside the gateway's catalog too", async () => {
+    await open();
+    await click(q('button[aria-label="Harness Codex"]'));
+    await next();
+    const anthropic = q('[data-testid="composer-gateway-anthropic-api"]')!;
+    expect(anthropic.querySelector('[data-testid="composer-gateway-incompatible"]')!.textContent).toContain("Codex speaks OpenAI's API");
+    // env / OAuth gateways never run a harness
+    expect(q('[data-testid="composer-gateway-env-openai"] [data-testid="composer-gateway-incompatible"]')!.textContent).toContain("never uses this server's environment");
+    expect(q('[data-testid="composer-gateway-chatgpt-nina"]')!.textContent).toContain("Works with Codex");
+    await click(anthropic);
+    expect(problem()).toContain("Codex speaks OpenAI's API");
+    expect(nextDisabled()).toBe(true);
+
+    await click(q('button[aria-label="Gateway chatgpt-nina"]'));
+    await next();
+    // the gateway's catalog as choices
+    expect([...document.querySelectorAll('[data-testid="composer-catalog"] button')].map((b) => b.textContent)).toEqual(["gpt-6.2-sol", "gpt-6.2"]);
+    await set("Model", "gpt-9");
+    expect(problem()).toContain("does not offer model \"gpt-9\"");
+    expect(nextDisabled()).toBe(true);
+    await click(q('button[aria-label="Model gpt-6.2"]'));
+    expect(q<HTMLInputElement>('[aria-label="Model"]')!.value).toBe("gpt-6.2");
+    expect(nextDisabled()).toBe(false);
+  });
+
+  test("Polpo's engine may go without a gateway", async () => {
+    await open();
+    await next();
+    await click(q('button[aria-label="Gateway none"]'));
+    expect(nextDisabled()).toBe(false);
+    await next();
+    await set("Model", "anthropic:claude-sonnet-4-6");
+    await next();
+    await set("Profile id", "polpo-sonnet");
+    await click(q('[data-testid="engine-profile-save"]'));
+    expect(state.calls.find((c) => c.fn === "saveProfile")!.args[0]).toEqual({ id: "polpo-sonnet", harness: "polpo", model: "anthropic:claude-sonnet-4-6" });
+  });
+
+  test("a new gateway created inline (a vault reference, no key field): checked against the harness, created before the profile", async () => {
+    await open();
+    await click(q('button[aria-label="Harness Claude Code"]'));
+    await next();
+    await click(q('[data-testid="composer-gateway-new"]'));
+    const inline = q('[data-testid="composer-new-gateway"]')!;
+    // essentials only: no budget editor, and no field for a key
+    expect(inline.querySelector('[data-testid="engine-gateway-budget"]')).toBeNull();
+    expect(inline.querySelector('input[type="password"]')).toBeNull();
+    expect(problem()).toContain("id is letters");
+    await set("Gateway id", "anth2");
+    await set("Provider", "openai");
+    expect(problem()).toContain("Claude Code speaks Anthropic's API");
+    await set("Provider", "anthropic");
+    await set("Credential owner", "$gateways");
+    await set("Credential service", "anthropic");
+    expect(problem()).toBe("");
+    await next();
+    await next();
+    expect(q<HTMLInputElement>('[aria-label="Profile id"]')!.value).toBe("anth2");
+    await click(q('[data-testid="engine-profile-save"]'));
+    const fns = state.calls.map((c) => c.fn);
+    expect(fns.indexOf("saveGateway")).toBeLessThan(fns.indexOf("saveProfile"));
+    expect(state.calls.find((c) => c.fn === "saveGateway")!.args).toEqual([
+      { id: "anth2", kind: "provider-api", provider: "anthropic", credentialRef: { owner: "$gateways", service: "anthropic" } }, { create: true },
+    ]);
+    expect(state.calls.find((c) => c.fn === "saveProfile")!.args[0]).toEqual({ id: "anth2", harness: "claude-code", gateway: "anth2" });
+  });
+
+  test("params: provider options must be JSON; params the harness does not take are marked", async () => {
+    await open();
+    await click(q('button[aria-label="Harness Claude Code"]'));
+    await next();
+    await click(q('button[aria-label="Gateway anthropic-api"]'));
+    await next();
+    await next();
+    expect(q('[data-testid="engine-profile-dialog"]')!.textContent).toContain("not used by Claude Code");
+    expect(q<HTMLTextAreaElement>('[aria-label="Provider options"]')!.disabled).toBe(true);
+    await click(q('[data-testid="composer-step-1"]'));
+    await click(q('button[aria-label="Harness OpenCode"]'));
+    await click(q('[data-testid="composer-step-4"]'));
+    await set("Provider options", "{ temperature: 1 }");
+    expect(problem()).toContain("JSON object");
+    await set("Provider options", '{ "temperature": 0.4 }');
+    await click(q('[data-testid="engine-profile-save"]'));
+    expect(state.calls.find((c) => c.fn === "saveProfile")!.args[0]).toMatchObject({ harness: "opencode", params: { providerOptions: { temperature: 0.4 } } });
+  });
+
+  test("editing uses the same composer, with the version and the change history", async () => {
+    await render();
+    await click(q('button[aria-label="Edit nina-sol"]'));
+    // every step is reachable, Save from any step
+    expect(q<HTMLButtonElement>('[data-testid="composer-step-4"]')!.disabled).toBe(false);
+    expect(q('[data-testid="engine-profile-save"]')).not.toBeNull();
+    expect(q('[data-testid="composer-version"]')!.textContent).toBe("v3");
+    expect(state.historyQueries).toContainEqual({ kind: "profile", id: "nina-sol", limit: 20 });
+    expect(q('[data-testid="composer-history-row"]')!.textContent).toContain("model, params");
+    expect(q('[data-testid="composer-history-row"]')!.textContent).toContain("hello@polpo.sh");
+    await click(q('[data-testid="composer-step-4"]'));
+    expect(q<HTMLInputElement>('[aria-label="Profile id"]')!.disabled).toBe(true);
+    await set("Effort", "low");
+    await click(q('[data-testid="engine-profile-save"]'));
+    expect(state.calls.find((c) => c.fn === "saveProfile")!.args).toEqual([
+      { id: "nina-sol", label: "GPT-6.2 Sol (ChatGPT plan)", harness: "codex", gateway: "chatgpt-nina", model: "gpt-6.2-sol", params: { effort: "low" }, computers: ["mac-mini"] },
+      { create: false },
     ]);
   });
 });
@@ -240,6 +427,31 @@ describe("helpers", () => {
       budget: { monthlyUsd: 300, levels: [{ atPercent: 80, action: "alert" }, { atPercent: 100, action: "hold-new" }] }, rateLimits: { rpm: 60 },
     });
     expect(vaultEntryLink("$gateways", "env-anthropic")).toBeUndefined();
+  });
+
+  test("composition helpers: compatibility, billing, catalog, derived labels, suggested id, rate limit waits", () => {
+    expect(compositionProblem("polpo", undefined)).toBeNull();
+    expect(compositionProblem("codex", undefined)).toMatch(/needs a gateway/);
+    expect(compositionProblem("claude-code", { id: "c", kind: "cli-plan", cli: { cli: "claude", accounts: [] } })).toMatch(/subscription cannot run Claude Code/);
+    expect(compositionProblem("codex", { id: "g", kind: "provider-api", provider: "openai", models: { available: ["a"] } }, "b")).toMatch(/does not offer model "b"/);
+    expect(gatewayBilling({ kind: "cli-plan" })).toBe("subscription");
+    expect(gatewayBilling({ kind: "custom", pricing: { billing: "subscription" } })).toBe("subscription");
+    expect(gatewayBilling({ kind: "bedrock" })).toBe("metered");
+    expect(gatewayModelCatalog({ models: { main: "m", sonnet: "s", available: ["m", "x"] } })).toEqual(["m", "s", "x"]);
+    expect(derivedGatewayLabel({ source: "oauth", origin: "derived" })).toBe("derived · OAuth sign-in");
+    expect(derivedGatewayLabel({ source: "custom-provider", origin: "derived" })).toBe("legacy · custom provider");
+    expect(derivedGatewayLabel({ source: "settings", origin: "settings" })).toBeUndefined();
+    expect(suggestProfileId("opencode", "cf-workers", "@cf/zai/GLM 5.3")).toBe("cf-workers-glm-5.3");
+    expect(suggestProfileId("polpo", undefined, "anthropic:claude-sonnet-4-6")).toBe("polpo-claude-sonnet-4-6");
+    const at = "2026-11-30T10:00:00.000Z";
+    const waits = rateLimitWaitsByProfile([
+      { id: "a", title: "A", rateLimit: { provider: "CF", retryAt: at, retries: 1 }, engineOverride: { profile: "p1" } },
+      { id: "b", title: "B", rateLimit: { provider: "CF", retryAt: at, retries: 3 } },
+      { id: "c", title: "C", engineOverride: { profile: "p1" } },
+    ], "dflt");
+    expect(waits.get("p1")!.map((w) => w.taskId)).toEqual(["a"]);
+    expect(waits.get("dflt")!.map((w) => w.taskId)).toEqual(["b"]);
+    expect(profileFromForm({ ...profileFormFrom(), id: "x", providerOptions: "[1]" }).error).toMatch(/JSON object/);
   });
 
   test("where a task, a mission and a run pick a profile", () => {
