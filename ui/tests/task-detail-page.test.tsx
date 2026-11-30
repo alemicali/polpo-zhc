@@ -34,6 +34,7 @@ vi.mock("@polpo-ai/react", async (importOriginal) => {
     useAgents: () => ({ agents: [{ name: "coder", identity: { displayName: "Cody" } }] }),
     useAssessmentProgress: () => ({ progress: [], isAssessing: false, checks: [] }),
     useMissions: () => ({ missions: [] }),
+    useEngines: () => ({ engines: { gateways: [], profiles: [], warnings: [] } }),
     useEvents: () => ({ events: [] }),
     useTaskActivity: () => {
       useVersion();

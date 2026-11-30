@@ -35,6 +35,8 @@ import { useAgentsPage } from "./agents-page-context";
 import { getTeamColor } from "./agents-team-colors";
 import { cn } from "@/lib/utils";
 import { AgentModelWithEngine } from "@/components/shared/model-with-engine";
+import { ProfileBadge } from "@/components/shared/profile-badge";
+import { agentProfileId } from "@/lib/engines";
 
 // ─── Custom node data types ─────────────────────────────
 
@@ -121,6 +123,7 @@ function AgentNode({ data, selected }: NodeProps<Node<AgentNodeData>>) {
           <Badge variant="secondary" className="max-w-full px-1.5 py-0 text-micro font-normal">
             <AgentModelWithEngine agent={agent} compact mono size={12} testId="agent-node-model" />
           </Badge>
+          <ProfileBadge id={agentProfileId(agent)} />
           {!!agent.volatile && (
             <Badge variant="outline" className="text-micro px-1.5 py-0 text-warning border-warning/30">
               <Zap className="h-2 w-2 mr-0.5" /> mission

@@ -76,7 +76,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useTask, useTasks, useProcesses, useTaskActivity, useTaskDirections, useAssessmentProgress, useAgents, useMissions } from "@polpo-ai/react";
+import { useTask, useTasks, useProcesses, useTaskActivity, useTaskDirections, useAssessmentProgress, useAgents, useMissions, useEngines } from "@polpo-ai/react";
 import type { TaskStatus, DimensionScore, CheckResult, ReviewerResult, EvalDimension, AssessmentResult, AssessmentTrigger, AgentConfig, AgentProcess, RunActivityEntry, Task, TaskDirection, UseTaskDirectionsReturn } from "@polpo-ai/react";
 import { useAsyncAction, useConfig } from "@/hooks/use-polpo";
 import { AppliedRulesPanel } from "@/components/shared/applied-rules-panel";
@@ -84,6 +84,8 @@ import type { AnyRule, ScopedRules } from "@/lib/applied-rules";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { RunContextCard, TaskCostBadge } from "@/components/shared/run-context";
 import { AgentModelWithEngine, RunModelWithEngine } from "@/components/shared/model-with-engine";
+import { ProfileBadge } from "@/components/shared/profile-badge";
+import { agentProfileId, profileBadgeInfo, taskProfileOf } from "@/lib/engines";
 import { taskCostOf } from "@/lib/task-cost";
 import { TaskToolScopeCard } from "@/components/tasks/task-tool-scope";
 import { TaskComputerSelect } from "@/components/tasks/task-computer";
@@ -843,6 +845,7 @@ export function TaskDetailPage() {
   const { tasks: allTasks } = useTasks();
   const { processes } = useProcesses();
   const { agents } = useAgents();
+  const { engines } = useEngines();
   const { progress: assessmentProgress, isAssessing, checks: assessmentChecks } = useAssessmentProgress(taskId ?? "");
 
   // Resolve dependsOn IDs to task titles
@@ -1548,6 +1551,11 @@ export function TaskDetailPage() {
                           {identity?.displayName && <span className="font-medium">{identity.displayName}</span>}
                           <span className="truncate text-muted-foreground">{identity?.displayName ? `@${task.assignTo}` : task.assignTo}</span>
                         </Link>
+                        {(() => {
+                          // the profile its runs use: the latest run's, else the task's, else the agent's
+                          const id = taskProfileOf(task)?.profile ?? agentProfileId(agentConfig);
+                          return <ProfileBadge id={id} info={profileBadgeInfo(id, engines)} className="ml-1.5" testId="task-profile" />;
+                        })()}
                       </dd>
                     </div>
                     {task.origin && (
@@ -1769,6 +1777,8 @@ export function TaskDetailPage() {
                 key={`${task.id}:${JSON.stringify(task.engineOverride ?? null)}`}
                 override={task.engineOverride}
                 agent={agentConfig}
+                profiles={engines.profiles}
+                nextRun
                 disabled={task.status === "done"}
                 onSave={(engineOverride) => setEngineOverride(engineOverride)}
               />

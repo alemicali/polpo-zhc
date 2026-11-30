@@ -421,6 +421,8 @@ function projectSlim(t: any): any {
     ...(t.priority !== undefined ? { priority: t.priority } : {}),
     expectationsCount: Array.isArray(t.expectations) ? t.expectations.length : 0,
     ...(slimAssessment ? { result: { assessment: slimAssessment } } : {}),
+    // the engine profile its runs use (Task.engineOverride.profile): the list's profile badge before a run
+    ...(t.engineOverride?.profile ? { engineProfile: t.engineOverride.profile } : {}),
     // where and with what the latest run executed (engine, model, computer): list badges
     ...(Array.isArray(t.runs) && t.runs.length ? { lastRun: summarizeTaskRun(t.runs[t.runs.length - 1]) } : {}),
     // what every run cost in all (not just the latest): list rows and board cards

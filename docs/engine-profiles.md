@@ -239,3 +239,22 @@ A variant's overrides take `engineProfile` (a profile id or `{ profile?, model?,
 `model`, `reasoning` and `engine`: the playground, a benchmark or a suite run compares the same agent
 on several profiles. The agent's chats resolve its own `engineProfile` (or the variant's) the same
 way tasks do.
+
+## Dashboard
+
+- **Settings → Engines**: the profiles (harness, gateway, model, effort, preferred computers, who uses
+  each, whether it can run; create, edit, delete — forced when in use — and the default profile), the
+  gateways (kind, endpoint, the key's vault entry and its status with a link to add it — keys are
+  never typed here, only owner + service — the budget bar with "new runs held"; create, edit with a
+  budget levels editor, delete), the change history, and the migrations (a dry run shows the plan,
+  then Apply after a confirmation). Derived entries are read-only; Adopt creates a settings copy.
+- **Agent → Computer → Engine**: a profile picker ("own engine" or a profile); with a profile the
+  agent's own engine fields are shown as not in use. Disabled agents carry a badge.
+- **Task engine control** (task page, mission task cards, playbooks): a profile next to effort and
+  model, and a profile for the next run only.
+- **Mission → Engine**: the mission's default profile and a profile per agent.
+- **Profile badge** wherever an agent appears with its engine: task rows and cards, the task page,
+  mission task nodes, agent lists and the org chart, the agent page; the run card shows the profile
+  (with its version), the gateway and the selection trace level by level.
+- **Costs**: tabs by profile and by gateway; gateway budgets under Budgets.
+- **Notification rules**: `costs:gateway-budget`, `costs:gateway-hold`, `engine:changed`.

@@ -56,7 +56,8 @@ vi.mock("@polpo-ai/react", () => ({
     return { split: SPLIT, isLoading: false, error: null, refetch: async () => {} };
   },
   useCostBudget: () => ({
-    budget: { instance: SUMMARY.budget, thresholds: [0.8, 1], missions: [{ id: "m1", name: "RM-014 · Rossi · sito", budgetUsd: 10, spentUsd: 9, used: 0.9, reached: [0.8], over: false }] },
+    budget: { instance: SUMMARY.budget, thresholds: [0.8, 1], missions: [{ id: "m1", name: "RM-014 · Rossi · sito", budgetUsd: 10, spentUsd: 9, used: 0.9, reached: [0.8], over: false }],
+      gateways: [{ gateway: "anthropic-api", monthlyUsd: 200, spentUsd: 210, percent: 105, reached: [{ atPercent: 80, action: "alert" }, { atPercent: 100, action: "hold-new" }], holdsNew: true }] },
     settings: { settings: {}, defaults: { thresholds: [0.8, 1], computeRates: {}, subscriptionInputShare: 0.8 } },
     isLoading: false, error: null, refetch: async () => {},
     setMonthlyBudget: async (b: unknown) => { state.calls.push({ fn: "setMonthlyBudget", args: [b] }); },
@@ -87,6 +88,8 @@ beforeEach(() => {
   state.rows = {
     agent: [row({ key: "dev", meteredUsd: 10, share: 0.8 })],
     group: [row({ key: "RM-014", meteredUsd: 9, missions: 3, perMissionUsd: 3 }), row({ key: "", label: "(no group)", meteredUsd: 3.5 })],
+    profile: [row({ key: "nina-sol", meteredUsd: 4 }), row({ key: "", label: "(no profile)", meteredUsd: 1 })],
+    gateway: [row({ key: "anthropic-api", label: "Anthropic API", meteredUsd: 5 }), row({ key: "", label: "(no gateway)", meteredUsd: 1 })],
   };
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
@@ -115,6 +118,18 @@ describe("Costs page", () => {
     const table = container.querySelector('[data-testid="costs-breakdown-table"]')!;
     expect(table.querySelector('[data-row="RM-014"]')!.textContent).toMatch(/RM-014\$9\.00.*3\$3\.00/);
     expect(table.textContent).toContain("(no group)");
+  });
+
+  test("breakdown by profile and by gateway, the rows without one labelled by the server", async () => {
+    await render();
+    await click(container.querySelector('[data-testid="costs-by-profile"]'));
+    let table = container.querySelector('[data-testid="costs-breakdown-table"]')!;
+    expect(table.querySelector('[data-row="nina-sol"]')!.textContent).toContain("$4.00");
+    expect(table.textContent).toContain("(no profile)");
+    await click(container.querySelector('[data-testid="costs-by-gateway"]'));
+    table = container.querySelector('[data-testid="costs-breakdown-table"]')!;
+    expect(table.querySelector('[data-row="anthropic-api"]')!.textContent).toContain("Anthropic API");
+    expect(table.textContent).toContain("(no gateway)");
   });
 
   test("the page scrolls itself (its outlet is a fixed, overflow-hidden box)", async () => {
@@ -161,6 +176,14 @@ describe("Costs page", () => {
     expect(state.calls.find((c) => c.fn === "setMonthlyBudget")!.args[0]).toEqual({ monthlyBudgetUsd: 500, thresholds: [0.5, 0.9] });
     await click(budgets.querySelector('[data-mission="m1"] button'));
     expect(state.calls.find((c) => c.fn === "setMissionBudget")!.args).toEqual(["m1", null]);
+  });
+
+  test("budgets: the gateways' budgets with their bar, the levels reached and held runs", async () => {
+    await render();
+    const gw = container.querySelector('[data-testid="costs-gateway-budgets"] [data-gateway="anthropic-api"]')!;
+    expect(gw.textContent).toContain("$210.00 of $200.00 · 105%");
+    expect(gw.textContent).toContain("Reached 80% (alert), 100% (hold new runs)");
+    expect(gw.textContent).toContain("new runs held, running runs continue");
   });
 
   test("helpers", () => {
