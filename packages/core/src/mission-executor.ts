@@ -68,6 +68,18 @@ class InMemoryDelayStore implements DelayStore {
 const RUN_KEY_SEPARATOR = "\u0000";
 
 /** One run of a mission: its task group plus its mission id (recurring runs share the id). */
+/**
+ * Task statuses that keep a mission open: a mission is not finished (completed or failed) while
+ * one of its tasks is waiting, running, in review, waiting for approval or paused.
+ */
+export const OPEN_TASK_STATUSES: ReadonlySet<Task["status"]> = new Set<Task["status"]>(["pending", "assigned", "in_progress", "review", "awaiting_approval", "paused"]);
+
+/** Whether a task keeps its mission open. */
+export const isOpenTask = (t: Pick<Task, "status">): boolean => OPEN_TASK_STATUSES.has(t.status);
+
+/** Mission statuses that mean finished: a mission in one of them with open tasks is reopened. */
+const FINISHED_MISSION_STATES: ReadonlySet<MissionStatus> = new Set<MissionStatus>(["completed", "failed"]);
+
 function runKey(task: Task): string {
   return `${task.group}${RUN_KEY_SEPARATOR}${task.missionId ?? ""}`;
 }
@@ -164,6 +176,47 @@ export class MissionExecutor {
     this.nodeState = Object.fromEntries(Object.entries(await this.nodeStore.load()).filter(([, s]) => s.status !== "deciding"));
     await this.images.ready;
     await this.rebuildCleanedGroups();
+    // missions closed while tasks of theirs were still open (before this check existed): reopened
+    await this.reopenFinishedMissionsWithOpenTasks("startup check").catch((err) => {
+      this.ctx.emitter.emit("log", { level: "warn", message: `Mission reconcile at startup failed: ${err instanceof Error ? err.message : String(err)}` });
+    });
+  }
+
+  /**
+   * A finished (completed or failed) mission that still has open tasks goes back to active, so
+   * the scheduler starts its pending tasks again (it skips the tasks of finished missions) and the
+   * mission is closed for real when they end. Seen live: 13 missions "completed" with pending QA,
+   * upload and fix steps, their chains stalled for hours. Returns the mission (updated or as is).
+   */
+  async reopenMissionWithOpenTasks(mission: Mission, open: Array<Pick<Task, "id" | "title" | "status">>, why: string): Promise<Mission> {
+    if (!FINISHED_MISSION_STATES.has(mission.status) || open.length === 0 || !this.ctx.registry.updateMission) return mission;
+    const updated = await this.ctx.registry.updateMission(mission.id, { status: "active" });
+    this.forgetCleanedGroup(mission.name);
+    const shown = open.slice(0, 3).map((t) => `"${t.title}" [${t.status}]`).join(", ");
+    this.ctx.emitter.emit("log", {
+      level: "warn",
+      message: `Mission "${mission.name}" reopened (${mission.status} → active): ${open.length} task(s) still open (${shown}${open.length > 3 ? ", …" : ""}) — ${why}`,
+    });
+    return updated;
+  }
+
+  /**
+   * Every finished mission with open tasks, reopened (at startup; callable any time). Returns how
+   * many were reopened.
+   */
+  async reopenFinishedMissionsWithOpenTasks(why = "reconcile", tasks?: Task[]): Promise<number> {
+    if (!this.ctx.registry.getAllMissions || !this.ctx.registry.updateMission) return 0;
+    const finished = (await this.ctx.registry.getAllMissions()).filter((m) => FINISHED_MISSION_STATES.has(m.status));
+    if (finished.length === 0) return 0;
+    const all = tasks ?? await this.ctx.registry.getAllTasks();
+    let reopened = 0;
+    for (const mission of finished) {
+      const open = tasksOfMission(mission, all).filter(isOpenTask);
+      if (open.length === 0) continue;
+      await this.reopenMissionWithOpenTasks(mission, open, why);
+      reopened++;
+    }
+    return reopened;
   }
 
   /** Async init: rebuild cleanedGroups from persisted task state. */
@@ -963,11 +1016,12 @@ export class MissionExecutor {
     return missions.filter(m => {
       // Non-resumable statuses: draft (never executed), scheduled/recurring (scheduler handles),
       // completed (done), cancelled (aborted)
-      if (m.status === "draft" || m.status === "scheduled" || m.status === "recurring" ||
-          m.status === "completed" || m.status === "cancelled") return false;
+      if (m.status === "draft" || m.status === "scheduled" || m.status === "recurring" || m.status === "cancelled") return false;
       // missionId first: a renamed mission's tasks are its own even if a group was left behind
       const tasks = state.tasks.filter(t => t.missionId === m.id || (!t.missionId && t.group === m.name));
       if (tasks.length === 0) return false;
+      // completed: only when tasks of its are still open (it was closed too early)
+      if (m.status === "completed") return tasks.some(isOpenTask);
       return tasks.some(t => t.status === "pending" || t.status === "failed");
     });
   }
@@ -1016,7 +1070,9 @@ export class MissionExecutor {
       }
     }
 
-    if (mission.status === "failed") {
+    // a failed mission runs again; a completed one only when tasks of its are still open
+    const current = (await this.getMission(missionId)) ?? mission;
+    if (current.status === "failed" || (current.status === "completed" && (await this.ctx.registry.getAllTasks()).some((t) => (t.missionId === mission.id || (!t.missionId && t.group === mission.name)) && isOpenTask(t)))) {
       await this.updateMission(missionId, { status: "active" });
     }
 
@@ -1219,6 +1275,15 @@ export class MissionExecutor {
       if (this.cleanedGroups.has(runKeyValue)) continue;
       if (!allTerminal) continue;
 
+      // Every task of the mission, read now: the tick's snapshot can be stale (a task made pending
+      // again since), and a mission's tasks can sit under another group (renamed, added later). A
+      // mission with an open task is not finished: not closed, its volatile agents kept.
+      // (A scheduled or recurring mission runs again and again: only this run's tasks count.)
+      const mission = await this.resolveMissionForGroup(groupTasks, group);
+      const fresh = mission ? tasksOfMission(mission, await this.ctx.registry.getAllTasks()) : groupTasks;
+      const missionTasks = mission?.schedule ? fresh.filter(t => t.group === group) : fresh;
+      if (missionTasks.some(isOpenTask)) continue;
+
       const cleanupPolicy = this.ctx.config.settings.volatileCleanup ?? "on_complete";
       if (cleanupPolicy === "on_complete") {
         await this.agentMgr.cleanupVolatileAgents(group);
@@ -1226,15 +1291,15 @@ export class MissionExecutor {
       this.cleanedGroups.add(runKeyValue);
 
       // Auto-update mission status
-      const mission = await this.resolveMissionForGroup(groupTasks, group);
       if (mission && mission.status === "active") {
-        let allDone = groupTasks.every(t => t.status === "done");
+        const closing = (missionTasks.length ? missionTasks : groupTasks).filter(t => t.status !== "draft");
+        let allDone = closing.every(t => t.status === "done");
 
         // Check mission quality threshold (only if all tasks passed structurally)
         if (allDone && this.qualityCtrl) {
           const thresholdResult = this.qualityCtrl.checkMissionThreshold(
             mission,
-            groupTasks,
+            closing,
             this.ctx.config.settings.defaultQualityThreshold,
           );
           if (!thresholdResult.passed) {
@@ -1261,11 +1326,11 @@ export class MissionExecutor {
           finalStatus = allDone ? "completed" : "failed";
         }
         await this.ctx.registry.updateMission?.(mission.id, { status: finalStatus });
-        const report = await this.buildMissionReport(mission.id, group, groupTasks, allDone);
+        const report = await this.buildMissionReport(mission.id, group, closing, allDone);
         this.ctx.emitter.emit("mission:completed", { missionId: mission.id, group, allPassed: allDone, report });
 
         // Aggregate mission metrics
-        this.qualityCtrl?.aggregateMissionMetrics(mission.id, groupTasks);
+        this.qualityCtrl?.aggregateMissionMetrics(mission.id, closing);
 
         // Clean up gate, checkpoint, delay, and scheduled-origin caches
         this.gatesByGroup.delete(group);

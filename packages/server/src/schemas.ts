@@ -77,12 +77,33 @@ export const TaskSandboxSchema = z.object({
  * (production's, or the pinned agentVersion's). Absent: the agent's (inherit). Checked against the
  * agent's engine like an agent engine update (400 INVALID_ENGINE_OVERRIDE otherwise).
  */
-export const TaskEngineOverrideSchema = z.object({
+const ENGINE_PROFILE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const engineOverrideFields = {
+  profile: z.string().regex(ENGINE_PROFILE_ID).optional()
+    .openapi({ description: "Engine profile for this task's runs (Settings → Engines: harness + gateway + model + params). Naming one resets what the agent and mission chose; effort / model below apply on top. Absent: the agent's engine." }),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional()
     .openapi({ description: "Reasoning effort for this task's runs (Polpo's engine: its thinking level; Claude Code / Codex / OpenCode and the CLI engine: their effort). Absent: the agent's." }),
   model: z.string().min(1).max(200).optional()
     .openapi({ description: "Model for this task's runs: a \"provider:model\" spec on Polpo's engine (its provider needs credentials), the runtime's model id on a harness or CLI engine. Absent: the agent's." }),
+};
+export const TaskEngineOverrideSchema = z.object({
+  ...engineOverrideFields,
+  run: z.object(engineOverrideFields).strict().optional()
+    .openapi({ description: "The next run only (the run level of the engine cascade): { profile?, effort?, model? }; cleared when that run starts." }),
 }).strict().openapi("TaskEngineOverride");
+
+/** An engine selection: a profile id, or { profile?, harness?, gateway?, model?, params?, computers? } (docs/engine-profiles.md). */
+export const EngineSelectionSchema = z.union([
+  z.string().regex(ENGINE_PROFILE_ID),
+  z.object({
+    profile: z.string().regex(ENGINE_PROFILE_ID).optional(),
+    harness: z.enum(["polpo", "claude-code", "codex", "opencode", "cli"]).optional(),
+    gateway: z.string().optional(),
+    model: z.string().optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
+    computers: z.array(z.string()).optional(),
+  }).strict(),
+]).openapi("EngineSelection");
 
 export const CreateTaskSchema = z.object({
   title: z.string().min(1),
@@ -755,6 +776,10 @@ export const AddAgentSchema = z.object({
   defaultComputer: z.string().regex(/^([a-z0-9][a-z0-9-]{0,39})?$/).optional(),
   /** Engine: "polpo" (default) or an official harness running in its computer ({ harness: "claude-code" | "codex" | "opencode", model?, permissionMode?, effort?, maxBudgetUsd? }); null clears it. */
   engine: AgentEngineSchema.nullable().optional(),
+  /** Engine profile (Settings → Engines): a profile id or { profile?, model?, params?… }; set, it is the agent's engine (engine above is ignored at run time). null clears it. */
+  engineProfile: EngineSelectionSchema.nullable().optional(),
+  /** Disabled: takes no new work (its tasks wait); kept with its history. */
+  disabled: z.boolean().optional(),
   sandbox: z.any().optional(),
   compaction: z.any().optional(),
   /** Progressive tool discovery: auto (default: above settings.tools.progressiveThreshold), always, never. */
@@ -823,6 +848,10 @@ export const UpdateAgentSchema = z.object({
   defaultComputer: z.string().regex(/^([a-z0-9][a-z0-9-]{0,39})?$/).optional(),
   /** Engine: "polpo" (default) or an official harness running in its computer ({ harness: "claude-code" | "codex" | "opencode", model?, permissionMode?, effort?, maxBudgetUsd? }); null clears it. */
   engine: AgentEngineSchema.nullable().optional(),
+  /** Engine profile (Settings → Engines): a profile id or { profile?, model?, params?… }; set, it is the agent's engine (engine above is ignored at run time). null clears it. */
+  engineProfile: EngineSelectionSchema.nullable().optional(),
+  /** Disabled: takes no new work (its tasks wait); kept with its history. */
+  disabled: z.boolean().optional(),
   emailAllowedDomains: z.array(z.string()).optional(),
   /** Notification channels it may post to with send_notification (also needs send_notification in allowedTools); null or [] clears it (no tool). */
   notifyChannels: AgentNotifyChannelsSchema.nullable().optional(),

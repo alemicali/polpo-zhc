@@ -3,7 +3,9 @@
  * Code, Codex, OpenCode, Polpo) and model, the harness authentication (Bedrock, Vertex AI, API key), the
  * computer (Daytona v0/v2, E2B, this server) with its live status, the browser egress (direct, or
  * a proxy through Tailscale), the harness session (new or resumed, bootstrap time), the cost
- * (the harness's estimate or the model's) against the budget, and the runs before it.
+ * (the harness's estimate or the model's) against the budget, and the runs before it. A run of an
+ * engine profile also shows the profile, the gateway it went through and how it was chosen, level by
+ * level (instance → agent → mission → task → run).
  *
  * - RunContextCard: the task detail page, with what every run cost in all (TaskCostSummaryLine).
  * - TaskCostBadge: a task's total (every run, not the latest) for headers, rows and cards.
@@ -11,7 +13,7 @@
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Coins, Globe, History, Timer } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Coins, Globe, History, Server, Timer } from "lucide-react";
 import type { TaskCost, TaskCostSummary, TaskRunContext, TaskRunSummary } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -29,6 +31,8 @@ import { runEngineInfo } from "@/lib/engine-mark";
 import { hasRecordedCost, taskCostOf } from "@/lib/task-cost";
 import { formatTokens } from "@/lib/mission-cost";
 import { cn } from "@/lib/utils";
+import { ProfileBadge } from "@/components/shared/profile-badge";
+import { GATEWAY_KIND_LABELS, traceRows } from "@/lib/engines";
 
 const STATUS_TONE: Record<TaskRunContext["status"], string> = {
   running: "border-status-running/30 bg-status-running/10 text-status-running",
@@ -118,6 +122,48 @@ function Cell({ label, children, className }: { label: string; children: React.R
     <div className={cn("min-w-0 space-y-1", className)}>
       <p className="text-label text-muted-foreground">{label}</p>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-small">{children}</div>
+    </div>
+  );
+}
+
+/** The run's engine profile, its gateway and how the cascade chose it (what each level set). */
+export function RunEngineSelection({ run, className }: { run: Pick<TaskRunContext, "profile" | "gateway" | "selectionTrace" | "engineSnapshot" | "model">; className?: string }) {
+  const rows = traceRows(run.selectionTrace);
+  if (!run.profile && !run.gateway && !rows.length) return null;
+  const snap = run.engineSnapshot;
+  const kind = run.gateway?.kind ?? snap?.gatewayInfo?.kind;
+  return (
+    <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption", className)} data-testid="run-engine-selection">
+      {run.profile && (
+        <span className="inline-flex items-center gap-1">
+          <span className="text-muted-foreground">Profile</span>
+          <ProfileBadge id={run.profile} testId="run-profile" info={{
+            ...(snap?.profileInfo?.label ? { label: snap.profileInfo.label } : {}),
+            ...(snap?.harness ? { harness: snap.harness } : {}),
+            ...(run.gateway ? { gateway: run.gateway.id, ...(run.gateway.label ? { gatewayLabel: run.gateway.label } : {}) } : {}),
+            ...((snap?.model ?? run.model) ? { model: snap?.model ?? run.model } : {}),
+          }} />
+          {snap?.profileInfo?.version !== undefined && <span className="text-muted-foreground">v{snap.profileInfo.version}</span>}
+        </span>
+      )}
+      {run.gateway && (
+        <span className="inline-flex items-center gap-1" data-testid="run-gateway" title={`Gateway ${run.gateway.id}`}>
+          <Server className="h-3 w-3 text-muted-foreground" />
+          <span className="font-medium">{run.gateway.label ?? run.gateway.id}</span>
+          {kind && <span className="text-muted-foreground">{GATEWAY_KIND_LABELS[kind as keyof typeof GATEWAY_KIND_LABELS] ?? kind}</span>}
+        </span>
+      )}
+      {rows.length > 0 && (
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1" data-testid="run-selection-trace" title="How the engine was chosen: later levels win">
+          {rows.map((r, i) => (
+            <span key={`${r.level}-${i}`} className="inline-flex items-center gap-1" data-level={r.level}>
+              {i > 0 && <ChevronRight className="h-3 w-3 text-muted-foreground" />}
+              <span className="text-muted-foreground">{r.label}</span>
+              <span>{r.choice}</span>
+            </span>
+          ))}
+        </span>
+      )}
     </div>
   );
 }
@@ -328,6 +374,7 @@ export function RunContextCard({ runs, cost: given, computers, className }: { ru
         </div>
         <TaskCostSummaryLine cost={cost} className="border-b pb-2" />
         <RunDetail run={current} computer={computer} />
+        <RunEngineSelection run={current} className="border-t pt-2" />
         {runs.length > 1 && (
           <div className="space-y-1 border-t pt-2" data-testid="run-history">
             <p className="flex items-center gap-1 text-label text-muted-foreground"><History className="h-3 w-3" /> Runs</p>

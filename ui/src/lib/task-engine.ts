@@ -1,14 +1,19 @@
 /**
- * Task engine override helpers (Task.engineOverride: reasoning effort and/or model for one task's
- * runs, over its agent's), shared by the task page / mission task card control and their tests.
+ * Task engine override helpers (Task.engineOverride: an engine profile, a reasoning effort and/or a
+ * model for one task's runs, over its agent's and mission's; `run`: the next run only), shared by
+ * the task page / mission task card control and their tests.
  * Kept out of the component file so React fast refresh only sees components there.
  */
 export type TaskEngineEffort = "low" | "medium" | "high" | "xhigh" | "max";
 export const TASK_ENGINE_EFFORTS: readonly TaskEngineEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 export interface TaskEngineOverrideValue {
+  /** An engine profile (Settings → Engines): resets the agent's and the mission's choice. */
+  profile?: string;
   effort?: TaskEngineEffort;
   model?: string;
+  /** The next run only (cleared when it starts). */
+  run?: { profile?: string; effort?: TaskEngineEffort; model?: string };
 }
 
 export interface TaskEngineAgent {
@@ -16,6 +21,15 @@ export interface TaskEngineAgent {
   model?: string;
   reasoning?: string;
   engine?: unknown;
+}
+
+/** A profile the task engine control offers (from the engines view). */
+export interface TaskEngineProfileOption {
+  id: string;
+  label?: string;
+  harness: string;
+  gateway?: string;
+  model?: string;
 }
 
 /** The value of "As the agent" in the selects (never an effort or a model id). */
@@ -60,31 +74,47 @@ export function modelProvider(spec: string | undefined): string | undefined {
   return undefined;
 }
 
+const isEffort = (e: unknown): e is TaskEngineEffort => typeof e === "string" && (TASK_ENGINE_EFFORTS as readonly string[]).includes(e);
+
 /** Only what the override sets (undefined when nothing: the agent's settings). */
 export function normalizeEngineOverride(o: TaskEngineOverrideValue | null | undefined): TaskEngineOverrideValue | undefined {
   if (!o) return undefined;
   const out: TaskEngineOverrideValue = {};
-  if (o.effort && (TASK_ENGINE_EFFORTS as readonly string[]).includes(o.effort)) out.effort = o.effort;
+  if (o.profile?.trim()) out.profile = o.profile.trim();
+  if (isEffort(o.effort)) out.effort = o.effort;
   if (o.model?.trim()) out.model = o.model.trim();
-  return out.effort || out.model ? out : undefined;
+  const run: NonNullable<TaskEngineOverrideValue["run"]> = {};
+  if (o.run?.profile?.trim()) run.profile = o.run.profile.trim();
+  if (isEffort(o.run?.effort)) run.effort = o.run.effort;
+  if (o.run?.model?.trim()) run.model = o.run.model.trim();
+  if (run.profile || run.effort || run.model) out.run = run;
+  return out.profile || out.effort || out.model || out.run ? out : undefined;
 }
 
 /** The override with one field changed (AS_AGENT / empty drops it); null when nothing is left. */
 export function withEngineField(
   current: TaskEngineOverrideValue | null | undefined,
-  field: "effort" | "model",
+  field: "effort" | "model" | "profile",
   value: string | undefined,
 ): TaskEngineOverrideValue | null {
   const next: TaskEngineOverrideValue = { ...(current ?? {}) };
   if (!value || value === AS_AGENT) delete next[field];
   else if (field === "effort") next.effort = value as TaskEngineEffort;
-  else next.model = value;
+  else next[field] = value;
   return normalizeEngineOverride(next) ?? null;
 }
 
+/** The override with the next run's profile set (AS_AGENT / empty: the next run like the others). */
+export function withRunProfile(current: TaskEngineOverrideValue | null | undefined, profile: string | undefined): TaskEngineOverrideValue | null {
+  const run = { ...(current?.run ?? {}) };
+  if (!profile || profile === AS_AGENT) delete run.profile;
+  else run.profile = profile;
+  return normalizeEngineOverride({ ...(current ?? {}), run }) ?? null;
+}
+
 /** A playbook entry whose effort or model is a {{param}} placeholder (filled when it runs). */
-export function isTemplatedEngineOverride(o: { effort?: unknown; model?: unknown } | null | undefined): boolean {
-  return [o?.effort, o?.model].some((v) => typeof v === "string" && v.includes("{{"));
+export function isTemplatedEngineOverride(o: { effort?: unknown; model?: unknown; profile?: unknown } | null | undefined): boolean {
+  return [o?.effort, o?.model, o?.profile].some((v) => typeof v === "string" && v.includes("{{"));
 }
 
 /** The playbook's mission body with one task entry's engineOverride set (null: removed, inherit). */
@@ -114,12 +144,14 @@ export function describeTaskEngine(
   agent: TaskEngineAgent | undefined,
 ): { effort: string; model: string; overridden: boolean } {
   const o = normalizeEngineOverride(override);
-  const own = agentEffortModel(agent);
+  // a profile replaces the agent's engine: what the task does not override comes from the profile
+  const own = o?.profile ? {} : agentEffortModel(agent);
+  const base = o?.profile ? `as the profile (${o.profile})` : "as the agent";
   const effort = o?.effort
     ? `Reasoning: ${effortLabel(o.effort)} (override)`
-    : `Reasoning: as the agent${own.effort ? ` (${effortLabel(own.effort)})` : ""}`;
+    : `Reasoning: ${base}${own.effort ? ` (${effortLabel(own.effort)})` : ""}`;
   const model = o?.model
     ? `Model: ${o.model} (override)`
-    : `Model: as the agent${own.model ? ` (${own.model})` : ""}`;
+    : `Model: ${base}${own.model ? ` (${own.model})` : ""}`;
   return { effort, model, overridden: !!o };
 }

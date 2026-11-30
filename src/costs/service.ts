@@ -14,7 +14,8 @@ import { join } from "node:path";
 import {
   breakdownCosts, budgetStatus, computerCostEstimates, ephemeralComputeEstimates, costsByProvider, DEFAULT_BUDGET_THRESHOLDS, enrichCostEntries, externalCostEntries,
   harnessChatCostEntries, inRange, mediaCostEntries, missionSpentUsd, monthKey, newThresholds, resolveCostRange, runCostEntries,
-  summarizeCosts, tasksOfMission, usageCostEntries,
+  summarizeCosts, tasksOfMission, usageCostEntries, gatewayBudgetStatus,
+  type GatewayBudgetStatus, type ModelGateway,
   type BudgetStatus, type ComputerCostEstimate, type CostBreakdownRow, type CostComputerInput, type CostComputerRuntimeInput, type CostDimension,
   type CostEntry, type CostHarnessSessionInput, type CostProviderBreakdown, type CostMediaInput, type CostMissionInput, type CostRange, type CostSettings, type CostSummary,
   type CostTaskInput, type CostUsageInput, type ExternalCostInput, type ExternalCostRecord, type ListPriceOf,
@@ -37,7 +38,9 @@ export interface CostServiceDeps {
   listPrice?: () => Promise<ListPriceOf | undefined>;
   /** Harness cost per task id from usage records (tasks whose older runs were dropped). */
   harnessUsage?: (records: CostUsageInput[], taskIds: string[]) => Record<string, { usd: number; tokens: number }>;
-  emit?: (event: "costs:budget-threshold" | "costs:reported", payload: Record<string, unknown>) => void;
+  emit?: (event: "costs:budget-threshold" | "costs:gateway-budget" | "costs:reported", payload: Record<string, unknown>) => void;
+  /** The model gateways (settings + derived): the ones with a budget are checked (docs/engine-profiles.md). */
+  gateways?: () => Promise<ModelGateway[]>;
   now?: () => number;
 }
 
@@ -60,6 +63,8 @@ export interface CostBudgetView {
   thresholds: number[];
   /** Missions with a budget, the most used first. */
   missions: MissionBudgetView[];
+  /** Model gateways with a monthly budget (levels: alert / hold-new), the most used first. */
+  gateways: GatewayBudgetStatus[];
 }
 
 export interface ExternalCostQuery extends RangeInput {
@@ -76,6 +81,8 @@ interface AlertState {
   instance: Record<string, number[]>;
   /** mission id → the budget the alerts were for, and the thresholds alerted. */
   missions: Record<string, { budgetUsd: number; alerted: number[] }>;
+  /** month (YYYY-MM) → gateway id → levels (atPercent) alerted. */
+  gateways?: Record<string, Record<string, number[]>>;
 }
 
 const CACHE_MS = 5_000;
@@ -140,6 +147,32 @@ export class CostService {
   private monthSpent(entries: CostEntry[]): number {
     const month = resolveCostRange({ range: "month" }, this.now());
     return entries.filter((e) => e.billing === "metered" && inRange(e.at, month)).reduce((s, e) => s + e.usd, 0);
+  }
+
+  /** This month's metered spend per gateway (runs through it). */
+  async gatewaySpend(): Promise<Record<string, number>> {
+    const { entries } = await this.collect();
+    const month = resolveCostRange({ range: "month" }, this.now());
+    const out: Record<string, number> = {};
+    for (const e of entries) {
+      if (!e.gateway || e.billing !== "metered" || !inRange(e.at, month)) continue;
+      out[e.gateway] = (out[e.gateway] ?? 0) + e.usd;
+    }
+    return out;
+  }
+
+  /** A gateway's monthly budget at this month's spend (undefined without a budget). */
+  async gatewayBudget(g: ModelGateway): Promise<GatewayBudgetStatus | undefined> {
+    if (!g.budget) return undefined;
+    return gatewayBudgetStatus(g, Math.round(((await this.gatewaySpend())[g.id] ?? 0) * 1e6) / 1e6);
+  }
+
+  private async gatewayBudgets(): Promise<GatewayBudgetStatus[]> {
+    const gateways = (await this.deps.gateways?.().catch(() => [] as ModelGateway[])) ?? [];
+    const withBudget = gateways.filter((g) => g.budget);
+    if (!withBudget.length) return [];
+    const spend = await this.gatewaySpend();
+    return withBudget.map((g) => gatewayBudgetStatus(g, Math.round((spend[g.id] ?? 0) * 1e6) / 1e6)!).sort((a, b) => b.percent - a.percent);
   }
 
   async summary(input: RangeInput): Promise<CostSummary> {
@@ -213,7 +246,7 @@ export class CostService {
       const s = budgetStatus(spent, m.budgetUsd!, thresholds);
       return { id: m.id, name: m.name, ...(m.status ? { status: m.status } : {}), budgetUsd: m.budgetUsd!, spentUsd: s.spentUsd, used: s.used, reached: s.reached, over: s.over };
     }).sort((a, b) => b.used - a.used);
-    return { ...(instance ? { instance } : {}), thresholds, missions: views };
+    return { ...(instance ? { instance } : {}), thresholds, missions: views, gateways: await this.gatewayBudgets() };
   }
 
   private stateFile(): string { return join(this.deps.polpoDir(), "costs", "alerts.json"); }
@@ -221,7 +254,7 @@ export class CostService {
   private readState(): AlertState {
     try {
       const s = JSON.parse(readFileSync(this.stateFile(), "utf-8")) as AlertState;
-      if (s && s.version === 1) return { version: 1, instance: s.instance ?? {}, missions: s.missions ?? {} };
+      if (s && s.version === 1) return { version: 1, instance: s.instance ?? {}, missions: s.missions ?? {}, gateways: s.gateways ?? {} };
     } catch { /* none yet */ }
     return { version: 1, instance: {}, missions: {} };
   }
@@ -266,12 +299,33 @@ export class CostService {
         fired.push({ scope: "mission", threshold: fresh[fresh.length - 1]!, spentUsd: m.spentUsd, budgetUsd: m.budgetUsd, used: m.used, missionId: m.id, name: m.name });
       }
     }
+    // gateway budgets: each level once per gateway and month (the highest new one is the news)
+    const gatewayFired: Array<Record<string, unknown>> = [];
+    const month = monthKey(this.now());
+    for (const g of view.gateways) {
+      const alerted = state.gateways?.[month]?.[g.gateway] ?? [];
+      const fresh = g.reached.filter((l) => !alerted.includes(l.atPercent));
+      if (!fresh.length) continue;
+      state.gateways ??= {};
+      state.gateways[month] = { ...(state.gateways[month] ?? {}), [g.gateway]: [...alerted, ...fresh.map((l) => l.atPercent)] };
+      changed = true;
+      const top = fresh[fresh.length - 1]!;
+      const gw = ((await this.deps.gateways?.().catch(() => [] as ModelGateway[])) ?? []).find((x) => x.id === g.gateway);
+      gatewayFired.push({
+        gateway: g.gateway, ...(gw?.label ? { label: gw.label } : {}), atPercent: top.atPercent,
+        action: fresh.some((l) => l.action === "hold-new") ? "hold-new" : top.action,
+        spentUsd: g.spentUsd, monthlyUsd: g.monthlyUsd, percent: g.percent, period: month,
+      });
+    }
+    // older months: forget them
+    for (const m of Object.keys(state.gateways ?? {})) if (m !== month) { delete state.gateways![m]; changed = true; }
     // missions without a budget any more: forget them
     const live = new Set(view.missions.map((m) => m.id));
     for (const id of Object.keys(state.missions)) if (!live.has(id)) { delete state.missions[id]; changed = true; }
     if (changed || !existsSync(this.stateFile())) this.writeState(state);
     for (const f of fired) this.deps.emit?.("costs:budget-threshold", f);
-    return fired;
+    for (const f of gatewayFired) this.deps.emit?.("costs:gateway-budget", f);
+    return [...fired, ...gatewayFired];
   }
 }
 

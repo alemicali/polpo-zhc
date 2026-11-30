@@ -1,3 +1,4 @@
+import { engineCatalogOf, engineProfileProblem } from "./engine-context.js";
 import { isProductionRef, isSemver, parseAgentRef } from "./agent-versions.js";
 import { normalizeTaskToolScope, type TaskToolScope } from "./task-tool-scope.js";
 import type { TaskStore } from "./task-store.js";
@@ -12,6 +13,7 @@ import { requireTaskSandbox } from "./sandbox.js";
 import type { SandboxSettings } from "./sandbox.js";
 import type { TaskEngineOverride } from "./task-engine-override.js";
 import { requireTaskEngineOverride } from "./task-engine-override-check.js";
+import { normalizeTaskEngineOverride } from "./task-engine-override.js";
 
 /**
  * Task CRUD: add, update, retry, reassess, kill, abort, clear.
@@ -271,8 +273,11 @@ export class TaskManager {
     let agent: import("./types.js").AgentConfig | undefined;
     if (this.ctx.agentVersions) agent = (await this.ctx.agentVersions.resolve(agentName, agentVersion).catch(() => undefined))?.agent;
     agent ??= (await this.ctx.agentStore.getAgent(agentName).catch(() => undefined)) ?? undefined;
+    const o = normalizeTaskEngineOverride(value);
+    const catalog = o?.profile || o?.run?.profile ? await engineCatalogOf(this.ctx, agent).catch(() => undefined) : undefined;
     return requireTaskEngineOverride(agent, value, agentName, {
       ...(this.ctx.validateProviderKeys ? { missingProviderKeys: this.ctx.validateProviderKeys } : {}),
+      ...(catalog ? { profileProblem: (id: string) => engineProfileProblem(catalog, id, agent) } : {}),
     });
   }
 
@@ -320,6 +325,8 @@ export class TaskManager {
     if (!task) throw new Error("Task not found");
     if (task.status !== "failed") throw new Error(`Cannot retry task in "${task.status}" state`);
     await this.reopeningMissionOf(task, await this.missionOfTask(task), async () => {
+      // a person's retry starts the count of rate limits in a row afresh
+      if (task.rateLimit) await this.ctx.registry.updateTask(taskId, { rateLimit: undefined });
       await this.ctx.registry.transition(taskId, "pending");
     });
     this.ctx.emitter.emit("task:retried", { taskId, title: task.title });
@@ -509,11 +516,14 @@ export class TaskManager {
       : undefined;
     try {
       await this.ctx.registry.updateTask(taskId, { ...(pause ? { pause } : {}), ...(continued ? { phase: "execution" as const } : {}) });
-      try {
-        await this.ctx.registry.transition(taskId, "pending");
-      } catch {
-        await this.ctx.registry.unsafeSetStatus(taskId, "pending", "resume transition race fallback");
-      }
+      // a mission closed meanwhile (before paused tasks kept it open) runs again with it
+      await this.reopeningMissionOf(task, await this.missionOfTask(task), async () => {
+        try {
+          await this.ctx.registry.transition(taskId, "pending");
+        } catch {
+          await this.ctx.registry.unsafeSetStatus(taskId, "pending", "resume transition race fallback");
+        }
+      });
     } catch (error) {
       if (direction) await store!.failDirection(direction.id, error instanceof Error ? error.message : String(error)).catch(() => undefined);
       throw error;

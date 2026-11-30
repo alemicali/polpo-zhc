@@ -55,6 +55,10 @@ import { DEFAULT_NEURON_USD_PER_1K, usdFromNeurons, usdFromTokens, type ModelLis
 import type { GatewayModelPrice, GatewayPricing } from "@polpo-ai/core/harnesses";
 import type { MeteredUsage } from "../harness/usage-meter.js";
 
+/** A rate-limited failure's fields on the task result (the task waits and runs again, no retry counted). */
+const rateLimitFields = (f: HarnessFailure): { rateLimited?: true; rateLimitProvider?: string } =>
+  f.rateLimited ? { rateLimited: true, ...(f.provider ? { rateLimitProvider: f.provider } : {}) } : {};
+
 /** pnpm the harness bootstrap needs (lockfile v9 with allowBuilds): baked in polpo-runner-vm-3, else activated here. */
 export const HARNESS_PNPM_VERSION = "10.30.1";
 const ENSURE_PNPM = `command -v pnpm >/dev/null 2>&1 || { COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack prepare pnpm@${HARNESS_PNPM_VERSION} --activate >/dev/null 2>&1 && corepack enable pnpm >/dev/null 2>&1; }; command -v pnpm >/dev/null 2>&1`;
@@ -1158,7 +1162,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         transcript({ type: "error", message: failure.message });
         const lastError = failure.message;
         await store.update(key, (cur) => (cur ? { ...cur, lastError } : null)).catch(() => undefined);
-        return { exitCode: 1, stdout: scrub(lastText), stderr: failure.message, duration: Date.now() - start, ...(failure.retryable ? {} : { retryable: false }) };
+        return { exitCode: 1, stdout: scrub(lastText), stderr: failure.message, duration: Date.now() - start, ...(failure.retryable ? {} : { retryable: false }), ...rateLimitFields(failure) };
       }
       return { exitCode: 0, stdout: scrub(lastText || lastResult?.text || ""), stderr: "", duration: Date.now() - start };
     } catch (err) {
@@ -1167,10 +1171,10 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       // the stream's own error events say why the runtime broke (a crash after an API error)
       const text = [...turnOutcome.errors.filter((e) => !raw.includes(e)), raw].join("\n");
       const labelled = (err as Error)?.name !== "HarnessCredentialError" ? label(text) : undefined;
-      const msg = labelled && !labelled.retryable ? labelled.message : text;
+      const msg = labelled && (!labelled.retryable || labelled.rateLimited) ? labelled.message : text;
       transcript({ type: "error", message: msg });
       await store.update(key, (cur) => (cur ? { ...cur, state: "error", lastError: msg, pid: undefined } : null)).catch(() => undefined);
-      return { exitCode: 1, stdout: scrub(lastText), stderr: msg, duration: Date.now() - start, ...(labelled && !labelled.retryable ? { retryable: false } : {}) };
+      return { exitCode: 1, stdout: scrub(lastText), stderr: msg, duration: Date.now() - start, ...(labelled && !labelled.retryable ? { retryable: false } : {}), ...(labelled ? rateLimitFields(labelled) : {}) };
     } finally {
       unregister?.();
       // end of the run: the runtime stops (its bridge exits); the conversation stays resumable

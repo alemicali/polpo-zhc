@@ -226,6 +226,11 @@ export interface Task {
   origin?: WorkOrigin;
   /** The current pause (status "paused") or the last one (with resumedAt). See TaskPause. */
   pause?: TaskPause;
+  /**
+   * Set while it waits out a provider's rate limit: pending, not started before `retryAt`; these
+   * waits do not count as retries. Cleared by a run that was not rate limited. See rate-limit.ts.
+   */
+  rateLimit?: import("./rate-limit.js").TaskRateLimit;
   createdAt: string;
   updatedAt: string;
 }
@@ -258,6 +263,12 @@ export interface TaskResult {
    * (escalation still applies). Omitted: retryable.
    */
   retryable?: boolean;
+  /**
+   * true: the provider rate limited the run (HTTP 429, "Too Many Requests"): the task waits and
+   * runs again without counting a retry (see rate-limit.ts). `rateLimitProvider` names who.
+   */
+  rateLimited?: boolean;
+  rateLimitProvider?: string;
   assessment?: AssessmentResult;
   /** All previous assessments (oldest first). Current assessment is always in `assessment`. */
   assessmentHistory?: AssessmentResult[];
@@ -559,6 +570,18 @@ export interface AgentConfig {
    * harness (Claude Code, Codex, OpenCode) running inside its computer (see harnesses.ts).
    */
   engine?: import("./harnesses.js").AgentEngine;
+  /**
+   * Engine profile this agent runs on (settings.engineProfiles, engine-profiles.ts): a profile id, or
+   * { profile?, harness?, gateway?, model?, params?, computers? }. Set: the agent's engine is the
+   * profile's (engine above is ignored at run time); its identity, skills, vault, grants, computers
+   * and browser stay its own. Missions, tasks and single runs may pick another profile (the cascade).
+   */
+  engineProfile?: string | import("./engine-profiles.js").EngineSelection;
+  /**
+   * Disabled: it takes no new work (tasks assigned to it are not started; it is not offered for new
+   * tasks). Kept with its history. Set by the clone-to-profile migration on the former clones.
+   */
+  disabled?: boolean;
   /** Runtime profile used by deterministic loop execution. */
   runtime?: string;
   /** Named deterministic loops available to this agent. */
@@ -1214,6 +1237,15 @@ export interface PolpoSettings {
   tailscale?: import("./tailnet.js").TailscaleSettings;
   /** Official agent harnesses (Claude Code, Codex, OpenCode) agents may run on (agent.engine), with their credentials (vault references). */
   harnesses?: import("./harnesses.js").HarnessesSettings;
+  /**
+   * Model gateways (model-gateways.ts): named upstreams with a vault credential reference, pricing,
+   * budget (alert / hold-new levels) and rate limits. Mutable; every change is logged (.polpo/engine-changes.json).
+   */
+  gateways?: import("./model-gateways.js").ModelGateway[];
+  /** Engine profiles (engine-profiles.ts): harness + gateway + model + params + preferred computers. */
+  engineProfiles?: import("./engine-profiles.js").EngineProfile[];
+  /** The instance level of the engine cascade: the profile of agents with no engine and no model of their own. */
+  defaultEngineProfile?: string;
   /** Connectors (MCP servers): network policy and defaults. */
   connectors?: {
     /** Allow remote connectors on private / local network addresses (and http:// on localhost). Default false. */

@@ -6,6 +6,7 @@
  * Phase 4: the vault's values redacted from recordings, chats and task runs recorded as cases, and
  * the targets other than an agent (hosted MCP servers' saved tests, missions).
  */
+import { materializeAgentEngine } from "./engine-host.js";
 import { trustedApiCallHeaders } from "@polpo-ai/server";
 import type { AgentConfig } from "@polpo-ai/core";
 import {
@@ -231,6 +232,7 @@ export function agentSuiteDeps(opts: AgentSuiteHostOptions): AgentSuiteDeps {
       return (await o.getAgentVersioning().resolve(name, ref))?.agent;
     },
     productionVersion: async (name) => (await o.getAgentVersioning().state(name)).production ?? undefined,
+    materializeEngine: (agent) => materializeAgentEngine(o, agent),
     turn: (agentRef, messages, hooks, turnOpts) => runAsSuiteCase(hooks, async (): Promise<SuiteTurnResult> => {
       const stream = !!turnOpts?.onText;
       const res = await opts.completions(new Request("http://localhost/", {

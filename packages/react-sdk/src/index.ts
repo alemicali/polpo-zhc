@@ -27,6 +27,8 @@ export { useTriggers, useTriggerDeliveries, useTriggerDelivery } from "./hooks/u
 export type { UseTriggersReturn, UseTriggerDeliveriesReturn, UseTriggerDeliveryReturn } from "./hooks/use-triggers.js";
 export { useComputerDesktop, useComputerTakeovers } from "./hooks/use-computer-desktop.js";
 export type { UseComputerDesktopReturn, UseComputerTakeoversReturn } from "./hooks/use-computer-desktop.js";
+export { useEngines, useEngineHistory, useEngineResolution } from "./hooks/use-engines.js";
+export type { UseEnginesReturn, UseEngineHistoryReturn, UseEngineResolutionReturn } from "./hooks/use-engines.js";
 export { useComputerImages, useComputerImage } from "./hooks/use-computer-images.js";
 export type { UseComputerImagesReturn, UseComputerImageReturn } from "./hooks/use-computer-images.js";
 export { useDecide, useDecisions, useDecisionNodes } from "./hooks/use-decisions.js";
@@ -221,6 +223,7 @@ export type {
   TaskEngineOverride,
   TaskEngineEffort,
   TaskPause,
+  TaskRateLimit,
   ResumeTaskResult,
   TaskRunEngine,
   AgentCliEngine,
@@ -440,6 +443,10 @@ export type {
   ComputerControlHolder, ComputerTakeoverStatus,
   ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
+  ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,
+  GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
+  EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, SecretMigrationItem, SecretMigrationResult,
+  CloneMigrationStep, CloneMigrationResult, EngineChangedEvent,
   ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
   ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,
   ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,

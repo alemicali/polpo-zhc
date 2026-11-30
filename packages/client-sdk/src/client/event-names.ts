@@ -16,7 +16,7 @@ export const POLPO_EVENT_NAMES = [
   "quality:threshold:failed", "checkpoint:reached", "checkpoint:resumed", "schedule:triggered",
   "schedule:created", "schedule:completed", "schedule:expired", "notification:sent",
   "notification:failed", "watcher:created", "watcher:fired", "watcher:removed", "action:triggered",
-  "task:direction", "task:retry:blocked", "agent:created", "agent:updated", "agent:removed", "agent:learned", "agent:reflected", "agent:gate", "benchmark:progress",
+  "task:direction", "task:retry:blocked", "task:rate-limited", "agent:created", "agent:updated", "agent:removed", "agent:learned", "agent:reflected", "agent:gate", "benchmark:progress",
   "team:created", "team:updated", "team:removed", "assessment:check:started",
   "assessment:check:complete", "approval:rejected", "delay:started", "delay:expired",
   "chat:turn-started", "chat:queue-updated", "agent:message", "room:created", "room:updated", "room:deleted",
@@ -34,7 +34,7 @@ export const POLPO_EVENT_NAMES = [
   "sandbox:suspended",
   "sandbox:volume",
   "sandbox:resumed", "sandbox:override-denied", "sandbox:network-denied",
-  "sandbox:failed", "sandbox:destroyed", "storage:changed", "connector:changed", "mcp-server:changed", "computer:changed", "computer:takeover", "computer:webhook", "computer-image:changed", "trigger:changed", "trigger:delivery", "trigger:actions", "decision:made", "decision:node", "media:generated", "costs:budget-threshold", "costs:reported", "media:node", "coding:chat", "channel:message-status", "channel:wabiz-event", "channel:webhook", "log",
+  "sandbox:failed", "sandbox:destroyed", "engine:changed", "storage:changed", "connector:changed", "mcp-server:changed", "computer:changed", "computer:takeover", "computer:webhook", "computer-image:changed", "trigger:changed", "trigger:delivery", "trigger:actions", "decision:made", "decision:node", "media:generated", "costs:budget-threshold", "costs:gateway-budget", "costs:gateway-hold", "costs:reported", "media:node", "coding:chat", "channel:message-status", "channel:wabiz-event", "channel:webhook", "log",
 ] as const;
 
 export type PolpoEventName = typeof POLPO_EVENT_NAMES[number];

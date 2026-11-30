@@ -14,7 +14,7 @@
 import { randomBytes } from "node:crypto";
 import {
   CLAUDE_SUBSCRIPTION_REFUSAL, CODEX_AUTH_JSON_FIELD, CREDENTIAL_NAMES, DEFAULT_AI_GATEWAY_BASE_URL, HARNESS_NAMES, OPENCODE_AI_GATEWAY_PROVIDER, OPENCODE_BEDROCK_PROVIDER,
-  OPENCODE_GATEWAY_PROVIDER, OPENCODE_PROVIDERS, engineUpstream, harnessCredentialRef, harnessSettingsForEngine, openCodeModelId, pickCredential, resolveVaultRef,
+  OPENCODE_GATEWAY_PROVIDER, OPENCODE_PROVIDERS, engineUpstream, harnessCredentialRef, harnessSettingsForEngine, openCodeModelId, pickCredential, resolveGatewayVaultRef,
   type AgentHarnessEngine, type ClaudeCodeHarnessSettings, type GatewayAuthScheme, type HarnessesSettings, type HarnessGatewaySettings, type OpenCodeHarnessSettings, type OpenCodeKeyHeader,
   type OpenCodeWireFormat, type VaultRef, type VaultStore,
 } from "@polpo-ai/core";
@@ -130,7 +130,7 @@ async function gatewayHeaders(g: HarnessGatewaySettings | undefined, vault: Vaul
   const out: Record<string, string> = {};
   for (const h of g?.headers ?? []) {
     if (h.value !== undefined) { out[h.name] = h.value; continue; }
-    const creds = await resolveVaultRef(vault, h.credentialRef);
+    const creds = await resolveGatewayVaultRef(vault, h.credentialRef);
     if (!creds) throw new HarnessCredentialError(`${w}.gateway.headers (${h.name}): the vault entry ${h.credentialRef!.owner} / ${h.credentialRef!.service} is missing`);
     const v = h.field ? creds[h.field]?.trim() : pickCredential(creds, [...CREDENTIAL_NAMES.apiKey]);
     if (!v) throw new HarnessCredentialError(`${w}.gateway.headers (${h.name}): the vault entry ${h.credentialRef!.owner} / ${h.credentialRef!.service} has no ${h.field ? `field "${h.field}"` : "key (apiKey, key or token)"}`);
@@ -142,7 +142,7 @@ async function gatewayHeaders(g: HarnessGatewaySettings | undefined, vault: Vaul
 
 async function keyFrom(ref: VaultRef | undefined, vault: VaultStore | undefined, names: string[], what: string): Promise<string> {
   if (!ref) throw new HarnessCredentialError(`${what}: no credential (credentialRef)`);
-  const creds = await resolveVaultRef(vault, ref);
+  const creds = await resolveGatewayVaultRef(vault, ref);
   if (!creds) throw new HarnessCredentialError(`${what}: the vault entry ${ref.owner} / ${ref.service} is missing`);
   const key = pickCredential(creds, names);
   if (!key) throw new HarnessCredentialError(`${what}: the vault entry ${ref.owner} / ${ref.service} has no API key (a field named apiKey, key or ${names[0]})`);
@@ -210,7 +210,7 @@ async function resolveOpenCodeAuth(engine: AgentHarnessEngine, h: OpenCodeHarnes
     const region = h.bedrock?.region;
     if (!region) throw new HarnessCredentialError(`OpenCode on Bedrock needs ${w}.bedrock.region`);
     if (!mainRef) throw new HarnessCredentialError(`${what}: no credential (credentialRef)`);
-    const creds = await resolveVaultRef(vault, mainRef);
+    const creds = await resolveGatewayVaultRef(vault, mainRef);
     if (!creds) throw new HarnessCredentialError(`${what}: the vault entry ${mainRef.owner} / ${mainRef.service} is missing`);
     const bearer = pickCredential(creds, ["AWS_BEARER_TOKEN_BEDROCK", "bearerToken", "bedrockApiKey", ...CREDENTIAL_NAMES.apiKey]);
     if (!bearer) {
@@ -338,7 +338,7 @@ export async function resolveHarnessAuth(
   // ── Codex signed in with ChatGPT: no key; the login cache goes into the agent's CODEX_HOME ──
   if (engine.harness === "codex" && h.auth === "chatgpt") {
     if (!mainRef) throw new HarnessCredentialError(`Codex (${refWhere}): no vault entry for the ChatGPT sign-in (credentialRef)`);
-    const creds = await resolveVaultRef(vault, mainRef);
+    const creds = await resolveGatewayVaultRef(vault, mainRef);
     const file = parseCodexAuthJson(creds?.[CODEX_AUTH_JSON_FIELD]);
     return {
       // an explicit, empty authentication environment: nothing from this server; Codex in the
@@ -401,7 +401,7 @@ export async function resolveHarnessAuth(
     };
   }
 
-  const creds = await resolveVaultRef(vault, cc.credentialRef);
+  const creds = await resolveGatewayVaultRef(vault, cc.credentialRef);
   if (!creds) throw new HarnessCredentialError(`${name}: the vault entry ${cc.credentialRef?.owner} / ${cc.credentialRef?.service} (${w}.credentialRef) is missing`);
 
   if (cc.auth === "bedrock") {

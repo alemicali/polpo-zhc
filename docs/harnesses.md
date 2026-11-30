@@ -873,3 +873,7 @@ The Coding app's Claude Code and Codex sessions run on the CLI engine too, in a 
 account of the person who opens them (the same policy guard), as a chat with in-chat approvals of
 risky actions (Claude Code's `--permission-prompt-tool` answered by a Polpo MCP tool; Codex's
 `approvalPolicy: "on-request"` requests): see [coding.md](coding.md).
+
+## Engine profiles
+
+A harness agent can also run through an **engine profile** (harness + gateway + model + params) picked by the agent, a mission, a task or a single run, instead of its own `engine`: see [engine-profiles.md](engine-profiles.md). The agent's own `engine` / `engine.upstream` keep working unchanged.

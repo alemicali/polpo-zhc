@@ -10,6 +10,12 @@ import { buildRunContext, finishRunContext, mergeRunContext, upsertTaskRun } fro
 import { applyTaskEngineOverride, describeTaskEngineOverride, normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
 import { taskEngineOverrideProblem } from "./task-engine-override-check.js";
 import {
+  budgetMonthStart, gatewayBudgetStatus, gatewaySpendFromRuns, resolveRunEngine,
+  type EngineCatalog, type EngineMissionInput, type GatewayBudgetStatus, type RunEngineResolution,
+} from "./engine-runtime.js";
+import type { ModelGateway } from "./model-gateways.js";
+import { engineCatalogOf } from "./engine-context.js";
+import {
   describeApproval, latestApprovalResolution, normalizeDependencyResultsSettings, renderDependencyResults, resolveDependencies,
   taskApprovals, type TaskApproval,
 } from "./dependency-results.js";
@@ -48,8 +54,49 @@ export class TaskRunner {
   private knownCompactions = new Map<string, number>();
   /** The engine's run context last merged into the task, per run (Task.runs). */
   private knownRunContexts = new Map<string, string>();
+  /** Tasks already announced as held by a gateway budget (task id → month). */
+  private heldAnnounced = new Map<string, string>();
+  /** This month's spend per gateway from the tasks' runs (when the shell gives no cost service), briefly cached. */
+  private runSpendCache: { at: number; month: string; spend: Record<string, number> } | undefined;
 
   constructor(private ctx: OrchestratorContext) {}
+
+  /** The instance's gateways and profiles (settings + derived from today's configuration), with this run's agent config. */
+  private engineCatalog(agent: AgentConfig): Promise<EngineCatalog> {
+    return engineCatalogOf(this.ctx, agent);
+  }
+
+  /** The task's mission document (missionId, else its group's mission), parsed; undefined without one. */
+  private async missionDocOf(task: Task): Promise<(EngineMissionInput & { sandbox?: unknown; tasks?: Array<{ title?: string; sandbox?: unknown }> }) | undefined> {
+    if (!task.missionId && !task.group) return undefined;
+    try {
+      const mission = task.missionId
+        ? await this.ctx.registry.getMission?.(task.missionId)
+        : await this.ctx.registry.getMissionByName?.(task.group!);
+      return mission?.data ? JSON.parse(mission.data) : undefined;
+    } catch { return undefined; }
+  }
+
+  /** A gateway's budget at this month's spend (the shell's cost service, else the tasks' recorded runs). */
+  private async gatewayBudgetOf(g: ModelGateway): Promise<GatewayBudgetStatus | undefined> {
+    if (!g.budget) return undefined;
+    if (this.ctx.gatewayBudget) return this.ctx.gatewayBudget(g);
+    const month = budgetMonthStart();
+    const now = Date.now();
+    if (!this.runSpendCache || this.runSpendCache.month !== month || now - this.runSpendCache.at > 30_000) {
+      this.runSpendCache = { at: now, month, spend: gatewaySpendFromRuns(await this.ctx.registry.getAllTasks(), month) };
+    }
+    return gatewayBudgetStatus(g, this.runSpendCache.spend[g.id] ?? 0);
+  }
+
+  /** Fail a task that cannot start (before its run): the reason is its result. */
+  private async failBeforeRun(task: Task, message: string): Promise<void> {
+    this.ctx.emitter.emit("log", { level: "error", message: `[${task.id}] ${message}` });
+    await this.ctx.registry.transition(task.id, "assigned");
+    await this.ctx.registry.transition(task.id, "in_progress");
+    await this.ctx.registry.updateTask(task.id, { result: { exitCode: 1, stdout: "", stderr: message, duration: 0 } }).catch(() => undefined);
+    await this.ctx.registry.transition(task.id, "failed");
+  }
 
   /** The run's communication lines: who the agent may reach (and its manager), for its talk tools. */
   /** The approval gate requests of the given tasks, by task id (none without an approval store). */
@@ -661,11 +708,55 @@ export class TaskRunner {
       return;
     }
 
+    // Engine profiles: the cascade instance → agent → mission → mission per-agent → task → run
+    // (engine-runtime.ts). A run with a profile somewhere in it runs the resolved engine (the agent's
+    // identity, skills, vault, grants and computers stay); otherwise the agent's own configuration
+    // runs exactly as before and the resolution is only recorded (its snapshot, profile, gateway).
+    const missionDoc = await this.missionDocOf(task);
+    let engineRun: RunEngineResolution<AgentConfig> | undefined;
+    let catalog: EngineCatalog | undefined;
+    try {
+      catalog = await this.engineCatalog(agent);
+      engineRun = resolveRunEngine({ catalog, agent, mission: missionDoc, task, at: new Date().toISOString() });
+    } catch (err) {
+      this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] engine profiles not resolved: ${err instanceof Error ? err.message : String(err)}` });
+    }
+    if (engineRun?.profileDriven) {
+      if (engineRun.problem) {
+        await this.failBeforeRun(task, `Engine profile: ${engineRun.problem}. Fix the profile or gateway (Settings → Engines), or change the task's / mission's / agent's profile.`);
+        return;
+      }
+      for (const w of engineRun.resolved.warnings) this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] engine: ${w}` });
+      agent = engineRun.agent;
+    }
+
+    // Gateway budget: a "hold-new" level reached makes new runs through the gateway wait (the task
+    // stays pending); running runs are never stopped.
+    const gateway = engineRun?.resolved.gateway ? catalog?.gateways.find((g) => g.id === engineRun!.resolved.gateway) : undefined;
+    if (gateway?.budget) {
+      let status: GatewayBudgetStatus | undefined;
+      try { status = await this.gatewayBudgetOf(gateway); } catch { status = undefined; }
+      if (status?.holdsNew) {
+        const month = budgetMonthStart();
+        if (this.heldAnnounced.get(task.id) !== month) {
+          this.heldAnnounced.set(task.id, month);
+          this.ctx.emitter.emit("costs:gateway-hold", {
+            taskId: task.id, title: task.title, agentName: agent.name, gateway: gateway.id, ...(gateway.label ? { label: gateway.label } : {}),
+            spentUsd: status.spentUsd, monthlyUsd: status.monthlyUsd, percent: status.percent,
+          });
+          this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] waits: gateway "${gateway.id}" is at ${status.percent}% of its monthly budget (hold-new)` });
+        }
+        return;
+      }
+      this.heldAnnounced.delete(task.id);
+    }
+
     // The task's engine override (effort / model) on top of the resolved config (production or the
     // pinned version): only the overridden fields change, for every engine. It was validated when
     // set; a field the agent's engine no longer accepts (e.g. the task was reassigned) is dropped.
+    // (A profile-driven run already has them: they are the task level of the cascade.)
     let engineOverride = normalizeTaskEngineOverride(task.engineOverride);
-    if (engineOverride) {
+    if (engineOverride && !engineRun?.profileDriven) {
       if (taskEngineOverrideProblem(agent, engineOverride)) {
         const kept: TaskEngineOverride = {};
         for (const k of ["effort", "model"] as const) {
@@ -829,14 +920,10 @@ export class TaskRunner {
     // own sandbox (Task.sandbox: POST/PATCH /tasks, MCP, Polpo's chat) is the task level when set.
     let missionSandbox: SandboxSettings | undefined;
     let taskSandbox: SandboxSettings | undefined = normalizeTaskSandbox(task.sandbox);
-    if (task.missionId || task.group) {
+    if (missionDoc) {
       try {
-        const mission = task.missionId
-          ? await this.ctx.registry.getMission?.(task.missionId)
-          : await this.ctx.registry.getMissionByName?.(task.group!);
-        const doc = mission?.data ? JSON.parse(mission.data) as { sandbox?: unknown; tasks?: Array<{ title?: string; sandbox?: unknown }> } : undefined;
-        missionSandbox = normalizeSandboxSettings(doc?.sandbox);
-        taskSandbox ??= normalizeTaskSandbox(doc?.tasks?.find((t) => t.title === task.title)?.sandbox);
+        missionSandbox = normalizeSandboxSettings(missionDoc.sandbox);
+        taskSandbox ??= normalizeTaskSandbox(missionDoc.tasks?.find((t) => t.title === task.title)?.sandbox);
       } catch { /* a mission document without a sandbox section */ }
     }
     // a volume selected by a mission or task must be granted above (open Polpo's narrowing),
@@ -852,7 +939,7 @@ export class TaskRunner {
           task: taskSandbox,
         },
         // the agent's default computer, unless the task or mission asks for an ephemeral sandbox
-        { scope: "task", agentTools: agent.allowedTools, available: this.ctx.sandboxProviders?.(), computers: computerContext(agent, this.ctx.config.settings) },
+        { scope: "task", agentTools: agent.allowedTools, available: this.ctx.sandboxProviders?.(), computers: computerContext(agent, this.ctx.config.settings, engineRun?.computers) },
       );
       // temporary bucket keys (remote sandboxes) live as long as the task may run, plus a margin
       const ttlSeconds = task.maxDuration ? Math.ceil(task.maxDuration / 1000) + 300 : undefined;
@@ -971,10 +1058,16 @@ export class TaskRunner {
           browserEgress: runnerConfig.browserEgress, continuation,
           ...(agentVersion ? { agentVersion } : {}),
           ...(task.toolScope ? { toolScope: task.toolScope } : {}),
-          ...(engineOverride ? { engineOverride } : {}),
+          ...(engineRun?.profileDriven && normalizeTaskEngineOverride(task.engineOverride)
+            ? { engineOverride: normalizeTaskEngineOverride(task.engineOverride)! }
+            : engineOverride ? { engineOverride } : {}),
+          ...(engineRun ? { engineSnapshot: engineRun.snapshot } : {}),
         });
         const fresh = await this.ctx.registry.getTask(task.id);
-        await this.ctx.registry.updateTask(task.id, { runs: upsertTaskRun(fresh?.runs ?? task.runs, runCtx) });
+        // the run level of the cascade (Task.engineOverride.run) is for this run only
+        const freshOverride = normalizeTaskEngineOverride(fresh?.engineOverride);
+        const clearRun = freshOverride?.run ? { engineOverride: normalizeTaskEngineOverride({ ...freshOverride, run: undefined }) } : {};
+        await this.ctx.registry.updateTask(task.id, { runs: upsertTaskRun(fresh?.runs ?? task.runs, runCtx), ...clearRun });
       } catch { /* informational: never block the run */ }
 
       this.ctx.emitter.emit("agent:spawned", {

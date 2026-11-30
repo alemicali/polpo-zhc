@@ -64,6 +64,11 @@ export interface CostEntry {
   unpriced?: boolean;
   /** The computer a run was on ("host", a computer id, "ephemeral"). */
   computer?: string;
+  /** The engine profile a run resolved (engine-runtime.ts), when known. */
+  profile?: string;
+  /** The model gateway a run went through (its id), and its label. */
+  gateway?: string;
+  gatewayLabel?: string;
   /** Chats: the usage source (orchestrator_chat…); external: the service; media: "image". */
   source?: string;
   /** Who asked for it, when another agent did (an agent's answer to ask_agent: the asker, or "polpo"). */
@@ -72,9 +77,10 @@ export interface CostEntry {
 }
 
 /** What a run must carry to be priced (Task.runs entries; the SDK's TaskRunContext fits too). */
-export type CostRunInput = Pick<TaskRunContext, "runId" | "startedAt" | "endedAt" | "status" | "agent" | "engine" | "model" | "cost"> & {
+export type CostRunInput = Pick<TaskRunContext, "runId" | "startedAt" | "endedAt" | "status" | "agent" | "engine" | "model" | "cost" | "profile"> & {
   auth?: { kind: string; provider?: string };
   computer?: { id: string; kind?: string; provider?: string; runningMs?: number; cpus?: number; memoryMb?: number };
+  gateway?: { id: string; label?: string };
 };
 
 export interface CostTaskInput {
@@ -256,6 +262,8 @@ export function runCostEntries(tasks: CostTaskInput[], opts: RunEntryOptions = {
         ...(run.agent ?? task.assignTo ? { agent: run.agent ?? task.assignTo } : {}),
         taskId: task.id, taskTitle: task.title, ...(task.missionId ? { missionId: task.missionId } : {}),
         engine, ...(run.model ? { model: run.model } : {}), ...(run.computer?.id ? { computer: run.computer.id } : {}),
+        ...(run.profile ? { profile: run.profile } : {}),
+        ...(run.gateway?.id ? { gateway: run.gateway.id, ...(run.gateway.label ? { gatewayLabel: run.gateway.label } : {}) } : {}),
         ...(run.cost?.costSource ? { costSource: run.cost.costSource } : {}),
       });
     }
@@ -1074,8 +1082,8 @@ export function summarizeCosts(all: CostEntry[], range: CostRange, opts: Summari
   };
 }
 
-export type CostDimension = "agent" | "mission" | "group" | "playbook" | "phase" | "engine" | "provider" | "model" | "computer" | "kind" | "source" | "task" | "day";
-export const COST_DIMENSIONS: readonly CostDimension[] = ["agent", "mission", "group", "playbook", "phase", "engine", "provider", "model", "computer", "kind", "source", "task", "day"];
+export type CostDimension = "agent" | "mission" | "group" | "playbook" | "phase" | "engine" | "provider" | "model" | "computer" | "kind" | "source" | "task" | "day" | "profile" | "gateway";
+export const COST_DIMENSIONS: readonly CostDimension[] = ["agent", "mission", "group", "playbook", "phase", "engine", "provider", "model", "computer", "kind", "source", "task", "day", "profile", "gateway"];
 
 /** How a breakdown row is billed: metered (priced), a personal plan, tokens without a price, or a mix of them. */
 export type CostRowBilling = "metered" | "subscription" | "unpriced" | "mixed";
@@ -1134,6 +1142,8 @@ function keyOf(e: CostEntry, by: CostDimension): [string, string] {
     }
     case "task": return [e.taskId ?? "", e.taskTitle ?? e.taskId ?? "(no task)"];
     case "day": { const d = dayKey(Date.parse(e.at)); return [d, d]; }
+    case "profile": return [e.profile ?? "", e.profile ?? "(no profile)"];
+    case "gateway": return [e.gateway ?? "", e.gatewayLabel ?? e.gateway ?? "(no gateway)"];
   }
 }
 

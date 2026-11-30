@@ -110,15 +110,20 @@ function compact<T extends object>(o: T): T {
 export function parseVariantOverrides(v: unknown, where = "overrides"): SuiteVariantOverrides | undefined {
   if (v === undefined || v === null) return undefined;
   if (!isObj(v)) throw new AgentSuiteError(`${where} must be an object`);
-  const known = new Set(["model", "reasoning", "engine", "instructions", "instructionsAppend", "allowedTools", "maxTurns"]);
+  const known = new Set(["model", "reasoning", "engine", "engineProfile", "instructions", "instructionsAppend", "allowedTools", "maxTurns"]);
   const extra = Object.keys(v).filter((k) => !known.has(k));
-  if (extra.length) throw new AgentSuiteError(`${where}: unknown field(s) ${extra.join(", ")} (model, reasoning, engine, instructions, instructionsAppend, allowedTools, maxTurns)`);
+  if (extra.length) throw new AgentSuiteError(`${where}: unknown field(s) ${extra.join(", ")} (model, reasoning, engine, engineProfile, instructions, instructionsAppend, allowedTools, maxTurns)`);
+  const ep = v.engineProfile;
+  if (ep !== undefined && ep !== null && !(typeof ep === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(ep)) && !isObj(ep)) {
+    throw new AgentSuiteError(`${where}.engineProfile must be an engine profile id or { profile?, model?, params? }`);
+  }
   if (v.allowedTools !== undefined && (!Array.isArray(v.allowedTools) || v.allowedTools.some((t) => typeof t !== "string"))) throw new AgentSuiteError(`${where}.allowedTools must be a list of tool names`);
   if (v.maxTurns !== undefined && (!Number.isInteger(v.maxTurns) || (v.maxTurns as number) < 1 || (v.maxTurns as number) > 200)) throw new AgentSuiteError(`${where}.maxTurns must be a whole number from 1 to 200`);
   const out = compact<SuiteVariantOverrides>({
     model: optStr(v.model, `${where}.model`),
     reasoning: optStr(v.reasoning, `${where}.reasoning`, 40),
     ...(v.engine !== undefined && v.engine !== null ? { engine: v.engine } : {}),
+    ...(ep !== undefined && ep !== null ? { engineProfile: ep as SuiteVariantOverrides["engineProfile"] } : {}),
     instructions: typeof v.instructions === "string" ? (v.instructions.length > 100_000 ? (() => { throw new AgentSuiteError(`${where}.instructions is too long`); })() : v.instructions) : undefined,
     instructionsAppend: optStr(v.instructionsAppend, `${where}.instructionsAppend`, 20_000),
     allowedTools: v.allowedTools as string[] | undefined,

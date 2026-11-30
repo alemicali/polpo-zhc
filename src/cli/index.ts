@@ -139,6 +139,11 @@ function wireConsoleEvents(orchestrator: Orchestrator): void {
     console.log(chalk.dim(`[${ts}]`) + ` ${chalk.yellow(`[${taskId}] ⚠ Retry blocked: ${reason}`)}`);
   });
 
+  orchestrator.on("task:rate-limited", ({ taskId, provider, attempt, maxAttempts, delayMs }) => {
+    const ts = new Date().toLocaleTimeString();
+    console.log(chalk.dim(`[${ts}]`) + ` ${chalk.yellow(`[${taskId}] Rate limited by ${provider}, retrying in ${Math.round(delayMs / 1000)}s (${attempt}/${maxAttempts}, not counted as a retry)`)}`);
+  });
+
   orchestrator.on("task:maxRetries", ({ taskId }) => {
     const ts = new Date().toLocaleTimeString();
     console.log(chalk.dim(`[${ts}]`) + ` ${chalk.red(`[${taskId}] Max retries reached — giving up`)}`);

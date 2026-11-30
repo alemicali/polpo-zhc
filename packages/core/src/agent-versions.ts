@@ -43,6 +43,7 @@ export const AGENT_FIELD_CLASSIFICATION: Record<keyof Required<AgentConfig>, Age
   // model, engine, reasoning
   model: "versioned",
   engine: "versioned",
+  engineProfile: "versioned",
   reasoning: "versioned",
   runtime: "versioned",
   loops: "versioned",
@@ -78,6 +79,8 @@ export const AGENT_FIELD_CLASSIFICATION: Record<keyof Required<AgentConfig>, Age
   version: "excluded",
   // mission-scoped agents: removed when their mission completes, never versioned
   volatile: "excluded",
+  // operational state (the clone-to-profile migration disables former clones), not configuration
+  disabled: "excluded",
   missionGroup: "excluded",
 };
 

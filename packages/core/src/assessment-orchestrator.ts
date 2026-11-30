@@ -13,6 +13,22 @@ import type { Task, TaskResult, AssessmentResult, TaskExpectation, ReviewContext
 import { setAssessment } from "./types.js";
 import { buildFixPrompt, buildRetryPrompt, buildSideEffectFixPrompt, buildSideEffectRetryPrompt, buildJudgePrompt, type JudgeVerdict, type JudgeCorrection } from "./assessment-prompts.js";
 import { looksLikeQuestion, classifyAsQuestion } from "./question-detector.js";
+import {
+  RATE_LIMIT_MAX_RETRIES, formatRateLimitDelay, isRateLimitedResult, rateLimitDelayMs, rateLimitKey, retryAfterMsOf, type TaskRateLimit,
+} from "./rate-limit.js";
+
+/** The first line of an error, at most 300 characters. */
+const firstErrorLine = (s: string | undefined): string => {
+  const line = (s ?? "").trim().split("\n").find((l) => l.trim())?.trim() ?? "";
+  return line.length > 300 ? `${line.slice(0, 299).trimEnd()}…` : line;
+};
+
+/** "cloudflare-workers-ai" from "opencode|cloudflare-workers-ai/@cf/…", the engine when the model names no provider. */
+const providerOfRateLimitKey = (key: string): string => {
+  const [engine = "polpo", model = ""] = key.split("|");
+  const m = /^([^/:]+)[/:]/.exec(model);
+  return m?.[1] ?? engine;
+};
 
 // ── File System Ports ────────────────────────────────────────────────────
 // These optional ports allow the shell to inject Node.js file system operations
@@ -338,6 +354,15 @@ export class AssessmentOrchestrator {
    * Standard assessment flow: run expectations/metrics, then mark done/failed/fix/retry.
    */
   private async proceedToAssessment(taskId: string, task: Task, result: TaskResult): Promise<void> {
+    // A run the provider rate limited (429): no review, no fix loop; the task waits and runs again
+    // without counting a retry (retryOrFail)
+    if (isRateLimitedResult(result)) {
+      await this.ctx.registry.updateTask(taskId, { result });
+      await this.retryOrFail(taskId, task, result);
+      return;
+    }
+    // a run that was not rate limited ends the streak of rate limits
+    if (task.rateLimit) await this.ctx.registry.updateTask(taskId, { rateLimit: undefined });
     // A failed run that a re-run cannot fix (model not enabled, credentials refused): no review
     // (it would only spend on judging a run that did nothing), no fix loop, no retry
     if (result.exitCode !== 0 && result.retryable === false) {
@@ -789,6 +814,46 @@ export class AssessmentOrchestrator {
     }
   }
 
+  /**
+   * A rate-limited run: the task goes back to pending, not started before its retryAt (60s, 120s,
+   * 240s … capped at 10 minutes, with jitter; never sooner than the provider asked), WITHOUT
+   * counting a retry. false when it already waited RATE_LIMIT_MAX_RETRIES times in a row.
+   */
+  private async waitOutRateLimit(taskId: string, current: Task, result: TaskResult): Promise<boolean> {
+    const previous = current.rateLimit?.retries ?? 0;
+    if (previous >= RATE_LIMIT_MAX_RETRIES) return false;
+    const attempt = previous + 1;
+    const agent = await Promise.resolve(this.ctx.agentStore.getAgent(current.assignTo)).catch(() => undefined);
+    const key = rateLimitKey(agent, current.engineOverride?.model);
+    const provider = result.rateLimitProvider || providerOfRateLimitKey(key);
+    const delayMs = rateLimitDelayMs(attempt, { retryAfterMs: retryAfterMsOf(result.stderr) });
+    const now = Date.now();
+    const retryAt = new Date(now + delayMs).toISOString();
+    const message = firstErrorLine(result.stderr);
+    const rateLimit: TaskRateLimit = { retries: attempt, retryAt, provider, key, at: new Date(now).toISOString(), ...(message ? { message } : {}) };
+
+    this.ctx.emitter.emit("task:rate-limited", { taskId, provider, attempt, maxAttempts: RATE_LIMIT_MAX_RETRIES, delayMs, retryAt, ...(message ? { message } : {}) });
+    this.ctx.emitter.emit("log", {
+      level: "warn",
+      message: `[${taskId}] Rate limited by ${provider}, retrying in ${formatRateLimitDelay(delayMs)} (${attempt}/${RATE_LIMIT_MAX_RETRIES}, not counted as a retry)`,
+    });
+    // the wait first (still in review), then pending: a tick in between must not start it at once
+    await this.ctx.registry.updateTask(taskId, { rateLimit, outcomes: [], phase: "execution", fixAttempts: 0 });
+    await this.ctx.registry.unsafeSetStatus(taskId, "pending", `rate limited by ${provider} — retry at ${retryAt} (no retry burn)`);
+    return true;
+  }
+
+  /** The final failure after RATE_LIMIT_MAX_RETRIES rate limits in a row (not retried automatically). */
+  private rateLimitGaveUp(current: Task, result: TaskResult): TaskResult {
+    const provider = result.rateLimitProvider || current.rateLimit?.provider || "the model provider";
+    const last = firstErrorLine(result.stderr);
+    return {
+      ...result,
+      retryable: false,
+      stderr: `Rate limited by ${provider} ${RATE_LIMIT_MAX_RETRIES + 1} times in a row: gave up after waiting between retries — run the task again later, run fewer tasks on this provider at once, or use another model.${last ? ` Last error: ${last}` : ""}${result.stderr && result.stderr.trim() !== last ? `\n${result.stderr}` : ""}`,
+    };
+  }
+
   /** @internal — exposed for test access via Orchestrator facade */
   async retryOrFail(taskId: string, _task: Task, result: TaskResult): Promise<void> {
     const current = await this.ctx.registry.getTask(taskId);
@@ -797,7 +862,7 @@ export class AssessmentOrchestrator {
     // A configuration or access failure (model not enabled, credentials refused): the same agent
     // would fail the same way, so no automatic retry (and no approval to re-run it); escalation
     // still gets the final failure. A manual retry still works.
-    const nonRetryable = result.retryable === false && result.exitCode !== 0;
+    let nonRetryable = result.retryable === false && result.exitCode !== 0;
 
     // Side-effects guard: block automatic retry for tasks with irreversible actions.
     if (current.sideEffects && !nonRetryable) {
@@ -826,6 +891,15 @@ export class AssessmentOrchestrator {
         await this.ctx.registry.transition(taskId, "failed");
         return;
       }
+    }
+
+    // The provider rate limited the run: wait and run again, without counting a retry; after
+    // RATE_LIMIT_MAX_RETRIES rate limits in a row it fails (not retried automatically).
+    if (isRateLimitedResult(result)) {
+      if (await this.waitOutRateLimit(taskId, current, result)) return;
+      result = this.rateLimitGaveUp(current, result);
+      nonRetryable = true;
+      await this.ctx.registry.updateTask(taskId, { result, rateLimit: undefined });
     }
 
     if (nonRetryable) {

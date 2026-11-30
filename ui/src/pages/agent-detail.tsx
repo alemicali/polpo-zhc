@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelWithEngine } from "@/components/shared/model-with-engine";
+import { ProfileBadge } from "@/components/shared/profile-badge";
+import { agentProfileId } from "@/lib/engines";
 // Provider + context hook
 import { AgentDetailProvider } from "@/components/agents/agent-detail-provider";
 import { useAgentDetail } from "@/components/agents/agent-detail-context";
@@ -113,7 +115,7 @@ function MobileIdentitySummary() {
           </div>
           {identity?.title && <p className="text-xs text-muted-foreground">{identity.title}</p>}
           <AgentVersionBadges agent={agent} className="mt-1" />
-          <p className="mt-0.5 flex min-w-0 text-micro text-muted-foreground"><AgentModelWithEngine agent={agent} mono size={12} testId="agent-mobile-model" /></p>
+          <p className="mt-0.5 flex min-w-0 items-center gap-1 text-micro text-muted-foreground"><AgentModelWithEngine agent={agent} mono size={12} testId="agent-mobile-model" /><ProfileBadge id={agentProfileId(agent)} /></p>
         </div>
         <Button
           variant="outline"
