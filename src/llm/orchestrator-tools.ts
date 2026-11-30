@@ -264,6 +264,7 @@ const listTasksTool: Tool = {
   parameters: Type.Object({
     status: Type.Optional(Type.String({ description: "Filter by status: draft, pending, assigned, in_progress, review, done, failed" })),
     group: Type.Optional(Type.String({ description: "Filter by mission group name" })),
+    missionId: Type.Optional(Type.String({ description: "Only the tasks of this mission (its id, from list_missions)" })),
     assignTo: Type.Optional(Type.String({ description: "Filter by agent name" })),
     updatedSince: Type.Optional(Type.String({ description: "Only tasks updated since then: relative (\"30m\", \"24h\", \"7d\", \"2w\") or an ISO date/time" })),
     since: Type.Optional(Type.String({ description: "Alias of updatedSince" })),
@@ -3918,6 +3919,7 @@ async function execListTasks(polpo: Orchestrator, args: Record<string, unknown>)
   let tasks = state.tasks;
   if (args.status) tasks = tasks.filter(t => t.status === args.status);
   if (args.group) tasks = tasks.filter(t => t.group === args.group);
+  if (args.missionId) tasks = tasks.filter(t => t.missionId === args.missionId);
   if (args.assignTo) tasks = tasks.filter(t => t.assignTo === args.assignTo);
   const now = Date.now();
   const window: string[] = [];

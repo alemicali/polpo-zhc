@@ -4,6 +4,8 @@ import type { StoreState } from "./types.js";
 export interface TaskFilter {
   status?: TaskStatus | TaskStatus[];
   group?: string;
+  /** The tasks of this mission (its id). */
+  missionId?: string;
   assignTo?: string;
 }
 
@@ -37,6 +39,9 @@ export function selectTasks(state: StoreState, filter?: TaskFilter): Task[] {
   }
   if (filter?.group) {
     tasks = tasks.filter((t) => t.group === filter.group);
+  }
+  if (filter?.missionId) {
+    tasks = tasks.filter((t) => t.missionId === filter.missionId);
   }
   if (filter?.assignTo) {
     tasks = tasks.filter((t) => t.assignTo === filter.assignTo);

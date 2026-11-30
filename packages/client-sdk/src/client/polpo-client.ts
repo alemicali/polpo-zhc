@@ -612,6 +612,7 @@ export class PolpoClient {
     const params = new URLSearchParams();
     if (filters?.status) params.set("status", filters.status);
     if (filters?.group) params.set("group", filters.group);
+    if (filters?.missionId) params.set("missionId", filters.missionId);
     if (filters?.assignTo) params.set("assignTo", filters.assignTo);
     const qs = params.toString();
     return this.get<Task[]>(`/tasks${qs ? `?${qs}` : ""}`);
@@ -627,6 +628,7 @@ export class PolpoClient {
     const params = new URLSearchParams();
     if (filters?.status) params.set("status", filters.status);
     if (filters?.group) params.set("group", filters.group);
+    if (filters?.missionId) params.set("missionId", filters.missionId);
     if (filters?.assignTo) params.set("assignTo", filters.assignTo);
     params.set("slim", "true");
     return this.get<TaskSlim[]>(`/tasks?${params.toString()}`);
@@ -658,6 +660,7 @@ export class PolpoClient {
     if (list(opts?.status)) params.set("status", list(opts?.status));
     if (opts?.notReached !== undefined) params.set("notReached", String(opts.notReached));
     if (list(opts?.group)) params.set("group", list(opts?.group));
+    if (opts?.missionId) params.set("missionId", opts.missionId);
     if (list(opts?.assignTo)) params.set("assignTo", list(opts?.assignTo));
     if (opts?.updatedSince) params.set("updatedSince", opts.updatedSince);
     if (opts?.createdSince) params.set("createdSince", opts.createdSince);

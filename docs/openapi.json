@@ -9244,11 +9244,21 @@
           {
             "schema": {
               "type": "string",
-              "description": "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them."
+              "description": "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them. The whole value always matches as one group too, so a mission name holding commas works as is. For one mission's tasks prefer `missionId`."
             },
             "required": false,
-            "description": "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them.",
+            "description": "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them. The whole value always matches as one group too, so a mission name holding commas works as is. For one mission's tasks prefer `missionId`.",
             "name": "group",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Only the tasks of this mission (its id, exact match). Preferred over `group` for a mission's tasks: a mission's name may change or hold commas, its id does not."
+            },
+            "required": false,
+            "description": "Only the tasks of this mission (its id, exact match). Preferred over `group` for a mission's tasks: a mission's name may change or hold commas, its id does not.",
+            "name": "missionId",
             "in": "query"
           },
           {

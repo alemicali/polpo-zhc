@@ -14,6 +14,8 @@ export interface UseTasksInfiniteOpts {
   notReached?: boolean;
   /** A group (mission name), or several (any of them). */
   group?: string | readonly string[];
+  /** The tasks of this mission (its id). Preferred over `group` for a mission's tasks. */
+  missionId?: string;
   /** An agent, or several (any of them). */
   assignTo?: string | readonly string[];
   /** Updated at or after: an ISO date/time or a duration (`24h`, `7d`). */
@@ -111,6 +113,7 @@ export function useTasksInfinite<T = Task | TaskSlim>(
     status: listKey(opts?.status),
     notReached: opts?.notReached,
     group: listKey(opts?.group),
+    missionId: opts?.missionId,
     assignTo: listKey(opts?.assignTo),
     updatedSince: opts?.updatedSince,
     createdSince: opts?.createdSince,
@@ -149,6 +152,7 @@ export function useTasksInfinite<T = Task | TaskSlim>(
       status: stableOpts.status || undefined,
       notReached: stableOpts.notReached,
       group: stableOpts.group || undefined,
+      missionId: stableOpts.missionId || undefined,
       assignTo: stableOpts.assignTo || undefined,
       updatedSince: stableOpts.updatedSince,
       createdSince: stableOpts.createdSince,
