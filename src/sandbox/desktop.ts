@@ -25,6 +25,7 @@
  * server answers the VNC Authentication itself (rfb-proxy.ts): the password never reaches a
  * browser, an event or a tool result; input passes only for the person holding the computer.
  */
+import { FREE_PORT_FN } from "./port-strays.js";
 import { randomInt } from "node:crypto";
 import {
   DEFAULT_COMPUTER_DESKTOP_SIZE, computerDesktopSize, computerUsers, isRemoteComputer, parseDesktopSize, type ComputerConfig, type EffectiveSandbox,
@@ -229,7 +230,7 @@ export const DESKTOP_VNC_OPTIONS = "-cursor arrow -noncache -wait 10 -defer 10 -
  * when it is not running or when `restart` (a new password), and websockify on 0.0.0.0.
  */
 export function desktopViewCommand(o: { restart: boolean }): string {
-  return COMMON
+  return COMMON + FREE_PORT_FN
     + `[ -n "$${DESKTOP_PASSWORD_ENV}" ] || { echo "no VNC password" >&2; exit 2; }; `
     + `command -v x11vnc >/dev/null 2>&1 || { echo "x11vnc is not installed" >&2; exit 2; }; `
     + `command -v websockify >/dev/null 2>&1 || { echo "websockify is not installed" >&2; exit 2; }; `
@@ -237,14 +238,17 @@ export function desktopViewCommand(o: { restart: boolean }): string {
     + `if alive "$D/vnc.pid"; then kill "$(cat "$D/vnc.pid")" 2>/dev/null; i=0; while [ $i -lt 50 ] && alive "$D/vnc.pid"; do sleep 0.1; i=$((i+1)); done; `
     // an old server still answering would keep the old password: never leave it running
     + `alive "$D/vnc.pid" && kill -9 "$(cat "$D/vnc.pid")" 2>/dev/null; i=0; while [ $i -lt 20 ] && ${portAnswers(DESKTOP_VNC_PORT)}; do sleep 0.1; i=$((i+1)); done; fi; `
+    // an x11vnc that outlived its pid file (a snapshot wake) would keep the port and its own password
+    + `freeport ${DESKTOP_VNC_PORT} "$D/vnc.pid"; `
     + `(umask 077; printf '%s\\n' "$${DESKTOP_PASSWORD_ENV}" >"$D/vnc.pass"); `
     + `DISPLAY=${DESKTOP_DISPLAY} $S nohup x11vnc -display ${DESKTOP_DISPLAY} -rfbport ${DESKTOP_VNC_PORT} -localhost -forever -shared `
     + `-passwdfile "rm:$D/vnc.pass" ${DESKTOP_VNC_OPTIONS} >"$D/vnc.log" 2>&1 </dev/null & echo $! >"$D/vnc.pid"; `
     + `i=0; while [ $i -lt 50 ] && ! ${portAnswers(DESKTOP_VNC_PORT)}; do sleep 0.1; i=$((i+1)); done; `
-    + `${portAnswers(DESKTOP_VNC_PORT)} || { rm -f "$D/vnc.pass"; echo "the VNC server did not start: $(tail -c 300 "$D/vnc.log" 2>/dev/null)" >&2; exit 1; }; fi; `
-    + `if ! alive "$D/ws.pid"; then $S nohup websockify 0.0.0.0:${DESKTOP_WS_PORT} 127.0.0.1:${DESKTOP_VNC_PORT} >"$D/ws.log" 2>&1 </dev/null & echo $! >"$D/ws.pid"; `
+    + `{ alive "$D/vnc.pid" && ${portAnswers(DESKTOP_VNC_PORT)}; } || { rm -f "$D/vnc.pass"; echo "the VNC server did not start: $(tail -c 300 "$D/vnc.log" 2>/dev/null)" >&2; exit 1; }; fi; `
+    // a websockify that outlived its pid file holds 6080: ours would die with EADDRINUSE while the port still answers
+    + `if ! alive "$D/ws.pid"; then freeport ${DESKTOP_WS_PORT} "$D/ws.pid"; $S nohup websockify 0.0.0.0:${DESKTOP_WS_PORT} 127.0.0.1:${DESKTOP_VNC_PORT} >"$D/ws.log" 2>&1 </dev/null & echo $! >"$D/ws.pid"; `
     + `i=0; while [ $i -lt 50 ] && ! ${portAnswers(DESKTOP_WS_PORT)}; do sleep 0.1; i=$((i+1)); done; `
-    + `${portAnswers(DESKTOP_WS_PORT)} || { echo "websockify did not start: $(tail -c 300 "$D/ws.log" 2>/dev/null)" >&2; exit 1; }; fi; true`;
+    + `{ alive "$D/ws.pid" && ${portAnswers(DESKTOP_WS_PORT)}; } || { echo "websockify did not start: $(tail -c 300 "$D/ws.log" 2>/dev/null)" >&2; exit 1; }; fi; true`;
 }
 
 /** What runs: one `key=0|1` line each, then the session (`session=xfce|openbox`) and the screen (`size=WxH`). */

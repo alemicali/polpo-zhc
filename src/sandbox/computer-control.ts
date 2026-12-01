@@ -367,8 +367,13 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) 
   signal?.addEventListener("abort", done, { once: true });
 });
 
-/** How long the agent's browser waits for a person to give control back before giving up. */
-export const BROWSER_CONTROL_WAIT_MS = 30 * 60_000;
+/**
+ * How long the agent's browser waits for a person to give control back before giving up. Short: a
+ * browser call is one tool call, and a harness (Codex, Claude Code) shows nothing while it waits, so
+ * a long wait reads as a hung browser (a hold nobody gave back blocked every call until the task's
+ * own timeout). To wait for a person on purpose the agent uses request_computer_takeover.
+ */
+export const BROWSER_CONTROL_WAIT_MS = 60_000;
 
 /**
  * Before the agent's browser acts on a computer: while a person holds it, wait until they give it
@@ -387,8 +392,9 @@ export async function waitForAgentControl(
   while (held) {
     if (o.signal?.aborted) return `Stopped while ${held.person ?? "a person"} had control of computer "${computerId}"`;
     if (now() >= until) {
-      return `${held.person ?? "A person"} has control of computer "${computerId}" since ${held.since ?? "a while"}: the browser did not act. `
-        + "Wait for them to give it back (request_computer_takeover waits for that) and try again.";
+      return `${held.person ?? "A person"} has control of computer "${computerId}" since ${held.since ?? "a while"} ("Take control" in its live view, `
+        + "not given back yet): the browser did not act. Ask for it with request_computer_takeover (it waits until they give it back), "
+        + `then try again; a person gives it back with "Give back" in the computer's live view (or POST /computers/${computerId}/release).`;
     }
     await sleep(o.pollMs ?? 2000, o.signal);
     held = store.heldByPerson(computerId);
