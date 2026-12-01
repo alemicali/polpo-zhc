@@ -16,7 +16,8 @@ import { Input } from "@/components/ui/input";
 import { computersApi } from "@/lib/computers-api";
 import { computerOperatorApi, errorCode, type ComputerInput } from "@/lib/computer-operator-api";
 import { cn } from "@/lib/utils";
-import { ErrorLine, Notice, errorMessage } from "./computer-operator-shared";
+import { ErrorLine, Notice } from "./computer-operator-shared";
+import { errorMessage } from "@/lib/computer-operator-utils";
 
 const CONTROL_EVENTS = ["computer:takeover", "computer:changed"];
 

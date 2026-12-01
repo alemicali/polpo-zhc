@@ -14,7 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { allowEntries } from "@/lib/computers-api";
 import { computerOperatorApi, type ComputerSshStatus } from "@/lib/computer-operator-api";
 import { cn } from "@/lib/utils";
-import { ErrorLine, Notice, errorMessage, relativeIt } from "./computer-operator-shared";
+import { ErrorLine, Notice } from "./computer-operator-shared";
+import { errorMessage, relativeIt } from "@/lib/computer-operator-utils";
 
 const STATE_LABELS: Record<ComputerSshStatus["state"], string> = {
   on: "Attivo", off: "Spento", "machine-off": "Computer spento", unavailable: "Non disponibile", error: "Errore",

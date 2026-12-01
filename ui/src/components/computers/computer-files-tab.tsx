@@ -23,7 +23,8 @@ import {
   MAX_UPLOAD_BYTES, computerOperatorApi, errorCode, type ComputerDirListing, type ComputerFileEntry, type ComputerFilePreview,
 } from "@/lib/computer-operator-api";
 import { cn } from "@/lib/utils";
-import { ErrorLine, Notice, errorMessage, humanSize, relativeIt } from "./computer-operator-shared";
+import { ErrorLine, Notice } from "./computer-operator-shared";
+import { errorMessage, humanSize, relativeIt } from "@/lib/computer-operator-utils";
 
 type SortKey = "name" | "size" | "mtime";
 
@@ -334,6 +335,7 @@ export function ComputerFilesTab({ computerId }: { computerId: string }) {
       )}
 
       <FilesDialog
+        key={pending ? `${pending.kind}:${"entry" in pending ? pending.entry.path : ""}` : "none"}
         pending={pending}
         current={current}
         computerId={computerId}
@@ -353,19 +355,11 @@ function FilesDialog({ pending, current, computerId, onClose, onDone, onOverwrit
   onDone: (message?: string) => void;
   onOverwrite: (files: File[]) => void;
 }) {
-  const [value, setValue] = useState("");
+  // remounted for each pending action (key): the state starts from it
+  const [value, setValue] = useState(() => (pending?.kind === "move" ? pending.entry.path : pending?.kind === "mkdir" && current ? join(current, "") : ""));
   const [flag, setFlag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setError(null);
-    setFlag(false);
-    setBusy(false);
-    if (pending?.kind === "move") setValue(pending.entry.path);
-    else if (pending?.kind === "mkdir") setValue(current ? join(current, "") : "");
-    else setValue("");
-  }, [pending, current]);
 
   if (!pending) return null;
 

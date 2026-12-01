@@ -14,7 +14,8 @@ import { TerminalSession } from "@/pages/coding/terminal-session";
 import type { ConnectionState } from "@/pages/coding/types";
 import { computerOperatorApi, computerTerminalWsPath, type ComputerTerminalSession } from "@/lib/computer-operator-api";
 import { cn } from "@/lib/utils";
-import { ErrorLine, Notice, errorMessage, relativeIt } from "./computer-operator-shared";
+import { ErrorLine, Notice } from "./computer-operator-shared";
+import { errorMessage, relativeIt } from "@/lib/computer-operator-utils";
 
 const SESSION = "main";
 /** The server's close code when an agent works on the computer and force is missing. */

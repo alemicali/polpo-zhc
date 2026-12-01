@@ -13,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ComputerDetail } from "@/lib/computers-api";
 import { ComputerDesktopTab } from "./computer-desktop-tab";
 import { ComputerFilesTab } from "./computer-files-tab";
-import { agentWorking } from "./computer-operator-shared";
+import { agentWorking } from "@/lib/computer-operator-utils";
 import { ComputerSshTab } from "./computer-ssh-tab";
 import { ComputerTerminalTab } from "./computer-terminal-tab";
 
