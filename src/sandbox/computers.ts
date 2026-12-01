@@ -371,6 +371,18 @@ export class ComputerManager {
     })).catch(() => undefined);
   }
 
+  /**
+   * A line in the computer's activity written for a person's action on its machine (a command run
+   * through the API, a disk clean): who and what, never output. Awaited, unlike notify.
+   */
+  async logActivity(c: ComputerConfig, level: "info" | "warn", message: string): Promise<void> {
+    if (!isRemoteComputer(c) || this.deleting.has(c.id)) return;
+    try { this.onNotice?.(c.id, level, message); } catch { /* listeners never change the operation */ }
+    await this.update(c.id, c.kind as RemoteSandboxProvider, (cur) => ({
+      ...cur, activity: [...(cur.activity ?? []), { at: this.iso(), kind: "notice" as const, level, message }].slice(-ACTIVITY_KEEP),
+    })).catch(() => undefined);
+  }
+
   /** What the computer's page shows beyond its live status: snapshots, activity (newest first), timestamps. */
   detail(id: string): { snapshots: ComputerSnapshotRecord[]; activity: ComputerActivityEntry[]; updatedAt?: string; runningSince?: string; timeoutAt?: string; restoredFrom?: string } {
     const rt = this.read()[id];

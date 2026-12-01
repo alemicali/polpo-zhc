@@ -32,6 +32,7 @@ import { SandboxLease, DEFAULT_IDLE_SUSPEND_MS } from "./lease.js";
 import { ShellBackedFileSystem } from "./shell-backed-fs.js";
 import { SandboxPool, instanceLabel, poolFilePath, poolKey } from "./pool.js";
 import { computerManager } from "./computers.js";
+import { diskFullMessage, isNoSpaceError } from "./computer-disk.js";
 
 export type { RemoteDriver } from "./remote-adapters.js";
 
@@ -319,10 +320,31 @@ export class RemoteVmSession implements SandboxSession {
     const excludes = CONTEXT_EXCLUDES.flatMap((e) => ["--exclude", e]);
     const tarball = await hostRun(["tar", "-czf", "-", "--exclude-vcs-ignores", ...excludes, "-C", dir, "."]);
     const remoteTar = `/tmp/.polpo-up-${nanoid(8)}.tgz`;
-    await driver.writeFile(remoteTar, tarball);
-    const r = await driver.exec(`tar -xzf ${q(remoteTar)} -C ${q(dir)} && rm -f ${q(remoteTar)}`, {});
-    if (r.exitCode !== 0) throw new Error(`Could not unpack the context in the sandbox: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+    // tarballs earlier runs left behind (a failed unpack, a run killed mid-transfer) fill the disk
+    await driver.exec(`find /tmp/ -maxdepth 1 -type f -name '.polpo-up-*.tgz' -mmin +60 -delete 2>/dev/null; true`, { timeoutMs: 30_000 }).catch(() => undefined);
+    try {
+      await driver.writeFile(remoteTar, tarball);
+    } catch (err) {
+      // a partial file may be there: never leave it
+      await driver.exec(`rm -f ${q(remoteTar)}`, { timeoutMs: 30_000 }).catch(() => undefined);
+      const message = err instanceof Error ? err.message : String(err);
+      if (isNoSpaceError(message)) throw new Error(diskFullMessage(this.machineName(driver), message));
+      throw err;
+    }
+    // removed whether the unpack worked or not
+    const r = await driver.exec(`tar -xzf ${q(remoteTar)} -C ${q(dir)}; rc=$?; rm -f ${q(remoteTar)}; exit $rc`, {});
+    if (r.exitCode !== 0) {
+      const detail = (r.stderr || r.stdout).trim().slice(0, 300);
+      if (isNoSpaceError(detail)) throw new Error(diskFullMessage(this.machineName(driver), detail));
+      throw new Error(`Could not unpack the context in the sandbox: ${detail}`);
+    }
     return tarball.length;
+  }
+
+  /** The computer, or the sandbox's provider id (error messages). */
+  private machineName(driver: RemoteDriver): { computerId?: string; name: string } {
+    const id = this.vm.opts.sandbox.computer?.id;
+    return id ? { computerId: id, name: id } : { name: `${this.vm.provider} sandbox ${driver.remoteId}` };
   }
 
   // ── Volumes ───────────────────────────────────────────────────────────

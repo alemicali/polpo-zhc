@@ -399,6 +399,7 @@ export type {
   ComputerControlHolder, ComputerTakeoverStatus,
   ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
+  ComputerDiskCleanTarget, ComputerDiskFilesystem, ComputerDiskReport, ComputerDiskCleanResult, ComputerExecResult,
 } from "./client/computer-types.js";
 export type {
   ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,

@@ -7,7 +7,11 @@
  */
 import { apiUrl, config } from "@/lib/config";
 import type { HarnessSession } from "@/lib/harnesses-api";
-import type { ComputerDesktopView, ComputerRegistryImage, ComputerWebhookEvent, ComputerWebhookEventPage, ComputerWebhookOutcome, ComputerWebhookStatus } from "@polpo-ai/react";
+import type {
+  ComputerDesktopView, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult, ComputerRegistryImage,
+  ComputerWebhookEvent, ComputerWebhookEventPage, ComputerWebhookOutcome, ComputerWebhookStatus,
+} from "@polpo-ai/react";
+export type { ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult } from "@polpo-ai/react";
 
 // ── Types (mirror @polpo-ai/core computers.ts and src/server/routes/computers.ts) ──
 
@@ -186,6 +190,12 @@ export const computersApi = {
   /** The computer with its snapshots, activity, harness sessions, task runs and cost (its page). */
   detail: (id: string, fresh = false) => request<ComputerDetail>(`${at(id)}?detail=1${fresh ? "&fresh=1" : ""}`),
   egress: (id: string) => request<ComputerEgress>(`${at(id)}/egress`),
+  /** What fills its disk (a scan on the machine): never starts it (ComputerRequestError NOT_RUNNING) unless start. */
+  disk: (id: string, start = false) => request<ComputerDiskReport>(`${at(id)}/disk${start ? "?start=1" : ""}`),
+  /** Remove only safe files (Polpo tarballs, browser caches — never profiles —, apt caches, old /tmp files); every target when none is named. */
+  cleanDisk: (id: string, targets?: ComputerDiskCleanTarget[]) => request<ComputerDiskCleanResult>(`${at(id)}/disk/clean`, json("POST", { confirm: true, ...(targets ? { targets } : {}) })),
+  /** Admins: one shell command on its machine (exit code, stdout/stderr capped at 64 KB). */
+  exec: (id: string, command: string, timeoutMs?: number) => request<ComputerExecResult>(`${at(id)}/exec`, json("POST", { command, confirm: true, ...(timeoutMs ? { timeoutMs } : {}) })),
   create: (input: ComputerInput) => request<Computer>("/computers", json("POST", input)),
   update: (id: string, patch: Record<string, unknown>) => request<Computer>(at(id), json("PATCH", patch)),
   remove: (id: string) => request<{ deleted: string }>(at(id), json("DELETE", { confirm: true })),

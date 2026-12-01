@@ -65,6 +65,21 @@ let server: {
   desktop: { state: string; holder: "agent" | "person"; person?: string; requests: FakeRequest[] };
   /** Computers with work on them: stop and restart answer 409 COMPUTER_BUSY unless force. */
   busy?: Record<string, unknown>;
+  /** GET /computers/:id/disk (after a clean: the cleaned disk). */
+  disk?: typeof DISK;
+};
+
+const GB = 1024 ** 3;
+const DISK = {
+  computerId: "nina", remoteId: "m-1", at: new Date().toISOString(),
+  filesystems: [
+    { path: "/", filesystem: "overlay", mount: "/", sizeBytes: 9.8 * GB, usedBytes: 9.8 * GB, availBytes: 0, usedPercent: 100 },
+    { path: "/tmp", filesystem: "overlay", mount: "/", sizeBytes: 9.8 * GB, usedBytes: 9.8 * GB, availBytes: 0, usedPercent: 100 },
+  ],
+  top: [{ path: "/home/daytona", bytes: 6 * GB }, { path: "/tmp", bytes: 2 * GB }],
+  deletedOpen: [],
+  polpoTemp: [{ path: "/tmp/.polpo-up-Ab12.tgz", bytes: 1.5 * GB, modifiedAt: new Date().toISOString() }],
+  reclaimable: { "polpo-temp": { files: 3, bytes: 1.5 * GB }, "browser-cache": { files: 200, bytes: 0.5 * GB }, "apt-cache": { files: 0, bytes: 0 }, "tmp-older-than-1d": { files: 0, bytes: 0 } },
 };
 
 function ok(data: unknown, status = 200) {
@@ -119,6 +134,17 @@ function installFetch() {
     }
     if (action === "start" || action === "restart" || action === "reset") return ok(save({ ...current, status: "running", notice: undefined }));
     if (action === "stop") return ok(save({ ...current, status: current.providerApi === "v2" ? "hibernated" : "stopped" }));
+    if (action === "disk" && method === "GET") {
+      if (current.status !== "running" && url.searchParams.get("start") !== "1") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: false, error: `Computer "${id}" is not running`, code: "NOT_RUNNING" }), { status: 409 }));
+      }
+      return ok(server.disk ?? DISK);
+    }
+    if (action === "disk" && path.endsWith("/clean")) {
+      server.disk = { ...DISK, filesystems: DISK.filesystems.map((f) => ({ ...f, usedBytes: f.usedBytes - 2 * GB, availBytes: 2 * GB, usedPercent: 80 })), reclaimable: { ...DISK.reclaimable, "polpo-temp": { files: 0, bytes: 0 }, "browser-cache": { files: 0, bytes: 0 } } };
+      return ok({ computerId: id, remoteId: "m-1", at: new Date().toISOString(), targets: ["polpo-temp", "browser-cache", "apt-cache", "tmp-older-than-1d"], freedBytes: 2 * GB, removed: { "polpo-temp": { files: 3, bytes: 1.5 * GB } }, after: server.disk.filesystems[0] });
+    }
+    if (action === "exec") return ok({ computerId: id, remoteId: "m-1", exitCode: 0, timedOut: false, durationMs: 420, stdout: "9.8G\t/home\n", stderr: "", truncated: { stdout: false, stderr: false }, bytes: { stdout: 11, stderr: 0 } });
     throw new Error(`unexpected ${method} ${path}`);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -581,6 +607,49 @@ test("a computer on a registry image: its page shows the image and version, a ne
   expect(image.querySelector('a[href="/computers/images/python-data"]')).not.toBeNull();
   expect($('[data-testid="computer-image-newer"]')!.textContent).toContain("Version 1.1.0 is published");
   expect($('[data-testid="computer-image-warning"]')!.textContent).toContain("not ready on Daytona v0");
+});
+
+test("the computer's disk: usage, biggest directories, Pulisci file temporanei asks first; Esegui comando asks first and shows the output", async () => {
+  installFetch();
+  server.computers = [HOST, nina({ status: "running" })];
+  await render("/computers/nina");
+  const disk = $('[data-testid="computer-disk-section"]')!;
+  expect(disk.querySelector("h2")!.textContent).toBe("Disco");
+  // / and /tmp on the same filesystem: one bar
+  expect(disk.querySelectorAll('[data-testid="computer-disk-usage"]')).toHaveLength(1);
+  expect(disk.textContent).toContain("100% · 0 MB liberi su 9.8 GB");
+  expect($('[data-testid="computer-disk-top"]')!.textContent).toContain("/home/daytona");
+  expect($('[data-testid="computer-disk-clean"]')!.textContent).toContain("Pulisci file temporanei (2.0 GB)");
+  await click($('[data-testid="computer-disk-clean"]'));
+  // nothing is removed before the confirmation
+  expect(server.calls.some((c) => c.path.endsWith("/disk/clean"))).toBe(false);
+  expect(document.querySelector('[role="dialog"]')!.textContent).toContain("mai profili, cookie e accessi");
+  await click(inDialog("Pulisci"));
+  await flush();
+  expect(server.calls.find((c) => c.path === "/computers/nina/disk/clean")).toMatchObject({ method: "POST", body: { confirm: true } });
+  expect($('[data-testid="computer-disk-cleaned"]')!.textContent).toContain("Liberati 2.0 GB");
+  expect(disk.textContent).toContain("80%");
+
+  const exec = $('[data-testid="computer-exec-section"]')!;
+  expect(exec.querySelector("h2")!.textContent).toBe("Esegui comando");
+  await type(exec.querySelector("textarea")!, "du -sh /home");
+  await click($('[data-testid="computer-exec-run"]'));
+  expect(server.calls.some((c) => c.path.endsWith("/exec"))).toBe(false);
+  await click(inDialog("Esegui"));
+  await flush();
+  expect(server.calls.find((c) => c.path === "/computers/nina/exec")).toMatchObject({ method: "POST", body: { command: "du -sh /home", confirm: true } });
+  expect($('[data-testid="computer-exec-result"]')!.textContent).toContain("Exit 0");
+  expect($('[data-testid="computer-exec-result"]')!.textContent).toContain("9.8G");
+});
+
+test("a stopped computer's disk is scanned only when asked (it starts it)", async () => {
+  installFetch();
+  await render("/computers/nina");
+  expect(server.calls.some((c) => c.path.startsWith("/computers/nina/disk"))).toBe(false);
+  await click($('[data-testid="computer-disk-start"]'));
+  await flush();
+  expect(server.calls.some((c) => c.path === "/computers/nina/disk?start=1")).toBe(true);
+  expect($('[data-testid="computer-disk-top"]')).not.toBeNull();
 });
 
 test("an unknown computer's page says so", async () => {

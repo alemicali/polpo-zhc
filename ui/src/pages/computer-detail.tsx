@@ -11,6 +11,8 @@
  * - Aside: the agents using it; lifecycle; snapshots (Daytona v2); machine (image, region, size,
  *   ids, dates); network and egress (live Tailscale status of a remote computer's egress).
  *   Lifecycle, network, egress and size are edited with the computer's form.
+ * - Disco (remote computers): what fills its disk, «Pulisci file temporanei»; «Esegui comando» (admins):
+ *   one shell command on its machine, without SSH.
  * - Live (Daytona computers): its desktop over VNC (the agents' headed browsers), view-only while
  *   the agent holds it; Take control / Give back, and the agents waiting for a person.
  * Live: `computer:changed` for this computer reloads it (from the cached state).
@@ -24,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { ACTION_META, actionLabel } from "@/components/computers/computer-actions";
 import { ComputerConfirmDialog } from "@/components/computers/computer-confirm-dialog";
 import { ComputerDialog } from "@/components/computers/computer-dialog";
+import { ComputerDiskPanel, ComputerExecBox } from "@/components/computers/computer-disk-panel";
 import { ComputerLivePanel } from "@/components/computers/computer-live-panel";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { BrandIcon } from "@/components/shared/brand-icon";
@@ -347,6 +350,18 @@ export function ComputerDetailPage() {
             <Section title="Live" testId="computer-live-section"
               action={<span className="text-caption text-muted-foreground">its desktop: watch, take control</span>}>
               <ComputerLivePanel computerId={c.id} />
+            </Section>
+          )}
+          {remote && c.status !== "deleted" && c.status !== "missing" && (
+            <Section title="Disco" testId="computer-disk-section"
+              action={<span className="text-caption text-muted-foreground">cosa lo riempie, senza SSH</span>}>
+              <ComputerDiskPanel computerId={c.id} running={c.status === "running"} />
+            </Section>
+          )}
+          {remote && c.status !== "deleted" && c.status !== "missing" && (
+            <Section title="Esegui comando" testId="computer-exec-section"
+              action={<span className="text-caption text-muted-foreground">solo admin</span>}>
+              <ComputerExecBox computerId={c.id} />
             </Section>
           )}
           <Section title="Harness sessions" testId="computer-sessions-section"

@@ -2292,6 +2292,9 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     desktops: () => computerDesktopsFor(o.getPolpoDir(), { manager: computerDeps.manager, sandboxFor: computerDeps.sandboxFor, vault: () => o.getVaultStore(), agents: () => o.getAgents() }),
     takeover: () => (orchestrator?.isInitialized ? o.getComputerTakeover() : undefined),
     member: (c) => c.get("polpoUserEmail" as never) as string | undefined,
+    // POST /computers/:id/exec is for admins (an agent never is); who ran it goes to the computer's activity
+    isAdmin: (c) => requestIsAdmin(c),
+    actor: (c) => requestAuthor(c),
     // its registry image: the version it resolves to on its provider (Daytona v2 / v0, E2B), the build there, a newer version
     imageInfo: (computer) => computer.imageRef
       ? computerImageInfo(o.getPolpoDir(), computer.imageRef, computerImageTarget(computer.kind, o.getConfig()?.settings?.sandbox?.providers?.daytona?.api as string | undefined))

@@ -4,7 +4,8 @@
  *
  * A remote computer's live view and who holds its desktop, its agents' requests for a person,
  * Take control / Give back (polpo_computer_takeover / polpo_computer_release) and a link to the live
- * view in the dashboard. Several cards of the same computer: the newest stays live.
+ * view in the dashboard; with disk: true its disk and Clean temporary files (polpo_computer_disk_clean,
+ * confirmed in the card). Several cards of the same computer: the newest stays live.
  *
  * Built by widgets/build.mjs into one HTML file (src/server/mcp-widgets.generated.ts).
  */
@@ -29,6 +30,7 @@ let pending: string | undefined;
 let error: string | undefined;
 let busy = false;
 let superseded = false;
+let confirmClean = false;
 
 const fullscreen = () => ctx.displayMode === "fullscreen";
 const canFullscreen = () => (ctx.availableDisplayModes ?? []).includes("fullscreen");
@@ -40,6 +42,10 @@ function render(): void {
     onOpen: () => void openFull(), onAsk: () => void ask(), onRefresh: () => void load(),
     onTake: () => void act("polpo_computer_takeover", {}), onGive: (note) => void act("polpo_computer_release", note ? { note } : {}),
     onLink: (url) => void app.openLink({ url }).catch(() => {}),
+    confirmClean,
+    onClean: () => { confirmClean = true; render(); },
+    onCleanCancel: () => { confirmClean = false; render(); },
+    onCleanConfirm: () => { confirmClean = false; void act("polpo_computer_disk_clean", { confirm: true }); },
   });
 }
 
@@ -69,7 +75,8 @@ async function load(): Promise<void> {
   busy = true;
   render();
   try {
-    const res = await app.callServerTool({ name: "polpo_computer_show", arguments: { id } });
+    // a card showing the disk keeps showing it
+    const res = await app.callServerTool({ name: "polpo_computer_show", arguments: { id, ...(card?.disk ? { disk: true } : {}) } });
     if (res.isError) throw new Error(text(res as never));
     adopt(res.structuredContent);
   } catch (err) {
@@ -81,7 +88,7 @@ async function load(): Promise<void> {
 }
 
 /** Take control / give it back, then show the new state. */
-async function act(tool: "polpo_computer_takeover" | "polpo_computer_release", extra: Record<string, unknown>): Promise<void> {
+async function act(tool: "polpo_computer_takeover" | "polpo_computer_release" | "polpo_computer_disk_clean", extra: Record<string, unknown>): Promise<void> {
   if (busy || !id || superseded) return;
   busy = true;
   render();
