@@ -695,6 +695,8 @@ export const EngineUpstreamSettingsSchema = OpenCodeEngineSettingsSchema.extend(
 /** An agent's engine: "polpo" or an official agent harness (see @polpo-ai/core harnesses.ts). */
 export const AgentEngineSchema = z.union([
   z.literal("polpo"),
+  /** An external agent: Polpo never runs its tasks; an outside worker claims and completes them (/api/v1/external). */
+  z.literal("external"),
   z.object({
     harness: z.enum(["claude-code", "codex", "opencode"]),
     model: z.string().max(200).optional(),
