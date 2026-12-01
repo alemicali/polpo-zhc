@@ -83,6 +83,13 @@ export function AgentTasksTab() {
               <span className="text-muted-foreground">Failed</span>
               <span className="font-mono font-bold">{taskStats.failed}</span>
             </div>
+            {taskStats.cancelled > 0 && (
+              <div className="flex items-center gap-1.5 text-xs" title="Stopped on purpose: not counted as failed">
+                <div className="h-2 w-2 rounded-pill bg-status-cancelled" />
+                <span className="text-muted-foreground">Cancelled</span>
+                <span className="font-mono font-bold">{taskStats.cancelled}</span>
+              </div>
+            )}
             {taskStats.successRate != null && (
               <div className="flex items-center gap-1.5 text-xs ml-auto">
                 <span className="text-muted-foreground">Success rate:</span>

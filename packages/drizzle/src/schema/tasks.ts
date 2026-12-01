@@ -43,6 +43,8 @@ export const tasksSqlite = sqliteTable("tasks", {
   engineOverride: text("engine_override"),
   /** The provider's rate limit it waits out (retryAt, how many in a row, who), JSON: Task.rateLimit. */
   rateLimit: text("rate_limit"),
+  /** The current or last cancellation (who, when, why, cause), JSON: Task.cancellation. */
+  cancellation: text("cancellation"),
   /** The member (email) who started the task, when known: Task.requestedBy. */
   requestedBy: text("requested_by"),
   /** The assignee's published version the task is pinned to (absent: production): Task.agentVersion. */
@@ -143,6 +145,8 @@ export const tasksPg = pgTable("tasks", {
   engineOverride: jsonb("engine_override"),
   /** The provider's rate limit it waits out (retryAt, how many in a row, who): Task.rateLimit. */
   rateLimit: jsonb("rate_limit"),
+  /** The current or last cancellation (who, when, why, cause): Task.cancellation. */
+  cancellation: jsonb("cancellation"),
   /** The member (email) who started the task, when known: Task.requestedBy. */
   requestedBy: pgText("requested_by"),
   /** The assignee's published version the task is pinned to (absent: production): Task.agentVersion. */

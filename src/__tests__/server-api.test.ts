@@ -443,26 +443,26 @@ describe("Tasks API", () => {
     expect(getRes.status).toBe(404);
   });
 
-  test("POST /tasks/:id/retry works on a failed task", async () => {
-    // Create a task and transition it to failed via kill
+  test("POST /tasks/:id/retry works on a cancelled (killed) task: back to pending", async () => {
+    // Create a task and transition it to cancelled via kill
     const createRes = await app.request(
       api("/tasks"),
       jsonReq("POST", {
         title: "Retry test",
-        description: "Will be failed then retried",
+        description: "Will be cancelled then retried",
         assignTo: "agent-1",
       }),
     );
     const created = await createRes.json();
     const taskId = created.data.id;
 
-    // Kill the task to force it into failed state
+    // Kill the task to cancel it (not failed)
     await app.request(api(`/tasks/${taskId}/kill`), { method: "POST" });
 
-    // Verify it's failed
+    // Verify it's cancelled
     const getRes = await app.request(api(`/tasks/${taskId}`));
     const task = await getRes.json();
-    expect(task.data.status).toBe("failed");
+    expect(task.data.status).toBe("cancelled");
 
     // Retry it
     const retryRes = await app.request(api(`/tasks/${taskId}/retry`), { method: "POST" });

@@ -10,7 +10,7 @@ export type BackgroundWaitContinuation = (
   signal: AbortSignal,
 ) => Promise<BackgroundWaitContinuationResult>;
 
-const TERMINAL_STATUSES = new Set<TaskStatus>(["done", "failed"]);
+const TERMINAL_STATUSES = new Set<TaskStatus>(["done", "failed", "cancelled"]);
 
 export class BackgroundWaitManager {
   private continuation?: BackgroundWaitContinuation;

@@ -32,6 +32,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-01-task-cancelled-status",
+    date: "2026-12-01",
+    kind: "improved",
+    title: "«Annullato» non è più «fallito»",
+    summary: "I task fermati apposta (interrotti, missione annullata, dipendenza annullata) sono «Cancelled» e non contano più come falliti: la dashboard mostra solo i veri errori.",
+    body: [
+      "- Quando **interrompi un task** o **annulli una missione**, i suoi task diventano **Cancelled** invece di **Failed**. Anche i task che aspettavano un task annullato vengono annullati, a catena.",
+      "- Su ogni task annullato restano **chi** l'ha annullato, **quando** e **perché** (il motivo che scrivi, oppure «Missione annullata» / «Dipendenza annullata»): lo vedi nel banner della pagina del task e nel tooltip del badge.",
+      "- **Failed** resta per gli errori veri (l'esecuzione è fallita, la verifica non è passata, i tentativi sono finiti).",
+      "- **Dashboard**: il numero **Failed** e il tasso di successo non contano più gli annullati; quando ce ne sono compare un numero **Cancelled** a parte (cliccabile), anche nella legenda di Task Progress. Lo stesso per le statistiche degli agenti e i badge delle missioni.",
+      "- **Pagina Task**: nuova scheda **Cancelled** (e colonna nella bacheca); la scheda **Failed** mostra solo i falliti.",
+      "- **Retry** funziona anche su un task annullato: torna in coda senza consumare un tentativo; se era di una missione annullata, la missione riparte.",
+      "- Il colore degli annullati è neutro e si cambia dall'aspetto (**statusCancelled**). I task interrotti prima di questo aggiornamento restano «Failed».",
+      "- Disponibile anche da API, strumenti MCP, chat con Polpo e SDK.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i task annullati", to: "/tasks?status=cancelled" },
+  },
+  {
     id: "2026-12-01-computer-concurrency-cap",
     date: "2026-12-01",
     kind: "new",

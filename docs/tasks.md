@@ -75,7 +75,7 @@ pause (checkpoints, budget); the two are independent.
 - **Its mission** stays `active` and does not complete while the task is paused; tasks that depend on
   it wait (a paused dependency is never taken for a deadlock). Pausing or resuming the mission does
   not pause or resume the task.
-- **Kill** still works on a paused task (it fails).
+- **Kill** still works on a paused task (it is cancelled, not failed: see below).
 
 The task records the pause in `Task.pause`:
 
@@ -132,6 +132,69 @@ badge, tab and board column in the task lists.
 - `task:resumed` `{ taskId, title, continued, resumedBy?, message?, reason?, pausedMs?, takeover? }`
 
 Both carry `source` / `by` like other change events and can be routed by notification rules.
+
+## Cancelled is not failed
+
+A task stopped on purpose is **`cancelled`**, not `failed`. `failed` stays for real execution
+errors (the run failed, the review did not pass, the retries ran out, a deadlock, a force-fail).
+
+| What | Status |
+|---|---|
+| A person (or Polpo, or the MCP) kills a task: `POST /tasks/:id/kill` | `cancelled` (cause `kill`) |
+| A mission is aborted: `POST /missions/:id/abort` | its unfinished tasks `cancelled` (cause `mission_abort`), the mission `cancelled` |
+| A task it depends on was cancelled | `cancelled` (cause `dependency`, `dependencyId`), down the whole chain |
+| The run errors, the review fails, retries run out, deadlock, force-fail | `failed` (unchanged) |
+
+- **Who, when, why**: `Task.cancellation` `{ at, by?, reason?, cause, from, dependencyId? }`. `by` is
+  the member acting (their email), `Polpo` for its chat tools; `reason` is the one given
+  (`{ "reason": "…" }` on kill and abort) or Polpo's (`Mission "Launch" aborted`, `Dependency "Copy"
+  was cancelled`). The record stays after a retry; `status === "cancelled"` says it is cancelled now.
+- **A stopped run is no failure**: the task is cancelled first, then its run gets SIGTERM; when the
+  run ends there is no review, no automatic retry, and `retries` does not change.
+- **Dependents** of a cancelled task are cancelled at the next tick (never failed, never handed to
+  the deadlock resolver). A failed task's dependents are handled as before.
+- **Missions**: aborting cancels the mission first, then its tasks. A mission whose tasks finish
+  with some cancelled and none failed closes as `cancelled` (with one failed: `failed`).
+- **Retry** runs a cancelled task again: back to `pending`, not counted as a retry (it did not
+  fail). A cancelled task of an aborted mission reopens the mission (`active`).
+- **State machine**: `cancelled` is terminal like `done` and `failed`; every unfinished status
+  (`draft`, `pending`, `awaiting_approval`, `assigned`, `in_progress`, `review`, `paused`) can go to
+  it, and it goes only back to `pending`.
+- **Storage**: `tasks.cancellation` (SQLite migration 0027, PostgreSQL 0028). The status column is
+  free text: old rows are unchanged (tasks killed before this release stay `failed`).
+
+### Counts
+
+Failure counts and rates leave cancelled tasks out: the dashboard's **Failed** number, the success
+rate (done / (done + failed)), the agents' success rate and Failed count, the first-pass rate, and
+the missions' "N failed" badges. Cancelled tasks have their own number where they appear: the
+dashboard ticker and Task Progress legend show **Cancelled** (linking to `/tasks?status=cancelled`)
+when there are some, the Task Progress completion is done / (all − cancelled), the Tasks page has a
+**Cancelled** tab and board column (the **Failed** tab lists failed only), and missions and runs
+show "N cancelled". Costs are unchanged: what a cancelled task spent is still spent. The colour is
+its own token, `statusCancelled` (`--status-cancelled`, muted by default: see
+[appearance.md](appearance.md)), never the failed one.
+
+### Everywhere
+
+| Surface | |
+|---|---|
+| REST | `POST /tasks/:id/kill` `{ reason? }`, `POST /missions/:id/abort` `{ reason? }`, `POST /tasks/:id/retry` (failed or cancelled); `GET /tasks?status=cancelled` (slim rows carry `cancellation`) |
+| MCP | `polpo_task_kill` `{ id, reason?, confirm }` (→ `status: "cancelled"`), `polpo_mission_abort` `{ id, reason?, confirm }`, `polpo_task_retry` (failed or cancelled), `polpo_tasks_list { status: "cancelled" }`, `polpo_task_wait` (cancelled is settled); the task card shows who cancelled it and why |
+| Polpo's chat | `kill_task` / `abort_mission` with `reason`; `retry_task` on a cancelled task; `list_tasks status="cancelled"`; `get_task` says it was cancelled, never failed |
+| SDK | `client.killTask(id, { reason })`, `client.abortMission(id, { reason })`; types `TaskStatus` (`"cancelled"`), `TaskCancellation`, `Task.cancellation`, `TaskSlim.cancellation`, `PolpoStats.cancelled` |
+| React | `useTask(id).killTask(reason?)`, `useMission(id).abortMission(reason?)`, `useMissions().abortMission(id, reason?)` |
+| Dashboard | task page: cancelled banner and Retry; Tasks page: Cancelled tab, column and badge; dashboard numbers as above |
+| CLI | `polpo task kill` cancels; `⊘ CANCELLED` in the task lists |
+
+### Events
+
+- `task:cancelled` `{ taskId, title, from, cause, cancelledBy?, reason?, dependencyId? }` (plus
+  `task:transition` to `cancelled`). A kill still emits `task:killed` too.
+- `orchestrator:tick` carries `cancelled` next to `failed`.
+
+Notification rules on `task:transition` with `to == "failed"` (or on `task:fail`) no longer fire
+for cancellations; route `task:cancelled` if you want to hear about them.
 
 ## Rate limits (HTTP 429)
 

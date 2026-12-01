@@ -9726,10 +9726,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them."
+              "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them. `failed` is a real execution error; `cancelled` a task stopped on purpose (killed, its mission aborted, or a dependency cancelled)."
             },
             "required": false,
-            "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them.",
+            "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them. `failed` is a real execution error; `cancelled` a task stopped on purpose (killed, its mission aborted, or a dependency cancelled).",
             "name": "status",
             "in": "query"
           },
@@ -9858,10 +9858,10 @@
                   ]
                 }
               ],
-              "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`)."
+              "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, cancellation: a cancelled task's who/when/why, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`)."
             },
             "required": false,
-            "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
+            "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, cancellation: a cancelled task's who/when/why, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
             "name": "slim",
             "in": "query"
           },
@@ -10454,7 +10454,8 @@
                       "review",
                       "done",
                       "failed",
-                      "paused"
+                      "paused",
+                      "cancelled"
                     ]
                   },
                   "expectations": {
@@ -10673,6 +10674,7 @@
           "Tasks"
         ],
         "summary": "Retry task",
+        "description": "Run a failed or cancelled task again: back to pending. A cancelled task is not counted as a retry (it did not fail); a cancelled task of an aborted mission reopens the mission.",
         "parameters": [
           {
             "schema": {
@@ -10723,6 +10725,7 @@
           "Tasks"
         ],
         "summary": "Kill task",
+        "description": "Stop a task for good: its run is stopped and the task is `cancelled` (not `failed`: it was stopped on purpose). Who cancelled it, when and the optional reason are recorded on the task (`cancellation`); tasks that depend on it are cancelled too. Retry runs it again.",
         "parameters": [
           {
             "schema": {
@@ -10733,6 +10736,22 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Task killed",
@@ -12308,6 +12327,7 @@
           "Missions"
         ],
         "summary": "Abort mission",
+        "description": "Cancel the mission and its unfinished tasks: their runs are stopped and they become `cancelled` (not `failed`), with who, when and the optional reason (`cancellation`). `aborted` is how many tasks were cancelled.",
         "parameters": [
           {
             "schema": {
@@ -12318,6 +12338,22 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Mission aborted",
@@ -46177,7 +46213,8 @@
                       "done",
                       "failed",
                       "awaiting_approval",
-                      "paused"
+                      "paused",
+                      "cancelled"
                     ]
                   },
                   "action": {

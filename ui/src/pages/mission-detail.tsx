@@ -89,6 +89,7 @@ import { branchEdgeState, confidenceText, decisionBranchView, notReachedOf, notR
 import { withMeasured } from "@/lib/graph-nodes";
 import { TaskCostBadge, TaskEngineBadge } from "@/components/shared/run-context";
 import { taskCostSummaryOf } from "@/lib/task-cost";
+import { isTerminalTaskStatus } from "@/lib/task-cancel";
 import { MissionBudgetBanner, MissionCostButton } from "@/components/missions/mission-cost";
 import { useMissionCost } from "@/hooks/use-mission-cost";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
@@ -167,6 +168,7 @@ const taskStatusConfig: Record<TaskStatus, TaskNodeStatusStyle> = {
   done: nodeStatus("done", true),
   failed: nodeStatus("failed", true),
   paused: nodeStatus("paused", true),
+  cancelled: nodeStatus("cancelled", true),
 };
 
 const notReachedNodeStatus: TaskNodeStatusStyle = { icon: taskNotReachedStyle.icon, color: taskNotReachedStyle.color, label: taskNotReachedStyle.short, nodeColor: taskNotReachedStyle.border };
@@ -244,6 +246,8 @@ export function TaskNodeComponent({ data, selected }: NodeProps<Node<TaskNodeDat
       ? "bg-success/5"
       : liveTask.status === "failed"
         ? "bg-destructive/5"
+        : liveTask.status === "cancelled"
+        ? "bg-status-cancelled/5"
         : liveTask.status === "in_progress"
           ? "bg-info/5"
           : liveTask.status === "review"
@@ -1729,6 +1733,8 @@ interface RunBatch {
   allFailed: boolean;
   doneCount: number;
   failedCount: number;
+  /** Stopped on purpose: not failed. */
+  cancelledCount: number;
   /** Tasks a decision left out (done without running): not counted as done. */
   notReachedCount: number;
 }
@@ -1744,15 +1750,16 @@ function groupTasksIntoRuns(tasks: Task[], playbookTaskCount: number): RunBatch[
     const outcome = countTaskOutcomes(batch);
     const doneCount = outcome.done;
     const failedCount = outcome.failed;
-    const allTerminal = batch.every(t => t.status === "done" || t.status === "failed");
+    const allTerminal = batch.every(t => isTerminalTaskStatus(t.status));
     runs.push({
       runIndex: runs.length + 1,
       startedAt: batch[0].createdAt,
       tasks: batch,
-      allDone: allTerminal && failedCount === 0,
-      allFailed: allTerminal && doneCount === 0,
+      allDone: allTerminal && failedCount === 0 && outcome.cancelled === 0,
+      allFailed: allTerminal && doneCount === 0 && failedCount > 0,
       doneCount,
       failedCount,
+      cancelledCount: outcome.cancelled,
       notReachedCount: outcome.notReached,
     });
   }
@@ -1790,7 +1797,7 @@ function RunsTimeline({
       {runs.map((run) => {
         const isExpanded = expandedRun === run.runIndex;
         const isActive = run.tasks.some(t => t.status === "in_progress" || t.status === "review" || t.status === "assigned");
-        const allTerminal = run.tasks.every(t => t.status === "done" || t.status === "failed");
+        const allTerminal = run.tasks.every(t => isTerminalTaskStatus(t.status));
         return (
           <div
             key={run.runIndex}
@@ -1821,11 +1828,14 @@ function RunsTimeline({
                     <CheckCircle2 className="h-2.5 w-2.5 mr-0.5" />Passed
                   </Badge>
                 )}
-                {allTerminal && !run.allDone && (
+                {allTerminal && run.failedCount > 0 && (
                   <Badge variant="secondary" className="text-micro text-destructive">
                     <AlertTriangle className="h-2.5 w-2.5 mr-0.5" />
                     {run.failedCount} failed
                   </Badge>
+                )}
+                {run.cancelledCount > 0 && (
+                  <Badge variant="outline" className="text-micro border-status-cancelled/40 text-status-cancelled" title="Stopped on purpose (killed, mission aborted, or a dependency cancelled): not failed">{run.cancelledCount} cancelled</Badge>
                 )}
                 {!allTerminal && !isActive && (
                   <Badge variant="secondary" className="text-micro">
@@ -1931,6 +1941,7 @@ export function MissionDetailView({
   const outcome = countTaskOutcomes(groupTasks);
   const doneCount = outcome.done;
   const failedCount = outcome.failed;
+  const cancelledCount = outcome.cancelled;
   const notReachedCount = outcome.notReached;
   const runningCount = groupTasks.filter(t => t.status === "in_progress" || t.status === "review").length;
   const totalCount = Math.max(0, (parsed?.tasks.length ?? 0) - notReachedCount);
@@ -1968,7 +1979,7 @@ export function MissionDetailView({
       if (activeDelayMap.has(dl.name)) continue;
       const allAfterDone = dl.afterTasks.every(t => {
         const live = groupTasks.find(gt => gt.title === t);
-        return live && (live.status === "done" || live.status === "failed");
+        return live && isTerminalTaskStatus(live.status);
       });
       if (allAfterDone) set.add(dl.name);
     }
@@ -2061,6 +2072,9 @@ export function MissionDetailView({
               )}
               {failedCount > 0 && (
                 <Badge variant="destructive" className="text-micro">{failedCount} failed</Badge>
+              )}
+              {cancelledCount > 0 && (
+                <Badge variant="outline" className="text-micro border-status-cancelled/40 text-status-cancelled" title="Stopped on purpose (killed, mission aborted, or a dependency cancelled): not failed">{cancelledCount} cancelled</Badge>
               )}
               {notReachedCount > 0 && (
                 <Badge variant="outline" className="text-micro border-dashed text-muted-foreground" title="A decision took another branch: these tasks were closed without running">{notReachedCount} not reached</Badge>

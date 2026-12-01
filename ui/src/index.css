@@ -73,6 +73,7 @@
   --color-status-running: var(--status-running);
   --color-status-queued: var(--status-queued);
   --color-status-assigned: var(--status-assigned);
+  --color-status-cancelled: var(--status-cancelled);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -346,6 +347,8 @@
   --status-running: var(--info);
   --status-queued: var(--muted-foreground);
   --status-assigned: var(--primary);
+  /* cancelled (stopped on purpose): neutral, never the failed colour */
+  --status-cancelled: var(--muted-foreground);
 
   /* Shadows — cards, and what floats (popovers, menus, tooltips; dialogs and sheets via --shadow-dialog) */
   --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 8%), 0 1px 2px -1px rgb(0 0 0 / 8%);

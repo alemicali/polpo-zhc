@@ -145,6 +145,8 @@ export interface MissionStats {
   /** Tasks a decision left out (done without running). */
   notReached?: number;
   failed: number;
+  /** Stopped on purpose (killed, mission aborted, dependency cancelled): not failed. */
+  cancelled?: number;
   running: number;
   total: number;
 }
@@ -273,6 +275,9 @@ function MissionRow({
         )}
         {stats.failed > 0 && (
           <Badge variant="destructive" className="text-micro">{stats.failed} failed</Badge>
+        )}
+        {(stats.cancelled ?? 0) > 0 && (
+          <Badge variant="outline" className="text-micro border-status-cancelled/40 text-status-cancelled" title="Stopped on purpose (killed, mission aborted, or a dependency cancelled): not failed">{stats.cancelled} cancelled</Badge>
         )}
         {mission.status === "completed" && stats.done > 0 && (
           <Badge variant="secondary" className="text-micro">{stats.done} done</Badge>
@@ -539,6 +544,7 @@ export function MissionsPage() {
         done: outcome.done,
         notReached: outcome.notReached,
         failed: outcome.failed,
+        cancelled: outcome.cancelled,
         running: groupTasks.filter(t => t.status === "in_progress" || t.status === "review").length,
         total: groupTasks.length || (() => { try { return JSON.parse(mission.data)?.tasks?.length ?? 0; } catch { return 0; } })(),
       };

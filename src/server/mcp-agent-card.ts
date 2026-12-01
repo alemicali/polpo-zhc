@@ -5,6 +5,7 @@
  *
  * Pure (no I/O): the widget in widgets/agent-card imports the types, the MCP server builds the card.
  */
+import { isTerminalTaskStatus } from "@polpo-ai/core/state-machine";
 import type { TaskRunContext } from "@polpo-ai/core/run-context";
 import { taskFailure, type TaskFailure } from "@polpo-ai/core/task-failure";
 import { agentColorIndex } from "@polpo-ai/core/appearance";
@@ -232,7 +233,7 @@ export function buildAgentCard(input: AgentCardInput): AgentCard {
   const isToday = (t: { updatedAt?: string }) => !!t.updatedAt && dayIn(new Date(t.updatedAt), timezone) === today;
 
   const active = tasks.find((t) => ACTIVE.has(t.status));
-  const finished = tasks.find((t) => t.status === "done" || t.status === "failed");
+  const finished = tasks.find((t) => isTerminalTaskStatus(t.status));
   const current = active ?? finished;
 
   const routine: AgentCardRoutineItem[] = (input.drive?.intentions ?? [])

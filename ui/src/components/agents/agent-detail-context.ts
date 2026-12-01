@@ -18,6 +18,8 @@ import type { toolCategories } from "@/lib/agent-meta";
 export interface TaskStats {
   done: number;
   failed: number;
+  /** Stopped on purpose (killed, mission aborted, dependency cancelled): not in the success rate. */
+  cancelled: number;
   active: number;
   pending: number;
   total: number;

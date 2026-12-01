@@ -16,24 +16,24 @@ describe("state-machine", () => {
       }
     });
 
-    it("pending can go to assigned, awaiting_approval or paused", () => {
-      expect(VALID_TRANSITIONS.pending).toEqual(["assigned", "awaiting_approval", "paused"]);
+    it("pending can go to assigned, awaiting_approval, paused or cancelled", () => {
+      expect(VALID_TRANSITIONS.pending).toEqual(["assigned", "awaiting_approval", "paused", "cancelled"]);
     });
 
-    it("awaiting_approval can go to assigned, failed, done, or pending", () => {
-      expect(VALID_TRANSITIONS.awaiting_approval).toEqual(["assigned", "failed", "done", "pending"]);
+    it("awaiting_approval can go to assigned, failed, done, pending or cancelled", () => {
+      expect(VALID_TRANSITIONS.awaiting_approval).toEqual(["assigned", "failed", "done", "pending", "cancelled"]);
     });
 
-    it("assigned can go to in_progress, awaiting_approval or paused", () => {
-      expect(VALID_TRANSITIONS.assigned).toEqual(["in_progress", "awaiting_approval", "paused"]);
+    it("assigned can go to in_progress, awaiting_approval, paused or cancelled", () => {
+      expect(VALID_TRANSITIONS.assigned).toEqual(["in_progress", "awaiting_approval", "paused", "cancelled"]);
     });
 
-    it("in_progress can go to review, failed, awaiting_approval or paused", () => {
-      expect(VALID_TRANSITIONS.in_progress).toEqual(["review", "failed", "awaiting_approval", "paused"]);
+    it("in_progress can go to review, failed, awaiting_approval, paused or cancelled", () => {
+      expect(VALID_TRANSITIONS.in_progress).toEqual(["review", "failed", "awaiting_approval", "paused", "cancelled"]);
     });
 
-    it("review can go to done, failed, or awaiting_approval", () => {
-      expect(VALID_TRANSITIONS.review).toEqual(["done", "failed", "awaiting_approval"]);
+    it("review can go to done, failed, awaiting_approval or cancelled", () => {
+      expect(VALID_TRANSITIONS.review).toEqual(["done", "failed", "awaiting_approval", "cancelled"]);
     });
 
     it("done is terminal (no transitions)", () => {
@@ -44,8 +44,8 @@ describe("state-machine", () => {
       expect(VALID_TRANSITIONS.failed).toEqual(["pending"]);
     });
 
-    it("paused goes back to pending (resume) or fails (kill); review and done cannot be paused", () => {
-      expect(VALID_TRANSITIONS.paused).toEqual(["pending", "failed"]);
+    it("paused goes back to pending (resume), fails, or is cancelled (kill); review and done cannot be paused", () => {
+      expect(VALID_TRANSITIONS.paused).toEqual(["pending", "failed", "cancelled"]);
       expect(isValidTransition("review", "paused")).toBe(false);
       expect(isValidTransition("done", "paused")).toBe(false);
       expect(isValidTransition("paused", "in_progress")).toBe(false);
@@ -78,9 +78,11 @@ describe("state-machine", () => {
       }
     });
 
-    it("failed → pending is the only cycle", () => {
-      // Verify that failed→pending is valid
+    it("failed → pending and cancelled → pending (retry) are the only cycles", () => {
+      // Verify that failed→pending and cancelled→pending are valid
       expect(isValidTransition("failed", "pending")).toBe(true);
+      expect(isValidTransition("cancelled", "pending")).toBe(true);
+      expect(VALID_TRANSITIONS.cancelled).toEqual(["pending"]);
       // And no other backward transitions exist
       expect(isValidTransition("assigned", "pending")).toBe(false);
       expect(isValidTransition("in_progress", "assigned")).toBe(false);
@@ -97,7 +99,7 @@ describe("state-machine", () => {
 
     it("throws for invalid transitions with descriptive message", () => {
       expect(() => assertValidTransition("pending", "done"))
-        .toThrow("Invalid transition: pending → done (allowed: assigned, awaiting_approval, paused)");
+        .toThrow("Invalid transition: pending → done (allowed: assigned, awaiting_approval, paused, cancelled)");
     });
 
     it("throws for terminal state transitions with empty allowed list", () => {

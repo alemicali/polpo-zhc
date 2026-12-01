@@ -238,6 +238,37 @@ describe("DashboardPage numbers", () => {
     expect(screen.getByTestId("ticker-failed").getAttribute("aria-label")).toBe("Vedi i 2 task falliti nel periodo: ultimi 7 giorni");
   });
 
+  test("no cancelled tasks: no Cancelled number (the ticker and legend stay as they were)", () => {
+    renderDashboard();
+    expect(screen.queryByTestId("ticker-cancelled")).toBeNull();
+    expect(screen.queryByTestId("progress-legend-cancelled")).toBeNull();
+  });
+
+  test("cancelled tasks are counted apart from failed: own ticker and legend number, out of the success rate", () => {
+    data.tasks = [
+      task("f1", "failed"),
+      task("d1", "done"), task("d2", "done"), task("d3", "done"),
+      task("c1", "cancelled"), task("c2", "cancelled"), task("c3", "cancelled"),
+    ];
+    renderDashboard();
+    // failed counts only the real failure
+    expect(screen.getByTestId("ticker-failed").textContent).toContain("1");
+    const cancelled = screen.getByTestId("ticker-cancelled");
+    expect(cancelled.textContent).toContain("Cancelled");
+    expect(cancelled.textContent).toContain("3");
+    expect(hrefOf("ticker-cancelled").searchParams.get("status")).toBe("cancelled");
+    expect(cancelled.getAttribute("aria-label")).toBe("Vedi i 3 task annullati nel periodo: oggi");
+    expect(hrefOf("progress-legend-cancelled").searchParams.get("status")).toBe("cancelled");
+    expect(screen.getByTestId("progress-legend-cancelled").textContent).toContain("3");
+    expect(screen.getByTestId("progress-legend-failed").textContent).toContain("1");
+    // success rate: 3 done of 4 finished (done + failed), the cancelled ones left out
+    expect(screen.getAllByText("75%").length).toBeGreaterThan(0);
+    expect(screen.getByText("75% success rate")).toBeTruthy();
+    // 3 of 4 to complete (cancelled ones are not work left to do)
+    expect(screen.getByText(/3 of 4 completed · 3 cancelled/)).toBeTruthy();
+    expect(screen.getByText(/3 completed, 1 failed, 3 cancelled/)).toBeTruthy();
+  });
+
   test("clicking a number opens the filtered Tasks page", () => {
     renderDashboard();
     fireEvent.click(screen.getByTestId("ticker-failed"));

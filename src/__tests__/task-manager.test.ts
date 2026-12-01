@@ -635,7 +635,7 @@ describe("TaskManager", () => {
   // ── abortGroup ───────────────────────────────────────────────────────
 
   describe("abortGroup", () => {
-    it("kills non-terminal tasks in a group", async () => {
+    it("cancels (not fails) the non-terminal tasks in a group", async () => {
       const t1 = await mgr.addTask({
         title: "Group task 1",
         description: "pending",
@@ -654,8 +654,8 @@ describe("TaskManager", () => {
       const count = await mgr.abortGroup("my-group");
 
       expect(count).toBe(2);
-      expect((await ctx.registry.getTask(t1.id))!.status).toBe("failed");
-      expect((await ctx.registry.getTask(t2.id))!.status).toBe("failed");
+      expect((await ctx.registry.getTask(t1.id))!.status).toBe("cancelled");
+      expect((await ctx.registry.getTask(t2.id))!.status).toBe("cancelled");
     });
 
     it("returns 0 for empty/nonexistent group", async () => {
@@ -696,7 +696,7 @@ describe("TaskManager", () => {
       expect(count).toBe(1); // Only t3 was killed
       expect((await ctx.registry.getTask(t1.id))!.status).toBe("done");
       expect((await ctx.registry.getTask(t2.id))!.status).toBe("failed");
-      expect((await ctx.registry.getTask(t3.id))!.status).toBe("failed");
+      expect((await ctx.registry.getTask(t3.id))!.status).toBe("cancelled");
     });
 
     it("cancels the associated mission if active", async () => {
@@ -724,7 +724,7 @@ describe("TaskManager", () => {
   // ── killTask ─────────────────────────────────────────────────────────
 
   describe("killTask", () => {
-    it("fails a pending task", async () => {
+    it("cancels a pending task (not failed)", async () => {
       const task = await mgr.addTask({
         title: "Kill pending",
         description: "desc",
@@ -734,10 +734,10 @@ describe("TaskManager", () => {
       const result = await mgr.killTask(task.id);
 
       expect(result).toBe(true);
-      expect((await ctx.registry.getTask(task.id))!.status).toBe("failed");
+      expect((await ctx.registry.getTask(task.id))!.status).toBe("cancelled");
     });
 
-    it("fails an in_progress task", async () => {
+    it("cancels an in_progress task (not failed)", async () => {
       const task = await mgr.addTask({
         title: "Kill running",
         description: "desc",
@@ -749,7 +749,7 @@ describe("TaskManager", () => {
       const result = await mgr.killTask(task.id);
 
       expect(result).toBe(true);
-      expect((await ctx.registry.getTask(task.id))!.status).toBe("failed");
+      expect((await ctx.registry.getTask(task.id))!.status).toBe("cancelled");
     });
 
     it("returns false for non-existent task", async () => {

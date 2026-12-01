@@ -34,7 +34,7 @@ vi.mock("@polpo-ai/react", () => ({
   useSessions: () => ({}),
 }));
 
-import { useTasksPageState } from "../src/hooks/use-tasks-page";
+import { statusTabCounts, useTasksPageState } from "../src/hooks/use-tasks-page";
 
 const probe: { location: ReturnType<typeof useLocation> | null; navigate: ReturnType<typeof useNavigate> | null } = { location: null, navigate: null };
 function LocationProbe() {
@@ -80,6 +80,22 @@ describe("Tasks page reads its filters from the URL", () => {
     expect(last().status).toEqual(["failed"]);
     expect(last().updatedSince).toBe(from);
     expect(last().createdSince).toBeUndefined();
+  });
+
+  test("Cancelled is its own tab: status=cancelled filters it, Failed leaves the cancelled ones out", () => {
+    const prev = counts.value.byStatus;
+    counts.value.byStatus = { ...prev, cancelled: 4 };
+    try {
+      const { result } = renderHook(() => useTasksPageState(), { wrapper: wrapper("/tasks?status=cancelled&period=today") });
+      expect(result.current.statusTab).toBe("cancelled");
+      expect(result.current.customStatuses).toBeNull();
+      expect(last().status).toEqual(["cancelled"]);
+      act(() => result.current.setStatusTab("failed"));
+      expect(last().status).toEqual(["failed"]);
+      expect(statusTabCounts(counts.value as never)).toMatchObject({ failed: 2, cancelled: 4, all: 13 });
+    } finally {
+      counts.value.byStatus = prev;
+    }
   });
 
   test("a status set that is no tab's (Running = in_progress + review) is a custom filter with its own count", () => {

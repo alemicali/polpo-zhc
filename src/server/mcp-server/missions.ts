@@ -2,6 +2,7 @@
  * Missions (plans of tasks run together) and playbooks (reusable mission templates): list, read,
  * create, update, run, abort and wait for.
  */
+import { isTerminalTaskStatus } from "@polpo-ai/core/state-machine";
 import { z } from "zod";
 import { parseMissionDocument } from "../../core/schemas.js";
 import {
@@ -18,7 +19,7 @@ export const MISSION_STATUSES = ["draft", "scheduled", "recurring", "active", "p
 const MISSION_SETTLED = ["completed", "failed", "cancelled", "paused"];
 /** Statuses of a scheduled or recurring mission between runs: it never "completes", each run finishes. */
 const BETWEEN_RUNS = ["recurring", "scheduled"];
-const TASK_FINISHED = ["done", "failed"];
+const TASK_FINISHED = ["done", "failed", "cancelled"];
 const EXECUTABLE = ["draft", "scheduled", "recurring", "failed", "cancelled"];
 /** Statuses where the plan may still change. */
 const EDITABLE = ["draft", "scheduled", "recurring", "paused", "failed", "cancelled"];
@@ -55,7 +56,7 @@ type TaskRow = { id: string; title: string; status: string; assignTo?: string; g
 /**
  * The latest run of a scheduled or recurring mission: its run number and its tasks (a run's task
  * group is the mission's name, then "<name> #N" from the second run on), and whether it finished
- * (every task done or failed). undefined: it never ran.
+ * (every task done, failed or cancelled). undefined: it never ran.
  */
 function latestRun(m: Mission, tasks: TaskRow[]): { number: number; tasks: TaskRow[]; finished: boolean } | undefined {
   const n = m.executionCount ?? 0;
@@ -344,26 +345,28 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
 
   tool("missions", "polpo_mission_abort", {
     title: "Abort a mission",
-    description: "Stop a running mission: its unfinished tasks are stopped and fail, and its schedule is removed. It cannot be undone "
-      + "(polpo_mission_run runs it again from the start). Needs confirm: true after the person agreed.",
+    description: "Stop a running mission: its unfinished tasks are stopped and cancelled (status cancelled, not failed: they were stopped on "
+      + "purpose; who, when and the reason are recorded), the mission is cancelled and its schedule is removed. It cannot be undone "
+      + "(polpo_mission_run runs it again from the start; polpo_task_retry runs one cancelled task again). Needs confirm: true after the person agreed.",
     inputSchema: {
       id: z.string().min(1).describe("The mission's id"),
+      reason: z.string().max(2000).optional().describe("Why it is aborted (recorded on its cancelled tasks)"),
       confirm: confirmParam("abort the mission"),
     },
     outputSchema: { id: z.string(), aborted_tasks: z.number() },
     annotations: DESTRUCTIVE,
-  }, async ({ id, confirm }) => {
+  }, async ({ id, reason, confirm }) => {
     const m = await loadMission(deps, id);
     if (!m.ok) return m.status === 404 ? notFound(id) : apiError(m, `Reading mission ${id}`);
     if (confirm !== true) {
       const tasks = await missionTasks(deps, id);
-      const open = tasks.filter((t) => t.status !== "done" && t.status !== "failed");
-      return fail(`Aborting "${m.mission.name}" (${m.mission.status}) stops ${open.length} unfinished task(s)${open.length ? `: ${open.slice(0, 5).map((t) => t.title).join(", ")}${open.length > 5 ? "…" : ""}` : ""}. Ask the person, then call again with confirm: true.`);
+      const open = tasks.filter((t) => !isTerminalTaskStatus(t.status));
+      return fail(`Aborting "${m.mission.name}" (${m.mission.status}) stops ${open.length} unfinished task(s) (they become cancelled, not failed)${open.length ? `: ${open.slice(0, 5).map((t) => t.title).join(", ")}${open.length > 5 ? "…" : ""}` : ""}. Ask the person, then call again with confirm: true.`);
     }
-    const r = await apiSend(deps, "POST", `/missions/${enc(id)}/abort`);
+    const r = await apiSend(deps, "POST", `/missions/${enc(id)}/abort`, { ...(reason?.trim() ? { reason: reason.trim() } : {}) });
     if (!r.ok) return apiError(r, `Aborting mission ${id}`);
     const n = Number((r.data as { aborted?: number })?.aborted ?? 0);
-    return ok(`Aborted mission ${id}: ${n} task(s) stopped.`, { id, aborted_tasks: n });
+    return ok(`Aborted mission ${id}: ${n} task(s) cancelled (not failed).`, { id, aborted_tasks: n });
   });
 
   tool("missions", "polpo_mission_delete", {
@@ -394,14 +397,14 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
     description: `Wait until a mission is completed, failed, cancelled or paused (a checkpoint waits for a person), or the timeout passes `
       + `(at most ${MAX_WAIT_SECONDS} s); returns its status and its tasks' progress. If it timed out, call again. A scheduled or recurring `
       + `mission never completes: it is reached when its current (or latest) run has finished, and run says how that run went `
-      + `(completed: every task done; failed: some failed); one that never ran waits for its first run. Sends progress notifications when the client asks.`,
+      + `(completed: every task done; failed: some failed; cancelled: some were stopped on purpose, none failed); one that never ran waits for its first run. Sends progress notifications when the client asks.`,
     inputSchema: {
       id: z.string().min(1).describe("The mission's id"),
       timeout_seconds: z.number().int().min(1).max(MAX_WAIT_SECONDS).optional().describe(`How long to wait at most (default 30, max ${MAX_WAIT_SECONDS})`),
     },
     outputSchema: {
       mission: missionSummary, task_counts: z.record(z.string(), z.number()), reached: z.boolean(), timed_out: z.boolean(), waited_seconds: z.number(),
-      run: z.object({ number: z.number(), outcome: z.enum(["completed", "failed"]), task_counts: z.record(z.string(), z.number()) }).passthrough().optional()
+      run: z.object({ number: z.number(), outcome: z.enum(["completed", "failed", "cancelled"]), task_counts: z.record(z.string(), z.number()) }).passthrough().optional()
         .describe("A scheduled or recurring mission: its latest run, finished"),
     },
     annotations: READ,
@@ -427,7 +430,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
         const summary = { id: m.mission.id, name: m.mission.name, status: m.mission.status, taskCount: tasks.length, ...(m.mission.updatedAt ? { updatedAt: m.mission.updatedAt } : {}) };
         if (runDone) {
           const rc = counts(run!.tasks);
-          const outcome = (rc.failed ?? 0) > 0 ? "failed" as const : "completed" as const;
+          const outcome = (rc.failed ?? 0) > 0 ? "failed" as const : (rc.cancelled ?? 0) > 0 ? "cancelled" as const : "completed" as const;
           // what comes next depends on the schedule: paused, ended, or its next run
           const sched = await apiGet(deps, `/schedules/${enc(id)}`);
           const s = sched.ok ? sched.data as { enabled?: boolean; nextRunAt?: string; recurring?: boolean } : undefined;
@@ -441,7 +444,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
                 : s.nextRunAt
                 ? `It runs again on its schedule${expr}, next at ${s.nextRunAt}`
                 : `Its schedule${expr} has no next run`;
-          return ok(`Mission ${id} (${m.mission.status}): its run #${run!.number} ${outcome === "completed" ? "completed" : "failed"} (${countText(rc)}). `
+          return ok(`Mission ${id} (${m.mission.status}): its run #${run!.number} ${outcome} (${countText(rc)}). `
             + `${next}; read the results with polpo_mission_get.`,
             { mission: summary, task_counts: c, reached: true, timed_out: false, waited_seconds: waited, run: { number: run!.number, outcome, task_counts: rc } });
         }

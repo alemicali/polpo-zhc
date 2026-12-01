@@ -378,14 +378,14 @@ describe("Orchestrator", () => {
   });
 
   describe("killTask", () => {
-    it("marks task as failed", async () => {
+    it("marks task as cancelled (not failed)", async () => {
       const task = await orchestrator.addTask({
         title: "Kill me",
         description: "Test",
         assignTo: "agent-1",
       });
       await orchestrator.killTask(task.id);
-      expect((await store.getTask(task.id))!.status).toBe("failed");
+      expect((await store.getTask(task.id))!.status).toBe("cancelled");
     });
   });
 

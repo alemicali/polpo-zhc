@@ -85,7 +85,7 @@ const EVENT_CATALOG: { [K in PolpoEvent]: Omit<HookEventDef, "name"> } = {
 
   // ── Orchestrator ───────────────────────────────────────────────
   "orchestrator:started": { label: "Orchestrator started", description: "The supervisor loop booted with this project.", category: "orchestrator", placeholders: ["project", "agents"] },
-  "orchestrator:tick": { label: "Orchestrator tick", description: "A scheduler tick — counts of pending/running/done/failed/queued.", category: "orchestrator", placeholders: ["pending", "running", "done", "failed", "queued"] },
+  "orchestrator:tick": { label: "Orchestrator tick", description: "A scheduler tick — counts of pending/running/done/failed/cancelled/queued.", category: "orchestrator", placeholders: ["pending", "running", "done", "failed", "cancelled", "queued"] },
   "orchestrator:deadlock": { label: "Orchestrator deadlock", description: "Nothing is ready but work remains — deadlock resolver engaged.", category: "orchestrator", placeholders: ["taskIds"] },
   "orchestrator:shutdown": { label: "Orchestrator shutdown", description: "Supervisor is shutting down cleanly.", category: "orchestrator", placeholders: [] },
 
@@ -203,8 +203,9 @@ const EVENT_CATALOG: { [K in PolpoEvent]: Omit<HookEventDef, "name"> } = {
   "peer:blocked": { label: "Contact blocked", description: "A message was refused by the channel policy.", category: "peer", placeholders: ["peerId", "channel", "reason"] },
   "peer:presence": { label: "Contact presence", description: "A contact's presence changed.", category: "peer", placeholders: ["peerId", "channel", "status"] },
   "file:changed": { label: "File changed", description: "A file was created, modified, deleted or renamed.", category: "file", placeholders: ["path", "dir", "action", "source"] },
-  "task:retried": { label: "Task retried", description: "Someone asked to run a failed task again.", category: "task", placeholders: ["taskId", "title", "source", "by"] },
-  "task:killed": { label: "Task killed", description: "A running or waiting task was stopped on request.", category: "task", placeholders: ["taskId", "title", "runId", "source", "by"] },
+  "task:retried": { label: "Task retried", description: "Someone asked to run a failed or cancelled task again.", category: "task", placeholders: ["taskId", "title", "source", "by"] },
+  "task:killed": { label: "Task killed", description: "A running or waiting task was stopped on request (it is cancelled, not failed).", category: "task", placeholders: ["taskId", "title", "runId", "source", "by"] },
+  "task:cancelled": { label: "Task cancelled", description: "A task was cancelled on purpose (killed, its mission aborted, or a task it depends on cancelled): finished, not failed.", category: "task", placeholders: ["taskId", "title", "from", "cause", "cancelledBy", "reason", "dependencyId"] },
   "task:paused": { label: "Task paused", description: "A task was paused: it is not scheduled until someone resumes it (a running one was stopped and will continue).", category: "task", placeholders: ["taskId", "title", "from", "reason", "pausedBy", "runId", "source", "by"] },
   "task:resumed": { label: "Task resumed", description: "A paused task was resumed: pending again, its stopped run continues.", category: "task", placeholders: ["taskId", "title", "continued", "resumedBy", "message", "reason", "source", "by"] },
   "task:force-failed": { label: "Task force-failed", description: "A task was failed on purpose (deadlock, manual force-fail).", category: "task", placeholders: ["taskId", "title", "reason", "source"] },

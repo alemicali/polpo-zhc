@@ -702,8 +702,9 @@ export class PolpoClient {
     return this.post<{ retried: boolean }>(`/tasks/${taskId}/retry`);
   }
 
-  killTask(taskId: string): Promise<{ killed: boolean }> {
-    return this.post<{ killed: boolean }>(`/tasks/${taskId}/kill`);
+  /** Stop a task for good: its run stops and it is cancelled (not failed); `reason` is recorded. */
+  killTask(taskId: string, req: { reason?: string } = {}): Promise<{ killed: boolean }> {
+    return this.post<{ killed: boolean }>(`/tasks/${taskId}/kill`, req);
   }
 
   /** Pause a pending, assigned or running task (a running one's run stops; resuming continues it). */
@@ -788,8 +789,9 @@ export class PolpoClient {
     return this.post<ResumeMissionResult>(`/missions/${missionId}/resume`, opts);
   }
 
-  abortMission(missionId: string): Promise<{ aborted: number }> {
-    return this.post<{ aborted: number }>(`/missions/${missionId}/abort`);
+  /** Abort a mission: its unfinished tasks are cancelled (not failed); `reason` is recorded on them. */
+  abortMission(missionId: string, req: { reason?: string } = {}): Promise<{ aborted: number }> {
+    return this.post<{ aborted: number }>(`/missions/${missionId}/abort`, req);
   }
 
   // ── Atomic Mission Data ───────────────────────────────────
