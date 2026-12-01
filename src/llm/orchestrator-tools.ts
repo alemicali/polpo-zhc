@@ -1508,6 +1508,7 @@ const computerCreateTool: Tool = {
     idleStopMinutes: Type.Optional(Type.Number({ description: "Stop/pause after this many minutes without use (default 15)" })),
     autoArchiveDays: Type.Optional(Type.Number({ description: "Daytona: archive after this many days stopped (default Daytona's, 7)" })),
     egress: Type.Optional(Type.String({ description: "Egress proxy name (settings.egressProxies) its agents' browsers go out through. A remote computer reaches it through Tailscale in its VM: needs settings.tailscale and a SOCKS5 proxy on a tailnet address (egress_status)" })),
+    maxConcurrentRuns: Type.Optional(Type.Number({ description: "Most task runs and live harness sessions at once on it, across all its agents (default: no cap). E.g. 2 for a browser-bound machine with 8 GB (computer_save maxConcurrentRuns changes it)" })),
     start: Type.Optional(Type.Boolean({ description: "Create the machine now instead of on first use" })),
   }),
 };
@@ -3984,6 +3985,7 @@ async function execListTasks(polpo: Orchestrator, args: Record<string, unknown>)
       + (cost && cost.usd > 0 ? ` · ${usdText(cost.usd)}${cost.partial ? "+" : ""}${cost.runs > 1 ? ` over ${cost.runs} runs` : ""}` : "")
       + (failure ? ` — failed (${failure.kind}): ${failure.reason.slice(0, 300)}${failure.retryable ? "" : " (not retried)"}` : "")
       + (rateLimitWaiting(t) ? ` — rate limited by ${t.rateLimit!.provider}, retry at ${t.rateLimit!.retryAt}` : "")
+      + (t.status === "pending" && polpo.getTaskQueueReason?.(t.id) ? ` — ${polpo.getTaskQueueReason!(t.id)!.message.replace(/^Queued: /, "queued: ")}` : "")
       + (skip ? ` — ${taskSkipLabel(skip)} (closed without running: not work done)` : "");
   });
   return `${tasks.length} task(s)${window.length ? ` ${window.join(", ")}` : ""}${shown.length < tasks.length ? `, newest ${shown.length} shown` : ""} (now ${new Date(now).toISOString()}):\n${lines.join("\n")}`;
@@ -4003,6 +4005,12 @@ async function execGetTask(polpo: Orchestrator, args: Record<string, unknown>): 
   if (failure) summary.push(`Failed: ${describeTaskFailure(failure)}`);
   if (rateLimitWaiting(task)) {
     summary.push(`Rate limited by ${task.rateLimit!.provider}: it runs again at ${task.rateLimit!.retryAt} on its own (${task.rateLimit!.retries}/${RATE_LIMIT_MAX_RETRIES} rate limits in a row; these waits do not count as retries).`);
+  }
+  const queue = task.status === "pending" ? polpo.getTaskQueueReason?.(task.id) : undefined;
+  if (queue) {
+    summary.push(`${queue.message} since ${queue.since}: it starts by itself when a slot frees${queue.reason === "computer"
+      ? " (raise the computer's cap with computer_save maxConcurrentRuns, or give the agent another computer)"
+      : queue.reason === "agent" ? " (raise the agent's maxConcurrency with update_agent)" : " (settings.maxConcurrency)"}.`);
   }
   const skip = taskSkip(task);
   if (skip) summary.push(`${taskSkipLabel(skip)}${skip.answer ? ` (answer: ${skip.answer})` : ""}: it was closed (status done) without running. Say it was not reached, never that it was done.`);
@@ -7879,9 +7887,18 @@ function snapshotSizes(s: { memoryBytes?: number; diskBytes?: number }): string 
   return parts.length ? ` (${parts.join(" + ")})` : "";
 }
 
+/** "runs 2/2 (full: new tasks wait) [nina 2]", "runs 0 (no cap)": what runs on a computer now against its cap. */
+function computerRunsText(c: { maxConcurrentRuns?: number }, load: import("@polpo-ai/core").ComputerLoad | undefined): string {
+  const running = load?.running ?? 0;
+  const who = Object.entries(load?.byAgent ?? {}).map(([a, n]) => `${a} ${n}`).join(", ");
+  const max = c.maxConcurrentRuns;
+  return `runs ${max ? `${running}/${max}${running >= max ? " (full: new tasks wait)" : ""}` : `${running} (no cap)`}${who ? ` [${who}]` : ""}`;
+}
+
 async function execComputersList(polpo: Orchestrator): Promise<string> {
   const t = await computerTools(polpo);
   const agents = await polpo.getAgents();
+  const loads = (await polpo.getComputerLoads?.().catch(() => undefined)) ?? new Map<string, import("@polpo-ai/core").ComputerLoad>();
   const here = agents.filter((a) => !a.defaultComputer || a.defaultComputer === "host").map((a) => a.name);
   const lines = [`- host (this server): running; default of ${here.join(", ") || "nobody"}`];
   for (const c of t.computers()) {
@@ -7890,7 +7907,7 @@ async function execComputersList(polpo: Orchestrator): Promise<string> {
     lines.push(`- ${c.id} "${c.name}" (${c.kind}${c.snapshot ? `, snapshot ${c.snapshot}` : c.image ? `, image ${c.image}` : c.template ? `, template ${c.template}` : ""}): ${live.status}`
       + `${live.lastUsedAt ? `, last used ${live.lastUsedAt}` : ""}${live.uptimeMinutes ? `, ${live.uptimeMinutes} min running so far` : ""}`
       + `${live.lastSnapshot ? `, last snapshot ${live.lastSnapshot.at}${snapshotSizes(live.lastSnapshot)}` : ""}`
-      + `${live.notice ? `, note: ${live.notice}` : ""}${live.lastError ? `, error: ${live.lastError}` : ""}; stops after ${t.core.computerIdleStopMinutes(c)} idle min; agents: ${users.join(", ") || "none"}`);
+      + `${live.notice ? `, note: ${live.notice}` : ""}${live.lastError ? `, error: ${live.lastError}` : ""}; stops after ${t.core.computerIdleStopMinutes(c)} idle min; ${computerRunsText(c, loads.get(c.id))}; agents: ${users.join(", ") || "none"}`);
   }
   return `Computers:\n${lines.join("\n")}`;
 }
@@ -7900,7 +7917,10 @@ async function execComputerCreate(polpo: Orchestrator, args: Record<string, unkn
   const lifecycle = { ...(args.idleStopMinutes !== undefined ? { idleStopMinutes: args.idleStopMinutes } : {}), ...(args.autoArchiveDays !== undefined ? { autoArchiveDays: args.autoArchiveDays } : {}) };
   let computer: import("@polpo-ai/core/sandbox").ComputerConfig;
   try {
-    computer = t.core.parseComputer({ id: args.id, name: args.name, kind: args.kind, snapshot: args.snapshot, image: args.image, template: args.template, egress: args.egress, ...(Object.keys(lifecycle).length ? { lifecycle } : {}) });
+    computer = t.core.parseComputer({
+      id: args.id, name: args.name, kind: args.kind, snapshot: args.snapshot, image: args.image, template: args.template, egress: args.egress,
+      ...(Object.keys(lifecycle).length ? { lifecycle } : {}), ...(args.maxConcurrentRuns !== undefined ? { maxConcurrentRuns: args.maxConcurrentRuns } : {}),
+    });
   } catch (err) {
     return `Error: ${(err as Error).message}`;
   }

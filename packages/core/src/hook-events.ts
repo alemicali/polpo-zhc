@@ -156,6 +156,7 @@ const EVENT_CATALOG: { [K in PolpoEvent]: Omit<HookEventDef, "name"> } = {
   "task:direction": { label: "Task direction", description: "A direction (steering message) was queued or changed for a running task.", category: "task", placeholders: ["taskId", "action", "direction"] },
   "task:retry:blocked": { label: "Retry blocked", description: "Automatic retry/fix was blocked because the task has side effects.", category: "task", placeholders: ["taskId", "reason"] },
   "task:rate-limited": { label: "Rate limited", description: "The model provider rate limited a run: the task runs again after a delay, without counting a retry.", category: "task", placeholders: ["taskId", "provider", "attempt", "maxAttempts", "delayMs", "retryAt"] },
+  "task:queued": { label: "Task queued", description: "A ready task waits for a free slot: its agent is at its maxConcurrency, its computer at its maxConcurrentRuns, or the instance at its limit (queue null: it no longer waits).", category: "task", placeholders: ["taskId", "queue"] },
   "agent:created": { label: "Agent created", description: "An agent was added.", category: "agent", placeholders: ["agentName", "teamName"] },
   "agent:updated": { label: "Agent updated", description: "An agent's configuration changed.", category: "agent", placeholders: ["agentName"] },
   "agent:removed": { label: "Agent removed", description: "An agent was removed.", category: "agent", placeholders: ["agentName"] },

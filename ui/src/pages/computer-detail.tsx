@@ -42,7 +42,7 @@ import type { HarnessSession } from "@/lib/harnesses-api";
 import { agentEngineId, computerBrand, formatMs, formatUsd } from "@/lib/run-context";
 import { NETWORK_MODES } from "@/lib/sandbox-api";
 import {
-  DEFAULT_DESKTOP_SIZE, STATUS_SHORT_LABELS, availableActions, computersApi, formatBytes, formatLastUsed, formatUptime, kindLabel, stopLabel,
+  DEFAULT_DESKTOP_SIZE, STATUS_SHORT_LABELS, availableActions, computersApi, concurrencyFull, concurrencyText, formatBytes, formatLastUsed, formatUptime, kindLabel, stopLabel,
   type Computer, type ComputerDetail, type ComputerEgress,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
@@ -492,6 +492,22 @@ export function ComputerDetailPage() {
                   </ul>
                 ) : <Empty>No agent uses it: give it to one in the agent's Computer tab.</Empty>}
               </Section>
+
+              {!c.builtin && (
+                <Section title="Esecuzioni in parallelo su questo computer" action={editButton} testId="computer-concurrency">
+                  <Rows rows={[
+                    ["Massimo", c.maxConcurrentRuns
+                      ? `${c.maxConcurrentRuns} insieme, sommando tutti gli agenti`
+                      : "senza limite (vale solo il massimo di ogni agente)"],
+                    ["In esecuzione ora", (
+                      <span className={cn(concurrencyFull(c) ? "text-warning" : undefined)} data-testid="computer-concurrency-now">
+                        {concurrencyText(c)}{concurrencyFull(c) ? " · al massimo: i nuovi task aspettano in coda" : ""}
+                      </span>
+                    )],
+                    !!c.concurrency?.agents.length && ["Per agente", c.concurrency.agents.map((a) => `${a.name} ${a.running}`).join(" · ")],
+                  ]} />
+                </Section>
+              )}
 
               {!c.builtin && (
                 <Section title="Machine" action={editButton} testId="computer-machine">

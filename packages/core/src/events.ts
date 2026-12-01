@@ -97,6 +97,8 @@ export interface PolpoEventMap {
    * without counting a retry (`attempt` of `maxAttempts` rate limits in a row; then it fails).
    */
   "task:rate-limited": { taskId: string; provider: string; attempt: number; maxAttempts: number; delayMs: number; retryAt: string; message?: string };
+  /** A ready task waits for a free slot (its agent's, its computer's or the instance's cap), or no longer does (queue null). */
+  "task:queued": { taskId: string; queue: import("./computer-capacity.js").TaskQueueReason | null };
   "task:fix": { taskId: string; attempt: number; maxFix: number };
   "task:maxRetries": { taskId: string };
 

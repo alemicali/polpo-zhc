@@ -42,6 +42,7 @@ Every agent has the implicit computer **`host`**: this server, with the sandbox 
 | `egress` | The egress proxy (`settings.egressProxies`) the browser of its agents goes out through. A remote computer (Daytona, E2B) reaches it through **Tailscale inside its VM**: it needs `settings.tailscale` (an auth key in the vault), a SOCKS5 proxy on a tailnet address, and a network that is not `deny` — see [Remote computers through Tailscale](residential-egress.md#remote-computers-daytona-e2b-through-tailscale). |
 | `volumes` | Volumes attached to runs on the computer (names granted to the agent, as in the sandbox settings). |
 | `desktop` | Remote computers: `{ "size": "1600x900" }`, the size of its XFCE desktop (`WIDTHxHEIGHT`, 800x600 to 3840x2160; default `1280x800`) and of its agents' Chrome windows. A running display keeps its size until the machine starts again. Not for `host`. |
+| `maxConcurrentRuns` | The most task runs and live agent harness sessions at once on this computer, **across all its agents** (two agents sharing it share the cap). Whole number 1–100; absent (default): no cap, only each agent's `maxConcurrency`. See [Parallel runs: agent and computer caps](#parallel-runs-agent-and-computer-caps). |
 
 Agents:
 
@@ -170,6 +171,66 @@ Everywhere:
   agent's default); `sandboxProvider`, `egress`, `egressScope` for an ephemeral machine.
 - **SDK**: `CreateTaskRequest.sandbox` / `UpdateTaskRequest.sandbox` (`TaskSandbox`).
 - **Dashboard**: the task page's **Computer** select.
+
+### Parallel runs: agent and computer caps
+
+Parallel work has two levels:
+
+- the **agent's** cap, `maxConcurrency` on the agent (unchanged): how many of its tasks run at once;
+- the **computer's** cap, `settings.computers[].maxConcurrentRuns`: how many runs a machine takes at
+  once, whoever they belong to. E.g. agent `nina` with `maxConcurrency: 8` over `ms-nina-01` …
+  `ms-nina-04`, each with `maxConcurrentRuns: 2` (a browser-bound machine with 8 GB cannot take more).
+
+The scheduler starts a ready task only when **its agent has a free slot and the computer the run
+lands on has one**:
+
+1. **Load**: a computer's load is the task runs running on it (the computer each run resolved to)
+   plus the live agent harness sessions on it that are not one of those runs (a chat with a Claude
+   Code / Codex / OpenCode agent holds its bridge in the VM), counted across **all agents**.
+2. **Pinned**: a task whose `sandbox.computer` (its own, its mission entry's or the mission's) names
+   a computer runs there or waits for it, even when the agent's other computers have room. A task
+   asking for an ephemeral sandbox is not subject to any computer cap.
+3. **Pool**: otherwise the agent's computers that have a cap — its `defaultComputer` and its
+   `computers` — form its pool, and the task gets the **least loaded one with a free slot** (on a
+   tie: the default, then the order of the agent's list). The run uses that computer as if it were
+   the agent's default for this run.
+4. **Unchanged** when no computer has a cap, or when the agent's default computer has none (an
+   uncapped default always has room): the run goes where it went before. Setting a cap on the
+   computers an agent may use (`computers`) is what lets the scheduler spread its tasks over them.
+
+Order of checks: the instance (`settings.maxConcurrency`), the agent, then the computer.
+
+**Why a task waits.** A ready task held by a cap carries `queue` (`GET /tasks`, full and slim rows,
+`GET /tasks/:id`; event `task:queued`, `queue: null` when it no longer waits):
+
+```json
+{ "reason": "computer", "agent": "nina", "computer": "ms-nina-01", "running": 2, "max": 2,
+  "since": "2026-12-01T10:00:00.000Z", "message": "Queued: computer ms-nina-01 is full (2/2)" }
+```
+
+`reason` is `computer` (with `computers`: every computer it could use, when they are all full),
+`agent` (`Queued: agent nina is at its limit (8/8 running)`) or `instance`. It starts by itself
+when a slot frees. The dashboard says «in coda: ms-nina-01 al massimo (2/2)» or «in coda: agente
+nina al massimo (8/8)» on the task page and in the task list.
+
+**What runs on a computer.** Every computer in `GET /computers` and `GET /computers/:id` has
+`concurrency { running, max?, agents: [{ name, running }], full }`.
+
+Everywhere:
+
+- **REST**: `POST /computers { …, "maxConcurrentRuns": 2 }`, `PATCH /computers/:id { "maxConcurrentRuns": 2 }`
+  (`null`: no cap); `concurrency` on each computer; `queue` on waiting tasks.
+- **MCP**: `polpo_computer_save { id, maxConcurrentRuns }` (`null` clears it); `polpo_computers_list`
+  and `polpo_computer_get` show `runs 2/2 (full: new tasks wait) [nina 1, bruno 1]`; the computer card
+  (`polpo_computer_show`) shows the parallel runs; `polpo_task_get` / `polpo_tasks_list` and the task
+  card say why a task waits (`queue`).
+- **Polpo's chat**: `computer_save { id, maxConcurrentRuns }`, `computer_create { …, maxConcurrentRuns }`;
+  `computers_list` shows the runs against each cap; `get_task` / `list_tasks` say why a task waits.
+- **SDK**: `ComputerSummary.maxConcurrentRuns` / `.concurrency` (`listComputers`, `getComputer`,
+  `updateComputer`), `Task.queue` (`TaskQueueReason`), kept live by the `task:queued` event.
+- **Dashboard**: the computer's page → **Impostazioni** → «Esecuzioni in parallelo su questo computer»
+  (the cap, what runs now, per agent; set it with Edit); the agent's **Computer** tab shows its cap and,
+  per computer, what runs there; the task page and the task list say why a task waits.
 
 ## Lifecycle
 

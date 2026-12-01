@@ -88,6 +88,13 @@ export interface ComputerConfig {
    * name). Needs settings.tailscale.
    */
   ssh?: ComputerSshConfig;
+  /**
+   * Most task runs and live agent harness sessions at once on this computer, across all its agents
+   * (two agents sharing it share the cap). Absent: no cap (each agent's maxConcurrency only). The
+   * scheduler starts a task only when its agent has a free slot AND the computer it runs on does;
+   * an agent with several computers gets the least loaded one with a free slot (computer-capacity.ts).
+   */
+  maxConcurrentRuns?: number;
 }
 
 /** settings.computers[].ssh: Tailscale SSH on a remote computer. */
@@ -191,6 +198,8 @@ export const COMPUTER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const DEFAULT_COMPUTER_IDLE_STOP_MINUTES = 15;
 export const MAX_COMPUTER_IDLE_STOP_MINUTES = 24 * 60;
 export const MAX_COMPUTER_ARCHIVE_DAYS = 30;
+/** Highest settings.computers[].maxConcurrentRuns. */
+export const MAX_COMPUTER_CONCURRENT_RUNS = 100;
 /** Provider label (Daytona) / metadata (E2B) that finds a computer's machine: `<instance>:<id>`. */
 export const COMPUTER_LABEL = "polpo-computer";
 
@@ -322,6 +331,13 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
     }
     if (out.kind === "host") throw new ComputerConfigError(`${where}: a computer on this server ("host") has no tailnet SSH of its own`);
     if (ssh.enabled || ssh.allowed) out.ssh = ssh;
+  }
+  if (r.maxConcurrentRuns !== undefined && r.maxConcurrentRuns !== null) {
+    const v = r.maxConcurrentRuns;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_COMPUTER_CONCURRENT_RUNS) {
+      throw new ComputerConfigError(`${where}.maxConcurrentRuns must be a whole number from 1 to ${MAX_COMPUTER_CONCURRENT_RUNS} (null: no cap)`);
+    }
+    out.maxConcurrentRuns = v;
   }
   if (out.kind === "host" && out.desktop) throw new ComputerConfigError(`${where}: a computer on this server ("host") has no desktop of its own`);
   if (out.kind === "host" && (out.resources || out.volumes || out.lifecycle)) {

@@ -22,6 +22,7 @@ type Computer = {
   id: string; name: string; kind: string; status: string; builtin?: boolean; snapshot?: string; image?: string; template?: string;
   lastUsedAt?: string; uptimeMinutes?: number; lastError?: string; agents?: Array<{ name: string; isDefault: boolean }>;
   lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number }; desktop?: { size?: string }; note?: string;
+  maxConcurrentRuns?: number; concurrency?: { running: number; max?: number; agents?: Array<{ name: string; running: number }>; full?: boolean };
   lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string; warning?: string;
   imageRef?: { image: string; version?: string };
   registryImage?: { image: string; name?: string; requested: string; version?: string; providerName?: string; target?: string; build?: { status: string }; production?: string; newer?: string; warning?: string };
@@ -65,13 +66,22 @@ function snapshotLine(s: NonNullable<Computer["lastSnapshot"]>): string {
 
 const computerItem = z.object({ id: z.string(), name: z.string(), kind: z.string(), status: z.string() }).passthrough();
 
+/** "runs 2/2 (full: nina 2)", "runs 1 (no cap)" */
+export function concurrencyLine(c: Pick<Computer, "concurrency" | "maxConcurrentRuns">): string {
+  const k = c.concurrency;
+  const max = k?.max ?? c.maxConcurrentRuns;
+  const running = k?.running ?? 0;
+  const who = (k?.agents ?? []).map((a) => `${a.name} ${a.running}`).join(", ");
+  return `runs ${max ? `${running}/${max}${running >= max ? " (full: new tasks wait)" : ""}` : `${running} (no cap)`}${who ? ` [${who}]` : ""}`;
+}
+
 const line = (c: Computer) => {
   const image = c.imageRef ? registryLine(c) : c.snapshot ? `snapshot ${c.snapshot}` : c.image ? `image ${c.image}` : c.template ? `template ${c.template}` : "";
   const users = (c.agents ?? []).map((a) => `${a.name}${a.isDefault ? " (default)" : ""}`).join(", ");
   return `- ${c.id}${c.builtin ? " (this server)" : ` "${c.name}"`} [${c.kind}${image ? `, ${image}` : ""}]: ${c.status}${c.status === "hibernated" ? " (resumes in a few seconds on its next use)" : c.status === "deleted" ? " (deleted at the provider: its next use makes a new machine from the image)" : ""}`
     + `${c.lastUsedAt ? `, last used ${c.lastUsedAt}` : ""}${c.uptimeMinutes ? `, ${c.uptimeMinutes} min running so far` : ""}`
     + `${c.lastSnapshot ? `, ${snapshotLine(c.lastSnapshot)}` : ""}${c.notice ? `, note: ${c.notice}` : ""}`
-    + `${c.lastError ? `, error: ${c.lastError}` : ""}${users ? ` · agents: ${users}` : ""}`;
+    + `${c.lastError ? `, error: ${c.lastError}` : ""}${c.concurrency || c.maxConcurrentRuns ? ` · ${concurrencyLine(c)}` : ""}${users ? ` · agents: ${users}` : ""}`;
 };
 
 type TakeoverRequest = { id: string; computerId: string; agent: string; reason: string; url?: string; whatToDo?: string; createdAt: string; expiresAt: string; status: string; takenBy?: string; note?: string; taskId?: string; level?: "soft" | "hard"; parkedAt?: string };
@@ -132,7 +142,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     title: "List computers",
     description: "The computers agents work on: \"host\" (this server) and persistent machines (Daytona, E2B) with their live status "
       + "(running, stopped, paused, hibernated, archived, creating, error; missing = not created yet; deleted = its machine was deleted at the provider, outside Polpo: its next use or a reset makes a new one, without its files), last use, uptime (a rough cost signal), "
-      + "the last snapshot (Daytona v2: time, memory and disk size) and the agents using each. With id, one computer.",
+      + "the last snapshot (Daytona v2: time, memory and disk size), the runs on it now against its cap (maxConcurrentRuns: task runs and live harness sessions, all agents) and the agents using each. With id, one computer.",
     inputSchema: { id: z.string().optional().describe("One computer") },
     outputSchema: { items: z.array(computerItem) },
     annotations: READ,
@@ -170,6 +180,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     }
     if (c.idleStopAt) lines.push(`${c.status === "running" && c.hibernate ? "Hibernates" : "Stops"} by itself at ${c.idleStopAt} unless used`);
     if (c.kind === "daytona" || c.kind === "e2b") lines.push(`Desktop: ${c.desktop?.size ?? "1280x800"} (XFCE)`);
+    lines.push(`Parallel runs: ${concurrencyLine(c)}${c.maxConcurrentRuns ? "" : " — set maxConcurrentRuns (polpo_computer_save) to cap it"}`);
     if (c.snapshots?.length) lines.push(`Snapshots (${c.snapshots.length}${c.hibernate ? `, keeps ${c.hibernate.keepSnapshots}` : ""}): ${c.snapshots.map((s) => `${s.at} ${s.status}`).join("; ")}`);
     lines.push(`Spent: $${c.cost.totalUsd.toFixed(2)} (task runs $${c.cost.runsUsd.toFixed(2)}, chat harness sessions $${c.cost.chatSessionsUsd.toFixed(2)})`);
     if (c.sessions.length) {
@@ -311,6 +322,10 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
         size: z.string().regex(/^\d{3,4}x\d{3,4}$/, "WIDTHxHEIGHT, e.g. 1600x900").optional()
           .describe("Screen size WIDTHxHEIGHT, 800x600 to 3840x2160 (default 1280x800): its virtual display and its agents' Chrome windows; a running display keeps its size until the machine restarts"),
       }).nullable().optional().describe("Its desktop (Daytona/E2B): the XFCE screen the live view shows and headed browsers open on"),
+      maxConcurrentRuns: z.number().int().min(1).max(100).nullable().optional()
+        .describe("Most task runs and live agent harness sessions at once on this computer, across all its agents (two agents sharing it share the cap); null: no cap (default). "
+          + "A task starts only when its agent has a free slot (maxConcurrency) AND its computer does; an agent with several capped computers gets the least loaded one with room "
+          + "(a task pinned to a computer waits for it). E.g. 2 for a browser-bound machine with 8 GB"),
       start: z.boolean().optional().describe("Create: start the machine now"),
     },
     outputSchema: { computer: computerItem, created: z.boolean() },

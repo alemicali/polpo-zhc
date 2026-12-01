@@ -187,3 +187,42 @@ export interface ComputerExecResult {
   truncated: { stdout: boolean; stderr: boolean };
   bytes: { stdout: number; stderr: number };
 }
+
+/**
+ * What a computer runs now against its cap (settings.computers[].maxConcurrentRuns): task runs
+ * plus live agent harness sessions (chats), across all its agents. `max` absent: no cap.
+ */
+export interface ComputerConcurrency {
+  running: number;
+  max?: number;
+  /** Per agent, busiest first. */
+  agents: Array<{ name: string; running: number }>;
+  /** running >= max: new tasks for it wait in the queue. */
+  full: boolean;
+}
+
+/** GET /computers (and /computers/:id): a computer with its live status, its agents and what runs on it. */
+export interface ComputerSummary {
+  id: string;
+  name: string;
+  kind: "host" | "daytona" | "e2b";
+  status: string;
+  description?: string;
+  builtin?: boolean;
+  /** Most task runs and live harness sessions at once on it, all agents (absent: no cap). */
+  maxConcurrentRuns?: number;
+  concurrency: ComputerConcurrency;
+  agents: Array<{ name: string; isDefault: boolean }>;
+  lastUsedAt?: string;
+  uptimeMinutes?: number;
+  lastError?: string;
+  [key: string]: unknown;
+}
+
+/** PATCH /computers/:id: the fields to change (null clears one, e.g. maxConcurrentRuns: null = no cap). */
+export interface ComputerUpdate {
+  name?: string;
+  description?: string | null;
+  maxConcurrentRuns?: number | null;
+  [key: string]: unknown;
+}

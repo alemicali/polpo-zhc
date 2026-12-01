@@ -682,7 +682,7 @@ export class TaskRunner {
     return this.ctx.spawner.isAlive(pid);
   }
 
-  async spawnForTask(task: Task): Promise<void> {
+  async spawnForTask(task: Task, opts?: { computer?: string }): Promise<void> {
     // production's config, or the published version the task is pinned to (agentVersion)
     let agent: AgentConfig | undefined;
     let agentVersion: string | undefined;
@@ -938,8 +938,9 @@ export class TaskRunner {
           mission: missionSandbox,
           task: taskSandbox,
         },
-        // the agent's default computer, unless the task or mission asks for an ephemeral sandbox
-        { scope: "task", agentTools: agent.allowedTools, available: this.ctx.sandboxProviders?.(), computers: computerContext(agent, this.ctx.config.settings, engineRun?.computers) },
+        // the agent's default computer, unless the task or mission asks for an ephemeral sandbox;
+        // the scheduler's pick among the agent's capped computers (opts.computer) stands for its default
+        { scope: "task", agentTools: agent.allowedTools, available: this.ctx.sandboxProviders?.(), computers: computerContext(opts?.computer ? { ...agent, defaultComputer: opts.computer } : agent, this.ctx.config.settings, engineRun?.computers) },
       );
       // temporary bucket keys (remote sandboxes) live as long as the task may run, plus a margin
       const ttlSeconds = task.maxDuration ? Math.ceil(task.maxDuration / 1000) + 300 : undefined;

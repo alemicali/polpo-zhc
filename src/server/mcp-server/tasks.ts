@@ -12,6 +12,7 @@ import { parseSince } from "@polpo-ai/core/iso-duration";
 import { type TaskFacets } from "@polpo-ai/core/task-facets";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import { RATE_LIMIT_MAX_RETRIES, rateLimitWaiting, type TaskRateLimit } from "@polpo-ai/core/rate-limit";
+import type { TaskQueueReason } from "@polpo-ai/core";
 import {
   BAD_CURSOR, DESTRUCTIVE, MAX_WAIT_SECONDS, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, cursorParam, decodeCursor,
   encodeCursor, enc, fail, limitParam, looseObject, ok, pageOutput, progress, qs, short, sleep,
@@ -37,6 +38,15 @@ export const rateLimitShape = z.object({
 export const rateLimitText = (t: { status?: string; rateLimit?: TaskRateLimit }) =>
   rateLimitWaiting(t) ? `rate limited by ${t.rateLimit!.provider}, retry at ${t.rateLimit!.retryAt} (${t.rateLimit!.retries}/${RATE_LIMIT_MAX_RETRIES}, not counted as a retry)` : "";
 
+export const queueShape = z.object({
+  reason: z.enum(["agent", "computer", "instance"]), message: z.string(), agent: z.string(), computer: z.string().optional(),
+  computers: z.array(z.object({ id: z.string(), running: z.number(), max: z.number() })).optional(), running: z.number(), max: z.number(), since: z.string(),
+}).passthrough().describe("Pending and ready, waiting for a free slot: reason agent (its agent at maxConcurrency), computer (the computer it runs on at maxConcurrentRuns; computers: every one it could use, all full) or instance (settings.maxConcurrency); it starts by itself when a slot frees");
+
+/** " · queued: computer ms-nina-01 is full (2/2)" for a pending task waiting for a slot. */
+export const queueText = (t: { status?: string; queue?: TaskQueueReason }) =>
+  t.status === "pending" && t.queue ? `${t.queue.message.replace(/^Queued: /, "queued: ")} since ${t.queue.since}` : "";
+
 export const pauseShape = z.object({
   at: z.string(), by: z.string().optional(), reason: z.string().optional(), from: z.string(), runId: z.string().optional(),
   takeover: z.object({ requestId: z.string(), computerId: z.string() }).optional(), resumedAt: z.string().optional(), resumedBy: z.string().optional(),
@@ -53,6 +63,7 @@ export const taskSummary = z.object({
   not_reached: notReachedShape.optional(),
   pause: pauseShape.optional(),
   rate_limit: rateLimitShape.optional(),
+  queue: queueShape.optional(),
 }).passthrough();
 
 /** Aggregates of every task matching a list's filters (server side, not the page). */
@@ -87,6 +98,8 @@ type TaskRow = {
   cost?: TaskCostSummary | TaskCost;
   /** Pending, waiting out a provider's rate limit until retryAt. */
   rateLimit?: TaskRateLimit;
+  /** Pending and ready, waiting for a free slot (agent, computer or instance cap). */
+  queue?: TaskQueueReason;
 };
 type FullTask = TaskRow & {
   description?: string; dependsOn?: string[]; retries?: number; maxRetries?: number;
@@ -231,6 +244,7 @@ export const taskLine = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknow
   + `${t.toolScope ? " · tools restricted" : ""}`
   + `${t.failure ? ` · failed: ${short(t.failure.reason, 160)}${t.failure.retryable ? "" : " (not retried)"}` : ""}`
   + `${rateLimitText(t) ? ` · ${rateLimitText(t)}` : ""}`
+  + `${queueText(t) ? ` · ${queueText(t)}` : ""}`
   + `${notReachedOf(t) ? ` · ${taskSkipLabel(notReachedOf(t)!)}` : ""}`;
 
 /** A row's failure: the API's (slim lists, GET /tasks/:id), else from its result. */
@@ -256,6 +270,7 @@ const summarize = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) =
     ...(failure ? { failure } : {}),
     ...(skip ? { not_reached: skip } : {}),
     ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
+    ...(queueText(t) ? { queue: t.queue } : {}),
   };
 };
 
@@ -354,6 +369,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       failure: failureShape.optional(),
       not_reached: notReachedShape.optional(),
       rate_limit: rateLimitShape.optional(),
+      queue: queueShape.optional(),
       dependencies: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() }).passthrough()).optional()
         .describe("The tasks it depends on (their results reach its prompt; it reads them in full with task_result / dependency_results)"),
       runs: z.array(looseObject).describe("Where and with what each run executed: engine (polpo, claude-code, codex, opencode), model, auth kind, computer (id, kind, provider, VM id), sandbox, egress, session (resumed, bootstrapMs), cost (harnessUsd, modelUsd, tokens), budgetUsd, status, duration; newest last"),
@@ -392,6 +408,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(dependencies.length ? [`depends on: ${dependencies.map((d) => `${d.id} [${d.status}] ${short(d.title, 60)}`).join(", ")}`] : []),
       ...(failure ? [`failed: ${describeTaskFailure(failure)}`] : []),
       ...(rateLimitText(t) ? [`${rateLimitText(t)}${t.rateLimit!.message ? ` — ${short(t.rateLimit!.message, 300)}` : ""}`] : []),
+      ...(queueText(t) ? [`${queueText(t)} — it starts by itself when a slot frees`] : []),
       ...(t.requestedBy ? [`for: ${t.requestedBy}`] : []),
       ...(t.origin ? [`started by trigger ${t.origin.triggerName ?? t.origin.triggerId} [${t.origin.triggerId}], delivery ${t.origin.deliveryId} (polpo_trigger_deliveries)`] : []),
       ...(t.toolScope ? [`tools: ${describeTaskToolScope(t.toolScope)}${t.toolScopeStale?.length ? ` · stale: ${t.toolScopeStale.join("; ")}` : ""}`] : []),
@@ -415,6 +432,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(failure ? { failure } : {}),
       ...(skip ? { not_reached: skip } : {}),
       ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
+      ...(queueText(t) ? { queue: t.queue } : {}),
       ...(dependencies.length ? { dependencies } : {}),
       runs: (t.runs ?? []) as unknown as Array<Record<string, unknown>>,
       ...(t.runs?.length ? { cost: cost as unknown as Record<string, unknown> } : {}),

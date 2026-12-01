@@ -51,7 +51,7 @@ import "../src/components/computers/computer-files-tab";
 import "../src/components/computers/computer-disk-panel";
 import "../src/components/computers/computer-ssh-tab";
 import {
-  EMPTY_COMPUTER_FORM, availableActions, computerInput, formFromComputer, formatLastUsed, formatSnapshot, formatSnapshotSummary, formatUptime, kindLabel,
+  EMPTY_COMPUTER_FORM, availableActions, computerInput, concurrencyFull, concurrencyText, formFromComputer, formatLastUsed, formatSnapshot, formatSnapshotSummary, formatUptime, kindLabel,
   matchesComputer, sortComputers, stopLabel, validateComputerForm,
   type Computer, type ComputerDetail,
 } from "../src/lib/computers-api";
@@ -258,7 +258,7 @@ test("actions by status, labels, sort and search, form validation and body", () 
     .toEqual({ id: "nina", name: "Nina", kind: "daytona", snapshot: "polpo-runner-1", lifecycle: { idleStopMinutes: 15, autoArchiveDays: 7 }, start: true });
   // editing clears what was emptied
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina" }, true))
-    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, maxConcurrentRuns: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
   // a registry image replaces the image by name (cleared), and the other way round
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", image: "polpo-runner-1", imageRef: "python-data", imageRefVersion: "v1.2.0" }, true))
     .toMatchObject({ snapshot: null, image: null, imageRef: { image: "python-data", version: "1.2.0" } });
@@ -279,6 +279,17 @@ test("actions by status, labels, sort and search, form validation and body", () 
   expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", desktopSize: "640x480" })).toHaveProperty("desktopSize");
   expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", desktopSize: "1920x1080" })).not.toHaveProperty("desktopSize");
   expect(formFromComputer(nina({ desktop: { size: "1440x900" } })).desktopSize).toBe("1440x900");
+  // its cap on parallel runs (all agents): a whole number 1–100, empty = no cap (null clears it when editing)
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", maxConcurrentRuns: "2" })).toMatchObject({ maxConcurrentRuns: 2 });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina" })).not.toHaveProperty("maxConcurrentRuns");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", maxConcurrentRuns: "0" })).toHaveProperty("maxConcurrentRuns");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", maxConcurrentRuns: "2.5" })).toHaveProperty("maxConcurrentRuns");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", maxConcurrentRuns: "4" })).not.toHaveProperty("maxConcurrentRuns");
+  expect(formFromComputer(nina({ maxConcurrentRuns: 2 })).maxConcurrentRuns).toBe("2");
+  expect(concurrencyText(nina({ maxConcurrentRuns: 2, concurrency: { running: 2, max: 2, agents: [{ name: "nina", running: 2 }], full: true } }))).toBe("2/2");
+  expect(concurrencyFull(nina({ maxConcurrentRuns: 2, concurrency: { running: 2, max: 2, agents: [], full: true } }))).toBe(true);
+  expect(concurrencyText(nina({ concurrency: { running: 1, agents: [], full: false } }))).toBe("1");
+  expect(concurrencyFull(nina({ concurrency: { running: 5, agents: [], full: false } }))).toBe(false);
 });
 
 // ── List ────────────────────────────────────────────────────────────────────
@@ -465,7 +476,8 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 
 test("the computer's page: header, tiles, sessions, runs, activity, agents, lifecycle, snapshots, machine, network and egress", async () => {
   installFetch();
-  server.computers = [HOST, nina({ status: "running", providerApi: "v2", egress: "home", remoteId: "sbx_9", createdAt: ago(600), network: { mode: "allowlist", allow: ["github.com"] }, agents: [{ name: "sitoinchat", isDefault: true }, { name: "dev", isDefault: false }] })];
+  server.computers = [HOST, nina({ status: "running", providerApi: "v2", egress: "home", remoteId: "sbx_9", createdAt: ago(600), network: { mode: "allowlist", allow: ["github.com"] }, agents: [{ name: "sitoinchat", isDefault: true }, { name: "dev", isDefault: false }],
+    maxConcurrentRuns: 2, concurrency: { running: 2, max: 2, agents: [{ name: "sitoinchat", running: 1 }, { name: "dev", running: 1 }], full: true } })];
   server.detail = {
     idleStopAt: new Date(Date.now() + 12 * 60_000).toISOString(),
     runningSince: ago(30),
@@ -501,6 +513,12 @@ test("the computer's page: header, tiles, sessions, runs, activity, agents, life
   expect($('[data-testid="computer-tab-settings"]')!.getAttribute("data-state")).toBe("active");
   expect($('[data-testid="computer-agents"]')!.textContent).toMatch(/sitoinchat\s*default.*dev\s*may use/);
   expect($('[data-testid="computer-lifecycle"]')!.textContent).toMatch(/Hibernates after 15 min without use/);
+  // its cap on parallel runs, what runs now, per agent
+  const concurrency = $('[data-testid="computer-concurrency"]')!.textContent!;
+  expect(concurrency).toMatch(/Esecuzioni in parallelo su questo computer/);
+  expect(concurrency).toMatch(/2 insieme, sommando tutti gli agenti/);
+  expect($('[data-testid="computer-concurrency-now"]')!.textContent).toBe("2/2 · al massimo: i nuovi task aspettano in coda");
+  expect(concurrency).toMatch(/sitoinchat 1 · dev 1/);
   expect($('[data-testid="computer-snapshots"]')!.textContent).toMatch(/1 · keeps 1 · 3\.0 GB.*2\.0 GB memory \+ 1\.0 GB disk.*ready/);
   const machine = $('[data-testid="computer-machine"]')!.textContent!;
   expect(machine).toMatch(/snapshot polpo-runner-0\.4\.0/);

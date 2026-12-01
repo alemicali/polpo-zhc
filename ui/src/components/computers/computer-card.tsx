@@ -15,8 +15,9 @@ import { EngineBadge } from "@/components/shared/run-context";
 import { CLI_NAMES, HARNESS_NAMES, type HarnessSession } from "@/lib/harnesses-api";
 import { computerBrand, formatUsd } from "@/lib/run-context";
 import {
-  availableActions, formatLastUsed, formatSnapshot, formatUptime, kindLabel, type Computer, type ComputerAction,
+  availableActions, concurrencyFull, concurrencyText, formatLastUsed, formatSnapshot, formatUptime, kindLabel, type Computer, type ComputerAction,
 } from "@/lib/computers-api";
+import { cn } from "@/lib/utils";
 
 export function ComputerCard({
   computer, busy, onAction, badge, showAgents = true, agentEngines, harnessSessions, children,
@@ -90,6 +91,15 @@ export function ComputerCard({
             )}
             {computer.egress && (
               <><dt className="text-muted-foreground">Egress</dt><dd className="truncate" data-testid="computer-egress">via {computer.egress} proxy</dd></>
+            )}
+            {(computer.maxConcurrentRuns || (computer.concurrency?.running ?? 0) > 0) && (
+              <>
+                <dt className="text-muted-foreground">In parallelo</dt>
+                <dd className={cn("tabular-nums", concurrencyFull(computer) && "text-warning")} data-testid="computer-card-concurrency"
+                  title="Task e sessioni harness che girano ora qui (tutti gli agenti) sul massimo del computer">
+                  {computer.maxConcurrentRuns ? concurrencyText(computer) : `${concurrencyText(computer)} · senza limite`}{concurrencyFull(computer) ? " · pieno" : ""}
+                </dd>
+              </>
             )}
           </>
         )}

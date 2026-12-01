@@ -53,6 +53,7 @@ import {
   Settings2,
   Pause,
   Play,
+  Hourglass,
 } from "lucide-react";
 import {
   Collapsible,
@@ -71,6 +72,7 @@ import { ProfileBadge } from "@/components/shared/profile-badge";
 import { taskProfileOf } from "@/lib/engines";
 import { taskCostSummaryOf } from "@/lib/task-cost";
 import { canPauseTask, pauseSummary } from "@/lib/task-pause";
+import { taskQueueHint, taskQueueOf, taskQueueText } from "@/lib/task-queue";
 import {
   useTasksPageState,
   useTaskActions,
@@ -176,6 +178,9 @@ const TaskRow = memo(function TaskRow({
 
       {/* Paused: who and why in the tooltip */}
       {task.status === "paused" && <PausedBadge task={task} />}
+
+      {/* Waiting for a free slot: its agent's, its computer's or the instance's cap */}
+      {taskQueueOf(task) && <QueuedBadge task={task} />}
 
       {/* Phase badge */}
       {fields.phase && phase && (
@@ -337,6 +342,23 @@ function PausedBadge({ task }: { task: Task }) {
         </span>
       </TooltipTrigger>
       <TooltipContent className="text-xs max-w-xs">{pauseSummary(task)}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+// ── Queued badge (why it waits for a slot) ──
+
+function QueuedBadge({ task }: { task: Task }) {
+  const q = taskQueueOf(task)!;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span data-testid="task-queued-badge" data-reason={q.reason} className="inline-flex items-center gap-0.5 rounded-sm bg-info/15 text-info px-1.5 py-0.5 text-micro font-semibold leading-none shrink-0 max-w-[240px] truncate">
+          <Hourglass className="h-2.5 w-2.5 shrink-0" />
+          {q.reason === "computer" ? `${q.computer ?? "computer"} ${q.running}/${q.max}` : q.reason === "agent" ? `agente ${q.running}/${q.max}` : `istanza ${q.running}/${q.max}`}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="text-xs max-w-xs"><span className="first-letter:uppercase block">{taskQueueText(q)}</span>{taskQueueHint(q)}</TooltipContent>
     </Tooltip>
   );
 }

@@ -26,6 +26,7 @@ export const STRINGS = {
     disk: "Disk", diskFree: (free: string, total: string, pct: number) => `${pct}% used · ${free} free of ${total}`, biggest: "Biggest directories",
     clean: "Clean temporary files", cleanConfirm: (what: string) => `Remove ${what}? Browser profiles and sign-ins stay.`, confirm: "Confirm", cancel: "Cancel",
     nothingToClean: "Nothing temporary to clean", heldOpen: (s: string) => `${s} held by deleted files still open (restart the process)`,
+    runs: (running: number, max: number | undefined) => (max ? `Parallel runs ${running}/${max}` : `Parallel runs ${running} (no cap)`), full: "full: new tasks wait",
   },
   it: {
     open: "Apri", refresh: "Aggiorna", ask: "Chiedi", openLive: "Apri la vista dal vivo", take: "Prendi il controllo", give: "Restituisci",
@@ -44,6 +45,7 @@ export const STRINGS = {
     disk: "Disco", diskFree: (free: string, total: string, pct: number) => `${pct}% usato · ${free} liberi su ${total}`, biggest: "Cartelle più grandi",
     clean: "Pulisci file temporanei", cleanConfirm: (what: string) => `Rimuovere ${what}? Profili del browser e accessi restano.`, confirm: "Conferma", cancel: "Annulla",
     nothingToClean: "Niente di temporaneo da pulire", heldOpen: (s: string) => `${s} occupati da file cancellati ancora aperti (riavvia il processo)`,
+    runs: (running: number, max: number | undefined) => (max ? `Esecuzioni in parallelo ${running}/${max}` : `Esecuzioni in parallelo ${running} (senza limite)`), full: "al massimo: i nuovi task aspettano",
   },
 };
 export type Strings = typeof STRINGS.en;
@@ -118,6 +120,14 @@ export function diskView(d: NonNullable<ComputerCard["disk"]>, str: Strings): HT
       : h("p", { class: "muted small" }, str.nothingToClean));
 }
 
+/** Runs on the computer now against its cap, per agent. */
+export function concurrencyView(k: NonNullable<ComputerCard["concurrency"]>, str: Strings): HTMLElement {
+  const full = !!k.max && k.running >= k.max;
+  const who = k.agents.map((a) => `${a.name} ${a.running}`).join(" · ");
+  return h("p", { class: `small ${full ? "warning-text" : "muted"}`, "data-concurrency": full ? "full" : "ok" },
+    `${str.runs(k.running, k.max)}${full ? ` — ${str.full}` : ""}${who ? ` (${who})` : ""}`);
+}
+
 export function computerView(c: ComputerCard, str: Strings): HTMLElement {
   const person = c.control.holder === "person";
   const open = c.requests.filter((r) => OPEN.has(r.status));
@@ -140,6 +150,7 @@ export function computerView(c: ComputerCard, str: Strings): HTMLElement {
     h("div", { class: "head" },
       h("div", { class: "who" }, h("div", { class: "name" }, c.computer.name), h("div", { class: "role" }, `${c.computer.kind} · ${c.computer.status}`)),
       h("span", { class: `chip ${c.desktop.state === "running" ? "chip-success" : ""}`, "data-live": c.desktop.state }, str.live[c.desktop.state] ?? c.desktop.state)),
+    c.concurrency ? concurrencyView(c.concurrency, str) : null,
     h("p", { class: person ? "prose" : "muted small", "data-holder": c.control.holder },
       person ? str.personHolds(c.control.person ?? "?", when(c.control.since, env.locale)) : str.agentHolds),
     !person && c.control.lastNote ? h("p", { class: "muted small" }, `${str.lastNote}: ${c.control.lastNote}`) : null,

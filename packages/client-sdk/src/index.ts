@@ -137,6 +137,8 @@ export type {
   TaskEngineEffort,
   TaskPause,
   TaskRateLimit,
+  TaskQueueReason,
+  TaskQueueFullComputer,
   ResumeTaskResult,
   TaskRunEngine,
   AgentCliEngine,
@@ -400,6 +402,7 @@ export type {
   ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
   ComputerDiskCleanTarget, ComputerDiskFilesystem, ComputerDiskReport, ComputerDiskCleanResult, ComputerExecResult,
+  ComputerConcurrency, ComputerSummary, ComputerUpdate,
 } from "./client/computer-types.js";
 export type {
   ComputerFileType, ComputerFileEntry, ComputerDirListing, ComputerFilePreview, ComputerInputAction, ComputerInput, ComputerSshStatus, ComputerTerminalSession,

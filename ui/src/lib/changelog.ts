@@ -32,6 +32,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-01-computer-concurrency-cap",
+    date: "2026-12-01",
+    kind: "new",
+    title: "Un limite di esecuzioni in parallelo anche per ogni computer",
+    summary: "Oltre al massimo di ogni agente puoi dire quante esecuzioni regge un computer: i task partono solo se c'è posto per l'agente e per il computer, e vedi sempre perché uno aspetta.",
+    body: [
+      "- Nelle **Impostazioni** di un computer c'è **Esecuzioni in parallelo su questo computer**: quanti task e sessioni harness possono girare lì insieme, sommando tutti gli agenti che lo usano. Vuoto vuol dire senza limite, come prima.",
+      "- Un task parte solo se il suo agente ha uno slot libero **e** anche il computer su cui gira. Esempio: Nina può fare 8 cose insieme sui suoi quattro PC, ma ogni PC con browser e 8 GB ne regge al massimo 2.",
+      "- Se un agente ha più computer con un limite, Polpo sceglie quello **meno carico** con un posto libero. Un task fissato su un computer pieno aspetta quel computer.",
+      "- Due agenti che usano lo stesso PC si dividono il suo limite.",
+      "- Il motivo dell'attesa è sempre in vista, nella pagina del task e nell'elenco: «in coda: ms-nina-01 al massimo (2/2)» oppure «in coda: agente nina al massimo (8/8)». Il task parte da solo appena si libera un posto.",
+      "- Nella scheda **Computer** di un agente vedi il suo massimo e, per ogni computer, quante esecuzioni ci girano ora.",
+      "- Lo stesso è disponibile dall'API, dagli strumenti MCP, dalla chat con Polpo e dall'SDK React.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i computer", to: "/computers" },
+  },
+  {
     id: "2026-12-01-computer-operator-control",
     date: "2026-12-01",
     kind: "new",

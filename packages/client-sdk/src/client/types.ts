@@ -53,6 +53,32 @@ export interface TaskRateLimit {
   at: string;
 }
 
+/** A computer at its cap (settings.computers[].maxConcurrentRuns). */
+export interface TaskQueueFullComputer {
+  id: string;
+  running: number;
+  max: number;
+}
+
+/**
+ * Why a ready (pending) task waits for a free slot: its agent is at its maxConcurrency ("agent"),
+ * the computer it runs on is at its maxConcurrentRuns ("computer": every computer it could use,
+ * for an agent with several), or the instance is at settings.maxConcurrency ("instance").
+ * GET /tasks, /tasks/:id and the task:queued event; absent when it does not wait for a slot.
+ */
+export interface TaskQueueReason {
+  reason: "agent" | "computer" | "instance";
+  /** "Queued: computer ms-nina-01 is full (2/2)". */
+  message: string;
+  agent: string;
+  computer?: string;
+  computers?: TaskQueueFullComputer[];
+  running: number;
+  max: number;
+  /** When it started waiting for this reason (ISO). */
+  since: string;
+}
+
 /** POST /tasks/:id/resume. */
 export interface ResumeTaskResult {
   resumed: boolean;
@@ -205,6 +231,8 @@ export interface Task {
   pause?: TaskPause;
   /** Waiting out a provider's rate limit: it runs again at `retryAt` (not counted as a retry). */
   rateLimit?: TaskRateLimit;
+  /** Pending and ready, waiting for a free slot: its agent's, its computer's or the instance's cap. */
+  queue?: TaskQueueReason;
   /** GET /tasks/:id: what of the tool scope the agent no longer has (connector removed, access revoked…). */
   toolScopeStale?: string[];
   /**
@@ -542,6 +570,8 @@ export interface TaskSlim {
   pause?: TaskPause;
   /** Pending, waiting out a provider's rate limit until `retryAt` (pending tasks only). */
   rateLimit?: TaskRateLimit;
+  /** Pending and ready, waiting for a free slot (agent, computer or instance cap). */
+  queue?: TaskQueueReason;
 }
 
 export interface TaskResult {

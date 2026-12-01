@@ -5,13 +5,16 @@
  *   GET    /computers                 list, with live status (?live=0: the last known status; the providers' answers are
  *                                     reused for 15 s, ?fresh=1 asks again) and the agents using each. Status "deleted":
  *                                     its machine (and snapshots) were deleted at the provider, outside Polpo
- *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, volumes?, desktop?, start? }
+ *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, volumes?, desktop?, maxConcurrentRuns?, start? }
+ *                                     maxConcurrentRuns: most task runs and live harness sessions at once on it, all agents (absent: no cap);
+ *                                     every computer answers `concurrency` { running, max?, agents: [{ name, running }], full }
  *                                     imageRef { image, version? }: a computer image of the registry (/computer-images); the answer's
  *                                     `warning` says when that version is not built (ready) on the computer's provider
  *   GET    /computers/:id             one computer (?detail=1: also its snapshots, activity, harness sessions, recent
  *                                     task runs on it and their cost, the image and region a new machine gets); registryImage:
  *                                     its registry image, the version it resolves to, the build on its provider, a newer version
- *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, volumes, desktop { size } (id and kind stay)
+ *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, volumes, desktop { size },
+ *                                     maxConcurrentRuns (null: no cap) (id and kind stay)
  *   DELETE /computers/:id             { confirm: true }: deletes the machine and its disk (Daytona v2: and its snapshots), and the computer
  *   POST   /computers/:id/start       start, resume, or wake it from its snapshot (Daytona v2); created if it has no machine yet
  *   POST   /computers/:id/stop        { force? }: stop (Daytona v0 container), pause (E2B, Daytona v0 VM) or hibernate (Daytona v2:
@@ -49,7 +52,7 @@
 import { Hono, type Context } from "hono";
 import {
   ComputerConfigError, HOST_COMPUTER, HOST_COMPUTER_ID, agentEgressName, computerEgressProblem, computerUsers, isRemoteComputer, parseComputer,
-  type AgentConfig, type ComputerConfig, type EffectiveSandbox, type PolpoEventMap, type PolpoSettings, type Task,
+  type AgentConfig, type ComputerConfig, type ComputerLoad, type EffectiveSandbox, type PolpoEventMap, type PolpoSettings, type Task,
 } from "@polpo-ai/core";
 import { computerDesktopSize, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
 import type { HarnessSessionView } from "../../harness/control.js";
@@ -71,6 +74,8 @@ export interface ComputerRouteDeps {
   computers: () => ComputerConfig[];
   settings: () => PolpoSettings | undefined;
   agents: () => Promise<AgentConfig[]>;
+  /** What each computer runs now (task runs plus live harness sessions, all agents): `concurrency` against its maxConcurrentRuns. */
+  loads?: () => Promise<ReadonlyMap<string, ComputerLoad>>;
   manager: () => ComputerManager;
   /** Write settings.computers to polpo.json and reload the configuration. */
   save: (computers: ComputerConfig[]) => Promise<void>;
@@ -155,9 +160,34 @@ export interface ComputerDetailView {
 
 const LIVE_TIMEOUT_MS = 8_000;
 
+/**
+ * What a computer runs now against its cap: task runs plus live agent harness sessions (chats),
+ * across all its agents. `max` absent: no cap (maxConcurrentRuns not set).
+ */
+export interface ComputerConcurrencyView {
+  running: number;
+  max?: number;
+  /** Per agent, busiest first. */
+  agents: Array<{ name: string; running: number }>;
+  /** running >= max. */
+  full: boolean;
+}
+
+export function computerConcurrency(computer: Pick<ComputerConfig, "maxConcurrentRuns">, load: ComputerLoad | undefined): ComputerConcurrencyView {
+  const running = load?.running ?? 0;
+  const max = computer.maxConcurrentRuns;
+  return {
+    running, ...(max ? { max } : {}),
+    agents: Object.entries(load?.byAgent ?? {}).map(([name, n]) => ({ name, running: n })).sort((a, b) => b.running - a.running || a.name.localeCompare(b.name)),
+    full: !!max && running >= max,
+  };
+}
+
 type View = ComputerConfig & ComputerLive & {
   builtin?: boolean;
   agents: { name: string; isDefault: boolean }[];
+  /** Task runs and harness sessions on it now, against maxConcurrentRuns. */
+  concurrency: ComputerConcurrencyView;
   /** Daytona: the service its machines run on ("v2": Linux VMs that hibernate). */
   providerApi?: "v0" | "v2";
   /** Its registry image (imageRef): resolved version, provider name, build status on its provider, a newer version, a warning. */
@@ -201,15 +231,18 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     return info ? { registryImage: info } : {};
   };
 
-  const view = async (computer: ComputerConfig, live = true, agents?: AgentConfig[], fresh = false): Promise<View> => {
+  const loadsNow = async (): Promise<ReadonlyMap<string, ComputerLoad>> => (await deps.loads?.().catch(() => undefined)) ?? new Map();
+
+  const view = async (computer: ComputerConfig, live = true, agents?: AgentConfig[], fresh = false, loads?: ReadonlyMap<string, ComputerLoad>): Promise<View> => {
     const all = agents ?? await deps.agents();
+    const concurrency = computerConcurrency(computer, (loads ?? await loadsNow()).get(computer.id));
     const users = computer.id === HOST_COMPUTER_ID
       ? all.filter((a) => !a.defaultComputer || a.defaultComputer === HOST_COMPUTER_ID).map((a) => ({ name: a.name, isDefault: true }))
       : computerUsers(computer.id, all);
     const api = computer.kind === "daytona" ? (deps.settings()?.sandbox?.providers?.daytona?.api === "v2" ? "v2" : "v0") : undefined;
     return {
       ...computer, ...(await liveOf(computer, live, fresh)), ...(computer.id === HOST_COMPUTER_ID ? { builtin: true } : {}),
-      ...(api ? { providerApi: api } : {}), ...imageOf(computer), agents: users,
+      ...(api ? { providerApi: api } : {}), ...imageOf(computer), agents: users, concurrency,
     } as View;
   };
 
@@ -232,7 +265,8 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     const live = c.req.query("live") !== "0";
     const fresh = c.req.query("fresh") === "1";
     const agents = await deps.agents();
-    const computers = await Promise.all([HOST_COMPUTER, ...deps.computers()].map((computer) => view(computer, live, agents, fresh)));
+    const loads = await loadsNow();
+    const computers = await Promise.all([HOST_COMPUTER, ...deps.computers()].map((computer) => view(computer, live, agents, fresh, loads)));
     return c.json({ ok: true, data: { computers } });
   });
 
