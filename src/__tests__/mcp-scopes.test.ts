@@ -80,7 +80,9 @@ describe("the scope model", () => {
       if (t.destructive) expect(t.scope, t.name).not.toBe("polpo:read");
       // reads need read, except the vault's, the REST fallback, and the lists that name people and their access (admin)
       const adminReads = ["polpo_members_list", "polpo_mcp_access_list", "polpo_channel_peers", "polpo_peer_presence", "polpo_whatsapp_login_wait"];
-      if (t.readOnly && t.toolset !== "vault" && t.toolset !== "admin") expect(t.scope, t.name).toBe(adminReads.includes(t.name) ? "polpo:admin" : "polpo:read");
+      // and a computer's own disk and screen (operator control): polpo:computers
+      const computerReads = ["polpo_computer_files", "polpo_computer_screenshot"];
+      if (t.readOnly && t.toolset !== "vault" && t.toolset !== "admin") expect(t.scope, t.name).toBe(adminReads.includes(t.name) ? "polpo:admin" : computerReads.includes(t.name) ? "polpo:computers" : "polpo:read");
     }
     expect(by).toMatchObject({
       polpo_file_read: "polpo:read", polpo_file_write: "polpo:files", polpo_file_manage: "polpo:files",

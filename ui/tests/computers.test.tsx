@@ -43,6 +43,13 @@ vi.mock("@novnc/novnc", () => ({
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ComputersPage } from "../src/pages/computers";
 import { ComputerDetailPage } from "../src/pages/computer-detail";
+// the page's tabs load their panels lazily: loaded here so a render resolves them at once
+import "../src/components/computers/computer-live-panel";
+import "../src/components/computers/computer-desktop-tab";
+import "../src/components/computers/computer-terminal-tab";
+import "../src/components/computers/computer-files-tab";
+import "../src/components/computers/computer-disk-panel";
+import "../src/components/computers/computer-ssh-tab";
 import {
   EMPTY_COMPUTER_FORM, availableActions, computerInput, formFromComputer, formatLastUsed, formatSnapshot, formatSnapshotSummary, formatUptime, kindLabel,
   matchesComputer, sortComputers, stopLabel, validateComputerForm,
@@ -211,6 +218,9 @@ async function render(path = "/computers") {
       <Where />
     </MemoryRouter>,
   ));
+  await flush();
+  // a lazy tab: its module promise settles, then the panel renders and fetches
+  await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
   await flush();
 }
 
@@ -470,7 +480,7 @@ test("the computer's page: header, tiles, sessions, runs, activity, agents, life
     ],
     cost: { runsUsd: 0.5, chatSessionsUsd: 0.1, totalUsd: 0.6 },
   };
-  await render("/computers/nina");
+  await render("/computers/nina?tab=activity");
   expect($("h1")!.textContent).toMatch(/Nina.*Running/);
   expect($('[data-testid="computer-kind"]')!.textContent).toBe("Daytona v2 · nina");
   const stats = $('[data-testid="computer-stats"]')!.textContent!;
@@ -485,6 +495,10 @@ test("the computer's page: header, tiles, sessions, runs, activity, agents, life
   expect(runs.textContent).toMatch(/Sonnet 4\.5.*done.*2\.0 min|Sonnet 4\.5.*done/);
   expect(runs.textContent).toContain("$0.50");
   expect($('[data-testid="computer-activity"]')!.textContent).toMatch(/Starting → Running.*Its VM was gone/);
+  // the settings tab: agents, lifecycle, snapshots, machine, network
+  await act(async () => { $('[data-testid="computer-tab-settings"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); });
+  await flush();
+  expect($('[data-testid="computer-tab-settings"]')!.getAttribute("data-state")).toBe("active");
   expect($('[data-testid="computer-agents"]')!.textContent).toMatch(/sitoinchat\s*default.*dev\s*may use/);
   expect($('[data-testid="computer-lifecycle"]')!.textContent).toMatch(/Hibernates after 15 min without use/);
   expect($('[data-testid="computer-snapshots"]')!.textContent).toMatch(/1 · keeps 1 · 3\.0 GB.*2\.0 GB memory \+ 1\.0 GB disk.*ready/);
@@ -500,10 +514,34 @@ test("the computer's page: header, tiles, sessions, runs, activity, agents, life
   expect(network).toMatch(/Tailnetup as polpo-nina, path direct/);
 });
 
-test("the page's actions: Hibernate, Reset asks first, Edit saves the network and size, Delete goes back to the list", async () => {
+test("the computer's page has tabs: Live first on Daytona v2, the machine's tabs on a remote computer, ?tab= opens one, host has activity and settings", async () => {
   installFetch();
   server.computers = [HOST, nina({ status: "running", providerApi: "v2" })];
   await render("/computers/nina");
+  const ids = () => [...document.querySelectorAll('[data-testid^="computer-tab-"]')].map((el) => el.getAttribute("data-testid")!.replace("computer-tab-", ""));
+  expect(ids()).toEqual(["live", "terminal", "files", "disk", "activity", "settings"]);
+  expect($('[data-testid="computer-tab-live"]')!.getAttribute("data-state")).toBe("active");
+  expect($('[data-testid="computer-live-section"]')).not.toBeNull();
+  // the other tabs are not loaded until opened
+  expect($('[data-testid="computer-files-section"]')).toBeNull();
+  expect($('[data-testid="computer-terminal-section"]')).toBeNull();
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render("/computers/nina?tab=terminal");
+  expect($('[data-testid="computer-tab-terminal"]')!.getAttribute("data-state")).toBe("active");
+  expect($('[data-testid="computer-terminal-section"]')!.textContent).toMatch(/Apri terminale/);
+  expect($('[data-testid="computer-live-section"]')).toBeNull();
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render("/computers/host?tab=terminal");
+  expect(ids()).toEqual(["activity", "settings"]);
+  expect($('[data-testid="computer-tab-activity"]')!.getAttribute("data-state")).toBe("active");
+});
+
+test("the page's actions: Hibernate, Reset asks first, Edit saves the network and size, Delete goes back to the list", async () => {
+  installFetch();
+  server.computers = [HOST, nina({ status: "running", providerApi: "v2" })];
+  await render("/computers/nina?tab=settings");
   await click(button("Hibernate Nina"));
   await flush();
   expect(server.calls.some((c) => c.method === "POST" && c.path === "/computers/nina/stop")).toBe(true);
@@ -601,7 +639,7 @@ test("a computer on a registry image: its page shows the image and version, a ne
       newer: "1.1.0", warning: "Version 1.0.0 of image \"python-data\" is not ready on Daytona v0: it was never built there",
     },
   })];
-  await render("/computers/nina");
+  await render("/computers/nina?tab=settings");
   const image = $('[data-testid="computer-registry-image"]')!;
   expect(image.textContent).toMatch(/Python data\s*1\.0\.0 \(pinned\)/);
   expect(image.querySelector('a[href="/computers/images/python-data"]')).not.toBeNull();
@@ -612,7 +650,7 @@ test("a computer on a registry image: its page shows the image and version, a ne
 test("the computer's disk: usage, biggest directories, Pulisci file temporanei asks first; Esegui comando asks first and shows the output", async () => {
   installFetch();
   server.computers = [HOST, nina({ status: "running" })];
-  await render("/computers/nina");
+  await render("/computers/nina?tab=disk");
   const disk = $('[data-testid="computer-disk-section"]')!;
   expect(disk.querySelector("h2")!.textContent).toBe("Disco");
   // / and /tmp on the same filesystem: one bar
@@ -644,7 +682,7 @@ test("the computer's disk: usage, biggest directories, Pulisci file temporanei a
 
 test("a stopped computer's disk is scanned only when asked (it starts it)", async () => {
   installFetch();
-  await render("/computers/nina");
+  await render("/computers/nina?tab=disk");
   expect(server.calls.some((c) => c.path.startsWith("/computers/nina/disk"))).toBe(false);
   await click($('[data-testid="computer-disk-start"]'));
   await flush();

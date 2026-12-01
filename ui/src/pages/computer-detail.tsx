@@ -5,29 +5,32 @@
  *   lifecycle actions its status allows (Start, Stop / Hibernate / Pause, Restart, Reset, Recreate),
  *   Edit and Delete (Remove from Polpo when its machine was deleted at the provider).
  * - Tiles: last use, uptime, when it stops or hibernates by itself, what was spent on it.
- * - Sessions: the agent harness sessions on it (Claude Code, Codex, OpenCode) and the recent task runs that
- *   used it (from each task's runs), with links; its recent activity (status changes, wakes,
- *   rotations, errors, a machine deleted at the provider).
- * - Aside: the agents using it; lifecycle; snapshots (Daytona v2); machine (image, region, size,
- *   ids, dates); network and egress (live Tailscale status of a remote computer's egress).
- *   Lifecycle, network, egress and size are edited with the computer's form.
- * - Disco (remote computers): what fills its disk, «Pulisci file temporanei»; «Esegui comando» (admins):
- *   one shell command on its machine, without SSH.
- * - Live (Daytona computers): its desktop over VNC (the agents' headed browsers), view-only while
- *   the agent holds it; Take control / Give back, and the agents waiting for a person.
+ * - Below, tabs (the selected one in the URL: ?tab=live|terminal|files|disk|activity|settings; the
+ *   heavy ones load only when opened):
+ *   - Live (Daytona v2): its desktop over VNC (the agents' headed browsers), view-only while the agent
+ *     holds it; Take control / Give back, the agents waiting for a person; desktop commands
+ *     (screenshot, click, type, keys, open a URL) while the person holds it.
+ *   - Terminale (remote): an interactive shell on the machine (xterm over the provider's PTY); kept
+ *     connected once opened while other tabs are shown.
+ *   - File (remote): browse, preview, upload, download, move, delete, disk usage, volumes.
+ *   - Disco (remote): what fills its disk, «Pulisci file temporanei»; «Esegui comando» (admins).
+ *   - Attività: recent activity (status changes, wakes, rotations, errors, operator actions), the
+ *     agent harness sessions on it and the recent task runs that used it.
+ *   - Impostazioni: agents using it, machine (image, region, size, ids, dates), lifecycle, snapshots
+ *     (Daytona v2), network and egress (live Tailscale status), SSH through the tailnet.
+ *     Lifecycle, network, egress and size are edited with the computer's form.
  * Live: `computer:changed` for this computer reloads it (from the cached state).
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAgents, useEvents } from "@polpo-ai/react";
-import { ArrowLeft, Loader2, Monitor, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { Activity, ArrowLeft, FolderOpen, HardDrive, Loader2, Monitor, Pencil, RefreshCw, Settings2, SquareTerminal, Trash2, type LucideIcon } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ACTION_META, actionLabel } from "@/components/computers/computer-actions";
 import { ComputerConfirmDialog } from "@/components/computers/computer-confirm-dialog";
 import { ComputerDialog } from "@/components/computers/computer-dialog";
-import { ComputerDiskPanel, ComputerExecBox } from "@/components/computers/computer-disk-panel";
-import { ComputerLivePanel } from "@/components/computers/computer-live-panel";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { BrandIcon } from "@/components/shared/brand-icon";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
@@ -43,7 +46,40 @@ import {
   type Computer, type ComputerDetail, type ComputerEgress,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
+import { agentWorking } from "@/lib/computer-operator-utils";
 import { PageScroll } from "@/components/layout/page-scroll";
+
+// the heavy tabs load only when opened
+const LazyLivePanel = lazy(() => import("@/components/computers/computer-live-panel").then((m) => ({ default: m.ComputerLivePanel })));
+const LazyDesktopTab = lazy(() => import("@/components/computers/computer-desktop-tab").then((m) => ({ default: m.ComputerDesktopTab })));
+const LazyTerminalTab = lazy(() => import("@/components/computers/computer-terminal-tab").then((m) => ({ default: m.ComputerTerminalTab })));
+const LazyFilesTab = lazy(() => import("@/components/computers/computer-files-tab").then((m) => ({ default: m.ComputerFilesTab })));
+const LazyDiskPanel = lazy(() => import("@/components/computers/computer-disk-panel").then((m) => ({ default: m.ComputerDiskPanel })));
+const LazyExecBox = lazy(() => import("@/components/computers/computer-disk-panel").then((m) => ({ default: m.ComputerExecBox })));
+const LazySshTab = lazy(() => import("@/components/computers/computer-ssh-tab").then((m) => ({ default: m.ComputerSshTab })));
+
+type ComputerTab = "live" | "terminal" | "files" | "disk" | "activity" | "settings";
+const TAB_META: Record<ComputerTab, { label: string; icon: LucideIcon }> = {
+  live: { label: "Live", icon: Monitor },
+  terminal: { label: "Terminale", icon: SquareTerminal },
+  files: { label: "File", icon: FolderOpen },
+  disk: { label: "Disco", icon: HardDrive },
+  activity: { label: "Attività", icon: Activity },
+  settings: { label: "Impostazioni", icon: Settings2 },
+};
+
+/** The tabs a computer has: Live on Daytona v2, the machine's tabs on a remote computer with a machine. */
+function computerTabs(c: Pick<Computer, "kind" | "status" | "providerApi">): ComputerTab[] {
+  const remote = c.kind === "daytona" || c.kind === "e2b";
+  return [
+    ...(c.kind === "daytona" && c.providerApi === "v2" && c.status !== "deleted" ? ["live" as const] : []),
+    ...(remote && c.status !== "deleted" ? ["terminal" as const, "files" as const] : []),
+    ...(remote && c.status !== "deleted" && c.status !== "missing" ? ["disk" as const] : []),
+    "activity", "settings",
+  ];
+}
+
+const TabLoading = () => <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>;
 
 const COMPUTER_EVENTS = ["computer:changed"];
 
@@ -242,6 +278,21 @@ export function ComputerDetailPage() {
     if ((latest.data as { id?: string } | undefined)?.id === id) void load(false);
   }, [latest, handled, id, load]);
 
+  // the selected tab lives in the URL (?tab=), so links and Back work; ?live=1 (the MCP card's link) opens Live
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabs = computer ? computerTabs(computer) : [];
+  const asked = (searchParams.get("tab") ?? (searchParams.get("live") === "1" ? "live" : "")) as ComputerTab;
+  const tab: ComputerTab = tabs.includes(asked) ? asked : tabs[0] ?? "activity";
+  const selectTab = (value: string) => setSearchParams((params) => {
+    const next = new URLSearchParams(params);
+    next.set("tab", value);
+    next.delete("live");
+    return next;
+  });
+  // the terminal stays mounted once opened (its shell keeps its connection on other tabs)
+  const [terminalVisited, setTerminalVisited] = useState(false);
+  if (tab === "terminal" && !terminalVisited) setTerminalVisited(true);
+
   const { busy, pending, setPending, run, confirm } = useComputerActions({
     upsert: (c) => setComputer((cur) => (cur ? { ...cur, ...c } : cur)),
     drop: () => navigate("/computers"),
@@ -344,24 +395,74 @@ export function ComputerDetailPage() {
           hint={`task runs ${formatUsd(c.cost.runsUsd) ?? "$0"} · chats ${formatUsd(c.cost.chatSessionsUsd) ?? "$0"}`} />
       </div>
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
-        <div className="flex min-w-0 flex-col gap-4">
-          {c.kind === "daytona" && c.providerApi === "v2" && c.status !== "deleted" && (
-            <Section title="Live" testId="computer-live-section"
-              action={<span className="text-caption text-muted-foreground">its desktop: watch, take control</span>}>
-              <ComputerLivePanel computerId={c.id} />
-            </Section>
-          )}
-          {remote && c.status !== "deleted" && c.status !== "missing" && (
-            <Section title="Disco" testId="computer-disk-section"
-              action={<span className="text-caption text-muted-foreground">cosa lo riempie, senza SSH</span>}>
-              <ComputerDiskPanel computerId={c.id} running={c.status === "running"} />
-            </Section>
-          )}
-          {remote && c.status !== "deleted" && c.status !== "missing" && (
-            <Section title="Esegui comando" testId="computer-exec-section"
-              action={<span className="text-caption text-muted-foreground">solo admin</span>}>
-              <ComputerExecBox computerId={c.id} />
+      <Tabs value={tab} onValueChange={selectTab} className="min-w-0 gap-3" data-testid="computer-tabs">
+        <TabsList className="w-full max-w-full justify-start overflow-x-auto sm:w-fit">
+          {tabs.map((t) => {
+            const Icon = TAB_META[t].icon;
+            return (
+              <TabsTrigger key={t} value={t} data-testid={`computer-tab-${t}`}>
+                <Icon /> {TAB_META[t].label}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+
+        {tabs.includes("live") && (
+          <TabsContent value="live" className="flex min-w-0 flex-col gap-4">
+            <Suspense fallback={<TabLoading />}>
+              <Section title="Live" testId="computer-live-section"
+                action={<span className="text-caption text-muted-foreground">its desktop: watch, take control</span>}>
+                <LazyLivePanel computerId={c.id} />
+              </Section>
+              <Section title="Comandi sul desktop" testId="computer-desktop-section"
+                action={<span className="text-caption text-muted-foreground">schermata, clic, testo, URL: mentre hai il controllo</span>}>
+                <LazyDesktopTab computerId={c.id} />
+              </Section>
+            </Suspense>
+          </TabsContent>
+        )}
+
+        {tabs.includes("terminal") && terminalVisited && (
+          // kept mounted once opened: an open shell keeps its connection while another tab is shown
+          <TabsContent value="terminal" forceMount hidden={tab !== "terminal"} className="min-w-0">
+            <Suspense fallback={<TabLoading />}>
+              <Section title="Terminale" testId="computer-terminal-section"
+                action={<span className="text-caption text-muted-foreground">una shell interattiva sul computer</span>}>
+                <LazyTerminalTab computerId={c.id} agentBusy={agentWorking(c)} active={tab === "terminal"} />
+              </Section>
+            </Suspense>
+          </TabsContent>
+        )}
+
+        {tabs.includes("files") && (
+          <TabsContent value="files" className="min-w-0">
+            <Suspense fallback={<TabLoading />}>
+              <Section title="File" testId="computer-files-section">
+                <LazyFilesTab computerId={c.id} />
+              </Section>
+            </Suspense>
+          </TabsContent>
+        )}
+
+        {tabs.includes("disk") && (
+          <TabsContent value="disk" className="flex min-w-0 flex-col gap-4">
+            <Suspense fallback={<TabLoading />}>
+              <Section title="Disco" testId="computer-disk-section"
+                action={<span className="text-caption text-muted-foreground">cosa lo riempie, senza SSH</span>}>
+                <LazyDiskPanel computerId={c.id} running={c.status === "running"} />
+              </Section>
+              <Section title="Esegui comando" testId="computer-exec-section"
+                action={<span className="text-caption text-muted-foreground">solo admin · per una sessione usa Terminale</span>}>
+                <LazyExecBox computerId={c.id} />
+              </Section>
+            </Suspense>
+          </TabsContent>
+        )}
+
+        <TabsContent value="activity" className="flex min-w-0 flex-col gap-4">
+          {!c.builtin && (
+            <Section title="Activity" testId="computer-activity-section">
+              <ActivityList activity={c.activity} />
             </Section>
           )}
           <Section title="Harness sessions" testId="computer-sessions-section"
@@ -372,105 +473,115 @@ export function ComputerDetailPage() {
             action={<Badge variant="secondary" className="text-micro">{c.runs.length}</Badge>}>
             <RunsList runs={c.runs} />
           </Section>
-          {!c.builtin && (
-            <Section title="Activity" testId="computer-activity-section">
-              <ActivityList activity={c.activity} />
-            </Section>
-          )}
-        </div>
+        </TabsContent>
 
-        <aside className="flex min-w-0 flex-col gap-4">
-          <Section title="Agents" testId="computer-agents-section">
-            {c.agents.length ? (
-              <ul className="space-y-1.5 text-xs" data-testid="computer-agents">
-                {c.agents.map((a) => (
-                  <li key={a.name} className="flex min-w-0 items-center gap-1.5">
-                    <AgentAvatar name={a.name} size="xs" />
-                    <EngineBadge engine={agentEngines[a.name]} size={12} />
-                    <Link to={`/agents/${encodeURIComponent(a.name)}`} className="truncate hover:underline">{a.name}</Link>
-                    {!c.builtin && <span className="ml-auto shrink-0 text-muted-foreground">{a.isDefault ? "default" : "may use"}</span>}
-                  </li>
-                ))}
-              </ul>
-            ) : <Empty>No agent uses it: give it to one in the agent's Computer tab.</Empty>}
-          </Section>
+        <TabsContent value="settings" className="min-w-0">
+          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-4">
+              <Section title="Agents" testId="computer-agents-section">
+                {c.agents.length ? (
+                  <ul className="space-y-1.5 text-xs" data-testid="computer-agents">
+                    {c.agents.map((a) => (
+                      <li key={a.name} className="flex min-w-0 items-center gap-1.5">
+                        <AgentAvatar name={a.name} size="xs" />
+                        <EngineBadge engine={agentEngines[a.name]} size={12} />
+                        <Link to={`/agents/${encodeURIComponent(a.name)}`} className="truncate hover:underline">{a.name}</Link>
+                        {!c.builtin && <span className="ml-auto shrink-0 text-muted-foreground">{a.isDefault ? "default" : "may use"}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : <Empty>No agent uses it: give it to one in the agent's Computer tab.</Empty>}
+              </Section>
 
-          {!c.builtin && (
-            <Section title="Lifecycle" action={editButton} testId="computer-lifecycle">
-              <Rows rows={[
-                ["When idle", `${verb === "Stop" ? "Stops" : verb === "Pause" ? "Pauses" : "Hibernates"} after ${c.lifecycle?.idleStopMinutes ?? 15} min without use`],
-                !!c.lifecycle?.autoArchiveDays && ["Archive", `after ${c.lifecycle.autoArchiveDays} d stopped`],
-                c.status === "running" && !!c.runningSince && ["Running since", date(c.runningSince)],
-                !!c.timeoutAt && ["VM wall clock", `${date(c.timeoutAt)} (rotated before, through a snapshot)`],
-                !!c.hibernate && ["Safety snapshot", `every ${c.hibernate.safetySnapshotHours} h while it runs`],
-                ["Never deleted", "only Reset and Delete remove its machine"],
-              ]} />
-            </Section>
-          )}
-
-          {c.providerApi === "v2" && (
-            <Section title="Snapshots" testId="computer-snapshots"
-              action={<span className="text-caption text-muted-foreground">{c.snapshots.length}{c.hibernate ? ` · keeps ${c.hibernate.keepSnapshots}` : ""}{snapshotsBytes ? ` · ${formatBytes(snapshotsBytes)}` : ""}</span>}>
-              {c.snapshots.length ? (
-                <ul className="space-y-1.5 text-xs">
-                  {c.snapshots.map((s) => (
-                    <li key={s.id} className="flex min-w-0 items-center gap-2" title={s.name}>
-                      <span className="tabular-nums">{formatLastUsed(s.at)}</span>
-                      <span className="truncate text-muted-foreground">
-                        {[s.memoryBytes !== undefined ? `${formatBytes(s.memoryBytes)} memory` : "", s.diskBytes !== undefined ? `${formatBytes(s.diskBytes)} disk` : ""].filter(Boolean).join(" + ")}
+              {!c.builtin && (
+                <Section title="Machine" action={editButton} testId="computer-machine">
+                  <Rows rows={[
+                    ["Provider", kindLabel(c)],
+                    !!c.imageRef && ["Computer image", (
+                      <span className="flex flex-col gap-0.5" data-testid="computer-registry-image">
+                        <span>
+                          <Link className="underline" to={`/computers/images/${encodeURIComponent(c.imageRef.image)}`}>{c.registryImage?.name ?? c.imageRef.image}</Link>
+                          {" "}<span className="font-mono">{c.registryImage?.version ?? c.imageRef.version ?? "?"}</span>
+                          {c.imageRef.version ? " (pinned)" : " (latest)"}
+                          {c.registryImage?.build ? ` · ${c.registryImage.build.status}` : ""}
+                        </span>
+                        {c.registryImage?.newer && <span className="text-info" data-testid="computer-image-newer">Version {c.registryImage.newer} is published: point the computer at it and Reset to use it</span>}
+                        {c.registryImage?.warning && <span className="text-warning" data-testid="computer-image-warning">{c.registryImage.warning}</span>}
                       </span>
-                      <span className={cn("ml-auto shrink-0", s.status === "ready" ? "text-success" : "text-warning")}>{s.status}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : <Empty>No snapshot: it gets one when it hibernates (memory and disk; storage is billed).</Empty>}
-            </Section>
-          )}
+                    )],
+                    ["Made from", c.machine?.snapshot ? `snapshot ${c.machine.snapshot}` : c.machine?.image ? `image ${c.machine.image}` : c.machine?.template ? `template ${c.machine.template}` : "the provider's default"],
+                    !!c.machine?.region && ["Region", c.machine.region],
+                    ["Size", c.machine?.resources && (c.machine.resources.cpus || c.machine.resources.memoryMb || c.machine.resources.diskMb)
+                      ? [c.machine.resources.cpus ? `${c.machine.resources.cpus} CPU` : "", c.machine.resources.memoryMb ? `${size(c.machine.resources.memoryMb)} memory` : "", c.machine.resources.diskMb ? `${size(c.machine.resources.diskMb)} disk` : ""].filter(Boolean).join(" · ")
+                      : "the image's or the provider's"],
+                    c.kind !== "host" && ["Desktop", `${c.desktop?.size ?? DEFAULT_DESKTOP_SIZE} · XFCE`],
+                    ["Machine id", c.remoteId ? <span className="font-mono">{c.remoteId}</span> : c.status === "hibernated" ? "none while it hibernates" : "none yet"],
+                    !!c.createdAt && ["Created", date(c.createdAt)],
+                    !!c.updatedAt && ["Updated", date(c.updatedAt)],
+                  ]} />
+                </Section>
+              )}
 
-          {!c.builtin && (
-            <Section title="Machine" action={editButton} testId="computer-machine">
-              <Rows rows={[
-                ["Provider", kindLabel(c)],
-                !!c.imageRef && ["Computer image", (
-                  <span className="flex flex-col gap-0.5" data-testid="computer-registry-image">
-                    <span>
-                      <Link className="underline" to={`/computers/images/${encodeURIComponent(c.imageRef.image)}`}>{c.registryImage?.name ?? c.imageRef.image}</Link>
-                      {" "}<span className="font-mono">{c.registryImage?.version ?? c.imageRef.version ?? "?"}</span>
-                      {c.imageRef.version ? " (pinned)" : " (latest)"}
-                      {c.registryImage?.build ? ` · ${c.registryImage.build.status}` : ""}
-                    </span>
-                    {c.registryImage?.newer && <span className="text-info" data-testid="computer-image-newer">Version {c.registryImage.newer} is published: point the computer at it and Reset to use it</span>}
-                    {c.registryImage?.warning && <span className="text-warning" data-testid="computer-image-warning">{c.registryImage.warning}</span>}
-                  </span>
-                )],
-                ["Made from", c.machine?.snapshot ? `snapshot ${c.machine.snapshot}` : c.machine?.image ? `image ${c.machine.image}` : c.machine?.template ? `template ${c.machine.template}` : "the provider's default"],
-                !!c.machine?.region && ["Region", c.machine.region],
-                ["Size", c.machine?.resources && (c.machine.resources.cpus || c.machine.resources.memoryMb || c.machine.resources.diskMb)
-                  ? [c.machine.resources.cpus ? `${c.machine.resources.cpus} CPU` : "", c.machine.resources.memoryMb ? `${size(c.machine.resources.memoryMb)} memory` : "", c.machine.resources.diskMb ? `${size(c.machine.resources.diskMb)} disk` : ""].filter(Boolean).join(" · ")
-                  : "the image's or the provider's"],
-                c.kind !== "host" && ["Desktop", `${c.desktop?.size ?? DEFAULT_DESKTOP_SIZE} · XFCE`],
-                ["Machine id", c.remoteId ? <span className="font-mono">{c.remoteId}</span> : c.status === "hibernated" ? "none while it hibernates" : "none yet"],
-                !!c.createdAt && ["Created", date(c.createdAt)],
-                !!c.updatedAt && ["Updated", date(c.updatedAt)],
-              ]} />
-            </Section>
-          )}
+              {!c.builtin && (
+                <Section title="Lifecycle" action={editButton} testId="computer-lifecycle">
+                  <Rows rows={[
+                    ["When idle", `${verb === "Stop" ? "Stops" : verb === "Pause" ? "Pauses" : "Hibernates"} after ${c.lifecycle?.idleStopMinutes ?? 15} min without use`],
+                    !!c.lifecycle?.autoArchiveDays && ["Archive", `after ${c.lifecycle.autoArchiveDays} d stopped`],
+                    c.status === "running" && !!c.runningSince && ["Running since", date(c.runningSince)],
+                    !!c.timeoutAt && ["VM wall clock", `${date(c.timeoutAt)} (rotated before, through a snapshot)`],
+                    !!c.hibernate && ["Safety snapshot", `every ${c.hibernate.safetySnapshotHours} h while it runs`],
+                    ["Never deleted", "only Reset and Delete remove its machine"],
+                  ]} />
+                </Section>
+              )}
 
-          {!c.builtin && (
-            <Section title="Network and egress" action={editButton} testId="computer-network">
-              <EgressRows computer={c} egress={egress} />
-            </Section>
-          )}
+              {c.providerApi === "v2" && (
+                <Section title="Snapshots" testId="computer-snapshots"
+                  action={<span className="text-caption text-muted-foreground">{c.snapshots.length}{c.hibernate ? ` · keeps ${c.hibernate.keepSnapshots}` : ""}{snapshotsBytes ? ` · ${formatBytes(snapshotsBytes)}` : ""}</span>}>
+                  {c.snapshots.length ? (
+                    <ul className="space-y-1.5 text-xs">
+                      {c.snapshots.map((s) => (
+                        <li key={s.id} className="flex min-w-0 items-center gap-2" title={s.name}>
+                          <span className="tabular-nums">{formatLastUsed(s.at)}</span>
+                          <span className="truncate text-muted-foreground">
+                            {[s.memoryBytes !== undefined ? `${formatBytes(s.memoryBytes)} memory` : "", s.diskBytes !== undefined ? `${formatBytes(s.diskBytes)} disk` : ""].filter(Boolean).join(" + ")}
+                          </span>
+                          <span className={cn("ml-auto shrink-0", s.status === "ready" ? "text-success" : "text-warning")}>{s.status}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <Empty>No snapshot: it gets one when it hibernates (memory and disk; storage is billed).</Empty>}
+                </Section>
+              )}
+            </div>
 
-          {c.builtin && (
-            <Section title="This server">
-              <p className="text-xs text-muted-foreground">
-                Agents without a computer work here, in the sandbox set in <Link to="/config?section=sandbox" className="underline">Settings → Sandbox</Link>.
-              </p>
-            </Section>
-          )}
-        </aside>
-      </div>
+            <div className="flex min-w-0 flex-col gap-4">
+              {!c.builtin && (
+                <Section title="Network and egress" action={editButton} testId="computer-network">
+                  <EgressRows computer={c} egress={egress} />
+                </Section>
+              )}
+
+              {remote && c.status !== "deleted" && (
+                <Section title="SSH tramite tailnet" testId="computer-ssh-section"
+                  action={<span className="text-caption text-muted-foreground">spento di default</span>}>
+                  <Suspense fallback={<TabLoading />}>
+                    <LazySshTab computerId={c.id} />
+                  </Suspense>
+                </Section>
+              )}
+
+              {c.builtin && (
+                <Section title="This server">
+                  <p className="text-xs text-muted-foreground">
+                    Agents without a computer work here, in the sandbox set in <Link to="/config?section=sandbox" className="underline">Settings → Sandbox</Link>.
+                  </p>
+                </Section>
+              )}
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
 
       {editing && (
         <ComputerDialog

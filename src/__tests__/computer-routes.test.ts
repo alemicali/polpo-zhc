@@ -385,7 +385,7 @@ describe("MCP computer tools", () => {
     expect(names).toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_disk", "polpo_egress_status", ...IMAGE_READS]);
     const admin = await mcp(["polpo:admin"]);
     expect(((await admin.rpc("tools/list")).tools as Array<{ name: string }>).map((x) => x.name))
-      .toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_webhooks", "polpo_computer_save", "polpo_computer_control", "polpo_computer_disk", "polpo_computer_disk_clean", "polpo_computer_exec", "polpo_egress_status", "polpo_computer_desktop", "polpo_computer_takeover", "polpo_computer_release", "polpo_computer_delete",
+      .toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_webhooks", "polpo_computer_save", "polpo_computer_control", "polpo_computer_disk", "polpo_computer_disk_clean", "polpo_computer_exec", "polpo_egress_status", "polpo_computer_desktop", "polpo_computer_takeover", "polpo_computer_release", "polpo_computer_delete", "polpo_computer_files", "polpo_computer_file_manage", "polpo_computer_screenshot", "polpo_computer_input", "polpo_computer_ssh", "polpo_computer_terminals",
         "polpo_computer_images_list", "polpo_computer_image_get", "polpo_computer_image_save", "polpo_computer_image_publish", "polpo_computer_image_versions", "polpo_computer_image_diff",
         "polpo_computer_image_rollback", "polpo_computer_image_build", "polpo_computer_image_builds", "polpo_computer_image_delete", "polpo_computer_image_show"]);
   });

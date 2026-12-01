@@ -126,6 +126,8 @@ export interface TailnetEgressRef {
   /** The proxy behind the tailnet. */
   proxyHost: string;
   proxyPort: number;
+  /** Tailscale SSH is on for this node (settings.computers[].ssh.enabled): every `tailscale up` keeps it. */
+  ssh?: boolean;
 }
 
 /** A DNS label from free text: lowercase letters, digits and -. */
@@ -147,7 +149,7 @@ export function tailnetHostname(prefix: string | undefined, instance: string | u
  * Tailscale not set up, or a proxy remote computers cannot use: see remoteEgressProblem).
  */
 export function tailnetEgressFor(
-  computer: { id: string; kind: string; egress?: string } | undefined,
+  computer: { id: string; kind: string; egress?: string; ssh?: { enabled?: boolean } } | undefined,
   settings: { tailscale?: unknown; egressProxies?: Record<string, string> } | undefined,
   instance?: string,
 ): { name: string; url: string; tailnet: TailnetEgressRef } | undefined {
@@ -166,6 +168,7 @@ export function tailnetEgressFor(
       authKey: ts.authKey,
       proxyHost: ep.host,
       proxyPort: ep.port,
+      ...(computer.ssh?.enabled === true ? { ssh: true } : {}),
     },
   };
 }

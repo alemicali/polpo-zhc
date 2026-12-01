@@ -18,6 +18,7 @@ import { registerHarnessTools } from "../server/mcp-server/harnesses.js";
 import { registerEngineTools } from "../server/mcp-server/engines.js";
 import { registerSetupTools } from "../server/mcp-server/setup.js";
 import { registerComputerTools } from "../server/mcp-server/computers.js";
+import { registerComputerOperatorTools } from "../server/mcp-server/computer-operator.js";
 import { registerComputerImageTools } from "../server/mcp-server/computer-images.js";
 import { registerWaBusinessTools } from "../server/mcp-server/whatsapp-business.js";
 import { registerConnectorTools } from "../server/mcp-server/connectors.js";
@@ -108,6 +109,13 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_computer_desktop", name: "computer_desktop", group: "computers" },
   { mcp: "polpo_computer_takeover", name: "computer_takeover", group: "computers" },
   { mcp: "polpo_computer_release", name: "computer_release", group: "computers" },
+  // Operator control: files, desktop screenshot and input, SSH through the tailnet, terminals
+  { mcp: "polpo_computer_files", name: "computer_files", group: "computers" },
+  { mcp: "polpo_computer_file_manage", name: "computer_file_manage", group: "computers" },
+  { mcp: "polpo_computer_screenshot", name: "computer_screenshot", group: "computers" },
+  { mcp: "polpo_computer_input", name: "computer_input", group: "computers" },
+  { mcp: "polpo_computer_ssh", name: "computer_ssh", group: "computers" },
+  { mcp: "polpo_computer_terminals", name: "computer_terminals", group: "computers" },
   // its disk without SSH: what fills it, a safe clean, one command (admins: Polpo is)
   { mcp: "polpo_computer_disk", name: "computer_disk", group: "computers" },
   { mcp: "polpo_computer_disk_clean", name: "computer_disk_clean", group: "computers" },
@@ -508,7 +516,7 @@ function capture(): Map<string, Captured> {
     if (wanted.has(name)) out.set(name, { spec: spec as unknown as ToolSpec<z.ZodRawShape>, handler: handler as unknown as Captured["handler"] });
   };
   for (const register of [
-    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerComputerTools, registerComputerImageTools, registerConfigTools,
+    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerComputerTools, registerComputerOperatorTools, registerComputerImageTools, registerConfigTools,
     registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools, registerCostTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,

@@ -26,6 +26,16 @@ type Props = {
    * the server falls back to its baked-in default for the agent kind. */
   agentCommand?: string;
   onConnectionChange: (state: ConnectionState) => void;
+  /**
+   * Another terminal WebSocket (default "/ws/terminal"), e.g. a computer's operator terminal
+   * (/api/v1/computers/:id/terminal/ws). When set, only session, cols, rows, revision, extraParams
+   * and api_key are sent (no cwd or agent params).
+   */
+  wsPath?: string;
+  /** Extra query params for the WebSocket (with wsPath), e.g. { force: "1" }. */
+  extraParams?: Record<string, string>;
+  /** The WebSocket closed: its close code and reason (e.g. 4409 from the computer terminal). */
+  onClose?: (code: number, reason: string) => void;
 };
 
 /**
@@ -35,7 +45,7 @@ type Props = {
  * websocket URL is keyed off `sessionId + revision` so the server can replay
  * the scrollback buffer when we reconnect (see `/ws/terminal` handler).
  */
-export function TerminalSession({ sessionId, revision, cwd, active, agent, agentSessionId, agentCommand, cliAccount, harnessAgent, onConnectionChange }: Props) {
+export function TerminalSession({ sessionId, revision, cwd, active, agent, agentSessionId, agentCommand, cliAccount, harnessAgent, onConnectionChange, wsPath, extraParams, onClose }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -48,6 +58,9 @@ export function TerminalSession({ sessionId, revision, cwd, active, agent, agent
   const ready = readyKey === instanceKey;
   const onConnRef = useRef(onConnectionChange);
   useEffect(() => { onConnRef.current = onConnectionChange; }, [onConnectionChange]);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  const extraKey = extraParams ? JSON.stringify(extraParams) : "";
 
   // Mount the xterm instance once per (sessionId, revision). Bumping the
   // revision tears down the terminal and reconnects, which the server treats
@@ -96,6 +109,16 @@ export function TerminalSession({ sessionId, revision, cwd, active, agent, agent
   }, [instanceKey]);
 
   const wsUrl = useMemo(() => {
+    if (wsPath) {
+      const url = new URL(websocketUrl(wsPath));
+      url.searchParams.set("session", sessionId);
+      url.searchParams.set("cols", "100");
+      url.searchParams.set("rows", "30");
+      url.searchParams.set("revision", String(revision));
+      if (extraKey) for (const [k, v] of Object.entries(JSON.parse(extraKey) as Record<string, string>)) url.searchParams.set(k, v);
+      if (config.apiKey) url.searchParams.set("api_key", config.apiKey);
+      return url.toString();
+    }
     const url = new URL(websocketUrl("/ws/terminal"));
     url.searchParams.set("session_id", sessionId);
     url.searchParams.set("cwd", cwd || ".");
@@ -109,7 +132,7 @@ export function TerminalSession({ sessionId, revision, cwd, active, agent, agent
     if (harnessAgent) url.searchParams.set("harness_agent", harnessAgent);
     if (config.apiKey) url.searchParams.set("api_key", config.apiKey);
     return url.toString();
-  }, [agent, agentSessionId, agentCommand, cliAccount, harnessAgent, cwd, sessionId, revision]);
+  }, [agent, agentSessionId, agentCommand, cliAccount, harnessAgent, cwd, sessionId, revision, wsPath, extraKey]);
 
   // WebSocket lifecycle — opens once xterm is ready, sends input + resize,
   // pipes pty output into the terminal.
@@ -143,7 +166,10 @@ export function TerminalSession({ sessionId, revision, cwd, active, agent, agent
       const payload = typeof event.data === "string" ? event.data : new Uint8Array(event.data);
       term.write(payload);
     });
-    ws.addEventListener("close", () => onConnRef.current("closed"));
+    ws.addEventListener("close", (event) => {
+      onConnRef.current("closed");
+      onCloseRef.current?.(event.code, event.reason);
+    });
     ws.addEventListener("error", () => onConnRef.current("error"));
 
     const dataDisposable = term.onData((data) => {

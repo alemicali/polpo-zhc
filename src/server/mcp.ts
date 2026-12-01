@@ -40,6 +40,7 @@ import { registerMcpServerTools } from "./mcp-server/mcp-servers.js";
 import { registerChannelTools, registerVaultTools } from "./mcp-server/channels.js";
 import { registerAppTools } from "./mcp-server/apps.js";
 import { registerComputerTools } from "./mcp-server/computers.js";
+import { registerComputerOperatorTools } from "./mcp-server/computer-operator.js";
 import { registerWaBusinessTools } from "./mcp-server/whatsapp-business.js";
 import { registerWabizCards } from "./mcp-server/wabiz-cards.js";
 import { registerHarnessTools } from "./mcp-server/harnesses.js";
@@ -124,6 +125,7 @@ const declareAll: Declare = (tool, app, deps) => {
   registerVaultTools(tool, deps);
   registerAppTools(tool, deps);
   registerComputerTools(tool, deps);
+  registerComputerOperatorTools(tool, deps);
   registerComputerImageTools(tool, deps);
   registerComputerImageCards(app, deps);
   registerWaBusinessTools(tool, deps);

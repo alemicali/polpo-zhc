@@ -80,6 +80,7 @@ import { computerControlStore } from "../sandbox/computer-control.js";
 import { computerDesktopsFor } from "../sandbox/desktop.js";
 import { harnessUsageByTask } from "@polpo-ai/core/task-cost";
 import { computerRoutes, egressRoutes, type ComputerRouteDeps } from "./routes/computers.js";
+import { computerOperatorRoutes } from "./routes/computer-operator.js";
 import { computerImageRoutes } from "./routes/computer-images.js";
 import { engineRoutes } from "./routes/engines.js";
 import { EngineConfigError } from "./engine-config.js";
@@ -2300,6 +2301,19 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       ? computerImageInfo(o.getPolpoDir(), computer.imageRef, computerImageTarget(computer.kind, o.getConfig()?.settings?.sandbox?.providers?.daytona?.api as string | undefined))
       : undefined,
   };
+  // operator control: files, computer use, SSH through the tailnet, terminals (docs/computers.mdx)
+  authed.route("/computers", computerOperatorRoutes({
+    computers: computerDeps.computers, settings: computerDeps.settings, manager: computerDeps.manager, save: computerDeps.save, emit: computerDeps.emit,
+    takeover: computerDeps.takeover, member: computerDeps.member, actor: (c) => requestAuthor(c), instance: computerDeps.instance,
+    vault: () => o.getVaultStore() ?? undefined,
+    // an agent never operates a computer; an MCP client needs polpo:computers (or polpo:admin)
+    isOperator: (c) => {
+      if (!isTrustedApiCall(c.req.header(TRUSTED_API_CALL_HEADER))) return true;
+      const origin = currentEventOrigin();
+      if (origin?.source === "agent") return false;
+      return !origin?.scopes || ["polpo:computers", "polpo:admin", "polpo"].some((s) => origin.scopes!.includes(s));
+    },
+  }));
   authed.route("/computers", computerRoutes(computerDeps));
   // Computer images: the versioned registry of ready-made machine images, built per provider (docs/computer-images.md)
   authed.route("/computer-images", computerImageRoutes({
