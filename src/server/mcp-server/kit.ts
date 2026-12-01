@@ -144,6 +144,7 @@ export const SCOPES = {
   "polpo:connectors": { label: "Connectors", description: "Add, change, connect, disconnect and remove connectors (the services agents use)" },
   "polpo:computers": { label: "Computers", description: "Create, start, stop, reset and delete computers (they may cost money)" },
   "polpo:vault": { label: "Vault", description: "See the names of vault entries (never their values), generate logins and delete entries" },
+  "polpo:external": { label: "External worker", description: "List, claim, heartbeat, complete and release the tasks of external agents (an outside worker's key: /api/v1/external and its MCP tools); work holds it too" },
   "polpo:admin": { label: "Admin", description: "Change the instance itself: agents and teams, settings and branding, data sources and who may use them, skills, channels and their rules, learning, the read-only REST fallback; includes every scope above" },
 } as const;
 
@@ -154,7 +155,7 @@ export const DEFAULT_SCOPES: PolpoScope[] = ["polpo:read", "polpo:work"];
 /** The old all-in-one scope: still accepted (it means every scope), never issued by the consent unless asked for. */
 export const UMBRELLA_SCOPE = "polpo";
 /** The area scopes: one capability each, on top of work or alone. */
-export const AREA_SCOPES: PolpoScope[] = ["polpo:files", "polpo:messages", "polpo:connectors", "polpo:computers", "polpo:vault"];
+export const AREA_SCOPES: PolpoScope[] = ["polpo:files", "polpo:messages", "polpo:connectors", "polpo:computers", "polpo:vault", "polpo:external"];
 
 /**
  * Scopes from a list or a space/comma-separated string: known ones, in order, read added when any
@@ -196,6 +197,8 @@ export function scopeFor(toolset: ToolsetName, annotations: ToolAnnotations): Po
 export function hasScope(principal: Pick<McpPrincipal, "scopes">, scope: string): boolean {
   const s = new Set(principal.scopes);
   if (s.has(UMBRELLA_SCOPE) || s.has("polpo:admin") || s.has(scope)) return true;
+  // work runs tasks: it may do an external agent's work too
+  if (scope === "polpo:external" && s.has("polpo:work")) return true;
   if (scope === "polpo:read") return [...s].some((x) => x.startsWith("polpo:"));
   return false;
 }

@@ -54,6 +54,7 @@ import {
   Pause,
   Play,
   Hourglass,
+  UserRoundCog,
 } from "lucide-react";
 import {
   Collapsible,
@@ -178,6 +179,8 @@ const TaskRow = memo(function TaskRow({
 
       {/* Paused: who and why in the tooltip */}
       {task.status === "paused" && <PausedBadge task={task} />}
+      {/* An external agent's task claimed by an outside worker: who and since when */}
+      <ExternalClaimBadge task={task} />
 
       {/* Waiting for a free slot: its agent's, its computer's or the instance's cap */}
       {taskQueueOf(task) && <QueuedBadge task={task} />}
@@ -359,6 +362,27 @@ function QueuedBadge({ task }: { task: Task }) {
         </span>
       </TooltipTrigger>
       <TooltipContent className="text-xs max-w-xs"><span className="first-letter:uppercase block">{taskQueueText(q)}</span>{taskQueueHint(q)}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+// ── External claim badge (an outside worker has the task) ──
+
+function ExternalClaimBadge({ task }: { task: Task }) {
+  const claim = task.externalClaim;
+  if (!claim || task.status !== "in_progress") return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span data-testid="task-external-claim-badge" className="inline-flex items-center gap-0.5 rounded-sm bg-info/15 text-info px-1.5 py-0.5 text-micro font-semibold leading-none shrink-0 max-w-[200px] truncate">
+          <UserRoundCog className="h-2.5 w-2.5 shrink-0" />
+          {claim.worker ?? "External"}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="text-xs max-w-xs">
+        Claimed by {claim.worker ?? "an external worker"} {formatDistanceToNow(new Date(claim.claimedAt), { addSuffix: true })}
+        {claim.heartbeatAt ? ` · last heartbeat ${formatDistanceToNow(new Date(claim.heartbeatAt), { addSuffix: true })}` : ""}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -591,6 +615,7 @@ const TaskCard = memo(function TaskCard({
               </span>
             )}
             {task.status === "paused" && <PausedBadge task={task} />}
+            <ExternalClaimBadge task={task} />
             {fields.deps && isBlocked && unresolvedDeps.map((depId) => {
               const dep = allTasks?.find(t => t.id === depId);
               return (

@@ -63,6 +63,8 @@ const totalsSchema = z.object({
   subscription: z.object({ tokens: z.number(), listUsd: z.number(), entries: z.number() }),
   unpriced: z.object({ tokens: z.number(), entries: z.number() }).openapi({ description: "Metered entries without a known price (in tokens and entries, $0 in the spend): cost unknown" }),
   computeEstimateUsd: z.number(), entries: z.number(),
+  externalWorkers: z.object({ actualUsd: z.number(), equivalentUsd: z.number(), tokens: z.number(), entries: z.number() }).optional()
+    .openapi({ description: "Runs of external agents' workers (in the totals above): what they actually cost and their pay-as-you-go equivalent" }),
 });
 const providerTotalsSchema = z.object({
   meteredUsd: z.number(), tokens: z.number(), subscriptionTokens: z.number(), subscriptionListUsd: z.number(), subscriptionEntries: z.number(),

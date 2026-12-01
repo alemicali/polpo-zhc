@@ -56,7 +56,7 @@ describe("the scope model", () => {
     expect(normalizeScopes("polpo")).toEqual(ALL_SCOPES);
     expect(normalizeScopes("")).toEqual([]);
     expect(normalizeScopes(["offline_access"])).toEqual([]);
-    expect(ALL_SCOPES.length).toBeLessThanOrEqual(8);
+    expect(ALL_SCOPES.length).toBeLessThanOrEqual(9);
     expect(DEFAULT_SCOPES).toEqual(["polpo:read", "polpo:work"]);
   });
 
@@ -82,7 +82,11 @@ describe("the scope model", () => {
       const adminReads = ["polpo_members_list", "polpo_mcp_access_list", "polpo_channel_peers", "polpo_peer_presence", "polpo_whatsapp_login_wait"];
       // and a computer's own disk and screen (operator control): polpo:computers
       const computerReads = ["polpo_computer_files", "polpo_computer_screenshot"];
-      if (t.readOnly && t.toolset !== "vault" && t.toolset !== "admin") expect(t.scope, t.name).toBe(adminReads.includes(t.name) ? "polpo:admin" : computerReads.includes(t.name) ? "polpo:computers" : "polpo:read");
+      // and an outside worker's view of external agents' tasks: polpo:external (work holds it)
+      const externalReads = ["polpo_external_tasks", "polpo_external_task_get"];
+      if (t.readOnly && t.toolset !== "vault" && t.toolset !== "admin") {
+        expect(t.scope, t.name).toBe(adminReads.includes(t.name) ? "polpo:admin" : computerReads.includes(t.name) ? "polpo:computers" : externalReads.includes(t.name) ? "polpo:external" : "polpo:read");
+      }
     }
     expect(by).toMatchObject({
       polpo_file_read: "polpo:read", polpo_file_write: "polpo:files", polpo_file_manage: "polpo:files",

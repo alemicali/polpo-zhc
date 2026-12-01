@@ -159,6 +159,7 @@ export const COST_PROVIDER_LABELS: Record<string, string> = {
   gateway: "Custom gateway",
   openrouter: "OpenRouter",
   "google-places": "Google Places",
+  external: "External workers",
 };
 
 /** "amazon-bedrock" → "Amazon Bedrock"; unknown ids as they are; none → "(unknown provider)". */
@@ -203,6 +204,8 @@ const isWorkersAi = (model: string | undefined, costSource: string | undefined) 
  */
 export function costProviderOf(run: { engine?: string; model?: string; auth?: { kind: string; provider?: string }; cost?: { costSource?: string } }): string | undefined {
   const engine = run.engine ?? "polpo";
+  // an external agent's worker: billed wherever it runs, grouped under "external"
+  if (engine === "external") return "external";
   if (CLI_PROVIDERS[engine]) return CLI_PROVIDERS[engine];
   if (isWorkersAi(run.model, run.cost?.costSource)) return "cloudflare-workers-ai";
   if (engine === "polpo") return modelProviderOf(run.model);
@@ -220,6 +223,8 @@ export function costProviderOf(run: { engine?: string; model?: string; auth?: { 
 
 /** A run or a chat turn paid by a personal plan (nothing billed to Polpo). */
 export function isSubscriptionRun(run: Pick<CostRunInput, "engine" | "cost"> & { model?: string; auth?: { kind: string } }): boolean {
+  // an external worker that reported no actual cost (a plan pays for it): its tokens are shown at their pay-as-you-go equivalent
+  if (run.engine === "external") return !(fin(run.cost?.harnessUsd) > 0) && (fin(run.cost?.tokens) + fin(run.cost?.cachedTokens) > 0 || fin(run.cost?.equivalentUsd) > 0);
   if (run.cost?.costSource === "subscription" || run.auth?.kind === "subscription" || run.engine === "claude-cli" || run.engine === "codex-cli") return true;
   // Polpo's engine on a plan signed in with OAuth ("openai-codex:gpt-…")
   const p = (run.engine ?? "polpo") === "polpo" ? modelProviderOf(run.model) : undefined;
@@ -247,13 +252,16 @@ export function runCostEntries(tasks: CostTaskInput[], opts: RunEntryOptions = {
       const usd = runUsd(run);
       const tokens = fin(run.cost?.tokens);
       const engine = run.engine ?? "polpo";
-      if (usd === undefined && tokens === 0) continue;
+      const external = engine === "external";
+      if (usd === undefined && tokens === 0 && !(external && fin(run.cost?.equivalentUsd) > 0)) continue;
       const sub = isSubscriptionRun(run);
-      if (engine !== "polpo") { harnessUsd += fin(run.cost?.harnessUsd); harnessTokens += tokens; lastHarness = run; }
-      const listUsd = sub ? (usd !== undefined && usd > 0 ? roundUsd(usd) : estimateListUsd(tokens, opts.listPrice?.(run.model, engine), opts.inputShare)) : undefined;
+      if (engine !== "polpo" && !external) { harnessUsd += fin(run.cost?.harnessUsd); harnessTokens += tokens; lastHarness = run; }
+      // an external run carries its own pay-as-you-go equivalent (reported, or estimated when it was recorded)
+      const listUsd = external && run.cost?.equivalentUsd !== undefined ? roundUsd(run.cost.equivalentUsd)
+        : sub ? (usd !== undefined && usd > 0 ? roundUsd(usd) : estimateListUsd(tokens, opts.listPrice?.(run.model, engine), opts.inputShare)) : undefined;
       const provider = costProviderOf(run);
-      // tokens without a price: the cost is unknown, not $0
-      const unpriced = !sub && tokens > 0 && !(usd !== undefined && usd > 0);
+      // tokens without a price: the cost is unknown, not $0 (an external worker's reported cost is known)
+      const unpriced = !sub && !external && tokens > 0 && !(usd !== undefined && usd > 0);
       out.push({
         at: run.endedAt ?? run.startedAt, kind: "run", billing: sub ? "subscription" : "metered",
         usd: sub ? 0 : roundUsd(usd ?? 0), ...(listUsd !== undefined ? { listUsd } : {}), tokens,
@@ -934,6 +942,11 @@ export interface CostTotals {
   /** Compute estimate (uptime × rate), shown apart. */
   computeEstimateUsd: number;
   entries: number;
+  /**
+   * Runs of external agents' workers (engine "external", in the totals above as metered or
+   * subscription): what they actually cost and their pay-as-you-go equivalent.
+   */
+  externalWorkers: { actualUsd: number; equivalentUsd: number; tokens: number; entries: number };
 }
 
 export interface CostDay {
@@ -981,10 +994,17 @@ export interface CostSummary {
 const emptyTotals = (): CostTotals => ({
   meteredUsd: 0, runsUsd: 0, chatUsd: 0, mediaUsd: 0, externalUsd: 0, estimatedUsd: 0, tokens: 0,
   subscription: { tokens: 0, listUsd: 0, entries: 0 }, unpriced: { tokens: 0, entries: 0 }, computeEstimateUsd: 0, entries: 0,
+  externalWorkers: { actualUsd: 0, equivalentUsd: 0, tokens: 0, entries: 0 },
 });
 
 function addEntry(t: CostTotals, e: CostEntry): void {
   t.entries++;
+  if (e.kind === "run" && e.engine === "external") {
+    t.externalWorkers.actualUsd += e.usd;
+    t.externalWorkers.equivalentUsd += e.listUsd ?? e.usd;
+    t.externalWorkers.tokens += e.tokens;
+    t.externalWorkers.entries++;
+  }
   if (e.billing === "subscription") {
     t.subscription.tokens += e.tokens;
     t.subscription.listUsd += e.listUsd ?? 0;
@@ -1006,6 +1026,7 @@ function roundTotals(t: CostTotals): CostTotals {
     ...t, meteredUsd: roundUsd(t.meteredUsd), runsUsd: roundUsd(t.runsUsd), chatUsd: roundUsd(t.chatUsd), mediaUsd: roundUsd(t.mediaUsd),
     externalUsd: roundUsd(t.externalUsd), estimatedUsd: roundUsd(t.estimatedUsd), computeEstimateUsd: roundUsd(t.computeEstimateUsd),
     subscription: { ...t.subscription, listUsd: roundUsd(t.subscription.listUsd) }, unpriced: { ...t.unpriced },
+    externalWorkers: { ...t.externalWorkers, actualUsd: roundUsd(t.externalWorkers.actualUsd), equivalentUsd: roundUsd(t.externalWorkers.equivalentUsd) },
   };
 }
 
@@ -1297,6 +1318,7 @@ export function describeCostSummary(s: CostSummary): string {
       + ` · ${t.tokens.toLocaleString("en-US")} tokens`,
   ];
   if (t.subscription.entries) lines.push(`subscriptions (not billed): ${t.subscription.tokens.toLocaleString("en-US")} tokens ≈ ${costUsdText(t.subscription.listUsd)} at list price (estimate)`);
+  if (t.externalWorkers?.entries) lines.push(`external workers: ${t.externalWorkers.entries} run${t.externalWorkers.entries === 1 ? "" : "s"}, ${t.externalWorkers.tokens.toLocaleString("en-US")} tokens · actual ${costUsdText(t.externalWorkers.actualUsd)} · pay-as-you-go equivalent ${costUsdText(t.externalWorkers.equivalentUsd)}`);
   if (t.unpriced?.entries) lines.push(`unpriced: ${t.unpriced.tokens.toLocaleString("en-US")} tokens without a known price (cost unknown, not $0)`);
   if (s.computers.length) lines.push(`compute (estimate): ${costUsdText(t.computeEstimateUsd)} — ${s.computers.map((c) => `${c.name} ${c.hours} h × ${costUsdText(c.ratePerHourUsd)}/h`).join(", ")}`);
   if (s.budget) lines.push(`monthly budget ${s.budget.period}: ${costUsdText(s.budget.spentUsd)} of ${costUsdText(s.budget.budgetUsd)} (${Math.round(s.budget.used * 100)}%)${s.budget.over ? " · OVER BUDGET" : ""}`);

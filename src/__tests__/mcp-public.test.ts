@@ -321,7 +321,8 @@ describe("the admin toolset", () => {
     const widened = await callAs(`Bearer ${MCP_KEY}`, "tools/list", {}, "/mcp?toolsets=admin,tasks");
     const widenedNames = (widened.tools as Array<{ name: string }>).map((t) => t.name);
     expect(widenedNames.length).toBeGreaterThan(0);
-    expect(widenedNames.every((n) => n.startsWith("polpo_task"))).toBe(true); // tasks only: admin is not configured
+    // tasks only (the external agents' work tools are in the tasks toolset): admin is not configured
+    expect(widenedNames.every((n) => n.startsWith("polpo_task") || n.startsWith("polpo_external_"))).toBe(true);
   });
 });
 

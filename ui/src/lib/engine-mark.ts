@@ -74,6 +74,7 @@ const RUNTIMES: Record<EngineKind, (product: string, id: EngineId) => string> = 
   polpo: () => "Polpo's built-in agent loop (any provider)",
   harness: (product) => `${product} in the Vercel AI SDK harness`,
   cli: (_p, id) => `the official \`${id === "codex-cli" ? "codex" : "claude"}\` program`,
+  external: () => "outside Polpo: a worker claims and completes its tasks through the API",
 };
 
 /** "API key · anthropic", "Bedrock · us-east-1", "personal plan · work account", "model gateway · LiteLLM". */

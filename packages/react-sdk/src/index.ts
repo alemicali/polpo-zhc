@@ -39,6 +39,8 @@ export { useDecide, useDecisions, useDecisionNodes } from "./hooks/use-decisions
 export type { UseDecideReturn, UseDecisionsReturn } from "./hooks/use-decisions.js";
 export { useCostSummary, useCostBreakdown, useCostsByProvider, useExternalCosts, useCostBudget } from "./hooks/use-costs.js";
 export type { UseCostSummaryReturn, UseCostBreakdownReturn, UseCostsByProviderReturn, UseExternalCostsReturn, UseCostBudgetReturn } from "./hooks/use-costs.js";
+export { useExternalTasks, useExternalAgents } from "./hooks/use-external-work.js";
+export type { UseExternalTasksReturn, UseExternalAgentsReturn } from "./hooks/use-external-work.js";
 export { useGenerateImage, useMediaLog } from "./hooks/use-media.js";
 export type { UseGenerateImageReturn, UseMediaLogReturn } from "./hooks/use-media.js";
 export { useCodingChats, useCodingChat } from "./hooks/use-coding-chats.js";
@@ -230,6 +232,12 @@ export type {
   TaskRateLimit,
   TaskQueueReason,
   TaskQueueFullComputer,
+  ExternalClaim,
+  ExternalTask,
+  ExternalAgentSummary,
+  ExternalOutcomeInput,
+  ExternalUsageInput,
+  ExternalCompleteRequest,
   ResumeTaskResult,
   TaskRunEngine,
   AgentCliEngine,

@@ -104,7 +104,8 @@ export function normalizeTaskEngineOverride(value: unknown, top = true): TaskEng
 /** The engine an agent runs on. */
 export function taskEngineKind(agent: { engine?: unknown } | undefined): TaskEngineKind {
   const e = agent?.engine;
-  if (e === undefined || e === null || e === "" || e === "polpo") return "polpo";
+  // an external agent's worker picks its own engine: the override is only recorded (model as given)
+  if (e === undefined || e === null || e === "" || e === "polpo" || e === "external") return "polpo";
   return isCliEngineInput(e) ? "cli" : "harness";
 }
 

@@ -53,6 +53,11 @@ import type {
   GenerateVaultLoginRequest,
   GenerateVaultLoginResult,
   Task,
+  ExternalTask,
+  ExternalAgentSummary,
+  ExternalClaim,
+  ExternalCompleteRequest,
+  TaskRunContext,
   Mission,
   AgentConfig,
   AgentProcess,
@@ -714,6 +719,47 @@ export class PolpoClient {
   /** Resume a paused task, with an optional message for its agent. */
   resumeTask(taskId: string, req: { message?: string } = {}): Promise<ResumeTaskResult> {
     return this.post<ResumeTaskResult>(`/tasks/${taskId}/resume`, req);
+  }
+
+  // ── External agents: the outside worker's API (/external) ──
+
+  /** The team's external agents (Polpo never runs their tasks), with their claimable, waiting and claimed counts. */
+  listExternalAgents(): Promise<ExternalAgentSummary[]> {
+    return this.get<ExternalAgentSummary[]>("/external/agents");
+  }
+
+  /** External agents' tasks by state (default claimable: pending and ready), highest priority then oldest first. */
+  listExternalTasks(query: { agent?: string; state?: ExternalTask["state"] | "all" } = {}): Promise<ExternalTask[]> {
+    const q = new URLSearchParams();
+    if (query.agent) q.set("agent", query.agent);
+    if (query.state) q.set("state", query.state);
+    const s = q.toString();
+    return this.get<ExternalTask[]>(`/external/tasks${s ? `?${s}` : ""}`);
+  }
+
+  /** One external task with what the worker needs (description, expected outcomes, its dependencies' results). */
+  getExternalTask(taskId: string): Promise<ExternalTask> {
+    return this.get<ExternalTask>(`/external/tasks/${encodeURIComponent(taskId)}`);
+  }
+
+  /** Claim a claimable external task: in progress, the worker recorded; keep the claimId. */
+  claimExternalTask(taskId: string, req: { worker?: string; note?: string } = {}): Promise<{ claimId: string; task: ExternalTask }> {
+    return this.post<{ claimId: string; task: ExternalTask }>(`/external/tasks/${encodeURIComponent(taskId)}/claim`, req);
+  }
+
+  /** Still working on a claimed task (optional), with a progress note. */
+  heartbeatExternalTask(taskId: string, req: { claimId?: string; worker?: string; note?: string }): Promise<ExternalClaim> {
+    return this.post<ExternalClaim>(`/external/tasks/${encodeURIComponent(taskId)}/heartbeat`, req);
+  }
+
+  /** Complete a claimed task with its result, outcomes and usage: recorded as the task's run, then assessed. */
+  completeExternalTask(taskId: string, req: ExternalCompleteRequest): Promise<{ run: TaskRunContext }> {
+    return this.post<{ run: TaskRunContext }>(`/external/tasks/${encodeURIComponent(taskId)}/complete`, req);
+  }
+
+  /** Give back an unfinished claim: the task is pending (claimable) again. */
+  releaseExternalTask(taskId: string, req: { claimId?: string; worker?: string; reason?: string }): Promise<ExternalTask> {
+    return this.post<ExternalTask>(`/external/tasks/${encodeURIComponent(taskId)}/release`, req);
   }
 
   sendTaskDirection(taskId: string, req: SendTaskDirectionRequest): Promise<SendTaskDirectionResult> {

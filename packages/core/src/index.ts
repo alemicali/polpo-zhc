@@ -41,6 +41,7 @@ export * from "./error-action.js";
 export * from "./dependency-results.js";
 export * from "./task-failure.js";
 export * from "./rate-limit.js";
+export * from "./external-agents.js";
 export * from "./task-tool-scope.js";
 export * from "./task-engine-override.js";
 export * from "./task-engine-override-check.js";

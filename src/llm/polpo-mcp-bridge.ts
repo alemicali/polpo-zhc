@@ -34,6 +34,7 @@ import { registerTriggerTools } from "../server/mcp-server/triggers.js";
 import { registerDecisionTools } from "../server/mcp-server/decisions.js";
 import { registerMediaTools } from "../server/mcp-server/media.js";
 import { registerCostTools } from "../server/mcp-server/costs.js";
+import { registerExternalWorkTools } from "../server/mcp-server/external.js";
 import { registerCodingTools } from "../server/mcp-server/coding.js";
 import { registerMissionTools } from "../server/mcp-server/missions.js";
 import { registerDataTools } from "../server/mcp-server/data.js";
@@ -251,6 +252,13 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_costs_budget_get", name: "costs_budget_get", group: "costs" },
   { mcp: "polpo_costs_budget_set", name: "costs_budget_set", group: "costs" },
   { mcp: "polpo_costs_settings_update", name: "costs_settings_update", group: "costs" },
+  // External agents' work: Polpo can list, claim and complete an external agent's task too (a person asks it to)
+  { mcp: "polpo_external_tasks", name: "external_tasks", group: "external-work" },
+  { mcp: "polpo_external_task_get", name: "external_task_get", group: "external-work" },
+  { mcp: "polpo_external_claim", name: "external_claim", group: "external-work" },
+  { mcp: "polpo_external_heartbeat", name: "external_heartbeat", group: "external-work" },
+  { mcp: "polpo_external_complete", name: "external_complete", group: "external-work" },
+  { mcp: "polpo_external_release", name: "external_release", group: "external-work" },
   // Coding chats: Claude Code / Codex sessions in a worktree on the person's own CLI account
   { mcp: "polpo_coding_chats_list", name: "coding_chats_list", group: "coding" },
   { mcp: "polpo_coding_chat_get", name: "coding_chat_get", group: "coding" },
@@ -517,7 +525,7 @@ function capture(): Map<string, Captured> {
   };
   for (const register of [
     registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerComputerTools, registerComputerOperatorTools, registerComputerImageTools, registerConfigTools,
-    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools, registerCostTools,
+    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools, registerCostTools, registerExternalWorkTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,
   ]) register(tool, deps);

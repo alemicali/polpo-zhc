@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-01-external-agents",
+    date: "2026-12-01",
+    kind: "new",
+    title: "Agenti esterni: task fatti fuori da Polpo, contati come quelli di ogni agente",
+    summary: "Un agente con motore «Lavoratore esterno» non viene eseguito da Polpo: un lavoratore esterno (un subagente Claude Code, uno script, una persona) prende i suoi task dall'API, li completa e il lavoro finisce nelle statistiche e nei costi come quello di ogni agente.",
+    body: [
+      "- **Agente esterno**: nella scheda **Computer** dell'agente, alla voce Motore, scegli **External worker (outside Polpo)**. Polpo non avvia mai i suoi task: quando uno è pronto resta **in attesa di un lavoratore esterno**.",
+      "- **Il lavoratore** usa l'API `/api/v1/external` (o gli strumenti MCP `polpo_external_*`): elenca i task disponibili, ne **prende** uno, manda un **heartbeat** se il lavoro è lungo, lo **completa** con risultato, outcome (testo, JSON, link, file) e consumo, oppure lo **rilascia** se non lo finisce.",
+      "- **Chiave dedicata**: dagli una chiave con lo scope `polpo:external` (Impostazioni → Accesso MCP): può fare solo questo, nient'altro dell'API.",
+      "- **Tutto come al solito**: dipendenze, missioni, checkpoint, quality gate, approvazioni e tentativi funzionano come per gli altri agenti, e puoi spostare un task tra un agente esterno e uno interno quando vuoi.",
+      "- **Costi**: ogni completamento diventa un'esecuzione del task con token, durata, **costo effettivo** (anche 0, per chi lavora con un abbonamento) ed **equivalente a consumo** (quanto costerebbe pagando le API). Li vedi sul task, nella scheda **External worker** dell'agente e nella pagina **Costi**, sotto il fornitore «External workers».",
+      "- Sulla pagina dell'agente vedi i task in attesa, quelli presi con chi li sta facendo e da quanto, e cosa blocca gli altri; nell'elenco dei task un'etichetta mostra chi ha preso il task.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli agenti", to: "/agents" },
+  },
+  {
     id: "2026-12-01-computer-concurrency-cap",
     date: "2026-12-01",
     kind: "new",

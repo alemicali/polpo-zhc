@@ -121,6 +121,16 @@ curl -X POST "$POLPO/api/v1/costs/external" -H "authorization: Bearer $KEY" -H "
 
 Each report emits `costs:reported`. A mistaken one is removed with `DELETE /api/v1/costs/external/{id}`.
 
+## External workers
+
+The runs of [external agents](external-agents.md) (engine `external`: an outside worker claims and
+completes their tasks) are priced from what the worker reports, under the provider **`external`**
+and the agent: `costUsd` is the actual cost (in the metered spend when above 0; a run that cost
+nothing, paid by a plan, counts like a subscription run), `equivalentCostUsd` — or the tokens at the
+model's list price — the pay-as-you-go equivalent. `GET /costs/summary` adds
+`totals.externalWorkers { actualUsd, equivalentUsd, tokens, entries }`; the Costs page shows both as
+tiles, the task's cost carries `equivalentUsd`.
+
 ## Budgets and alerts
 
 - **Monthly budget**: `settings.costs.monthlyBudgetUsd`, against this month's metered spend (local month).

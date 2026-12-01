@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { useAgentDetail } from "./agent-detail-context";
 import { responsibilityPriorityColors } from "@/lib/agent-meta";
 import { AgentCommunicationSection } from "./agent-communication-section";
+import { AgentExternalWorkCard } from "./agent-external-work-card";
 
 export function AgentOverviewTab() {
   const { state: { agent } } = useAgentDetail();
@@ -25,6 +26,8 @@ export function AgentOverviewTab() {
   return (
     <div>
       <div className="space-y-6 pr-4 pb-bottom-nav lg:pb-4">
+        {/* an external agent: the tasks waiting for its outside worker, the claims, what the runs took */}
+        <AgentExternalWorkCard />
 
         {/* About — a profile: the role as the headline, then who it is and how it talks */}
         <div>

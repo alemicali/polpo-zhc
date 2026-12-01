@@ -34,6 +34,8 @@ export interface CostTotals {
   /** Compute estimate (uptime × rate), not in meteredUsd. */
   computeEstimateUsd: number;
   entries: number;
+  /** Runs of external agents' workers (in the totals above): what they actually cost and their pay-as-you-go equivalent. */
+  externalWorkers?: { actualUsd: number; equivalentUsd: number; tokens: number; entries: number };
 }
 
 export interface CostDay {

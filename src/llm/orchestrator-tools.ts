@@ -1040,6 +1040,7 @@ async function execAgentDrive(polpo: Orchestrator, toolName: string, args: Recor
 /** An agent's engine: Polpo's own, or an official harness running inside its computer. */
 const agentEngineParam = Type.Optional(Type.Union([
   Type.Literal("polpo"),
+  Type.Literal("external"),
   Type.Object({
     harness: Type.Union([Type.Literal("claude-code"), Type.Literal("codex"), Type.Literal("opencode")], {
       description: "The official agent runtime: Claude Code, Codex or OpenCode (any model, open-weight ones included) — it must be enabled: harnesses_get / harnesses_update",
@@ -1064,7 +1065,8 @@ const agentEngineParam = Type.Optional(Type.Union([
     })),
   }),
 ], {
-  description: "Its engine: \"polpo\" (Polpo's own, the default) or { harness: \"claude-code\" | \"codex\" | \"opencode\", ... }: an official harness that runs the agent's TASKS "
+  description: "Its engine: \"polpo\" (Polpo's own, the default), \"external\" (Polpo never runs its tasks: an outside worker claims and completes them — external_tasks, external_claim, external_complete) "
+    + "or { harness: \"claude-code\" | \"codex\" | \"opencode\", ... }: an official harness that runs the agent's TASKS "
     + "inside its computer (a remote Daytona v2 computer set as defaultComputer, unless the harness settings allow this server). Credentials come from the "
     + "harness settings (harnesses_update: an API key, Bedrock or Vertex via a setup link; a Claude subscription is not allowed), never from here.",
 }));

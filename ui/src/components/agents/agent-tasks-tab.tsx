@@ -13,6 +13,7 @@ import { useAgentDetail } from "./agent-detail-context";
 import { taskStatusConfig } from "@/lib/agent-meta";
 import { notReachedOf, notReachedTooltip, taskDisplayStyle } from "@/lib/task-not-reached";
 import type { Task } from "@polpo-ai/react";
+import { AgentExternalWorkCard } from "./agent-external-work-card";
 
 // ── Task row ──
 
@@ -60,6 +61,7 @@ export function AgentTasksTab() {
   return (
     <div>
       <div className="space-y-4 pr-4 pb-bottom-nav lg:pb-4">
+        <AgentExternalWorkCard />
         {/* Task stats bar */}
         {taskStats.total > 0 && (
           <div className="flex items-center gap-4 flex-wrap">

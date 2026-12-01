@@ -316,8 +316,26 @@ export function harnessSettingsForEngine<H extends HarnessId>(
   return settings?.[engine.harness];
 }
 
-/** agent.engine: "polpo" (default), a harness, or the official CLI signed in with a person's account. */
-export type AgentEngine = "polpo" | AgentHarnessEngine | AgentCliEngine;
+/**
+ * agent.engine: "polpo" (default), a harness, the official CLI signed in with a person's account,
+ * or "external": Polpo never runs the agent's tasks, an outside worker claims and completes them
+ * through the API (external-agents.ts).
+ */
+export type AgentEngine = "polpo" | "external" | AgentHarnessEngine | AgentCliEngine;
+
+/** agent.engine "external": an outside worker does the agent's tasks (external-agents.ts). */
+export function isExternalEngine(engine: unknown): engine is "external" {
+  return engine === "external";
+}
+
+/**
+ * agent.engine as it is saved: undefined for "polpo" (the default), "external", a harness or a CLI
+ * engine; an error naming the field otherwise. parseAgentEngine is the runnable engines only.
+ */
+export function parseAgentEngineSetting(raw: unknown, where = "engine"): AgentHarnessEngine | AgentCliEngine | "external" | undefined {
+  if (typeof raw === "string" && raw.trim().toLowerCase() === "external") return "external";
+  return parseAgentEngine(raw, where);
+}
 
 export class HarnessConfigError extends Error {
   constructor(message: string) { super(message); this.name = "HarnessConfigError"; }
@@ -802,7 +820,7 @@ export function parseAgentEngine(raw: unknown, where = "engine"): AgentHarnessEn
   }
   if (typeof raw === "string") {
     if ((HARNESS_IDS as string[]).includes(raw)) return { harness: raw as HarnessId };
-    throw new HarnessConfigError(`${where} must be "polpo" or { harness: ${HARNESS_IDS.map((h) => `"${h}"`).join(" | ")}, model?, permissionMode?, effort?, maxBudgetUsd?, credentialRef? }`);
+    throw new HarnessConfigError(`${where} must be "polpo", "external" or { harness: ${HARNESS_IDS.map((h) => `"${h}"`).join(" | ")}, model?, permissionMode?, effort?, maxBudgetUsd?, credentialRef? }`);
   }
   if (typeof raw !== "object" || Array.isArray(raw)) throw new HarnessConfigError(`${where} must be "polpo" or an object { harness, ... }`);
   const r = raw as Record<string, unknown>;
@@ -894,7 +912,7 @@ function parseEngineUpstream(raw: unknown, where: string, engine: AgentHarnessEn
 
 /** The agent's harness engine, or undefined when it runs on Polpo's engine (never throws). */
 export function agentHarness(agent: { engine?: unknown } | undefined): AgentHarnessEngine | undefined {
-  if (isCliEngineInput(agent?.engine)) return undefined;
+  if (isCliEngineInput(agent?.engine) || isExternalEngine(agent?.engine)) return undefined;
   try { return parseAgentEngine(agent?.engine) as AgentHarnessEngine | undefined; } catch { return undefined; }
 }
 
@@ -922,6 +940,8 @@ export function agentEngineProblem(
   } = {},
 ): string | null {
   if (isCliEngineInput(agent.engine)) return cliEngineProblem(agent, settings);
+  // an outside worker runs the tasks: nothing on this instance to check
+  if (isExternalEngine(agent.engine)) return null;
   let engine: AgentHarnessEngine | undefined;
   try { engine = parseAgentEngine(agent.engine) as AgentHarnessEngine | undefined; } catch (err) { return (err as Error).message; }
   if (!engine) return null;

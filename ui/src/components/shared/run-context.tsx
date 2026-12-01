@@ -40,6 +40,7 @@ const STATUS_TONE: Record<TaskRunContext["status"], string> = {
   failed: "border-destructive/30 bg-destructive/10 text-destructive",
   killed: "border-warning/30 bg-warning/10 text-warning",
   paused: "border-warning/30 bg-warning/10 text-warning",
+  released: "border-border/60 bg-muted/40 text-muted-foreground",
 };
 
 /** An ephemeral machine's life (made for the run, deleted at its end). */
@@ -168,7 +169,49 @@ export function RunEngineSelection({ run, className }: { run: Pick<TaskRunContex
   );
 }
 
+/** An external worker's run: who did it, when it was claimed and last heard from, its tokens, the actual cost and the pay-as-you-go equivalent. */
+function ExternalRunDetail({ run }: { run: TaskRunContext }) {
+  const model = modelLabel(run.model);
+  const d = run.cost?.tokenDetail;
+  return (
+    <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="run-context-detail" data-run={run.runId} data-engine="external">
+      <Cell label="Engine">
+        {model && <span className="font-medium" data-testid="run-model" title={run.model}>{model}</span>}
+        {model && <span aria-hidden className="text-muted-foreground/70">·</span>}
+        <span className="inline-flex min-w-0 font-medium" data-testid="run-engine"><EngineMark engine={runEngineInfo(run).engine} model={run.model} size={18} /></span>
+      </Cell>
+      <Cell label="Worker">
+        <span className="font-medium" data-testid="run-worker">{run.worker ?? "—"}</span>
+        <span className="text-caption text-muted-foreground" data-testid="run-claimed-at">claimed {new Date(run.startedAt).toLocaleString()}</span>
+        {run.heartbeatAt && <span className="text-caption text-muted-foreground" data-testid="run-heartbeat">· heartbeat {new Date(run.heartbeatAt).toLocaleTimeString()}</span>}
+        {run.note && <p className="w-full whitespace-pre-wrap break-words text-caption text-muted-foreground" data-testid="run-note">{run.note}</p>}
+      </Cell>
+      <Cell label="Tokens">
+        {run.cost?.tokens !== undefined ? (
+          <span className="text-caption text-muted-foreground" data-testid="run-tokens" title={d ? `input ${d.input} · output ${d.output} · cache read ${d.cacheRead} · cache write ${d.cacheWrite}` : undefined}>
+            {formatTokens(run.cost.tokens) ?? "0"} tokens{run.cost.cachedTokens ? ` + ${formatTokens(run.cost.cachedTokens)} cached` : ""}
+          </span>
+        ) : <span className="text-muted-foreground">{run.status === "running" ? "Working…" : "—"}</span>}
+      </Cell>
+      <Cell label="Cost">
+        <div className="w-full space-y-0.5" data-testid="run-cost">
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-medium tabular-nums" data-testid="run-actual-cost">{formatUsd(run.cost?.harnessUsd) ?? "—"}</span>
+            <span className="text-caption text-muted-foreground">actual</span>
+          </div>
+          {run.cost?.equivalentUsd !== undefined && (
+            <p className="text-caption text-muted-foreground" data-testid="run-equivalent-cost" title="What the same work would cost at API prices (reported by the worker, else the model's list price)">
+              ≈ {formatUsd(run.cost.equivalentUsd)} pay-as-you-go equivalent
+            </p>
+          )}
+        </div>
+      </Cell>
+    </div>
+  );
+}
+
 function RunDetail({ run, computer }: { run: TaskRunContext; computer?: Computer }) {
+  if (run.engine === "external") return <ExternalRunDetail run={run} />;
   const isHarness = run.engine !== "polpo";
   const model = modelLabel(run.model);
   const usd = run.cost?.harnessUsd ?? run.cost?.modelUsd;
@@ -328,6 +371,11 @@ export function TaskCostSummaryLine({ cost, className }: { cost: TaskCost; class
         <span className="text-caption text-muted-foreground" data-testid="task-cost-latest">Latest: <span className="tabular-nums">{formatUsd(cost.lastRunUsd)}</span></span>
       )}
       {formatTokens(cost.tokens) && <span className="text-caption text-muted-foreground">{formatTokens(cost.tokens)} tokens</span>}
+      {cost.equivalentUsd !== undefined && (
+        <span className="text-caption text-muted-foreground" data-testid="task-cost-equivalent" title="External workers' runs: what the same work would cost at API prices; the total above is the actual cost">
+          ≈ <span className="tabular-nums">{formatUsd(cost.equivalentUsd)}</span> pay-as-you-go equivalent
+        </span>
+      )}
       {cost.byEngine.length > 1 && (
         <span className="inline-flex flex-wrap items-center gap-2 text-caption text-muted-foreground" data-testid="task-cost-engines">
           {cost.byEngine.map((e) => (

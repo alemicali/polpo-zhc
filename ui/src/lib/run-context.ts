@@ -5,7 +5,7 @@ import type { TaskRunContext, TaskRunEngine, TaskRunSummary } from "@polpo-ai/re
 import type { BrandName } from "@/lib/brand-icons";
 
 export const ENGINE_LABELS: Record<TaskRunEngine, string> = {
-  polpo: "Polpo", "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", "claude-cli": "Claude Code (CLI)", "codex-cli": "Codex (CLI)",
+  polpo: "Polpo", "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", "claude-cli": "Claude Code (CLI)", "codex-cli": "Codex (CLI)", external: "External worker",
 };
 
 const HARNESS_ENGINES = new Set<string>(["claude-code", "codex", "opencode"]);
@@ -14,6 +14,7 @@ export function engineBrand(engine: string | undefined): BrandName {
   // the CLI engine wears the program's mark
   if (engine === "claude-cli") return "claude-code";
   if (engine === "codex-cli") return "codex";
+  if (engine === "external") return "external";
   return engine && HARNESS_ENGINES.has(engine) ? (engine as BrandName) : "polpo";
 }
 
@@ -23,6 +24,7 @@ export function engineLabel(engine: string | undefined): string {
 
 /** The engine of an agent's config (`"polpo"` or `{ harness }`). */
 export function agentEngineId(engine: unknown): TaskRunEngine {
+  if (engine === "external") return "external";
   if (typeof engine === "string" && HARNESS_ENGINES.has(engine)) return engine as TaskRunEngine;
   if (engine && typeof engine === "object") {
     const e = engine as { type?: unknown; cli?: unknown };
@@ -83,12 +85,14 @@ export function computerBrand(c: ComputerLike | undefined): BrandName {
   const p = c?.provider ?? (c?.kind === "daytona" || c?.kind === "e2b" ? c.kind : undefined);
   if (p === "daytona") return "daytona";
   if (p === "e2b") return "e2b";
+  if (c?.kind === "external") return "external";
   return c?.kind === "ephemeral" ? "ephemeral" : "host";
 }
 
 /** "Daytona v2", "E2B", "Host", "Ephemeral Daytona". */
 export function computerKindLabel(c: ComputerLike | undefined): string {
   if (!c) return "Host";
+  if (c.kind === "external") return "Outside Polpo";
   const provider = c.provider === "daytona" || c.kind === "daytona"
     ? `Daytona${c.daytonaApi ? ` ${c.daytonaApi}` : ""}`
     : c.provider === "e2b" || c.kind === "e2b" ? "E2B" : undefined;
