@@ -17,6 +17,8 @@ interface FakeSb {
   id: string; state: string; sandboxClass?: string; labels: Record<string, string>;
   lifecyclePolicy?: { timeoutSeconds?: number; timeoutAt?: string };
   network?: { blockAll: boolean; allowDomains?: string[]; allowCidrs?: string[] } | undefined;
+  /** The size it boots with (cores of 2 vCPUs, GiB), as Daytona reports it. */
+  size?: { cpuMax?: number; memoryMax?: number; diskMax?: number };
 }
 
 const v2 = vi.hoisted(() => ({
@@ -35,7 +37,7 @@ const v2 = vi.hoisted(() => ({
   lifecycleUpdates: [] as any[],
   n: 0,
   // memory and disk snapshots (createSnapshot / createFromSnapshot), as seen live
-  snapshots: new Map<string, { id: string; name: string; status: string; sandboxId: string; reads: number; createdAt: string; error?: string }>(),
+  snapshots: new Map<string, { id: string; name: string; status: string; sandboxId: string; reads: number; createdAt: string; error?: string; size?: FakeSb["size"] }>(),
   snapReadyAfter: 2,
   snapFail: undefined as string | undefined,
   snapCreateError: undefined as any,
@@ -61,6 +63,9 @@ function fakeSandbox(s: FakeSb) {
     get rawSandboxClass() { return s.sandboxClass; },
     get labels() { return s.labels; },
     get lifecyclePolicy() { return s.lifecyclePolicy; },
+    get cpuMax() { return s.size?.cpuMax; },
+    get memoryMax() { return s.size?.memoryMax; },
+    get diskMax() { return s.size?.diskMax; },
     wait: async () => { s.state = "started"; return sb; },
     start: async () => { v2.calls.push(`start ${s.id} from ${s.state}`); s.state = "started"; },
     // live: a Linux v2 sandbox is not persistent
@@ -70,7 +75,7 @@ function fakeSandbox(s: FakeSb) {
     createSnapshot: async (name: string) => {
       v2.calls.push(`snapshot ${s.id} ${name}`);
       if (v2.snapCreateError) throw v2.snapCreateError;
-      const snap = { id: `snap_${++v2.sn}`, name, status: "building", sandboxId: s.id, reads: 0, createdAt: new Date(v2.clock).toISOString() };
+      const snap = { id: `snap_${++v2.sn}`, name, status: "building", sandboxId: s.id, reads: 0, createdAt: new Date(v2.clock).toISOString(), size: s.size };
       v2.snapshots.set(snap.id, snap);
       return snapView(snap);
     },
@@ -164,7 +169,7 @@ vi.mock("@daytona/sdk-v2", () => ({
           v2.creates.push({ image, opts });
           const id = `sbx_${++v2.n}`;
           const timeoutAt = opts.lifecyclePolicy?.timeoutSeconds ? new Date(v2.clock + opts.lifecyclePolicy.timeoutSeconds * 1000).toISOString() : undefined;
-          const s = addSandbox({ id, state: v2.createdState, sandboxClass: v2.createClass, labels: { ...opts.labels, ...(opts.name ? { name: opts.name } : {}) }, network: opts.networkPolicy, lifecyclePolicy: { timeoutSeconds: opts.lifecyclePolicy?.timeoutSeconds, timeoutAt } });
+          const s = addSandbox({ id, state: v2.createdState, sandboxClass: v2.createClass, labels: { ...opts.labels, ...(opts.name ? { name: opts.name } : {}) }, network: opts.networkPolicy, lifecyclePolicy: { timeoutSeconds: opts.lifecyclePolicy?.timeoutSeconds, timeoutAt }, ...(opts.resources ? { size: { cpuMax: opts.resources.cpuMax, memoryMax: opts.resources.memoryMax, diskMax: opts.resources.diskMax } } : {}) });
           return v2.sandboxes.get(s.id).sb;
         },
         // a VM from a ready snapshot: started, its files and processes back; no network policy option
@@ -177,7 +182,9 @@ vi.mock("@daytona/sdk-v2", () => ({
           v2.restores.push({ snapshot, opts });
           const id = `sbx_${++v2.n}`;
           const timeoutAt = new Date(v2.clock + opts.lifecyclePolicy.timeoutSeconds * 1000).toISOString();
-          const s = addSandbox({ id, labels: { ...opts.labels, ...(opts.name ? { name: opts.name } : {}) }, lifecyclePolicy: { timeoutSeconds: opts.lifecyclePolicy.timeoutSeconds, timeoutAt } });
+          // as the API says: a create from a snapshot takes no size, the VM has the snapshot's
+          if ("resources" in opts) throw Object.assign(new Error("Unknown option resources in CreateSandboxFromSnapshotOptions"), { statusCode: 400 });
+          const s = addSandbox({ id, labels: { ...opts.labels, ...(opts.name ? { name: opts.name } : {}) }, lifecyclePolicy: { timeoutSeconds: opts.lifecyclePolicy.timeoutSeconds, timeoutAt }, ...(x.size ? { size: x.size } : {}) });
           return v2.sandboxes.get(s.id).sb;
         },
         snapshots: {
@@ -239,7 +246,7 @@ vi.mock("../sandbox/tailnet-egress.js", async (importOriginal) => ({
 }));
 
 const { remoteAdapter, resetRemoteAdapters, SandboxNetworkConfigError } = await import("../sandbox/remote-adapters.js");
-const { daytonaV2NetworkPolicy, daytonaV2Resources, daytonaV2Lifecycle, DAYTONA_V2_COMPUTER_TIMEOUT_SECONDS } = await import("../sandbox/daytona-v2.js");
+const { daytonaV2NetworkPolicy, daytonaV2Resources, daytonaV2Lifecycle, DAYTONA_V2_COMPUTER_TIMEOUT_SECONDS, daytonaV2PendingResources, daytonaV2MachineResources, DAYTONA_V2_NO_RESIZE } = await import("../sandbox/daytona-v2.js");
 const { ComputerManager, computerMachineName, computerSnapshotName, isComputerSnapshotName } = await import("../sandbox/computers.js");
 const { onComputerStarted } = await import("../sandbox/tailnet-egress.js");
 const { poolKey } = await import("../sandbox/pool.js");
@@ -1343,5 +1350,166 @@ describe("Daytona v2 computers deleted at the provider", () => {
     // a provider that cannot be asked teaches nothing
     v2.searchError = new Error("boom");
     expect(await m.reconcile([nina, box])).toEqual([]);
+  });
+});
+
+describe("Daytona v2 computers: a size change never reaches a machine made from a snapshot", () => {
+  const base: ComputerConfig = { id: "nina", name: "Nina", kind: "daytona", lifecycle: { idleStopMinutes: 15 }, resources: { cpus: 2, memoryMb: 4096, diskMb: 10240 } };
+  const sbOf = (c: ComputerConfig) => sandbox({ network: c.network ?? { mode: "open" }, computer: c, resources: { ...(c.resources ?? {}) } });
+  const setup = () => {
+    const dir = mkdtempSync(join(tmpdir(), "polpo-daytona-v2-size-"));
+    dirs.push(dir);
+    const m = new ComputerManager(dir, { now: () => v2.clock, sleep: async (ms) => { v2.clock += ms; } });
+    const notices: string[] = [];
+    m.onNotice = (_id, level, message) => notices.push(`${level}: ${message}`);
+    return { m, notices };
+  };
+  type Manager = InstanceType<typeof ComputerManager>;
+  const activity = (m: Manager) => (m.read().nina?.activity ?? []).filter((a) => a.kind === "notice").map((a) => a.message ?? "");
+  /** Forget the recorded size (a computer made before Polpo recorded it). */
+  const forgetSize = (m: Manager) => (m as unknown as { update: (id: string, p: string, f: (cur: any) => any) => Promise<unknown> }).update("nina", "daytona", (cur) => ({ ...cur, machineResources: undefined }));
+
+  test("the provider's size in our units; what differs, compared as Daytona sizes a VM", () => {
+    expect(daytonaV2MachineResources({ cpuMax: 1, memoryMax: 4, diskMax: 10 })).toEqual({ cpus: 2, memoryMb: 4096, diskMb: 10240 });
+    expect(daytonaV2MachineResources({ cpuMax: undefined, memoryMax: undefined, diskMax: undefined })).toBeUndefined();
+    const machine = { cpus: 2, memoryMb: 4096, diskMb: 10240 };
+    expect(daytonaV2PendingResources({ resources: { diskMb: 10240 } }, machine)).toBeUndefined();
+    // 10000 MB is still a 10 GiB VM: nothing to say
+    expect(daytonaV2PendingResources({ resources: { diskMb: 10000, memoryMb: 4000 } }, machine)).toBeUndefined();
+    expect(daytonaV2PendingResources({ resources: { diskMb: 30720 } }, undefined)).toBeUndefined();
+    const grow = daytonaV2PendingResources({ resources: { diskMb: 30720, memoryMb: 8192 } }, machine)!;
+    expect(grow.changes).toEqual([{ resource: "disk", from: 10, to: 30, unit: "GiB" }, { resource: "memory", from: 4, to: 8, unit: "GiB" }]);
+    expect(grow).toMatchObject({ shrink: false, configured: { cpus: 2, memoryMb: 8192, diskMb: 30720 }, machine });
+    expect(grow.message).toMatch(/^Set to disk 10 → 30 GiB, memory 4 → 8 GiB, but its machine keeps its current size: Daytona v2 cannot resize/);
+    expect(grow.message).toMatch(/applies only after a reset \(a new machine: its disk, files and installed tools are lost\)$/);
+    // a smaller size is flagged and never applied to the existing disk
+    const shrink = daytonaV2PendingResources({ resources: { diskMb: 5120 } }, machine)!;
+    expect(shrink.shrink).toBe(true);
+    expect(shrink.changes).toEqual([{ resource: "disk", from: 10, to: 5, unit: "GiB" }]);
+    expect(shrink.message).toMatch(/a smaller size is never applied to the existing disk$/);
+    // an axis the provider does not report is not compared
+    expect(daytonaV2PendingResources({ resources: { cpus: 8 } }, { diskMb: 10240 })).toBeUndefined();
+  });
+
+  test("restore with the same size: no size sent, the machine's size recorded, nothing in the activity", async () => {
+    const { m, notices } = setup();
+    await m.ensure(base, sbOf(base));
+    expect(v2.creates[0].opts.resources).toEqual({ cpuMax: 1, memoryMax: 4, diskMax: 10 });
+    expect(m.live("nina").machineResources).toEqual({ cpus: 2, memoryMb: 4096, diskMb: 10240 });
+    await m.stop(base);
+    expect(m.live("nina")).toMatchObject({ status: "hibernated", machineResources: { diskMb: 10240 } });
+    await m.ensure(base, sbOf(base));
+    expect(v2.restores).toHaveLength(1);
+    expect(v2.restores[0].opts).not.toHaveProperty("resources");
+    expect(m.live("nina")).toMatchObject({ status: "running", machineResources: { cpus: 2, memoryMb: 4096, diskMb: 10240 } });
+    expect(notices.filter((n) => /size/.test(n))).toEqual([]);
+  });
+
+  test("restore after a size change: the VM keeps the snapshot's size, its activity says «disk 10 → 30 GiB» once, a reset applies it", async () => {
+    const { m, notices } = setup();
+    await m.ensure(base, sbOf(base));
+    await m.stop(base);
+    const bigger: ComputerConfig = { ...base, resources: { ...base.resources, diskMb: 30720 } };
+    const warnings: string[] = [];
+    await m.ensure(bigger, sbOf(bigger), (w) => warnings.push(w));
+    // nothing resized: no size on the create from a snapshot (the API has none), the VM is 10 GiB
+    expect(v2.restores[0].opts).not.toHaveProperty("resources");
+    const vm = [...v2.sandboxes.values()].find((e) => e.s.state === "started")!;
+    expect(vm.sb.diskMax).toBe(10);
+    expect(m.live("nina").machineResources).toEqual({ cpus: 2, memoryMb: 4096, diskMb: 10240 });
+    await vi.waitFor(() => expect(activity(m).some((a) => a.includes("disk 10 → 30 GiB"))).toBe(true));
+    const line = activity(m).find((a) => a.includes("disk 10 → 30 GiB"));
+    expect(line).toMatch(/^Woke at its current size, not the one it is set to \(disk 10 → 30 GiB\): Daytona v2 cannot resize a machine made from a snapshot\. Reset it to get the new size \(its disk is lost\)$/);
+    expect(notices.some((n) => n.startsWith("warn: Woke at its current size"))).toBe(true);
+    expect(warnings).toEqual([`Computer "nina": ${line}`]);
+    // the next wake does not repeat it
+    await m.stop(bigger);
+    await m.ensure(bigger, sbOf(bigger));
+    expect(activity(m).filter((a) => a.includes("disk 10 → 30 GiB"))).toHaveLength(1);
+    // a reset makes a new machine from the image at the new size
+    await m.reset(bigger, sbOf(bigger));
+    expect(v2.creates.at(-1)!.opts.resources).toEqual({ cpuMax: 1, memoryMax: 4, diskMax: 30 });
+    expect(m.live("nina").machineResources).toEqual({ cpus: 2, memoryMb: 4096, diskMb: 30720 });
+    expect(daytonaV2PendingResources(sbOf(bigger), m.live("nina").machineResources)).toBeUndefined();
+  });
+
+  test("a smaller size is never applied to the disk: the VM keeps its size, the activity says so", async () => {
+    const { m } = setup();
+    await m.ensure(base, sbOf(base));
+    await m.stop(base);
+    const smaller: ComputerConfig = { ...base, resources: { ...base.resources, diskMb: 5120 } };
+    await m.ensure(smaller, sbOf(smaller));
+    expect(v2.restores[0].opts).not.toHaveProperty("resources");
+    expect(m.live("nina").machineResources?.diskMb).toBe(10240);
+    await vi.waitFor(() => expect(activity(m).some((a) => a.includes("disk 10 → 5 GiB"))).toBe(true));
+    expect(daytonaV2PendingResources(sbOf(smaller), m.live("nina").machineResources)?.shrink).toBe(true);
+  });
+
+  test("the MCP computer card carries it (the widget shows it; the model reads the warning)", async () => {
+    const { buildComputerCard, computerCardText } = await import("../server/mcp-computer-card.js");
+    const pendingResources = daytonaV2PendingResources({ resources: { diskMb: 30720 } }, { cpus: 2, memoryMb: 4096, diskMb: 10240 })!;
+    const card = buildComputerCard({
+      computer: { id: "nina", kind: "daytona", status: "hibernated", pendingResources },
+      desktop: { state: "machine-off" }, control: { holder: "agent" }, key: { createdAt: 1, seq: 1 },
+    });
+    expect(card.computer.pendingResources).toEqual({ changes: [{ resource: "disk", from: 10, to: 30, unit: "GiB" }], message: pendingResources.message });
+    expect(computerCardText(card)).toContain(`Warning: ${pendingResources.message}.`);
+  });
+
+  test("a computer made before the size was recorded learns it from a refresh", async () => {
+    const { m } = setup();
+    await m.ensure(base, sbOf(base));
+    await forgetSize(m);
+    expect(m.live("nina").machineResources).toBeUndefined();
+    await m.refresh(base, undefined, { force: true });
+    expect(m.live("nina").machineResources).toEqual({ cpus: 2, memoryMb: 4096, diskMb: 10240 });
+  });
+
+  describe("PATCH /computers/:id and GET: a warning, and pendingResources until a reset", () => {
+    const routes = async (m: Manager, state: { computers: ComputerConfig[] }) => {
+      const { computerRoutes } = await import("../server/routes/computers.js");
+      return computerRoutes({
+        computers: () => state.computers, settings: () => ({ sandbox: { providers: { daytona: { api: "v2" } } } }) as any, agents: async () => [],
+        manager: () => m, save: async (list) => { state.computers = list; }, sandboxFor: (c) => sbOf(c), emit: () => {},
+      });
+    };
+    const patch = (body: unknown) => ({ method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+    test("a hibernated computer set to 30 GiB: the answer warns, the computer says what differs, the note does not repeat it", async () => {
+      const { m } = setup();
+      const state = { computers: [base] };
+      await m.ensure(base, sbOf(base));
+      await m.stop(base);
+      const app = await routes(m, state);
+      const res = await app.request("/nina", patch({ resources: { cpus: 2, memoryMb: 4096, diskMb: 30720 } }));
+      expect(res.status).toBe(200);
+      const { data } = await res.json() as any;
+      expect(data.warning).toMatch(/disk 10 → 30 GiB.*Daytona v2 cannot resize.*applies only after a reset/);
+      expect(data.pendingResources).toMatchObject({ changes: [{ resource: "disk", from: 10, to: 30, unit: "GiB" }], shrink: false, machine: { diskMb: 10240 } });
+      expect(data.note ?? "").not.toMatch(/resources/);
+      expect(state.computers[0]!.resources?.diskMb).toBe(30720); // saved anyway: a reset uses it
+      const got = await (await app.request("/nina?live=0")).json() as any;
+      expect(got.data.pendingResources.changes[0]).toEqual({ resource: "disk", from: 10, to: 30, unit: "GiB" });
+      // changing it back: nothing pending, no warning
+      const back = await (await app.request("/nina", patch({ resources: base.resources }))).json() as any;
+      expect(back.data.warning).toBeUndefined();
+      expect(back.data.pendingResources).toBeUndefined();
+    });
+
+    test("its machine's size not known yet: the rule as a warning; no machine yet: nothing to warn about", async () => {
+      const { m } = setup();
+      const state = { computers: [base] };
+      await m.ensure(base, sbOf(base));
+      await forgetSize(m);
+      const app = await routes(m, state);
+      const unknown = await (await app.request("/nina", patch({ resources: { diskMb: 30720 } }))).json() as any;
+      expect(unknown.data.warning).toBe(DAYTONA_V2_NO_RESIZE);
+
+      const fresh = setup();
+      const app2 = await routes(fresh.m, { computers: [base] });
+      const none = await (await app2.request("/nina", patch({ resources: { diskMb: 30720 } }))).json() as any;
+      expect(none.data.warning).toBeUndefined();
+      expect(none.data.pendingResources).toBeUndefined();
+    });
   });
 });

@@ -171,11 +171,17 @@ export interface Hibernation {
   deleteSnapshot(id: string): Promise<void>;
   /** A new running VM from a ready snapshot, with the computer's name, labels and network rule. */
   restore(snapshotId: string, spec: RestoreSpec): Promise<RemoteDriver>;
-  /** A VM's state and when its wall clock deletes it; undefined when it is gone. */
-  machine(remoteId: string): Promise<{ state: string; timeoutAt?: string } | undefined>;
+  /** A VM's state, when its wall clock deletes it and the size it has (as the provider reports it); undefined when it is gone. */
+  machine(remoteId: string): Promise<{ state: string; timeoutAt?: string; resources?: MachineResources } | undefined>;
 }
 
-export interface RemoteVmSummary { remoteId: string; state: string; labels: Record<string, string>; createdAt?: string }
+/**
+ * The size a machine actually has, as its provider reports it (vCPUs, MB): Daytona v2 sizes a VM
+ * at create, and a VM made from a snapshot keeps the size of the VM the snapshot was taken from.
+ */
+export interface MachineResources { cpus?: number; memoryMb?: number; diskMb?: number }
+
+export interface RemoteVmSummary { remoteId: string; state: string; labels: Record<string, string>; createdAt?: string; resources?: MachineResources }
 
 export interface RemoteAdapter {
   readonly provider: RemoteSandboxProvider;

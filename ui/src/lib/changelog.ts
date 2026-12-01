@@ -32,6 +32,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-01-daytona-v2-size-pending",
+    date: "2026-12-01",
+    kind: "fixed",
+    title: "Cambiare la dimensione di un computer Daytona v2 ora dice la verità",
+    summary: "Su Daytona v2 una nuova dimensione (CPU, memoria, disco) non arriva alla macchina che esiste già: ora Polpo lo dice, mostra la dimensione vera e spiega che serve un reset.",
+    body: [
+      "- Daytona v2 **non può ridimensionare** la macchina di un computer: ogni risveglio dall'ibernazione la ricrea da uno snapshot, che tiene la dimensione con cui è stata creata. Prima la nuova dimensione veniva salvata e basta, e il disco restava di 10 GiB senza avvisi.",
+      "- Salvando una nuova dimensione arriva un **avviso**: cosa cambia («disco 10 → 30 GiB») e che vale solo dopo un **reset**, che crea una macchina nuova e **cancella il disco**.",
+      "- La pagina del computer mostra **«Dimensione non ancora applicata»** finché non lo resetti, e in Configurazione la dimensione **vera** della macchina.",
+      "- Quando la macchina si risveglia con la dimensione vecchia, l'**attività** del computer lo dice una volta. Una dimensione più piccola non viene mai applicata al disco esistente.",
+      "- Lo stesso da MCP (`polpo_computer_save`, `polpo_computer_get`, la scheda del computer), da Polpo in chat (`computers_list`) e dall'SDK.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-01-dashboard-number-links",
     date: "2026-12-01",
     kind: "improved",

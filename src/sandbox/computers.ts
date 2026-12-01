@@ -32,7 +32,8 @@ import {
 } from "@polpo-ai/core/sandbox";
 import { acquireFileLock } from "./file-lock.js";
 import { instanceLabel } from "./pool.js";
-import { remoteAdapter, snapshotFailed, type Hibernation, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteVmSummary } from "./remote-adapters.js";
+import { remoteAdapter, snapshotFailed, type Hibernation, type MachineResources, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteVmSummary } from "./remote-adapters.js";
+import { daytonaV2PendingResources, describeResourceChanges, type ComputerPendingResources } from "./daytona-v2.js";
 import { onComputerStarted, tailnetEgress, type TailnetHost, type TailnetStatus } from "./tailnet-egress.js";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
 
@@ -64,6 +65,13 @@ export interface ComputerRuntime {
   restoredFrom?: string;
   /** Daytona v2: when the current machine's wall clock deletes it (it is rotated before). */
   timeoutAt?: string;
+  /**
+   * Daytona v2: the size its machine has, as the provider reports it (kept while it hibernates:
+   * its snapshots, and every VM made from them, have that size). Cleared by a reset.
+   */
+  machineResources?: MachineResources;
+  /** Daytona v2: the size mismatch (pendingResourcesKey) last written to its activity, so a wake does not repeat it. */
+  resourcesNotice?: string;
   /** Daytona v2: no hibernation or safety snapshot before this (the last one failed). */
   retryAt?: string;
   /** Something worth knowing that is not an error (a VM restored after it vanished, a forced rotation). */
@@ -132,6 +140,13 @@ export interface ComputerLive {
   notice?: string;
   /** Status "deleted": when Polpo found its machine deleted at the provider. */
   deletedAtProvider?: string;
+  /** Daytona v2: the size its machine (and the snapshots it wakes from) has, as the provider reports it. */
+  machineResources?: MachineResources;
+}
+
+/** A size mismatch as a key (to write it to the activity once). */
+function pendingResourcesKey(p: ComputerPendingResources): string {
+  return p.changes.map((x) => `${x.resource}:${x.from}>${x.to}`).join(",");
 }
 
 /** Between two checks that the machine still runs (a long chat may outlive the idle stop). */
@@ -413,6 +428,7 @@ export class ComputerManager {
       ...(rt?.snapshots?.some((x) => x.status === "ready") ? { snapshotCount: rt.snapshots.filter((x) => x.status === "ready").length } : {}),
       ...(rt?.notice ? { notice: rt.notice } : {}),
       ...(rt?.status === "deleted" && rt.deletedAtProvider ? { deletedAtProvider: rt.deletedAtProvider } : {}),
+      ...(rt?.machineResources ? { machineResources: rt.machineResources } : {}),
     };
   }
 
@@ -478,14 +494,14 @@ export class ComputerManager {
       // and the state is the current one
       const confirmed = await Promise.all(vms.map(async (v) => {
         const m = await h.machine(v.remoteId);
-        return m && computerStatusOf(provider, m.state) !== "missing" ? { ...v, state: m.state } : undefined;
+        return m && computerStatusOf(provider, m.state) !== "missing" ? { ...v, state: m.state, ...(m.resources ? { resources: m.resources } : {}) } : undefined;
       }));
       vms = confirmed.filter((v): v is RemoteVmSummary => !!v);
     }
     const known = this.read()[c.id]?.remoteId;
     if (h && known && !vms.some((v) => v.remoteId === known)) {
       const m = await h.machine(known);
-      if (m) vms.push({ remoteId: known, state: m.state, labels: { [COMPUTER_LABEL]: label } });
+      if (m) vms.push({ remoteId: known, state: m.state, labels: { [COMPUTER_LABEL]: label }, ...(m.resources ? { resources: m.resources } : {}) });
     }
     const rank = (v: RemoteVmSummary) => (computerStatusOf(provider, v.state) === "running" ? 0 : 2) + (v.remoteId === known ? 0 : 1);
     return vms.sort((a, b) => rank(a) - rank(b) || Date.parse(b.createdAt ?? "0") - Date.parse(a.createdAt ?? "0"));
@@ -596,8 +612,10 @@ export class ComputerManager {
     }
     if (driver) {
       const fresh = before?.status !== "running" || before.remoteId !== driver.remoteId;
-      const timeoutAt = fresh || !before?.timeoutAt ? (await h.machine(driver.remoteId).catch(() => undefined))?.timeoutAt : before.timeoutAt;
-      await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: this.iso(), ...(timeoutAt ? { timeoutAt } : {}) });
+      const m = fresh || !before?.timeoutAt || !before.machineResources ? await h.machine(driver.remoteId).catch(() => undefined) : undefined;
+      const timeoutAt = m ? m.timeoutAt : before?.timeoutAt;
+      const machineResources = m?.resources ?? live?.resources;
+      await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: this.iso(), ...(timeoutAt ? { timeoutAt } : {}), ...(machineResources ? { machineResources } : {}) });
       if (fresh) this.started(c, driver);
       return driver;
     }
@@ -652,7 +670,11 @@ export class ComputerManager {
       await this.setStatus(c, "starting", { remoteId: undefined, timeoutAt: undefined });
       o.onProgress?.(`Waking the computer from its snapshot of ${cand.at}`);
       const driver = await h.restore(cand.id, { name, labels: this.labels(c.id), network: sandbox.network, idempotencyKey: `${name}:wake:${cand.id}:${this.now()}` });
-      const timeoutAt = (await h.machine(driver.remoteId).catch(() => undefined))?.timeoutAt;
+      const m = await h.machine(driver.remoteId).catch(() => undefined);
+      const timeoutAt = m?.timeoutAt;
+      // a VM from a snapshot has the size of the one the snapshot was taken from (Daytona v2 takes
+      // no size there): it is recorded, and a computer set to another size hears it (once)
+      const machineResources = m?.resources ?? this.read()[c.id]?.machineResources;
       const notice = o.vanished
         ? `Its VM was gone (wall clock or provider): restored from the snapshot of ${cand.at}; changes made after it are lost`
         : lost.length ? `Newer snapshots were gone (${lost.join(", ")}): woke from the snapshot of ${cand.at}` : undefined;
@@ -660,9 +682,11 @@ export class ComputerManager {
       await this.update(c.id, "daytona", (cur) => ({ ...cur, snapshots: (cur.snapshots ?? []).some((x) => x.id === rec.id) ? cur.snapshots : [...(cur.snapshots ?? []), { ...rec, status: "ready" }] }));
       await this.setStatus(c, "running", {
         remoteId: driver.remoteId, restoredFrom: cand.id, lastUsedAt: this.iso(), timeoutAt, notice, retryAt: undefined, vanished: undefined,
+        ...(machineResources ? { machineResources } : {}),
       });
       this.bump(c.id);
       if (notice) this.notify(c, "warn", notice);
+      await this.resourcesNotice(c, sandbox, machineResources, o.onWarning);
       // its tailnet daemons came back with the memory: checked again (brought up when they did not)
       this.started(c, driver);
       // older snapshots go only now that a VM runs from this one
@@ -672,15 +696,32 @@ export class ComputerManager {
     // first use, or every snapshot is gone: a new VM from the image
     await this.setStatus(c, "creating", { remoteId: undefined, timeoutAt: undefined, restoredFrom: undefined });
     const driver = await this.createMachine(c, sandbox, o.onWarning, o.onProgress);
-    const timeoutAt = (await h.machine(driver.remoteId).catch(() => undefined))?.timeoutAt;
+    const m = await h.machine(driver.remoteId).catch(() => undefined);
+    const timeoutAt = m?.timeoutAt;
     const notice = o.deleted ? RECREATED_NOTICE : o.vanished || lost.length ? `Its VM and its snapshots were gone: a new VM from the image (its files are lost)` : undefined;
     const now = this.iso();
-    await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: now, createdAt: now, timeoutAt, notice, retryAt: undefined, vanished: undefined });
+    await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: now, createdAt: now, timeoutAt, notice, retryAt: undefined, vanished: undefined, machineResources: m?.resources, resourcesNotice: undefined });
     this.bump(c.id);
     if (o.deleted) this.recreated(c, o.onWarning);
     else if (notice) this.notify(c, "warn", notice);
     this.started(c, driver);
     return driver;
+  }
+
+  /**
+   * Daytona v2: a VM woke (or rotated) from a snapshot at its old size while the computer is set to
+   * another: its activity says so once per mismatch («disk 10 → 30 GiB …: reset to apply»), the
+   * run that woke it too. Nothing is resized (Daytona v2 cannot), nothing is lost.
+   */
+  private async resourcesNotice(c: ComputerConfig, sandbox: EffectiveSandbox, machine: MachineResources | undefined, onWarning?: (message: string) => void): Promise<void> {
+    const pending = daytonaV2PendingResources(sandbox, machine);
+    const key = pending ? pendingResourcesKey(pending) : undefined;
+    if (key === this.read()[c.id]?.resourcesNotice) return;
+    await this.update(c.id, c.kind as RemoteSandboxProvider, (cur) => ({ ...cur, resourcesNotice: key }));
+    if (!pending) return;
+    const message = `Woke at its current size, not the one it is set to (${describeResourceChanges(pending.changes)}): Daytona v2 cannot resize a machine made from a snapshot. Reset it to get the new size (its disk is lost)`;
+    this.notify(c, "warn", message);
+    try { onWarning?.(`Computer "${c.id}": ${message}`); } catch { /* never changes the start */ }
   }
 
   /** A new machine replaced one deleted at the provider: the logs and the run that asked hear it. */
@@ -1262,6 +1303,10 @@ export class ComputerManager {
         : { remoteId: undefined, timeoutAt: undefined, ...(notice ? { notice, vanished: true } : {}) });
       if (notice) this.notify(c, "warn", notice);
     }
+    // the size its machine has (a computer made before Polpo recorded it learns it here)
+    if (m?.resources && JSON.stringify(m.resources) !== JSON.stringify(this.read()[c.id]?.machineResources)) {
+      await this.update(c.id, provider, (x) => ({ ...x, machineResources: m.resources }));
+    }
     return this.live(c.id);
   }
 
@@ -1275,7 +1320,7 @@ export class ComputerManager {
       + "its next use (or Recreate) makes a new one from the image, without its files; or remove it from Polpo";
     await this.setStatus(c, "deleted", {
       remoteId: undefined, timeoutAt: undefined, restoredFrom: undefined, retryAt: undefined, vanished: undefined,
-      snapshots: [], notice, deletedAtProvider: this.iso(),
+      snapshots: [], notice, deletedAtProvider: this.iso(), machineResources: undefined, resourcesNotice: undefined,
     });
     this.bump(c.id);
     tailnetEgress.invalidate(c.id);

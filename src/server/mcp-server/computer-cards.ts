@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
-import { buildComputerCard, cardDisk, computerCardText, type ComputerCard, type ComputerCardDisk, type ComputerCardRequest } from "../mcp-computer-card.js";
+import { buildComputerCard, cardDisk, computerCardText, type ComputerCard, type ComputerCardDisk, type ComputerCardInput, type ComputerCardRequest } from "../mcp-computer-card.js";
 import type { DiskReport } from "../../sandbox/computer-disk.js";
 import { COMPUTER_CARD_HTML } from "../mcp-widgets.generated.js";
 import { cardAppearance } from "./card-appearance.js";
@@ -24,7 +24,7 @@ export async function loadComputerCard(deps: McpDeps, args: { id: string; disk?:
   if (!c.ok) return { ok: false, error: c.status === 404 ? `There is no computer "${args.id}" (polpo_computers_list).` : c.error };
   const d = unwrap(await deps.api("GET", `/api/v1/computers/${enc(args.id)}/desktop`));
   if (!d.ok) return { ok: false, error: d.error };
-  const computer = c.data as { id: string; name?: string; kind: string; status: string };
+  const computer = c.data as ComputerCardInput["computer"];
   const view = d.data as { desktop: ComputerCard["desktop"]; control: ComputerCard["control"] & { requests?: ComputerCardRequest[] } };
   let disk: ComputerCardDisk | undefined;
   if (args.disk) {
@@ -41,7 +41,7 @@ const output = z.object({
   kind: z.literal("computer").optional(),
   key: z.object({ createdAt: z.number(), seq: z.number() }).passthrough().optional(),
   generatedAt: z.string().optional(),
-  computer: looseObject.optional().describe("id, name, kind, status"),
+  computer: looseObject.optional().describe("id, name, kind, status; pendingResources (Daytona v2): a size it is set to that its machine does not have, applied only by a reset"),
   desktop: looseObject.optional().describe("the live view: running, stopped or machine-off"),
   control: looseObject.optional().describe("who holds the desktop: the agent, or a person since when; the last note a person left"),
   requests: z.array(looseObject).optional().describe("agents' takeover requests, open first"),

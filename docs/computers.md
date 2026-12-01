@@ -109,6 +109,32 @@ Settings (`settings.sandbox.providers.daytona.hibernate`, all optional):
 If snapshots are not available to the project (the API refuses them), Stop and idle hibernation
 fail with the API's error on the card and the VM keeps running.
 
+### Changing a computer's size (Daytona v2)
+
+Daytona v2 sizes a VM only when it is created from an image. A VM made from a snapshot (every wake
+from hibernation, every rotation) takes no size: it has the size of the VM the snapshot was taken
+from, and nothing resizes a running VM (SDK 2.1 and the API offer no resize; see
+[Daytona v2](daytona-v2.md#what-polpo-does-on-v2)). So changing `resources.cpus`, `memoryMb` or
+`diskMb` of a computer that already has a machine or snapshots never reaches that machine:
+
+- Polpo records the size its machine actually has (as Daytona reports it: `machineResources` on
+  the computer), at create, at every wake and on a refresh.
+- `PATCH /computers/:id` with a new size answers a `warning`: what differs («disk 10 → 30 GiB») and
+  that it applies only after a **reset** (a new machine: its disk, files and installed tools are
+  lost). While the machine's own size is not known yet, the warning states the rule. The dashboard
+  shows it as a toast; MCP `polpo_computer_save` prints it.
+- Until a reset the computer carries `pendingResources` (GET, list, PATCH): `configured`,
+  `machine`, `changes` (`{ resource, from, to, unit }`), `shrink`, `message`. The computer's page
+  shows "Size not applied yet" with the explanation, and "Its machine now" in Setup; MCP
+  `polpo_computers_list` / `polpo_computer_get`, the computer card (`polpo_computer_show`), Polpo's
+  `computers_list` and the SDK (`getComputer`, `updateComputer`) show it too.
+- When a VM wakes at its old size while the computer is set to another, its activity says so
+  once per change («Woke at its current size, not the one it is set to (disk 10 → 30 GiB) … Reset
+  it to get the new size»).
+- A smaller size is flagged (`shrink: true`) and never applied to the existing disk: only a reset
+  makes a smaller machine, and a reset loses the disk anyway.
+- Reset makes the new machine at the configured size; `pendingResources` goes away.
+
 ### Credential brokering (agent harnesses)
 
 When an agent runs on a harness (Claude Code, Codex: [harnesses.md](harnesses.md)), its model key

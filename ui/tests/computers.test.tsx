@@ -609,6 +609,29 @@ test("a computer on a registry image: its page shows the image and version, a ne
   expect($('[data-testid="computer-image-warning"]')!.textContent).toContain("not ready on Daytona v0");
 });
 
+test("a Daytona v2 computer set to a size its machine does not have: the page says it applies only after a reset, and the machine's real size", async () => {
+  installFetch();
+  server.computers = [HOST, nina({
+    status: "hibernated", providerApi: "v2", resources: { cpus: 2, memoryMb: 4096, diskMb: 30720 },
+    machineResources: { cpus: 2, memoryMb: 4096, diskMb: 10240 },
+    pendingResources: {
+      configured: { cpus: 2, memoryMb: 4096, diskMb: 30720 }, machine: { cpus: 2, memoryMb: 4096, diskMb: 10240 },
+      changes: [{ resource: "disk", from: 10, to: 30, unit: "GiB" }], shrink: false, message: "Set to disk 10 → 30 GiB, but its machine keeps its current size",
+    },
+  })];
+  await render("/computers/nina");
+  const banner = $('[data-testid="computer-pending-resources"]')!;
+  expect(banner.textContent).toContain("Size not applied yet: disk 10 → 30 GiB");
+  expect(banner.textContent).toMatch(/Only a Reset applies the new size.*its disk, files and installed tools are lost/);
+  expect(document.body.textContent).toMatch(/Its machine now2 CPU · 4 GB memory · 10 GB disk \(until a reset\)/);
+  // without a mismatch: no banner
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  server.computers = [HOST, nina({ providerApi: "v2", machineResources: { cpus: 2, memoryMb: 4096, diskMb: 10240 } })];
+  await render("/computers/nina");
+  expect($('[data-testid="computer-pending-resources"]')).toBeNull();
+});
+
 test("the computer's disk: usage, biggest directories, Pulisci file temporanei asks first; Esegui comando asks first and shows the output", async () => {
   installFetch();
   server.computers = [HOST, nina({ status: "running" })];

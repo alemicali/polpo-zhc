@@ -19,7 +19,8 @@ import {
   daytonaApiVersion,
 } from "@polpo-ai/core/sandbox";
 import { classifyAllowEntries, daytonaNetworkParams, e2bNetworkOpts, SandboxNetworkConfigError } from "./remote-adapters.js";
-import { daytonaV2NetworkPolicy } from "./daytona-v2.js";
+import { daytonaV2NetworkPolicy, daytonaV2PendingResources, type ComputerPendingResources } from "./daytona-v2.js";
+import type { MachineResources } from "./remote-adapters.js";
 import type { NetworkDenial } from "./net-proxy.js";
 import { bashSafeEnv } from "../tools/safe-env.js";
 import { DockerWorkspace, dockerAvailable } from "./docker.js";
@@ -194,6 +195,22 @@ export function isDaytonaV2Computer(computer: Pick<ComputerConfig, "kind">, sett
   if (computer.kind !== "daytona") return false;
   const providers = (settings?.sandbox as { providers?: Record<string, Record<string, unknown> | undefined> } | undefined)?.providers;
   return daytonaApiVersion(providers?.daytona) === "v2";
+}
+
+/**
+ * A Daytona v2 computer set to a size its machine (or the snapshots it wakes from) does not have:
+ * only a reset applies it (daytonaV2PendingResources). `sandboxFor`: the sandbox a new machine of
+ * the computer gets (default computerSandbox with these settings).
+ */
+export function computerPendingResources(
+  computer: ComputerConfig,
+  live: { status: string; machineResources?: MachineResources },
+  settings: { sandbox?: unknown } | undefined,
+  sandboxFor: (c: ComputerConfig) => EffectiveSandbox | { error: string } = (c) => computerSandbox(c, settings),
+): ComputerPendingResources | undefined {
+  if (!isDaytonaV2Computer(computer, settings) || !live.machineResources || live.status === "missing" || live.status === "deleted") return undefined;
+  const s = sandboxFor(computer);
+  return "error" in s ? undefined : daytonaV2PendingResources(s, live.machineResources);
 }
 
 /** Why Daytona v2 cannot take an allowlist's IP addresses and ranges (seen live: its VMs reach none of them). */

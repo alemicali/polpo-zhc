@@ -26,6 +26,8 @@ export const STRINGS = {
     disk: "Disk", diskFree: (free: string, total: string, pct: number) => `${pct}% used · ${free} free of ${total}`, biggest: "Biggest directories",
     clean: "Clean temporary files", cleanConfirm: (what: string) => `Remove ${what}? Browser profiles and sign-ins stay.`, confirm: "Confirm", cancel: "Cancel",
     nothingToClean: "Nothing temporary to clean", heldOpen: (s: string) => `${s} held by deleted files still open (restart the process)`,
+    resource: { cpus: "CPU", memory: "memory", disk: "disk" } as Record<string, string>,
+    sizePending: (what: string) => `Size not applied yet: ${what}. Daytona v2 cannot resize its machine; only a reset applies it (its disk is lost).`,
   },
   it: {
     open: "Apri", refresh: "Aggiorna", ask: "Chiedi", openLive: "Apri la vista dal vivo", take: "Prendi il controllo", give: "Restituisci",
@@ -44,6 +46,8 @@ export const STRINGS = {
     disk: "Disco", diskFree: (free: string, total: string, pct: number) => `${pct}% usato · ${free} liberi su ${total}`, biggest: "Cartelle più grandi",
     clean: "Pulisci file temporanei", cleanConfirm: (what: string) => `Rimuovere ${what}? Profili del browser e accessi restano.`, confirm: "Conferma", cancel: "Annulla",
     nothingToClean: "Niente di temporaneo da pulire", heldOpen: (s: string) => `${s} occupati da file cancellati ancora aperti (riavvia il processo)`,
+    resource: { cpus: "CPU", memory: "memoria", disk: "disco" } as Record<string, string>,
+    sizePending: (what: string) => `Dimensione non ancora applicata: ${what}. Daytona v2 non può ridimensionare la sua macchina; si applica solo con un reset (il disco va perso).`,
   },
 };
 export type Strings = typeof STRINGS.en;
@@ -144,6 +148,8 @@ export function computerView(c: ComputerCard, str: Strings): HTMLElement {
       person ? str.personHolds(c.control.person ?? "?", when(c.control.since, env.locale)) : str.agentHolds),
     !person && c.control.lastNote ? h("p", { class: "muted small" }, `${str.lastNote}: ${c.control.lastNote}`) : null,
     c.desktop.error ? h("p", { class: "small danger-text" }, c.desktop.error) : null,
+    c.computer.pendingResources ? h("p", { class: "small warning-text", "data-pending-resources": "true" },
+      str.sizePending(c.computer.pendingResources.changes.map((x) => `${str.resource[x.resource] ?? x.resource} ${x.from} → ${x.to} ${x.unit}`).join(", "))) : null,
     open.length ? h("section", {}, h("div", { class: "section-title" }, str.waiting), h("div", { class: "requests" }, ...open.map(request)))
       : h("p", { class: "muted small empty" }, str.none),
     recent.length && env.full ? h("section", {}, h("div", { class: "section-title" }, str.recent), h("div", { class: "requests" }, ...recent.map(request))) : null,

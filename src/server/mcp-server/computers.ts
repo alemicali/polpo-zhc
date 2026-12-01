@@ -13,6 +13,7 @@ import type { ComputerConfig } from "@polpo-ai/core";
 import { describeComputerEgress, type ComputerEgressStatus } from "../../sandbox/computers.js";
 import type { ComputerDetailView, EgressOverview } from "../routes/computers.js";
 import { DISK_CLEAN_TARGETS, type DiskCleanResult, type DiskReport } from "../../sandbox/computer-disk.js";
+import { describeResourceChanges, type ComputerPendingResources } from "../../sandbox/daytona-v2.js";
 
 type ComputerDetail = ComputerDetailView & { status: string };
 import { DESTRUCTIVE, READ, UPDATE, apiError, apiGet, apiSend, confirmParam, enc, fail, looseObject, ok, type McpDeps, type Register } from "./kit.js";
@@ -24,6 +25,8 @@ type Computer = {
   lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number }; desktop?: { size?: string }; note?: string;
   lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string; warning?: string;
   imageRef?: { image: string; version?: string };
+  /** Daytona v2: set to a size its machine does not have (only a reset applies it). */
+  pendingResources?: ComputerPendingResources;
   registryImage?: { image: string; name?: string; requested: string; version?: string; providerName?: string; target?: string; build?: { status: string }; production?: string; newer?: string; warning?: string };
 };
 
@@ -71,6 +74,7 @@ const line = (c: Computer) => {
   return `- ${c.id}${c.builtin ? " (this server)" : ` "${c.name}"`} [${c.kind}${image ? `, ${image}` : ""}]: ${c.status}${c.status === "hibernated" ? " (resumes in a few seconds on its next use)" : c.status === "deleted" ? " (deleted at the provider: its next use makes a new machine from the image)" : ""}`
     + `${c.lastUsedAt ? `, last used ${c.lastUsedAt}` : ""}${c.uptimeMinutes ? `, ${c.uptimeMinutes} min running so far` : ""}`
     + `${c.lastSnapshot ? `, ${snapshotLine(c.lastSnapshot)}` : ""}${c.notice ? `, note: ${c.notice}` : ""}`
+    + `${c.pendingResources ? `, size not applied yet (${describeResourceChanges(c.pendingResources.changes)}: only a reset applies it, its disk is lost)` : ""}`
     + `${c.lastError ? `, error: ${c.lastError}` : ""}${users ? ` · agents: ${users}` : ""}`;
 };
 
@@ -168,6 +172,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
         + `${r.build ? `, ${r.build.status} on ${r.target}` : r.target ? `, not built on ${r.target}` : ""}${r.newer ? `; a newer version is published: ${r.newer} (point imageRef at it and reset to use it)` : ""}`);
       if (r.warning) lines.push(`Warning: ${r.warning}`);
     }
+    if (c.pendingResources) lines.push(`Warning: ${c.pendingResources.message}.`);
     if (c.idleStopAt) lines.push(`${c.status === "running" && c.hibernate ? "Hibernates" : "Stops"} by itself at ${c.idleStopAt} unless used`);
     if (c.kind === "daytona" || c.kind === "e2b") lines.push(`Desktop: ${c.desktop?.size ?? "1280x800"} (XFCE)`);
     if (c.snapshots?.length) lines.push(`Snapshots (${c.snapshots.length}${c.hibernate ? `, keeps ${c.hibernate.keepSnapshots}` : ""}): ${c.snapshots.map((s) => `${s.at} ${s.status}`).join("; ")}`);
@@ -298,7 +303,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
         version: z.string().optional().describe("A published version, e.g. 1.2.0 (default: latest = the image's production version)"),
       }).nullable().optional().describe("A computer image from the registry instead of image / snapshot / template: it resolves to that version's build on the computer's provider (Daytona v2 image, Daytona v0 snapshot, E2B template). Build it there first (polpo_computer_image_build)"),
       resources: z.object({ cpus: z.number().positive().optional(), memoryMb: z.number().positive().optional(), diskMb: z.number().positive().optional() }).nullable().optional()
-        .describe("CPU, memory and disk (Daytona with an image; snapshots and E2B templates have a fixed size)"),
+        .describe("CPU, memory and disk (Daytona with an image; snapshots and E2B templates have a fixed size). Fixed when its machine is created: on Daytona v2 a change applies only after a reset (its disk is lost), and the answer warns so"),
       lifecycle: z.object({
         idleStopMinutes: z.number().int().min(1).max(1440).optional().describe("Stop/pause after this many minutes without use (default 15)"),
         autoArchiveDays: z.number().int().min(1).max(30).optional().describe("Daytona: archive after this many days stopped"),

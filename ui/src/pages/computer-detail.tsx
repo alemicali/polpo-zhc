@@ -39,7 +39,7 @@ import type { HarnessSession } from "@/lib/harnesses-api";
 import { agentEngineId, computerBrand, formatMs, formatUsd } from "@/lib/run-context";
 import { NETWORK_MODES } from "@/lib/sandbox-api";
 import {
-  DEFAULT_DESKTOP_SIZE, STATUS_SHORT_LABELS, availableActions, computersApi, formatBytes, formatLastUsed, formatUptime, kindLabel, stopLabel,
+  DEFAULT_DESKTOP_SIZE, STATUS_SHORT_LABELS, availableActions, computersApi, formatBytes, formatLastUsed, formatResourceChanges, formatUptime, kindLabel, stopLabel,
   type Computer, type ComputerDetail, type ComputerEgress,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
@@ -328,6 +328,15 @@ export function ComputerDetailPage() {
       )}
       {c.lastError && c.status === "error" && <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{c.lastError}</p>}
       {c.notice && c.status !== "deleted" && <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-warning" data-testid="computer-notice">{c.notice}</p>}
+      {c.pendingResources && (
+        <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm" role="status" data-testid="computer-pending-resources">
+          <p className="font-medium text-warning">Size not applied yet: {formatResourceChanges(c.pendingResources.changes)}</p>
+          <p className="text-muted-foreground">
+            Daytona v2 cannot resize this computer's machine: every wake from hibernation makes it from a snapshot, which keeps the size it was created with.
+            Only a Reset applies the new size, and a Reset makes a new machine: its disk, files and installed tools are lost.
+          </p>
+        </div>
+      )}
       {c.snapshotState && c.snapshotState !== "active" && (
         <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-warning">
           Snapshot {c.snapshotState}{c.snapshotState === "inactive" ? ": it is activated on the next start (a few minutes longer)" : ""}
@@ -448,6 +457,8 @@ export function ComputerDetailPage() {
                 ["Size", c.machine?.resources && (c.machine.resources.cpus || c.machine.resources.memoryMb || c.machine.resources.diskMb)
                   ? [c.machine.resources.cpus ? `${c.machine.resources.cpus} CPU` : "", c.machine.resources.memoryMb ? `${size(c.machine.resources.memoryMb)} memory` : "", c.machine.resources.diskMb ? `${size(c.machine.resources.diskMb)} disk` : ""].filter(Boolean).join(" · ")
                   : "the image's or the provider's"],
+                !!c.machineResources && ["Its machine now", [c.machineResources.cpus ? `${c.machineResources.cpus} CPU` : "", c.machineResources.memoryMb ? `${size(c.machineResources.memoryMb)} memory` : "", c.machineResources.diskMb ? `${size(c.machineResources.diskMb)} disk` : ""].filter(Boolean).join(" · ")
+                  + (c.pendingResources ? " (until a reset)" : "")],
                 c.kind !== "host" && ["Desktop", `${c.desktop?.size ?? DEFAULT_DESKTOP_SIZE} · XFCE`],
                 ["Machine id", c.remoteId ? <span className="font-mono">{c.remoteId}</span> : c.status === "hibernated" ? "none while it hibernates" : "none yet"],
                 !!c.createdAt && ["Created", date(c.createdAt)],
