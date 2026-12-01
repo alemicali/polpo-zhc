@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-01-computer-disk",
+    date: "2026-12-01",
+    kind: "new",
+    title: "Il disco di un computer, senza SSH",
+    summary: "Nella pagina di un computer la sezione Disco mostra cosa lo riempie e pulisce i file temporanei; gli admin possono eseguire un comando sulla macchina. Un disco pieno ora è un errore chiaro.",
+    body: [
+      "- **Disco**: quanto è pieno `/` (e `/tmp`), le **cartelle più grandi**, i file cancellati ma ancora aperti da un processo e quanto si può liberare. Un computer spento si analizza solo con **Avvia e analizza**.",
+      "- **Pulisci file temporanei**, dopo una conferma: archivi temporanei di Polpo, cache del browser (**mai** profili, cookie e accessi), cache dei pacchetti e file in `/tmp` più vecchi di un giorno; i file in uso restano. Dice quanto spazio è tornato.",
+      "- **Esegui comando** (solo admin): un comando sulla macchina, confermato, con exit code e output (fino a 64 KB). Chi l'ha eseguito e l'exit code finiscono nell'attività del computer, l'output no; i segreti del server non passano mai.",
+      "- Un task che trova il disco pieno ora si ferma con **«disco pieno su <computer>»** e dice dove guardare; l'archivio caricato viene sempre rimosso, anche quando l'estrazione fallisce, e quelli lasciati da esecuzioni interrotte vengono spazzati via.",
+      "- Lo stesso da MCP (`polpo_computer_disk`, `polpo_computer_disk_clean`, `polpo_computer_exec`, e la scheda del computer con `disk: true`), da Polpo in chat e dall'SDK React.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i computer", to: "/computers" },
+  },
+  {
     id: "2026-11-30-engines-profile-centric",
     date: "2026-11-30",
     kind: "improved",

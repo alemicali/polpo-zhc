@@ -31,6 +31,17 @@
  *   POST   /computers/:id/release     { note?, force? }: give control back to the agent, with a note it reads
  *   WS     /computers/:id/desktop/vnc the live view itself (computer-desktop-ws.ts), authorized like the terminal; the server
  *                                     answers the VM's VNC password and lets input through only for the person holding it
+ *   GET    /computers/:id/disk        its disk (computer-disk.ts): df of / and /tmp, the biggest directories, files deleted but
+ *                                     held open, Polpo's leftovers in /tmp, what each clean target would free. Never starts it
+ *                                     (409 NOT_RUNNING) unless ?start=1
+ *   POST   /computers/:id/disk/clean  { confirm: true, targets?: polpo-temp | browser-cache | apt-cache | tmp-older-than-1d, start? }:
+ *                                     removes only those (never browser profile data, never files in use); freed bytes.
+ *                                     Starts a stopped machine unless start: false. Recorded in its activity
+ *   POST   /computers/:id/exec        admins: { command, timeoutMs? (<= 120000, default 30000), confirm: true, start? }: one shell
+ *                                     command on its machine through the provider (no SSH); exit code, stdout and stderr
+ *                                     (64 KB each at most). Nothing of this server (environment, secrets) goes in. Starts a
+ *                                     stopped machine unless start: false. Who ran what and its exit code go to its
+ *                                     activity, never the output. Refused for "host"
  *
  * "host" (this server) is listed as a built-in computer; it cannot be changed, started or stopped.
  * Machines are created on first use (an agent's chat or task) or on start, never on every call.
@@ -50,6 +61,10 @@ import { ComputerControlError, type ComputerControlView } from "../../sandbox/co
 import { computerBusy, computerBusyMessage, isComputerBusy } from "../../sandbox/computer-busy.js";
 import type { ComputerTakeoverService } from "../../core/computer-takeover.js";
 import type { ComputerImageInfo } from "../../sandbox/computer-images.js";
+import type { RemoteDriver } from "../../sandbox/remote-adapters.js";
+import {
+  EXEC_DEFAULT_TIMEOUT_MS, EXEC_MAX_TIMEOUT_MS, capOutput, cleanDisk, parseCleanTargets, readDisk, type DiskCleanTarget,
+} from "../../sandbox/computer-disk.js";
 export type { ComputerBusy } from "../../sandbox/computer-busy.js";
 
 export interface ComputerRouteDeps {
@@ -78,6 +93,10 @@ export interface ComputerRouteDeps {
   member?: (c: Context) => string | undefined;
   /** A computer's registry image (imageRef): the version it resolves to on its provider, the build there, a newer version, a warning. */
   imageInfo?: (computer: ComputerConfig) => ComputerImageInfo | undefined;
+  /** Whether the caller is an admin (POST /:id/exec); without it everyone authenticated is. */
+  isAdmin?: (c: Context) => boolean;
+  /** Who calls, for the computer's activity (a member's email, an MCP key's name). */
+  actor?: (c: Context) => string | undefined;
 }
 
 /** GET /computers/:id/desktop: the live view, who holds it, and (viewer=1) this viewer's access. */
@@ -145,7 +164,7 @@ type View = ComputerConfig & ComputerLive & {
   registryImage?: ComputerImageInfo;
 };
 
-function fail(c: Context, status: 400 | 404 | 409 | 500 | 502, error: string, code?: string) {
+function fail(c: Context, status: 400 | 403 | 404 | 409 | 500 | 502, error: string, code?: string) {
   return c.json({ ok: false, error, ...(code ? { code } : {}) }, status);
 }
 
@@ -520,6 +539,130 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     }
     const status = await computerEgressStatus(deps.manager(), computer, deps.settings(), deps.instance?.());
     return c.json({ ok: true, data: status });
+  });
+
+
+  // ── Its machine's disk, and a command (admins): without SSH ──────────
+
+  /** A remote computer, or 404 / 400 for "host" (this server has its own terminal). */
+  const machineComputer = (c: Context, id: string, what: string): ComputerConfig | Response => {
+    const computer = find(id);
+    if (!computer) return fail(c, 404, `There is no computer "${id}"`, "NOT_FOUND");
+    if (!isRemoteComputer(computer)) return fail(c, 400, `"${id}" runs on this server: ${what} works on a remote computer's machine only`, "VALIDATION_ERROR");
+    return computer;
+  };
+
+  /** Its running machine's driver: started (resumed, woken) only when `start`; else 409 NOT_RUNNING. */
+  const machineDriver = async (c: Context, computer: ComputerConfig, start: boolean): Promise<RemoteDriver | Response> => {
+    const manager = deps.manager();
+    let running: RemoteDriver | undefined;
+    try {
+      running = await manager.whenRunning(computer, async (d) => d);
+    } catch (err) {
+      return operationError(c, `Reaching the machine of computer "${computer.id}"`, err);
+    }
+    if (running) return running;
+    const status = manager.live(computer.id).status;
+    if (status === "missing" || status === "deleted") {
+      return fail(c, 409, `Computer "${computer.id}" has no machine (${status}): there is nothing to look at until it is used or started`, "NOT_RUNNING");
+    }
+    if (!start) return fail(c, 409, `Computer "${computer.id}" is not running (${status}): start it, or ask again with start (?start=1)`, "NOT_RUNNING");
+    const s = sandbox(c, computer);
+    if (s instanceof Response) return s;
+    try {
+      return await manager.ensure(computer, s);
+    } catch (err) {
+      return operationError(c, `Starting computer "${computer.id}"`, err);
+    }
+  };
+
+  const actorOf = (c: Context) => deps.actor?.(c) || deps.member?.(c) || "someone";
+  const mb = (bytes: number) => `${(bytes / 1048576).toFixed(bytes >= 100 * 1048576 ? 0 : 1)} MB`;
+
+  app.get("/:id/disk", async (c) => {
+    const computer = machineComputer(c, c.req.param("id"), "the disk report");
+    if (computer instanceof Response) return computer;
+    const driver = await machineDriver(c, computer, c.req.query("start") === "1" || c.req.query("start") === "true");
+    if (driver instanceof Response) return driver;
+    const release = deps.manager().hold(computer, () => driver);
+    try {
+      return c.json({ ok: true, data: await readDisk(driver, computer.id) });
+    } catch (err) {
+      return operationError(c, `The disk report of computer "${computer.id}"`, err);
+    } finally {
+      release();
+    }
+  });
+
+  app.post("/:id/disk/clean", async (c) => {
+    const computer = machineComputer(c, c.req.param("id"), "cleaning the disk");
+    if (computer instanceof Response) return computer;
+    const body = await c.req.json().catch(() => ({})) as { confirm?: unknown; targets?: unknown; start?: unknown };
+    let targets: DiskCleanTarget[];
+    try {
+      targets = parseCleanTargets(body.targets);
+    } catch (err) {
+      return fail(c, 400, (err as Error).message, "VALIDATION_ERROR");
+    }
+    if (body.confirm !== true) {
+      return fail(c, 400, `Cleaning the disk of computer "${computer.id}" removes ${targets.join(", ")} (never browser profiles, never files in use): send { "confirm": true }`, "CONFIRM_REQUIRED");
+    }
+    const driver = await machineDriver(c, computer, body.start !== false);
+    if (driver instanceof Response) return driver;
+    const manager = deps.manager();
+    const release = manager.hold(computer, () => driver);
+    try {
+      const result = await cleanDisk(driver, computer.id, targets);
+      await manager.logActivity(computer, "info", `${actorOf(c)} cleaned the disk (${targets.join(", ")}): ${mb(result.freedBytes)} freed`);
+      return c.json({ ok: true, data: result });
+    } catch (err) {
+      await manager.logActivity(computer, "warn", `${actorOf(c)} tried to clean the disk (${targets.join(", ")}): ${(err as Error).message}`);
+      return operationError(c, `Cleaning the disk of computer "${computer.id}"`, err);
+    } finally {
+      release();
+    }
+  });
+
+  app.post("/:id/exec", async (c) => {
+    if (deps.isAdmin && !deps.isAdmin(c)) return fail(c, 403, "Running a command on a computer's machine is for admins", "FORBIDDEN");
+    const computer = machineComputer(c, c.req.param("id"), "running a command");
+    if (computer instanceof Response) return computer;
+    const body = await c.req.json().catch(() => ({})) as { command?: unknown; timeoutMs?: unknown; confirm?: unknown; start?: unknown };
+    if (typeof body.command !== "string" || !body.command.trim()) return fail(c, 400, "command must be a shell command line", "VALIDATION_ERROR");
+    if (body.command.length > 8000) return fail(c, 400, "command is longer than 8000 characters", "VALIDATION_ERROR");
+    if (body.timeoutMs !== undefined && (typeof body.timeoutMs !== "number" || !Number.isFinite(body.timeoutMs) || body.timeoutMs < 1000 || body.timeoutMs > EXEC_MAX_TIMEOUT_MS)) {
+      return fail(c, 400, `timeoutMs must be between 1000 and ${EXEC_MAX_TIMEOUT_MS}`, "VALIDATION_ERROR");
+    }
+    if (body.confirm !== true) {
+      return fail(c, 400, `This runs the command on computer "${computer.id}" as its user, with no undo: send { "confirm": true }`, "CONFIRM_REQUIRED");
+    }
+    const command = body.command;
+    const timeoutMs = (body.timeoutMs as number | undefined) ?? EXEC_DEFAULT_TIMEOUT_MS;
+    const driver = await machineDriver(c, computer, body.start !== false);
+    if (driver instanceof Response) return driver;
+    const manager = deps.manager();
+    const shown = command.replace(/\s+/g, " ").trim();
+    const what = shown.length > 300 ? `${shown.slice(0, 299)}…` : shown;
+    const release = manager.hold(computer, () => driver);
+    const t0 = Date.now();
+    try {
+      // the machine's own environment only: nothing of this server goes in
+      const r = await driver.exec(command, { timeoutMs });
+      const exitCode = r.timedOut ? 124 : r.exitCode;
+      await manager.logActivity(computer, exitCode === 0 ? "info" : "warn", `${actorOf(c)} ran a command: ${what} → exit ${exitCode}${r.timedOut ? " (timed out)" : ""}`);
+      const stdout = capOutput(r.stdout ?? "");
+      const stderr = capOutput(r.stderr ?? "");
+      return c.json({ ok: true, data: {
+        computerId: computer.id, remoteId: driver.remoteId, exitCode, timedOut: !!r.timedOut, durationMs: Date.now() - t0,
+        stdout: stdout.text, stderr: stderr.text, truncated: { stdout: stdout.truncated, stderr: stderr.truncated },
+        bytes: { stdout: stdout.bytes, stderr: stderr.bytes },
+      } });
+    } catch (err) {
+      await manager.logActivity(computer, "warn", `${actorOf(c)} ran a command: ${what} → failed (${(err as Error).message.slice(0, 200)})`);
+      return operationError(c, `Running a command on computer "${computer.id}"`, err);
+    } finally {
+      release();
+    }
   });
 
   return app;

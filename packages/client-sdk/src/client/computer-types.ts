@@ -126,3 +126,64 @@ export interface ComputerControlResult {
   note?: string;
   [key: string]: unknown;
 }
+
+// ── Disk and commands: without SSH (GET /computers/:id/disk, POST /disk/clean, POST /exec) ──
+
+/** What POST /computers/:id/disk/clean may remove (all of them when none is named). */
+export type ComputerDiskCleanTarget = "polpo-temp" | "browser-cache" | "apt-cache" | "tmp-older-than-1d";
+
+/** One filesystem of the disk report (df). */
+export interface ComputerDiskFilesystem {
+  /** Asked for: "/" or "/tmp". */
+  path: string;
+  filesystem: string;
+  mount: string;
+  sizeBytes: number;
+  usedBytes: number;
+  availBytes: number;
+  usedPercent: number;
+}
+
+/** GET /computers/:id/disk: what fills a remote computer's disk (never starts it unless start). */
+export interface ComputerDiskReport {
+  computerId: string;
+  remoteId: string;
+  at: string;
+  filesystems: ComputerDiskFilesystem[];
+  /** The biggest directories on the root filesystem, biggest first. */
+  top: Array<{ path: string; bytes: number }>;
+  /** Files deleted but still held open (their space returns when the process closes them). */
+  deletedOpen: Array<{ pid: number; command: string; path: string; bytes: number }>;
+  /** Polpo's files in /tmp (transfer tarballs, markers). */
+  polpoTemp: Array<{ path: string; bytes: number; modifiedAt: string }>;
+  /** What each clean target would remove now. */
+  reclaimable: Record<ComputerDiskCleanTarget, { files: number; bytes: number }>;
+}
+
+/** POST /computers/:id/disk/clean. */
+export interface ComputerDiskCleanResult {
+  computerId: string;
+  remoteId: string;
+  at: string;
+  targets: ComputerDiskCleanTarget[];
+  /** Space that came back on /. */
+  freedBytes: number;
+  removed: Partial<Record<ComputerDiskCleanTarget, { files: number; bytes: number }>>;
+  before?: ComputerDiskFilesystem;
+  after?: ComputerDiskFilesystem;
+}
+
+/** POST /computers/:id/exec (admins). */
+export interface ComputerExecResult {
+  computerId: string;
+  remoteId: string;
+  /** 124 when it timed out. */
+  exitCode: number;
+  timedOut: boolean;
+  durationMs: number;
+  /** 64 KB each at most (truncated says when cut; bytes is the full size). */
+  stdout: string;
+  stderr: string;
+  truncated: { stdout: boolean; stderr: boolean };
+  bytes: { stdout: number; stderr: number };
+}

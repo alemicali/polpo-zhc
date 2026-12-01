@@ -382,12 +382,23 @@ describe("MCP computer tools", () => {
     const work = await mcp(["polpo:work"]);
     const names = ((await work.rpc("tools/list")).tools as Array<{ name: string }>).map((x) => x.name);
     const IMAGE_READS = ["polpo_computer_images_list", "polpo_computer_image_get", "polpo_computer_image_versions", "polpo_computer_image_diff", "polpo_computer_image_builds", "polpo_computer_image_show"];
-    expect(names).toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_egress_status", ...IMAGE_READS]);
+    expect(names).toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_disk", "polpo_egress_status", ...IMAGE_READS]);
     const admin = await mcp(["polpo:admin"]);
     expect(((await admin.rpc("tools/list")).tools as Array<{ name: string }>).map((x) => x.name))
-      .toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_webhooks", "polpo_computer_save", "polpo_computer_control", "polpo_egress_status", "polpo_computer_desktop", "polpo_computer_takeover", "polpo_computer_release", "polpo_computer_delete",
+      .toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_webhooks", "polpo_computer_save", "polpo_computer_control", "polpo_computer_disk", "polpo_computer_disk_clean", "polpo_computer_exec", "polpo_egress_status", "polpo_computer_desktop", "polpo_computer_takeover", "polpo_computer_release", "polpo_computer_delete",
         "polpo_computer_images_list", "polpo_computer_image_get", "polpo_computer_image_save", "polpo_computer_image_publish", "polpo_computer_image_versions", "polpo_computer_image_diff",
         "polpo_computer_image_rollback", "polpo_computer_image_build", "polpo_computer_image_builds", "polpo_computer_image_delete", "polpo_computer_image_show"]);
+  });
+
+  it("disk tools: exec needs polpo:admin (polpo:computers is not enough), clean polpo:computers; both need confirm", async () => {
+    const computers = await mcp(["polpo:computers"]);
+    const names = ((await computers.rpc("tools/list")).tools as Array<{ name: string }>).map((x) => x.name);
+    expect(names).toEqual(expect.arrayContaining(["polpo_computer_disk", "polpo_computer_disk_clean"]));
+    expect(names).not.toContain("polpo_computer_exec");
+    const { call } = await mcp(["polpo:admin"]);
+    expect((await call("polpo_computer_exec", { id: "nina", command: "df -h" })).content[0].text).toMatch(/show the person the command, then call again with confirm: true/);
+    expect((await call("polpo_computer_disk_clean", { id: "nina" })).content[0].text).toMatch(/never browser profiles or sign-ins.*confirm: true/);
+    expect((await call("polpo_computer_disk", { id: "ghost" })).content[0].text).toMatch(/There is no computer "ghost"/);
   });
 
   it("polpo_egress_status: proxies with the agents and host computers using them, and each remote computer's egress (read-only, never starts it)", async () => {

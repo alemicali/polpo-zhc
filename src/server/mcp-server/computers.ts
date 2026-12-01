@@ -4,13 +4,15 @@
  * change, start/stop/restart/reset, delete; a computer's live view (polpo_computer_desktop: status,
  * start, stop, the agents waiting for a person) and take control (polpo_computer_takeover,
  * polpo_computer_release); never a VNC password (it never leaves the server). Changes need polpo:computers (or polpo:admin) (they cost money and change
- * where agents run); reset and delete need confirm: true.
+ * where agents run); reset and delete need confirm: true. Its disk without SSH: polpo_computer_disk (what fills it),
+ * polpo_computer_disk_clean (safe targets only, confirm: true) and polpo_computer_exec (one command; polpo:admin, confirm: true).
  */
 import { describeTakeoverWait } from "../../sandbox/computer-control.js";
 import { z } from "zod";
 import type { ComputerConfig } from "@polpo-ai/core";
 import { describeComputerEgress, type ComputerEgressStatus } from "../../sandbox/computers.js";
 import type { ComputerDetailView, EgressOverview } from "../routes/computers.js";
+import { DISK_CLEAN_TARGETS, type DiskCleanResult, type DiskReport } from "../../sandbox/computer-disk.js";
 
 type ComputerDetail = ComputerDetailView & { status: string };
 import { DESTRUCTIVE, READ, UPDATE, apiError, apiGet, apiSend, confirmParam, enc, fail, looseObject, ok, type McpDeps, type Register } from "./kit.js";
@@ -97,6 +99,33 @@ function requestLines(reqs: TakeoverRequest[]): string[] {
 }
 
 const notFound = (id: string) => fail(`There is no computer "${id}". List them with polpo_computers_list.`);
+
+/** "734 MB", "2.1 GB" */
+export const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+
+/** A disk report for people and the model (polpo_computer_disk, Polpo's computer_disk). */
+export function diskReportText(d: DiskReport): string {
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const f of d.filesystems) {
+    const key = `${f.filesystem}|${f.mount}`;
+    if (seen.has(key)) { lines.push(`${f.path}: same filesystem as above`); continue; }
+    seen.add(key);
+    lines.push(`${f.path} (${f.filesystem} on ${f.mount}): ${f.usedPercent}% used, ${size(f.availBytes)} free of ${size(f.sizeBytes)}${f.availBytes < 100 * 1024 ** 2 ? " — FULL" : ""}`);
+  }
+  if (d.top.length) {
+    lines.push("Biggest directories:");
+    for (const t of d.top.slice(0, 15)) lines.push(`- ${t.path}: ${size(t.bytes)}`);
+  }
+  if (d.deletedOpen.length) {
+    lines.push("Deleted but still open (space returns when the process closes them or restarts):");
+    for (const x of d.deletedOpen.slice(0, 10)) lines.push(`- ${x.path} ${size(x.bytes)} held by ${x.command} (pid ${x.pid})`);
+  }
+  const ups = d.polpoTemp.filter((p) => p.path.includes(".polpo-up-") || p.path.includes(".polpo-back-"));
+  if (ups.length) lines.push(`Polpo transfer leftovers in /tmp: ${ups.length} (${size(ups.reduce((s, p) => s + p.bytes, 0))})`);
+  lines.push(`Could be freed (polpo_computer_disk_clean): ${Object.entries(d.reclaimable).map(([t, r]) => `${t} ${size(r.bytes)} (${r.files} files)`).join(", ")}`);
+  return lines.join("\n");
+}
 
 export function registerComputerTools(tool: Register, deps: McpDeps): void {
   tool("computers", "polpo_computers_list", {
@@ -334,6 +363,79 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     const c = r.data as Computer;
     const started = action === "stop" && r.status === 202 ? "\nThe stop goes on in the background (a hibernation takes minutes): check it with polpo_computer_get." : "";
     return ok(`${action[0]!.toUpperCase()}${action.slice(1)}: ${line(c).slice(2)}${c.note ? `\nNote: ${c.note}.` : ""}${started}`, { computer: c });
+  });
+
+  tool("computers", "polpo_computer_disk", {
+    title: "A computer's disk",
+    description: "What fills a remote computer's disk, without SSH: df of / and /tmp (size, used, free), the biggest directories on the root "
+      + "filesystem, files deleted but still held open by a process (their space comes back when it closes them: restart it), Polpo's leftovers "
+      + "in /tmp (transfer tarballs) and what each clean target would free (polpo-temp, browser-cache, apt-cache, tmp-older-than-1d). "
+      + "Use it when a task fails with \"No space left on device\" or \"disco pieno\". Read-only: a stopped or hibernated computer is not "
+      + "started (start it with polpo_computer_control first). Free space with polpo_computer_disk_clean.",
+    inputSchema: { id: z.string().min(1).describe("The computer's id (polpo_computers_list)") },
+    outputSchema: { disk: looseObject },
+    annotations: READ,
+  }, async ({ id }) => {
+    const r = await apiGet(deps, `/computers/${enc(id)}/disk`);
+    if (!r.ok) {
+      if (r.status === 404) return notFound(id);
+      if (r.code === "NOT_RUNNING") return fail(`${r.error}. Ask the person, then start it with polpo_computer_control (action start) and call again.`);
+      return apiError(r, `Reading the disk of ${id}`);
+    }
+    const d = r.data as DiskReport;
+    return ok(diskReportText(d), { disk: d as unknown as Record<string, unknown> });
+  });
+
+  tool("computers", "polpo_computer_disk_clean", {
+    title: "Free space on a computer's disk",
+    description: "Remove only what is safe to lose from a remote computer's disk and say how much space came back. targets (default all): "
+      + "polpo-temp (Polpo's transfer tarballs in /tmp older than 10 minutes), browser-cache (Chrome/Chromium Cache, Code Cache, GPUCache, "
+      + "Service Worker/CacheStorage — never profile data: cookies, Login Data, Local Storage, sign-ins stay), apt-cache (downloaded packages), "
+      + "tmp-older-than-1d (files in /tmp not modified for a day). Files a process holds open are skipped. A stopped computer is started. "
+      + "Recorded in the computer's activity. Needs confirm: true (see polpo_computer_disk first for what each target frees).",
+    inputSchema: {
+      id: z.string().min(1).describe("The computer's id (polpo_computers_list)"),
+      targets: z.array(z.enum(DISK_CLEAN_TARGETS)).min(1).optional().describe("What to remove (default: every target)"),
+      confirm: confirmParam("remove those files"),
+    },
+    outputSchema: { result: looseObject },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, async ({ id, targets, confirm }) => {
+    const what = (targets ?? [...DISK_CLEAN_TARGETS]).join(", ");
+    if (confirm !== true) return fail(`Cleaning ${id} removes ${what} (never browser profiles or sign-ins, never files in use): ask the person, then call again with confirm: true.`);
+    const r = await apiSend(deps, "POST", `/computers/${enc(id)}/disk/clean`, { confirm: true, ...(targets ? { targets } : {}) });
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Cleaning the disk of ${id}`);
+    const d = r.data as DiskCleanResult;
+    const parts = Object.entries(d.removed).map(([t, x]) => `${t}: ${x!.files} files, ${size(x!.bytes)}`);
+    const after = d.after ? ` Now ${size(d.after.availBytes)} free of ${size(d.after.sizeBytes)} (${d.after.usedPercent}% used).` : "";
+    return ok(`Cleaned ${id}: ${size(d.freedBytes)} freed.${after}\n${parts.map((p) => `- ${p}`).join("\n")}`, { result: d as unknown as Record<string, unknown> });
+  });
+
+  tool("computers", "polpo_computer_exec", {
+    title: "Run a command on a computer",
+    description: "Admins: run one shell command on a remote computer's machine through its provider (no SSH), e.g. to see what fills its disk "
+      + "(du -xh -d2 /home | sort -rh | head) or restart a stuck process. Answers the exit code, stdout and stderr (64 KB each at most). "
+      + "It runs as the machine's user with the machine's own environment: nothing of this server (keys, secrets) goes in, so never put a secret "
+      + "in the command. timeout_ms up to 120000 (default 30000). A stopped computer is started. Who ran what and its exit code go to the computer's "
+      + "activity (never the output). Not for \"host\". Needs confirm: true: show the person the exact command first.",
+    inputSchema: {
+      id: z.string().min(1).describe("The computer's id (polpo_computers_list)"),
+      command: z.string().min(1).max(8000).describe("One shell command line (bash)"),
+      timeout_ms: z.number().int().min(1000).max(120_000).optional().describe("Up to 120000 (default 30000)"),
+      confirm: confirmParam("run it on the computer"),
+    },
+    outputSchema: { exitCode: z.number(), stdout: z.string(), stderr: z.string(), timedOut: z.boolean() },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    scope: "polpo:admin",
+  }, async ({ id, command, timeout_ms, confirm }) => {
+    if (confirm !== true) return fail(`This runs \`${command}\` on ${id} with no undo: show the person the command, then call again with confirm: true.`);
+    const r = await apiSend(deps, "POST", `/computers/${enc(id)}/exec`, { command, confirm: true, ...(timeout_ms ? { timeoutMs: timeout_ms } : {}) });
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Running the command on ${id}`);
+    const x = r.data as { exitCode: number; timedOut: boolean; durationMs: number; stdout: string; stderr: string; truncated: { stdout: boolean; stderr: boolean } };
+    const lines = [`Exit ${x.exitCode}${x.timedOut ? " (timed out)" : ""} in ${Math.round(x.durationMs / 100) / 10} s on ${id}.`];
+    if (x.stdout) lines.push(`stdout${x.truncated.stdout ? " (cut at 64 KB)" : ""}:\n${x.stdout}`);
+    if (x.stderr) lines.push(`stderr${x.truncated.stderr ? " (cut at 64 KB)" : ""}:\n${x.stderr}`);
+    return ok(lines.join("\n"), { exitCode: x.exitCode, stdout: x.stdout, stderr: x.stderr, timedOut: x.timedOut });
   });
 
   tool("computers", "polpo_egress_status", {

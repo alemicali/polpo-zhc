@@ -7,6 +7,33 @@
  */
 import { describeTakeoverWait } from "../sandbox/computer-control.js";
 import type { CardAppearance } from "./mcp-server/card-appearance.js";
+import type { DiskCleanTarget, DiskReport } from "../sandbox/computer-disk.js";
+
+/** The card's disk section (polpo_computer_show disk: true): usage of /, the biggest directories, what a clean frees. */
+export interface ComputerCardDisk {
+  /** The root filesystem. */
+  root?: { sizeBytes: number; usedBytes: number; availBytes: number; usedPercent: number };
+  top: Array<{ path: string; bytes: number }>;
+  reclaimable: Partial<Record<DiskCleanTarget, { files: number; bytes: number }>>;
+  /** Space held by files deleted but still open. */
+  deletedOpenBytes: number;
+  /** Why there is no report (its machine is not running, the report failed). */
+  error?: string;
+}
+
+/** The card's disk section from the disk report (or why there is none). */
+export function cardDisk(report: DiskReport | undefined, error?: string): ComputerCardDisk {
+  if (!report) return { top: [], reclaimable: {}, deletedOpenBytes: 0, ...(error ? { error } : {}) };
+  const root = report.filesystems.find((f) => f.path === "/") ?? report.filesystems[0];
+  return {
+    ...(root ? { root: { sizeBytes: root.sizeBytes, usedBytes: root.usedBytes, availBytes: root.availBytes, usedPercent: root.usedPercent } } : {}),
+    top: report.top.slice(0, 8),
+    reclaimable: report.reclaimable,
+    deletedOpenBytes: report.deletedOpen.reduce((s, x) => s + x.bytes, 0),
+  };
+}
+
+const sizeText = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
 
 export interface ComputerCardRequest {
   id: string;
@@ -37,6 +64,8 @@ export interface ComputerCard {
   requests: ComputerCardRequest[];
   /** The computer's page in the dashboard (where the live view is). */
   link?: string;
+  /** Its disk (polpo_computer_show disk: true). */
+  disk?: ComputerCardDisk;
   appearance?: CardAppearance;
 }
 
@@ -46,6 +75,7 @@ export interface ComputerCardInput {
   control: { holder: "agent" | "person"; person?: string; since?: string; lastNote?: string; requests?: ComputerCardRequest[] };
   key: { createdAt: number; seq: number };
   link?: string;
+  disk?: ComputerCardDisk;
   /** Recent (closed) requests shown at most. */
   recent?: number;
 }
@@ -77,6 +107,7 @@ export function buildComputerCard(i: ComputerCardInput): ComputerCard {
     },
     requests: [...open, ...closed].map(pick),
     ...(i.link ? { link: i.link } : {}),
+    ...(i.disk ? { disk: i.disk } : {}),
   };
 }
 
@@ -92,6 +123,17 @@ export function computerCardText(c: ComputerCard): string {
   if (open.length) {
     lines.push("Waiting for a person:");
     for (const r of open) lines.push(`- ${r.agent}: ${r.reason}${r.url ? ` (page ${r.url})` : ""}${r.whatToDo ? `; to do: ${r.whatToDo}` : ""}; ${describeTakeoverWait(r)}${r.status === "in_control" ? ` (${r.takenBy ?? "a person"} has control)` : ""}`);
+  }
+  if (c.disk) {
+    const d = c.disk;
+    if (d.error) lines.push(`Disk: ${d.error}`);
+    else {
+      if (d.root) lines.push(`Disk /: ${d.root.usedPercent}% used, ${sizeText(d.root.availBytes)} free of ${sizeText(d.root.sizeBytes)}.`);
+      if (d.top.length) lines.push(`Biggest: ${d.top.slice(0, 5).map((t) => `${t.path} ${sizeText(t.bytes)}`).join(", ")}.`);
+      const free = Object.entries(d.reclaimable).filter(([, r]) => r && r.bytes > 0).map(([t, r]) => `${t} ${sizeText(r!.bytes)}`);
+      lines.push(free.length ? `Temporary files to clean (polpo_computer_disk_clean): ${free.join(", ")}.` : "Nothing temporary to clean.");
+      if (d.deletedOpenBytes > 0) lines.push(`${sizeText(d.deletedOpenBytes)} held by deleted files still open (restart the process to free it).`);
+    }
   }
   if (c.link) lines.push(`Live view: ${c.link}`);
   return lines.join("\n");

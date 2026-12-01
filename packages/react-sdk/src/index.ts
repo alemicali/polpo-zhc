@@ -27,6 +27,8 @@ export { useTriggers, useTriggerDeliveries, useTriggerDelivery } from "./hooks/u
 export type { UseTriggersReturn, UseTriggerDeliveriesReturn, UseTriggerDeliveryReturn } from "./hooks/use-triggers.js";
 export { useComputerDesktop, useComputerTakeovers } from "./hooks/use-computer-desktop.js";
 export type { UseComputerDesktopReturn, UseComputerTakeoversReturn } from "./hooks/use-computer-desktop.js";
+export { useComputerDisk, useComputerExec } from "./hooks/use-computer-disk.js";
+export type { UseComputerDiskReturn, UseComputerExecReturn } from "./hooks/use-computer-disk.js";
 export { useEngines, useEngineHistory, useEngineResolution } from "./hooks/use-engines.js";
 export type { UseEnginesReturn, UseEngineHistoryReturn, UseEngineResolutionReturn } from "./hooks/use-engines.js";
 export { useComputerImages, useComputerImage } from "./hooks/use-computer-images.js";
@@ -443,6 +445,7 @@ export type {
   ComputerControlHolder, ComputerTakeoverStatus,
   ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
+  ComputerDiskCleanTarget, ComputerDiskFilesystem, ComputerDiskReport, ComputerDiskCleanResult, ComputerExecResult,
   ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,
   GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
   EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, SecretMigrationItem, SecretMigrationResult,

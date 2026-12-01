@@ -1,4 +1,6 @@
-import type { ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerTakeoverRequest } from "./computer-types.js";
+import type {
+  ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult, ComputerTakeoverRequest,
+} from "./computer-types.js";
 import type {
   ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
@@ -1113,6 +1115,27 @@ export class PolpoClient {
   /** Stop (or hibernate) a computer: refused while busy (COMPUTER_BUSY) unless force; answers at once with status "stopping". */
   stopComputer(id: string, o: { force?: boolean } = {}): Promise<ComputerControlResult> {
     return this.controlComputer(id, "stop", o);
+  }
+
+  // ── Computers: disk and commands, without SSH ──
+
+  /**
+   * What fills a remote computer's disk: df of / and /tmp, the biggest directories, files deleted but
+   * held open, Polpo's leftovers, what each clean target frees. Never starts it (PolpoApiError code
+   * NOT_RUNNING) unless start.
+   */
+  getComputerDisk(id: string, o: { start?: boolean } = {}): Promise<ComputerDiskReport> {
+    return this.get(`/computers/${encodeURIComponent(id)}/disk${o.start ? "?start=1" : ""}`);
+  }
+
+  /** Remove only safe files (never browser profiles, never files in use); all targets when none is named. Needs confirm. */
+  cleanComputerDisk(id: string, o: { confirm: true; targets?: ComputerDiskCleanTarget[]; start?: boolean }): Promise<ComputerDiskCleanResult> {
+    return this.post(`/computers/${encodeURIComponent(id)}/disk/clean`, { confirm: true, ...(o.targets ? { targets: o.targets } : {}), ...(o.start === false ? { start: false } : {}) });
+  }
+
+  /** Admins: one shell command on the computer's machine (exit code, stdout/stderr capped at 64 KB; timeoutMs ≤ 120000). Needs confirm. */
+  execOnComputer(id: string, command: string, o: { confirm: true; timeoutMs?: number; start?: boolean }): Promise<ComputerExecResult> {
+    return this.post(`/computers/${encodeURIComponent(id)}/exec`, { command, confirm: true, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), ...(o.start === false ? { start: false } : {}) });
   }
 
   // ── Computers: live view and take control ──
