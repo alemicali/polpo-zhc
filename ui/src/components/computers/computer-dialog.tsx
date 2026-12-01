@@ -195,6 +195,14 @@ export function ComputerDialog({
             </Field>
           )}
           <Field
+            label="Esecuzioni in parallelo su questo computer"
+            hint="Quanti task e sessioni harness possono girare insieme qui, sommando tutti gli agenti che lo usano. Vuoto: senza limite (vale solo il massimo di ogni agente). Es. 2 per un PC con browser e 8 GB."
+            error={visible.maxConcurrentRuns}
+          >
+            <Input inputMode="numeric" value={form.maxConcurrentRuns} onChange={(e) => set("maxConcurrentRuns", e.target.value)} placeholder="senza limite"
+              aria-label="Esecuzioni in parallelo su questo computer" aria-invalid={!!visible.maxConcurrentRuns} data-testid="computer-max-concurrent-runs" />
+          </Field>
+          <Field
             label="Egress proxy"
             hint={kind === "host"
               ? "The browser of its agents goes out through this proxy (a name from settings.egressProxies)"

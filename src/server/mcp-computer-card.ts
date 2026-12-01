@@ -58,6 +58,8 @@ export interface ComputerCard {
   key: { createdAt: number; seq: number };
   generatedAt: string;
   computer: { id: string; name: string; kind: string; status: string };
+  /** Task runs and live harness sessions on it now (all agents) against its maxConcurrentRuns (max absent: no cap). */
+  concurrency?: ComputerCardConcurrency;
   desktop: { state: string; startedAt?: string; note?: string; error?: string };
   control: { holder: "agent" | "person"; person?: string; since?: string; lastNote?: string };
   /** Open requests first, then the recent ones. */
@@ -69,8 +71,14 @@ export interface ComputerCard {
   appearance?: CardAppearance;
 }
 
+export interface ComputerCardConcurrency {
+  running: number;
+  max?: number;
+  agents: Array<{ name: string; running: number }>;
+}
+
 export interface ComputerCardInput {
-  computer: { id: string; name?: string; kind: string; status: string };
+  computer: { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> } };
   desktop: { state: string; startedAt?: string; note?: string; error?: string };
   control: { holder: "agent" | "person"; person?: string; since?: string; lastNote?: string; requests?: ComputerCardRequest[] };
   key: { createdAt: number; seq: number };
@@ -97,6 +105,12 @@ export function buildComputerCard(i: ComputerCardInput): ComputerCard {
     key: i.key,
     generatedAt: new Date().toISOString(),
     computer: { id: i.computer.id, name: i.computer.name || i.computer.id, kind: i.computer.kind, status: i.computer.status },
+    ...(i.computer.concurrency ? {
+      concurrency: {
+        running: i.computer.concurrency.running ?? 0, ...(i.computer.concurrency.max ? { max: i.computer.concurrency.max } : {}),
+        agents: (i.computer.concurrency.agents ?? []).map((a) => ({ name: a.name, running: a.running })),
+      },
+    } : {}),
     desktop: {
       state: i.desktop.state,
       ...(i.desktop.startedAt ? { startedAt: i.desktop.startedAt } : {}), ...(i.desktop.note ? { note: i.desktop.note } : {}), ...(i.desktop.error ? { error: i.desktop.error } : {}),
@@ -114,6 +128,8 @@ export function buildComputerCard(i: ComputerCardInput): ComputerCard {
 export function computerCardText(c: ComputerCard): string {
   const lines = [
     `Computer ${c.computer.name} [${c.computer.id}] (${c.computer.kind}): ${c.computer.status}.`,
+    ...(c.concurrency ? [`Parallel runs: ${c.concurrency.max ? `${c.concurrency.running}/${c.concurrency.max}${c.concurrency.running >= c.concurrency.max ? " (full: new tasks wait)" : ""}` : `${c.concurrency.running} (no cap)`}`
+      + `${c.concurrency.agents.length ? ` [${c.concurrency.agents.map((a) => `${a.name} ${a.running}`).join(", ")}]` : ""}.`] : []),
     `Live view: ${c.desktop.state === "running" ? `running${c.desktop.startedAt ? ` since ${c.desktop.startedAt}` : ""}` : c.desktop.state === "machine-off" ? "off (its machine is not running)" : c.desktop.state}.`,
     c.control.holder === "person"
       ? `${c.control.person ?? "A person"} has control since ${c.control.since ?? "?"}: the agent's browser waits.`

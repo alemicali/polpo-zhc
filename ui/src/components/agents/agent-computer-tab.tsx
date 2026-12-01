@@ -18,7 +18,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Globe, Loader2, Monitor, Plus, RefreshCw, Save, Server, Star, X } from "lucide-react";
+import { Globe, Layers, Loader2, Monitor, Plus, RefreshCw, Save, Server, Star, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,7 +30,8 @@ import { ComputerDialog } from "@/components/computers/computer-dialog";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { useComputerActions } from "@/hooks/use-computer-actions";
 import { useComputers } from "@/hooks/use-computers";
-import { KIND_LABELS, computersApi, suggestComputerId, type Computer } from "@/lib/computers-api";
+import { KIND_LABELS, computersApi, concurrencyFull, concurrencyText, suggestComputerId, type Computer } from "@/lib/computers-api";
+import { cn } from "@/lib/utils";
 import { useAgentDetail } from "./agent-detail-context";
 import { AgentEngineCard } from "./agent-engine-card";
 
@@ -47,6 +48,7 @@ export function AgentComputerTab() {
   const defaultId = config.defaultComputer || "host";
   const allowed = config.computers ?? [];
   const displayName = agent.identity?.displayName ?? agent.name;
+  const agentCap = (agent as { maxConcurrency?: number }).maxConcurrency;
 
   const mineIds = unique([...(defaultId !== "host" ? [defaultId] : []), ...allowed]).filter((id) => id !== "host");
   const mine = mineIds.map((id) => computers.find((c) => c.id === id)).filter((c): c is Computer => !!c);
@@ -181,6 +183,39 @@ export function AgentComputerTab() {
                 </Button>
               </div>
             )}
+          </CardContent>
+        </Card>
+
+        {/* Parallel work: the agent's cap and, per computer, its cap and what runs there now */}
+        <Card className="gap-0 py-0" data-testid="agent-concurrency-card">
+          <CardContent className="space-y-2 px-4 py-3 text-xs">
+            <div className="flex items-center gap-1.5 text-label text-muted-foreground"><Layers className="h-3 w-3" /> Esecuzioni in parallelo</div>
+            <p className="text-sm" data-testid="agent-concurrency-cap">
+              {agentCap ? <>Massimo dell'agente: <span className="font-medium tabular-nums">{agentCap}</span> insieme</> : <>Massimo dell'agente: <span className="font-medium">senza limite</span></>}
+              {" "}<span className="text-muted-foreground">(Impostazioni → max concurrency)</span>
+            </p>
+            {mine.length > 0 && (
+              <ul className="space-y-1" data-testid="agent-concurrency-computers">
+                {mine.map((c) => {
+                  const full = concurrencyFull(c);
+                  const own = c.concurrency?.agents.find((a) => a.name === agent.name)?.running ?? 0;
+                  return (
+                    <li key={c.id} className="flex min-w-0 items-center gap-2" data-testid={`agent-concurrency-${c.id}`}>
+                      <Link to={`/computers/${encodeURIComponent(c.id)}?tab=settings`} className="truncate hover:underline">{c.name}</Link>
+                      <span className={cn("ml-auto shrink-0 tabular-nums", full ? "text-warning" : "text-muted-foreground")}>
+                        {c.maxConcurrentRuns ? concurrencyText(c) : `${concurrencyText(c)} · senza limite`}
+                        {own > 0 && (c.concurrency?.running ?? 0) > own ? ` · ${own} di ${displayName}` : ""}
+                        {full ? " · pieno" : ""}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="text-muted-foreground">
+              Un task parte solo se {displayName} ha uno slot libero e anche il computer su cui gira. Con più computer con un limite sceglie il meno carico;
+              un task fissato su un computer pieno aspetta in coda. Il limite di un computer vale per tutti gli agenti che lo usano.
+            </p>
           </CardContent>
         </Card>
 

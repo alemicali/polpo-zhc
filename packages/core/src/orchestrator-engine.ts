@@ -30,6 +30,11 @@ import type { AgentStore } from "./agent-store.js";
 import { agentMemoryScope } from "./memory-store.js";
 import { isValidBudgetUsd, missionSpentUsd, tasksOfMission } from "./mission-cost.js";
 import { rateLimitCooldownsOf, rateLimitKey, rateLimitWaiting } from "./rate-limit.js";
+import { parseComputers, type ComputerConfig } from "./computers.js";
+import {
+  addComputerLoad, agentQueueReason, anyComputerCap, computerLoads, computerQueueReason, instanceQueueReason, pickComputer, sameQueueReason,
+  taskComputerTarget, taskSandboxLevels, type ComputerLoad, type TaskQueueReason,
+} from "./computer-capacity.js";
 import type {
   PolpoConfig,
   AgentConfig,
@@ -62,7 +67,8 @@ import type {
 export interface TaskRunnerPort {
   collectResults(onResult: (taskId: string, result: TaskResult) => Promise<void> | void): Promise<void>;
   enforceHealthChecks(): Promise<void>;
-  spawnForTask(task: Task): Promise<void>;
+  /** `opts.computer`: the computer the scheduler picked among the agent's capped computers (computer-capacity.ts). */
+  spawnForTask(task: Task, opts?: { computer?: string }): Promise<void>;
   syncProcessesFromRunStore(): Promise<void>;
   recoverOrphanedTasks(): Promise<number>;
 }
@@ -219,6 +225,8 @@ export class OrchestratorEngine {
   private escalationMgr?: EscalationManager;
   private deadlockResolver?: DeadlockResolverPort;
   private stopped = false;
+  /** Why each ready task waited for a slot at the last tick (agent, computer or instance cap). */
+  private queueReasons = new Map<string, TaskQueueReason>();
 
   constructor(deps: OrchestratorEngineDeps) {
     this.ctx = deps.ctx;
@@ -513,11 +521,27 @@ export class OrchestratorEngine {
       agentActiveCounts.set(run.agentName, (agentActiveCounts.get(run.agentName) ?? 0) + 1);
     }
 
+    // Computer caps (settings.computers[].maxConcurrentRuns): only when one is set
+    let computers: ComputerConfig[] = [];
+    try { computers = parseComputers(this.ctx.config.settings.computers); } catch { computers = []; }
+    const computerCaps = anyComputerCap(computers);
+    const computerLoadMap = computerCaps ? computerLoads(activeRuns, this.ctx.liveComputerSessions?.() ?? []) : new Map<string, ComputerLoad>();
+
+    // Why each ready task waits for a slot this tick (task:queued when it changes)
+    const reasons = new Map<string, TaskQueueReason>();
+    const stamp = new Date(now).toISOString();
+    const since = (taskId: string, next: TaskQueueReason): TaskQueueReason => {
+      const prev = this.queueReasons.get(taskId);
+      return sameQueueReason(prev, next) ? { ...next, since: prev!.since } : next;
+    };
+
     let queued = 0;
-    for (const task of ready) {
+    for (let i = 0; i < ready.length; i++) {
+      const task = ready[i]!;
       // Global concurrency limit
       if (totalActive >= globalMax) {
-        queued += ready.length - ready.indexOf(task);
+        queued += ready.length - i;
+        for (const rest of ready.slice(i)) reasons.set(rest.id, since(rest.id, instanceQueueReason(rest.assignTo, totalActive, globalMax, stamp)));
         break;
       }
 
@@ -538,16 +562,36 @@ export class OrchestratorEngine {
         if (until !== undefined && until > now) { queued++; continue; }
       }
       if (agentConfig?.maxConcurrency) {
-        if ((agentActiveCounts.get(agentName) ?? 0) >= agentConfig.maxConcurrency) {
+        const running = agentActiveCounts.get(agentName) ?? 0;
+        if (running >= agentConfig.maxConcurrency) {
+          reasons.set(task.id, since(task.id, agentQueueReason(agentName, running, agentConfig.maxConcurrency, stamp)));
           queued++;
           continue;
         }
       }
 
-      await this.runner.spawnForTask(task);
+      // Per-computer limit: the computer the run lands on (pinned, or the least loaded of the
+      // agent's capped computers) must have a free slot too
+      let computer: string | undefined;
+      if (computerCaps && agentConfig) {
+        const mission = task.group ? await lookupMission(task as Task & { group: string }) : undefined;
+        const target = taskComputerTarget(taskSandboxLevels(task, mission), agentConfig, computers);
+        const pick = pickComputer(target, computerLoadMap, computers);
+        if (!pick.ok) {
+          reasons.set(task.id, since(task.id, computerQueueReason(agentName, pick.full, stamp)));
+          queued++;
+          continue;
+        }
+        computer = pick.computer;
+        const lands = computer ?? (target.kind === "pinned" ? target.computer : undefined);
+        if (lands) addComputerLoad(computerLoadMap, lands, agentName);
+      }
+
+      await this.runner.spawnForTask(task, computer ? { computer } : undefined);
       totalActive++;
       agentActiveCounts.set(agentName, (agentActiveCounts.get(agentName) ?? 0) + 1);
     }
+    this.publishQueueReasons(reasons);
 
     // Emit tick stats
     const done = tasks.filter(t => t.status === "done").length;
@@ -606,6 +650,28 @@ export class OrchestratorEngine {
       forceFailTask: (taskId: string, reason?: string) => this.forceFailTask(taskId, reason ?? "deadlock"),
       addTask: (opts) => this.addTask(opts),
     };
+  }
+
+  /** Replace the tick's queue reasons, announcing each that appeared, changed or went (task:queued). */
+  private publishQueueReasons(next: Map<string, TaskQueueReason>): void {
+    const prev = this.queueReasons;
+    this.queueReasons = next;
+    for (const [taskId, queue] of next) {
+      if (!sameQueueReason(prev.get(taskId), queue)) this.ctx.emitter.emit("task:queued", { taskId, queue });
+    }
+    for (const taskId of prev.keys()) {
+      if (!next.has(taskId)) this.ctx.emitter.emit("task:queued", { taskId, queue: null });
+    }
+  }
+
+  /** Why a pending task waits for a free slot (its agent's, its computer's or the instance's cap), as of the last tick. */
+  getQueueReason(taskId: string): TaskQueueReason | undefined { return this.queueReasons.get(taskId); }
+  /** Every task waiting for a free slot, as of the last tick. */
+  getQueueReasons(): ReadonlyMap<string, TaskQueueReason> { return this.queueReasons; }
+
+  /** What each computer runs now: task runs plus live harness sessions, across all agents. */
+  async getComputerLoads(): Promise<Map<string, ComputerLoad>> {
+    return computerLoads(await this.ctx.runStore.getActiveRuns(), this.ctx.liveComputerSessions?.() ?? []);
   }
 
   // ── Stop control ────────────────────────────────────────────────────

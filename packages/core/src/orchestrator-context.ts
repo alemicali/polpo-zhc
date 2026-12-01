@@ -105,6 +105,12 @@ export interface OrchestratorContext {
    */
   readonly gatewayBudget?: (gateway: import("./model-gateways.js").ModelGateway) => Promise<import("./engine-runtime.js").GatewayBudgetStatus | undefined>;
 
+  /**
+   * The live agent harness sessions of this server, by computer (chats and task sessions): they
+   * count against a computer's maxConcurrentRuns with its task runs (computer-capacity.ts).
+   */
+  readonly liveComputerSessions?: () => import("./computer-capacity.js").ComputerLoadSession[];
+
   /** Validate that provider API keys are configured for the given model specs. */
   readonly validateProviderKeys?: (modelSpecs: string[]) => { provider: string; modelSpec: string }[];
 

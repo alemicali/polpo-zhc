@@ -174,6 +174,22 @@ test("its computers as cards: status, default badge, egress, snapshot notice; ot
   expect(card("cold")).toBeNull();
 });
 
+test("parallel runs: the agent's cap and, per computer, what runs there against its cap", async () => {
+  setup({ name: "sitoinchat", maxConcurrency: 8, defaultComputer: "ms-01", computers: ["ms-02", "lab"] } as Agent, [
+    HOST,
+    machine("ms-01", { status: "running", maxConcurrentRuns: 2, concurrency: { running: 2, max: 2, agents: [{ name: "sitoinchat", running: 1 }, { name: "growth", running: 1 }], full: true } }),
+    machine("ms-02", { status: "running", maxConcurrentRuns: 2, concurrency: { running: 1, max: 2, agents: [{ name: "sitoinchat", running: 1 }], full: false } }),
+    machine("lab", { kind: "host", status: "running", concurrency: { running: 0, agents: [], full: false } }),
+  ]);
+  await render();
+  expect($('[data-testid="agent-concurrency-cap"]')!.textContent).toMatch(/Massimo dell'agente: 8 insieme/);
+  expect($('[data-testid="agent-concurrency-ms-01"]')!.textContent).toMatch(/2\/2 · 1 di sitoinchat · pieno/);
+  expect($('[data-testid="agent-concurrency-ms-02"]')!.textContent).toMatch(/1\/2$/);
+  expect($('[data-testid="agent-concurrency-lab"]')!.textContent).toMatch(/0 · senza limite/);
+  // the card on the computer says it too
+  expect(card("ms-01")!.querySelector('[data-testid="computer-card-concurrency"]')!.textContent).toBe("2/2 · pieno");
+});
+
 test("Make default PATCHes the agent and moves the badge", async () => {
   setup({ name: "sitoinchat", defaultComputer: "nina", computers: ["nina", "lab"] }, [HOST, machine("nina"), machine("lab")]);
   await render();

@@ -65,6 +65,17 @@ export function reduceEvent(state: StoreState, sseEvent: SSEEvent): StoreState {
       return next;
     }
 
+    case "task:queued": {
+      // a ready task waits for a free slot (agent, computer or instance cap), or no longer does (queue null)
+      const { taskId, queue } = data as { taskId: string; queue: Task["queue"] | null };
+      const existing = state.tasks.get(taskId);
+      if (!existing) return next;
+      const tasks = new Map(state.tasks);
+      const { queue: _previous, ...rest } = existing;
+      tasks.set(taskId, queue ? { ...rest, queue } : rest);
+      return { ...next, tasks };
+    }
+
     case "task:fix":
     case "task:retry:blocked":
     case "task:rate-limited":

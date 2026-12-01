@@ -157,3 +157,16 @@ The event `task:rate-limited` `{ taskId, provider, attempt, maxAttempts, delayMs
 is emitted and logged ("Rate limited by <provider>, retrying in 2m"). `GET /tasks/:id` and slim
 rows carry `rateLimit`; `polpo_task_get` / `polpo_tasks_list`, the MCP task card, Polpo's own task
 tools and the dashboard task page show "rate limited by …, retry at …".
+
+## Waiting for a free slot (`queue`)
+
+A ready (pending) task starts only when the instance (`settings.maxConcurrency`), its agent
+(`maxConcurrency`) and the computer its run lands on (`settings.computers[].maxConcurrentRuns`, all
+agents' runs and live harness sessions on it) each have a free slot. While one of them is full the
+task waits and says why: `queue { reason: "instance" | "agent" | "computer", agent, computer?,
+computers?, running, max, since, message }` on `GET /tasks` (full and slim rows) and
+`GET /tasks/:id`, and the event `task:queued` (`queue: null` when it no longer waits). Nothing is
+counted against the task: it starts by itself when a slot frees. The dashboard shows «in coda:
+ms-nina-01 al massimo (2/2)» or «in coda: agente nina al massimo (8/8)»; MCP (`polpo_task_get`,
+`polpo_tasks_list`, the task card) and Polpo's `get_task` / `list_tasks` say it too. How the
+computer is chosen: [computers.md](computers.md#parallel-runs-agent-and-computer-caps).

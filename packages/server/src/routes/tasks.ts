@@ -524,7 +524,19 @@ export function taskRoutes(getDeps: () => {
   getTaskHarnessUsage?: (taskId: string) => Promise<{ usd: number; tokens: number } | undefined>;
   /** The approval gate requests of a task and their resolution (outcome, note, who, when), oldest first. */
   getTaskApprovals?: (taskId: string) => Promise<Array<Record<string, unknown>>>;
+  /** Why a pending task waits for a free slot (agent, computer or instance cap), as of the scheduler's last tick. */
+  getTaskQueueReason?: (taskId: string) => Record<string, unknown> | undefined;
 }): OpenAPIHono {
+  /** A pending task's queue reason (`queue`), when it waits for a slot. */
+  const queueOf = (deps: { getTaskQueueReason?: (taskId: string) => Record<string, unknown> | undefined }, task: any): Record<string, unknown> | undefined =>
+    task?.status === "pending" ? deps.getTaskQueueReason?.(task.id) : undefined;
+  const withQueue = (deps: { getTaskQueueReason?: (taskId: string) => Record<string, unknown> | undefined }, task: any): any => {
+    const queue = queueOf(deps, task);
+    return queue ? { ...task, queue } : task;
+  };
+  /** The listed tasks' queue reasons, for the list's ETag (they change without the rows changing). */
+  const queueSeed = (deps: { getTaskQueueReason?: (taskId: string) => Record<string, unknown> | undefined }, tasks: any[]): string[] =>
+    deps.getTaskQueueReason ? tasks.flatMap((t) => { const q = queueOf(deps, t); return q ? [`${t.id}:${String(q.message)}`] : []; }) : [];
   /** A tool scope asking for more than the agent has: 400 with the problems. */
   const toolScopeError = (err: unknown) =>
     err instanceof Error && (err.name === "TaskToolScopeError" || (err as { code?: string }).code === "INVALID_TOOL_SCOPE")
@@ -686,11 +698,11 @@ export function taskRoutes(getDeps: () => {
       // The validator comes from the rows' store stamps, before projecting and serializing, so a
       // 304 costs the query and nothing else; stores without stamps hash the content (below).
       const wantSlim = summary === "true" || slim === "true";
-      const stampTag = taskListETag(page.tasks, JSON.stringify([new URL(c.req.url).search, wantSlim, page.nextCursor, page.hasMore, facets ?? null]));
+      const stampTag = taskListETag(page.tasks, JSON.stringify([new URL(c.req.url).search, wantSlim, page.nextCursor, page.hasMore, facets ?? null, queueSeed(deps, page.tasks)]));
       if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
 
       // Same slim projection used in the legacy path.
-      const projected = wantSlim ? page.tasks.map((t: any) => projectSlim(t)) : page.tasks.map((t: any) => withNotReachedTask(t));
+      const projected = wantSlim ? page.tasks.map((t: any) => withQueue(deps, projectSlim(t))) : page.tasks.map((t: any) => withQueue(deps, withNotReachedTask(t)));
       const data = {
         tasks: projected, nextCursor: page.nextCursor, hasMore: page.hasMore,
         ...(facets ? { total: facets.total, counts: facets } : {}),
@@ -712,10 +724,10 @@ export function taskRoutes(getDeps: () => {
     // the filtered rows' store stamps before projecting and serializing (the full list is
     // megabytes: hashing its JSON cost more than the query); stores without stamps hash the
     // (possibly filtered & slimmed) content, so different query combinations get distinct ETags.
-    const stampTag = taskListETag(tasks, JSON.stringify([new URL(c.req.url).search, wantSlim]));
+    const stampTag = taskListETag(tasks, JSON.stringify([new URL(c.req.url).search, wantSlim, queueSeed(deps, tasks)]));
     if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
 
-    tasks = wantSlim ? tasks.map((t: any) => projectSlim(t)) : tasks.map((t: any) => withNotReachedTask(t));
+    tasks = wantSlim ? tasks.map((t: any) => withQueue(deps, projectSlim(t))) : tasks.map((t: any) => withQueue(deps, withNotReachedTask(t)));
     if (!stampTag && handleConditional(c, buildETag(contentFingerprint(tasks)))) return c.body(null, 304);
 
     return c.json({ ok: true, data: tasks });
@@ -736,7 +748,9 @@ export function taskRoutes(getDeps: () => {
     const cost = computeTaskCost(task, usage ? { harnessUsage: usage } : {});
     // the approval gates it met and how a person resolved them (the note reaches the tasks that depend on it)
     const approvals = deps.getTaskApprovals ? await deps.getTaskApprovals(taskId).catch(() => []) : [];
-    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), cost, ...(approvals.length ? { approvals } : {}) } }, 200);
+    // a pending task waiting for a free slot: why (its agent's, its computer's or the instance's cap)
+    const queue = queueOf(deps, task);
+    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), cost, ...(approvals.length ? { approvals } : {}), ...(queue ? { queue } : {}) } }, 200);
   });
 
   // POST /tasks — create task

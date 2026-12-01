@@ -27,6 +27,8 @@ import type { LogPruneResult, LogStore } from "./log-store.js";
 import { sandboxedAssessFn } from "../assessment/sandboxed.js";
 import { analyzeBlockedTasks, resolveDeadlock, isResolving } from "./deadlock-resolver.js";
 import { OrchestratorEngine } from "@polpo-ai/core";
+import { computerLoads, sessionKeyTaskId, type ComputerLoad, type TaskQueueReason } from "@polpo-ai/core";
+import { liveHarnessSessions } from "../harness/live-sessions.js";
 import type { DeadlockResolverPort, DeadlockFacade, MissionEdit } from "@polpo-ai/core";
 import { MISSION_EDIT, mayTalk } from "@polpo-ai/core";
 import { agentEngineProblem, agentHarness, harnessChatSandbox, HarnessConfigError, parseAgentEngine } from "@polpo-ai/core";
@@ -1167,6 +1169,11 @@ export class Orchestrator extends TypedEmitter {
       findLogForTask: (polpoDir, taskId, runId) => findLogForTask(polpoDir, taskId, runId),
       buildExecutionSummary: (logPath) => buildExecutionSummary(logPath),
       validateProviderKeys: (modelSpecs) => validateProviderKeys(modelSpecs),
+      // live harness sessions count against a computer's maxConcurrentRuns with its task runs
+      liveComputerSessions: () => liveHarnessSessions.list().map((s) => {
+        const taskId = sessionKeyTaskId(s.key);
+        return { computerId: s.computerId, agent: s.agent, ...(taskId ? { taskId } : {}) };
+      }),
       detectedProviders: () => this.detectedProvidersCached(),
       gatewayBudget: async (g) => {
         if (this.gatewayBudgetSource) return this.gatewayBudgetSource(g);
@@ -2087,6 +2094,15 @@ export class Orchestrator extends TypedEmitter {
 
   getStore(): TaskStore { return this.registry; }
   getRunStore(): RunStore { return this.runStore; }
+  /** Why a pending task waits for a free slot (agent, computer or instance cap), as of the last tick. */
+  getTaskQueueReason(taskId: string): TaskQueueReason | undefined { return this.engine?.getQueueReason(taskId); }
+  /** Every task waiting for a free slot, as of the last tick. */
+  getTaskQueueReasons(): ReadonlyMap<string, TaskQueueReason> { return this.engine?.getQueueReasons() ?? new Map(); }
+  /** What each computer runs now (task runs and live harness sessions, all agents): its load against maxConcurrentRuns. */
+  async getComputerLoads(): Promise<Map<string, ComputerLoad>> {
+    if (this.engine) return this.engine.getComputerLoads();
+    return computerLoads(await this.runStore.getActiveRuns(), []);
+  }
   getTaskControlStore(): TaskControlStore { return this.taskControlStore; }
   getPolpoDir(): string { return this.polpoDir; }
   getMemoryStore(): MemoryStore { return this.memoryStore; }

@@ -46,12 +46,12 @@ class FakeProvider implements RemoteAdapter {
   }
 }
 
-function makeApp(opts: { computers?: ComputerConfig[]; agents?: any[]; withoutKey?: boolean; tasks?: any[]; sessions?: any[] } = {}) {
+function makeApp(opts: { computers?: ComputerConfig[]; agents?: any[]; withoutKey?: boolean; tasks?: any[]; sessions?: any[]; loads?: Map<string, { running: number; byAgent: Record<string, number> }> } = {}) {
   const polpoDir = mkdtempSync(join(tmpdir(), "polpo-computers-"));
   dirs.push(polpoDir);
   const provider = new FakeProvider("daytona");
   const manager = new ComputerManager(polpoDir, { adapter: () => provider });
-  const state = { computers: [...(opts.computers ?? [])], agents: opts.agents ?? [], events: [] as any[], tasks: opts.tasks ?? [] as any[], sessions: opts.sessions ?? [] as any[] };
+  const state = { computers: [...(opts.computers ?? [])], agents: opts.agents ?? [], events: [] as any[], tasks: opts.tasks ?? [] as any[], sessions: opts.sessions ?? [] as any[], loads: opts.loads ?? new Map() };
   manager.onChange = (id, live) => state.events.push({ id, action: "status", status: live.status });
   const deps: ComputerRouteDeps = {
     computers: () => state.computers,
@@ -65,6 +65,7 @@ function makeApp(opts: { computers?: ComputerConfig[]; agents?: any[]; withoutKe
     emit: (payload) => state.events.push(payload),
     tasks: async () => state.tasks,
     harnessSessions: (id) => state.sessions.filter((s) => s.computerId === id),
+    loads: async () => state.loads,
   };
   const app = computerRoutes(deps);
   const egress = egressRoutes({ ...deps, reachable: async () => true });
@@ -114,6 +115,29 @@ describe("/computers", () => {
     expect((await t.app.request("/nina", json({ kind: "e2b" }, "PATCH"))).status).toBe(400);
     expect((await t.app.request("/host", json({ name: "x" }, "PATCH"))).status).toBe(400);
     expect((await t.app.request("/zed", json({ name: "x" }, "PATCH"))).status).toBe(404);
+  });
+
+  it("maxConcurrentRuns: created, changed, cleared with null; every computer answers what runs on it against its cap", async () => {
+    const t = makeApp({
+      computers: [{ id: "ms-nina-01", name: "Nina 01", kind: "daytona" }],
+      loads: new Map([["ms-nina-01", { running: 2, byAgent: { nina: 1, bruno: 1 } }]]),
+    });
+    expect((await t.app.request("/", json({ id: "ms-nina-02", kind: "daytona", maxConcurrentRuns: 2 }))).status).toBe(201);
+    expect(t.state.computers[1]).toMatchObject({ id: "ms-nina-02", maxConcurrentRuns: 2 });
+    expect((await (await t.app.request("/", json({ id: "bad", kind: "daytona", maxConcurrentRuns: 0 }))).json()).error).toMatch(/maxConcurrentRuns must be a whole number from 1 to 100/);
+
+    const patched = await t.app.request("/ms-nina-01", json({ maxConcurrentRuns: 2 }, "PATCH"));
+    expect(patched.status).toBe(200);
+    expect((await patched.json()).data.concurrency).toEqual({ running: 2, max: 2, agents: [{ name: "bruno", running: 1 }, { name: "nina", running: 1 }], full: true });
+
+    const { computers } = (await (await t.app.request("/")).json()).data;
+    expect(computers.map((c: any) => [c.id, c.concurrency.running, c.concurrency.max ?? null, c.concurrency.full])).toEqual([
+      ["host", 0, null, false], ["ms-nina-01", 2, 2, true], ["ms-nina-02", 0, 2, false],
+    ]);
+
+    await t.app.request("/ms-nina-01", json({ maxConcurrentRuns: null }, "PATCH"));
+    expect(t.state.computers[0]!.maxConcurrentRuns).toBeUndefined();
+    expect((await (await t.app.request("/ms-nina-01")).json()).data.concurrency).toMatchObject({ running: 2, full: false });
   });
 
   it("start, stop, restart; host has no machine; no API key is a clear 409", async () => {
@@ -343,6 +367,15 @@ describe("MCP computer tools", () => {
     expect(badSize.isError).toBe(true);
     expect(badSize.content[0].text).toMatch(/800x600 to 3840x2160/);
     expect((await call("polpo_computer_get", { id: "nina" })).content[0].text).toContain("Desktop: 1600x900 (XFCE)");
+    // its cap on parallel runs (all agents); null removes it
+    t.state.loads = new Map([["nina", { running: 2, byAgent: { sitoinchat: 2 } }]]);
+    await call("polpo_computer_save", { id: "nina", maxConcurrentRuns: 2 });
+    expect(t.state.computers[0]!.maxConcurrentRuns).toBe(2);
+    expect((await call("polpo_computer_get", { id: "nina" })).content[0].text).toContain("Parallel runs: runs 2/2 (full: new tasks wait) [sitoinchat 2]");
+    expect((await call("polpo_computers_list", {})).content[0].text).toContain("runs 2/2 (full: new tasks wait)");
+    await call("polpo_computer_save", { id: "nina", maxConcurrentRuns: null });
+    expect(t.state.computers[0]!.maxConcurrentRuns).toBeUndefined();
+    t.state.loads = new Map();
     await call("polpo_computer_save", { id: "nina", desktop: null });
     expect(t.state.computers[0]!.desktop).toBeUndefined();
 

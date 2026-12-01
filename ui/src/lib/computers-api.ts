@@ -8,10 +8,10 @@
 import { apiUrl, config } from "@/lib/config";
 import type { HarnessSession } from "@/lib/harnesses-api";
 import type {
-  ComputerDesktopView, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult, ComputerRegistryImage,
+  ComputerConcurrency, ComputerDesktopView, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult, ComputerRegistryImage,
   ComputerWebhookEvent, ComputerWebhookEventPage, ComputerWebhookOutcome, ComputerWebhookStatus,
 } from "@polpo-ai/react";
-export type { ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult } from "@polpo-ai/react";
+export type { ComputerConcurrency, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult } from "@polpo-ai/react";
 
 // ── Types (mirror @polpo-ai/core computers.ts and src/server/routes/computers.ts) ──
 
@@ -45,6 +45,10 @@ export interface Computer {
   volumes?: Array<string | { name: string; access?: string }>;
   /** Its desktop (remote computers): the screen size, "WIDTHxHEIGHT" (default 1280x800). */
   desktop?: { size?: string };
+  /** Most task runs and live harness sessions at once on it, all agents (absent: no cap). */
+  maxConcurrentRuns?: number;
+  /** What runs on it now against its cap: task runs plus live harness sessions, per agent. */
+  concurrency?: ComputerConcurrency;
   /** Live. */
   status: ComputerStatus;
   remoteId?: string;
@@ -69,6 +73,23 @@ export interface Computer {
   agents: Array<{ name: string; isDefault: boolean }>;
   /** After an update: fields that apply to a new machine only. */
   note?: string;
+}
+
+
+/** Highest maxConcurrentRuns the server accepts. */
+export const MAX_COMPUTER_CONCURRENT_RUNS = 100;
+
+/** "2/2", "1" (no cap): what runs on a computer now against its cap. */
+export function concurrencyText(c: Pick<Computer, "concurrency" | "maxConcurrentRuns">): string {
+  const running = c.concurrency?.running ?? 0;
+  const max = c.concurrency?.max ?? c.maxConcurrentRuns;
+  return max ? `${running}/${max}` : String(running);
+}
+
+/** Whether a computer is at its cap (new tasks for it wait). */
+export function concurrencyFull(c: Pick<Computer, "concurrency" | "maxConcurrentRuns">): boolean {
+  const max = c.concurrency?.max ?? c.maxConcurrentRuns;
+  return !!max && (c.concurrency?.running ?? 0) >= max;
 }
 
 /** A task run on a computer (its page's run list). */
@@ -138,7 +159,7 @@ export interface ComputerEgress {
   note?: string;
 }
 
-export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "desktop">> & { start?: boolean };
+export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "desktop" | "maxConcurrentRuns">> & { start?: boolean };
 
 /** "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image). */
 export type ComputerAction = "start" | "stop" | "restart" | "reset" | "recreate";
@@ -365,12 +386,14 @@ export interface ComputerForm {
   cpus: string;
   memoryGb: string;
   diskGb: string;
+  /** Most runs at once on it, all agents ("" = no cap). */
+  maxConcurrentRuns: string;
   start: boolean;
 }
 
 export const EMPTY_COMPUTER_FORM: ComputerForm = {
   id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", desktopSize: "",
-  networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", start: false,
+  networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", maxConcurrentRuns: "", start: false,
 };
 
 const gbOf = (mb: number | undefined) => (mb ? String(Math.round((mb / 1024) * 100) / 100) : "");
@@ -387,6 +410,7 @@ export function formFromComputer(c: Computer): ComputerForm {
     desktopSize: c.desktop?.size ?? "",
     networkMode: c.network?.mode ?? "", networkAllow: (c.network?.allow ?? []).join("\n"),
     cpus: c.resources?.cpus ? String(c.resources.cpus) : "", memoryGb: gbOf(c.resources?.memoryMb), diskGb: gbOf(c.resources?.diskMb),
+    maxConcurrentRuns: c.maxConcurrentRuns ? String(c.maxConcurrentRuns) : "",
     start: false,
   };
 }
@@ -425,6 +449,10 @@ export function validateComputerForm(form: ComputerForm, existingIds: string[] =
     else if (RESERVED_COMPUTER_IDS.includes(form.id)) errors.id = "This id is reserved";
     else if (existingIds.includes(form.id)) errors.id = "A computer with this id exists";
   }
+  if (form.maxConcurrentRuns.trim() !== "") {
+    const n = Number(form.maxConcurrentRuns);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_COMPUTER_CONCURRENT_RUNS) errors.maxConcurrentRuns = `Un numero intero da 1 a ${MAX_COMPUTER_CONCURRENT_RUNS} (vuoto: senza limite)`;
+  }
   if (form.kind !== "host") {
     const idle = Number(form.idleStopMinutes);
     if (!Number.isInteger(idle) || idle < 1 || idle > 1440) errors.idleStopMinutes = "Whole minutes, 1 to 1440";
@@ -459,6 +487,7 @@ export function computerInput(form: ComputerForm, editing = false): Record<strin
   }
   // remote computers reach their egress proxy through Tailscale in their VM (settings.tailscale)
   out.egress = form.egress.trim() || (editing ? null : undefined);
+  out.maxConcurrentRuns = form.maxConcurrentRuns.trim() ? Number(form.maxConcurrentRuns) : editing ? null : undefined;
   if (form.kind !== "host") {
     const lifecycle: Record<string, number> = { idleStopMinutes: Number(form.idleStopMinutes) };
     if (form.kind === "daytona" && form.autoArchiveDays !== "") lifecycle.autoArchiveDays = Number(form.autoArchiveDays);

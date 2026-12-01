@@ -1618,6 +1618,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     taskToolScopeStale: (task: any) => o.taskToolScopeStale(task),
     getTaskHarnessUsage: async (id: string) => (await harnessUsageOf([id]))[id],
     getTaskApprovals: async (id: string) => (await o.getTaskApprovals(id)) as unknown as Array<Record<string, unknown>>,
+    getTaskQueueReason: (id: string) => o.getTaskQueueReason(id) as unknown as Record<string, unknown> | undefined,
   })));
 
   authed.route("/missions", missionRoutes(() => ({
@@ -2274,6 +2275,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     computers: () => o.getConfig()?.settings?.computers ?? [],
     settings: () => o.getConfig()?.settings,
     agents: () => o.getAgents(),
+    // task runs and live harness sessions on each computer (all agents): against its maxConcurrentRuns
+    loads: () => o.getComputerLoads(),
     manager: () => computerManagerWithEvents(
       o.getPolpoDir(), (payload) => o.emit("computer:changed", payload), (level, message) => o.emit("log", { level, message: `[computers] ${message}` }),
       () => o.getConfig()?.settings?.computers ?? [],

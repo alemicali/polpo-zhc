@@ -1,5 +1,6 @@
 import type {
   ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult, ComputerTakeoverRequest,
+  ComputerSummary, ComputerUpdate,
 } from "./computer-types.js";
 import type { ComputerDirListing, ComputerFilePreview, ComputerInput, ComputerSshStatus, ComputerTerminalSession } from "./computer-operator-types.js";
 import type {
@@ -1195,6 +1196,23 @@ export class PolpoClient {
   /** Close an operator terminal (its shell is killed). */
   closeComputerTerminal(id: string, session: string): Promise<{ closed: string }> {
     return this.del(`${this.computerAt(id)}/terminal/${encodeURIComponent(session)}`);
+  }
+
+  // ── Computers: list, read, change (maxConcurrentRuns: the computer's cap on parallel runs) ──
+
+  /** Every computer ("host" first) with its status, agents and what runs on it now against its cap (`concurrency`). ?live=0: the last known status. */
+  listComputers(o: { live?: boolean } = {}): Promise<{ computers: ComputerSummary[] }> {
+    return this.get(`/computers${o.live === false ? "?live=0" : ""}`);
+  }
+
+  /** One computer, with `concurrency` (task runs and live harness sessions on it, all agents, against maxConcurrentRuns). */
+  getComputer(id: string, o: { live?: boolean } = {}): Promise<ComputerSummary> {
+    return this.get(`${this.computerAt(id)}${o.live === false ? "?live=0" : ""}`);
+  }
+
+  /** Change a computer (null clears a field): e.g. { maxConcurrentRuns: 2 } caps it at 2 runs at once, { maxConcurrentRuns: null } removes the cap. */
+  updateComputer(id: string, patch: ComputerUpdate): Promise<ComputerSummary> {
+    return this.patch(this.computerAt(id), patch);
   }
 
   // ── Computers: start, stop, restart, reset ──

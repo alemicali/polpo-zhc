@@ -271,6 +271,8 @@ export type {
 } from "./sandbox.js";
 // Computers: a persistent machine per agent (settings.computers)
 export * from "./computers.js";
+// Two-level concurrency: computer caps (settings.computers[].maxConcurrentRuns) and why a task waits
+export * from "./computer-capacity.js";
 // Agent harnesses: official agent runtimes (Claude Code, Codex, OpenCode) as an agent's engine
 export * from "./harnesses.js";
 // Gateways (one resolver: name → base URL, key from the vault or env, allowed hosts) and decisions (typed judgments with probabilities)
