@@ -26,7 +26,7 @@ import {
   ComputerDesktops, DESKTOP_DISPLAY_COMMAND, DESKTOP_DISPLAY_QUICK_COMMAND, DESKTOP_INSPECT_COMMAND, DESKTOP_PASSWORD_ENV, DESKTOP_STOP_COMMAND, DESKTOP_VAULT_OWNER,
   DESKTOP_VNC_OPTIONS, desktopInstallCommand, desktopUnsupported, desktopViewCommand, parseDesktopInspect, vncPassword,
 } from "../sandbox/desktop.js";
-import { ComputerControlError, ComputerControlStore, waitForAgentControl } from "../sandbox/computer-control.js";
+import { BROWSER_CONTROL_WAIT_MS, ComputerControlError, ComputerControlStore, waitForAgentControl } from "../sandbox/computer-control.js";
 import { COMPUTER_TAKEOVER_TOOL, createComputerTakeoverTools, waitForTakeover, wantsComputerTakeoverTool } from "../tools/computer-takeover-tools.js";
 import { ComputerTakeoverService, handleTakeoverWire } from "../core/computer-takeover.js";
 import { attachComputerDesktopWebSocket } from "../server/computer-desktop-ws.js";
@@ -367,6 +367,17 @@ describe("the agent's browser waits while a person holds the computer", () => {
     const ac = new AbortController();
     ac.abort();
     expect(await waitForAgentControl(store, "nina", { signal: ac.signal })).toMatch(/Stopped/);
+  });
+
+  it("gives up after a short default wait (a hold nobody gave back must not look like a hung browser)", async () => {
+    expect(BROWSER_CONTROL_WAIT_MS).toBeLessThanOrEqual(2 * 60_000);
+    const store = { heldByPerson: () => ({ computerId: "ms-nina-01", holder: "person" as const, person: "someone", since: "2026-12-01T06:57:05.910Z" }) };
+    let t = 0;
+    const msg = await waitForAgentControl(store, "ms-nina-01", { pollMs: 0, now: () => (t += 10_000) });
+    expect(t).toBeLessThanOrEqual(BROWSER_CONTROL_WAIT_MS + 20_000);
+    expect(msg).toMatch(/someone has control of computer "ms-nina-01" since 2026-12-01T06:57:05.910Z/);
+    expect(msg).toMatch(/request_computer_takeover/);
+    expect(msg).toMatch(/\/computers\/ms-nina-01\/release/);
   });
 
   it("browser tools do not act while a person holds it", async () => {
