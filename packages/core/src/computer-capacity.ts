@@ -182,10 +182,11 @@ export function addComputerLoad(loads: Map<string, ComputerLoad>, computer: stri
 /**
  * Why a ready task waits for a free slot (the scheduler's last tick): its agent is at its
  * maxConcurrency, its computer is at its maxConcurrentRuns (every pool computer, for an agent with
- * several), or the instance is at settings.maxConcurrency.
+ * several), or the instance is at settings.maxConcurrency. "external": an external agent's ready
+ * task waits for an outside worker to claim it (no slot, no cap: running/max are 0).
  */
 export interface TaskQueueReason {
-  reason: "agent" | "computer" | "instance";
+  reason: "agent" | "computer" | "instance" | "external";
   /** "Queued: computer ms-nina-01 is full (2/2)". */
   message: string;
   agent: string;
@@ -205,6 +206,11 @@ export function agentQueueReason(agent: string, running: number, max: number, si
 
 export function instanceQueueReason(agent: string, running: number, max: number, since: string): TaskQueueReason {
   return { reason: "instance", agent, running, max, since, message: `Queued: the instance is at its limit (settings.maxConcurrency ${running}/${max})` };
+}
+
+/** An external agent's ready task: Polpo never runs it, an outside worker claims it (external-agents.ts). */
+export function externalQueueReason(agent: string, since: string): TaskQueueReason {
+  return { reason: "external", agent, running: 0, max: 0, since, message: `Waiting for an external worker to claim it (agent ${agent} runs outside Polpo)` };
 }
 
 export function computerQueueReason(agent: string, full: FullComputer[], since: string): TaskQueueReason {

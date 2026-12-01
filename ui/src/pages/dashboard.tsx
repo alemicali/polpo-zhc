@@ -165,20 +165,27 @@ const TICKER_ITEMS = [
   { label: "Running", key: "running" as const, color: "bg-status-running", glow: "shadow-glow-strong glow-status-running" },
   { label: "Done", key: "done" as const, color: "bg-success", glow: "shadow-glow-strong glow-success" },
   { label: "Failed", key: "failed" as const, color: "bg-destructive", glow: "shadow-glow-strong glow-destructive" },
-] satisfies { label: string; key: keyof PolpoStats & DashboardStatusGroup; color: string; glow: string }[];
+  // stopped on purpose (killed, mission aborted, dependency cancelled): apart from failed, neutral
+  { label: "Cancelled", key: "cancelled" as const, color: "bg-status-cancelled", glow: "" },
+] satisfies { label: string; key: keyof DashboardStats & DashboardStatusGroup; color: string; glow: string }[];
+
+/** The ticker's numbers: every status counts in one of them (cancelled apart from failed). */
+type DashboardStats = Required<PolpoStats>;
 
 /** The ticker's groups: every status counts in one of them. */
-const TICKER_GROUPS = ["done", "failed", "running", "queued", "pending"] as const;
+const TICKER_GROUPS = ["done", "failed", "cancelled", "running", "queued", "pending"] as const;
 
 /** Each number opens the Tasks page on its statuses (DASHBOARD_STATUS_GROUPS) in the dashboard's window. */
-const LiveTicker = memo(function LiveTicker({ stats, range, cutoff }: { stats: PolpoStats | null; range: TokenUsageRange; cutoff: number }) {
+const LiveTicker = memo(function LiveTicker({ stats, range, cutoff }: { stats: DashboardStats | null; range: TokenUsageRange; cutoff: number }) {
   if (!stats) return null;
-  const total = stats.pending + stats.queued + stats.running + stats.done + stats.failed;
+  const total = stats.pending + stats.queued + stats.running + stats.done + stats.failed + stats.cancelled;
 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {TICKER_ITEMS.map((item) => {
         const value = stats[item.key];
+        // no cancelled tasks: no number (the ticker stays as it was)
+        if (item.key === "cancelled" && value === 0) return null;
         return (
           <Link
             key={item.label}
@@ -296,6 +303,7 @@ function scrollToSection(id: string) {
 const STATUS_COLORS = {
   done: taskStatusStyles.done.css,
   failed: taskStatusStyles.failed.css,
+  cancelled: taskStatusStyles.cancelled.css,
   running: taskStatusStyles.in_progress.css,
   queued: "var(--status-assigned)",
 };
@@ -303,13 +311,14 @@ const STATUS_COLORS = {
 const progressChartConfig = {
   done: { label: "Done", color: STATUS_COLORS.done },
   failed: { label: "Failed", color: STATUS_COLORS.failed },
+  cancelled: { label: "Cancelled", color: STATUS_COLORS.cancelled },
   running: { label: "Running", color: STATUS_COLORS.running },
   queued: { label: "Queued", color: STATUS_COLORS.queued },
 } satisfies ChartConfig;
 
-const PROGRESS_GROUPS = ["done", "failed", "running", "waiting"] as const;
+const PROGRESS_GROUPS = ["done", "failed", "cancelled", "running", "waiting"] as const;
 /** The donut's segments and legend, as the dashboard's status groups (its "Queued" is the Tasks page's). */
-const PROGRESS_GROUP_OF = { done: "done", failed: "failed", running: "running", queued: "waiting" } as const satisfies Record<keyof typeof STATUS_COLORS, DashboardStatusGroup>;
+const PROGRESS_GROUP_OF = { done: "done", failed: "failed", cancelled: "cancelled", running: "running", queued: "waiting" } as const satisfies Record<keyof typeof STATUS_COLORS, DashboardStatusGroup>;
 
 const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, cutoff }: { tasks: Task[]; range: TokenUsageRange; now: number; cutoff: number }) {
   const navigate = useNavigate();
@@ -322,7 +331,7 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, c
   const total = tasks.length;
   // Single-pass count reduction instead of 4 separate .filter() calls
   const counts = useMemo(() => {
-    const c = { done: 0, failed: 0, running: 0, queued: 0 };
+    const c = { done: 0, failed: 0, cancelled: 0, running: 0, queued: 0 };
     for (const t of tasks) {
       const group = dashboardGroupOf(t.status, PROGRESS_GROUPS);
       if (group === "waiting") c.queued++;
@@ -330,7 +339,9 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, c
     }
     return c;
   }, [tasks]);
-  const completionRate = total > 0 ? Math.round((counts.done / total) * 100) : 0;
+  // cancelled tasks were stopped on purpose: not work left to do, and not failures (success rate)
+  const toComplete = total - counts.cancelled;
+  const completionRate = toComplete > 0 ? Math.round((counts.done / toComplete) * 100) : 0;
   const successRate = counts.done + counts.failed > 0
     ? Math.round((counts.done / (counts.done + counts.failed)) * 100)
     : 100;
@@ -338,6 +349,7 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, c
   const chartData = [
     { status: "done", count: counts.done, fill: STATUS_COLORS.done },
     { status: "failed", count: counts.failed, fill: STATUS_COLORS.failed },
+    { status: "cancelled", count: counts.cancelled, fill: STATUS_COLORS.cancelled },
     { status: "running", count: counts.running, fill: STATUS_COLORS.running },
     { status: "queued", count: counts.queued, fill: STATUS_COLORS.queued },
   ].filter(d => d.count > 0);
@@ -355,7 +367,7 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, c
         <div className="flex items-center justify-between">
           <div>
             <CardTitle className="text-sm font-medium">Task Progress</CardTitle>
-            <CardDescription>{counts.done} of {total} completed</CardDescription>
+            <CardDescription>{counts.done} of {toComplete} completed{counts.cancelled > 0 ? ` · ${counts.cancelled} cancelled` : ""}</CardDescription>
           </div>
           <div className="text-right">
             <p className="text-micro text-muted-foreground">
@@ -425,6 +437,8 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, c
               ["failed", "Failed", counts.failed, STATUS_COLORS.failed, "text-destructive"],
               ["running", "Running", counts.running, STATUS_COLORS.running, "text-status-running"],
               ["queued", "Queued", counts.queued, STATUS_COLORS.queued, "text-status-assigned"],
+              // shown when there are some: stopped on purpose, apart from failed
+              ...(counts.cancelled > 0 ? [["cancelled", "Cancelled", counts.cancelled, STATUS_COLORS.cancelled, "text-status-cancelled"] as const] : []),
             ] as const).map(([key, label, count, dotColor, textColor]) => (
               <Link
                 key={label}
@@ -864,9 +878,9 @@ export function DashboardPage() {
     [missions, range, cutoff],
   );
 
-  const { activeMissions, doneCount, failedCount, stats } = useMemo(() => {
-    let active = 0, done = 0, failed = 0;
-    const nextStats: PolpoStats = { pending: 0, queued: 0, running: 0, done: 0, failed: 0 };
+  const { activeMissions, doneCount, failedCount, cancelledCount, stats } = useMemo(() => {
+    let active = 0, done = 0, failed = 0, cancelled = 0;
+    const nextStats: DashboardStats = { pending: 0, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 };
     for (const mission of filteredMissions) if (mission.status === "active") active++;
     for (const task of filteredTasks) {
       if (isNotReached(task)) continue; // a decision left it out: not done, not to do
@@ -874,8 +888,9 @@ export function DashboardPage() {
       nextStats[group]++;
       if (group === "done") done++;
       else if (group === "failed") failed++;
+      else if (group === "cancelled") cancelled++;
     }
-    return { activeMissions: active, doneCount: done, failedCount: failed, stats: nextStats };
+    return { activeMissions: active, doneCount: done, failedCount: failed, cancelledCount: cancelled, stats: nextStats };
   }, [filteredMissions, filteredTasks]);
 
   if (tasksLoading) {
@@ -899,7 +914,7 @@ export function DashboardPage() {
           title="Tasks"
           value={filteredTasks.length}
           icon={ListChecks}
-          description={`${doneCount} completed, ${failedCount} failed · ${dashboardRangeLabel(range).toLocaleLowerCase()}`}
+          description={`${doneCount} completed, ${failedCount} failed${cancelledCount > 0 ? `, ${cancelledCount} cancelled` : ""} · ${dashboardRangeLabel(range).toLocaleLowerCase()}`}
           link={{ to: dashboardTasksHref("all", range, cutoff), label: dashboardTasksLabel(filteredTasks.length, "all", range), testId: "stat-tasks" }}
         />
         <StatCard

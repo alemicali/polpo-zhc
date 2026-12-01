@@ -15,6 +15,8 @@ export interface PolpoStats {
   running: number;
   done: number;
   failed: number;
+  /** Stopped on purpose (killed, mission aborted, dependency cancelled): not counted as failed. */
+  cancelled?: number;
   queued: number;
 }
 

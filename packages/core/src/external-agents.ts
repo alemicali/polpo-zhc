@@ -259,7 +259,7 @@ export class ExternalWorkManager {
     else if (task.status === "pending") {
       waitingFor = await this.ports.waitingFor(task, all);
       state = waitingFor ? "waiting" : "claimable";
-    } else if (task.status === "done" || task.status === "failed") state = "finished";
+    } else if (task.status === "done" || task.status === "failed" || task.status === "cancelled") state = "finished";
     else { state = "waiting"; waitingFor = task.status === "awaiting_approval" ? "an approval" : task.status === "review" ? "its review" : `its status (${task.status})`; }
     return {
       id: task.id, title: task.title, description: task.description, agent: task.assignTo, status: task.status, state,
@@ -289,7 +289,7 @@ export class ExternalWorkManager {
     for (const task of all) {
       if (!agents.has(task.assignTo) || (q.agent && task.assignTo !== q.agent)) continue;
       if (task.status === "draft") continue;
-      if (want !== "finished" && (task.status === "done" || task.status === "failed")) continue;
+      if (want !== "finished" && (task.status === "done" || task.status === "failed" || task.status === "cancelled")) continue;
       const v = await this.view(task, all);
       if (want === "all" || v.state === want) out.push(v);
     }

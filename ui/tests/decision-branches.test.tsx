@@ -160,7 +160,7 @@ describe("graph nodes and the mission's task list", () => {
 describe("counts and legacy tasks", () => {
   test("not-reached tasks are counted apart from done", () => {
     const tasks = [task("Triage", { status: "done" }), skipped("Refund", "support"), task("Reply", { status: "done" }), task("Follow up", { status: "failed" })];
-    expect(countTaskOutcomes(tasks)).toEqual({ total: 4, done: 2, failed: 1, notReached: 1, active: 0 });
+    expect(countTaskOutcomes(tasks)).toEqual({ total: 4, done: 2, failed: 1, cancelled: 0, notReached: 1, active: 0 });
     expect(tasks.map(displayTaskStatus)).toEqual(["done", "not_reached", "done", "failed"]);
   });
 

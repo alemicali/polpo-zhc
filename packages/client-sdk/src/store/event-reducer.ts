@@ -246,6 +246,7 @@ export function reduceEvent(state: StoreState, sseEvent: SSEEvent): StoreState {
         running: number;
         done: number;
         failed: number;
+        cancelled?: number;
         queued: number;
       };
       const prev = next.stats;
@@ -256,6 +257,7 @@ export function reduceEvent(state: StoreState, sseEvent: SSEEvent): StoreState {
         prev.running === incoming.running &&
         prev.done === incoming.done &&
         prev.failed === incoming.failed &&
+        prev.cancelled === incoming.cancelled &&
         prev.queued === incoming.queued
       ) {
         return next;

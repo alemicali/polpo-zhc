@@ -41,6 +41,7 @@ export function statusIcon(status: TaskStatus): string {
     case "done": return chalk.green("●");
     case "failed": return chalk.red("✗");
     case "paused": return chalk.yellow("⏸");
+    case "cancelled": return chalk.gray("⊘");
     default: return chalk.gray("?");
   }
 }

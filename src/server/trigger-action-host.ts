@@ -13,6 +13,7 @@
  * theirs (requestedBy / mission owner), so the owner policies (e.g. a CLI engine on a personal plan)
  * apply as for work they start themselves.
  */
+import { isTerminalTaskStatus } from "@polpo-ai/core/state-machine";
 import { parseAgentRef, type Mission, type Task } from "@polpo-ai/core";
 import { PlaybookRunError, runPlaybook, TURN_MAX_STEPS_HEADER, TURN_TOOLS_HEADER, internalCallHeaders } from "@polpo-ai/server";
 import type { Orchestrator } from "../core/orchestrator.js";
@@ -159,7 +160,7 @@ export function createTriggerActionHost(deps: TriggerActionHostDeps): TriggerAct
       for (;;) {
         const t = await o.getStore().getTask(taskId);
         if (!t) return { status: "deleted" };
-        if (t.status === "done" || t.status === "failed") return { status: t.status, ...(taskResult(t) ? { result: taskResult(t).slice(0, 8000) } : {}) };
+        if (isTerminalTaskStatus(t.status)) return { status: t.status, ...(taskResult(t) ? { result: taskResult(t).slice(0, 8000) } : {}) };
         if (signal.aborted) throw new Error(String((signal.reason as Error)?.message ?? "Stopped"));
         if (Date.now() >= until) return "timeout";
         await sleep(Math.min(pollMs, Math.max(1, until - Date.now())), signal);

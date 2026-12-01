@@ -1,3 +1,4 @@
+import { isTerminalTaskStatus } from "@polpo-ai/core/state-machine";
 import { nanoid } from "nanoid";
 import { resolve, join, dirname, basename } from "node:path";
 import { resolveSharedFile } from "./shared-files.js";
@@ -1497,7 +1498,7 @@ export class Orchestrator extends TypedEmitter {
         this.config?.settings.notifications?.channels?.[key]?.gateway?.agent === agent && gateway.isIn(room.id)),
       checks: this.conversationCheckMgr,
       tasks: async (agent) => (await this.registry.getAllTasks())
-        .filter((t) => t.assignTo === agent && t.status !== "done" && t.status !== "failed")
+        .filter((t) => t.assignTo === agent && !isTerminalTaskStatus(t.status))
         .map((t) => ({ id: t.id, title: t.title, status: t.status, ...(t.group ? { group: t.group } : {}) })),
       store: new FileDriveStore(this.polpoDir),
       createReflectionSession: (agent) => this.sessionStore.create(`Reflection: ${agent}`, agent, { scope: `reflection:${agent}` }),
@@ -1993,11 +1994,16 @@ export class Orchestrator extends TypedEmitter {
   private externalPricesLoading?: Promise<void>;
   /** Why a pending task cannot start yet, as the scheduler decides it (undefined: ready). */
   taskWaitingFor(task: Task): Promise<string | undefined> { return this.engine.taskWaitingFor(task); }
-  async killTask(taskId: string): Promise<boolean> {
+  /**
+   * Stop a task for good: its run is stopped and it is cancelled (not failed), recorded with who
+   * (the person acting, or Polpo) and the optional reason. Retry runs it again.
+   */
+  async killTask(taskId: string, opts: { by?: string; reason?: string } = {}): Promise<boolean> {
     const before = await this.registry.getTask(taskId).catch(() => undefined);
     // read now: stores may hand out live objects the kill changes
     const takeover = before?.status === "paused" ? before.pause?.takeover : undefined;
-    const killed = await this.engine.killTask(taskId);
+    const by = opts.by ?? actingAs();
+    const killed = await this.engine.killTask(taskId, { ...(by ? { by } : {}), ...(opts.reason ? { reason: opts.reason } : {}) });
     // a task paused for a blocking takeover: nobody waits for that request any more
     if (takeover) await this.closeParkedTakeover(takeover.requestId);
     return killed;
@@ -2042,7 +2048,11 @@ export class Orchestrator extends TypedEmitter {
     return resumed;
   }
   async deleteTask(taskId: string): Promise<boolean> { return this.engine.deleteTask(taskId); }
-  async abortGroup(group: string, missionId?: string): Promise<number> { return this.engine.abortGroup(group, missionId); }
+  /** Abort a mission group: its unfinished tasks are cancelled (not failed), its mission cancelled. */
+  async abortGroup(group: string, missionId?: string, opts: { by?: string; reason?: string } = {}): Promise<number> {
+    const by = opts.by ?? actingAs();
+    return this.engine.abortGroup(group, missionId, { ...(by ? { by } : {}), ...(opts.reason ? { reason: opts.reason } : {}) });
+  }
   async clearTasks(filter: (task: Task) => boolean): Promise<number> { return this.engine.clearTasks(filter); }
   async forceFailTask(taskId: string, reason?: string): Promise<void> { return this.engine.forceFailTask(taskId, reason); }
 
@@ -3830,7 +3840,8 @@ export class Orchestrator extends TypedEmitter {
     const tasks = await this.registry.getAllTasks();
     const done = tasks.filter(t => t.status === "done");
     const failed = tasks.filter(t => t.status === "failed");
-    this.emit("log", { level: "info", message: `Total: ${tasks.length} | Done: ${done.length} | Failed: ${failed.length}` });
+    const cancelled = tasks.filter(t => t.status === "cancelled");
+    this.emit("log", { level: "info", message: `Total: ${tasks.length} | Done: ${done.length} | Failed: ${failed.length}${cancelled.length ? ` | Cancelled: ${cancelled.length}` : ""}` });
   }
 
   /** Access the pure orchestration engine (for advanced use / testing). */

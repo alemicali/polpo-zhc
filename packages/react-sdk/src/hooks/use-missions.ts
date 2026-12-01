@@ -20,7 +20,8 @@ export interface UseMissionsReturn {
   isExecuting: boolean;
   resumeMission: (missionId: string, opts?: { retryFailed?: boolean }) => Promise<ResumeMissionResult>;
   isResuming: boolean;
-  abortMission: (missionId: string) => Promise<{ aborted: number }>;
+  /** Its unfinished tasks are cancelled (not failed); the optional reason is recorded on them. */
+  abortMission: (missionId: string, reason?: string) => Promise<{ aborted: number }>;
   isAborting: boolean;
   refetch: () => Promise<void>;
   invalidate: () => Promise<void>;
@@ -136,7 +137,7 @@ export function useMissions(): UseMissionsReturn {
 
   const { mutate: abortMission, isPending: isAborting } = useMutation(
     useCallback(
-      (missionId: string) => client.abortMission(missionId),
+      (missionId: string, reason?: string) => client.abortMission(missionId, reason?.trim() ? { reason: reason.trim() } : {}),
       [client],
     ),
   );

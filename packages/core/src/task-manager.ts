@@ -3,8 +3,8 @@ import { isProductionRef, isSemver, parseAgentRef } from "./agent-versions.js";
 import { normalizeTaskToolScope, type TaskToolScope } from "./task-tool-scope.js";
 import type { TaskStore } from "./task-store.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
-import type { Mission, MissionStatus, Task, TaskExpectation, TaskPause, ExpectedOutcome, RetryPolicy, ReviewContext, ScopedNotificationRules, WorkOrigin } from "./types.js";
-import { PAUSABLE_STATUSES } from "./state-machine.js";
+import type { Mission, MissionStatus, Task, TaskCancellation, TaskExpectation, TaskPause, ExpectedOutcome, RetryPolicy, ReviewContext, ScopedNotificationRules, WorkOrigin } from "./types.js";
+import { PAUSABLE_STATUSES, RETRYABLE_STATUSES, isTerminalTaskStatus } from "./state-machine.js";
 import { setAssessment } from "./types.js";
 import { sanitizeExpectations } from "./schemas.js";
 import type { TaskDirection } from "./task-control-store.js";
@@ -95,8 +95,10 @@ export class TaskManager {
     task: { readonly id: string; readonly title: string },
     mission: Mission | undefined,
     makePending: () => Promise<void>,
+    /** Also reopen a cancelled (aborted) mission: a person retries one of its cancelled tasks. */
+    reopenCancelled = false,
   ): Promise<ReopenedMission | undefined> {
-    const reopen = !!mission && REOPENABLE_MISSION_STATES.has(mission.status) && !!this.ctx.registry.updateMission;
+    const reopen = !!mission && (REOPENABLE_MISSION_STATES.has(mission.status) || (reopenCancelled && mission.status === "cancelled")) && !!this.ctx.registry.updateMission;
     if (!reopen) {
       await makePending();
       return undefined;
@@ -202,7 +204,7 @@ export class TaskManager {
     const existingTasks = await this.ctx.registry.getAllTasks();
     const duplicate = existingTasks.find(
       t => t.title === hookData.title && (t.group ?? undefined) === (hookData.group ?? undefined)
-        && t.status !== "done" && t.status !== "failed",
+        && !isTerminalTaskStatus(t.status),
     );
     if (duplicate) {
       throw new Error(
@@ -314,7 +316,7 @@ export class TaskManager {
   async updateTaskExpectations(taskId: string, expectations: TaskExpectation[]): Promise<void> {
     const task = await this.ctx.registry.getTask(taskId);
     if (!task) throw new Error("Task not found");
-    const editable = ["pending", "failed", "done"];
+    const editable = ["pending", "failed", "cancelled", "done"];
     if (!editable.includes(task.status)) {
       throw new Error(`Cannot edit expectations of task in "${task.status}" state`);
     }
@@ -330,12 +332,12 @@ export class TaskManager {
   async retryTask(taskId: string): Promise<void> {
     const task = await this.ctx.registry.getTask(taskId);
     if (!task) throw new Error("Task not found");
-    if (task.status !== "failed") throw new Error(`Cannot retry task in "${task.status}" state`);
+    if (!RETRYABLE_STATUSES.includes(task.status)) throw new Error(`Cannot retry task in "${task.status}" state`);
     await this.reopeningMissionOf(task, await this.missionOfTask(task), async () => {
       // a person's retry starts the count of rate limits in a row afresh
       if (task.rateLimit) await this.ctx.registry.updateTask(taskId, { rateLimit: undefined });
       await this.ctx.registry.transition(taskId, "pending");
-    });
+    }, task.status === "cancelled");
     this.ctx.emitter.emit("task:retried", { taskId, title: task.title });
   }
 
@@ -645,56 +647,127 @@ export class TaskManager {
     }
   }
 
-  async killTask(taskId: string): Promise<boolean> {
+  /**
+   * Stop a task for good on request (a person's kill, Polpo's or the MCP's): its run is stopped and
+   * the task is cancelled, not failed (it did not fail: someone stopped it). Retry runs it again.
+   */
+  async killTask(taskId: string, opts: { by?: string; reason?: string; cause?: "kill" | "mission_abort" } = {}): Promise<boolean> {
     const run = await this.ctx.runStore.getRunByTaskId(taskId);
     const running = !!run && run.status === "running" && run.pid > 0;
-    if (running) {
-      if (this.ctx.killProcess) {
+    const task = await this.ctx.registry.getTask(taskId);
+    if (!task) {
+      if (running && this.ctx.killProcess) {
         try { this.ctx.killProcess(run.pid, "SIGTERM"); } catch { /* already dead */ }
       }
+      return false;
     }
-    const task = await this.ctx.registry.getTask(taskId);
-    if (!task) return false;
-    const active = task.status !== "done" && task.status !== "failed";
-    // an outside worker's claim ends with the kill (its completion is refused)
-    const claim = closeExternalClaim(task, "killed", "killed");
-    if (claim) await this.ctx.registry.updateTask(taskId, { runs: claim });
+    const active = !isTerminalTaskStatus(task.status);
     if (running || active) {
       this.ctx.emitter.emit("task:killed", { taskId, title: task.title, ...(running ? { runId: run.id, pid: run.pid } : {}) });
     }
-    if (active) {
-      try {
-        if (task.status === "pending") await this.ctx.registry.transition(taskId, "assigned");
-        if (task.status === "assigned") await this.ctx.registry.transition(taskId, "in_progress");
-        await this.ctx.registry.transition(taskId, "failed");
-      } catch { /* transition race — force status */
-        await this.ctx.registry.unsafeSetStatus(taskId, "failed", "killTask transition race fallback");
-      }
+    // the status first, then the run: a run that ends meanwhile finds the task cancelled (no
+    // review, no retry, not a failure)
+    if (active) await this.cancelTask(taskId, { ...opts, cause: opts.cause ?? "kill" });
+    if (running && this.ctx.killProcess) {
+      try { this.ctx.killProcess(run.pid, "SIGTERM"); } catch { /* already dead */ }
     }
     return true;
   }
 
   /**
-   * Kill a mission group's unfinished tasks and cancel its mission. With `missionId`, only that
-   * mission's tasks: missions created before names were unique can share a group.
+   * Cancel an unfinished task: status "cancelled" with who, when and why (Task.cancellation). The
+   * run, if any, is the caller's to stop (killTask). Finished tasks are left as they are.
    */
-  async abortGroup(group: string, missionId?: string): Promise<number> {
+  async cancelTask(
+    taskId: string,
+    opts: { cause: TaskCancellation["cause"]; by?: string; reason?: string; dependencyId?: string },
+  ): Promise<Task | undefined> {
+    const task = await this.ctx.registry.getTask(taskId);
+    if (!task || isTerminalTaskStatus(task.status)) return undefined;
+    // stores may hand out live objects: keep what it was before changing it
+    const from = task.status;
+    const title = task.title;
+    const reason = opts.reason?.trim().slice(0, PAUSE_TEXT_MAX);
+    const cancellation: TaskCancellation = {
+      at: new Date().toISOString(),
+      cause: opts.cause,
+      from,
+      ...(opts.by ? { by: opts.by } : {}),
+      ...(reason ? { reason } : {}),
+      ...(opts.dependencyId ? { dependencyId: opts.dependencyId } : {}),
+    };
+    // an outside worker's claim ends with the cancel: its run is closed, its completion refused
+    // (no open claim: 409). A retry makes the task claimable again.
+    const claim = closeExternalClaim(task, "killed", reason ? `cancelled: ${reason}` : "cancelled");
+    // the record first (task:transition carries it), then the status
+    await this.ctx.registry.updateTask(taskId, { cancellation, ...(claim ? { runs: claim } : {}) });
+    let cancelled: Task;
+    try {
+      cancelled = await this.ctx.registry.transition(taskId, "cancelled");
+    } catch { /* transition race: force status */
+      cancelled = await this.ctx.registry.unsafeSetStatus(taskId, "cancelled", `cancel (${opts.cause}) transition race fallback`);
+    }
+    this.ctx.emitter.emit("task:cancelled", {
+      taskId, title, from, cause: opts.cause,
+      ...(opts.by ? { cancelledBy: opts.by } : {}),
+      ...(reason ? { reason } : {}),
+      ...(opts.dependencyId ? { dependencyId: opts.dependencyId } : {}),
+    });
+    return { ...cancelled, cancellation };
+  }
+
+  /**
+   * Cancel the waiting tasks that depend on a cancelled one (directly or down the chain): they
+   * would never run. Returns how many were cancelled.
+   */
+  async cancelDependentsOfCancelled(tasks: Task[]): Promise<number> {
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    let count = 0;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const t of byId.values()) {
+        if (t.status !== "pending" && t.status !== "awaiting_approval") continue;
+        const dep = t.dependsOn.map((id) => byId.get(id)).find((d) => d?.status === "cancelled");
+        if (!dep) continue;
+        const done = await this.cancelTask(t.id, {
+          cause: "dependency",
+          dependencyId: dep.id,
+          reason: `Dependency "${dep.title}" was cancelled`,
+          ...(dep.cancellation?.by ? { by: dep.cancellation.by } : {}),
+        });
+        byId.set(t.id, { ...t, status: "cancelled" });
+        if (done) count++;
+        changed = true;
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Abort a mission group: its unfinished tasks are cancelled (not failed) and its mission is
+   * cancelled. With `missionId`, only that mission's tasks: missions created before names were
+   * unique can share a group.
+   */
+  async abortGroup(group: string, missionId?: string, opts: { by?: string; reason?: string } = {}): Promise<number> {
     const tasks = await this.ctx.registry.getAllTasks();
     const groupTasks = tasks.filter(t => t.group === group && (!missionId || !t.missionId || t.missionId === missionId));
-    let count = 0;
-    for (const task of groupTasks) {
-      if (task.status === "done" || task.status === "failed") continue;
-      await this.killTask(task.id);
-      count++;
-    }
     // Resolve mission via task.missionId (direct FK) first, fallback to group name
     const mid = missionId ?? groupTasks.find(t => t.missionId)?.missionId;
     const mission = mid
       ? await this.ctx.registry.getMission?.(mid)
       : await this.ctx.registry.getMissionByName?.(group);
+    // the mission first: the tick must not close it as failed while its tasks are being cancelled.
     // A mission paused at a checkpoint can be aborted too.
     if (mission && (mission.status === "active" || mission.status === "paused")) {
       await this.ctx.registry.updateMission?.(mission.id, { status: "cancelled" });
+    }
+    const reason = opts.reason?.trim() || `Mission "${mission?.name ?? group}" aborted`;
+    let count = 0;
+    for (const task of groupTasks) {
+      if (isTerminalTaskStatus(task.status)) continue;
+      await this.killTask(task.id, { cause: "mission_abort", reason, ...(opts.by ? { by: opts.by } : {}) });
+      count++;
     }
     this.ctx.emitter.emit("mission:aborted", { missionId: mission?.id, name: mission?.name, group, killedTasks: count });
     return count;
@@ -756,7 +829,7 @@ export class TaskManager {
   /** Force a task through the state machine to failed (used by deadlock resolver). */
   async forceFailTask(taskId: string, reason?: string): Promise<void> {
     const task = await this.ctx.registry.getTask(taskId);
-    if (!task || task.status === "done" || task.status === "failed") return;
+    if (!task || isTerminalTaskStatus(task.status)) return;
     this.ctx.emitter.emit("task:force-failed", { taskId, title: task.title, ...(reason ? { reason } : {}) });
     const claim = closeExternalClaim(task, "failed", reason ? `force-failed: ${reason}` : "force-failed");
     if (claim) await this.ctx.registry.updateTask(taskId, { runs: claim });

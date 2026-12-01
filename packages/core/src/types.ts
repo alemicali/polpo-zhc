@@ -15,7 +15,31 @@ export type TaskStatus =
   | "done"
   | "failed"
   /** Stopped by a person (or a blocking takeover) until resumed: not scheduled, not finished. */
-  | "paused";
+  | "paused"
+  /**
+   * Stopped on purpose and not to be run (a person killed it, its mission was aborted, a task it
+   * depends on was cancelled): finished, but not a failure. Retry puts it back to pending.
+   */
+  | "cancelled";
+
+/**
+ * Why a task was cancelled (status "cancelled"): kept after a retry as the record of the last
+ * cancellation; `status === "cancelled"` is what says it is cancelled now.
+ */
+export interface TaskCancellation {
+  /** When it was cancelled (ISO). */
+  at: string;
+  /** Who cancelled it: a member's email, "Polpo" (the chat), "mcp"… absent when unknown. */
+  by?: string;
+  /** Why, as given or as Polpo says it ("Mission aborted", "Dependency … was cancelled"). */
+  reason?: string;
+  /** What cancelled it: a person's kill, its mission's abort, or a cancelled dependency. */
+  cause: "kill" | "mission_abort" | "dependency";
+  /** The status it was cancelled from. */
+  from: TaskStatus;
+  /** cause "dependency": the cancelled task it depended on. */
+  dependencyId?: string;
+}
 
 /**
  * Why and by whom a task is (or was last) paused. Kept after resume (with resumedAt/resumedBy) as
@@ -231,6 +255,8 @@ export interface Task {
    * waits do not count as retries. Cleared by a run that was not rate limited. See rate-limit.ts.
    */
   rateLimit?: import("./rate-limit.js").TaskRateLimit;
+  /** The current cancellation (status "cancelled") or the last one. See TaskCancellation. */
+  cancellation?: TaskCancellation;
   createdAt: string;
   updatedAt: string;
 }
@@ -906,7 +932,8 @@ export interface MissionReport {
   totalDuration: number;           // ms, sum of all task durations
   tasks: {
     title: string;
-    status: "done" | "failed";
+    /** cancelled: stopped on purpose (killed, aborted, dependency cancelled), not a failure. */
+    status: "done" | "failed" | "cancelled";
     duration: number;              // ms
     score?: number;                // global assessment score (1-5)
     filesCreated: string[];

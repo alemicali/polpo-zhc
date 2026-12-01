@@ -28,12 +28,13 @@ import type { SessionStore } from "./session-store.js";
 import type { TeamStore } from "./team-store.js";
 import type { AgentStore } from "./agent-store.js";
 import { agentMemoryScope } from "./memory-store.js";
+import { isTerminalTaskStatus } from "./state-machine.js";
 import { isValidBudgetUsd, missionSpentUsd, tasksOfMission } from "./mission-cost.js";
 import { rateLimitCooldownsOf, rateLimitKey, rateLimitWaiting } from "./rate-limit.js";
 import { parseComputers, type ComputerConfig } from "./computers.js";
 import {
   addComputerLoad, agentQueueReason, anyComputerCap, computerLoads, computerQueueReason, instanceQueueReason, pickComputer, sameQueueReason,
-  taskComputerTarget, taskSandboxLevels, type ComputerLoad, type TaskQueueReason,
+  taskComputerTarget, taskSandboxLevels, externalQueueReason, type ComputerLoad, type TaskQueueReason,
 } from "./computer-capacity.js";
 import { ExternalWorkManager, isExternalAgent, type ExternalListPriceOf } from "./external-agents.js";
 import type {
@@ -340,8 +341,14 @@ export class OrchestratorEngine {
     // scheduler is what creates them via executeMission.
     this.scheduler?.check();
 
-    const tasks = await this.ctx.registry.getAllTasks();
+    let tasks = await this.ctx.registry.getAllTasks();
     if (tasks.length === 0) return !this.isStopped();
+
+    // A task waiting on a cancelled one would never run: it is cancelled too (not failed, and not
+    // a deadlock for the resolver to decide on).
+    if (tasks.some(t => t.status === "cancelled") && (await this.taskMgr.cancelDependentsOfCancelled(tasks)) > 0) {
+      tasks = await this.ctx.registry.getAllTasks();
+    }
 
     const pending = tasks.filter(t => t.status === "pending");
     const awaitingApproval = tasks.filter(t => t.status === "awaiting_approval");
@@ -353,7 +360,7 @@ export class OrchestratorEngine {
     // draft tasks are excluded — they don't participate in orchestration
     // awaiting_approval tasks are NOT terminal — they're waiting for human action
     const activeTasks = tasks.filter(t => t.status !== "draft");
-    const terminal = activeTasks.filter(t => t.status === "done" || t.status === "failed");
+    const terminal = activeTasks.filter(t => isTerminalTaskStatus(t.status));
     if (activeTasks.length > 0 && terminal.length === activeTasks.length) {
       // Must run cleanup BEFORE returning — assessment transitions happen async
       // between ticks, so this may be the first tick that sees all tasks terminal.
@@ -502,9 +509,13 @@ export class OrchestratorEngine {
     };
 
     // an external agent's tasks are never run here: they wait, ready, for an outside worker to claim
-    // them (external-agents.ts) — no slot, no queue reason
+    // them (external-agents.ts). No slot: neither the instance's, the agent's nor a computer's cap
+    // counts them; their queue reason says they wait for an outside worker.
     const externalAgents = new Set((await this.agentMgr.getAgents()).filter((a) => isExternalAgent(a)).map((a) => a.name));
     const spawnable = externalAgents.size ? ready.filter((t) => !externalAgents.has(t.assignTo)) : ready;
+    if (externalAgents.size) {
+      for (const t of ready) if (externalAgents.has(t.assignTo)) reasons.set(t.id, since(t.id, externalQueueReason(t.assignTo, stamp)));
+    }
 
     let queued = 0;
     for (let i = 0; i < spawnable.length; i++) {
@@ -568,7 +579,9 @@ export class OrchestratorEngine {
     // Emit tick stats
     const done = tasks.filter(t => t.status === "done").length;
     const failed = tasks.filter(t => t.status === "failed").length;
+    const cancelled = tasks.filter(t => t.status === "cancelled").length;
     this.ctx.emitter.emit("orchestrator:tick", {
+      cancelled,
       pending: pending.length,
       running: inProgress.length,
       done,
@@ -771,13 +784,13 @@ export class OrchestratorEngine {
   ) { return this.taskMgr.sendDirection(taskId, message, opts); }
   async listDirections(taskId: string) { return this.taskMgr.listDirections(taskId); }
   reassessTask(taskId: string): Promise<void> { return this.taskMgr.reassessTask(taskId); }
-  async killTask(taskId: string): Promise<boolean> { return this.taskMgr.killTask(taskId); }
+  async killTask(taskId: string, opts?: { by?: string; reason?: string }): Promise<boolean> { return this.taskMgr.killTask(taskId, opts); }
   async pauseTask(taskId: string, opts?: Parameters<TaskManager["pauseTask"]>[1]): Promise<Task> { return this.taskMgr.pauseTask(taskId, opts); }
   async resumeTask(taskId: string, opts?: Parameters<TaskManager["resumeTask"]>[1]): Promise<ResumedTask> { return this.taskMgr.resumeTask(taskId, opts); }
   async deleteTask(taskId: string): Promise<boolean> { return this.ctx.registry.removeTask(taskId); }
 
-  async abortGroup(group: string, missionId?: string): Promise<number> {
-    const count = await this.taskMgr.abortGroup(group, missionId);
+  async abortGroup(group: string, missionId?: string, opts?: { by?: string; reason?: string }): Promise<number> {
+    const count = await this.taskMgr.abortGroup(group, missionId, opts);
     // An aborted mission no longer waits at its checkpoints or delays.
     await this.missionExec.releaseGroupFlow(group);
     // Clean up any schedule tied to this mission group — resolve via task.missionId first

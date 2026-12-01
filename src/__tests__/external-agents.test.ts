@@ -251,10 +251,30 @@ describe("external agents", () => {
     expect((await work().list()).map((x) => x.id)).toContain(p.id);
 
     const k = await orchestrator.addTask({ title: "Kill", description: "x", assignTo: "outside" });
-    await work().claim(k.id, { worker: "w" });
-    await orchestrator.killTask(k.id);
-    expect(await statusOf(k.id)).toBe("failed");
-    expect((await store.getTask(k.id))!.runs?.[0]).toMatchObject({ status: "killed" });
+    const kc = await work().claim(k.id, { worker: "w" });
+    await orchestrator.killTask(k.id, { reason: "not needed" });
+    expect(await statusOf(k.id)).toBe("cancelled");
+    expect((await store.getTask(k.id))!.runs?.[0]).toMatchObject({ status: "killed", note: "cancelled: not needed" });
+    // the worker's claim is gone: its heartbeat and completion are refused
+    await expect(work().heartbeat(k.id, { claimId: kc.claimId })).rejects.toMatchObject({ status: 409, code: "NOT_CLAIMED" });
+    await expect(work().complete(k.id, { claimId: kc.claimId, status: "done" })).rejects.toMatchObject({ status: 409, code: "NOT_CLAIMED" });
+    expect((await work().list()).map((x) => x.id)).not.toContain(k.id);
+    expect((await work().get(k.id)).state).toBe("finished");
+    // retry from cancelled: pending, claimable again
+    await orchestrator.retryTask(k.id);
+    expect(await statusOf(k.id)).toBe("pending");
+    expect((await work().list()).map((x) => x.id)).toContain(k.id);
+    const again = await work().claim(k.id, { worker: "w2" });
+    expect(again.task.claim?.worker).toBe("w2");
+  });
+
+  it("a scheduler tick gives a ready external task the queue reason \"external\" (no slot)", async () => {
+    const ext = await orchestrator.addTask({ title: "Outside", description: "x", assignTo: "outside" });
+    await orchestrator.tick();
+    expect(orchestrator.getTaskQueueReason(ext.id)).toMatchObject({ reason: "external", agent: "outside" });
+    await work().claim(ext.id, { worker: "w" });
+    await orchestrator.tick();
+    expect(orchestrator.getTaskQueueReason(ext.id)).toBeUndefined();
   });
 
   it("mission gates hold a claim like a run: a checkpoint, then dependencies", async () => {

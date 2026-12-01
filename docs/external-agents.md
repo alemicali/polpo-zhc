@@ -116,6 +116,17 @@ curl -s -X POST $POLPO/api/v1/external/tasks/$TASK/complete -H "Authorization: B
 - **Release**: the run closes as `released` (no cost) and the task is pending again, without
   counting a retry. Pausing, killing or reassigning a claimed task also closes the claim (the
   worker's next call answers `409`).
+- **Cancel** (kill, mission abort, a cancelled dependency): the task becomes `cancelled` and the open
+  claim closes (run `killed`, note `cancelled: <reason>`); the worker's heartbeat or complete answers
+  `409 NOT_CLAIMED`. Release is not cancel: a release hands the task back (pending, claimable), a
+  cancel stops it for good. **Retry** on a cancelled task makes it pending, hence claimable again.
+
+## Scheduling and concurrency caps
+
+Polpo never launches an external agent's task, so no cap counts it: neither `settings.maxConcurrency`,
+the agent's `maxConcurrency`, nor a computer's `maxConcurrentRuns` (`settings.computers[]`). A ready
+task carries the queue reason `external` (`Task.queue.reason`, "Waiting for an external worker to
+claim it"; the dashboard says «in attesa di un lavoratore esterno») until a worker claims it.
 
 ## Costs
 

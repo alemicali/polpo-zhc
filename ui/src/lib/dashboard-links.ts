@@ -17,7 +17,10 @@ export const DASHBOARD_STATUS_GROUPS = {
   /** Ticker and Task Progress "Running": working, or being reviewed. */
   running: ["in_progress", "review"],
   done: ["done"],
+  /** Real execution errors only: cancelled tasks (stopped on purpose) are counted apart. */
   failed: ["failed"],
+  /** Stopped on purpose (killed, mission aborted, dependency cancelled): not a failure. */
+  cancelled: ["cancelled"],
   /** Task Progress "Queued": waiting to start (the Tasks page's Queued tab). */
   waiting: ["pending", "assigned"],
 } as const satisfies Record<string, readonly TaskStatus[]>;
@@ -78,6 +81,7 @@ const STATUS_IT: Record<DashboardStatusGroup | "all", [string, string]> = {
   running: ["in esecuzione", "in esecuzione"],
   done: ["completato", "completati"],
   failed: ["fallito", "falliti"],
+  cancelled: ["annullato", "annullati"],
   waiting: ["in coda", "in coda"],
 };
 

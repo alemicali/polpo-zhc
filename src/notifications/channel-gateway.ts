@@ -1161,6 +1161,7 @@ export class ChannelGateway {
     const running = tasks.filter(t => t.status === "in_progress").length;
     const done = tasks.filter(t => t.status === "done").length;
     const failed = tasks.filter(t => t.status === "failed").length;
+    const cancelled = tasks.filter(t => t.status === "cancelled").length;
     const agents = await this.orchestrator.getAgents();
     const state = await this.orchestrator.getStore().getState();
     const processes = state?.processes ?? [];
@@ -1171,7 +1172,7 @@ export class ChannelGateway {
       text: [
         `Project: ${this.orchestrator.getConfig()?.project ?? "unknown"}`,
         "",
-        `Tasks: ${pending} pending, ${running} running, ${done} done, ${failed} failed`,
+        `Tasks: ${pending} pending, ${running} running, ${done} done, ${failed} failed${cancelled ? `, ${cancelled} cancelled` : ""}`,
         `Agents: ${agents.length} configured, ${processes.filter((p: { alive: boolean }) => p.alive).length} active`,
         presenceList.length > 0 ? `\nConnected peers: ${presenceList.map(p => p.displayName ?? p.peerId).join(", ")}` : "",
       ].filter(Boolean).join("\n"),

@@ -225,7 +225,8 @@ function getSeverity(event: string): Severity {
     event.includes("warning")
   )
     return "warning";
-  if (event.includes("activity") || event.includes("tick")) return "neutral";
+  // cancelled: stopped on purpose, not an error
+  if (event.includes("activity") || event.includes("tick") || event.includes("cancelled") || event.includes("killed")) return "neutral";
   return "info";
 }
 
@@ -378,6 +379,11 @@ function buildNarrative(
           return `Question answered for ${title || taskId}`;
         case "timeout":
           return `${title || taskId} timed out`;
+        case "cancelled": {
+          const by = data?.cancelledBy as string | undefined;
+          const reason = data?.reason as string | undefined;
+          return `${title || taskId} cancelled${by ? ` by ${by}` : ""}${reason ? `: ${reason}` : ""} (not a failure)`;
+        }
         case "recovered":
           return `${title || taskId} recovered`;
         default:

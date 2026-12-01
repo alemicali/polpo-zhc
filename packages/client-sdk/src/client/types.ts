@@ -16,7 +16,25 @@ export type TaskStatus =
   | "done"
   | "failed"
   /** Held by a person (or a blocking computer takeover) until resumed: not scheduled, not finished. */
-  | "paused";
+  | "paused"
+  /**
+   * Stopped on purpose (killed, its mission aborted, a task it depends on cancelled): finished but
+   * not a failure (failure counts and rates leave it out). Retry puts it back to pending.
+   */
+  | "cancelled";
+
+/** Who cancelled a task, when and why (status "cancelled"; kept after a retry as the last one). */
+export interface TaskCancellation {
+  at: string;
+  /** Who: a member's email, "Polpo", "mcp"… absent when unknown. */
+  by?: string;
+  reason?: string;
+  /** A person's kill, its mission's abort, or a cancelled dependency (`dependencyId`). */
+  cause: "kill" | "mission_abort" | "dependency";
+  /** The status it was cancelled from. */
+  from: TaskStatus;
+  dependencyId?: string;
+}
 
 /** Why and by whom a task is (status "paused") or was last paused (with resumedAt). */
 export interface TaskPause {
@@ -63,11 +81,12 @@ export interface TaskQueueFullComputer {
 /**
  * Why a ready (pending) task waits for a free slot: its agent is at its maxConcurrency ("agent"),
  * the computer it runs on is at its maxConcurrentRuns ("computer": every computer it could use,
- * for an agent with several), or the instance is at settings.maxConcurrency ("instance").
+ * for an agent with several), or the instance is at settings.maxConcurrency ("instance"). "external":
+ * an external agent's ready task waits for an outside worker to claim it (running/max 0).
  * GET /tasks, /tasks/:id and the task:queued event; absent when it does not wait for a slot.
  */
 export interface TaskQueueReason {
-  reason: "agent" | "computer" | "instance";
+  reason: "agent" | "computer" | "instance" | "external";
   /** "Queued: computer ms-nina-01 is full (2/2)". */
   message: string;
   agent: string;
@@ -229,6 +248,8 @@ export interface Task {
   origin?: WorkOrigin;
   /** The current pause (status "paused") or the last one (resumedAt set). */
   pause?: TaskPause;
+  /** The current cancellation (status "cancelled") or the last one. */
+  cancellation?: TaskCancellation;
   /** Waiting out a provider's rate limit: it runs again at `retryAt` (not counted as a retry). */
   rateLimit?: TaskRateLimit;
   /** Pending and ready, waiting for a free slot: its agent's, its computer's or the instance's cap. */
@@ -594,6 +615,8 @@ export interface TaskSlim {
   expectationsCount?: number;
   /** Paused: why, by whom, when (paused tasks only). */
   pause?: TaskPause;
+  /** Cancelled: who, when, why (cancelled tasks only). */
+  cancellation?: TaskCancellation;
   /** Pending, waiting out a provider's rate limit until `retryAt` (pending tasks only). */
   rateLimit?: TaskRateLimit;
   /** Pending and ready, waiting for a free slot (agent, computer or instance cap). */
@@ -1099,7 +1122,7 @@ export interface MissionReport {
   totalDuration: number;
   tasks: {
     title: string;
-    status: "done" | "failed";
+    status: "done" | "failed" | "cancelled";
     duration: number;
     score?: number;
     filesCreated: string[];

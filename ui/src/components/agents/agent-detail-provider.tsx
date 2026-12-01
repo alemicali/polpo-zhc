@@ -82,6 +82,8 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
     // a task a decision left out (done without running) is not work the agent did
     const done = agentTasks.filter((t: Task) => t.status === "done" && !isNotReached(t)).length;
     const failed = agentTasks.filter((t: Task) => t.status === "failed").length;
+    // stopped on purpose: neither a success nor a failure (left out of the success rate)
+    const cancelled = agentTasks.filter((t: Task) => t.status === "cancelled").length;
     const active = agentTasks.filter((t: Task) => t.status === "in_progress" || t.status === "review" || t.status === "assigned").length;
     const pending = agentTasks.filter((t: Task) => t.status === "pending" || t.status === "awaiting_approval" || t.status === "draft").length;
     const total = agentTasks.length;
@@ -95,6 +97,7 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
     return {
       done,
       failed,
+      cancelled,
       active,
       pending,
       total,

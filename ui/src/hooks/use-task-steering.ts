@@ -28,7 +28,7 @@ export interface TaskSteering {
 
 export function taskSteering(task: Pick<Task, "status" | "sideEffects">, process?: AgentProcess): TaskSteering {
   const isLive = !!process && (task.status === "assigned" || task.status === "in_progress");
-  const isStopping = !!process && (task.status === "failed" || task.status === "done");
+  const isStopping = !!process && (task.status === "failed" || task.status === "done" || task.status === "cancelled");
   const isAvailable = task.status !== "draft" && task.status !== "awaiting_approval" && task.status !== "review";
   const needsConfirmation = !isLive && !!task.sideEffects;
   const actionLabel = isLive ? "Send direction" : task.status === "pending" ? "Add direction" : "Continue task";

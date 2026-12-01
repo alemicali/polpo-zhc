@@ -554,7 +554,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       + "FONTS: Inter Tight is bundled (self-hosted, no download setup needed); Satoshi, Inter, IBM Plex Sans, JetBrains Mono and Newsreader are preloaded; "
       + `any other family must be added to fonts (at most ${APPEARANCE_MAX_WEB_FONTS}): { family, source: "google", weights: "400;600;700" } loads it from Google Fonts, `
       + `{ family, source: "url", url } an https stylesheet on ${APPEARANCE_FONT_HOSTS.join(", ")}; then name the family in fontFamily / headingFont / monoFont; `
-      + "status colours (success, warning, info, destructive and their *Foreground; statusRunning, statusQueued, statusAssigned for task states); "
+      + "status colours (success, warning, info, destructive and their *Foreground; statusRunning, statusQueued, statusAssigned, statusCancelled for task states); "
       + "the type scale (textDisplay, textH1, textH2, textH3, textBody, textSmall, textCaption, textMicro: rem 0.5–6 or px 8–96), headingWeight (100–900), "
       + "headingTracking and labelTracking (em -0.1–0.3), labelCase (uppercase, none, capitalize, lowercase); "
       + "the small sizes textXs, textSm, textBase, textLg, textXl, text2xl, text3xl and the weights fontWeightNormal, fontWeightMedium, fontWeightSemibold, fontWeightBold (100–900); "

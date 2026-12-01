@@ -1,3 +1,4 @@
+import { isTerminalTaskStatus } from "./state-machine.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { NotificationRouterPort } from "./notification-router-port.js";
 import type { MissionQualityGate, QualityMetrics, Task, Mission, AssessmentResult } from "./types.js";
@@ -103,7 +104,7 @@ export class QualityController {
       };
     }
 
-    const nonTerminal = afterTasks.filter(t => t.status !== "done" && t.status !== "failed");
+    const nonTerminal = afterTasks.filter(t => !isTerminalTaskStatus(t.status));
     if (nonTerminal.length > 0) {
       return {
         passed: false,

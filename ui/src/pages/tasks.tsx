@@ -27,6 +27,7 @@ import {
 import {
   CheckCircle2,
   AlertTriangle,
+  Ban,
   Loader2,
   RotateCcw,
   XCircle,
@@ -74,6 +75,7 @@ import { taskProfileOf } from "@/lib/engines";
 import { taskCostSummaryOf } from "@/lib/task-cost";
 import { canPauseTask, pauseSummary } from "@/lib/task-pause";
 import { taskQueueHint, taskQueueOf, taskQueueText } from "@/lib/task-queue";
+import { cancellationSummary } from "@/lib/task-cancel";
 import {
   useTasksPageState,
   useTaskActions,
@@ -181,6 +183,7 @@ const TaskRow = memo(function TaskRow({
       {task.status === "paused" && <PausedBadge task={task} />}
       {/* An external agent's task claimed by an outside worker: who and since when */}
       <ExternalClaimBadge task={task} />
+      {task.status === "cancelled" && <CancelledBadge task={task} />}
 
       {/* Waiting for a free slot: its agent's, its computer's or the instance's cap */}
       {taskQueueOf(task) && <QueuedBadge task={task} />}
@@ -308,8 +311,8 @@ const TaskRow = memo(function TaskRow({
             <Zap className="h-3 w-3" />
           </Button>
         )}
-        {task.status === "failed" && (
-          <Button variant="ghost" size="sm" className="h-5 w-5 p-0 text-muted-foreground hover:text-warning" onClick={(e) => { e.stopPropagation(); retry(task.id); }}>
+        {(task.status === "failed" || task.status === "cancelled") && (
+          <Button variant="ghost" size="sm" className="h-5 w-5 p-0 text-muted-foreground hover:text-warning" aria-label="Retry" title="Retry" onClick={(e) => { e.stopPropagation(); retry(task.id); }}>
             <RotateCcw className="h-3 w-3" />
           </Button>
         )}
@@ -358,7 +361,7 @@ function QueuedBadge({ task }: { task: Task }) {
       <TooltipTrigger asChild>
         <span data-testid="task-queued-badge" data-reason={q.reason} className="inline-flex items-center gap-0.5 rounded-sm bg-info/15 text-info px-1.5 py-0.5 text-micro font-semibold leading-none shrink-0 max-w-[240px] truncate">
           <Hourglass className="h-2.5 w-2.5 shrink-0" />
-          {q.reason === "computer" ? `${q.computer ?? "computer"} ${q.running}/${q.max}` : q.reason === "agent" ? `agente ${q.running}/${q.max}` : `istanza ${q.running}/${q.max}`}
+          {q.reason === "external" ? "lavoratore esterno" : q.reason === "computer" ? `${q.computer ?? "computer"} ${q.running}/${q.max}` : q.reason === "agent" ? `agente ${q.running}/${q.max}` : `istanza ${q.running}/${q.max}`}
         </span>
       </TooltipTrigger>
       <TooltipContent className="text-xs max-w-xs"><span className="first-letter:uppercase block">{taskQueueText(q)}</span>{taskQueueHint(q)}</TooltipContent>
@@ -383,6 +386,22 @@ function ExternalClaimBadge({ task }: { task: Task }) {
         Claimed by {claim.worker ?? "an external worker"} {formatDistanceToNow(new Date(claim.claimedAt), { addSuffix: true })}
         {claim.heartbeatAt ? ` · last heartbeat ${formatDistanceToNow(new Date(claim.heartbeatAt), { addSuffix: true })}` : ""}
       </TooltipContent>
+    </Tooltip>
+  );
+}
+
+// ── Cancelled badge (who and why in the tooltip; never the failed colour) ──
+
+function CancelledBadge({ task }: { task: Task }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span data-testid="task-cancelled-badge" className="inline-flex items-center gap-0.5 rounded-sm bg-status-cancelled/15 text-status-cancelled px-1.5 py-0.5 text-micro font-semibold leading-none shrink-0 max-w-[200px] truncate">
+          <Ban className="h-2.5 w-2.5 shrink-0" />
+          Cancelled
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="text-xs max-w-xs">{cancellationSummary(task)}</TooltipContent>
     </Tooltip>
   );
 }
@@ -417,19 +436,21 @@ function countWhere(counts: TaskFacets | null, match: (k: TaskKey) => boolean): 
   return n;
 }
 
-/** Tasks per status for a mini summary: running, done (ran), failed. */
+/** Tasks per status for a mini summary: running, done (ran), failed, cancelled (apart: not failures). */
 function statusSummary(counts: TaskFacets | null, match: (k: TaskKey) => boolean, loaded: Task[]) {
   if (!counts) {
     return {
       running: loaded.filter((t) => t.status === "in_progress").length,
       done: loaded.filter((t) => t.status === "done" && !isNotReached(t)).length,
       failed: loaded.filter((t) => t.status === "failed").length,
+      cancelled: loaded.filter((t) => t.status === "cancelled").length,
     };
   }
   return {
     running: countWhere(counts, (k) => match(k) && k.status === "in_progress") ?? 0,
     done: countWhere(counts, (k) => match(k) && k.status === "done" && !k.notReached) ?? 0,
     failed: countWhere(counts, (k) => match(k) && k.status === "failed") ?? 0,
+    cancelled: countWhere(counts, (k) => match(k) && k.status === "cancelled") ?? 0,
   };
 }
 
@@ -443,6 +464,8 @@ const statusKanbanColumns: { key: string; label: string; match: (k: TaskKey) => 
   { key: "review", label: "Review", match: (k) => k.status === "review" },
   { key: "done", label: "Done", match: (k) => k.status === "done" && !k.notReached },
   { key: "failed", label: "Failed", match: (k) => k.status === "failed" },
+  // stopped on purpose (killed, mission aborted, dependency cancelled): not failures
+  { key: "cancelled", label: "Cancelled", match: (k) => k.status === "cancelled" },
   // closed without running: a decision node took another branch
   { key: "not_reached", label: "Not reached", match: (k) => k.notReached },
 ];
@@ -616,6 +639,7 @@ const TaskCard = memo(function TaskCard({
             )}
             {task.status === "paused" && <PausedBadge task={task} />}
             <ExternalClaimBadge task={task} />
+            {task.status === "cancelled" && <CancelledBadge task={task} />}
             {fields.deps && isBlocked && unresolvedDeps.map((depId) => {
               const dep = allTasks?.find(t => t.id === depId);
               return (
@@ -755,7 +779,7 @@ const TaskCard = memo(function TaskCard({
                 <Zap className="h-2.5 w-2.5 mr-0.5" /> Queue
               </Button>
             )}
-            {task.status === "failed" && (
+            {(task.status === "failed" || task.status === "cancelled") && (
               <Button variant="ghost" size="sm" className="h-5 px-1.5 text-micro text-muted-foreground hover:text-warning" onClick={(e) => { e.stopPropagation(); retry(task.id); }}>
                 <RotateCcw className="h-2.5 w-2.5 mr-0.5" /> Retry
               </Button>
@@ -887,7 +911,7 @@ function GroupBlock({
   const [open, setOpen] = useState(false);
 
   const total = countWhere(counts, match) ?? tasks.length;
-  const { running, done, failed } = statusSummary(counts, match, tasks);
+  const { running, done, failed, cancelled } = statusSummary(counts, match, tasks);
   const notLoaded = Math.max(0, total - tasks.length);
 
   return (
@@ -925,6 +949,11 @@ function GroupBlock({
             {failed > 0 && (
               <span className="text-micro text-destructive flex items-center gap-0.5">
                 <AlertTriangle className="h-2 w-2" />{failed}
+              </span>
+            )}
+            {cancelled > 0 && (
+              <span className="text-micro text-status-cancelled flex items-center gap-0.5" title="Cancelled (stopped on purpose, not failed)">
+                <Ban className="h-2 w-2" />{cancelled}
               </span>
             )}
           </div>
@@ -1195,6 +1224,7 @@ function ListView({
     { value: "review", label: "Review", count: tabCounts?.review ?? null },
     { value: "done", label: "Done", count: tabCounts?.done ?? null },
     { value: "failed", label: "Failed", count: tabCounts?.failed ?? null },
+    { value: "cancelled", label: "Cancelled", count: tabCounts?.cancelled ?? null },
     { value: "pending", label: "Queued", count: tabCounts?.pending ?? null },
     // shown when there are some, or when it is the open tab
     ...((tabCounts?.paused ?? 0) > 0 || tab === "paused" ? [{ value: "paused" as const, label: "Paused", count: tabCounts?.paused ?? null }] : []),

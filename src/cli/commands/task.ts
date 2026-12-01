@@ -40,6 +40,7 @@ function statusIcon(status: TaskStatus): string {
     case "done":               return chalk.green("\u25CF");   // ●
     case "failed":             return chalk.red("\u2717");     // ✗
     case "paused":             return chalk.yellow("\u23F8"); // ⏸
+    case "cancelled":          return chalk.gray("\u2298");   // ⊘ stopped on purpose, not failed
     default:                   return chalk.gray("?");
   }
 }
@@ -364,7 +365,7 @@ export function registerTaskCommands(program: Command): void {
 
         const killed = await orchestrator.killTask(t.id);
         if (killed) {
-          console.log(chalk.green(`  Task "${t.title}" killed.`));
+          console.log(chalk.green(`  Task "${t.title}" stopped: cancelled (not failed).`));
         } else {
           console.log(chalk.yellow(`  Could not kill task "${t.title}" (not running or no active process).`));
         }

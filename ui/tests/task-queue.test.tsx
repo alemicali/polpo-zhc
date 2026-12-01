@@ -48,3 +48,10 @@ test("no banner for a task that does not wait for a slot", () => {
   act(() => root.render(<MemoryRouter><TaskQueueBanner task={{ status: "pending" }} /></MemoryRouter>));
   expect(host.querySelector("[data-testid=task-queue-banner]")).toBeNull();
 });
+
+test("an external agent's task waits for an outside worker: its own text, no slot banner (the external banner says it)", () => {
+  const external: TaskQueueReason = { reason: "external", agent: "outside", running: 0, max: 0, since, message: "Waiting for an external worker to claim it (agent outside runs outside Polpo)" };
+  expect(taskQueueText(external)).toBe("in attesa di un lavoratore esterno");
+  act(() => root.render(<MemoryRouter><TaskQueueBanner task={{ status: "pending", queue: external }} /></MemoryRouter>));
+  expect(host.querySelector("[data-testid=task-queue-banner]")).toBeNull();
+});

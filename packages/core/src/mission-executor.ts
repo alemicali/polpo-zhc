@@ -1,3 +1,4 @@
+import { isTerminalTaskStatus } from "./state-machine.js";
 import { parseAgentRef } from "./agent-versions.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { TaskManager } from "./task-manager.js";
@@ -224,7 +225,7 @@ export class MissionExecutor {
   private async rebuildCleanedGroups(): Promise<void> {
     const allTasks = await this.ctx.registry.getAllTasks();
     for (const [key, runTasks] of groupByRun(allTasks)) {
-      if (!runTasks.every(t => t.status === "done" || t.status === "failed")) continue;
+      if (!runTasks.every(t => isTerminalTaskStatus(t.status))) continue;
       // A run whose tasks all ended while its mission is still active was never closed (e.g. it
       // shared its group with another mission): leave it to cleanupCompletedGroups to close now.
       const mid = runTasks[0].missionId;
@@ -309,7 +310,7 @@ export class MissionExecutor {
         t => cp.afterTasks.includes(t.title) || cp.afterTasks.includes(t.id),
       );
       const allDone = afterTasks.length >= cp.afterTasks.length &&
-        afterTasks.every(t => t.status === "done" || t.status === "failed");
+        afterTasks.every(t => isTerminalTaskStatus(t.status));
 
       if (!allDone) {
         // afterTasks not finished yet — checkpoint not reached, don't block (deps will block naturally)
@@ -472,7 +473,7 @@ export class MissionExecutor {
         t => dl.afterTasks.includes(t.title) || dl.afterTasks.includes(t.id),
       );
       const allDone = afterTasks.length >= dl.afterTasks.length &&
-        afterTasks.every(t => t.status === "done" || t.status === "failed");
+        afterTasks.every(t => isTerminalTaskStatus(t.status));
 
       if (!allDone) {
         // afterTasks not finished yet — delay not triggered, don't block (deps will block naturally)
@@ -611,7 +612,7 @@ export class MissionExecutor {
       }
       if (st) return { decision: d, state: st };
       const after = tasks.filter((t) => d.afterTasks.includes(t.title) || d.afterTasks.includes(t.id));
-      const finished = after.length >= d.afterTasks.length && after.every((t) => t.status === "done" || t.status === "failed");
+      const finished = after.length >= d.afterTasks.length && after.every((t) => isTerminalTaskStatus(t.status));
       if (!finished) return { decision: d };
       return { decision: d, state: this.startDecision(group, d, tasks) };
     }
@@ -1265,7 +1266,7 @@ export class MissionExecutor {
     // names were unique) are closed separately, each with its own tasks.
     for (const [runKeyValue, groupTasks] of groupByRun(tasks)) {
       const group = groupTasks[0].group!;
-      const allTerminal = groupTasks.every(t => t.status === "done" || t.status === "failed");
+      const allTerminal = groupTasks.every(t => isTerminalTaskStatus(t.status));
 
       // If tasks went back to non-terminal (e.g. individual retry via retryTask),
       // clear the cleaned flag so the group will be re-evaluated when done again.
@@ -1323,6 +1324,10 @@ export class MissionExecutor {
         } else if (origin === "scheduled" && !allDone) {
           // One-shot scheduled missions return to "scheduled" on failure for retry
           finalStatus = "scheduled";
+        } else if (!allDone && !closing.some(t => t.status === "failed") && closing.some(t => t.status === "cancelled")) {
+          // nothing failed: some of its tasks were stopped on purpose (killed, or their dependency
+          // was): the mission is cancelled, not failed
+          finalStatus = "cancelled";
         } else {
           // Normal missions or successful one-shot scheduled missions
           finalStatus = allDone ? "completed" : "failed";
@@ -1759,7 +1764,7 @@ export class MissionExecutor {
 
       return {
         title: t.title,
-        status: t.status as "done" | "failed",
+        status: t.status as "done" | "failed" | "cancelled",
         duration,
         score,
         filesCreated,

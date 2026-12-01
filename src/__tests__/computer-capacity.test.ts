@@ -304,6 +304,25 @@ describe("computer caps: the scheduler", () => {
     expect([...s.engine.getQueueReasons().values()].map((r) => r.reason)).toEqual(["agent"]);
   });
 
+  it("external agents: never launched, never counted against a computer's cap; they wait for an outside worker", async () => {
+    const outside = { name: "outside", engine: "external", computers: ["ms-nina-01"], defaultComputer: "ms-nina-01" } as AgentConfig;
+    const s = setup({ computers: [pc("ms-nina-01", 1)], agents: [nina({ computers: [] }), outside] });
+    // a claimed external task (in progress, no Polpo run) takes no slot of the shared computer
+    const claimed = await s.add("outside");
+    await s.store.transition(claimed.id, "assigned");
+    await s.store.transition(claimed.id, "in_progress");
+    const ext = await s.add("outside");
+    const own = await s.add("nina");
+
+    await s.engine.tick();
+
+    expect(s.spawned.map((x) => x.task.id)).toEqual([own.id]);
+    expect(s.engine.getQueueReason(own.id)).toBeUndefined();
+    expect(s.engine.getQueueReason(ext.id)).toMatchObject({ reason: "external", agent: "outside", running: 0, max: 0 });
+    expect(s.engine.getQueueReason(ext.id)!.message).toMatch(/external worker/);
+    expect([...s.engine.getQueueReasons().values()].map((r) => r.reason)).toEqual(["external"]);
+  });
+
   it("announces a queue reason when it appears and when it goes (task:queued)", async () => {
     const s = setup({ computers: [pc("ms-nina-01", 1)], agents: [nina({ computers: [] })] });
     const busy = await s.running("nina", "ms-nina-01");

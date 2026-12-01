@@ -114,7 +114,7 @@ Every CSS custom property the dashboard's theme uses (`ui/src/index.css`), and w
 | Status | `destructiveForeground` | `--destructive-foreground` | no | yes (derived by contrast) |
 | Status | `success`, `warning`, `info` | `--success`, `--warning`, `--info` | no (fixed Tailwind emerald / amber / sky) | yes (every palette defines them) |
 | Status | `successForeground`, `warningForeground`, `infoForeground` | `--*-foreground` | no | yes (derived by contrast) |
-| Status | `statusRunning`, `statusQueued`, `statusAssigned` | `--status-running`, `--status-queued`, `--status-assigned` | no | yes (default: info, muted text, primary) |
+| Status | `statusRunning`, `statusQueued`, `statusAssigned`, `statusCancelled` | `--status-running`, `--status-queued`, `--status-assigned`, `--status-cancelled` | no | yes (default: info, muted text, primary, muted text) |
 | Typography | `fontFamily` | `--app-font-family` (Tailwind `font-sans`) | yes | yes (also on palettes that set their own body font) |
 | Typography | `headingFont` | `--app-heading-font` (h1–h3, `font-heading`, card / dialog / sheet titles) | palette only (Claude, Redline) | yes |
 | Typography | `monoFont` | `--app-mono-font` (code, pre, kbd, Tailwind `font-mono`) | no (fixed JetBrains Mono) | yes |
@@ -177,7 +177,7 @@ The agent, task and mission cards (MCP Apps in Claude, ChatGPT and other hosts) 
 | Success / warning / info / error text | `text-success`, `text-warning`, `text-info`, `text-destructive` |
 | Tinted badge or banner | `bg-success/10 text-success border-success/30` (same for warning, info, destructive) |
 | Filled badge or button | `bg-success text-success-foreground` (… `bg-destructive text-destructive-foreground`) |
-| Task states | `text-status-running` / `bg-status-running`, `…-status-queued`, `…-status-assigned`; done → success, failed → destructive, review / awaiting → warning |
+| Task states | `text-status-running` / `bg-status-running`, `…-status-queued`, `…-status-assigned`, `…-status-cancelled` (cancelled: stopped on purpose, neutral); done → success, failed → destructive, review / awaiting → warning |
 | Page title | `<PageHeader title description actions />` (`components/shared/page-header.tsx`: `font-heading text-h1`) |
 | Section title | `<SectionHeader title icon count actions />` (a `text-label`) |
 | Small uppercase label | `<Eyebrow>` or the `text-label` class (caption size, 600, label case and tracking) |
@@ -206,7 +206,7 @@ Use a token instead (the table above), or add one. The test's `ALLOWLIST` holds 
 
 ## Derivation
 
-With `derive` on, a token not given is filled from one that is, in this order: `accent` ← `secondary`; `card` ← `background`; `popover` ← `card`; `sidebar` ← `background`; `cardForeground`, `popoverForeground`, `sidebarForeground` ← `foreground`; `primaryForeground`, `secondaryForeground`, `accentForeground`, `sidebarPrimaryForeground`, `sidebarAccentForeground` ← a readable black or white on their surface; `ring`, `sidebarPrimary`, `chart1` ← `primary`; `input`, `sidebarBorder` ← `border`; `sidebarAccent` ← `accent`; `sidebarRing` ← `sidebarPrimary`; `destructiveForeground`, `successForeground`, `warningForeground`, `infoForeground` ← a readable black or white on their colour; `statusRunning` ← `info`; `statusAssigned` ← `primary`; `statusQueued` ← `mutedForeground`; `buttonPrimaryForeground` ← a readable black or white on `buttonGradient` (the average of its two ends), else on `buttonPrimaryBg`. A token given always wins.
+With `derive` on, a token not given is filled from one that is, in this order: `accent` ← `secondary`; `card` ← `background`; `popover` ← `card`; `sidebar` ← `background`; `cardForeground`, `popoverForeground`, `sidebarForeground` ← `foreground`; `primaryForeground`, `secondaryForeground`, `accentForeground`, `sidebarPrimaryForeground`, `sidebarAccentForeground` ← a readable black or white on their surface; `ring`, `sidebarPrimary`, `chart1` ← `primary`; `input`, `sidebarBorder` ← `border`; `sidebarAccent` ← `accent`; `sidebarRing` ← `sidebarPrimary`; `destructiveForeground`, `successForeground`, `warningForeground`, `infoForeground` ← a readable black or white on their colour; `statusRunning` ← `info`; `statusAssigned` ← `primary`; `statusQueued` ← `mutedForeground`; `statusCancelled` ← `mutedForeground`; `buttonPrimaryForeground` ← a readable black or white on `buttonGradient` (the average of its two ends), else on `buttonPrimaryBg`. A token given always wins.
 
 Without a value the stylesheet's defaults keep today's look: `--button-primary-bg` is `var(--primary)` (hover 90%, as `bg-primary/90`), `--button-primary-foreground` `var(--primary-foreground)`, `--shadow-button-primary` none (hover too), `--shadow-dialog` `var(--shadow-raised)`, `--radius-card` `calc(var(--radius) + 4px)` (rounded-xl), `--radius-control` `calc(var(--radius) - 2px)` (rounded-md), `--sidebar-opacity` 1 and `--sidebar-blur` 0 (opaque, no `backdrop-filter`: any value but `none` would make the sidebar a containing block). Where the browser has no `backdrop-filter` or `color-mix()` the sidebar stays opaque. The bottom nav on phones is already translucent (72%, blurred): `sidebarOpacity` scales it.
 

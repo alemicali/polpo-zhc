@@ -7,6 +7,7 @@
  * and the optional AssessmentPorts interface.
  */
 
+import { isTerminalTaskStatus } from "./state-machine.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { TaskStore } from "./task-store.js";
 import type { Task, TaskResult, AssessmentResult, TaskExpectation, ReviewContext, ModelConfig } from "./types.js";
@@ -166,7 +167,7 @@ export class AssessmentOrchestrator {
     if (!task) return;
 
     // Skip if already terminal
-    if (task.status === "done" || task.status === "failed") return;
+    if (isTerminalTaskStatus(task.status)) return;
 
     this.ctx.emitter.emit("agent:finished", {
       taskId,

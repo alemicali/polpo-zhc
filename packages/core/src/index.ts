@@ -8,7 +8,7 @@ export * from "./events.js";
 export * from "./hook-events.js";
 
 // ── State Machine ────────────────────────────────────────────────────────
-export { VALID_TRANSITIONS, PAUSABLE_STATUSES, isValidTransition, assertValidTransition } from "./state-machine.js";
+export { VALID_TRANSITIONS, PAUSABLE_STATUSES, TERMINAL_TASK_STATUSES, RETRYABLE_STATUSES, isTerminalTaskStatus, isValidTransition, assertValidTransition } from "./state-machine.js";
 
 // ── Schemas (Zod validation) ─────────────────────────────────────────────
 export * from "./schemas.js";

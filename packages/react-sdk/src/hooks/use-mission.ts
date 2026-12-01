@@ -19,7 +19,8 @@ export interface UseMissionReturn {
   updateMission: (req: UpdateMissionRequest) => Promise<Mission>;
   executeMission: () => Promise<ExecuteMissionResult>;
   resumeMission: (opts?: { retryFailed?: boolean }) => Promise<ResumeMissionResult>;
-  abortMission: () => Promise<{ aborted: number }>;
+  /** Its unfinished tasks are cancelled (not failed); the optional reason is recorded on them. */
+  abortMission: (reason?: string) => Promise<{ aborted: number }>;
   deleteMission: () => Promise<void>;
   // ── Atomic mission data operations ──
   addTask: (req: AddMissionTaskRequest) => Promise<Mission>;
@@ -117,7 +118,7 @@ export function useMission(missionId: string): UseMissionReturn {
   );
 
   const abortMission = useCallback(
-    () => client.abortMission(missionId),
+    (reason?: string) => client.abortMission(missionId, reason?.trim() ? { reason: reason.trim() } : {}),
     [client, missionId],
   );
 

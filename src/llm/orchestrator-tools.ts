@@ -263,7 +263,7 @@ const listTasksTool: Tool = {
     + "and, for a failed one, why (the labelled reason; whether it was retried) — no get_task per task needed for \"why did they fail\". "
     + "Optionally filter by status, group, assigned agent, or time (updatedSince: \"24h\", \"7d\" or an ISO date, for \"in the last 24 hours\").",
   parameters: Type.Object({
-    status: Type.Optional(Type.String({ description: "Filter by status: draft, pending, assigned, in_progress, review, done, failed" })),
+    status: Type.Optional(Type.String({ description: "Filter by status: draft, pending, assigned, in_progress, review, done, failed, paused, cancelled (cancelled: stopped on purpose — killed, mission aborted, dependency cancelled — not a failure)" })),
     group: Type.Optional(Type.String({ description: "Filter by mission group name" })),
     missionId: Type.Optional(Type.String({ description: "Only the tasks of this mission (its id, from list_missions)" })),
     assignTo: Type.Optional(Type.String({ description: "Filter by agent name" })),
@@ -494,7 +494,7 @@ const deleteTasksTool: Tool = {
 
 const retryTaskTool: Tool = {
   name: "retry_task",
-  description: "Restart a failed task from scratch by resetting it to pending. Do not use this to preserve and resume the previous agent context; use send_task_direction with continue or auto instead.",
+  description: "Restart a failed or cancelled task from scratch by resetting it to pending (a cancelled one is not counted as a retry; one of an aborted mission reopens the mission). Do not use this to preserve and resume the previous agent context; use send_task_direction with continue or auto instead.",
   parameters: Type.Object({
     taskId: Type.String({ description: "Task ID to retry" }),
   }),
@@ -528,9 +528,10 @@ const sendTaskDirectionTool: Tool = {
 
 const killTaskTool: Tool = {
   name: "kill_task",
-  description: "Kill a running task's agent process.",
+  description: "Stop a task for good: its agent's run is stopped and the task is cancelled (status cancelled, not failed: it was stopped on purpose; tasks depending on it are cancelled too). Who stopped it, when and the reason are recorded. retry_task runs it again.",
   parameters: Type.Object({
     taskId: Type.String({ description: "Task ID to kill" }),
+    reason: Type.Optional(Type.String({ description: "Why it is stopped (recorded on the task)" })),
   }),
 };
 
@@ -671,9 +672,10 @@ const resumeMissionTool: Tool = {
 
 const abortMissionTool: Tool = {
   name: "abort_mission",
-  description: "Abort all tasks in a mission — kills running processes and marks tasks as failed.",
+  description: "Abort a mission: its running processes are stopped and its unfinished tasks are cancelled (status cancelled, not failed), the mission is cancelled.",
   parameters: Type.Object({
     missionId: Type.String({ description: "Mission ID to abort" }),
+    reason: Type.Optional(Type.String({ description: "Why it is aborted (recorded on its cancelled tasks)" })),
   }),
 };
 
@@ -1746,7 +1748,7 @@ const waitForTaskTool: Tool = {
   description: "Wait for a task to reach a status. Foreground blocks this turn and can be moved to background from the UI; background returns immediately and starts a new turn in this chat when the task finishes.",
   parameters: Type.Object({
     taskId: Type.String({ description: "Task ID to wait for" }),
-    targetStatus: Type.Optional(Type.String({ description: "Specific status to wait for. Omit to wait for either done or failed." })),
+    targetStatus: Type.Optional(Type.String({ description: "Specific status to wait for. Omit to wait for done, failed or cancelled." })),
     mode: Type.Optional(Type.Union([
       Type.Literal("foreground"),
       Type.Literal("background"),
@@ -3988,6 +3990,7 @@ async function execListTasks(polpo: Orchestrator, args: Record<string, unknown>)
       + (failure ? ` — failed (${failure.kind}): ${failure.reason.slice(0, 300)}${failure.retryable ? "" : " (not retried)"}` : "")
       + (rateLimitWaiting(t) ? ` — rate limited by ${t.rateLimit!.provider}, retry at ${t.rateLimit!.retryAt}` : "")
       + (t.status === "pending" && polpo.getTaskQueueReason?.(t.id) ? ` — ${polpo.getTaskQueueReason!(t.id)!.message.replace(/^Queued: /, "queued: ")}` : "")
+      + (t.status === "cancelled" ? ` — cancelled${t.cancellation?.by ? ` by ${t.cancellation.by}` : ""}${t.cancellation?.reason ? `: ${t.cancellation.reason.slice(0, 200)}` : ""} (stopped on purpose, not a failure)` : "")
       + (skip ? ` — ${taskSkipLabel(skip)} (closed without running: not work done)` : "");
   });
   return `${tasks.length} task(s)${window.length ? ` ${window.join(", ")}` : ""}${shown.length < tasks.length ? `, newest ${shown.length} shown` : ""} (now ${new Date(now).toISOString()}):\n${lines.join("\n")}`;
@@ -4009,10 +4012,16 @@ async function execGetTask(polpo: Orchestrator, args: Record<string, unknown>): 
     summary.push(`Rate limited by ${task.rateLimit!.provider}: it runs again at ${task.rateLimit!.retryAt} on its own (${task.rateLimit!.retries}/${RATE_LIMIT_MAX_RETRIES} rate limits in a row; these waits do not count as retries).`);
   }
   const queue = task.status === "pending" ? polpo.getTaskQueueReason?.(task.id) : undefined;
-  if (queue) {
+  if (queue?.reason === "external") {
+    summary.push(`${queue.message} since ${queue.since}: Polpo never runs it; an outside worker claims it through /api/v1/external (no slot or computer cap applies).`);
+  } else if (queue) {
     summary.push(`${queue.message} since ${queue.since}: it starts by itself when a slot frees${queue.reason === "computer"
       ? " (raise the computer's cap with computer_save maxConcurrentRuns, or give the agent another computer)"
       : queue.reason === "agent" ? " (raise the agent's maxConcurrency with update_agent)" : " (settings.maxConcurrency)"}.`);
+  }
+  if (task.status === "cancelled") {
+    const c = task.cancellation;
+    summary.push(`Cancelled${c?.by ? ` by ${c.by}` : ""}${c?.at ? ` at ${c.at}` : ""}${c?.reason ? `: ${c.reason}` : ""}. It was stopped on purpose: never call it failed. retry_task runs it again.`);
   }
   const skip = taskSkip(task);
   if (skip) summary.push(`${taskSkipLabel(skip)}${skip.answer ? ` (answer: ${skip.answer})` : ""}: it was closed (status done) without running. Say it was not reached, never that it was done.`);
@@ -4073,7 +4082,7 @@ async function execGetMission(polpo: Orchestrator, args: Record<string, unknown>
   const tally = countTaskOutcomes(own);
   const notReached = own.map((t) => ({ t, s: taskSkip(t) })).filter((x) => x.s);
   const progress = own.length
-    ? `Tasks: ${tally.done} done, ${tally.failed} failed, ${tally.active} running, ${tally.total - tally.done - tally.failed - tally.active - tally.notReached} waiting${tally.notReached ? `, ${tally.notReached} not reached` : ""} (of ${tally.total})`
+    ? `Tasks: ${tally.done} done, ${tally.failed} failed${tally.cancelled ? `, ${tally.cancelled} cancelled` : ""}, ${tally.active} running, ${tally.total - tally.done - tally.failed - tally.cancelled - tally.active - tally.notReached} waiting${tally.notReached ? `, ${tally.notReached} not reached` : ""} (of ${tally.total})`
       + (notReached.length ? `\nNot reached (a decision took another branch; closed without running): ${notReached.map((x) => `${x.t.title} — ${taskSkipLabel(x.s!)}`).join("; ")}` : "")
     : "";
   return `${JSON.stringify(cost ? { ...mission, cost } : mission, null, 2)}${cost ? `\n\n${describeMissionCost(cost)}` : ""}${progress ? `\n\n${progress}` : ""}`;
@@ -4353,8 +4362,9 @@ async function execSendTaskDirection(polpo: Orchestrator, args: Record<string, u
 }
 
 async function execKillTask(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
-  const killed = await polpo.killTask(args.taskId as string);
-  return killed ? `Task ${args.taskId} killed.` : `Task ${args.taskId} — no running process found.`;
+  const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim() : undefined;
+  const killed = await polpo.killTask(args.taskId as string, { ...(reason ? { reason } : {}) });
+  return killed ? `Task ${args.taskId} stopped: it is cancelled (not failed). retry_task runs it again.` : `Task ${args.taskId} not found.`;
 }
 
 async function execPauseTask(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
@@ -4458,8 +4468,9 @@ async function execAbortMission(polpo: Orchestrator, args: Record<string, unknow
   const mission = await polpo.getMission(missionId);
   if (!mission) return `Error: Mission "${missionId}" not found.`;
   // The mission name is its task group; the id keeps other missions with the same name untouched
-  const count = await polpo.abortGroup(mission.name, mission.id);
-  return count > 0 ? `Mission "${mission.name}" aborted: ${count} tasks killed/failed.` : `Mission "${mission.name}" — no active tasks to abort.`;
+  const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim() : undefined;
+  const count = await polpo.abortGroup(mission.name, mission.id, { ...(reason ? { reason } : {}) });
+  return count > 0 ? `Mission "${mission.name}" aborted: ${count} tasks cancelled (not failed).` : `Mission "${mission.name}" — no active tasks to abort.`;
 }
 
 async function execDeleteMission(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
@@ -5159,7 +5170,7 @@ async function execWatchTask(polpo: Orchestrator, args: Record<string, unknown>)
   if (!task) return `Error: Task "${taskId}" not found.`;
 
   const targetStatus = args.targetStatus as string;
-  const validStatuses = ["pending", "assigned", "in_progress", "review", "done", "failed", "awaiting_approval", "paused"];
+  const validStatuses = ["pending", "assigned", "in_progress", "review", "done", "failed", "awaiting_approval", "paused", "cancelled"];
   if (!validStatuses.includes(targetStatus)) {
     return `Error: Invalid target status "${targetStatus}". Valid: ${validStatuses.join(", ")}`;
   }
@@ -5188,8 +5199,9 @@ const WAITABLE_TASK_STATUSES: TaskStatus[] = [
   "done",
   "failed",
   "paused",
+  "cancelled",
 ];
-const TERMINAL_TASK_STATUSES = new Set<TaskStatus>(["done", "failed"]);
+const TERMINAL_TASK_STATUSES = new Set<TaskStatus>(["done", "failed", "cancelled"]);
 
 function abortWaitError(): DOMException {
   return new DOMException("Task wait cancelled", "AbortError");
@@ -5204,7 +5216,7 @@ function formatTaskWaitResult(task: Task, targetStatus: TaskStatus | undefined, 
     taskId: task.id,
     title: task.title,
     status: task.status,
-    waitedFor: targetStatus ?? "terminal (done or failed)",
+    waitedFor: targetStatus ?? "terminal (done, failed or cancelled)",
     elapsedMs: Date.now() - startedAt,
     result: task.result ?? null,
     outcomes: task.outcomes ?? [],

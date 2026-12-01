@@ -31,6 +31,7 @@ import {
   Eye,
   CheckCircle2,
   AlertTriangle,
+  Ban,
   Sparkles,
   Brain,
   RefreshCw,
@@ -166,6 +167,7 @@ export const taskStatusConfig: Record<TaskStatus, { color: string; icon: React.E
   done: { color: "text-success", icon: CheckCircle2, label: "Done" },
   failed: { color: "text-destructive", icon: AlertTriangle, label: "Failed" },
   paused: { color: "text-warning", icon: Pause, label: "Paused" },
+  cancelled: { color: "text-status-cancelled", icon: Ban, label: "Cancelled" },
 };
 
 // ── Responsibility priority colors ──

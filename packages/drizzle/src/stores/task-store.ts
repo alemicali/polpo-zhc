@@ -168,6 +168,7 @@ export class DrizzleTaskStore implements TaskStore {
       ...(row.pause != null ? { pause: deserializeJson(row.pause, undefined, d) } : {}),
       ...(row.engineOverride != null ? { engineOverride: deserializeJson(row.engineOverride, undefined, d) } : {}),
       ...(row.rateLimit != null ? { rateLimit: deserializeJson(row.rateLimit, undefined, d) } : {}),
+      ...(row.cancellation != null ? { cancellation: deserializeJson(row.cancellation, undefined, d) } : {}),
       ...(row.requestedBy ? { requestedBy: row.requestedBy } : {}),
       ...(row.agentVersion ? { agentVersion: row.agentVersion } : {}),
       ...(row.origin != null ? { origin: deserializeJson(row.origin, undefined, d) } : {}),
@@ -217,6 +218,8 @@ export class DrizzleTaskStore implements TaskStore {
     if ("engineOverride" in task) v.engineOverride = task.engineOverride ? serializeJson(task.engineOverride, d) : null;
     // present with undefined/null: cleared (no rate limit to wait out)
     if ("rateLimit" in task) v.rateLimit = task.rateLimit ? serializeJson(task.rateLimit, d) : null;
+    // present with undefined/null: cleared
+    if ("cancellation" in task) v.cancellation = task.cancellation ? serializeJson(task.cancellation, d) : null;
     if (task.requestedBy !== undefined) v.requestedBy = task.requestedBy || null;
     // present with undefined: cleared (back to production)
     if ("agentVersion" in task) v.agentVersion = task.agentVersion || null;
@@ -672,6 +675,7 @@ export class DrizzleTaskStore implements TaskStore {
       pause: r.pause,
       engineOverride: r.engine_override,
       rateLimit: r.rate_limit,
+      cancellation: r.cancellation,
       requestedBy: r.requested_by,
       agentVersion: r.agent_version,
       origin: r.origin,
