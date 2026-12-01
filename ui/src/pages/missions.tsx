@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -59,6 +59,7 @@ import {
   type TimeFilterState,
 } from "@/lib/time-filter";
 import { PageScroll } from "@/components/layout/page-scroll";
+import { STATUS_PARAM, missionStatusesFromParam, timeFilterFromParams, writeTimeFilterParams } from "@/lib/url-filters";
 
 // ── Schedule type filter ──
 
@@ -458,10 +459,31 @@ export function MissionsPage() {
   const { tasks } = useTasks();
   const { teams } = useAgents();
   const [search, setSearch] = useState("");
-  const [selectedStatuses, setSelectedStatuses] = useState<Set<MissionStatus>>(new Set());
+  // The status and the time window live in the URL (?status=active&period=7d&from=…, see
+  // lib/url-filters): the dashboard's Active Missions card links here, Back works. A filter change
+  // replaces the entry.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedStatuses = useMemo(() => missionStatusesFromParam(searchParams.get(STATUS_PARAM)), [searchParams]);
+  const setSelectedStatuses = useCallback((next: Set<MissionStatus>) => {
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      if (next.size > 0) params.set(STATUS_PARAM, [...next].join(","));
+      else params.delete(STATUS_PARAM);
+      return params;
+    }, { replace: true });
+  }, [setSearchParams]);
   const [selectedTeams, setSelectedTeams] = useState<Set<string>>(new Set());
   const [scheduleType, setScheduleType] = useState<ScheduleType>("one-shot");
-  const [timeFilter, setTimeFilter] = useState<TimeFilterState | null>(() => createDefaultTimeFilter());
+  const [defaultTimeFilter] = useState<TimeFilterState>(() => createDefaultTimeFilter());
+  const urlTimeFilter = useMemo(() => timeFilterFromParams(searchParams), [searchParams]);
+  const timeFilter = urlTimeFilter === undefined ? defaultTimeFilter : urlTimeFilter;
+  const setTimeFilter = useCallback((next: TimeFilterState | null) => {
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      writeTimeFilterParams(params, next);
+      return params;
+    }, { replace: true });
+  }, [setSearchParams]);
 
   const [handleRefresh, isRefreshing] = useAsyncAction(async () => {
     await refetch();
@@ -478,12 +500,10 @@ export function MissionsPage() {
   };
 
   const toggleStatus = (status: MissionStatus) => {
-    setSelectedStatuses(prev => {
-      const next = new Set(prev);
-      if (next.has(status)) next.delete(status);
-      else next.add(status);
-      return next;
-    });
+    const next = new Set(selectedStatuses);
+    if (next.has(status)) next.delete(status);
+    else next.add(status);
+    setSelectedStatuses(next);
   };
 
   const toggleTeam = (team: string) => {

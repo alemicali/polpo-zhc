@@ -32,6 +32,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-01-dashboard-number-links",
+    date: "2026-12-01",
+    kind: "improved",
+    title: "I numeri della dashboard portano ai dati",
+    summary: "Ogni numero della dashboard è un collegamento: i task di quello stato nel periodo scelto, le missioni attive, o la sezione degli agenti al lavoro.",
+    body: [
+      "- **Task** apre la pagina Task con il periodo scelto in dashboard; **Missioni attive** apre le Missioni filtrate sulle attive, nello stesso periodo.",
+      "- **Agenti online** scorre fino alla sezione **Active Agents** più in basso, senza cambiare pagina.",
+      "- Ogni numero di stato (in attesa, in coda, in esecuzione, completati, falliti: barra in alto, legenda e spicchi del grafico, throughput) apre i task di **quello stato** nel **periodo scelto**, con lo stesso conteggio della dashboard.",
+      "- La pagina Task e la pagina Missioni leggono stato e periodo dall'indirizzo (`?status=failed&period=7d`): un elenco filtrato si condivide con un link, e **Indietro** torna alla dashboard.",
+      "- Le schede si comportano come collegamenti: puntatore, evidenziazione al passaggio, raggiungibili con la tastiera, anche da telefono.",
+    ].join("\n"),
+    cta: { label: "Apri la dashboard", to: "/" },
+  },
+  {
     id: "2026-12-01-computer-disk",
     date: "2026-12-01",
     kind: "new",

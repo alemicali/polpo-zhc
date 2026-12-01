@@ -1,5 +1,5 @@
-import { memo, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { memo, useCallback, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -29,6 +29,7 @@ import {
   Clock,
   Loader2,
   ArrowRight,
+  ArrowDown,
   Zap,
   Star,
   Binary,
@@ -45,6 +46,20 @@ import { useTokenUsage, type TokenUsageRange } from "@/hooks/use-token-usage";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { PageScroll } from "@/components/layout/page-scroll";
+import {
+  ACTIVE_AGENTS_ANCHOR,
+  DASHBOARD_STATUS_GROUPS,
+  dashboardAgentsLabel,
+  dashboardGroupOf,
+  dashboardMissionsHref,
+  dashboardMissionsLabel,
+  dashboardTasksHref,
+  dashboardTasksLabel,
+  type DashboardStatusGroup,
+} from "@/lib/dashboard-links";
+
+/** A dashboard number as a link: pointer, hover and keyboard focus from the theme tokens. */
+const NUMBER_LINK = "rounded-control transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 const DASHBOARD_RANGES: { value: TokenUsageRange; label: string; shortLabel: string }[] = [
   { value: "today", label: "Today", shortLabel: "Today" },
@@ -150,18 +165,28 @@ const TICKER_ITEMS = [
   { label: "Running", key: "running" as const, color: "bg-status-running", glow: "shadow-glow-strong glow-status-running" },
   { label: "Done", key: "done" as const, color: "bg-success", glow: "shadow-glow-strong glow-success" },
   { label: "Failed", key: "failed" as const, color: "bg-destructive", glow: "shadow-glow-strong glow-destructive" },
-] satisfies { label: string; key: keyof PolpoStats; color: string; glow: string }[];
+] satisfies { label: string; key: keyof PolpoStats & DashboardStatusGroup; color: string; glow: string }[];
 
-const LiveTicker = memo(function LiveTicker({ stats }: { stats: PolpoStats | null }) {
+/** The ticker's groups: every status counts in one of them. */
+const TICKER_GROUPS = ["done", "failed", "running", "queued", "pending"] as const;
+
+/** Each number opens the Tasks page on its statuses (DASHBOARD_STATUS_GROUPS) in the dashboard's window. */
+const LiveTicker = memo(function LiveTicker({ stats, range, cutoff }: { stats: PolpoStats | null; range: TokenUsageRange; cutoff: number }) {
   if (!stats) return null;
   const total = stats.pending + stats.queued + stats.running + stats.done + stats.failed;
 
   return (
-    <div className="flex items-center gap-4">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {TICKER_ITEMS.map((item) => {
         const value = stats[item.key];
         return (
-          <div key={item.label} className="flex items-center gap-1.5">
+          <Link
+            key={item.label}
+            to={dashboardTasksHref(DASHBOARD_STATUS_GROUPS[item.key], range, cutoff)}
+            aria-label={dashboardTasksLabel(value, item.key, range)}
+            data-testid={`ticker-${item.key}`}
+            className={cn("flex items-center gap-1.5 px-1.5 py-0.5", NUMBER_LINK)}
+          >
             <div className={cn(
               "h-2 w-2 rounded-pill",
               item.color,
@@ -170,7 +195,7 @@ const LiveTicker = memo(function LiveTicker({ stats }: { stats: PolpoStats | nul
             )} />
             <span className="text-xs text-muted-foreground">{item.label}</span>
             <span className="text-xs font-bold font-mono">{value}</span>
-          </div>
+          </Link>
         );
       })}
       {total > 0 && (
@@ -193,29 +218,78 @@ const ACCENT_BAR_COLORS: Record<StatTone, string> = {
   destructive: "bg-destructive/60",
 };
 
+/** Where a stat card leads: a page (`to`) or a section of the dashboard (`anchor`, scrolled to). */
+type StatCardLink =
+  | { to: string; label: string; testId: string }
+  | { anchor: string; label: string; testId: string };
+
 const StatCard = memo(function StatCard({
   title,
   value,
   icon,
   description,
   tone = "default",
+  link,
 }: {
   title: string;
   value: number | string;
   icon: React.ElementType;
   description?: string;
   tone?: StatTone;
+  link?: StatCardLink;
 }) {
-  return (
-    <Card className="relative overflow-hidden transition-shadow hover:shadow-glow">
+  const card = (
+    <Card
+      className={cn(
+        "relative h-full overflow-hidden transition-shadow hover:shadow-glow",
+        link && "transition-colors group-hover:border-primary/40 group-focus-visible:border-primary/60",
+      )}
+    >
       <CardContent>
         <StatValue label={title} value={value} hint={description} icon={icon} tone={tone} />
       </CardContent>
+      {link && (
+        "anchor" in link
+          ? <ArrowDown className="absolute right-3 top-3 h-3.5 w-3.5 text-muted-foreground/60 transition-colors group-hover:text-primary" aria-hidden />
+          : <ArrowRight className="absolute right-3 top-3 h-3.5 w-3.5 text-muted-foreground/60 transition-colors group-hover:text-primary" aria-hidden />
+      )}
       {/* Accent bar */}
       <div className={cn("absolute bottom-0 left-0 right-0 h-[2px]", ACCENT_BAR_COLORS[tone])} />
     </Card>
   );
+  if (!link) return card;
+  const linkClass = "group block h-full cursor-pointer rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+  if ("anchor" in link) {
+    return (
+      <a
+        href={`#${link.anchor}`}
+        aria-label={link.label}
+        data-testid={link.testId}
+        className={linkClass}
+        onClick={(e) => {
+          e.preventDefault(); // no route change (the Electron build routes on the hash)
+          scrollToSection(link.anchor);
+        }}
+      >
+        {card}
+      </a>
+    );
+  }
+  return (
+    <Link to={link.to} aria-label={link.label} data-testid={link.testId} className={linkClass}>
+      {card}
+    </Link>
+  );
 });
+
+/** Smoothly scrolls to a dashboard section and moves the keyboard focus there (instantly with reduced motion). */
+function scrollToSection(id: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  el.focus({ preventScroll: true });
+}
 
 // ── Task progress donut chart ──
 
@@ -233,7 +307,16 @@ const progressChartConfig = {
   queued: { label: "Queued", color: STATUS_COLORS.queued },
 } satisfies ChartConfig;
 
-const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now }: { tasks: Task[]; range: TokenUsageRange; now: number }) {
+const PROGRESS_GROUPS = ["done", "failed", "running", "waiting"] as const;
+/** The donut's segments and legend, as the dashboard's status groups (its "Queued" is the Tasks page's). */
+const PROGRESS_GROUP_OF = { done: "done", failed: "failed", running: "running", queued: "waiting" } as const satisfies Record<keyof typeof STATUS_COLORS, DashboardStatusGroup>;
+
+const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, cutoff }: { tasks: Task[]; range: TokenUsageRange; now: number; cutoff: number }) {
+  const navigate = useNavigate();
+  const hrefOf = useCallback(
+    (key: keyof typeof PROGRESS_GROUP_OF) => dashboardTasksHref(DASHBOARD_STATUS_GROUPS[PROGRESS_GROUP_OF[key]], range, cutoff),
+    [range, cutoff],
+  );
   // tasks a decision left out (done without running) are neither done nor work to do
   const tasks = useMemo(() => allTasks.filter((t) => !isNotReached(t)), [allTasks]);
   const total = tasks.length;
@@ -241,10 +324,9 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now }:
   const counts = useMemo(() => {
     const c = { done: 0, failed: 0, running: 0, queued: 0 };
     for (const t of tasks) {
-      if (t.status === "done") c.done++;
-      else if (t.status === "failed") c.failed++;
-      else if (t.status === "in_progress" || t.status === "review") c.running++;
-      else if (t.status === "pending" || t.status === "assigned") c.queued++;
+      const group = dashboardGroupOf(t.status, PROGRESS_GROUPS);
+      if (group === "waiting") c.queued++;
+      else if (group) c[group]++;
     }
     return c;
   }, [tasks]);
@@ -298,7 +380,14 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now }:
                 stroke="var(--background)"
               >
                 {chartData.map((entry) => (
-                  <Cell key={entry.status} fill={entry.fill} />
+                  // a segment opens its tasks (the legend next to it is the keyboard way there)
+                  <Cell
+                    key={entry.status}
+                    fill={entry.fill}
+                    className={isEmpty ? undefined : "cursor-pointer"}
+                    data-testid={isEmpty ? undefined : `progress-segment-${entry.status}`}
+                    onClick={isEmpty ? undefined : () => navigate(hrefOf(entry.status as keyof typeof PROGRESS_GROUP_OF))}
+                  />
                 ))}
                 <Label
                   content={({ viewBox }) => {
@@ -332,12 +421,18 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now }:
           {/* Legend + counts */}
           <div className="flex-1 grid grid-cols-2 gap-2.5">
             {([
-              ["Done", counts.done, STATUS_COLORS.done, "text-success"],
-              ["Failed", counts.failed, STATUS_COLORS.failed, "text-destructive"],
-              ["Running", counts.running, STATUS_COLORS.running, "text-status-running"],
-              ["Queued", counts.queued, STATUS_COLORS.queued, "text-status-assigned"],
-            ] as const).map(([label, count, dotColor, textColor]) => (
-              <div key={label} className="flex items-center gap-2">
+              ["done", "Done", counts.done, STATUS_COLORS.done, "text-success"],
+              ["failed", "Failed", counts.failed, STATUS_COLORS.failed, "text-destructive"],
+              ["running", "Running", counts.running, STATUS_COLORS.running, "text-status-running"],
+              ["queued", "Queued", counts.queued, STATUS_COLORS.queued, "text-status-assigned"],
+            ] as const).map(([key, label, count, dotColor, textColor]) => (
+              <Link
+                key={label}
+                to={hrefOf(key)}
+                aria-label={dashboardTasksLabel(count, PROGRESS_GROUP_OF[key], range)}
+                data-testid={`progress-legend-${key}`}
+                className={cn("-m-1 flex items-center gap-2 p-1", NUMBER_LINK)}
+              >
                 <div className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ backgroundColor: dotColor }} />
                 <div>
                   <p className={cn("text-base font-semibold leading-none tabular-nums", count > 0 ? textColor : "text-muted-foreground")}>
@@ -345,13 +440,13 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now }:
                   </p>
                   <p className="text-micro text-muted-foreground mt-0.5">{label}</p>
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         </div>
 
         {/* ── Vital signs strip ── */}
-        <VitalSignsStrip tasks={tasks} range={range} now={now} />
+        <VitalSignsStrip tasks={tasks} range={range} now={now} doneHref={hrefOf("done")} />
       </CardContent>
     </Card>
   );
@@ -389,7 +484,7 @@ function Sparkline({ data, height = 30 }: { data: number[]; height?: number }) {
   );
 }
 
-const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, range, now }: { tasks: Task[]; range: TokenUsageRange; now: number }) {
+const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, range, now, doneHref }: { tasks: Task[]; range: TokenUsageRange; now: number; doneHref: string }) {
   const stats = useMemo(() => {
     const start = range === "all"
       ? Math.min(...tasks.map((task) => Date.parse(task.updatedAt)).filter(Number.isFinite), now)
@@ -448,10 +543,15 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, range, now }: { t
           <Eyebrow as="span" className="leading-none text-muted-foreground/80">
             Throughput
           </Eyebrow>
-          <div className="flex items-baseline gap-1.5">
+          <Link
+            to={doneHref}
+            aria-label={dashboardTasksLabel(stats.completed, "done", range)}
+            data-testid="throughput-link"
+            className={cn("-m-1 flex items-baseline gap-1.5 p-1", NUMBER_LINK)}
+          >
             <span className="text-base font-semibold tabular-nums leading-none">{stats.completed}</span>
             <span className="text-micro text-muted-foreground/70 leading-none">tasks</span>
-          </div>
+          </Link>
         </div>
         <Sparkline data={stats.buckets} height={36} />
         <span className="text-micro text-muted-foreground/55 leading-none">
@@ -560,9 +660,15 @@ type AgentLite = { name: string; identity?: { displayName?: string; avatar?: str
 
 /** Who is working (avatar and name from the agent's identity), on which task, and what it is doing; each row opens its task. */
 const ActiveAgents = memo(function ActiveAgents({ processes, agents, tasks }: { processes: AgentProcess[]; agents: AgentLite[]; tasks: Task[] }) {
+  // the Agents Online card scrolls here and moves the focus here (tabIndex -1: focusable, not a tab stop)
+  const anchor = {
+    id: ACTIVE_AGENTS_ANCHOR,
+    tabIndex: -1,
+    className: "scroll-mt-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+  };
   if (processes.length === 0) {
     return (
-      <Card>
+      <Card {...anchor}>
         <CardHeader>
           <CardTitle className="text-sm font-medium">Active Agents</CardTitle>
         </CardHeader>
@@ -578,7 +684,7 @@ const ActiveAgents = memo(function ActiveAgents({ processes, agents, tasks }: { 
   }
 
   return (
-    <Card className={cn(processes.length > 0 && "glow-cyan")}>
+    <Card {...anchor} className={cn(anchor.className, processes.length > 0 && "glow-cyan")}>
       <CardHeader className="pb-3">
         <CardTitle className="text-sm font-medium">Active Agents</CardTitle>
         <CardDescription>{processes.length} agent{processes.length !== 1 ? "s" : ""} working</CardDescription>
@@ -746,19 +852,16 @@ export function DashboardPage() {
   const { agents } = useAgents();
   const [range, setRange] = useState<TokenUsageRange>("today");
   const [rangeNow] = useState(() => Date.now());
+  // The window every number is computed on: updated at or after the cutoff. The links carry the
+  // same cutoff (lib/dashboard-links), so the Tasks and Missions pages count the same.
+  const cutoff = useMemo(() => dashboardRangeStart(range, new Date(rangeNow)), [range, rangeNow]);
   const filteredTasks = useMemo(
-    () => {
-      const cutoff = dashboardRangeStart(range, new Date(rangeNow));
-      return tasks.filter((task) => range === "all" || Date.parse(task.updatedAt) >= cutoff);
-    },
-    [range, rangeNow, tasks],
+    () => tasks.filter((task) => range === "all" || Date.parse(task.updatedAt) >= cutoff),
+    [range, cutoff, tasks],
   );
   const filteredMissions = useMemo(
-    () => {
-      const cutoff = dashboardRangeStart(range, new Date(rangeNow));
-      return missions.filter((mission) => range === "all" || Date.parse(mission.updatedAt) >= cutoff);
-    },
-    [missions, range, rangeNow],
+    () => missions.filter((mission) => range === "all" || Date.parse(mission.updatedAt) >= cutoff),
+    [missions, range, cutoff],
   );
 
   const { activeMissions, doneCount, failedCount, stats } = useMemo(() => {
@@ -767,11 +870,10 @@ export function DashboardPage() {
     for (const mission of filteredMissions) if (mission.status === "active") active++;
     for (const task of filteredTasks) {
       if (isNotReached(task)) continue; // a decision left it out: not done, not to do
-      if (task.status === "done") { done++; nextStats.done++; }
-      else if (task.status === "failed") { failed++; nextStats.failed++; }
-      else if (task.status === "in_progress" || task.status === "review") nextStats.running++;
-      else if (task.status === "assigned" || task.status === "awaiting_approval") nextStats.queued++;
-      else nextStats.pending++;
+      const group = dashboardGroupOf(task.status, TICKER_GROUPS) ?? "pending";
+      nextStats[group]++;
+      if (group === "done") done++;
+      else if (group === "failed") failed++;
     }
     return { activeMissions: active, doneCount: done, failedCount: failed, stats: nextStats };
   }, [filteredMissions, filteredTasks]);
@@ -787,7 +889,7 @@ export function DashboardPage() {
   return (
     <PageScroll className="space-y-6 pb-bottom-nav lg:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
-        <LiveTicker stats={stats} />
+        <LiveTicker stats={stats} range={range} cutoff={cutoff} />
         <DashboardRangeControl range={range} onChange={setRange} />
       </div>
 
@@ -798,6 +900,7 @@ export function DashboardPage() {
           value={filteredTasks.length}
           icon={ListChecks}
           description={`${doneCount} completed, ${failedCount} failed · ${dashboardRangeLabel(range).toLocaleLowerCase()}`}
+          link={{ to: dashboardTasksHref("all", range, cutoff), label: dashboardTasksLabel(filteredTasks.length, "all", range), testId: "stat-tasks" }}
         />
         <StatCard
           title="Active Missions"
@@ -805,6 +908,7 @@ export function DashboardPage() {
           icon={Target}
           description={`${filteredMissions.length} in selected period`}
           tone={activeMissions > 0 ? "info" : undefined}
+          link={{ to: dashboardMissionsHref(range, cutoff), label: dashboardMissionsLabel(activeMissions, range), testId: "stat-missions" }}
         />
         <StatCard
           title="Agents Online"
@@ -812,6 +916,7 @@ export function DashboardPage() {
           icon={Bot}
           description={`${agents.length} configured · live now`}
           tone={processes.length > 0 ? "success" : undefined}
+          link={{ anchor: ACTIVE_AGENTS_ANCHOR, label: dashboardAgentsLabel(processes.length), testId: "stat-agents" }}
         />
         <StatCard
           title="Success Rate"
@@ -840,7 +945,7 @@ export function DashboardPage() {
           12-col grid lets us narrow TaskProgress a touch (7/12 ≈ 58%) so
           Recent Activity gets a more comfortable column. */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <TaskProgress tasks={filteredTasks} range={range} now={rangeNow} />
+        <TaskProgress tasks={filteredTasks} range={range} now={rangeNow} cutoff={cutoff} />
         <RecentTasks tasks={filteredTasks} agents={agents} />
       </div>
 
