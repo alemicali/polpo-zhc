@@ -17,7 +17,7 @@ import {
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
 
-export const CLEAN_TARGET_LABELS: Record<ComputerDiskCleanTarget, string> = {
+const CLEAN_TARGET_LABELS: Record<ComputerDiskCleanTarget, string> = {
   "polpo-temp": "Archivi temporanei di Polpo (/tmp/.polpo-*)",
   "browser-cache": "Cache del browser (mai profili, cookie e accessi)",
   "apt-cache": "Cache dei pacchetti (apt)",
