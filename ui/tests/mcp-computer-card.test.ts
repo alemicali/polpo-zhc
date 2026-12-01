@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderView } from "../../widgets/computer-card/view";
-import { buildComputerCard, computerCardText } from "../../src/server/mcp-computer-card";
+import { buildComputerCard, cardDisk, computerCardText } from "../../src/server/mcp-computer-card";
 
 const key = { createdAt: 1, seq: 1 };
 const request = {
@@ -77,5 +77,37 @@ describe("the computer card (MCP App)", () => {
     (root.querySelector('[data-action="give"]') as HTMLButtonElement).click();
     expect(onGive).toHaveBeenCalledWith("Fatto");
     expect(computerCardText(card)).toMatch(/ale@x.it has control/);
+  });
+
+  it("disk: true — usage bar, biggest directories, Clean temporary files asks first", () => {
+    const GB = 1024 ** 3;
+    const disk = cardDisk({
+      computerId: "nina", remoteId: "m-1", at: "2026-12-01T07:00:00Z",
+      filesystems: [{ path: "/", filesystem: "overlay", mount: "/", sizeBytes: 10 * GB, usedBytes: 10 * GB, availBytes: 0, usedPercent: 100 }],
+      top: [{ path: "/home/daytona/.cache", bytes: 3 * GB }], deletedOpen: [{ pid: 9, command: "chrome", path: "/tmp/x", bytes: GB }],
+      polpoTemp: [], reclaimable: { "polpo-temp": { files: 2, bytes: GB }, "browser-cache": { files: 9, bytes: 2 * GB }, "apt-cache": { files: 0, bytes: 0 }, "tmp-older-than-1d": { files: 0, bytes: 0 } },
+    });
+    const card = buildComputerCard({ computer: { id: "nina", name: "Nina", kind: "daytona", status: "running" }, desktop: { state: "stopped" }, control: { holder: "agent" }, key, disk });
+    const root = document.createElement("div");
+    const onClean = vi.fn();
+    renderView(root, env(card, { locale: "it", onClean }));
+    const section = root.querySelector('[data-disk="ok"]')!;
+    expect(section.querySelector("[data-used]")!.textContent).toBe("100% usato · 0 MB liberi su 10.0 GB");
+    expect(section.querySelector(".bar-fill")!.className).toContain("bar-over");
+    expect(section.textContent).toContain("/home/daytona/.cache");
+    (section.querySelector('[data-action="clean"]') as HTMLButtonElement).click();
+    expect(onClean).toHaveBeenCalled();
+    expect(section.querySelector('[data-action="clean"]')!.textContent).toBe("Pulisci file temporanei (3.0 GB)");
+    // confirming: what goes, and that profiles stay
+    const onCleanConfirm = vi.fn();
+    renderView(root, env(card, { locale: "it", confirmClean: true, onCleanConfirm }));
+    expect(root.querySelector('[data-disk="ok"]')!.textContent).toMatch(/Rimuovere polpo-temp \(1\.0 GB\), browser-cache \(2\.0 GB\)\? Profili del browser e accessi restano/);
+    (root.querySelector('[data-action="clean-confirm"]') as HTMLButtonElement).click();
+    expect(onCleanConfirm).toHaveBeenCalled();
+    expect(computerCardText(card)).toMatch(/Disk \/: 100% used, 0 MB free of 10\.0 GB\.[\s\S]*polpo_computer_disk_clean\): polpo-temp 1\.0 GB, browser-cache 2\.0 GB/);
+    // a stopped machine: why there is no report
+    const off = buildComputerCard({ computer: { id: "nina", name: "Nina", kind: "daytona", status: "stopped" }, desktop: { state: "machine-off" }, control: { holder: "agent" }, key, disk: cardDisk(undefined, "Computer \"nina\" is not running (stopped)") });
+    renderView(root, env(off));
+    expect(root.querySelector('[data-disk="error"]')!.textContent).toContain("is not running");
   });
 });

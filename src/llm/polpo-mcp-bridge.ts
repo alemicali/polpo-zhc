@@ -116,6 +116,10 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_computer_input", name: "computer_input", group: "computers" },
   { mcp: "polpo_computer_ssh", name: "computer_ssh", group: "computers" },
   { mcp: "polpo_computer_terminals", name: "computer_terminals", group: "computers" },
+  // its disk without SSH: what fills it, a safe clean, one command (admins: Polpo is)
+  { mcp: "polpo_computer_disk", name: "computer_disk", group: "computers" },
+  { mcp: "polpo_computer_disk_clean", name: "computer_disk_clean", group: "computers" },
+  { mcp: "polpo_computer_exec", name: "computer_exec", group: "computers" },
   // Computer images: the versioned registry of ready-made machine images, built per provider
   { mcp: "polpo_computer_images_list", name: "computer_images_list", group: "computers" },
   { mcp: "polpo_computer_image_get", name: "computer_image_get", group: "computers" },

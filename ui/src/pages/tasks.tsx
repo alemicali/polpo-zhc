@@ -1108,6 +1108,11 @@ function KanbanBoard({
 
 // ── List view with status tabs ──
 
+/** "Running + Review": the label of a status set that is no tab's. */
+function customStatusLabel(statuses: readonly TaskStatus[]): string {
+  return statuses.map((s) => taskStatusStyles[s]?.label ?? s).join(" + ");
+}
+
 function ListView({
   tasks,
   processes,
@@ -1117,6 +1122,7 @@ function ListView({
   tab,
   onTabChange,
   tabCounts,
+  custom,
   loading,
 }: {
   tasks: Task[];
@@ -1129,6 +1135,8 @@ function ListView({
   onTabChange: (tab: StatusTab) => void;
   /** Each tab's count from the server aggregates (every task matching the other filters); null while loading. */
   tabCounts: Record<StatusTab, number> | null;
+  /** Statuses from the URL that are no tab's (a dashboard link: Running = in_progress + review): the open tab. */
+  custom?: { statuses: TaskStatus[]; count: number | null } | null;
   /** The list is (re)loading: a filter or tab changed. */
   loading: boolean;
 }) {
@@ -1145,6 +1153,7 @@ function ListView({
     ...((tabCounts?.paused ?? 0) > 0 || tab === "paused" ? [{ value: "paused" as const, label: "Paused", count: tabCounts?.paused ?? null }] : []),
     ...((tabCounts?.not_reached ?? 0) > 0 || tab === "not_reached" ? [{ value: "not_reached" as const, label: "Not reached", count: tabCounts?.not_reached ?? null }] : []),
   ];
+  const isOpen = (value: StatusTab) => !custom && tab === value;
 
   // Pre-build a Map for O(1) process lookups in itemContent — re-rendered
   // on every fetched page; cheap relative to the list.
@@ -1158,10 +1167,19 @@ function ListView({
     <div className="flex flex-col flex-1 min-h-0 gap-3">
       {/* Tab bar */}
       <div className="flex items-center gap-1 shrink-0 overflow-x-auto scrollbar-none pb-1">
+        {custom && (
+          <Button asChild variant="default" size="sm" className="h-7 text-xs gap-1.5 shrink-0">
+            <span data-testid="tasks-custom-status-tab" title="Status filter from the link: pick a tab to change it">
+              {customStatusLabel(custom.statuses)}
+              {custom.count !== null && <Badge variant="secondary" className="text-micro tabular-nums">{custom.count}</Badge>}
+            </span>
+          </Button>
+        )}
         {tabs.map((t) => (
           <Button
             key={t.value}
-            variant={tab === t.value ? "default" : "ghost"}
+            variant={isOpen(t.value) ? "default" : "ghost"}
+            aria-pressed={isOpen(t.value)}
             size="sm"
             className="h-7 text-xs gap-1.5 shrink-0"
             onClick={() => onTabChange(t.value)}
@@ -1185,9 +1203,9 @@ function ListView({
           <CardContent className="flex flex-col items-center justify-center py-12 text-muted-foreground">
             <ListChecks className="h-10 w-10 mb-3 opacity-40" />
             <p className="text-sm font-medium">
-              {tab !== "all" ? "No tasks in this category" : "No tasks match the filters"}
+              {tab !== "all" || custom ? "No tasks in this category" : "No tasks match the filters"}
             </p>
-            {tab === "all" && tabCounts?.all === 0 && (
+            {tab === "all" && !custom && tabCounts?.all === 0 && (
               <p className="text-xs mt-1 text-center max-w-xs">
                 Tasks are created when a mission is executed. Use the CLI or Chat to create and run a mission.
               </p>
@@ -1307,7 +1325,7 @@ export function TasksPage() {
   const state = useTasksPageState();
   const {
     tasks, filtered, total, counts, tabCounts, processes, loading, teamsLoading,
-    search, setSearch, statusTab, setStatusTab,
+    search, setSearch, statusTab, setStatusTab, customStatuses, customCount,
     selectedMissions, setSelectedMissions, selectedTeams, setSelectedTeams,
     timeFilter, setTimeFilter, hasActiveFilters, clearAllFilters,
     toggleMission, toggleTeam,
@@ -1557,7 +1575,7 @@ export function TasksPage() {
           <div className="flex flex-1 items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-primary" />
           </div>
-        ) : !loading && tasks.length === 0 && !search && !hasActiveFilters && (viewMode === "kanban" || statusTab === "all") && (counts ? counts.total === 0 : !hasMore) ? (
+        ) : !loading && tasks.length === 0 && !search && !hasActiveFilters && (viewMode === "kanban" || (statusTab === "all" && !customStatuses)) && (counts ? counts.total === 0 : !hasMore) ? (
           <Card>
             <CardContent className="flex flex-col items-center justify-center py-16 text-muted-foreground">
               <ListChecks className="h-12 w-12 mb-4 opacity-40" />
@@ -1594,6 +1612,7 @@ export function TasksPage() {
             tab={statusTab}
             onTabChange={setStatusTab}
             tabCounts={tabCounts}
+            custom={customStatuses ? { statuses: customStatuses, count: customCount } : null}
             loading={loading}
           />
         )}

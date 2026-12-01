@@ -6,3 +6,9 @@
 .note-input { width: 100%; box-sizing: border-box; min-height: 36px; padding: 6px 10px; border-radius: var(--r-sm); border: var(--bw) solid var(--line2); background: var(--fill); color: var(--fg); font: inherit; font-size: var(--t-xs); }
 .note-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .link { color: var(--fg); font-weight: var(--w-medium); text-decoration: underline; text-decoration-color: var(--line2); overflow-wrap: anywhere; }
+.bar-warn { background: var(--w-warning); }
+.bar-over { background: var(--w-danger); }
+.disk-top { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.disk-row { display: flex; justify-content: space-between; gap: 8px; }
+.disk-path { overflow-wrap: anywhere; font-family: var(--font-mono, ui-monospace, monospace); }
+.disk-confirm { margin-top: 8px; }

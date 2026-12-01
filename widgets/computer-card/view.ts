@@ -23,6 +23,9 @@ export const STRINGS = {
     left: (min: number) => (min <= 0 ? "time is up" : min < 60 ? `${min} min left` : `${Math.floor(min / 60)} h ${min % 60} min left`),
     thenHard: "then its task pauses until you do it", thenSoft: "then the agent goes on without it",
     parked: "Nobody came in time: its task is paused until you take control and give it back",
+    disk: "Disk", diskFree: (free: string, total: string, pct: number) => `${pct}% used · ${free} free of ${total}`, biggest: "Biggest directories",
+    clean: "Clean temporary files", cleanConfirm: (what: string) => `Remove ${what}? Browser profiles and sign-ins stay.`, confirm: "Confirm", cancel: "Cancel",
+    nothingToClean: "Nothing temporary to clean", heldOpen: (s: string) => `${s} held by deleted files still open (restart the process)`,
   },
   it: {
     open: "Apri", refresh: "Aggiorna", ask: "Chiedi", openLive: "Apri la vista dal vivo", take: "Prendi il controllo", give: "Restituisci",
@@ -38,6 +41,9 @@ export const STRINGS = {
     left: (min: number) => (min <= 0 ? "tempo scaduto" : min < 60 ? `mancano ${min} min` : `mancano ${Math.floor(min / 60)} h ${min % 60} min`),
     thenHard: "poi il suo task va in pausa finché non lo fai tu", thenSoft: "poi l'agente va avanti senza",
     parked: "Nessuno è arrivato in tempo: il suo task è in pausa finché non prendi il controllo e lo restituisci",
+    disk: "Disco", diskFree: (free: string, total: string, pct: number) => `${pct}% usato · ${free} liberi su ${total}`, biggest: "Cartelle più grandi",
+    clean: "Pulisci file temporanei", cleanConfirm: (what: string) => `Rimuovere ${what}? Profili del browser e accessi restano.`, confirm: "Conferma", cancel: "Annulla",
+    nothingToClean: "Niente di temporaneo da pulire", heldOpen: (s: string) => `${s} occupati da file cancellati ancora aperti (riavvia il processo)`,
   },
 };
 export type Strings = typeof STRINGS.en;
@@ -58,6 +64,11 @@ export interface ViewEnv {
   onTake?: () => void;
   onGive?: (note: string) => void;
   onLink?: (url: string) => void;
+  /** The clean asks first: the person confirms in the card. */
+  confirmClean?: boolean;
+  onClean?: () => void;
+  onCleanConfirm?: () => void;
+  onCleanCancel?: () => void;
 }
 
 let env: ViewEnv = { full: false, canFullscreen: false, busy: false, superseded: false };
@@ -78,6 +89,34 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, 
 const when = (iso: string | undefined, locale: string | undefined) => (iso ? new Date(iso).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "");
 const tone = (st: string) => (st === "pending" ? "warning" : st === "in_control" ? "info" : st === "released" ? "success" : st === "timeout" ? "danger" : "neutral");
 const OPEN = new Set(["pending", "in_control"]);
+const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+
+/** The disk section: usage bar, the biggest directories, Clean temporary files (confirmed in the card). */
+export function diskView(d: NonNullable<ComputerCard["disk"]>, str: Strings): HTMLElement {
+  if (d.error) return h("section", { "data-disk": "error" }, h("div", { class: "section-title" }, str.disk), h("p", { class: "muted small" }, d.error));
+  const pct = d.root ? Math.min(100, Math.max(0, d.root.usedPercent)) : 0;
+  const reclaim = Object.entries(d.reclaimable).filter(([, r]) => r && r.bytes > 0) as Array<[string, { files: number; bytes: number }]>;
+  const total = reclaim.reduce((s, [, r]) => s + r.bytes, 0);
+  const disabled = env.superseded || env.busy;
+  return h("section", { "data-disk": "ok" },
+    h("div", { class: "section-title" }, str.disk),
+    d.root ? h("div", {},
+      h("div", { class: `small ${pct >= 95 ? "danger-text" : pct >= 85 ? "warning-text" : "muted"}`, "data-used": String(pct) }, str.diskFree(size(d.root.availBytes), size(d.root.sizeBytes), pct)),
+      h("div", { class: "bar" }, h("div", { class: `bar-fill ${pct >= 95 ? "bar-over" : pct >= 85 ? "bar-warn" : ""}`, style: `width:${pct}%` }))) : null,
+    d.top.length ? h("div", { class: "disk-top" },
+      h("div", { class: "muted small" }, str.biggest),
+      ...d.top.slice(0, 6).map((t) => h("div", { class: "disk-row small" }, h("span", { class: "disk-path" }, t.path), h("span", { class: "muted" }, size(t.bytes))))) : null,
+    d.deletedOpenBytes > 0 ? h("p", { class: "muted small" }, str.heldOpen(size(d.deletedOpenBytes))) : null,
+    reclaim.length
+      ? env.confirmClean
+        ? h("div", { class: "disk-confirm" },
+          h("p", { class: "small" }, str.cleanConfirm(reclaim.map(([t, r]) => `${t} (${size(r.bytes)})`).join(", "))),
+          h("div", { class: "actions" },
+            h("button", { class: "btn btn-primary", "data-action": "clean-confirm", disabled, onclick: () => env.onCleanConfirm?.() }, str.confirm),
+            h("button", { class: "btn", disabled, onclick: () => env.onCleanCancel?.() }, str.cancel)))
+        : h("div", { class: "actions" }, h("button", { class: "btn", "data-action": "clean", disabled, onclick: () => env.onClean?.() }, `${str.clean} (${size(total)})`))
+      : h("p", { class: "muted small" }, str.nothingToClean));
+}
 
 export function computerView(c: ComputerCard, str: Strings): HTMLElement {
   const person = c.control.holder === "person";
@@ -108,6 +147,7 @@ export function computerView(c: ComputerCard, str: Strings): HTMLElement {
     open.length ? h("section", {}, h("div", { class: "section-title" }, str.waiting), h("div", { class: "requests" }, ...open.map(request)))
       : h("p", { class: "muted small empty" }, str.none),
     recent.length && env.full ? h("section", {}, h("div", { class: "section-title" }, str.recent), h("div", { class: "requests" }, ...recent.map(request))) : null,
+    c.disk ? diskView(c.disk, str) : null,
     person ? note : null,
     h("p", { class: "muted small" }, str.typeHere),
     h("div", { class: "actions" },

@@ -503,6 +503,46 @@ no key: Tailscale authenticates the person by their tailnet identity.
   `getComputerScreenshot`, `sendComputerInput`, `openComputerBrowser`, `getComputerSsh`,
   `setComputerSsh`, `getComputerTerminals`, `closeComputerTerminal`. `@polpo-ai/react`:
   `useComputerFiles`, `useComputerSsh`, `useComputerControl`.
+## Disk and commands without SSH
+
+A remote computer keeps its disk between runs, so it can fill up (Chrome caches, downloads, tools
+installed by agents). A full disk shows as a task error at the context upload:
+`disco pieno su <computer>: the disk is full (… No space left on device)`, with where to look.
+Nothing needs SSH: everything runs through the provider's command API (the same `driver.exec` the
+egress check and the runs use), never with this server's environment or secrets.
+
+- **`GET /api/v1/computers/:id/disk`**: `df` of `/` and `/tmp`, the biggest directories on the root
+  filesystem (`du -x`, four levels), files deleted but still held open by a process (their space
+  comes back only when it closes them or restarts), Polpo's leftovers in `/tmp` and, per clean
+  target, what a clean would remove now. Read-only and never starts the machine (`409 NOT_RUNNING`)
+  unless `?start=1`.
+- **`POST /api/v1/computers/:id/disk/clean`** `{ confirm: true, targets? }`: removes only what is safe
+  to lose and answers the freed bytes (available space after − before on `/`). Targets (all by default):
+  - `polpo-temp`: `/tmp/.polpo-up-*.tgz`, `.polpo-back-*.tgz`, `.polpo-stderr-*` older than 10
+    minutes (a transfer in flight is younger); never the sync markers `.polpo-context-*`;
+  - `browser-cache`: Chrome / Chromium `Cache`, `Code Cache`, `GPUCache`, `Service Worker/CacheStorage`
+    under a browser's directory. **Never** profile data: cookies, `Login Data`, `Local Storage`,
+    `Session Storage`, `IndexedDB`, `History`, `Preferences` stay (sign-ins survive);
+  - `apt-cache`: downloaded packages and package caches in `/var/cache/apt` (what `apt-get clean` removes);
+  - `tmp-older-than-1d`: regular files in `/tmp` not modified for a day (not sockets, X/ICE/tmux or
+    systemd private directories).
+  Files a process holds open are always skipped. A stopped machine is started (`start: false`
+  refuses instead). The clean is recorded in the computer's activity.
+- **`POST /api/v1/computers/:id/exec`** `{ command, timeoutMs?, confirm: true }` (**admins**: the
+  dashboard and API keys; an MCP client with `polpo:admin`; never an agent): one shell command on the
+  machine, as its user. Answers `exitCode` (124 on timeout), `stdout` and `stderr` (64 KB each at most,
+  `truncated` says when cut), `durationMs`. `timeoutMs` up to 120000 (default 30000). Who ran what and
+  its exit code go to the computer's activity, **never the output**. Refused for `host`.
+- Uploads clean up after themselves: the context tarball is removed whether the unpack works or not,
+  and tarballs older than an hour left by killed runs are swept before each upload.
+- Dashboard: the computer's page has **Disco** (usage bar, biggest directories, what can be freed,
+  **Pulisci file temporanei** with a confirmation; a stopped machine is scanned only on **Avvia e
+  analizza**) and **Esegui comando** (confirmed, with exit code and output).
+- MCP: `polpo_computer_disk` (read), `polpo_computer_disk_clean` (`polpo:computers`, `confirm`),
+  `polpo_computer_exec` (`polpo:admin`, `confirm`); `polpo_computer_show` with `disk: true` adds the
+  disk to the computer card, with a Clean button. Polpo: `computer_disk`, `computer_disk_clean`,
+  `computer_exec`. SDK: `getComputerDisk`, `cleanComputerDisk`, `execOnComputer`; React:
+  `useComputerDisk`, `useComputerExec`.
 
 ## API, tools, events
 

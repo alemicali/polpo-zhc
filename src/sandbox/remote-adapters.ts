@@ -330,7 +330,10 @@ export function daytonaResources(sandbox: Pick<EffectiveSandbox, "resources" | "
  * round trip, with the command's exit code.
  */
 export function daytonaExecWrapper(command: string, marker: string): string {
-  return `f=$(mktemp 2>/dev/null || echo "/tmp/.polpo-stderr-$$"); bash -c ${q(command)} 2>"$f"; rc=$?; printf '%s' ${q(marker)}; cat "$f" 2>/dev/null; rm -f "$f"; exit $rc`;
+  // a full disk may refuse even the empty stderr file: the command still runs (stderr then goes
+  // with stdout), so a person can see and clean the disk (GET /computers/:id/disk)
+  return `f=$(mktemp 2>/dev/null || echo "/tmp/.polpo-stderr-$$"); { : > "$f"; } 2>/dev/null || f=""; bash -c ${q(command)} 2>"\${f:-/dev/stdout}"; rc=$?; `
+    + `printf '%s' ${q(marker)}; if [ -n "$f" ]; then cat "$f" 2>/dev/null; rm -f "$f"; fi; exit $rc`;
 }
 
 /** Undo daytonaExecWrapper: what came before the marker is stdout, after it stderr. */

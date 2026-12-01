@@ -211,8 +211,9 @@ describe("the tools offered", () => {
     // per-identity connector accounts (7: accounts, account_add, account_update, account_connect, account_disconnect, account_remove, account_import)
     // costs (9: costs_summary, costs_breakdown, costs_by_provider, costs_external, cost_report, costs_budget_get, costs_budget_set, costs_settings_update, the costs card costs_show); computer images (11: images_list, image_get, image_save, image_publish, image_versions, image_diff, image_rollback, image_build, image_builds, image_delete, the image card image_show)
     // gateways & engine profiles (8: engines_list, engine_gateway_save, engine_profile_save, engine_delete, engine_assign, engine_resolve, engine_migrate, the engines card engines_show)
+    // a computer's disk without SSH (3: computer_disk, computer_disk_clean, computer_exec)
     // computer operator control (6: computer_files, computer_file_manage, computer_screenshot, computer_input, computer_ssh, computer_terminals)
-    expect(tools.length).toBeLessThanOrEqual(307);
+    expect(tools.length).toBeLessThanOrEqual(310);
   });
 
   it("config and team changes need the admin scope; reads do not", async () => {
