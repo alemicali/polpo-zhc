@@ -114,6 +114,28 @@ export interface ComputerBusy {
   sessions: Array<{ key: string; sessionId?: string; agent: string; harness: string; scope: "task" | "chat"; state: string; taskId?: string; chatSessionId?: string }>;
 }
 
+/** A machine's size: vCPUs, MB. */
+export interface ComputerResources { cpus?: number; memoryMb?: number; diskMb?: number }
+
+/** One size a Daytona v2 computer is set to that its machine does not have. */
+export interface ComputerResourceChange { resource: "cpus" | "memory" | "disk"; from: number; to: number; unit: "vCPU" | "GiB" }
+
+/**
+ * Daytona v2: the computer is set to a size its machine does not have. Daytona v2 cannot resize a
+ * machine made from a snapshot (every wake from hibernation and every rotation), so only a reset
+ * applies it (a new machine: its disk is lost).
+ */
+export interface ComputerPendingResources {
+  /** What a new machine (after a reset) gets. */
+  configured: Required<ComputerResources>;
+  /** What its machine (and the snapshots it wakes from) has. */
+  machine: ComputerResources;
+  changes: ComputerResourceChange[];
+  /** Some size is smaller than now. */
+  shrink: boolean;
+  message: string;
+}
+
 /** POST /computers/:id/{start,stop,restart,reset}: the computer (stop: 202 at once, status "stopping"). */
 export interface ComputerControlResult {
   id: string;
@@ -122,9 +144,25 @@ export interface ComputerControlResult {
   status: string;
   lastError?: string;
   notice?: string;
-  /** reset: the wipe is done, the new machine comes on its next use. */
+  /** reset: the wipe is done, the new machine comes on its next use. PATCH: fields that apply to a new machine only. */
   note?: string;
+  /** Daytona v2: the size its machine has, as the provider reports it. */
+  machineResources?: ComputerResources;
+  /** Daytona v2: set to a size its machine does not have (only a reset applies it). */
+  pendingResources?: ComputerPendingResources;
   [key: string]: unknown;
+}
+
+/** GET /computers/:id: one computer with its live status. */
+export interface ComputerView extends ComputerControlResult {
+  resources?: ComputerResources;
+  /** Daytona: "v2" for Linux VMs that hibernate. */
+  providerApi?: "v0" | "v2";
+}
+
+/** PATCH /computers/:id: the computer, a note (fields that apply to a new machine) and a warning (Daytona v2: a size only a reset applies; a registry image not built). */
+export interface ComputerUpdateResult extends ComputerView {
+  warning?: string;
 }
 
 // ── Disk and commands: without SSH (GET /computers/:id/disk, POST /disk/clean, POST /exec) ──

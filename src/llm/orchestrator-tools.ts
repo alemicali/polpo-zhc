@@ -7856,7 +7856,7 @@ async function execBrowserProfileClear(polpo: Orchestrator, args: Record<string,
 // ── Computers ─────────────────────────────────────────────────────────
 
 async function computerTools(polpo: Orchestrator) {
-  const [{ computerManagerWithEvents }, { computerSandbox }, { savePolpoSettingsKey }, core] = await Promise.all([
+  const [{ computerManagerWithEvents }, { computerSandbox, computerPendingResources }, { savePolpoSettingsKey }, core] = await Promise.all([
     import("../sandbox/computers.js"), import("../sandbox/manager.js"), import("../core/config.js"), import("@polpo-ai/core/sandbox"),
   ]);
   const settings = () => polpo.getConfig()?.settings;
@@ -7865,6 +7865,8 @@ async function computerTools(polpo: Orchestrator) {
     computers: (): import("@polpo-ai/core/sandbox").ComputerConfig[] => settings()?.computers ?? [],
     manager: () => computerManagerWithEvents(polpo.getPolpoDir(), (payload) => polpo.emit("computer:changed", payload), undefined, () => settings()?.computers ?? []),
     sandbox: (c: import("@polpo-ai/core/sandbox").ComputerConfig) => computerSandbox(c, settings()),
+    /** Daytona v2: a size it is set to that its machine does not have (only a reset applies it). */
+    pendingResources: (c: import("@polpo-ai/core/sandbox").ComputerConfig, live: { status: string; machineResources?: { cpus?: number; memoryMb?: number; diskMb?: number } }) => computerPendingResources(c, live, settings()),
     save: async (list: import("@polpo-ai/core/sandbox").ComputerConfig[]) => {
       savePolpoSettingsKey(polpo.getPolpoDir(), "computers", list.length ? list : undefined);
       await polpo.reloadConfig();
@@ -7890,7 +7892,8 @@ async function execComputersList(polpo: Orchestrator): Promise<string> {
     lines.push(`- ${c.id} "${c.name}" (${c.kind}${c.snapshot ? `, snapshot ${c.snapshot}` : c.image ? `, image ${c.image}` : c.template ? `, template ${c.template}` : ""}): ${live.status}`
       + `${live.lastUsedAt ? `, last used ${live.lastUsedAt}` : ""}${live.uptimeMinutes ? `, ${live.uptimeMinutes} min running so far` : ""}`
       + `${live.lastSnapshot ? `, last snapshot ${live.lastSnapshot.at}${snapshotSizes(live.lastSnapshot)}` : ""}`
-      + `${live.notice ? `, note: ${live.notice}` : ""}${live.lastError ? `, error: ${live.lastError}` : ""}; stops after ${t.core.computerIdleStopMinutes(c)} idle min; agents: ${users.join(", ") || "none"}`);
+      + `${live.notice ? `, note: ${live.notice}` : ""}${live.lastError ? `, error: ${live.lastError}` : ""}`
+      + `${((p) => (p ? `, warning: ${p.message}` : ""))(t.pendingResources(c, live))}; stops after ${t.core.computerIdleStopMinutes(c)} idle min; agents: ${users.join(", ") || "none"}`);
   }
   return `Computers:\n${lines.join("\n")}`;
 }

@@ -1,5 +1,6 @@
 import type {
   ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult, ComputerTakeoverRequest,
+  ComputerUpdateResult, ComputerView,
 } from "./computer-types.js";
 import type {
   ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
@@ -1100,6 +1101,20 @@ export class PolpoClient {
   }
 
   // ── Computers: start, stop, restart, reset ──
+
+  /** One computer with its live status (Daytona v2: machineResources, and pendingResources when it is set to a size its machine does not have). */
+  getComputer(id: string): Promise<ComputerView> {
+    return this.get(`/computers/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Change a computer (null clears a field; id and kind stay). The answer's note lists fields that
+   * apply to a new machine only; warning: on Daytona v2 a new size applies only after a reset (its
+   * disk is lost), and a registry image not built on its provider.
+   */
+  updateComputer(id: string, patch: Record<string, unknown>): Promise<ComputerUpdateResult> {
+    return this.patch(`/computers/${encodeURIComponent(id)}`, patch);
+  }
 
   /**
    * Start, stop, restart or reset a remote computer. stop and restart are refused while it is busy

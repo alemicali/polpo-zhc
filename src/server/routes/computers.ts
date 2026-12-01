@@ -11,7 +11,10 @@
  *   GET    /computers/:id             one computer (?detail=1: also its snapshots, activity, harness sessions, recent
  *                                     task runs on it and their cost, the image and region a new machine gets); registryImage:
  *                                     its registry image, the version it resolves to, the build on its provider, a newer version
- *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, volumes, desktop { size } (id and kind stay)
+ *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, volumes, desktop { size } (id and kind stay).
+ *                                     Daytona v2: a new size never reaches a machine that exists or hibernates (a VM made from a
+ *                                     snapshot takes no size): `warning` says it applies only after a reset (its disk is lost), and
+ *                                     the computer's `pendingResources` (GET too) says what differs until then
  *   DELETE /computers/:id             { confirm: true }: deletes the machine and its disk (Daytona v2: and its snapshots), and the computer
  *   POST   /computers/:id/start       start, resume, or wake it from its snapshot (Daytona v2); created if it has no machine yet
  *   POST   /computers/:id/stop        { force? }: stop (Daytona v0 container), pause (E2B, Daytona v0 VM) or hibernate (Daytona v2:
@@ -54,7 +57,8 @@ import {
 import { computerDesktopSize, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
 import type { HarnessSessionView } from "../../harness/control.js";
 import { ComputerDeletedError, ComputerResetIncompleteError, computerEgressStatus, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
-import { computerChangeNote, computerNetworkProblem } from "../../sandbox/manager.js";
+import { computerChangeNote, computerNetworkProblem, computerPendingResources } from "../../sandbox/manager.js";
+import { DAYTONA_V2_NO_RESIZE, type ComputerPendingResources } from "../../sandbox/daytona-v2.js";
 import { SandboxNetworkConfigError } from "../../sandbox/remote-adapters.js";
 import { desktopUnsupported, type ComputerDesktops, type DesktopStatus } from "../../sandbox/desktop.js";
 import { ComputerControlError, type ComputerControlView } from "../../sandbox/computer-control.js";
@@ -162,6 +166,11 @@ type View = ComputerConfig & ComputerLive & {
   providerApi?: "v0" | "v2";
   /** Its registry image (imageRef): resolved version, provider name, build status on its provider, a newer version, a warning. */
   registryImage?: ComputerImageInfo;
+  /**
+   * Daytona v2: it is set to a size its machine does not have (Daytona v2 cannot resize a machine
+   * made from a snapshot): what differs, and that only a reset applies it (its disk is lost).
+   */
+  pendingResources?: ComputerPendingResources;
 };
 
 function fail(c: Context, status: 400 | 403 | 404 | 409 | 500 | 502, error: string, code?: string) {
@@ -207,9 +216,11 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
       ? all.filter((a) => !a.defaultComputer || a.defaultComputer === HOST_COMPUTER_ID).map((a) => ({ name: a.name, isDefault: true }))
       : computerUsers(computer.id, all);
     const api = computer.kind === "daytona" ? (deps.settings()?.sandbox?.providers?.daytona?.api === "v2" ? "v2" : "v0") : undefined;
+    const liveView = await liveOf(computer, live, fresh);
+    const pendingResources = computerPendingResources(computer, liveView, deps.settings(), deps.sandboxFor);
     return {
-      ...computer, ...(await liveOf(computer, live, fresh)), ...(computer.id === HOST_COMPUTER_ID ? { builtin: true } : {}),
-      ...(api ? { providerApi: api } : {}), ...imageOf(computer), agents: users,
+      ...computer, ...liveView, ...(computer.id === HOST_COMPUTER_ID ? { builtin: true } : {}),
+      ...(api ? { providerApi: api } : {}), ...imageOf(computer), ...(pendingResources ? { pendingResources } : {}), agents: users,
     } as View;
   };
 
@@ -350,10 +361,15 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     // image and size are fixed when the machine is created; the network too, except on Daytona
     // v2, where the rule is applied again whenever its VM starts or wakes
     const fixed = ["image", "snapshot", "template", "imageRef", "resources", "network"].filter((k) => JSON.stringify((current as unknown as Record<string, unknown>)[k]) !== JSON.stringify((next as unknown as Record<string, unknown>)[k]));
-    const note = isRemoteComputer(next) && deps.manager().live(id).status !== "missing" ? computerChangeNote(next, fixed, deps.settings()) : undefined;
     const updated = await view(next, false);
-    const imageWarning = updated.registryImage?.warning;
-    return c.json({ ok: true, data: { ...updated, ...(note ? { note } : {}), ...(imageWarning ? { warning: imageWarning } : {}) } });
+    const hasMachine = isRemoteComputer(next) && !["missing", "deleted"].includes(updated.status);
+    // Daytona v2: a size its machine (and every VM made from its snapshots) cannot take: a warning,
+    // not a note (the size it has is known once it ran; until then, the rule)
+    const v2Resources = updated.providerApi === "v2" && fixed.includes("resources");
+    const resourcesWarning = v2Resources && hasMachine ? updated.pendingResources?.message ?? (updated.machineResources ? undefined : DAYTONA_V2_NO_RESIZE) : undefined;
+    const note = isRemoteComputer(next) && updated.status !== "missing" ? computerChangeNote(next, v2Resources ? fixed.filter((k) => k !== "resources") : fixed, deps.settings()) : undefined;
+    const warning = [updated.registryImage?.warning, resourcesWarning].filter(Boolean).join("; ");
+    return c.json({ ok: true, data: { ...updated, ...(note ? { note } : {}), ...(warning ? { warning } : {}) } });
   });
 
   app.delete("/:id", async (c) => {

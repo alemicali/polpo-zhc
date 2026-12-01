@@ -110,4 +110,17 @@ describe("the computer card (MCP App)", () => {
     renderView(root, env(off));
     expect(root.querySelector('[data-disk="error"]')!.textContent).toContain("is not running");
   });
+  it("Daytona v2: a size not applied yet (only a reset applies it), in English and Italian", () => {
+    const pendingResources = { changes: [{ resource: "disk" as const, from: 10, to: 30, unit: "GiB" as const }], message: "Set to disk 10 → 30 GiB, but its machine keeps its current size" };
+    const card = buildComputerCard({ computer: { id: "nina", name: "Nina", kind: "daytona", status: "hibernated", pendingResources }, desktop: { state: "machine-off" }, control: { holder: "agent" }, key });
+    const root = document.createElement("div");
+    renderView(root, env(card));
+    expect(root.querySelector("[data-pending-resources]")!.textContent).toBe("Size not applied yet: disk 10 → 30 GiB. Daytona v2 cannot resize its machine; only a reset applies it (its disk is lost).");
+    renderView(root, env(card, { locale: "it" }));
+    expect(root.querySelector("[data-pending-resources]")!.textContent).toMatch(/^Dimensione non ancora applicata: disco 10 → 30 GiB\..*solo con un reset \(il disco va perso\)\.$/);
+    expect(computerCardText(card)).toContain("Warning: Set to disk 10 → 30 GiB, but its machine keeps its current size.");
+    const plain = buildComputerCard({ computer: { id: "nina", name: "Nina", kind: "daytona", status: "running" }, desktop: { state: "stopped" }, control: { holder: "agent" }, key });
+    renderView(root, env(plain));
+    expect(root.querySelector("[data-pending-resources]")).toBeNull();
+  });
 });

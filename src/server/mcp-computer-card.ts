@@ -53,11 +53,17 @@ export interface ComputerCardRequest {
   parkedAt?: string;
 }
 
+/** Daytona v2: a size the computer is set to that its machine does not have (only a reset applies it). */
+export interface ComputerCardPendingResources {
+  changes: Array<{ resource: "cpus" | "memory" | "disk"; from: number; to: number; unit: "vCPU" | "GiB" }>;
+  message: string;
+}
+
 export interface ComputerCard {
   kind: "computer";
   key: { createdAt: number; seq: number };
   generatedAt: string;
-  computer: { id: string; name: string; kind: string; status: string };
+  computer: { id: string; name: string; kind: string; status: string; pendingResources?: ComputerCardPendingResources };
   desktop: { state: string; startedAt?: string; note?: string; error?: string };
   control: { holder: "agent" | "person"; person?: string; since?: string; lastNote?: string };
   /** Open requests first, then the recent ones. */
@@ -70,7 +76,7 @@ export interface ComputerCard {
 }
 
 export interface ComputerCardInput {
-  computer: { id: string; name?: string; kind: string; status: string };
+  computer: { id: string; name?: string; kind: string; status: string; pendingResources?: ComputerCardPendingResources };
   desktop: { state: string; startedAt?: string; note?: string; error?: string };
   control: { holder: "agent" | "person"; person?: string; since?: string; lastNote?: string; requests?: ComputerCardRequest[] };
   key: { createdAt: number; seq: number };
@@ -96,7 +102,10 @@ export function buildComputerCard(i: ComputerCardInput): ComputerCard {
     kind: "computer",
     key: i.key,
     generatedAt: new Date().toISOString(),
-    computer: { id: i.computer.id, name: i.computer.name || i.computer.id, kind: i.computer.kind, status: i.computer.status },
+    computer: {
+      id: i.computer.id, name: i.computer.name || i.computer.id, kind: i.computer.kind, status: i.computer.status,
+      ...(i.computer.pendingResources ? { pendingResources: { changes: i.computer.pendingResources.changes, message: i.computer.pendingResources.message } } : {}),
+    },
     desktop: {
       state: i.desktop.state,
       ...(i.desktop.startedAt ? { startedAt: i.desktop.startedAt } : {}), ...(i.desktop.note ? { note: i.desktop.note } : {}), ...(i.desktop.error ? { error: i.desktop.error } : {}),
@@ -114,6 +123,7 @@ export function buildComputerCard(i: ComputerCardInput): ComputerCard {
 export function computerCardText(c: ComputerCard): string {
   const lines = [
     `Computer ${c.computer.name} [${c.computer.id}] (${c.computer.kind}): ${c.computer.status}.`,
+    ...(c.computer.pendingResources ? [`Warning: ${c.computer.pendingResources.message}.`] : []),
     `Live view: ${c.desktop.state === "running" ? `running${c.desktop.startedAt ? ` since ${c.desktop.startedAt}` : ""}` : c.desktop.state === "machine-off" ? "off (its machine is not running)" : c.desktop.state}.`,
     c.control.holder === "person"
       ? `${c.control.person ?? "A person"} has control since ${c.control.since ?? "?"}: the agent's browser waits.`

@@ -30,7 +30,7 @@ import { COMPUTER_LABEL, DAYTONA_V2_MAX_TIMEOUT_SECONDS, DAYTONA_V2_PREVIOUS_RUN
 import { remoteProviderCredentials } from "./remote-providers.js";
 import {
   classifyAllowEntries, SandboxNetworkConfigError,
-  type CreateSpec, type Hibernation, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteExecResult, type RemoteVmSummary, type RestoreSpec,
+  type CreateSpec, type Hibernation, type MachineResources, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteExecResult, type RemoteVmSummary, type RestoreSpec,
   type RemoteProcess, type RemotePortEndpoint,
 } from "./remote-adapters.js";
 
@@ -95,6 +95,71 @@ export function daytonaV2Resources(sandbox: Pick<EffectiveSandbox, "resources">)
     cpuMax: Math.max(1, Math.ceil(cpus)) / 2,
     memoryMax: Math.max(1, Math.ceil(memoryMb / 1024)),
     diskMax: Math.max(1, Math.ceil(diskMb / 1024)),
+  };
+}
+
+/** The size a v2 VM has, as Daytona reports it (`cpuMax` cores of 2 vCPUs, GiB), in our units; undefined when it reports none. */
+export function daytonaV2MachineResources(sandbox: Pick<Sandbox, "cpuMax" | "memoryMax" | "diskMax">): MachineResources | undefined {
+  const r: MachineResources = {
+    ...(typeof sandbox.cpuMax === "number" && sandbox.cpuMax > 0 ? { cpus: Math.round(sandbox.cpuMax * 2) } : {}),
+    ...(typeof sandbox.memoryMax === "number" && sandbox.memoryMax > 0 ? { memoryMb: Math.round(sandbox.memoryMax * 1024) } : {}),
+    ...(typeof sandbox.diskMax === "number" && sandbox.diskMax > 0 ? { diskMb: Math.round(sandbox.diskMax * 1024) } : {}),
+  };
+  return Object.keys(r).length ? r : undefined;
+}
+
+/** Why a v2 computer's new size does not reach its machine (when the machine's own size is not known yet). */
+export const DAYTONA_V2_NO_RESIZE = "Daytona v2 cannot resize a computer's machine: every wake from hibernation and every rotation makes its VM "
+  + "from a snapshot, which keeps the size the machine was created with. The new size applies only after a reset (a new machine: its disk, files and installed tools are lost)";
+
+/** One size a computer is set to that its machine does not have (vCPUs or GiB). */
+export interface ResourceChange { resource: "cpus" | "memory" | "disk"; from: number; to: number; unit: "vCPU" | "GiB" }
+
+/**
+ * A Daytona v2 computer set to a size its machine does not have. Daytona v2 sizes a VM only when it
+ * is created from an image: a VM made from a snapshot (every wake from hibernation, every rotation)
+ * takes no size (`POST /sandboxes/from-snapshot` has no resources, and a create's disk "must equal
+ * the captured disk size" of a snapshot), so the computer keeps the size of the machine its
+ * snapshots come from until a reset makes a new machine (and loses its disk).
+ */
+export interface ComputerPendingResources {
+  /** What the computer is set to: what a new machine (after a reset) gets. */
+  configured: Required<MachineResources>;
+  /** What its machine (and the snapshots it wakes from) has. */
+  machine: MachineResources;
+  changes: ResourceChange[];
+  /** Some size is smaller than now (a reset makes a smaller machine; its disk is lost anyway). */
+  shrink: boolean;
+  /** For people and the model. */
+  message: string;
+}
+
+/** "disk 10 → 30 GiB, memory 4 → 8 GiB" */
+export function describeResourceChanges(changes: readonly ResourceChange[]): string {
+  return changes.map((x) => `${x.resource === "cpus" ? "CPU" : x.resource} ${x.from} → ${x.to} ${x.unit}`).join(", ");
+}
+
+/**
+ * What differs between the size a v2 computer is set to and the size its machine has, compared as
+ * Daytona sizes a VM (whole vCPUs and GiB: daytonaV2Resources); undefined when nothing does
+ * or the machine's size is unknown. Axes the machine does not report are not compared.
+ */
+export function daytonaV2PendingResources(configured: Pick<EffectiveSandbox, "resources">, machine: MachineResources | undefined): ComputerPendingResources | undefined {
+  if (!machine) return undefined;
+  const want = daytonaV2Resources(configured);
+  const have = daytonaV2Resources({ resources: machine });
+  const changes: ResourceChange[] = [];
+  if (machine.diskMb !== undefined && want.diskMax !== have.diskMax) changes.push({ resource: "disk", from: have.diskMax!, to: want.diskMax!, unit: "GiB" });
+  if (machine.memoryMb !== undefined && want.memoryMax !== have.memoryMax) changes.push({ resource: "memory", from: have.memoryMax!, to: want.memoryMax!, unit: "GiB" });
+  if (machine.cpus !== undefined && want.cpuMax !== have.cpuMax) changes.push({ resource: "cpus", from: have.cpuMax! * 2, to: want.cpuMax! * 2, unit: "vCPU" });
+  if (!changes.length) return undefined;
+  const shrink = changes.some((x) => x.to < x.from);
+  const message = `Set to ${describeResourceChanges(changes)}, but its machine keeps its current size: Daytona v2 cannot resize a machine `
+    + "made from a snapshot (every wake from hibernation and every rotation is one). The new size applies only after a reset "
+    + `(a new machine: its disk, files and installed tools are lost)${shrink ? "; a smaller size is never applied to the existing disk" : ""}`;
+  return {
+    configured: { cpus: want.cpuMax! * 2, memoryMb: want.memoryMax! * 1024, diskMb: want.diskMax! * 1024 },
+    machine, changes, shrink, message,
   };
 }
 
@@ -317,7 +382,8 @@ export class DaytonaV2Adapter implements RemoteAdapter {
         try {
           const sandbox = await client.get(remoteId);
           if (GONE.has(sandbox.state)) return undefined;
-          return { state: String(sandbox.state), ...(sandbox.lifecyclePolicy?.timeoutAt ? { timeoutAt: sandbox.lifecyclePolicy.timeoutAt } : {}) };
+          const resources = daytonaV2MachineResources(sandbox);
+          return { state: String(sandbox.state), ...(sandbox.lifecyclePolicy?.timeoutAt ? { timeoutAt: sandbox.lifecyclePolicy.timeoutAt } : {}), ...(resources ? { resources } : {}) };
         } catch (err) {
           if (isNotFound(err)) return undefined;
           throw err;
@@ -330,6 +396,9 @@ export class DaytonaV2Adapter implements RemoteAdapter {
    * A computer's VM from its snapshot: started, with the computer's lifecycle (the same as at
    * create), then its network rule applied (a snapshot create takes none). When the rule cannot
    * be applied the VM is deleted again: it never runs with a wider network than asked.
+   * It takes no size: Daytona v2's create from a snapshot has no resources, so the VM has the size
+   * of the one the snapshot was taken from (the ComputerManager says so when the computer is set
+   * to another size: daytonaV2PendingResources).
    */
   private async restore(client: DaytonaV2Client, snapshotId: string, spec: RestoreSpec, maxTimeoutSeconds: number): Promise<RemoteDriver> {
     daytonaV2NetworkPolicy(spec.network); // a rule the provider cannot enforce: refused before anything is created

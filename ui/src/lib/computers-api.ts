@@ -24,6 +24,23 @@ export interface ComputerNetwork {
   allow?: string[];
 }
 
+/** One size a Daytona v2 computer is set to that its machine does not have. */
+export interface ComputerResourceChange { resource: "cpus" | "memory" | "disk"; from: number; to: number; unit: "vCPU" | "GiB" }
+
+/** Daytona v2: what a reset would change in its machine's size (until then the machine keeps its own). */
+export interface ComputerPendingResources {
+  configured: { cpus: number; memoryMb: number; diskMb: number };
+  machine: { cpus?: number; memoryMb?: number; diskMb?: number };
+  changes: ComputerResourceChange[];
+  shrink: boolean;
+  message: string;
+}
+
+/** "disk 10 → 30 GiB, memory 4 → 8 GiB" */
+export function formatResourceChanges(changes: ComputerResourceChange[]): string {
+  return changes.map((x) => `${x.resource === "cpus" ? "CPU" : x.resource} ${x.from} → ${x.to} ${x.unit}`).join(", ");
+}
+
 export interface Computer {
   id: string;
   name: string;
@@ -64,6 +81,10 @@ export interface Computer {
   providerApi?: "v0" | "v2";
   /** Something worth knowing that is not an error (e.g. its VM vanished and was restored from the snapshot). */
   notice?: string;
+  /** Daytona v2: the size its machine (and the snapshots it wakes from) has, as the provider reports it. */
+  machineResources?: { cpus?: number; memoryMb?: number; diskMb?: number };
+  /** Daytona v2: set to a size its machine does not have (Daytona v2 cannot resize it): only a reset applies it (its disk is lost). */
+  pendingResources?: ComputerPendingResources;
   /** "host": this server, always there. */
   builtin?: boolean;
   agents: Array<{ name: string; isDefault: boolean }>;

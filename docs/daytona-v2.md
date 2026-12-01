@@ -46,6 +46,13 @@ is a one-line change.
     VM (create: `<name>:<time>`, wake: `<name>:wake:<snapshot>:<time>`).
   - `createFromSnapshot` takes no network policy: the computer's rule is applied right after
     (`updateNetworkPolicy`); a VM that cannot get it is deleted again.
+  - `createFromSnapshot` takes **no size** either (SDK 2.1: `CreateSandboxFromSnapshotOptions` has
+    no `resources`; `POST /sandboxes/from-snapshot` has no cores/memory/disk fields; a create's
+    `disk_max_mib` "must equal the captured disk size" of a snapshot), and nothing resizes a
+    running VM. So a computer's machine keeps the size it was **created** with through every
+    hibernation and rotation: a change to `resources` (cpus, memoryMb, diskMb) reaches only a new
+    machine, i.e. after a **reset** (its disk is lost). See
+    [Computers → Changing a computer's size](computers.md#changing-a-computers-size-daytona-v2).
   - Costs: snapshot storage (~memory + disk per snapshot, `keepSnapshots` of them, default 1)
     while hibernated; a wake is ~3 s.
 - **Lifecycle policy** (v2 requires a wall-clock timeout, capped at
