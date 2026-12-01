@@ -43,6 +43,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- **Desktop** (computer Daytona v2): cattura dello schermo, clic, testo, tasti, scroll e apertura di un indirizzo in Chrome. I comandi funzionano **solo mentre hai il controllo**: l'agente aspetta, nessuno lavora sopra l'altro.",
       "- **SSH tramite il tailnet** (spento di default): attivalo per un computer e collegati con `ssh utente@nodo` dai tuoi dispositivi Tailscale. Nessuna porta pubblica, nessuna chiave salvata da Polpo; la pagina mostra il comando e la regola da aggiungere alla policy del tailnet. Se il provider non permette di attivarlo, lo dice chiaramente.",
       "- Nell'**attività del computer** restano chi ha aperto o chiuso un terminale e chi ha caricato, spostato o eliminato file, mai quello che scrivi o il contenuto dei file. Gli agenti non possono usare questi comandi.",
+      "- La **pagina del computer** è ora divisa in schede (in alto resta tutto com'era): **Live**, **Terminale**, **File**, **Disco**, **Attività**, **Impostazioni**. La scheda scelta resta nell'indirizzo, quindi i link e il tasto Indietro funzionano.",
       "- Le stesse funzioni sono disponibili dall'API, dagli strumenti MCP, dalla chat con Polpo e dall'SDK React.",
     ].join("\n"),
     highlight: true,

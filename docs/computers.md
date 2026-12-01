@@ -389,13 +389,29 @@ automation flags; headed on the desktop (`:99`) unless `browserHeaded: false`.
 
 Details: [computer-live-view.md](computer-live-view.md#the-agents-own-chrome-remote-computers).
 
+## The computer's page
+
+The top of `/computers/:id` (header with the lifecycle actions, the tiles) is always shown; the rest
+is in tabs, the selected one in the URL (`?tab=live|terminal|files|disk|activity|settings`, so links and
+Back work; `?live=1` opens Live). Heavy tabs load only when opened, and an open terminal stays
+connected while another tab is shown.
+
+| Tab | What |
+|---|---|
+| **Live** (Daytona v2) | The live view and take control, the agents waiting for a person, desktop commands (screenshot, click, type, keys, open a URL) while you hold it. |
+| **Terminale** (remote) | An interactive shell on the machine (xterm over the provider's PTY: prompt, interactive programs, resize, Ctrl-C). |
+| **File** (remote) | Browse, preview, upload, download, move, delete; disk usage and volumes. |
+| **Disco** (remote, with a machine) | What fills the disk, the safe clean, **Esegui comando** (admins: one command; use Terminale for a session). |
+| **Attività** | The activity log, the harness sessions on it, the recent task runs. |
+| **Impostazioni** | Agents using it, machine, lifecycle, snapshots, network and egress, SSH through the tailnet. |
+
 ## Operator control
 
 A person (the owner, an admin) can work on a remote computer (Daytona, E2B) directly, next to its
 agents: a terminal, a file manager, the desktop's screen and input, and SSH from their own devices.
-In the dashboard it is the **Controllo operatore** section of the computer's page (tabs **Terminale**,
-**File**, **Desktop**, **SSH**); the same is in the REST API, the MCP server, Polpo's chat and the
-React SDK. Agents never get it: the routes answer `403 FORBIDDEN` to an agent's call, and an MCP
+In the dashboard these are tabs of the computer's page: **Terminale**, **File**, the desktop
+commands under **Live**, and SSH under **Impostazioni**; the same is in the REST API, the MCP server,
+Polpo's chat and the React SDK. Agents never get it: the routes answer `403 FORBIDDEN` to an agent's call, and an MCP
 client needs `polpo:computers` (or `polpo:admin`).
 
 Every change lands in the computer's **activity** (who and what: a session opened or closed, a file
