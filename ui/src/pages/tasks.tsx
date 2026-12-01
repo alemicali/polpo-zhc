@@ -55,6 +55,7 @@ import {
   Pause,
   Play,
   Hourglass,
+  UserRoundCog,
 } from "lucide-react";
 import {
   Collapsible,
@@ -180,6 +181,8 @@ const TaskRow = memo(function TaskRow({
 
       {/* Paused: who and why in the tooltip */}
       {task.status === "paused" && <PausedBadge task={task} />}
+      {/* An external agent's task claimed by an outside worker: who and since when */}
+      <ExternalClaimBadge task={task} />
       {task.status === "cancelled" && <CancelledBadge task={task} />}
 
       {/* Waiting for a free slot: its agent's, its computer's or the instance's cap */}
@@ -358,10 +361,31 @@ function QueuedBadge({ task }: { task: Task }) {
       <TooltipTrigger asChild>
         <span data-testid="task-queued-badge" data-reason={q.reason} className="inline-flex items-center gap-0.5 rounded-sm bg-info/15 text-info px-1.5 py-0.5 text-micro font-semibold leading-none shrink-0 max-w-[240px] truncate">
           <Hourglass className="h-2.5 w-2.5 shrink-0" />
-          {q.reason === "computer" ? `${q.computer ?? "computer"} ${q.running}/${q.max}` : q.reason === "agent" ? `agente ${q.running}/${q.max}` : `istanza ${q.running}/${q.max}`}
+          {q.reason === "external" ? "lavoratore esterno" : q.reason === "computer" ? `${q.computer ?? "computer"} ${q.running}/${q.max}` : q.reason === "agent" ? `agente ${q.running}/${q.max}` : `istanza ${q.running}/${q.max}`}
         </span>
       </TooltipTrigger>
       <TooltipContent className="text-xs max-w-xs"><span className="first-letter:uppercase block">{taskQueueText(q)}</span>{taskQueueHint(q)}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+// ── External claim badge (an outside worker has the task) ──
+
+function ExternalClaimBadge({ task }: { task: Task }) {
+  const claim = task.externalClaim;
+  if (!claim || task.status !== "in_progress") return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span data-testid="task-external-claim-badge" className="inline-flex items-center gap-0.5 rounded-sm bg-info/15 text-info px-1.5 py-0.5 text-micro font-semibold leading-none shrink-0 max-w-[200px] truncate">
+          <UserRoundCog className="h-2.5 w-2.5 shrink-0" />
+          {claim.worker ?? "External"}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="text-xs max-w-xs">
+        Claimed by {claim.worker ?? "an external worker"} {formatDistanceToNow(new Date(claim.claimedAt), { addSuffix: true })}
+        {claim.heartbeatAt ? ` · last heartbeat ${formatDistanceToNow(new Date(claim.heartbeatAt), { addSuffix: true })}` : ""}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -614,6 +638,7 @@ const TaskCard = memo(function TaskCard({
               </span>
             )}
             {task.status === "paused" && <PausedBadge task={task} />}
+            <ExternalClaimBadge task={task} />
             {task.status === "cancelled" && <CancelledBadge task={task} />}
             {fields.deps && isBlocked && unresolvedDeps.map((depId) => {
               const dep = allTasks?.find(t => t.id === depId);

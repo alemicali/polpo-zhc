@@ -10,7 +10,8 @@ import { taskQueueHint, taskQueueOf, taskQueueText } from "@/lib/task-queue";
 
 export function TaskQueueBanner({ task, className }: { task: Pick<Task, "status" | "queue">; className?: string }) {
   const q = taskQueueOf(task);
-  if (!q) return null;
+  // an external agent's task: TaskExternalBanner says it waits for an outside worker
+  if (!q || q.reason === "external") return null;
   return (
     <div role="status" data-testid="task-queue-banner" data-reason={q.reason}
       className={cn("flex flex-col gap-1 rounded-lg border border-info/40 bg-info/10 px-3 py-2 text-xs", className)}>

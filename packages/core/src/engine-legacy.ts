@@ -432,6 +432,8 @@ export function projectLegacyConfig(input: LegacyConfigInput, opts: { detected?:
   // ── agents → selections
   const agents: Record<string, EngineSelection> = {};
   for (const a of input.agents ?? []) {
+    // an external agent's tasks run outside Polpo: no engine to migrate
+    if (a.engine === "external") continue;
     let parsed: AgentHarnessEngine | AgentCliEngine | undefined;
     try { parsed = parseAgentEngine(a.engine, `Agent "${a.name}": engine`); } catch (err) {
       warnings.push((err as Error).message);

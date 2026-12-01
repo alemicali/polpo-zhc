@@ -81,11 +81,12 @@ export interface TaskQueueFullComputer {
 /**
  * Why a ready (pending) task waits for a free slot: its agent is at its maxConcurrency ("agent"),
  * the computer it runs on is at its maxConcurrentRuns ("computer": every computer it could use,
- * for an agent with several), or the instance is at settings.maxConcurrency ("instance").
+ * for an agent with several), or the instance is at settings.maxConcurrency ("instance"). "external":
+ * an external agent's ready task waits for an outside worker to claim it (running/max 0).
  * GET /tasks, /tasks/:id and the task:queued event; absent when it does not wait for a slot.
  */
 export interface TaskQueueReason {
-  reason: "agent" | "computer" | "instance";
+  reason: "agent" | "computer" | "instance" | "external";
   /** "Queued: computer ms-nina-01 is full (2/2)". */
   message: string;
   agent: string;
@@ -253,6 +254,8 @@ export interface Task {
   rateLimit?: TaskRateLimit;
   /** Pending and ready, waiting for a free slot: its agent's, its computer's or the instance's cap. */
   queue?: TaskQueueReason;
+  /** An external agent's task claimed by an outside worker (in progress): who, since when, last heartbeat. */
+  externalClaim?: ExternalClaim;
   /** GET /tasks/:id: what of the tool scope the agent no longer has (connector removed, access revoked…). */
   toolScopeStale?: string[];
   /**
@@ -425,16 +428,27 @@ export interface CliAccount {
   manageable?: boolean;
 }
 
-/** The engine a run used: Polpo's own, an agent harness, or a CLI on a personal plan (claude-cli, codex-cli). */
-export type TaskRunEngine = "polpo" | "claude-code" | "codex" | "opencode" | "claude-cli" | "codex-cli";
+/** The engine a run used: Polpo's own, an agent harness, a CLI on a personal plan (claude-cli, codex-cli), or an outside worker (external). */
+export type TaskRunEngine = "polpo" | "claude-code" | "codex" | "opencode" | "claude-cli" | "codex-cli" | "external";
+
+/** An outside worker's open claim on an external agent's task. */
+export interface ExternalClaim {
+  claimId: string;
+  worker?: string;
+  claimedAt: string;
+  heartbeatAt?: string;
+  note?: string;
+  /** Since the claim, ms, at the time of the read. */
+  ageMs: number;
+}
 
 /** Where and with what a task run executed (no secrets). */
 export interface TaskRunContext {
   runId: string;
   startedAt: string;
   endedAt?: string;
-  /** paused: stopped by a pause of its task (resuming continues it). */
-  status: "running" | "completed" | "failed" | "killed" | "paused";
+  /** paused: stopped by a pause of its task (resuming continues it); released: an outside worker gave its claim back. */
+  status: "running" | "completed" | "failed" | "killed" | "paused" | "released";
   /** The run continued the previous one (a "continue" direction). */
   continuation?: boolean;
   /** The agent that ran it. */
@@ -451,7 +465,7 @@ export interface TaskRunContext {
     /** "host", a computer id, or "ephemeral". */
     id: string;
     name?: string;
-    kind: "host" | "daytona" | "e2b" | "ephemeral";
+    kind: "host" | "daytona" | "e2b" | "ephemeral" | "external";
     provider?: "daytona" | "e2b";
     daytonaApi?: "v0" | "v2";
     remoteId?: string;
@@ -471,8 +485,12 @@ export interface TaskRunContext {
     tokens?: number;
     /** Cached input tokens (cache read + write), not in tokens. */
     cachedTokens?: number;
-    /** Where harnessUsd comes from (gateway, the runtime's estimate, tokens only). */
-    costSource?: "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription";
+    /** Where harnessUsd comes from (gateway, the runtime's estimate, tokens only; external: an outside worker's report). */
+    costSource?: "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription" | "external";
+    /** An external worker's run: the pay-as-you-go equivalent, USD (harnessUsd is the actual cost). */
+    equivalentUsd?: number;
+    /** An external worker's run: the tokens as reported, split. */
+    tokenDetail?: { input: number; output: number; cacheRead: number; cacheWrite: number };
   };
   budgetUsd?: number;
   durationMs?: number;
@@ -487,6 +505,10 @@ export interface TaskRunContext {
   selectionTrace?: Array<{ level: string; profile?: string; fields: string[] }>;
   /** The full resolved engine as the run used it. */
   engineSnapshot?: import("./engine-types.js").EngineSnapshot;
+  /** An external worker's run: who claimed it, its last heartbeat and latest note. */
+  worker?: string;
+  heartbeatAt?: string;
+  note?: string;
 }
 
 /** One run in a task's cost breakdown (oldest first). */
@@ -504,6 +526,9 @@ export interface TaskCostRun {
   usd?: number;
   tokens?: number;
   costSource?: NonNullable<TaskRunContext["cost"]>["costSource"];
+  /** An external worker's run: the pay-as-you-go equivalent (usd is the actual cost), and who did it. */
+  equivalentUsd?: number;
+  worker?: string;
 }
 
 /** What a task cost: every recorded run of it (GET /tasks/:id → cost). A mission's cost adds these up. */
@@ -520,6 +545,8 @@ export interface TaskCost extends MissionCostBucket {
   /** Harness cost of dropped runs, taken from the token-usage records. */
   recoveredUsd?: number;
   recovered?: { usd: number; tokens: number; agent: string; engine: TaskRunEngine };
+  /** Present when an external worker did some runs: every run's pay-as-you-go equivalent (usd stays the actual cost). */
+  equivalentUsd?: number;
 }
 
 /** The compact task cost in slim lists. */
@@ -594,6 +621,8 @@ export interface TaskSlim {
   rateLimit?: TaskRateLimit;
   /** Pending and ready, waiting for a free slot (agent, computer or instance cap). */
   queue?: TaskQueueReason;
+  /** An external agent's task claimed by an outside worker. */
+  externalClaim?: ExternalClaim;
 }
 
 export interface TaskResult {
@@ -778,8 +807,8 @@ export interface AgentConfig {
   notifyChannels?: AgentNotifyChannels;
   /** send_notification messages per minute (default 5, at most 60). */
   notifyRateLimit?: number;
-  /** Its engine: "polpo" (default), an official harness, or a CLI on a person's plan. */
-  engine?: "polpo" | AgentHarnessEngine | AgentCliEngine;
+  /** Its engine: "polpo" (default), an official harness, a CLI on a person's plan, or "external" (an outside worker claims and completes its tasks). */
+  engine?: "polpo" | "external" | AgentHarnessEngine | AgentCliEngine;
   /** Engine profile (Settings → Engines): set, it is the agent's engine (engine above is ignored at run time). */
   engineProfile?: import("./engine-types.js").EngineSelection;
   /** Disabled: takes no new work (its tasks wait). */
@@ -4692,4 +4721,81 @@ export interface ArtifactStorageUsage {
   limits: { maxBytes: number; inlineBytes: number; maxEditBytes: number; maxTotalBytes: number; versions: { maxCount: number; maxTotalBytes: number } };
   /** Contents over this are not sent whole with the artifact. */
   viewerBytes: number;
+}
+
+// ── External agents (GET/POST /external/…) ──
+
+/** A task of an external agent, as the outside worker sees it. */
+export interface ExternalTask {
+  id: string;
+  title: string;
+  description: string;
+  agent: string;
+  status: TaskStatus;
+  /** claimable: pending and ready; waiting: held (waitingFor says by what); claimed: in progress with an open claim. */
+  state: "claimable" | "waiting" | "claimed" | "paused" | "finished";
+  waitingFor?: string;
+  missionId?: string;
+  group?: string;
+  dependsOn: string[];
+  expectedOutcomes?: ExpectedOutcome[];
+  expectations?: TaskExpectation[];
+  retries: number;
+  maxRetries: number;
+  phase?: TaskPhase;
+  deadline?: string;
+  priority?: number;
+  claim?: ExternalClaim;
+  /** One task: what its dependencies produced. */
+  dependencyResults?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** An external agent with its tasks by state. */
+export interface ExternalAgentSummary {
+  name: string;
+  displayName?: string;
+  role?: string;
+  model?: string;
+  claimable: number;
+  waiting: number;
+  claimed: number;
+}
+
+/** An outcome an outside worker registers with a completion (as register_outcome). */
+export interface ExternalOutcomeInput {
+  type: "text" | "json" | "url" | "file" | "media";
+  label: string;
+  text?: string;
+  data?: unknown;
+  url?: string;
+  /** A file on the Polpo server (the worker runs there). */
+  path?: string;
+  filename?: string;
+  /** The file's bytes, base64 (at most 25 MB decoded). */
+  contentBase64?: string;
+  mimeType?: string;
+  tags?: string[];
+}
+
+/** The usage an outside worker reports. */
+export interface ExternalUsageInput {
+  tokens?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  model?: string;
+  durationMs?: number;
+  /** What it actually cost, USD (0 on a subscription plan). */
+  costUsd?: number;
+  /** What it would cost pay-as-you-go, USD (default: estimated at the model's list price). */
+  equivalentCostUsd?: number;
+  note?: string;
+}
+
+export interface ExternalCompleteRequest {
+  claimId?: string;
+  worker?: string;
+  status: "done" | "failed";
+  result?: string;
+  outcomes?: ExternalOutcomeInput[];
+  usage?: ExternalUsageInput;
 }

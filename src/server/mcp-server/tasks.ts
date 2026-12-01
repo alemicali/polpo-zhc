@@ -39,7 +39,7 @@ export const rateLimitText = (t: { status?: string; rateLimit?: TaskRateLimit })
   rateLimitWaiting(t) ? `rate limited by ${t.rateLimit!.provider}, retry at ${t.rateLimit!.retryAt} (${t.rateLimit!.retries}/${RATE_LIMIT_MAX_RETRIES}, not counted as a retry)` : "";
 
 export const queueShape = z.object({
-  reason: z.enum(["agent", "computer", "instance"]), message: z.string(), agent: z.string(), computer: z.string().optional(),
+  reason: z.enum(["agent", "computer", "instance", "external"]), message: z.string(), agent: z.string(), computer: z.string().optional(),
   computers: z.array(z.object({ id: z.string(), running: z.number(), max: z.number() })).optional(), running: z.number(), max: z.number(), since: z.string(),
 }).passthrough().describe("Pending and ready, waiting for a free slot: reason agent (its agent at maxConcurrency), computer (the computer it runs on at maxConcurrentRuns; computers: every one it could use, all full) or instance (settings.maxConcurrency); it starts by itself when a slot frees");
 

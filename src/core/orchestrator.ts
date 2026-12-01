@@ -30,9 +30,11 @@ import { analyzeBlockedTasks, resolveDeadlock, isResolving } from "./deadlock-re
 import { OrchestratorEngine } from "@polpo-ai/core";
 import { computerLoads, sessionKeyTaskId, type ComputerLoad, type TaskQueueReason } from "@polpo-ai/core";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
+import type { ExternalWorkManager } from "@polpo-ai/core";
+import { listPriceOf } from "../costs/prices.js";
 import type { DeadlockResolverPort, DeadlockFacade, MissionEdit } from "@polpo-ai/core";
 import { MISSION_EDIT, mayTalk } from "@polpo-ai/core";
-import { agentEngineProblem, agentHarness, harnessChatSandbox, HarnessConfigError, parseAgentEngine } from "@polpo-ai/core";
+import { agentEngineProblem, agentHarness, harnessChatSandbox, HarnessConfigError, parseAgentEngineSetting } from "@polpo-ai/core";
 import { agentHarnessBudgetUsd, computeMissionCost, plannedAgentsOf, summarizeMissionCost, tasksOfMission, type MissionCost, type MissionCostSummary } from "@polpo-ai/core";
 import { taskApprovals, type TaskApproval } from "@polpo-ai/core";
 import { buildApprovalContext, type ApprovalContext } from "@polpo-ai/core";
@@ -1104,7 +1106,7 @@ export class Orchestrator extends TypedEmitter {
     // Per-agent models (from AgentStore, not config)
     const agents = await this.agentStore.getAgents();
     for (const agent of agents) {
-      if (agent.model) modelSpecs.push(agent.model);
+      if (agent.model && agent.engine !== "external") modelSpecs.push(agent.model);
     }
 
     if (modelSpecs.length === 0) {
@@ -1978,6 +1980,21 @@ export class Orchestrator extends TypedEmitter {
   }
   reassessTask(taskId: string): Promise<void> { return this.engine.reassessTask(taskId); }
   /**
+   * External agents (agent.engine "external"): an outside worker lists, claims, heartbeats,
+   * completes or releases their tasks (@polpo-ai/core external-agents.ts). The run it reports is
+   * recorded like an internal one; the completion goes through the usual assessment.
+   */
+  getExternalWork(): ExternalWorkManager {
+    if (!this.externalPricesLoading) {
+      // the pay-as-you-go equivalent of a run that reports none: its tokens at the model's list price
+      this.externalPricesLoading = listPriceOf().then((fn) => this.engine.setExternalListPrice((model) => fn(model))).catch(() => undefined);
+    }
+    return this.engine.external;
+  }
+  private externalPricesLoading?: Promise<void>;
+  /** Why a pending task cannot start yet, as the scheduler decides it (undefined: ready). */
+  taskWaitingFor(task: Task): Promise<string | undefined> { return this.engine.taskWaitingFor(task); }
+  /**
    * Stop a task for good: its run is stopped and it is cancelled (not failed), recorded with who
    * (the person acting, or Polpo) and the optional reason. Retry runs it again.
    */
@@ -2338,7 +2355,7 @@ export class Orchestrator extends TypedEmitter {
    * (harness enabled, a computer that can run it): HarnessConfigError otherwise.
    */
   checkAgentEngine(agent: Pick<AgentConfig, "name" | "engine" | "defaultComputer" | "sandbox">): AgentConfig["engine"] {
-    const engine = parseAgentEngine(agent.engine, `Agent "${agent.name}": engine`);
+    const engine = parseAgentEngineSetting(agent.engine, `Agent "${agent.name}": engine`);
     if (!engine) return undefined;
     const settings = this.config?.settings;
     const problem = agentEngineProblem({ ...agent, engine }, settings as any, {

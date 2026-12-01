@@ -15,6 +15,7 @@ import {
 } from "./engine-runtime.js";
 import type { ModelGateway } from "./model-gateways.js";
 import { engineCatalogOf } from "./engine-context.js";
+import { activeExternalRun } from "./external-agents.js";
 import {
   describeApproval, latestApprovalResolution, normalizeDependencyResultsSettings, renderDependencyResults, resolveDependencies,
   taskApprovals, type TaskApproval,
@@ -654,6 +655,8 @@ export class TaskRunner {
 
     for (const task of tasks) {
       if (!orphanStates.has(task.status)) continue;
+      // claimed by an outside worker (an external agent's task): it runs outside Polpo, not orphaned
+      if (activeExternalRun(task)) continue;
 
       // Check if there's a live runner for this task
       const run = await this.ctx.runStore.getRunByTaskId(task.id);

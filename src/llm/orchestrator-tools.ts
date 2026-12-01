@@ -1042,6 +1042,7 @@ async function execAgentDrive(polpo: Orchestrator, toolName: string, args: Recor
 /** An agent's engine: Polpo's own, or an official harness running inside its computer. */
 const agentEngineParam = Type.Optional(Type.Union([
   Type.Literal("polpo"),
+  Type.Literal("external"),
   Type.Object({
     harness: Type.Union([Type.Literal("claude-code"), Type.Literal("codex"), Type.Literal("opencode")], {
       description: "The official agent runtime: Claude Code, Codex or OpenCode (any model, open-weight ones included) — it must be enabled: harnesses_get / harnesses_update",
@@ -1066,7 +1067,8 @@ const agentEngineParam = Type.Optional(Type.Union([
     })),
   }),
 ], {
-  description: "Its engine: \"polpo\" (Polpo's own, the default) or { harness: \"claude-code\" | \"codex\" | \"opencode\", ... }: an official harness that runs the agent's TASKS "
+  description: "Its engine: \"polpo\" (Polpo's own, the default), \"external\" (Polpo never runs its tasks: an outside worker claims and completes them — external_tasks, external_claim, external_complete) "
+    + "or { harness: \"claude-code\" | \"codex\" | \"opencode\", ... }: an official harness that runs the agent's TASKS "
     + "inside its computer (a remote Daytona v2 computer set as defaultComputer, unless the harness settings allow this server). Credentials come from the "
     + "harness settings (harnesses_update: an API key, Bedrock or Vertex via a setup link; a Claude subscription is not allowed), never from here.",
 }));
@@ -4010,7 +4012,9 @@ async function execGetTask(polpo: Orchestrator, args: Record<string, unknown>): 
     summary.push(`Rate limited by ${task.rateLimit!.provider}: it runs again at ${task.rateLimit!.retryAt} on its own (${task.rateLimit!.retries}/${RATE_LIMIT_MAX_RETRIES} rate limits in a row; these waits do not count as retries).`);
   }
   const queue = task.status === "pending" ? polpo.getTaskQueueReason?.(task.id) : undefined;
-  if (queue) {
+  if (queue?.reason === "external") {
+    summary.push(`${queue.message} since ${queue.since}: Polpo never runs it; an outside worker claims it through /api/v1/external (no slot or computer cap applies).`);
+  } else if (queue) {
     summary.push(`${queue.message} since ${queue.since}: it starts by itself when a slot frees${queue.reason === "computer"
       ? " (raise the computer's cap with computer_save maxConcurrentRuns, or give the agent another computer)"
       : queue.reason === "agent" ? " (raise the agent's maxConcurrency with update_agent)" : " (settings.maxConcurrency)"}.`);

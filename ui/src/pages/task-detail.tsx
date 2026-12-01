@@ -93,6 +93,7 @@ import { TaskEngineControl } from "@/components/tasks/task-engine";
 import { TaskPauseControl, TaskPausedBanner } from "@/components/tasks/task-pause";
 import { TaskRateLimitBanner } from "@/components/tasks/task-rate-limit";
 import { TaskQueueBanner } from "@/components/tasks/task-queue";
+import { TaskExternalBanner } from "@/components/tasks/task-external-claim";
 import { TaskCancelledBanner } from "@/components/tasks/task-cancelled";
 import { TaskChatView } from "@/components/tasks/task-chat-view";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -1013,6 +1014,8 @@ export function TaskDetailPage() {
       <TaskPausedBanner task={task} className="shrink-0" />
       <TaskRateLimitBanner task={task} className="shrink-0" />
       <TaskQueueBanner task={task} className="shrink-0" />
+      {/* an external agent's task: waiting for an outside worker, or who claimed it and when */}
+      <TaskExternalBanner task={task} agentEngine={agentConfig?.engine} className="shrink-0" />
       <TaskCancelledBanner task={task} className="shrink-0" />
 
       {/* Content — tabs: Assessment (conditional) | Details | Execution | Rules */}

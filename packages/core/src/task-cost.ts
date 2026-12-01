@@ -42,6 +42,10 @@ export interface TaskCostRun {
   usd?: number;
   tokens?: number;
   costSource?: RunCostContext["costSource"];
+  /** An external worker's run: the pay-as-you-go equivalent (usd is the actual cost). */
+  equivalentUsd?: number;
+  /** An external worker's run: who did it. */
+  worker?: string;
 }
 
 export interface TaskCost extends CostBucket {
@@ -60,6 +64,12 @@ export interface TaskCost extends CostBucket {
   recoveredUsd?: number;
   /** Where the recovered cost is counted (the latest harness run's agent and engine). */
   recovered?: { usd: number; tokens: number; agent: string; engine: RunEngine };
+  /**
+   * Present when an external worker did some of the runs: the pay-as-you-go equivalent of every
+   * run (an external run's reported or estimated equivalent, any other run's own cost). `usd` stays
+   * the actual cost.
+   */
+  equivalentUsd?: number;
 }
 
 /** A compact view for lists (`GET /tasks?slim=true` → `cost`). */
@@ -103,7 +113,7 @@ export function roundedBucket<T extends CostBucket>(b: T): T {
 const fin = (v: number | undefined) => (Number.isFinite(v) ? v! : 0);
 
 /** What the cost reads of a run (Task.runs entries; the SDK's TaskRunContext fits too). */
-export type CostRun = Pick<TaskRunContext, "runId" | "startedAt" | "endedAt" | "status" | "continuation" | "agent" | "engine" | "model" | "durationMs" | "cost">;
+export type CostRun = Pick<TaskRunContext, "runId" | "startedAt" | "endedAt" | "status" | "continuation" | "agent" | "engine" | "model" | "durationMs" | "cost"> & { worker?: string };
 
 /** The task's cost from its recorded runs (see the file comment). */
 export function computeTaskCost(task: { assignTo?: string; runs?: CostRun[] }, opts: TaskCostOptions = {}): TaskCost {
@@ -121,6 +131,8 @@ export function computeTaskCost(task: { assignTo?: string; runs?: CostRun[] }, o
   let harnessTokens = 0;
   let lastHarness: CostRun | undefined;
   const perRun: TaskCostRun[] = [];
+  let equivalent = 0;
+  let anyExternal = false;
 
   for (const run of runs) {
     const h = fin(run.cost?.harnessUsd);
@@ -132,7 +144,13 @@ export function computeTaskCost(task: { assignTo?: string; runs?: CostRun[] }, o
     const engine = run.engine ?? "polpo";
     addToCostBucket(total, h, m, tokens, 1);
     addToCostBucket(engineBucket(engine), h, m, tokens, 1);
-    if (engine !== "polpo") {
+    if (engine === "external") {
+      anyExternal = true;
+      equivalent += Number.isFinite(run.cost?.equivalentUsd) ? run.cost!.equivalentUsd! : (usd ?? 0);
+    } else {
+      equivalent += usd ?? 0;
+    }
+    if (engine !== "polpo" && engine !== "external") {
       harness += h;
       harnessTokens += tokens;
       lastHarness = run;
@@ -147,6 +165,8 @@ export function computeTaskCost(task: { assignTo?: string; runs?: CostRun[] }, o
       ...(usd !== undefined ? { usd: roundUsd(usd) } : {}),
       ...(run.cost?.tokens !== undefined && Number.isFinite(run.cost.tokens) ? { tokens: run.cost.tokens } : {}),
       ...(run.cost?.costSource ? { costSource: run.cost.costSource } : {}),
+      ...(run.cost?.equivalentUsd !== undefined && Number.isFinite(run.cost.equivalentUsd) ? { equivalentUsd: roundUsd(run.cost.equivalentUsd) } : {}),
+      ...(run.worker ? { worker: run.worker } : {}),
     });
   }
 
@@ -155,7 +175,7 @@ export function computeTaskCost(task: { assignTo?: string; runs?: CostRun[] }, o
   if (runs.length >= MAX_TASK_RUNS) {
     // older runs may have been dropped: the harness part can come back from the usage records
     const usage = opts.harnessUsage;
-    const allHarness = runs.every((r) => r.engine && r.engine !== "polpo");
+    const allHarness = runs.every((r) => r.engine && r.engine !== "polpo" && r.engine !== "external");
     if (usage && lastHarness && usage.usd > harness) {
       const extraUsd = usage.usd - harness;
       const extraTokens = Math.max(0, usage.tokens - harnessTokens);
@@ -180,6 +200,7 @@ export function computeTaskCost(task: { assignTo?: string; runs?: CostRun[] }, o
     ...(last?.usd !== undefined ? { lastRunUsd: last.usd } : {}),
     partial,
     ...(recovered ? { recoveredUsd: recovered.usd, recovered } : {}),
+    ...(anyExternal ? { equivalentUsd: roundUsd(equivalent + (recovered?.usd ?? 0)) } : {}),
   };
 }
 
@@ -208,7 +229,7 @@ export function taskMayHaveDroppedRuns(task: { runs?: unknown[] }): boolean {
   return (task.runs?.length ?? 0) >= MAX_TASK_RUNS;
 }
 
-const ENGINE_NAMES: Record<string, string> = { polpo: "Polpo", "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", "claude-cli": "Claude Code CLI", "codex-cli": "Codex CLI" };
+const ENGINE_NAMES: Record<string, string> = { polpo: "Polpo", "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", "claude-cli": "Claude Code CLI", "codex-cli": "Codex CLI", external: "External worker" };
 export const usdText = (v: number) => (v === 0 ? "$0" : v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
 export const engineName = (e: string) => ENGINE_NAMES[e] ?? e;
 
@@ -219,13 +240,15 @@ export function describeTaskCost(cost: TaskCost, opts: { perRun?: boolean } = {}
     + ` · ${cost.runs} run${cost.runs === 1 ? "" : "s"}`
     + (cost.runs > 1 && cost.lastRunUsd !== undefined ? ` · latest ${usdText(cost.lastRunUsd)}` : "")
     + ` · ${cost.tokens.toLocaleString("en-US")} tokens`
-    + (cost.recoveredUsd ? ` (${usdText(cost.recoveredUsd)} of dropped runs from usage records)` : "");
+    + (cost.recoveredUsd ? ` (${usdText(cost.recoveredUsd)} of dropped runs from usage records)` : "")
+    + (cost.equivalentUsd !== undefined ? ` · pay-as-you-go equivalent ${usdText(cost.equivalentUsd)}` : "");
   const lines = [head];
   if (cost.byEngine.length > 1) lines.push(`by engine: ${cost.byEngine.map((e) => `${engineName(e.engine)} ${usdText(e.usd)} (${e.runs})`).join(", ")}`);
   if (opts.perRun && cost.perRun.length > 1) {
     lines.push("per run (oldest first):", ...cost.perRun.map((r, i) =>
       `  ${i + 1}. ${r.runId} [${r.status}]${r.continuation ? " continuation" : ""} ${r.model ? modelWithEngineText(r.model, r.engine) : engineTypeText(r.engine)}`
-      + ` · ${r.usd !== undefined ? usdText(r.usd) : "no cost recorded"}${r.tokens ? ` · ${r.tokens.toLocaleString("en-US")} tokens` : ""}`
+      + `${r.worker ? ` · worker ${r.worker}` : ""}`
+      + ` · ${r.usd !== undefined ? usdText(r.usd) : "no cost recorded"}${r.equivalentUsd !== undefined ? ` (equivalent ${usdText(r.equivalentUsd)})` : ""}${r.tokens ? ` · ${r.tokens.toLocaleString("en-US")} tokens` : ""}`
       + `${r.durationMs !== undefined ? ` · ${Math.round(r.durationMs / 1000)} s` : ""}`));
   }
   return lines.join("\n");

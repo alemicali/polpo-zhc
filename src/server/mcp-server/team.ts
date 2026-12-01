@@ -101,6 +101,7 @@ const agentFields = {
     .describe("The computer its chats and tasks run on (polpo_computers_list); \"host\" or '' for this server"),
   engine: z.union([
     z.literal("polpo"),
+    z.literal("external").describe("Polpo never runs its tasks: an outside worker claims and completes them (polpo_external_tasks, polpo_external_claim, polpo_external_complete)"),
     z.object({
       harness: z.enum(["claude-code", "codex", "opencode"]).describe("The official agent runtime (it must be enabled: polpo_harnesses_get). opencode: any model, open-weight ones included (Kimi, GLM, Qwen on Bedrock or a gateway)"),
       model: z.string().max(200).optional().describe("Model id for the runtime (Bedrock: an inference profile id; OpenCode: the provider's id, e.g. global.moonshotai.kimi-k3.1); omit for the harness setting's"),
@@ -124,7 +125,7 @@ const agentFields = {
       permissionMode: z.enum(["allow-all", "allow-edits", "allow-reads"]).optional().describe("What the CLI may do unattended (default allow-all)"),
       args: z.array(z.string().max(300)).max(20).optional().describe("Extra command-line flags (not the account, protocol, session or instructions flags)"),
     }),
-  ]).optional().describe("Its engine: \"polpo\" (Polpo's own, the default), an official harness (Claude Code, Codex, OpenCode) running inside its computer "
+  ]).optional().describe("Its engine: \"polpo\" (Polpo's own, the default), \"external\" (an outside worker does its tasks through the API), an official harness (Claude Code, Codex, OpenCode) running inside its computer "
     + "(a Daytona v2 computer, set with defaultComputer; credentials from polpo_harnesses_update, never from here), or { type: \"cli\" }: the official Claude Code / Codex "
     + "program signed in with a person's own plan (a CLI account: polpo_harnesses_get). A personal sign-in runs only work its owner starts (Anthropic's and OpenAI's terms)."),
 };
@@ -235,6 +236,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
       `tools: ${a.allowedTools?.join(", ") ?? "defaults"} · skills: ${a.skills?.join(", ") || "none"}`,
       ...(connectorLine ? [connectorLine] : []),
       ...(notifyLine(a) ? [notifyLine(a)!] : []),
+      ...(a.engine === "external" ? ["engine: external — an outside worker claims and completes its tasks (polpo_external_tasks)"] : []),
       ...(a.engine && typeof a.engine === "object"
         ? [(a.engine as { type?: string }).type === "cli"
           ? `engine: ${(a.engine as { cli?: string }).cli} CLI${(a.engine as { account?: string }).account ? ` (account ${(a.engine as { account?: string }).account})` : ""}${(a.engine as { model?: string }).model ? ` (${(a.engine as { model?: string }).model})` : ""}`

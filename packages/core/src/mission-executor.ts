@@ -21,6 +21,7 @@ import {
 import { MissionImageNodes } from "./mission-images.js";
 import type { ImageNodeState, MissionImage, MissionImager } from "./media.js";
 import { taskSkip, taskSkipText, type TaskSkip } from "./task-skip.js";
+import { isExternalAgent } from "./external-agents.js";
 
 // ── In-memory fallback stores (no Node.js deps) ─────────────────────────
 
@@ -1141,7 +1142,8 @@ export class MissionExecutor {
       // "writer@1.2.0": the agent, pinned to a published version
       const agentName = t.assignTo ? parseAgentRef(t.assignTo).name : allAgents[0]?.name;
       const agent = allAgents.find(a => a.name === agentName);
-      if (agent?.model) {
+      // an external agent's model is only a label: its worker runs elsewhere, with its own keys
+      if (agent?.model && !isExternalAgent(agent)) {
         referencedModels.push(agent.model);
       } else if (!agent) {
         throw new Error(

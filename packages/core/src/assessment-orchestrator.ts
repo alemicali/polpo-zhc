@@ -200,6 +200,22 @@ export class AssessmentOrchestrator {
   }
 
   /**
+   * An external worker's completion (external-agents.ts): the same pipeline as an internal run's
+   * result (review, expectations, approval gates, retries) without question detection — there is
+   * no agent session to answer and re-run; a worker with a question releases the claim instead.
+   */
+  async handleExternalResult(taskId: string, result: TaskResult): Promise<void> {
+    const task = await this.ctx.registry.getTask(taskId);
+    if (!task || task.status === "done" || task.status === "failed") return;
+    this.ctx.emitter.emit("agent:finished", { taskId, agentName: task.assignTo, exitCode: result.exitCode, duration: result.duration, sessionId: task.sessionId });
+    if (task.status === "in_progress") {
+      await this.ctx.registry.transition(taskId, "review");
+      await this.ctx.registry.updateTask(taskId, { phase: "review" });
+    }
+    await this.proceedToAssessment(taskId, task, result);
+  }
+
+  /**
    * LLM-classify a potential question, then either resolve+rerun or proceed to assessment.
    */
   private handlePossibleQuestion(taskId: string, task: Task, result: TaskResult): void {

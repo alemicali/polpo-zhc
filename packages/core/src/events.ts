@@ -47,6 +47,10 @@ export interface PolpoEventMap {
   "task:resumed": { taskId: string; title: string; continued: boolean; resumedBy?: string; message?: string; reason?: string; pausedMs?: number; takeover?: { requestId: string; computerId: string } } & EventOrigin;
   /** A task was failed on purpose (deadlock, manual force-fail). */
   "task:force-failed": { taskId: string; title: string; reason?: string } & EventOrigin;
+  /** An outside worker claimed an external agent's task (external-agents.ts): in progress, its run open. */
+  "task:claimed": { taskId: string; title: string; agentName: string; worker: string; claimId: string; note?: string } & EventOrigin;
+  /** An outside worker gave an unfinished claim back: the task is pending (claimable) again. */
+  "task:released": { taskId: string; title: string; agentName: string; worker?: string; claimId: string; reason?: string } & EventOrigin;
   /** The agent produced new outcomes (files, text, media…) for a task. */
   "task:outcome": { taskId: string; outcomes: Array<{ id: string; type: string; label: string; mimeType?: string; path?: string }> };
   /** A lifecycle hook refused to mark the task done. */

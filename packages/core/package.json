@@ -122,6 +122,10 @@
       "types": "./dist/rate-limit.d.ts",
       "import": "./dist/rate-limit.js"
     },
+    "./external-agents": {
+      "types": "./dist/external-agents.d.ts",
+      "import": "./dist/external-agents.js"
+    },
     "./task-control-store": {
       "types": "./dist/task-control-store.d.ts",
       "import": "./dist/task-control-store.js"

@@ -34,8 +34,9 @@ import { rateLimitCooldownsOf, rateLimitKey, rateLimitWaiting } from "./rate-lim
 import { parseComputers, type ComputerConfig } from "./computers.js";
 import {
   addComputerLoad, agentQueueReason, anyComputerCap, computerLoads, computerQueueReason, instanceQueueReason, pickComputer, sameQueueReason,
-  taskComputerTarget, taskSandboxLevels, type ComputerLoad, type TaskQueueReason,
+  taskComputerTarget, taskSandboxLevels, externalQueueReason, type ComputerLoad, type TaskQueueReason,
 } from "./computer-capacity.js";
+import { ExternalWorkManager, isExternalAgent, type ExternalListPriceOf } from "./external-agents.js";
 import type {
   PolpoConfig,
   AgentConfig,
@@ -80,6 +81,8 @@ export interface TaskRunnerPort {
  */
 export interface AssessmentOrchestratorPort {
   handleResult(taskId: string, result: TaskResult): void;
+  /** An external worker's completion: the same pipeline without question detection (absent: handleResult). */
+  handleExternalResult?(taskId: string, result: TaskResult): Promise<void>;
   retryOrFail(taskId: string, task: Task, result: TaskResult): Promise<void>;
 }
 
@@ -242,7 +245,29 @@ export class OrchestratorEngine {
     this.qualityController = deps.qualityController;
     this.escalationMgr = deps.escalationManager;
     this.deadlockResolver = deps.deadlockResolver;
+    this.external = new ExternalWorkManager({
+      getTask: (id) => this.ctx.registry.getTask(id),
+      getAllTasks: () => this.ctx.registry.getAllTasks(),
+      updateTask: (id, updates) => this.ctx.registry.updateTask(id, updates),
+      transition: (id, status) => this.ctx.registry.transition(id, status),
+      unsafeSetStatus: (id, status, reason) => this.ctx.registry.unsafeSetStatus(id, status, reason),
+      getAgent: (name) => this.agentMgr.findAgent(name),
+      getAgents: () => this.agentMgr.getAgents(),
+      waitingFor: (task, all) => this.taskWaitingFor(task, all),
+      finish: async (taskId, result) => {
+        if (this.assessor.handleExternalResult) await this.assessor.handleExternalResult(taskId, result);
+        else this.assessor.handleResult(taskId, result);
+      },
+      emit: (event, payload) => { this.ctx.emitter.emit(event, payload as never); },
+      listPrice: (model) => this.externalListPrice?.(model),
+    });
   }
+
+  /** Claims, heartbeats, completions and releases of external agents' tasks (external-agents.ts). */
+  readonly external: ExternalWorkManager;
+  /** Model list prices (the shell's price catalog) for an external run's pay-as-you-go equivalent. */
+  private externalListPrice?: ExternalListPriceOf;
+  setExternalListPrice(fn: ExternalListPriceOf | undefined): void { this.externalListPrice = fn; }
 
   // ── Mutable setters (for hot-reload) ─────────────────────────────────
 
@@ -407,68 +432,9 @@ export class OrchestratorEngine {
           missionLookups.set(task.missionId ? `id:${task.missionId}` : `name:${task.group}`, Promise.resolve(mission));
         }
         if (mission) mission = await settleBudget(task as Task & { group: string }, mission);
-        if (mission && (mission.status === "cancelled" || mission.status === "completed" || mission.status === "paused")) { isReady = false; }
         const missionPaused = mission?.status === "paused";
         if (missionPaused) waitingOnPausedMission = true;
-
-        // Check quality gates — task may be blocked by a gate even if deps are done
-        if (isReady && this.qualityController) {
-          const gates = this.missionExec.getQualityGates(task.group);
-          if (gates.length > 0) {
-            const blocking = this.qualityController.getBlockingGate(
-              mission?.id ?? task.group,
-              task.title,
-              task.id,
-              gates,
-              tasksOfGroup(task.group),
-            );
-            if (blocking) isReady = false; // Blocked by quality gate
-          }
-        }
-
-        // Check checkpoints — task may be blocked by a checkpoint awaiting human resume.
-        // Also for paused missions: after a restart this re-activates the checkpoint that
-        // paused them, so it can be seen and resumed again.
-        if (isReady || missionPaused) {
-          const checkpoints = missionPaused
-            ? await this.missionExec.restoreCheckpointDefinitions(task.group, mission?.data)
-            : this.missionExec.getCheckpoints(task.group);
-          if (checkpoints.length > 0) {
-            const blockingCp = await this.missionExec.getBlockingCheckpoint(
-              task.group,
-              task.title,
-              task.id,
-              tasksOfGroup(task.group),
-            );
-            if (blockingCp) isReady = false; // Blocked by checkpoint
-          }
-        }
-
-        // Check delays — task may be blocked by a timed delay
-        if (isReady) {
-          const delays = this.missionExec.getDelays(task.group);
-          if (delays.length > 0) {
-            const blockingDelay = await this.missionExec.getBlockingDelay(
-              task.group,
-              task.title,
-              task.id,
-              tasksOfGroup(task.group),
-            );
-            if (blockingDelay) isReady = false; // Blocked by delay
-          }
-        }
-
-        // Check decision nodes — a branch task waits for its decision (started once the after tasks finished)
-        if (isReady) {
-          const blockingDecision = await this.missionExec.getBlockingDecision?.(task.group, task.title, task.id, tasksOfGroup(task.group), mission?.data);
-          if (blockingDecision) isReady = false;
-        }
-
-        // Check image nodes — a task receiving an image waits for it (generated once the after tasks finished)
-        if (isReady) {
-          const blockingImage = await this.missionExec.getBlockingImage?.(task.group, task.title, task.id, tasksOfGroup(task.group), mission?.data);
-          if (blockingImage) isReady = false;
-        }
+        if (await this.missionBlock(task as Task & { group: string }, mission, tasksOfGroup, isReady)) isReady = false;
       }
       if (isReady) {
         isReady = task.dependsOn.every(depId => {
@@ -542,13 +508,22 @@ export class OrchestratorEngine {
       return sameQueueReason(prev, next) ? { ...next, since: prev!.since } : next;
     };
 
+    // an external agent's tasks are never run here: they wait, ready, for an outside worker to claim
+    // them (external-agents.ts). No slot: neither the instance's, the agent's nor a computer's cap
+    // counts them; their queue reason says they wait for an outside worker.
+    const externalAgents = new Set((await this.agentMgr.getAgents()).filter((a) => isExternalAgent(a)).map((a) => a.name));
+    const spawnable = externalAgents.size ? ready.filter((t) => !externalAgents.has(t.assignTo)) : ready;
+    if (externalAgents.size) {
+      for (const t of ready) if (externalAgents.has(t.assignTo)) reasons.set(t.id, since(t.id, externalQueueReason(t.assignTo, stamp)));
+    }
+
     let queued = 0;
-    for (let i = 0; i < ready.length; i++) {
-      const task = ready[i]!;
+    for (let i = 0; i < spawnable.length; i++) {
+      const task = spawnable[i]!;
       // Global concurrency limit
       if (totalActive >= globalMax) {
-        queued += ready.length - i;
-        for (const rest of ready.slice(i)) reasons.set(rest.id, since(rest.id, instanceQueueReason(rest.assignTo, totalActive, globalMax, stamp)));
+        queued += spawnable.length - i;
+        for (const rest of spawnable.slice(i)) reasons.set(rest.id, since(rest.id, instanceQueueReason(rest.assignTo, totalActive, globalMax, stamp)));
         break;
       }
 
@@ -561,6 +536,7 @@ export class OrchestratorEngine {
       const agentConfig = await this.agentMgr.findAgent(agentName);
       // a disabled agent takes no new work (a former clone migrated to a profile): its tasks wait
       if (agentConfig?.disabled) { queued++; continue; }
+      if (isExternalAgent(agentConfig)) continue;
 
       // Provider cool-down: another task on the same engine and model waits out a rate limit, so a
       // new run there waits too (a task back from its own wait follows its own retryAt)
@@ -623,6 +599,96 @@ export class OrchestratorEngine {
     await this.runner.syncProcessesFromRunStore();
 
     return false;
+  }
+
+  /**
+   * Why a pending task of a mission cannot start yet (undefined: nothing in its mission holds it):
+   * its mission is cancelled, completed or paused, or a quality gate, a checkpoint, a delay, a
+   * decision or an image node blocks it. The tick and the external claims share it. `checkGates`
+   * false (the task is held already) still restores a paused mission's checkpoints, as the tick does.
+   */
+  private async missionBlock(
+    task: Task & { group: string },
+    mission: Mission | undefined,
+    tasksOfGroup: (group: string) => Task[],
+    checkGates = true,
+  ): Promise<string | undefined> {
+    let held: string | undefined;
+    if (mission && (mission.status === "cancelled" || mission.status === "completed" || mission.status === "paused")) {
+      held = `its mission (${mission.status})`;
+    }
+    const missionPaused = mission?.status === "paused";
+    let ready = checkGates && !held;
+
+    // Quality gates — a task may be blocked by a gate even if its dependencies are done
+    if (ready && this.qualityController) {
+      const gates = this.missionExec.getQualityGates(task.group);
+      if (gates.length > 0) {
+        const blocking = this.qualityController.getBlockingGate(mission?.id ?? task.group, task.title, task.id, gates, tasksOfGroup(task.group));
+        if (blocking) { held = "a quality gate"; ready = false; }
+      }
+    }
+
+    // Checkpoints — a task may be blocked by a checkpoint awaiting a person. Also for paused
+    // missions: after a restart this re-activates the checkpoint that paused them, so it can be
+    // seen and resumed again.
+    if (ready || missionPaused) {
+      const checkpoints = missionPaused
+        ? await this.missionExec.restoreCheckpointDefinitions(task.group, mission?.data)
+        : this.missionExec.getCheckpoints(task.group);
+      if (checkpoints.length > 0) {
+        const blockingCp = await this.missionExec.getBlockingCheckpoint(task.group, task.title, task.id, tasksOfGroup(task.group));
+        // a checkpoint pauses its mission: name the checkpoint, the person's step that releases it
+        if (blockingCp) { held = `the checkpoint "${blockingCp.checkpoint.name}"`; ready = false; }
+      }
+    }
+
+    // Delays — a task may be blocked by a timed delay
+    if (ready) {
+      const delays = this.missionExec.getDelays(task.group);
+      if (delays.length > 0) {
+        const blockingDelay = await this.missionExec.getBlockingDelay(task.group, task.title, task.id, tasksOfGroup(task.group));
+        if (blockingDelay) { held = `the delay "${blockingDelay.delay.name}" (until ${blockingDelay.expiresAt})`; ready = false; }
+      }
+    }
+
+    // Decision nodes — a branch task waits for its decision (started once the after tasks finished)
+    if (ready) {
+      const blockingDecision = await this.missionExec.getBlockingDecision?.(task.group, task.title, task.id, tasksOfGroup(task.group), mission?.data);
+      if (blockingDecision) { held = "a decision"; ready = false; }
+    }
+
+    // Image nodes — a task receiving an image waits for it (generated once the after tasks finished)
+    if (ready) {
+      const blockingImage = await this.missionExec.getBlockingImage?.(task.group, task.title, task.id, tasksOfGroup(task.group), mission?.data);
+      if (blockingImage) held = "an image node";
+    }
+    return held;
+  }
+
+  /**
+   * Why a pending task cannot start yet, as the tick decides it (undefined: it is ready): a
+   * provider's rate limit, its mission (status, gates, checkpoints, delays, decision and image
+   * nodes), dependencies not done. Read only: an external agent's worker asks it before a claim.
+   */
+  async taskWaitingFor(task: Task, allTasks?: Task[]): Promise<string | undefined> {
+    if (task.status !== "pending") return `its status (${task.status})`;
+    if (rateLimitWaiting(task, Date.now())) return `a provider's rate limit (until ${task.rateLimit?.retryAt ?? "later"})`;
+    const tasks = allTasks ?? await this.ctx.registry.getAllTasks();
+    if (task.group) {
+      const mission = task.missionId ? await this.ctx.registry.getMission?.(task.missionId) : await this.ctx.registry.getMissionByName?.(task.group);
+      const ofGroup = (group: string) => tasks.filter((t) => t.group === group);
+      // a finished mission with a pending task is reopened by the tick: not a reason to wait here
+      const effective = mission && (mission.status === "completed" || mission.status === "failed") ? { ...mission, status: "active" as const } : mission;
+      const held = await this.missionBlock(task as Task & { group: string }, effective, ofGroup);
+      if (held) return held;
+    }
+    const open = task.dependsOn.filter((depId) => tasks.find((t) => t.id === depId)?.status !== "done");
+    if (open.length) {
+      const names = open.map((id) => tasks.find((t) => t.id === id)?.title ?? id);
+      return `${open.length === 1 ? "its dependency" : "its dependencies"} ${names.map((n) => `"${n}"`).join(", ")}`;
+    }
+    return undefined;
   }
 
   /**

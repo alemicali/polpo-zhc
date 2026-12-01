@@ -10,7 +10,7 @@
  * they stay visible in dark mode. Unknown names fall back to a letter tile.
  */
 import { Suspense, lazy, type ComponentType } from "react";
-import { KeyRound, Server, Box } from "lucide-react";
+import { KeyRound, Server, Box, UserRoundCog } from "lucide-react";
 import { BRAND_VECTORS } from "@/generated/brand-icons";
 import { cn } from "@/lib/utils";
 import { BRAND_TITLES, type BrandName } from "@/lib/brand-icons";
@@ -87,6 +87,8 @@ export function BrandIcon({
   if (name === "api-key") return <KeyRound {...common} style={box} className={cn("shrink-0 text-muted-foreground", className)} />;
   if (name === "host") return <Server {...common} style={box} className={cn("shrink-0 text-muted-foreground", className)} />;
   if (name === "ephemeral") return <Box {...common} style={box} className={cn("shrink-0 text-muted-foreground", className)} />;
+  // an external agent's outside worker (not a product: a generic mark)
+  if (name === "external") return <UserRoundCog {...common} style={box} className={cn("shrink-0 text-muted-foreground", className)} />;
 
   const fallback = (
     <span

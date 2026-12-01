@@ -3,7 +3,8 @@
  * Settings → Harnesses (model, permission mode, effort, budget, its own key), or the official CLI
  * signed in with a person's account (account with its sign-in status, model, permission mode,
  * effort, budget). Controlled: the agent page's Engine card and the suite roles (a model + engine
- * block for the judge, the simulated user, the generator, the reviewer) both use it.
+ * block for the judge, the simulated user, the generator, the reviewer) both use it. The agent page
+ * also offers "External worker" (allowExternal): Polpo never runs its tasks, an outside worker does.
  */
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,10 +21,10 @@ import {
 
 const selectClass = "h-8 rounded-md border bg-transparent px-2 text-xs";
 
-export type EngineValue = AgentHarnessEngine | AgentCliEngine | "polpo";
+export type EngineValue = AgentHarnessEngine | AgentCliEngine | "polpo" | "external";
 
 export function EngineFields({
-  value, onChange, overview, cliData, computer = "host", saved, onSignIn,
+  value, onChange, overview, cliData, computer = "host", saved, onSignIn, allowExternal = false,
 }: {
   value: EngineValue;
   onChange: (engine: EngineValue) => void;
@@ -35,14 +36,16 @@ export function EngineFields({
   saved?: EngineValue;
   /** Opens the sign-in terminal of a CLI account. */
   onSignIn?: (account: CliAccountView) => void;
+  /** Offer "External worker" (an agent's engine; not a suite role's). */
+  allowExternal?: boolean;
 }) {
   const savedCli = saved !== undefined && isCliEngine(saved) ? saved : undefined;
-  const savedHarness = saved !== undefined && saved !== "polpo" && !isCliEngine(saved) ? saved : undefined;
+  const savedHarness = saved !== undefined && saved !== "polpo" && saved !== "external" && !isCliEngine(saved) ? saved : undefined;
   const enabled = (overview.harnesses ?? []).filter((h) => h.enabled || h.id === savedHarness?.harness);
   const cliAccounts = cliData?.accounts ?? [];
   // the CLIs with an account (or the one saved)
   const clis = (["claude", "codex"] as CliId[]).filter((c) => cliAccounts.some((a) => a.cli === c) || savedCli?.cli === c);
-  const harness = value === "polpo" || isCliEngine(value) ? undefined : value;
+  const harness = value === "polpo" || value === "external" || isCliEngine(value) ? undefined : value;
   const cli = isCliEngine(value) ? value : undefined;
   const set = (patch: Partial<AgentHarnessEngine>) => harness && onChange({ ...harness, ...patch });
   const setCli = (patch: Partial<AgentCliEngine>) => cli && onChange({ ...cli, ...patch });
@@ -54,10 +57,11 @@ export function EngineFields({
     <>
       <select
         aria-label="Engine" className={selectClass}
-        value={cli ? `cli:${cli.cli}` : harness?.harness ?? "polpo"}
+        value={cli ? `cli:${cli.cli}` : value === "external" ? "external" : harness?.harness ?? "polpo"}
         onChange={(e) => {
           const v = e.target.value;
           if (v === "polpo") onChange("polpo");
+          else if (v === "external") onChange("external");
           else if (v.startsWith("cli:")) onChange({ type: "cli", cli: v.slice(4) as CliId });
           else onChange({ harness: v as HarnessId, permissionMode: "allow-all" });
         }}
@@ -65,6 +69,7 @@ export function EngineFields({
         <option value="polpo">Polpo</option>
         {enabled.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
         {clis.map((c) => <option key={c} value={`cli:${c}`}>{CLI_NAMES[c]}</option>)}
+        {(allowExternal || value === "external") && <option value="external">External worker (outside Polpo)</option>}
       </select>
       {cli && (
         <>

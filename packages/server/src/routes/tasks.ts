@@ -10,6 +10,7 @@ import { computeTaskFacets, parseGroupParam, parseListParam, taskMatchesFilter, 
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { MAX_TASKS_PAGE, taskStampOf } from "@polpo-ai/core/task-store";
 import { computeTaskCost, summarizeTaskCost, taskMayHaveDroppedRuns } from "@polpo-ai/core/task-cost";
+import { activeExternalRun, claimView } from "@polpo-ai/core/external-agents";
 
 // ── Route definitions ─────────────────────────────────────────────────
 
@@ -44,7 +45,7 @@ const listTasksRoute = createRoute({
       // by convention (matches `/agents?slim=true`). Either flag triggers
       // the same projection; kept distinct so docs can keep both names.
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, cancellation: a cancelled task's who/when/why, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
+        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`, cancellation: a cancelled task's who/when/why, externalClaim: an external agent's task an outside worker claimed: worker, claimedAt, heartbeatAt, ageMs).",
       }),
       // Cursor pagination. Activating `limit` or `cursor` switches the
       // response envelope from `{ tasks: Task[] }` to
@@ -444,9 +445,17 @@ function projectSlim(t: any): any {
     ...(t.status === "paused" && t.pause ? { pause: t.pause } : {}),
     // waiting out a provider's rate limit: when it runs again (the "retry at" in lists)
     ...(t.status === "pending" && t.rateLimit ? { rateLimit: t.rateLimit } : {}),
+    // claimed by an external agent's worker: who and since when (the claim badge in lists)
+    ...withExternalClaim(t),
     // cancelled: who, when, why (the cancelled badge in lists)
     ...(t.status === "cancelled" && t.cancellation ? { cancellation: t.cancellation } : {}),
   };
+}
+
+/** An external agent's task claimed by an outside worker: `externalClaim` { claimId, worker, claimedAt, heartbeatAt, ageMs }. */
+function withExternalClaim(t: any): { externalClaim?: ReturnType<typeof claimView> } {
+  const run = Array.isArray(t.runs) ? activeExternalRun(t) : undefined;
+  return run ? { externalClaim: claimView(run) } : {};
 }
 /** The signed-in member (instance sign-in sets it on the context), if any. */
 function memberOf(c: { get(key: never): unknown }): string | undefined {
@@ -758,7 +767,7 @@ export function taskRoutes(getDeps: () => {
     const approvals = deps.getTaskApprovals ? await deps.getTaskApprovals(taskId).catch(() => []) : [];
     // a pending task waiting for a free slot: why (its agent's, its computer's or the instance's cap)
     const queue = queueOf(deps, task);
-    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), cost, ...(approvals.length ? { approvals } : {}), ...(queue ? { queue } : {}) } }, 200);
+    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), ...withExternalClaim(task), cost, ...(approvals.length ? { approvals } : {}), ...(queue ? { queue } : {}) } }, 200);
   });
 
   // POST /tasks — create task

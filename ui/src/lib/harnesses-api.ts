@@ -276,7 +276,7 @@ export const harnessesApi = {
   test: (harness: HarnessId, o: { settings?: HarnessesSettings; agent?: string } = {}) =>
     request<HarnessTestResult>("/harnesses/test", json("POST", { harness, ...o })),
   /** An agent's engine: "polpo" (Polpo's own), a harness, or the CLI engine. */
-  setEngine: (agent: string, engine: "polpo" | AgentHarnessEngine | AgentCliEngine) => request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { engine, publish: false })),
+  setEngine: (agent: string, engine: "polpo" | "external" | AgentHarnessEngine | AgentCliEngine) => request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { engine, publish: false })),
   /** An agent's engine profile (Settings → Engines; null: its own engine), same update path. */
   setEngineProfile: (agent: string, engineProfile: string | null) => request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { engineProfile, publish: false })),
   /** The engine profiles and gateways (GET /engines), for the agent's profile picker. */

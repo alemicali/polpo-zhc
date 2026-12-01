@@ -141,6 +141,7 @@ import { MediaService, mediaServiceFor, registerMediaService } from "../media/se
 import { resolveVisionModel, visionModelDeps } from "../media/vision-model.js";
 import { mediaRoutes } from "./routes/media.js";
 import { costRoutes } from "./routes/costs.js";
+import { externalWorkRoutes } from "./routes/external-work.js";
 import { costServiceFor } from "./costs-host.js";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
@@ -2456,6 +2457,45 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     getLogStore: () => o.getLogStore(),
     listAgentNames: async () => (await o.getAgents()).map((a) => a.name),
   })));
+
+  // External agents' work (/api/v1/external): mounted before the API's own gate, with its own: the
+  // API key or a dashboard session (everything), or a scoped key (settings.mcp.keys) holding
+  // "polpo:external" (work and admin hold it too) — the key an outside worker gets, good for this only.
+  const externalApp = new OpenAPIHono();
+  externalApp.use("*", async (c, next) => {
+    if (c.req.path.endsWith("/openapi.json")) return next();
+    const instanceAuth = isInstanceAuthEnabled();
+    const asOrigin = (by: string | undefined) => withEventOrigin({ source: "api", ...(by ? { by } : {}) }, () => next());
+    // calls the server makes for an authenticated MCP client or Polpo's chat
+    if (isTrustedApiCall(c.req.header(TRUSTED_API_CALL_HEADER))) return next();
+    if (instanceAuth && opts?.workDir) {
+      const session = validateSession(getPolpoDir(opts.workDir), getCookie(c, AUTH_COOKIE_NAME));
+      if (session) { c.set("polpoUserEmail" as never, session.email as never); return asOrigin(session.email); }
+    }
+    const key = await mcpKeys.match(c.req.raw);
+    if (key) {
+      if (!hasScope({ scopes: key.scopes }, "polpo:external")) {
+        return c.json({ ok: false, error: `The key "${key.name}" lacks the polpo:external scope (external agents' work)`, code: "FORBIDDEN" }, 403);
+      }
+      // a worker that names itself in no call is shown by its key's name
+      if (key.source !== "api-key") c.set("polpoExternalKey" as never, key.name as never);
+      return asOrigin(key.source === "settings" ? `mcp-key:${key.name}` : undefined);
+    }
+    // an instance with no sign-in and no key at all is open (local development)
+    if (!instanceAuth && !(opts?.apiKeys?.length) && !(await mcpKeys.any())) return next();
+    return c.json({ ok: false, error: "API key required", code: "AUTH_REQUIRED" }, 401);
+  });
+  externalApp.use("*", async (c, next) => {
+    if (c.req.path.endsWith("/openapi.json") || orchestrator.isInitialized) return next();
+    return c.json({ ok: false, error: "Polpo is not initialized. Complete setup first." }, 503);
+  });
+  externalApp.route("/", externalWorkRoutes({
+    work: () => (orchestrator.isInitialized ? o.getExternalWork() : undefined),
+    outputDir: (taskId) => joinPath(o.getPolpoDir(), "output", taskId),
+    fileRoots: () => [o.getAgentWorkDir(), o.getWorkDir(), joinPath(o.getPolpoDir(), "output")],
+    callerLabel: (c) => (c as unknown as { get: (k: string) => unknown }).get("polpoExternalKey") as string | undefined,
+  }));
+  app.route("/api/v1/external", externalApp);
 
   app.route("/api/v1", authed);
 

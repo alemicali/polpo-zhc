@@ -20,9 +20,13 @@ import { agentCliEngine } from "./cli-engine.js";
 import { engineTypeText, modelWithEngineText } from "./engine-label.js";
 
 /** "claude-cli" / "codex-cli": the official program signed in with a person's account (agent.engine { type: "cli" }). */
-export type RunEngine = "polpo" | HarnessId | "claude-cli" | "codex-cli";
-/** paused: the run was stopped by a pause of its task (resuming continues it). */
-export type RunContextStatus = "running" | "completed" | "failed" | "killed" | "paused";
+/** "external": an outside worker claimed the task and reported the work (agent.engine "external", external-agents.ts). */
+export type RunEngine = "polpo" | HarnessId | "claude-cli" | "codex-cli" | "external";
+/**
+ * paused: the run was stopped by a pause of its task (resuming continues it). released: an outside
+ * worker gave its claim back unfinished (external-agents.ts).
+ */
+export type RunContextStatus = "running" | "completed" | "failed" | "killed" | "paused" | "released";
 /** How the harness authenticates (the kind only). */
 export type RunAuthKind = "api-key" | "bedrock" | "vertex" | "ai-gateway" | "gateway" | "subscription";
 
@@ -30,7 +34,8 @@ export interface RunComputerContext {
   /** "host" (this server), a computer id, or "ephemeral" (a sandbox made for this run). */
   id: string;
   name?: string;
-  kind: ComputerKind | "ephemeral";
+  /** "external": the work ran outside Polpo (an external agent's worker). */
+  kind: ComputerKind | "ephemeral" | "external";
   /** Remote kinds: the provider service (Daytona v0 / v2, E2B). */
   provider?: "daytona" | "e2b";
   daytonaApi?: "v0" | "v2";
@@ -91,7 +96,15 @@ export interface RunCostContext {
    * catalog), "tokens-only" (no known price: only tokens are recorded, the cost is unknown),
    * "subscription" (a CLI signed in with a person's plan: tokens only, no USD billed by Polpo).
    */
-  costSource?: "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription";
+  costSource?: "gateway" | "runtime" | "runtime-estimate" | "neurons" | "price-list" | "tokens-only" | "subscription" | "external";
+  /**
+   * An external worker's run: what the same tokens would cost pay-as-you-go (USD), as the worker
+   * reported it or estimated at the model's list price. `harnessUsd` is what it actually cost (0 on
+   * a subscription).
+   */
+  equivalentUsd?: number;
+  /** An external worker's run: the tokens as reported, split. */
+  tokenDetail?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
 
 /** What the engine reports while the run goes (AgentActivity.runContext). */
@@ -146,6 +159,12 @@ export interface TaskRunContext {
   selectionTrace?: RunSelectionStep[];
   /** The full resolved engine as the run used it (profiles and gateways change; the run keeps what it ran). */
   engineSnapshot?: EngineSnapshot;
+  /** An external worker's run (engine "external"): who claimed it (the worker's label). */
+  worker?: string;
+  /** An external worker's run: its last heartbeat (ISO). */
+  heartbeatAt?: string;
+  /** An external worker's run: its latest note (the claim's, a heartbeat's, the completion's or the release's reason). */
+  note?: string;
 }
 
 /** The model gateway of a run (model-gateways.ts ModelGatewayKind as a string: no import cycle). */
@@ -388,6 +407,19 @@ function describeScopeShort(scope: TaskToolScope): string {
 export function describeTaskRun(ctx: TaskRunContext): string {
   // the model, then its engine and type: "claude-sonnet-4-6 (Claude Code · CLI)", "gpt-6 (Polpo)"
   const engine = ctx.model ? modelWithEngineText(ctx.model, ctx.engine) : engineTypeText(ctx.engine);
+  if (ctx.engine === "external") {
+    // an outside worker: who, its tokens, what it cost and the pay-as-you-go equivalent
+    const usd = ctx.cost?.harnessUsd;
+    return [
+      `${ctx.runId} [${ctx.status}] ${engine}`,
+      ctx.worker ? `worker ${ctx.worker}` : "",
+      ctx.cost?.tokens !== undefined ? `${ctx.cost.tokens.toLocaleString("en-US")} tokens${ctx.cost.cachedTokens ? ` (+${ctx.cost.cachedTokens.toLocaleString("en-US")} cached)` : ""}` : "",
+      usd !== undefined ? `actual $${usd.toFixed(4)}` : "",
+      ctx.cost?.equivalentUsd !== undefined ? `pay-as-you-go equivalent $${ctx.cost.equivalentUsd.toFixed(4)}` : "",
+      ctx.durationMs !== undefined ? `${Math.round(ctx.durationMs / 1000)} s` : "",
+      ctx.note ? `note: ${ctx.note}` : "",
+    ].filter(Boolean).join(" · ");
+  }
   const kind = ctx.auth?.kind === "bedrock" ? "Bedrock" : ctx.auth?.kind === "vertex" ? "Vertex" : ctx.auth?.kind === "ai-gateway" ? "AI Gateway" : ctx.auth?.kind === "gateway" ? "gateway" : ctx.auth?.kind === "subscription" ? "a personal subscription" : "API key";
   const auth = ctx.auth ? ` via ${kind}${ctx.auth.provider && ctx.auth.kind === "api-key" ? ` (${ctx.auth.provider})` : ""}${ctx.auth.region ? ` (${ctx.auth.region})` : ""}` : "";
   const where = ctx.computer.kind === "host" && ctx.computer.id === "host"

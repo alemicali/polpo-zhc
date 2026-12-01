@@ -174,6 +174,10 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     prefixes: ["costs_", "cost_"],
   },
   {
+    id: "external-work", label: "External agents' work: the tasks of agents with engine \"external\" (an outside worker does them, not Polpo): list claimable / waiting / claimed ones, read one, claim, heartbeat, complete with result, outcomes and usage (tokens, actual cost, pay-as-you-go equivalent), release",
+    prefixes: ["external_"],
+  },
+  {
     id: "coding", label: "Coding chats: Claude Code or Codex sessions in a git worktree of the Coding app, on the person's own CLI account (start one in a worktree and ask it to do something, send messages, read the transcript, stop, approve or deny risky actions the person decided on)",
     prefixes: ["coding_chat"],
   },

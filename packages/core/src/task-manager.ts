@@ -14,6 +14,7 @@ import type { SandboxSettings } from "./sandbox.js";
 import type { TaskEngineOverride } from "./task-engine-override.js";
 import { requireTaskEngineOverride } from "./task-engine-override-check.js";
 import { normalizeTaskEngineOverride } from "./task-engine-override.js";
+import { closeExternalClaim } from "./external-agents.js";
 
 /**
  * Task CRUD: add, update, retry, reassess, kill, abort, clear.
@@ -303,7 +304,13 @@ export class TaskManager {
     if (pinned && this.ctx.agentVersions && !(await this.ctx.agentVersions.getVersion(name, pinned).catch(() => undefined))) {
       throw new Error(`Agent "${name}" has no published version ${pinned}`);
     }
-    await this.ctx.registry.updateTask(taskId, { assignTo: name, agentVersion: pinned });
+    // claimed by an outside worker and given to someone else: the claim ends, the task is pending
+    // again for its new agent (Polpo starts it, or another external agent's worker claims it)
+    // (a minimal store without reads, as some embedders pass, has no claims to close)
+    const current = typeof this.ctx.registry.getTask === "function" ? await this.ctx.registry.getTask(taskId) : undefined;
+    const claimed = current && current.assignTo !== name ? closeExternalClaim(current, "released", `reassigned to ${name}`) : undefined;
+    await this.ctx.registry.updateTask(taskId, { assignTo: name, agentVersion: pinned, ...(claimed ? { runs: claimed } : {}) });
+    if (claimed) await this.ctx.registry.unsafeSetStatus(taskId, "pending", "external claim ended by a reassignment");
   }
 
   async updateTaskExpectations(taskId: string, expectations: TaskExpectation[]): Promise<void> {
@@ -460,8 +467,10 @@ export class TaskManager {
       ...(opts.takeover ? { takeover: opts.takeover } : {}),
     };
     // the record first (task:transition carries it), then the status: the tick no longer starts,
-    // assesses or retries it; then the run is stopped
-    await this.ctx.registry.updateTask(taskId, { pause });
+    // assesses or retries it; then the run is stopped. An outside worker's claim ends (resuming
+    // makes the task claimable again).
+    const claim = closeExternalClaim(task, "paused", reason ? `paused: ${reason}` : "paused");
+    await this.ctx.registry.updateTask(taskId, { pause, ...(claim ? { runs: claim } : {}) });
     let paused: Task;
     try {
       paused = await this.ctx.registry.transition(taskId, "paused");
@@ -687,8 +696,11 @@ export class TaskManager {
       ...(reason ? { reason } : {}),
       ...(opts.dependencyId ? { dependencyId: opts.dependencyId } : {}),
     };
+    // an outside worker's claim ends with the cancel: its run is closed, its completion refused
+    // (no open claim: 409). A retry makes the task claimable again.
+    const claim = closeExternalClaim(task, "killed", reason ? `cancelled: ${reason}` : "cancelled");
     // the record first (task:transition carries it), then the status
-    await this.ctx.registry.updateTask(taskId, { cancellation });
+    await this.ctx.registry.updateTask(taskId, { cancellation, ...(claim ? { runs: claim } : {}) });
     let cancelled: Task;
     try {
       cancelled = await this.ctx.registry.transition(taskId, "cancelled");
@@ -819,6 +831,8 @@ export class TaskManager {
     const task = await this.ctx.registry.getTask(taskId);
     if (!task || isTerminalTaskStatus(task.status)) return;
     this.ctx.emitter.emit("task:force-failed", { taskId, title: task.title, ...(reason ? { reason } : {}) });
+    const claim = closeExternalClaim(task, "failed", reason ? `force-failed: ${reason}` : "force-failed");
+    if (claim) await this.ctx.registry.updateTask(taskId, { runs: claim });
     try {
       if (task.status === "pending") await this.ctx.registry.transition(taskId, "assigned");
       if (task.status === "assigned") await this.ctx.registry.transition(taskId, "in_progress");

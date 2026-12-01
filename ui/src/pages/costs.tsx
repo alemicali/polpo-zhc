@@ -20,7 +20,7 @@
  */
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Coins, Cpu, Layers, Loader2, Plus, Receipt, Trash2, Wallet } from "lucide-react";
+import { AlertTriangle, Coins, Cpu, Layers, Loader2, Plus, Receipt, Trash2, UserRoundCog, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { useCostBreakdown, useCostBudget, useCostSummary, useCostsByProvider, useExternalCosts } from "@polpo-ai/react";
@@ -512,6 +512,15 @@ export function CostsPage() {
             <Tile icon={Cpu} label="Compute (estimate)" value={`≈ ${costUsd(t.computeEstimateUsd)}`} muted testId="costs-compute"
               sub={summary.computers.length ? `${summary.computers.length} computer(s) · uptime × rate, not in the spend` : "No remote computers"} />
           </div>
+          {/* external agents' workers: what their runs actually cost and the pay-as-you-go equivalent (both in the tiles above, by billing) */}
+          {t.externalWorkers && t.externalWorkers.entries > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="costs-external-workers">
+              <Tile icon={UserRoundCog} label="External workers · actual cost" value={costUsd(t.externalWorkers.actualUsd)} testId="costs-external-actual"
+                sub={`${t.externalWorkers.entries} run(s) by outside workers · ${tokensText(t.externalWorkers.tokens)} tok · as reported (0 on a subscription)`} />
+              <Tile icon={UserRoundCog} label="External workers · pay-as-you-go equivalent" value={`≈ ${costUsd(t.externalWorkers.equivalentUsd)}`} muted testId="costs-external-equivalent"
+                sub="What the same work would cost at API prices (reported by the worker, else the model's list price)" />
+            </div>
+          )}
           {summary.notes.length > 0 && (
             <ul className="list-disc space-y-0.5 pl-5 text-caption text-muted-foreground" data-testid="costs-notes">{summary.notes.map((n) => <li key={n}>{n}</li>)}</ul>
           )}

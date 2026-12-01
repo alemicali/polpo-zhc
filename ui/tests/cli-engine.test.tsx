@@ -96,7 +96,7 @@ test("agent engine: picks Claude Code (CLI) with an account and saves { type: cl
   await act(async () => root.render(<MemoryRouter><AgentEngineCard /></MemoryRouter>));
   await flush();
   const engine = q<HTMLSelectElement>('select[aria-label="Engine"]');
-  expect([...engine.options].map((o) => o.value)).toEqual(["polpo", "cli:claude", "cli:codex"]);
+  expect([...engine.options].map((o) => o.value)).toEqual(["polpo", "cli:claude", "cli:codex", "external"]);
   await act(async () => change(engine, "cli:claude"));
   await act(async () => change(q<HTMLSelectElement>('select[aria-label="CLI account"]'), "ada-claude"));
   expect(q<HTMLElement>('[data-testid="agent-engine-card"]').textContent).toContain("not signed in");

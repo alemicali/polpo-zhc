@@ -14,6 +14,9 @@
  * same path (PATCH /agents/:name { engineProfile }, null clears it). With a profile, the profile's
  * engine replaces the agent's own engine fields at run time: they stay visible, marked not in use.
  * A disabled agent (a migrated clone) takes no new work: shown as a badge.
+ *
+ * "External worker" (engine "external"): Polpo never runs the agent's tasks; an outside worker
+ * claims and completes them through the API (/api/v1/external). Its tasks card shows the claims.
  */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -31,7 +34,7 @@ import { agentEngineInfo, engineInfo } from "@/lib/engine-mark";
 import { ModelWithEngine } from "@/components/shared/model-with-engine";
 import {
   CLI_NAMES, HARNESS_NAMES, harnessesApi, isCliEngine,
-  type AgentCliEngine, type AgentHarnessEngine, type CliAccountView, type CliId, type CliOverview, type HarnessesOverview,
+  type AgentCliEngine, type AgentHarnessEngine, type CliAccountView, type CliOverview, type HarnessesOverview,
   type HarnessSession, type HarnessTestResult,
 } from "@/lib/harnesses-api";
 import { CliSignInDialog } from "@/components/config/cli-accounts-section";
@@ -44,15 +47,15 @@ const selectClass = "h-8 min-w-0 rounded-md border bg-transparent px-2 text-xs";
 
 export function AgentEngineCard() {
   const { state: { agent }, actions: { refetch }, meta: { agentName } } = useAgentDetail();
-  const engine = (agent as { engine?: AgentHarnessEngine | AgentCliEngine }).engine;
+  const engine = (agent as { engine?: AgentHarnessEngine | AgentCliEngine | "external" }).engine;
   const currentCli = isCliEngine(engine) ? engine : undefined;
-  const current = isCliEngine(engine) ? undefined : engine;
+  const current = isCliEngine(engine) || engine === "external" ? undefined : engine;
   const computer = (agent as { defaultComputer?: string }).defaultComputer || "host";
   const [overview, setOverview] = useState<HarnessesOverview | null>(null);
   const [cliData, setCliData] = useState<CliOverview | null>(null);
   const [signIn, setSignIn] = useState<CliAccountView | null>(null);
   const [sessions, setSessions] = useState<HarnessSession[]>([]);
-  const [draft, setDraft] = useState<AgentHarnessEngine | AgentCliEngine | "polpo">(engine ?? "polpo");
+  const [draft, setDraft] = useState<AgentHarnessEngine | AgentCliEngine | "polpo" | "external">(engine ?? "polpo");
   const [saving, setSaving] = useState(false);
   const [test, setTest] = useState<HarnessTestResult | "running" | undefined>();
   const [engines, setEngines] = useState<EnginesView | null>(null);
@@ -69,13 +72,9 @@ export function AgentEngineCard() {
     void harnessesApi.engines().then(setEngines).catch(() => setEngines(null));
   }, [agentName]);
 
-  const enabled = (overview?.harnesses ?? []).filter((h) => h.enabled || h.id === current?.harness);
-  const cliAccounts = cliData?.accounts ?? [];
-  // the CLIs with an account (or the one this agent uses)
-  const clis = (["claude", "codex"] as CliId[]).filter((c) => cliAccounts.some((a) => a.cli === c) || currentCli?.cli === c);
-  // nothing to choose and nothing set: the card stays out of the way
+  // always something to choose: Polpo's engine or an external worker (plus the harnesses, CLIs and profiles set up)
   const profiles = engines?.profiles ?? [];
-  if (!overview || (enabled.length === 0 && clis.length === 0 && !engine && !profiles.length && !profileId)) return null;
+  if (!overview) return null;
   const disabled = !!(agent as { disabled?: boolean }).disabled;
   const selection = (agent as { engineProfile?: unknown }).engineProfile;
 
@@ -92,7 +91,8 @@ export function AgentEngineCard() {
     }
   };
 
-  const harness = draft === "polpo" || isCliEngine(draft) ? undefined : draft;
+  const harness = draft === "polpo" || draft === "external" || isCliEngine(draft) ? undefined : draft;
+  const external = draft === "external";
   const cli = isCliEngine(draft) ? draft : undefined;
   const changed = JSON.stringify(draft) !== JSON.stringify(engine ?? "polpo");
 
@@ -101,9 +101,9 @@ export function AgentEngineCard() {
     try {
       await harnessesApi.setEngine(agentName, draft);
       await refetch();
-      toast.success(draft === "polpo" ? "Runs on Polpo's engine" : isCliEngine(draft) ? `Runs on ${CLI_NAMES[draft.cli]}` : `Runs on ${HARNESS_NAMES[draft.harness]}`);
+      toast.success(draft === "polpo" ? "Runs on Polpo's engine" : draft === "external" ? "An external worker does its tasks" : isCliEngine(draft) ? `Runs on ${CLI_NAMES[draft.cli]}` : `Runs on ${HARNESS_NAMES[draft.harness]}`);
       // check it right away: one tiny model request from the Polpo server, with this agent's key and model
-      if (draft !== "polpo" && !isCliEngine(draft)) {
+      if (draft !== "polpo" && draft !== "external" && !isCliEngine(draft)) {
         setTest("running");
         harnessesApi.test(draft.harness, { agent: agentName }).then(setTest, (e: Error) => setTest({ ok: false, harness: draft.harness, latencyMs: 0, errorKind: "config", error: e.message }));
       } else {
@@ -170,7 +170,7 @@ export function AgentEngineCard() {
             })()}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <EngineFields value={draft} onChange={setDraft} overview={overview} cliData={cliData} computer={computer} saved={engine ?? "polpo"} onSignIn={setSignIn} />
+            <EngineFields value={draft} onChange={setDraft} overview={overview} cliData={cliData} computer={computer} saved={engine ?? "polpo"} onSignIn={setSignIn} allowExternal />
             <Button size="sm" className="h-8 text-xs" disabled={!changed || saving} onClick={() => void save()}>
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save engine
             </Button>
@@ -181,9 +181,18 @@ export function AgentEngineCard() {
               It runs only the work of its account's owner (their tasks, missions, schedules and chats: Anthropic's and OpenAI's terms), with Polpo's tools; its tokens are counted, not billed by Polpo.
             </p>
           )}
+          {external && (
+            <p className="text-muted-foreground" data-testid="agent-external-note">
+              Polpo never runs this agent's tasks: when one is ready (dependencies done, no gate holding it) it waits for an outside worker — a Claude Code subagent, a script, a person —
+              that claims it, does the work and completes it through the API (<span className="font-mono">/api/v1/external</span>, or the polpo_external_* MCP tools) with its result, outcomes and usage.
+              Give the worker a key with the <span className="font-mono">polpo:external</span> scope (Settings → MCP access).
+            </p>
+          )}
           <CliSignInDialog account={signIn} onClose={() => { setSignIn(null); void harnessesApi.cliAccounts().then(setCliData).catch(() => undefined); }} />
           <p className="text-muted-foreground">
-            {harness
+            {external
+              ? "Runs are recorded when the worker completes a task (engine External worker, its tokens, actual cost and pay-as-you-go equivalent). Harnesses are set up in "
+              : harness
               ? `${HARNESS_NAMES[harness.harness]} runs inside this agent's computer (a Daytona v2 computer), with Polpo's tools available to it. Its usage is billed to the credential in `
               : cli ? "CLI accounts are added and signed in under "
               : "Polpo's own engine, with any model of the instance. Harnesses are set up in "}
