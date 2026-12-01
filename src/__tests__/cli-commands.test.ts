@@ -118,15 +118,15 @@ describe("CLI: task operations", () => {
     expect((await o.getStore().getTask(task.id))!.status).toBe("pending");
   });
 
-  test("task kill — kills running task (marks as failed)", async () => {
+  test("task kill — kills running task (marks as cancelled, not failed)", async () => {
     const task = await o.addTask({
       title: "kill-me",
       description: "test kill",
       assignTo: "agent-1",
     });
-    // Task starts as pending — killTask transitions it through to failed
+    // Task starts as pending — killTask transitions it through to cancelled
     await o.killTask(task.id);
-    expect((await o.getStore().getTask(task.id))!.status).toBe("failed");
+    expect((await o.getStore().getTask(task.id))!.status).toBe("cancelled");
   });
 });
 

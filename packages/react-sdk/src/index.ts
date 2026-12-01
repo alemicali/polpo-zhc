@@ -227,6 +227,7 @@ export type {
   TaskEngineOverride,
   TaskEngineEffort,
   TaskPause,
+  TaskCancellation,
   TaskRateLimit,
   TaskQueueReason,
   TaskQueueFullComputer,

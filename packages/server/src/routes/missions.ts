@@ -217,8 +217,11 @@ const abortMissionRoute = createRoute({
   path: "/{missionId}/abort",
   tags: ["Missions"],
   summary: "Abort mission",
+  description: "Cancel the mission and its unfinished tasks: their runs are stopped and they become `cancelled` (not `failed`), "
+    + "with who, when and the optional reason (`cancellation`). `aborted` is how many tasks were cancelled.",
   request: {
     params: z.object({ missionId: z.string() }),
+    body: { required: false, content: { "application/json": { schema: z.object({ reason: z.string().trim().max(2_000).optional() }) } } },
   },
   responses: {
     200: {
@@ -405,7 +408,7 @@ export function missionRoutes(getDeps: () => {
   deleteMission: (id: string) => Promise<boolean>;
   executeMission: (id: string) => Promise<any>;
   resumeMission: (id: string, opts?: any) => Promise<any>;
-  abortGroup: (group: string, missionId?: string) => Promise<number>;
+  abortGroup: (group: string, missionId?: string, opts?: { reason?: string }) => Promise<number>;
   getActiveCheckpoints: () => any;
   resumeCheckpointByMissionId: (missionId: string, checkpointName: string) => Promise<boolean>;
   getActiveDelays: () => any;
@@ -630,7 +633,9 @@ export function missionRoutes(getDeps: () => {
     if (!mission) {
       return c.json({ ok: false, error: "Mission not found", code: "NOT_FOUND" }, 404);
     }
-    const count = await deps.abortGroup(mission.name, missionId);
+    const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+    const reason = typeof body?.reason === "string" ? body.reason.trim().slice(0, 2_000) : undefined;
+    const count = await deps.abortGroup(mission.name, missionId, reason ? { reason } : undefined);
     return c.json({ ok: true, data: { aborted: count } }, 200);
   });
 

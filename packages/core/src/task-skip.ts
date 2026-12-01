@@ -74,14 +74,17 @@ export function taskSkipLabel(s: TaskSkip): string {
 
 /**
  * Status counts that keep "not reached" tasks apart from done ones: `done` counts only the tasks
- * that really ran, `notReached` the skipped ones; `total` is every task.
+ * that really ran, `notReached` the skipped ones; `cancelled` (stopped on purpose) apart from
+ * `failed`; `total` is every task.
  */
-export function countTaskOutcomes<T extends { status: string; result?: { stdout?: string; skipped?: unknown } | null }>(tasks: readonly T[]): { total: number; done: number; failed: number; notReached: number; active: number } {
-  let done = 0, failed = 0, notReached = 0, active = 0;
+export function countTaskOutcomes<T extends { status: string; result?: { stdout?: string; skipped?: unknown } | null }>(tasks: readonly T[]): { total: number; done: number; failed: number; cancelled: number; notReached: number; active: number } {
+  let done = 0, failed = 0, cancelled = 0, notReached = 0, active = 0;
   for (const t of tasks) {
     if (t.status === "done") { if (taskSkip(t)) notReached++; else done++; }
     else if (t.status === "failed") failed++;
+    // stopped on purpose: not a failure, not active
+    else if (t.status === "cancelled") cancelled++;
     else if (t.status !== "pending" && t.status !== "draft") active++;
   }
-  return { total: tasks.length, done, failed, notReached, active };
+  return { total: tasks.length, done, failed, cancelled, notReached, active };
 }

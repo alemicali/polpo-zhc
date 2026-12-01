@@ -240,7 +240,7 @@ describe("hard takeover → paused task → resumed", () => {
     const { taskId, runId, requestId } = await runningTaskWithHardRequest();
     await runEnds(runId);
     await orchestrator.killTask(taskId);
-    expect((await store.getTask(taskId))!.status).toBe("failed");
+    expect((await store.getTask(taskId))!.status).toBe("cancelled");
     expect(service.store.request(requestId)?.status).toBe("cancelled");
   });
 });

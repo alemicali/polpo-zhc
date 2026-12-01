@@ -1,3 +1,4 @@
+import { isTerminalTaskStatus } from "./state-machine.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { Task, EscalationPolicy, EscalationLevel } from "./types.js";
 
@@ -275,7 +276,7 @@ export class EscalationManager {
     const task = await this.ctx.registry.getTask(taskId);
     if (!task) return;
 
-    if (task.status !== "done" && task.status !== "failed" && task.status !== "awaiting_approval") {
+    if (!isTerminalTaskStatus(task.status) && task.status !== "awaiting_approval") {
       await this.ctx.registry.unsafeSetStatus(taskId, "failed", "escalation exhausted");
     }
   }

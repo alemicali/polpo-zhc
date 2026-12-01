@@ -40,6 +40,8 @@ export interface CardTaskRef {
   rateLimit?: { retryAt: string; provider: string; retries: number; maxRetries: number };
   /** Pending and ready, waiting for a free slot: its agent's (agent), its computer's (computer) or the instance's cap. */
   queue?: { reason: "agent" | "computer" | "instance"; agent: string; computer?: string; running: number; max: number; message: string };
+  /** Cancelled (status "cancelled", stopped on purpose — not a failure): who, when, why. */
+  cancellation?: { at: string; by?: string; reason?: string; cause: string };
 }
 
 export interface TaskCard {
@@ -131,6 +133,7 @@ type InTask = {
   toolScopeStale?: string[];
   engineOverride?: TaskEngineOverride;
   pause?: { at: string; by?: string; reason?: string; takeover?: { requestId: string; computerId: string } };
+  cancellation?: { at: string; by?: string; reason?: string; cause: string };
   rateLimit?: TaskRateLimit;
   queue?: { reason: "agent" | "computer" | "instance"; agent: string; computer?: string; running: number; max: number; message: string };
   /** GET /tasks/:id: every run's cost in all (it recovers runs dropped past the latest 20). */
@@ -161,6 +164,12 @@ const ref = (t: InTask): CardTaskRef => {
       queue: {
         reason: t.queue.reason, agent: t.queue.agent, ...(t.queue.computer ? { computer: t.queue.computer } : {}),
         running: t.queue.running, max: t.queue.max, message: t.queue.message,
+      },
+    } : {}),
+    ...(t.status === "cancelled" && t.cancellation ? {
+      cancellation: {
+        at: t.cancellation.at, cause: t.cancellation.cause,
+        ...(t.cancellation.by ? { by: t.cancellation.by } : {}), ...(t.cancellation.reason ? { reason: t.cancellation.reason } : {}),
       },
     } : {}),
   };

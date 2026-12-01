@@ -61,7 +61,9 @@ export function statusTabCounts(counts: TaskFacets | null): Record<StatusTab, nu
     in_progress: n("in_progress"),
     review: n("review"),
     done: n("done") - counts.notReached,
+    // real execution errors only: cancelled tasks (stopped on purpose) have their own tab
     failed: n("failed"),
+    cancelled: n("cancelled"),
     pending: n("pending") + n("assigned"),
     paused: n("paused"),
     not_reached: counts.notReached,
@@ -122,6 +124,7 @@ const statusOrder: Record<TaskStatus, number> = {
   draft: 5,
   failed: 6,
   done: 7,
+  cancelled: 8,
 };
 
 function sortTasks(tasks: Task[], key: SortKey): Task[] {
@@ -427,7 +430,7 @@ export function useTasksPageState() {
   const handleKill = useCallback(async (id: string) => {
     try {
       await client.killTask(id);
-      toast.success("Task killed");
+      toast.success("Task stopped: cancelled, not failed");
       refetch();
     } catch (e) {
       toast.error((e as Error).message);

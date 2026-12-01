@@ -1,6 +1,7 @@
 import type { MissionStatus, TaskStatus } from "@polpo-ai/react";
 import {
   AlertTriangle,
+  Ban,
   Calendar,
   CheckCircle2,
   CircleDashed,
@@ -20,7 +21,8 @@ import type { LucideIcon } from "lucide-react";
 // The one place where task, phase and mission states get their colours. Everything comes from the
 // look's tokens (index.css / Configuration → Appearance): done → success, failed → destructive,
 // review / awaiting → warning, running → status-running, queued → status-queued,
-// assigned → status-assigned. Purely categorical accents (fix / clarification phases, recurring
+// assigned → status-assigned, cancelled → status-cancelled (neutral: stopped on purpose, never the
+// failed colour). Purely categorical accents (fix / clarification phases, recurring
 // missions) use the chart palette.
 
 /** Class names for one tone: text colour, tinted background, border, solid dot / bar, and a raw CSS colour for charts, SVG strokes and inline styles. */
@@ -45,6 +47,7 @@ export type Tone =
   | "running"
   | "queued"
   | "assigned"
+  | "cancelled"
   | "muted"
   | "primary"
   | "chart-1"
@@ -61,6 +64,7 @@ export const tones: Record<Tone, ToneClasses> = {
   running:     { color: "text-status-running",   bg: "bg-status-running/10",   border: "border-status-running/40",   dot: "bg-status-running",   css: "var(--status-running)" },
   queued:      { color: "text-status-queued",    bg: "bg-status-queued/10",    border: "border-status-queued/40",    dot: "bg-status-queued",    css: "var(--status-queued)" },
   assigned:    { color: "text-status-assigned",  bg: "bg-status-assigned/10",  border: "border-status-assigned/40",  dot: "bg-status-assigned",  css: "var(--status-assigned)" },
+  cancelled:   { color: "text-status-cancelled", bg: "bg-status-cancelled/10", border: "border-status-cancelled/40", dot: "bg-status-cancelled", css: "var(--status-cancelled)" },
   muted:       { color: "text-muted-foreground", bg: "bg-muted-foreground/10", border: "border-muted-foreground/40", dot: "bg-muted-foreground", css: "var(--muted-foreground)" },
   primary:     { color: "text-primary",          bg: "bg-primary/10",          border: "border-primary/40",          dot: "bg-primary",          css: "var(--primary)" },
   "chart-1":   { color: "text-chart-1",          bg: "bg-chart-1/10",          border: "border-chart-1/40",          dot: "bg-chart-1",          css: "var(--chart-1)" },
@@ -94,6 +98,8 @@ export const taskStatusStyles: Record<TaskStatus, TaskStatusStyle> = {
   done:              style("success",     { icon: CheckCircle2,  label: "Done",              short: "Done" }),
   failed:            style("destructive", { icon: AlertTriangle, label: "Failed",            short: "Failed" }),
   paused:            style("warning",     { icon: Pause,         label: "Paused",            short: "Paused" }),
+  // stopped on purpose (killed, mission aborted, dependency cancelled): finished, not a failure
+  cancelled:         style("cancelled",   { icon: Ban,           label: "Cancelled",         short: "Cancelled" }),
 };
 
 /**

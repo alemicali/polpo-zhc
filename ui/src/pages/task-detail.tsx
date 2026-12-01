@@ -93,6 +93,7 @@ import { TaskEngineControl } from "@/components/tasks/task-engine";
 import { TaskPauseControl, TaskPausedBanner } from "@/components/tasks/task-pause";
 import { TaskRateLimitBanner } from "@/components/tasks/task-rate-limit";
 import { TaskQueueBanner } from "@/components/tasks/task-queue";
+import { TaskCancelledBanner } from "@/components/tasks/task-cancelled";
 import { TaskChatView } from "@/components/tasks/task-chat-view";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { groupActivityRuns, type ActivityRunGroup } from "@/lib/task-transcript";
@@ -963,7 +964,7 @@ export function TaskDetailPage() {
               {actionPending === "Queued" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Zap className="h-3.5 w-3.5 mr-1.5" />} Queue
             </Button>
           )}
-          {task.status === "failed" && (
+          {(task.status === "failed" || task.status === "cancelled") && (
             <Button variant="outline" size="sm" disabled={!!actionPending} onClick={() => handleAction(retryTask, "Retried")}>
               {actionPending === "Retried" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5 mr-1.5" />} Retry
             </Button>
@@ -982,7 +983,7 @@ export function TaskDetailPage() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {(["pending", "assigned", "in_progress", "review", "done", "failed"] as TaskStatus[])
+              {(["pending", "assigned", "in_progress", "review", "done", "failed", "cancelled"] as TaskStatus[])
                 .filter(s => s !== task.status)
                 .map(s => (
                   <DropdownMenuItem
@@ -1012,6 +1013,7 @@ export function TaskDetailPage() {
       <TaskPausedBanner task={task} className="shrink-0" />
       <TaskRateLimitBanner task={task} className="shrink-0" />
       <TaskQueueBanner task={task} className="shrink-0" />
+      <TaskCancelledBanner task={task} className="shrink-0" />
 
       {/* Content — tabs: Assessment (conditional) | Details | Execution | Rules */}
       <Tabs value={activeTab} onValueChange={setTab} className="flex flex-col flex-1 min-h-0">

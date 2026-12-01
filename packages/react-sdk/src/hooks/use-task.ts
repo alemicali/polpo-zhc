@@ -11,7 +11,8 @@ export interface UseTaskReturn {
   /** Set (effort and/or model over the agent's) or clear (null) the task's engine override. */
   setEngineOverride: (engineOverride: TaskEngineOverride | null) => Promise<Task>;
   deleteTask: () => Promise<void>;
-  killTask: () => Promise<void>;
+  /** Stop it for good: cancelled (not failed), with the optional reason. */
+  killTask: (reason?: string) => Promise<void>;
   /** Pause it (pending, assigned or running): a running one's run stops and continues on resume. */
   pauseTask: (reason?: string) => Promise<void>;
   /** Resume it (paused), with an optional message for its agent. */
@@ -79,8 +80,9 @@ export function useTask(taskId: string): UseTaskReturn {
     await client.deleteTask(taskId);
   }, [client, taskId]);
 
-  const killTask = useCallback(async () => {
-    await client.killTask(taskId);
+  // the task is cancelled (not failed); the optional reason is recorded on it
+  const killTask = useCallback(async (reason?: string) => {
+    await client.killTask(taskId, reason?.trim() ? { reason: reason.trim() } : {});
   }, [client, taskId]);
 
   const pauseTask = useCallback(async (reason?: string) => {

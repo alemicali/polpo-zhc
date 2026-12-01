@@ -304,9 +304,9 @@ describe("tasks", () => {
     expect(f.calls.at(-1)!.body).toEqual({ toolScope: null });
   });
 
-  it("retries only failed tasks", async () => {
+  it("retries only failed or cancelled tasks", async () => {
     const f = fakeInstance();
-    expect(await call(deps(f), "polpo_task_retry", { id: "t2" })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/only failed tasks/) }] });
+    expect(await call(deps(f), "polpo_task_retry", { id: "t2" })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/only failed or cancelled tasks/) }] });
     expect((await call(deps(f), "polpo_task_retry", { id: "t3" })).structuredContent).toEqual({ id: "t3", status: "pending" });
   });
 
@@ -315,7 +315,7 @@ describe("tasks", () => {
     const unconfirmed = await call(deps(f), "polpo_task_kill", { id: "t2" });
     expect(unconfirmed).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/confirm: true/) }] });
     expect(f.calls.some((c) => c.path.endsWith("/kill"))).toBe(false);
-    expect((await call(deps(f), "polpo_task_kill", { id: "t2", confirm: true })).structuredContent).toEqual({ id: "t2", killed: true, previous_status: "in_progress" });
+    expect((await call(deps(f), "polpo_task_kill", { id: "t2", confirm: true })).structuredContent).toEqual({ id: "t2", killed: true, status: "cancelled", previous_status: "in_progress" });
     expect(await call(deps(f), "polpo_task_kill", { id: "t1", confirm: true })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/already done/) }] });
   });
 

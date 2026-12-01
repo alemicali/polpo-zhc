@@ -341,7 +341,7 @@ describe("tasks, missions and configuration on a real instance", () => {
     expect((await tool("polpo_tasks_list", { text: "inbox" })).structuredContent.items.map((t: { id: string }) => t.id)).toContain(id);
     expect((await tool("polpo_task_kill", { id })).isError).toBe(true);
     expect((await tool("polpo_task_kill", { id, confirm: true })).structuredContent).toMatchObject({ id, killed: true });
-    expect((await tool("polpo_task_get", { id })).structuredContent.task.status).toBe("failed");
+    expect((await tool("polpo_task_get", { id })).structuredContent.task.status).toBe("cancelled");
   });
 
   it("creates a mission from a plan, reads it and aborts it with confirm", async () => {

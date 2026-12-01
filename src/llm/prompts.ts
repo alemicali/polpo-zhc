@@ -634,6 +634,8 @@ export async function buildChatSystemPrompt(
     `  createdSince for tasks created in that window) — never guess dates from ids or titles. "Why did they fail?" → list_tasks`,
     `  status="failed" (plus updatedSince): each failed line already says why (the labelled reason, whether it was retried); call`,
     `  get_task only for one task's full details.`,
+    `  "cancelled" is not "failed": a cancelled task was stopped on purpose (killed, its mission aborted, or a task it depends on`,
+    `  was cancelled). Never count cancelled tasks as failures; "show cancelled tasks" → list_tasks with status="cancelled".`,
     `- get_logs: View agent work sessions. Two modes: (1) no sessionId → list all sessions,`,
     `  (2) with sessionId → get detailed entries (tool calls, files, timestamps).`,
     `  Use when user asks "what did the agent do?", "show me what happened", "show me the log".`,

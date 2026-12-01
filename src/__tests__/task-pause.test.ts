@@ -349,7 +349,7 @@ describe("pausing a task", () => {
     await expect(orchestrator.pauseTask(task.id)).rejects.toThrow(/already paused/);
     await expect(orchestrator.pauseTask("nope")).rejects.toThrow(/Task not found/);
     expect(await orchestrator.killTask(task.id)).toBe(true);
-    expect(await statusOf(task.id)).toBe("failed");
+    expect(await statusOf(task.id)).toBe("cancelled");
     await expect(orchestrator.pauseTask(task.id)).rejects.toThrow(/only pending, assigned or in-progress/);
   });
 

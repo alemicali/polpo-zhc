@@ -19,10 +19,10 @@ import {
   type McpDeps, type Register,
 } from "./kit.js";
 
-export const TASK_STATUSES = ["draft", "pending", "awaiting_approval", "assigned", "in_progress", "review", "done", "failed", "paused"] as const;
+export const TASK_STATUSES = ["draft", "pending", "awaiting_approval", "assigned", "in_progress", "review", "done", "failed", "paused", "cancelled"] as const;
 type TaskStatus = (typeof TASK_STATUSES)[number];
 /** Where a task waits for someone or is finished: what polpo_task_wait waits for by default. */
-const SETTLED: TaskStatus[] = ["done", "failed", "review", "awaiting_approval", "paused"];
+const SETTLED: TaskStatus[] = ["done", "failed", "cancelled", "review", "awaiting_approval", "paused"];
 
 export const notReachedShape = z.object({ node: z.string(), branch: z.string().nullable(), answer: z.string().optional(), confidence: z.number().optional() }).passthrough()
   .describe("A mission decision node took another branch: the task was closed (status done) without running. Not reached is not done: never count it as work that ran");
@@ -52,6 +52,16 @@ export const pauseShape = z.object({
   takeover: z.object({ requestId: z.string(), computerId: z.string() }).optional(), resumedAt: z.string().optional(), resumedBy: z.string().optional(),
 }).passthrough().describe("Paused: why, who paused it and when; runId: the run it stopped (resuming continues it); takeover: a blocking computer takeover nobody took paused it (completing the takeover resumes it)");
 
+export const cancellationShape = z.object({
+  at: z.string(), by: z.string().optional(), reason: z.string().optional(), cause: z.string(), from: z.string(), dependencyId: z.string().optional(),
+}).passthrough().describe("Cancelled (stopped on purpose, not a failure): who and when, why; cause: kill (a person stopped it), mission_abort (its mission was aborted) or dependency (dependencyId, a task it depends on, was cancelled). polpo_task_retry runs it again");
+
+/** " · cancelled by X: reason" for a cancelled task. */
+export const cancellationText = (t: { status?: string; cancellation?: { by?: string; reason?: string; cause?: string; at?: string } }) =>
+  t.status === "cancelled" && t.cancellation
+    ? `cancelled${t.cancellation.by ? ` by ${t.cancellation.by}` : ""}${t.cancellation.at ? ` at ${t.cancellation.at}` : ""}${t.cancellation.reason ? `: ${t.cancellation.reason}` : ""} (not a failure)`
+    : "";
+
 export const taskSummary = z.object({
   id: z.string(), title: z.string(), status: z.string(), assignTo: z.string().optional(),
   group: z.string().optional(), missionId: z.string().optional(), createdAt: z.string().optional(), updatedAt: z.string().optional(),
@@ -64,6 +74,7 @@ export const taskSummary = z.object({
   pause: pauseShape.optional(),
   rate_limit: rateLimitShape.optional(),
   queue: queueShape.optional(),
+  cancellation: cancellationShape.optional(),
 }).passthrough();
 
 /** Aggregates of every task matching a list's filters (server side, not the page). */
@@ -79,7 +90,7 @@ export const taskCountsShape = z.object({
 export function taskCountsLine(c: Pick<TaskFacets, "total" | "byStatus" | "notReached">): string {
   const n = (k: string) => c.byStatus[k] ?? 0;
   const parts = [
-    [n("in_progress"), "running"], [n("review"), "in review"], [n("done") - c.notReached, "done"], [n("failed"), "failed"],
+    [n("in_progress"), "running"], [n("review"), "in review"], [n("done") - c.notReached, "done"], [n("failed"), "failed"], [n("cancelled"), "cancelled"],
     [n("pending") + n("assigned"), "queued"], [n("paused"), "paused"], [n("awaiting_approval"), "awaiting approval"], [n("draft"), "draft"],
     [c.notReached, "not reached"],
   ].filter(([v]) => (v as number) > 0).map(([v, label]) => `${v} ${label}`);
@@ -100,6 +111,8 @@ type TaskRow = {
   rateLimit?: TaskRateLimit;
   /** Pending and ready, waiting for a free slot (agent, computer or instance cap). */
   queue?: TaskQueueReason;
+  /** Cancelled (stopped on purpose, not a failure): who, when, why. */
+  cancellation?: { at: string; by?: string; reason?: string; cause: string; from?: string; dependencyId?: string };
 };
 type FullTask = TaskRow & {
   description?: string; dependsOn?: string[]; retries?: number; maxRetries?: number;
@@ -121,6 +134,8 @@ type FullTask = TaskRow & {
   toolScopeStale?: string[];
   /** The current pause (status paused) or the last one (resumedAt). */
   pause?: { at: string; by?: string; reason?: string; from: string; runId?: string; takeover?: { requestId: string; computerId: string }; resumedAt?: string; resumedBy?: string };
+  /** The current cancellation (status cancelled) or the last one. */
+  cancellation?: { at: string; by?: string; reason?: string; cause: string; from: string; dependencyId?: string };
   /** The approval gates it met and how they were resolved (GET /tasks/:id), oldest first. */
   approvals?: Array<{ requestId: string; gateName: string; status: string; note?: string; resolvedBy?: string; requestedAt?: string; resolvedAt?: string }>;
 };
@@ -245,6 +260,7 @@ export const taskLine = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknow
   + `${t.failure ? ` · failed: ${short(t.failure.reason, 160)}${t.failure.retryable ? "" : " (not retried)"}` : ""}`
   + `${rateLimitText(t) ? ` · ${rateLimitText(t)}` : ""}`
   + `${queueText(t) ? ` · ${queueText(t)}` : ""}`
+  + `${cancellationText(t) ? ` · ${short(cancellationText(t), 200)}` : ""}`
   + `${notReachedOf(t) ? ` · ${taskSkipLabel(notReachedOf(t)!)}` : ""}`;
 
 /** A row's failure: the API's (slim lists, GET /tasks/:id), else from its result. */
@@ -271,6 +287,7 @@ const summarize = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) =
     ...(skip ? { not_reached: skip } : {}),
     ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
     ...(queueText(t) ? { queue: t.queue } : {}),
+    ...(t.status === "cancelled" && t.cancellation ? { cancellation: t.cancellation } : {}),
   };
 };
 
@@ -409,6 +426,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(failure ? [`failed: ${describeTaskFailure(failure)}`] : []),
       ...(rateLimitText(t) ? [`${rateLimitText(t)}${t.rateLimit!.message ? ` — ${short(t.rateLimit!.message, 300)}` : ""}`] : []),
       ...(queueText(t) ? [`${queueText(t)} — it starts by itself when a slot frees`] : []),
+      ...(cancellationText(t) ? [`${cancellationText(t)} · polpo_task_retry runs it again`] : []),
       ...(t.requestedBy ? [`for: ${t.requestedBy}`] : []),
       ...(t.origin ? [`started by trigger ${t.origin.triggerName ?? t.origin.triggerId} [${t.origin.triggerId}], delivery ${t.origin.deliveryId} (polpo_trigger_deliveries)`] : []),
       ...(t.toolScope ? [`tools: ${describeTaskToolScope(t.toolScope)}${t.toolScopeStale?.length ? ` · stale: ${t.toolScopeStale.join("; ")}` : ""}`] : []),
@@ -433,6 +451,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(skip ? { not_reached: skip } : {}),
       ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
       ...(queueText(t) ? { queue: t.queue } : {}),
+      ...(t.status === "cancelled" && t.cancellation ? { cancellation: t.cancellation } : {}),
       ...(dependencies.length ? { dependencies } : {}),
       runs: (t.runs ?? []) as unknown as Array<Record<string, unknown>>,
       ...(t.runs?.length ? { cost: cost as unknown as Record<string, unknown> } : {}),
@@ -557,15 +576,16 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
 
   tool("tasks", "polpo_task_retry", {
     title: "Retry a task",
-    description: "Run a failed task again (it goes back to pending and an agent picks it up). Only failed tasks can be retried; "
+    description: "Run a failed or cancelled task again (it goes back to pending and an agent picks it up). Only failed or cancelled tasks "
+      + "can be retried (a cancelled one is not counted as a retry; one of an aborted mission reopens the mission); "
       + "change the description or agent first with polpo_task_update if the failure needs it.",
-    inputSchema: { id: z.string().min(1).describe("The failed task's id") },
+    inputSchema: { id: z.string().min(1).describe("The failed or cancelled task's id") },
     outputSchema: { id: z.string(), status: z.string() },
     annotations: WRITE,
   }, async ({ id }) => {
     const t = await loadTask(deps, id);
     if (!t.ok) return t.status === 404 ? notFound(id) : apiError(t, `Reading task ${id}`);
-    if (t.task.status !== "failed") return fail(`Task ${id} is ${t.task.status}: only failed tasks can be retried${t.task.status === "in_progress" ? " (polpo_task_direct steers a running one)" : ""}.`);
+    if (t.task.status !== "failed" && t.task.status !== "cancelled") return fail(`Task ${id} is ${t.task.status}: only failed or cancelled tasks can be retried${t.task.status === "in_progress" ? " (polpo_task_direct steers a running one)" : ""}.`);
     const r = await apiSend(deps, "POST", `/tasks/${enc(id)}/retry`);
     if (!r.ok) return apiError(r, `Retrying ${id}`);
     return ok(`Task ${id} is pending again: follow it with polpo_task_wait.`, { id, status: "pending" });
@@ -573,22 +593,24 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
 
   tool("tasks", "polpo_task_kill", {
     title: "Stop a task",
-    description: "Stop a running or waiting task: its agent's run is ended and the task fails. It cannot be undone (polpo_task_retry starts it over). "
-      + "Needs confirm: true after the person agreed.",
+    description: "Stop a running or waiting task for good: its agent's run is ended and the task is cancelled (status cancelled, not failed: "
+      + "it was stopped on purpose; tasks that depend on it are cancelled too). Who stopped it, when and the reason are recorded. "
+      + "polpo_task_retry starts it over. Needs confirm: true after the person agreed.",
     inputSchema: {
       id: z.string().min(1).describe("The task's id"),
+      reason: z.string().max(2000).optional().describe("Why it is stopped (recorded on the task)"),
       confirm: confirmParam("stop the task"),
     },
-    outputSchema: { id: z.string(), killed: z.boolean(), previous_status: z.string() },
+    outputSchema: { id: z.string(), killed: z.boolean(), status: z.string().optional(), previous_status: z.string() },
     annotations: DESTRUCTIVE,
-  }, async ({ id, confirm }) => {
+  }, async ({ id, reason, confirm }) => {
     const t = await loadTask(deps, id);
     if (!t.ok) return t.status === 404 ? notFound(id) : apiError(t, `Reading task ${id}`);
-    if (t.task.status === "done" || t.task.status === "failed") return fail(`Task ${id} is already ${t.task.status}: there is nothing to stop.`);
-    if (confirm !== true) return fail(`Stopping "${t.task.title}" (${t.task.status}, ${t.task.assignTo}) ends its run and fails it: ask the person, then call again with confirm: true.`);
-    const r = await apiSend(deps, "POST", `/tasks/${enc(id)}/kill`);
+    if (t.task.status === "done" || t.task.status === "failed" || t.task.status === "cancelled") return fail(`Task ${id} is already ${t.task.status}: there is nothing to stop.`);
+    if (confirm !== true) return fail(`Stopping "${t.task.title}" (${t.task.status}, ${t.task.assignTo}) ends its run and cancels it: ask the person, then call again with confirm: true.`);
+    const r = await apiSend(deps, "POST", `/tasks/${enc(id)}/kill`, { ...(reason?.trim() ? { reason: reason.trim() } : {}) });
     if (!r.ok) return apiError(r, `Stopping ${id}`);
-    return ok(`Stopped task ${id} (was ${t.task.status}).`, { id, killed: true, previous_status: t.task.status });
+    return ok(`Stopped task ${id} (was ${t.task.status}): it is cancelled, not failed.`, { id, killed: true, status: "cancelled", previous_status: t.task.status });
   });
 
   tool("tasks", "polpo_task_pause", {
@@ -700,7 +722,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       + `(at most ${MAX_WAIT_SECONDS} s), then return its state. If it timed out, call again to keep waiting. Sends progress notifications when the client asks.`,
     inputSchema: {
       id: z.string().min(1).describe("The task's id"),
-      until: z.array(z.enum(TASK_STATUSES)).min(1).optional().describe("Statuses to wait for (default done, failed, review, awaiting_approval)"),
+      until: z.array(z.enum(TASK_STATUSES)).min(1).optional().describe("Statuses to wait for (default done, failed, cancelled, review, awaiting_approval, paused)"),
       timeout_seconds: z.number().int().min(1).max(MAX_WAIT_SECONDS).optional().describe(`How long to wait at most (default 30, max ${MAX_WAIT_SECONDS})`),
     },
     outputSchema: { task: taskSummary, reached: z.boolean(), timed_out: z.boolean(), waited_seconds: z.number() },

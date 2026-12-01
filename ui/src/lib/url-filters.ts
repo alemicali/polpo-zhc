@@ -57,10 +57,10 @@ export function writeTimeFilterParams(params: URLSearchParams, filter: TimeFilte
 // ── Tasks: status ──
 
 /** The Tasks list's status tabs: every one is a server-side filter, counted by the server. */
-export type StatusTab = "all" | "in_progress" | "review" | "done" | "failed" | "pending" | "paused" | "not_reached";
+export type StatusTab = "all" | "in_progress" | "review" | "done" | "failed" | "cancelled" | "pending" | "paused" | "not_reached";
 
 export const TASK_STATUSES: readonly TaskStatus[] = [
-  "draft", "pending", "awaiting_approval", "assigned", "in_progress", "review", "paused", "done", "failed",
+  "draft", "pending", "awaiting_approval", "assigned", "in_progress", "review", "paused", "done", "failed", "cancelled",
 ];
 
 /** The task statuses each tab lists (not_reached and all are not a status set). */
@@ -68,7 +68,9 @@ const TAB_STATUSES: Partial<Record<StatusTab, readonly TaskStatus[]>> = {
   in_progress: ["in_progress"],
   review: ["review"],
   done: ["done"],
+  // real execution errors only: cancelled tasks have their own tab
   failed: ["failed"],
+  cancelled: ["cancelled"],
   pending: ["pending", "assigned"],
   paused: ["paused"],
 };

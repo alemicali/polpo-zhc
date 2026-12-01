@@ -117,6 +117,23 @@ describe.each(DIALECTS)("%s", (dialect) => {
       expect((await stores.taskStore.getTask(task.id))!.engineOverride).toBeUndefined();
     });
 
+    it("keeps a task's cancellation (who, when, why), lists it under status cancelled, and retries it to pending", async () => {
+      const task = await stores.taskStore.addTask({
+        title: "Abort me", description: "x", assignTo: "kimi", dependsOn: [], maxRetries: 2, expectations: [], metrics: [],
+      });
+      const cancellation = { at: "2026-12-01T10:00:00.000Z", by: "anna@acme.com", reason: "Mission aborted", cause: "mission_abort" as const, from: "pending" as const };
+      await stores.taskStore.updateTask(task.id, { cancellation });
+      await stores.taskStore.transition(task.id, "cancelled");
+      const got = (await stores.taskStore.getTask(task.id))!;
+      expect(got.status).toBe("cancelled");
+      expect(got.cancellation).toEqual(cancellation);
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.cancellation).toEqual(cancellation);
+      // a retry from cancelled is not counted as a retry (it did not fail)
+      const retried = await stores.taskStore.transition(task.id, "pending");
+      expect(retried.retries).toBe(0);
+      expect((await stores.taskStore.getTask(task.id))!.retries).toBe(0);
+    });
+
     it("keeps a task's rate-limit wait (retryAt survives a restart), and clears it", async () => {
       const task = await stores.taskStore.addTask({
         title: "Upload", description: "x", assignTo: "kimi", dependsOn: [], maxRetries: 2, expectations: [], metrics: [],

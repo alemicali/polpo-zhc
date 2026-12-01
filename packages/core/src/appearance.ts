@@ -116,6 +116,7 @@ export const APPEARANCE_TOKENS = {
   statusRunning: { css: "--status-running", group: "status", kind: "color" },
   statusQueued: { css: "--status-queued", group: "status", kind: "color" },
   statusAssigned: { css: "--status-assigned", group: "status", kind: "color" },
+  statusCancelled: { css: "--status-cancelled", group: "status", kind: "color" },
   fontFamily: { css: "--app-font-family", group: "typography", kind: "font" },
   headingFont: { css: "--app-heading-font", group: "typography", kind: "font" },
   monoFont: { css: "--app-mono-font", group: "typography", kind: "font" },

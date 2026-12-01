@@ -7,6 +7,7 @@
  * chain should be failed.
  */
 
+import { isTerminalTaskStatus } from "@polpo-ai/core/state-machine";
 import type { Task, ModelConfig } from "./types.js";
 import type { Orchestrator } from "./orchestrator.js";
 import { queryOrchestratorText } from "../llm/query.js";
@@ -380,7 +381,7 @@ async function forceFailTask(orchestrator: Orchestrator, taskId: string): Promis
   const store = orchestrator.getStore();
   try {
     const task = await store.getTask(taskId);
-    if (!task || task.status === "done" || task.status === "failed") return;
+    if (!task || isTerminalTaskStatus(task.status)) return;
     orchestrator.emit("task:force-failed", { taskId, title: task.title, reason: "deadlock unresolvable" });
     // Walk through state machine to reach failed
     if (task.status === "pending") await store.transition(taskId, "assigned");

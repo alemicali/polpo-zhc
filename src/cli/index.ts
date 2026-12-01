@@ -126,6 +126,10 @@ function wireConsoleEvents(orchestrator: Orchestrator): void {
     } else if (to === "done") {
       const ts = new Date().toLocaleTimeString();
       console.log(chalk.dim(`[${ts}]`) + ` ${chalk.green(`[${taskId}] DONE — ${task.title}`)}`);
+    } else if (to === "cancelled") {
+      const ts = new Date().toLocaleTimeString();
+      const why = task.cancellation?.reason ? ` (${task.cancellation.reason})` : "";
+      console.log(chalk.dim(`[${ts}]`) + ` ${chalk.gray(`[${taskId}] CANCELLED — ${task.title}${why}`)}`);
     }
   });
 
@@ -413,6 +417,7 @@ program
           case "done":              return chalk.green("●");
           case "failed":            return chalk.red("✗");
           case "paused":            return chalk.yellow("⏸");
+          case "cancelled":         return chalk.gray("⊘");
         }
       };
 
@@ -427,6 +432,7 @@ program
           case "done":              return chalk.green("DONE      ");
           case "failed":            return chalk.red.bold("FAILED    ");
           case "paused":            return chalk.yellow("PAUSED    ");
+          case "cancelled":         return chalk.gray("CANCELLED ");
         }
       };
 

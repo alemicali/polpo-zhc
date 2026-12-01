@@ -218,6 +218,7 @@ export function appearanceKit() {
     statusRunning: ["--status-running", "status", "color"],
     statusQueued: ["--status-queued", "status", "color"],
     statusAssigned: ["--status-assigned", "status", "color"],
+    statusCancelled: ["--status-cancelled", "status", "color"],
     fontFamily: ["--app-font-family", "typography", "font"],
     headingFont: ["--app-heading-font", "typography", "font"],
     monoFont: ["--app-mono-font", "typography", "font"],
@@ -304,6 +305,7 @@ export function appearanceKit() {
     ["statusRunning", "info"],
     ["statusAssigned", "primary"],
     ["statusQueued", "mutedForeground"],
+    ["statusCancelled", "mutedForeground"],
     // the primary button's text: readable on its gradient, else on its fill (else --primary-foreground, in CSS)
     ["buttonPrimaryForeground", "contrast:buttonGradient"],
     ["buttonPrimaryForeground", "contrast:buttonPrimaryBg"],

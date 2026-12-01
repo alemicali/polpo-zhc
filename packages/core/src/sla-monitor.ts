@@ -1,3 +1,4 @@
+import { isTerminalTaskStatus } from "./state-machine.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { NotificationRouterPort } from "./notification-router-port.js";
 import type { SLAConfig } from "./types.js";
@@ -72,7 +73,7 @@ export class SLAMonitor {
     const tasks = await this.ctx.registry.getAllTasks();
     for (const task of tasks) {
       if (!task.deadline) continue;
-      if (task.status === "done" || task.status === "failed") continue;
+      if (isTerminalTaskStatus(task.status)) continue;
       await this.checkEntity(task.id, "task", task.deadline, task.createdAt, now);
     }
 

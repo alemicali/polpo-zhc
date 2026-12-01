@@ -20,7 +20,7 @@ const listTasksRoute = createRoute({
   summary: "List tasks",
   request: {
     query: z.object({
-      status: z.string().optional().openapi({ description: "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them." }),
+      status: z.string().optional().openapi({ description: "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them. `failed` is a real execution error; `cancelled` a task stopped on purpose (killed, its mission aborted, or a dependency cancelled)." }),
       group: z.string().optional().openapi({ description: "Only tasks of this group (a mission's tasks are grouped by its name); several comma-separated match any of them. The whole value always matches as one group too, so a mission name holding commas works as is. For one mission's tasks prefer `missionId`." }),
       missionId: z.string().optional().openapi({ description: "Only the tasks of this mission (its id, exact match). Preferred over `group` for a mission's tasks: a mission's name may change or hold commas, its id does not." }),
       assignTo: z.string().optional().openapi({ description: "Only tasks assigned to this agent; several comma-separated match any of them." }),
@@ -44,7 +44,7 @@ const listTasksRoute = createRoute({
       // by convention (matches `/agents?slim=true`). Either flag triggers
       // the same projection; kept distinct so docs can keep both names.
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
+        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, cancellation: a cancelled task's who/when/why, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
       }),
       // Cursor pagination. Activating `limit` or `cursor` switches the
       // response envelope from `{ tasks: Task[] }` to
@@ -182,6 +182,8 @@ const retryTaskRoute = createRoute({
   path: "/{taskId}/retry",
   tags: ["Tasks"],
   summary: "Retry task",
+  description: "Run a failed or cancelled task again: back to pending. A cancelled task is not counted as a retry "
+    + "(it did not fail); a cancelled task of an aborted mission reopens the mission.",
   request: {
     params: z.object({ taskId: z.string() }),
   },
@@ -198,8 +200,12 @@ const killTaskRoute = createRoute({
   path: "/{taskId}/kill",
   tags: ["Tasks"],
   summary: "Kill task",
+  description: "Stop a task for good: its run is stopped and the task is `cancelled` (not `failed`: it was stopped on purpose). "
+    + "Who cancelled it, when and the optional reason are recorded on the task (`cancellation`); tasks that depend on it are "
+    + "cancelled too. Retry runs it again.",
   request: {
     params: z.object({ taskId: z.string() }),
+    body: { required: false, content: { "application/json": { schema: z.object({ reason: z.string().trim().max(2_000).optional() }) } } },
   },
   responses: {
     200: {
@@ -438,6 +444,8 @@ function projectSlim(t: any): any {
     ...(t.status === "paused" && t.pause ? { pause: t.pause } : {}),
     // waiting out a provider's rate limit: when it runs again (the "retry at" in lists)
     ...(t.status === "pending" && t.rateLimit ? { rateLimit: t.rateLimit } : {}),
+    // cancelled: who, when, why (the cancelled badge in lists)
+    ...(t.status === "cancelled" && t.cancellation ? { cancellation: t.cancellation } : {}),
   };
 }
 /** The signed-in member (instance sign-in sets it on the context), if any. */
@@ -498,7 +506,7 @@ export function taskRoutes(getDeps: () => {
   addTask: (opts: any) => Promise<any>;
   deleteTask: (taskId: string) => Promise<any>;
   retryTask: (taskId: string) => Promise<any>;
-  killTask: (taskId: string) => Promise<any>;
+  killTask: (taskId: string, opts?: { reason?: string }) => Promise<any>;
   /** Pause a task (absent on runtimes without it: 400 NOT_SUPPORTED). */
   pauseTask?: (taskId: string, opts: { reason?: string }) => Promise<any>;
   /** Resume a paused task. */
@@ -827,6 +835,9 @@ export function taskRoutes(getDeps: () => {
     } else if (task.status === "draft" && body.status === "pending" && deps.startDraftTask) {
       try { await deps.startDraftTask(taskId); } catch (error) { return pauseError(c, error) as any; }
       deps.wakeSupervisor?.();
+    } else if (body.status === "cancelled" && task.status !== "cancelled") {
+      // the real cancel (a kill): its run stopped, who/when recorded, dependents cancelled
+      await deps.killTask(taskId);
     } else if (body.status !== undefined) {
       await deps.taskStore.unsafeSetStatus(taskId, body.status as any, "manual status update via API");
       if (body.status === "pending") deps.wakeSupervisor?.();
@@ -910,7 +921,9 @@ export function taskRoutes(getDeps: () => {
   app.openapi(killTaskRoute, async (c) => {
     const deps = getDeps();
     const { taskId } = c.req.valid("param");
-    const killed = await deps.killTask(taskId);
+    const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+    const reason = typeof body?.reason === "string" ? body.reason.trim().slice(0, 2_000) : undefined;
+    const killed = await deps.killTask(taskId, reason ? { reason } : undefined);
     if (!killed) {
       return c.json({ ok: false, error: "Task not found", code: "NOT_FOUND" }, 404);
     }

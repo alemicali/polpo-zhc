@@ -29,10 +29,15 @@ export interface PolpoEventMap {
   /** Any change of a task's fields; `fields` names them (status changes are task:transition). */
   "task:updated": { taskId: string; task: Task; fields?: string[] } & EventOrigin;
   "task:removed": { taskId: string; title?: string; group?: string; missionId?: string } & EventOrigin;
-  /** A person (or Polpo) asked to run a failed task again; automatic retries are task:retry. */
+  /** A person (or Polpo) asked to run a failed or cancelled task again; automatic retries are task:retry. */
   "task:retried": { taskId: string; title: string } & EventOrigin;
-  /** A running or waiting task was stopped on request. */
+  /** A running or waiting task was stopped on request (it is then cancelled: task:cancelled). */
   "task:killed": { taskId: string; title: string; runId?: string; pid?: number } & EventOrigin;
+  /**
+   * A task was cancelled (status "cancelled", not a failure): a person's kill, its mission's abort,
+   * or a task it depends on was cancelled (`dependencyId`). `cancelledBy` is who asked, if known.
+   */
+  "task:cancelled": { taskId: string; title: string; from: TaskStatus; cause: "kill" | "mission_abort" | "dependency"; cancelledBy?: string; reason?: string; dependencyId?: string } & EventOrigin;
   /**
    * A task was paused (a person, Polpo, or a blocking computer takeover nobody took): not scheduled
    * until resumed; `runId`: the run it stopped (resuming continues it). `pausedBy` is who asked.
@@ -76,7 +81,7 @@ export interface PolpoEventMap {
 
   // Orchestrator lifecycle
   "orchestrator:started": { project: string; agents: string[] };
-  "orchestrator:tick": { pending: number; running: number; done: number; failed: number; queued: number; paused?: number };
+  "orchestrator:tick": { pending: number; running: number; done: number; failed: number; queued: number; paused?: number; cancelled?: number };
   "orchestrator:deadlock": { taskIds: string[] };
   "orchestrator:shutdown": Record<string, never>;
   /** Graceful shutdown started: `activeRuns` agents are still running. */

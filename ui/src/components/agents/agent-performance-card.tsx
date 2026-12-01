@@ -36,6 +36,9 @@ export function AgentPerformanceCard() {
           {taskStats.failed > 0 && (
             <StatValue size="sm" className={STAT} label="Failed" value={taskStats.failed} tone="destructive" />
           )}
+          {taskStats.cancelled > 0 && (
+            <StatValue size="sm" className={STAT} label="Cancelled" value={taskStats.cancelled} />
+          )}
         </div>
         {taskStats.done + taskStats.failed > 0 && (
           <Progress value={taskStats.successRate ?? 0} className="h-1.5" />

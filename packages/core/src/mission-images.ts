@@ -5,6 +5,7 @@
  * decision nodes: the definitions come from the mission's document, the state is persisted
  * (an image cut short by a restart is generated again).
  */
+import { isTerminalTaskStatus } from "./state-machine.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { Task } from "./types.js";
 import { imageNodeNote, renderImageNodePrompt, type ImageNodeState, type ImageNodeStore, type MissionImage, type MissionImager } from "./media.js";
@@ -83,7 +84,7 @@ export class MissionImageNodes {
       if (st && st.status !== "generating") continue; // done or failed: the note is in the task
       if (st) return { image: n, state: st };
       const after = tasks.filter((t) => n.afterTasks.includes(t.title) || n.afterTasks.includes(t.id));
-      const finished = after.length >= n.afterTasks.length && after.every((t) => t.status === "done" || t.status === "failed");
+      const finished = after.length >= n.afterTasks.length && after.every((t) => isTerminalTaskStatus(t.status));
       if (!finished) return { image: n };
       return { image: n, state: this.start(group, n, tasks) };
     }
