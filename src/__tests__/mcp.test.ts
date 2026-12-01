@@ -163,6 +163,7 @@ describe("Polpo MCP server", () => {
       "polpo_mcp_server_publish", "polpo_mcp_server_deploy", "polpo_mcp_server_logs", "polpo_mcp_server_delete",
       "polpo_channels_list", "polpo_channel_test", "polpo_message_send", "polpo_notifications_list", "polpo_notifications_stats", "polpo_notification_rule_save", "polpo_notification_rule_delete",
       "polpo_computers_list", "polpo_computer_get", "polpo_computer_webhooks", "polpo_computer_save", "polpo_computer_control", "polpo_egress_status", "polpo_computer_desktop", "polpo_computer_takeover", "polpo_computer_release", "polpo_computer_delete",
+      "polpo_computer_files", "polpo_computer_file_manage", "polpo_computer_screenshot", "polpo_computer_input", "polpo_computer_ssh", "polpo_computer_terminals",
       "polpo_computer_images_list", "polpo_computer_image_get", "polpo_computer_image_save", "polpo_computer_image_publish", "polpo_computer_image_versions", "polpo_computer_image_diff",
       "polpo_computer_image_rollback", "polpo_computer_image_build", "polpo_computer_image_builds", "polpo_computer_image_delete", "polpo_computer_image_show",
       "polpo_wabiz_contact", "polpo_wabiz_contact_erase", "polpo_wabiz_status", "polpo_wabiz_events", "polpo_wabiz_templates", "polpo_wabiz_conversation", "polpo_wabiz_send", "polpo_wabiz_send_template", "polpo_wabiz_approval",

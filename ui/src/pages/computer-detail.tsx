@@ -25,6 +25,7 @@ import { ACTION_META, actionLabel } from "@/components/computers/computer-action
 import { ComputerConfirmDialog } from "@/components/computers/computer-confirm-dialog";
 import { ComputerDialog } from "@/components/computers/computer-dialog";
 import { ComputerLivePanel } from "@/components/computers/computer-live-panel";
+import { ComputerOperatorPanel } from "@/components/computers/computer-operator-panel";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { BrandIcon } from "@/components/shared/brand-icon";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
@@ -347,6 +348,11 @@ export function ComputerDetailPage() {
             <Section title="Live" testId="computer-live-section"
               action={<span className="text-caption text-muted-foreground">its desktop: watch, take control</span>}>
               <ComputerLivePanel computerId={c.id} />
+            </Section>
+          )}
+          {(c.kind === "daytona" || c.kind === "e2b") && c.status !== "deleted" && (
+            <Section title="Controllo operatore" testId="computer-operator-section">
+              <ComputerOperatorPanel computer={c} />
             </Section>
           )}
           <Section title="Harness sessions" testId="computer-sessions-section"

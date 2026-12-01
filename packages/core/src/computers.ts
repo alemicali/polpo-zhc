@@ -81,7 +81,24 @@ export interface ComputerConfig {
   volumes?: SandboxVolumeSelection[];
   /** Its desktop (remote computers): the screen the live view shows and headed browsers open on. */
   desktop?: ComputerDesktopConfig;
+  /**
+   * SSH through the tailnet (remote computers; off by default): Tailscale SSH is turned on in its
+   * VM so the owner can `ssh <user>@<node>` from his tailnet devices. No public port, no key kept
+   * by Polpo: who may connect is the tailnet policy's "ssh" rules (`allowed` is what they should
+   * name). Needs settings.tailscale.
+   */
+  ssh?: ComputerSshConfig;
 }
+
+/** settings.computers[].ssh: Tailscale SSH on a remote computer. */
+export interface ComputerSshConfig {
+  enabled: boolean;
+  /** Tailnet users (emails), groups (group:x), tags (tag:x) or autogroups allowed to connect: the source of the policy's ssh rule. */
+  allowed?: string[];
+}
+
+/** A tailnet SSH source: a user email, a group, a tag or an autogroup. */
+export const COMPUTER_SSH_SOURCE_PATTERN = /^(?:[^\s@]+@[^\s@]+|(?:group|tag|autogroup):[a-z0-9][a-z0-9.@_-]{0,62})$/i;
 
 /** A computer's registry image: { image: "<registry id>", version?: "1.2.0" } (no version: the production one). */
 export interface ComputerImageRef {
@@ -290,6 +307,21 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
       desktop.size = size;
     }
     if (Object.keys(desktop).length) out.desktop = desktop;
+  }
+  if (r.ssh !== undefined && r.ssh !== null) {
+    if (typeof r.ssh !== "object" || Array.isArray(r.ssh)) throw new ComputerConfigError(`${where}.ssh must be an object, e.g. { "enabled": true, "allowed": ["you@example.com"] }`);
+    const sraw = r.ssh as Record<string, unknown>;
+    if (sraw.enabled !== undefined && typeof sraw.enabled !== "boolean") throw new ComputerConfigError(`${where}.ssh.enabled must be true or false`);
+    const ssh: ComputerSshConfig = { enabled: sraw.enabled === true };
+    if (sraw.allowed !== undefined && sraw.allowed !== null) {
+      if (!Array.isArray(sraw.allowed) || sraw.allowed.some((a) => typeof a !== "string" || !COMPUTER_SSH_SOURCE_PATTERN.test(a.trim()))) {
+        throw new ComputerConfigError(`${where}.ssh.allowed must be a list of tailnet users (emails), group:<name>, tag:<name> or autogroup:<name>`);
+      }
+      const allowed = [...new Set((sraw.allowed as string[]).map((a) => a.trim().toLowerCase()))].slice(0, 50);
+      if (allowed.length) ssh.allowed = allowed;
+    }
+    if (out.kind === "host") throw new ComputerConfigError(`${where}: a computer on this server ("host") has no tailnet SSH of its own`);
+    if (ssh.enabled || ssh.allowed) out.ssh = ssh;
   }
   if (out.kind === "host" && out.desktop) throw new ComputerConfigError(`${where}: a computer on this server ("host") has no desktop of its own`);
   if (out.kind === "host" && (out.resources || out.volumes || out.lifecycle)) {

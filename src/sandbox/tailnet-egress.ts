@@ -86,7 +86,7 @@ export const TAILNET_NETMAP_STALE_MS = 10 * 60_000;
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Where the binaries are: the image's (PATH), else the downloaded ones. */
-const FIND_BINARIES =
+export const TAILNET_FIND_BINARIES =
   `D=${TAILNET_DIR}; SOCK=${TAILNET_SOCKET}; `
   + `TS=$(command -v tailscale 2>/dev/null || { [ -x "$D/bin/tailscale" ] && echo "$D/bin/tailscale"; }); `
   + `TSD=$(command -v tailscaled 2>/dev/null || { [ -x "$D/bin/tailscaled" ] && echo "$D/bin/tailscaled"; }); `
@@ -101,7 +101,7 @@ const FIND_BINARIES =
  *     (fwd.target), without the forwarder: tells a broken forwarder from a broken tailnet.
  * fwdv2: whether the VM's forwarder.mjs knows the tunnel probe (an older one is rewritten).
  */
-export const TAILNET_INSPECT_COMMAND = FIND_BINARIES
+export const TAILNET_INSPECT_COMMAND = TAILNET_FIND_BINARIES
   + `if [ -n "$TS" ] && [ -n "$TSD" ]; then echo bin=1; else echo bin=0; fi; `
   + `if alive "$D/tailscaled.pid" && [ -S "$SOCK" ]; then echo daemon=1; else echo daemon=0; fi; `
   + `if alive "$D/fwd.pid"; then echo forwarder=1; else echo forwarder=0; fi; `
@@ -124,7 +124,7 @@ export const TAILNET_INSTALL_COMMAND =
   + `tar xzf "$D/ts.tgz" -C "$D"; mv "$D/$F/tailscale" "$D/$F/tailscaled" "$D/bin/"; rm -rf "$D/$F" "$D/ts.tgz"; "$D/bin/tailscale" version | head -1`;
 
 /** tailscaled in userspace networking, SOCKS5 on 127.0.0.1:1055, state in memory (once). */
-export const TAILNET_DAEMON_COMMAND = FIND_BINARIES
+export const TAILNET_DAEMON_COMMAND = TAILNET_FIND_BINARIES
   + `mkdir -p "$D"; chmod 700 "$D"; `
   + `[ -n "$TSD" ] || { echo "tailscaled is not installed" >&2; exit 2; }; `
   + `if ! alive "$D/tailscaled.pid"; then rm -f "$SOCK"; S=$(command -v setsid 2>/dev/null || true); `
@@ -133,18 +133,18 @@ export const TAILNET_DAEMON_COMMAND = FIND_BINARIES
   + `echo "tailscaled did not start: $(tail -c 400 "$D/tailscaled.log" 2>/dev/null)" >&2; exit 1`;
 
 /** `tailscale up` with the key file (removed whatever happens). */
-export function tailnetUpCommand(hostname: string, tags: string[]): string {
-  return FIND_BINARIES
+export function tailnetUpCommand(hostname: string, tags: string[], ssh = false): string {
+  return TAILNET_FIND_BINARIES
     + `chmod 600 "$D/authkey" 2>/dev/null; `
     + `"$TS" --socket="$SOCK" up --reset --auth-key=file:"$D/authkey" --hostname=${q(hostname)}`
-    + `${tags.length ? ` --advertise-tags=${q(tags.join(","))}` : ""} --accept-dns=false --timeout=60s >"$D/up.log" 2>&1; rc=$?; `
+    + `${tags.length ? ` --advertise-tags=${q(tags.join(","))}` : ""}${ssh ? " --ssh" : ""} --accept-dns=false --timeout=60s >"$D/up.log" 2>&1; rc=$?; `
     + `rm -f "$D/authkey"; [ $rc -eq 0 ] || tail -c 600 "$D/up.log" >&2; exit $rc`;
 }
 
 /** The forwarder on 127.0.0.1:1081 to the proxy (restarted when the proxy changed). */
 export function tailnetForwarderCommand(host: string, port: number): string {
   const target = `${host}:${port}`;
-  return FIND_BINARIES
+  return TAILNET_FIND_BINARIES
     + `T=${q(target)}; `
     + `if alive "$D/fwd.pid" && [ "$(cat "$D/fwd.target" 2>/dev/null)" = "$T" ]; then exit 0; fi; `
     + `command -v node >/dev/null 2>&1 || { echo "node is not installed: the tailnet forwarder needs it" >&2; exit 2; }; `
@@ -162,18 +162,18 @@ export function tailnetForwarderCommand(host: string, port: number): string {
  * starts tailscaled again with fresh in-memory state, `tailscale up` joins with the auth key, and
  * the forwarder starts again.
  */
-export const TAILNET_RESTART_COMMAND = FIND_BINARIES
+export const TAILNET_RESTART_COMMAND = TAILNET_FIND_BINARIES
   + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then timeout 5 "$TS" --socket="$SOCK" logout >/dev/null 2>&1 || true; fi; `
   + `for p in fwd tailscaled; do if alive "$D/$p.pid"; then P=$(cat "$D/$p.pid"); kill "$P" 2>/dev/null; i=0; `
   + `while kill -0 "$P" 2>/dev/null && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; kill -9 "$P" 2>/dev/null; fi; rm -f "$D/$p.pid"; done; `
   + `rm -f "$SOCK" "$D/fwd.target" "$D/authkey"; true`;
 
 /** Stop the forwarder only (its tunnel works but it does not relay): it is started again. */
-export const TAILNET_FORWARDER_STOP_COMMAND = FIND_BINARIES
+export const TAILNET_FORWARDER_STOP_COMMAND = TAILNET_FIND_BINARIES
   + `if alive "$D/fwd.pid"; then kill "$(cat "$D/fwd.pid")" 2>/dev/null; sleep 0.3; fi; rm -f "$D/fwd.pid" "$D/fwd.target"; true`;
 
 /** Leave the tailnet (computer reset or deleted): best effort. */
-export const TAILNET_LOGOUT_COMMAND = FIND_BINARIES
+export const TAILNET_LOGOUT_COMMAND = TAILNET_FIND_BINARIES
   + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then timeout 15 "$TS" --socket="$SOCK" logout >/dev/null 2>&1 || true; fi; `
   + `for p in fwd tailscaled; do alive "$D/$p.pid" && kill "$(cat "$D/$p.pid")" 2>/dev/null; done; rm -f "$D/authkey"; true`;
 
@@ -730,7 +730,7 @@ export class TailnetEgress {
           let failed: string | undefined;
           try {
             await host.writeFile(TAILNET_AUTH_KEY_FILE, enc(key));
-            const r = await run(tailnetUpCommand(ref.hostname, ref.tags), 90_000);
+            const r = await run(tailnetUpCommand(ref.hostname, ref.tags, ref.ssh === true), 90_000);
             if (r.exitCode !== 0) failed = `tailscale up failed: ${why(r)}`;
           } finally {
             // the up command removes it; this covers an upload or a command that did not get that far

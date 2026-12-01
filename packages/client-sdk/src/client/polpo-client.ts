@@ -1,4 +1,5 @@
 import type { ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerTakeoverRequest } from "./computer-types.js";
+import type { ComputerDirListing, ComputerFilePreview, ComputerInput, ComputerSshStatus, ComputerTerminalSession } from "./computer-operator-types.js";
 import type {
   ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
@@ -1095,6 +1096,103 @@ export class PolpoClient {
    */
   convertConnectorToIdentity(id: string, input: ConnectorConvertInput = {}): Promise<ConnectorAccountImportResult> {
     return this.post(`/connectors/${encodeURIComponent(id)}/convert`, input);
+  }
+
+  // ── Computers: operator control (files, computer use, SSH through the tailnet, terminals) ──
+
+  private computerAt(id: string): string {
+    return `/computers/${encodeURIComponent(id)}`;
+  }
+
+  /** A directory on a remote computer's running machine (default: the VM user's home); sizes: du of each entry. 409 MACHINE_OFF when it is not running. */
+  listComputerFiles(id: string, o: { path?: string; sizes?: boolean } = {}): Promise<ComputerDirListing> {
+    const q = new URLSearchParams();
+    if (o.path) q.set("path", o.path);
+    if (o.sizes) q.set("sizes", "1");
+    return this.get(`${this.computerAt(id)}/files${q.size ? `?${q}` : ""}`);
+  }
+
+  /** A text file's first 256 KB (binary: { binary: true }, download it). */
+  previewComputerFile(id: string, path: string): Promise<ComputerFilePreview> {
+    return this.get(`${this.computerAt(id)}/files/content?path=${encodeURIComponent(path)}`);
+  }
+
+  /** The URL a file downloads from (at most 50 MB; the session cookie or API key authorizes it). */
+  computerFileDownloadUrl(id: string, path: string): string {
+    return this.apiUrl(`${this.computerAt(id)}/files/download?path=${encodeURIComponent(path)}`);
+  }
+
+  /** A file's bytes (at most 50 MB). */
+  async downloadComputerFile(id: string, path: string): Promise<{ contentType: string; bytes: ArrayBuffer }> {
+    const res = await this.fetchFn(this.computerFileDownloadUrl(id, path), { headers: { ...this.headers }, credentials: "include" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { error?: string; code?: string } | null;
+      throw new PolpoApiError(body?.error ?? `Could not download ${path}`, (body?.code ?? "NOT_FOUND") as never, res.status);
+    }
+    return { contentType: res.headers.get("content-type") ?? "application/octet-stream", bytes: await res.arrayBuffer() };
+  }
+
+  /** Upload a file (at most 25 MB; its directory is created); an existing file only with overwrite. */
+  uploadComputerFile(id: string, path: string, data: Blob | ArrayBuffer | Uint8Array, o: { overwrite?: boolean } = {}): Promise<{ path: string; size: number; replaced: boolean }> {
+    return this.requestBody("PUT", `${this.computerAt(id)}/files?path=${encodeURIComponent(path)}${o.overwrite ? "&overwrite=1" : ""}`, data);
+  }
+
+  /** Delete a file or (recursive) a directory: confirm is required (it cannot be undone). */
+  deleteComputerFile(id: string, path: string, o: { recursive?: boolean; confirm: true }): Promise<{ deleted: string; type: string }> {
+    return this.request("DELETE", this.apiUrl(`${this.computerAt(id)}/files?path=${encodeURIComponent(path)}`), { confirm: o.confirm, ...(o.recursive ? { recursive: true } : {}) });
+  }
+
+  makeComputerDir(id: string, path: string): Promise<{ path: string; created: boolean }> {
+    return this.post(`${this.computerAt(id)}/files/mkdir`, { path });
+  }
+
+  moveComputerFile(id: string, from: string, to: string, o: { overwrite?: boolean } = {}): Promise<{ from: string; to: string }> {
+    return this.post(`${this.computerAt(id)}/files/move`, { from, to, ...(o.overwrite ? { overwrite: true } : {}) });
+  }
+
+  /** The URL of a PNG screenshot of the computer's desktop (Daytona v2; the live view must run). */
+  computerScreenshotUrl(id: string): string {
+    return this.apiUrl(`${this.computerAt(id)}/screenshot`);
+  }
+
+  /** A PNG of the computer's desktop. */
+  async getComputerScreenshot(id: string): Promise<ArrayBuffer> {
+    const res = await this.fetchFn(this.computerScreenshotUrl(id), { headers: { ...this.headers }, credentials: "include" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { error?: string; code?: string } | null;
+      throw new PolpoApiError(body?.error ?? "Could not take the screenshot", (body?.code ?? "INTERNAL_ERROR") as never, res.status);
+    }
+    return res.arrayBuffer();
+  }
+
+  /** Click, type, press keys, scroll on the computer's desktop: only while the caller holds it (takeoverComputer first; 409 NOT_HELD otherwise). */
+  sendComputerInput(id: string, input: ComputerInput): Promise<{ done: string; x?: number; y?: number }> {
+    return this.post(`${this.computerAt(id)}/input`, input);
+  }
+
+  /** Open a URL in a Chrome window on the computer's desktop (the operator's own profile): only while the caller holds it. */
+  openComputerBrowser(id: string, url: string): Promise<{ url: string }> {
+    return this.post(`${this.computerAt(id)}/browser/open`, { url });
+  }
+
+  /** Tailscale SSH on the computer: the setting, the node, the ssh command, the tailnet policy rule. */
+  getComputerSsh(id: string): Promise<ComputerSshStatus> {
+    return this.get(`${this.computerAt(id)}/ssh`);
+  }
+
+  /** Turn Tailscale SSH on or off (saved; applied now when the machine runs, else on its next start). */
+  setComputerSsh(id: string, o: { enabled: boolean; allowed?: string[] | null }): Promise<ComputerSshStatus> {
+    return this.put(`${this.computerAt(id)}/ssh`, o);
+  }
+
+  /** The operator terminals open on the computer and the WebSocket path of a new one (?session=&revision=&cols=&rows=&force=1). */
+  getComputerTerminals(id: string): Promise<{ sessions: ComputerTerminalSession[]; path: string }> {
+    return this.get(`${this.computerAt(id)}/terminal`);
+  }
+
+  /** Close an operator terminal (its shell is killed). */
+  closeComputerTerminal(id: string, session: string): Promise<{ closed: string }> {
+    return this.del(`${this.computerAt(id)}/terminal/${encodeURIComponent(session)}`);
   }
 
   // ── Computers: start, stop, restart, reset ──

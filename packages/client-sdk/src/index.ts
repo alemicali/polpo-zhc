@@ -401,6 +401,9 @@ export type {
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
 } from "./client/computer-types.js";
 export type {
+  ComputerFileType, ComputerFileEntry, ComputerDirListing, ComputerFilePreview, ComputerInputAction, ComputerInput, ComputerSshStatus, ComputerTerminalSession,
+} from "./client/computer-operator-types.js";
+export type {
   ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,
   GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
   EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, SecretMigrationItem, SecretMigrationResult,

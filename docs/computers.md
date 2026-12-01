@@ -389,6 +389,121 @@ automation flags; headed on the desktop (`:99`) unless `browserHeaded: false`.
 
 Details: [computer-live-view.md](computer-live-view.md#the-agents-own-chrome-remote-computers).
 
+## Operator control
+
+A person (the owner, an admin) can work on a remote computer (Daytona, E2B) directly, next to its
+agents: a terminal, a file manager, the desktop's screen and input, and SSH from their own devices.
+In the dashboard it is the **Controllo operatore** section of the computer's page (tabs **Terminale**,
+**File**, **Desktop**, **SSH**); the same is in the REST API, the MCP server, Polpo's chat and the
+React SDK. Agents never get it: the routes answer `403 FORBIDDEN` to an agent's call, and an MCP
+client needs `polpo:computers` (or `polpo:admin`).
+
+Every change lands in the computer's **activity** (who and what: a session opened or closed, a file
+uploaded, replaced, moved or deleted, a directory created, a page opened in the browser, SSH turned
+on or off), never keystrokes, terminal output, file contents or typed text.
+
+### Terminal
+
+`WS /api/v1/computers/:id/terminal/ws?session=main&revision=0&cols=100&rows=30` opens a login shell
+in the VM through the provider's PTY (Daytona v2 and E2B; Daytona v0 has no PTY API: use SSH). It is
+authorized like the host terminal (the instance session cookie or an API key, `?api_key=`).
+
+- The shell gets **no server environment and no secret**, only `TERM` and `COLORTERM`; it runs as
+  the VM's user, like the agents' commands.
+- Opening it starts or wakes the machine; while a session lives the computer counts as in use (no
+  idle hibernation under a person).
+- A session outlives the browser tab: reconnecting with the same `session` and `revision` replays the
+  last 200 KB and keeps the same shell; a new `revision` starts a fresh one. A session nobody is
+  connected to for 30 minutes is closed.
+- While an agent works on the computer (task runs in progress, live harness sessions) the server
+  refuses to open a new shell unless `force=1`: it writes why and closes with code `4409`. The
+  dashboard shows a banner and asks for an explicit confirmation first.
+- `GET /api/v1/computers/:id/terminal` lists the open sessions (who opened each, since when, how many
+  are connected); `DELETE /api/v1/computers/:id/terminal/:session` closes one.
+
+### Files
+
+Read from a running machine only (`409 MACHINE_OFF` otherwise: start it first); contents go through
+the provider's file API, listings and changes through short commands (`find`, `stat`, `du`, `rm`,
+`mkdir`, `mv`).
+
+| Route | What |
+|---|---|
+| `GET /computers/:id/files?path=&sizes=1` | A directory (default the VM user's home): name, type, size, date, permissions, link target; mount points and volumes (`/volumes/*`) marked; the disk it is on (size, used, free, %). `sizes=1` adds up each entry (`du`, same disk, 25 s at most). At most 2000 entries (`truncated`). |
+| `GET /computers/:id/files/content?path=` | A text preview: the first 256 KB; a binary file answers `binary: true` (download it). |
+| `GET /computers/:id/files/download?path=` | The file itself, up to 50 MB. |
+| `PUT /computers/:id/files?path=&overwrite=1` | Upload (raw body, up to 25 MB; its directory is created). An existing file only with `overwrite` (`409 CONFLICT`). |
+| `DELETE /computers/:id/files?path=` | `{ "confirm": true, "recursive"?: true }`. A non-empty directory needs `recursive`; system directories (`/`, `/etc`, `/usr`, `/home`, `/tmp`, `/volumes`…) are never deleted (`403`), their contents can be. A mounted volume is never descended into from its parent (`--one-file-system`). |
+| `POST /computers/:id/files/mkdir` | `{ "path" }` |
+| `POST /computers/:id/files/move` | `{ "from", "to", "overwrite"? }` |
+
+Paths must be absolute and normalized: relative paths, `.` and `..` segments, `//`, NUL and control
+characters are refused with `400 INVALID_PATH` before anything runs.
+
+### Computer use
+
+On a Daytona v2 computer's desktop (the display the live view and the agents' headed browsers use):
+
+- `GET /computers/:id/screenshot`: a PNG of the screen (`scrot`, else ImageMagick's `import`; `scrot`
+  is installed once on an older image). `409 NO_DISPLAY` when the desktop is not running (start the
+  live view).
+- `POST /computers/:id/input` `{ action, x?, y?, text?, keys?, direction?, amount? }`: `click`,
+  `double_click`, `right_click`, `move` at `x,y` (inside the desktop's size); `type` text (up to
+  2000 characters); `key` (xdotool names joined with `+`: `ctrl+l`, `Return`); `scroll` (`up`, `down`,
+  `left`, `right`, 1–50 clicks).
+- `POST /computers/:id/browser/open` `{ url }`: a real Google Chrome window on the desktop with an
+  http(s) URL, in the operator's own profile (`$HOME/.polpo/operator-chrome`), never an agent's.
+
+Input and the browser follow the [take control](#live-view-and-take-control) model: they work only
+while the caller holds the computer (`POST /computers/:id/takeover` first; `409 NOT_HELD` while the
+agent or another person holds it), so they never fight the agent. Give it back with
+`POST /computers/:id/release`.
+
+### SSH through the tailnet
+
+Off by default, per computer:
+
+```json
+{ "id": "nina", "kind": "daytona", "ssh": { "enabled": true, "allowed": ["you@example.com", "tag:laptop"] } }
+```
+
+Remote computers already join Tailscale from inside their VM for the home egress
+([residential-egress.md](residential-egress.md)). With `ssh.enabled` the node turns on **Tailscale
+SSH** (`tailscale up --ssh` on every join, `tailscale set --ssh` on a running node), so the owner
+types `ssh <user>@<node>` on one of his tailnet devices. No public port is opened and Polpo stores
+no key: Tailscale authenticates the person by their tailnet identity.
+
+- It needs `settings.tailscale` (the same auth key, tags and node names as the egress). A computer
+  without an egress joins the tailnet only for SSH, and leaves it when SSH is turned off.
+- **Who may connect is the tailnet policy's `ssh` rules**, which Polpo cannot write. `allowed`
+  (tailnet users, `group:`, `tag:`, `autogroup:`) is what the rule should name; the computer's page,
+  `GET /computers/:id/ssh` and `polpo_computer_ssh` show the rule to add, e.g.
+  `{ "action": "accept", "src": ["you@example.com"], "dst": ["tag:polpo-sandbox"], "users": ["daytona", "root", "autogroup:nonroot"] }`.
+- `GET /computers/:id/ssh`: the setting, the state (`on`, `off`, `machine-off`: applied when it
+  starts, `unavailable`, `error`), the node name, its tailnet IP, the VM user and the command.
+- `PUT /computers/:id/ssh` `{ enabled, allowed? }` saves the setting (it is also part of the
+  computer's config: `PATCH /computers/:id`) and applies it now when the machine runs, else when it
+  starts or wakes.
+- tailscaled runs in userspace networking as the VM's user: on Daytona that user is not root, so SSH
+  logs in only as that user (the status says so). When Tailscale SSH cannot be turned on in a VM the
+  status is `unavailable` with the reason (`409 SSH_UNAVAILABLE` when `settings.tailscale` is
+  missing, the computer has no network, or it is `host`).
+
+### Tools and SDK
+
+- MCP (`computers` toolset, `polpo:computers`): `polpo_computer_files` (list, read),
+  `polpo_computer_file_manage` (write, mkdir, move, delete with `confirm`), `polpo_computer_screenshot`
+  (an image), `polpo_computer_input` (click, type, key, scroll, `open_url`; only while the person
+  holds the computer), `polpo_computer_ssh` (status, enable, disable), `polpo_computer_terminals`
+  (list, close). Polpo has the same as `computer_files`, `computer_file_manage`,
+  `computer_screenshot`, `computer_input`, `computer_ssh`, `computer_terminals` (in chat a screenshot
+  is described, not shown).
+- `@polpo-ai/sdk`: `listComputerFiles`, `previewComputerFile`, `downloadComputerFile`,
+  `uploadComputerFile`, `deleteComputerFile`, `makeComputerDir`, `moveComputerFile`,
+  `getComputerScreenshot`, `sendComputerInput`, `openComputerBrowser`, `getComputerSsh`,
+  `setComputerSsh`, `getComputerTerminals`, `closeComputerTerminal`. `@polpo-ai/react`:
+  `useComputerFiles`, `useComputerSsh`, `useComputerControl`.
+
 ## API, tools, events
 
 - REST: `GET/POST /api/v1/computers` (`?live=0`: the last known status; `?fresh=1`: skip the 15 s

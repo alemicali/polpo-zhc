@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-01-computer-operator-control",
+    date: "2026-12-01",
+    kind: "new",
+    title: "Controllo completo dei computer remoti: terminale, file, desktop e SSH",
+    summary: "Dalla pagina di un computer Daytona o E2B apri un terminale, sfogli e modifichi i file, usi il desktop e attivi l'SSH dai tuoi dispositivi del tailnet; ogni azione finisce nell'attività del computer.",
+    body: [
+      "- **Terminale**: una shell sul computer dentro la pagina (scheda **Terminale**), senza variabili né segreti del server. Ti ricolleghi e ritrovi la stessa shell con quello che c'era sullo schermo. Se un agente sta lavorando lì, prima di aprirla ti viene chiesta una conferma.",
+      "- **File**: percorso a briciole, elenco ordinabile per nome, dimensione e data, anteprima dei file di testo, download, upload (fino a 25 MB), nuove cartelle, spostamenti ed eliminazioni con conferma. Lo spazio del disco è sempre in vista e **Calcola dimensioni** mostra cosa lo occupa; i volumi in `/volumes` sono evidenziati. Le cartelle di sistema non si possono eliminare.",
+      "- **Desktop** (computer Daytona v2): cattura dello schermo, clic, testo, tasti, scroll e apertura di un indirizzo in Chrome. I comandi funzionano **solo mentre hai il controllo**: l'agente aspetta, nessuno lavora sopra l'altro.",
+      "- **SSH tramite il tailnet** (spento di default): attivalo per un computer e collegati con `ssh utente@nodo` dai tuoi dispositivi Tailscale. Nessuna porta pubblica, nessuna chiave salvata da Polpo; la pagina mostra il comando e la regola da aggiungere alla policy del tailnet. Se il provider non permette di attivarlo, lo dice chiaramente.",
+      "- Nell'**attività del computer** restano chi ha aperto o chiuso un terminale e chi ha caricato, spostato o eliminato file, mai quello che scrivi o il contenuto dei file. Gli agenti non possono usare questi comandi.",
+      "- Le stesse funzioni sono disponibili dall'API, dagli strumenti MCP, dalla chat con Polpo e dall'SDK React.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i computer", to: "/computers" },
+  },
+  {
     id: "2026-11-30-engines-profile-centric",
     date: "2026-11-30",
     kind: "improved",

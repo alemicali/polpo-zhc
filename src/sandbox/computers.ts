@@ -34,6 +34,7 @@ import { acquireFileLock } from "./file-lock.js";
 import { instanceLabel } from "./pool.js";
 import { remoteAdapter, snapshotFailed, type Hibernation, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteVmSummary } from "./remote-adapters.js";
 import { onComputerStarted, tailnetEgress, type TailnetHost, type TailnetStatus } from "./tailnet-egress.js";
+import { onComputerSshStarted } from "./computer-ssh.js";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
 
 /** A computer's machine as a host for the tailnet runtime (commands and uploads through the provider). */
@@ -369,6 +370,16 @@ export class ComputerManager {
     void this.update(c.id, c.kind as RemoteSandboxProvider, (cur) => ({
       ...cur, activity: [...(cur.activity ?? []), { at: this.iso(), kind: "notice" as const, level, message }].slice(-ACTIVITY_KEEP),
     })).catch(() => undefined);
+  }
+
+  /**
+   * A line in the computer's activity (and the logs) from outside the manager: an operator's
+   * terminal session, a file written or deleted, input on its desktop, SSH turned on. Never
+   * keystrokes, output or file contents.
+   */
+  note(c: ComputerConfig, level: "info" | "warn", message: string): void {
+    if (!isRemoteComputer(c)) return;
+    this.notify(c, level, message);
   }
 
   /** What the computer's page shows beyond its live status: snapshots, activity (newest first), timestamps. */
@@ -859,6 +870,7 @@ export class ComputerManager {
   /** After a start, resume or create (tests replace it). */
   started(c: ComputerConfig, driver: RemoteDriver): void {
     try { onComputerStarted(c, driverHost(driver)); } catch { /* never changes the start */ }
+    try { onComputerSshStarted(c, driverHost(driver)); } catch { /* never changes the start */ }
   }
 
   /**

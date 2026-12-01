@@ -8,6 +8,10 @@ import { createApp } from "./app.js";
 import { SyncScheduler } from "./sync-scheduler.js";
 import { attachTerminalWebSocket, isTerminalRequestAuthorized, terminalRequestMember, type TerminalWebSocketHandle } from "./terminal.js";
 import { attachComputerDesktopWebSocket } from "./computer-desktop-ws.js";
+import { attachComputerTerminalWebSocket } from "./computer-terminal-ws.js";
+import { configureComputerSsh } from "../sandbox/computer-ssh.js";
+import { computerBusy, computerBusyMessage, isComputerBusy } from "../sandbox/computer-busy.js";
+import { harnessSessionViews } from "../harness/control.js";
 import { computerDesktopsFor } from "../sandbox/desktop.js";
 import { attachCodeServerWebSocket, CodeServerManager } from "./code-server.js";
 import { attachBrowserDashboardWebSocket } from "./routes/browser-dashboard.js";
@@ -51,6 +55,7 @@ export class PolpoServer {
   private codeServerWs: { close: () => void } | null = null;
   private browserDashboardWs: { close: () => void } | null = null;
   private computerDesktopWs: { close: () => void } | null = null;
+  private computerTerminalWs: { close: () => void } | null = null;
   private syncScheduler: SyncScheduler | null = null;
   private syncRunning = false;
   private shutdownHandlers: (() => void)[] = [];
@@ -103,6 +108,14 @@ export class PolpoServer {
       vaultStore: o.getVaultStore() ?? undefined,
       egressFor: (computer) => tailnetEgressFor(computer, o.getConfig()?.settings, o.getConfig()?.project),
       stateFile: join(polpoDir, TAILNET_STATE_FILE),
+    });
+    // SSH through the tailnet (settings.computers[].ssh): applied again when a computer starts or wakes
+    configureComputerSsh({
+      deps: () => ({ settings: o.getConfig()?.settings, instance: o.getConfig()?.project, vault: o.getVaultStore() ?? undefined }),
+      onResult: (computer, status) => {
+        if (!status.error) return;
+        computerManagerWithEvents(polpoDir, (payload) => o.emit("computer:changed", payload)).note(computer, "warn", `SSH through the tailnet could not be applied: ${status.error}`);
+      },
     });
 
     // Remote VM pool upkeep: expired and orphaned VMs, warm VMs (server process only)
@@ -287,6 +300,33 @@ export class PolpoServer {
     const onControl = (e: { id?: string }) => desktopWs.controlChanged(e?.id);
     this.orchestrator.on("computer:takeover", onControl);
     this.computerDesktopWs = { close: () => { this.orchestrator.off("computer:takeover", onControl); desktopWs.close(); } };
+    // an operator's shell on a remote computer: /api/v1/computers/:id/terminal/ws -> the provider's PTY
+    // (no server environment; opening and closing go in the computer's activity, never what is typed)
+    const operatorManager = () => computerManagerWithEvents(this.orchestrator.getPolpoDir(), (payload) => this.orchestrator.emit("computer:changed", payload));
+    this.computerTerminalWs = attachComputerTerminalWebSocket(this.server, {
+      authorize: authorizeWs,
+      ready: () => this.orchestrator.isInitialized,
+      computer: (id) => (this.orchestrator.getConfig()?.settings?.computers ?? []).find((c) => c.id === id),
+      person: (req) => terminalRequestMember(req, this.orchestrator.getPolpoDir()),
+      openPty: async (computer, command, size) => {
+        const sandbox = computerSandbox(computer, this.orchestrator.getConfig()?.settings);
+        if ("error" in sandbox) throw new Error(sandbox.error);
+        const driver = await operatorManager().attach(computer, sandbox);
+        if (!driver.pty) throw new Error(`Computer "${computer.id}" (${computer.kind}) has no terminal API here: use a Daytona v2 or E2B computer, or SSH through the tailnet`);
+        const pty = await driver.pty(command, { ...size, env: { TERM: "xterm-256color", COLORTERM: "truecolor" } });
+        return { pty, ...(driver.hold ? { release: driver.hold() } : {}) };
+      },
+      busy: async (computer) => {
+        const tasks = await this.orchestrator.getStore().getAllTasks().catch(() => []);
+        const busy = computerBusy(computer.id, tasks, harnessSessionViews(this.orchestrator.getPolpoDir(), { computer: computer.id }));
+        if (!isComputerBusy(busy)) return undefined;
+        return computerBusyMessage(computer.id, busy, "stop", "").replace(/ Stopping it now.*$/, "");
+      },
+      note: (computer, message) => {
+        operatorManager().note(computer, "info", message);
+        this.orchestrator.emit("computer:changed", { id: computer.id, action: "updated" });
+      },
+    });
 
     const base = `http://${this.config.host}:${this.config.port}`;
 
@@ -322,6 +362,7 @@ export class PolpoServer {
     this.terminalWs?.close();
     this.browserDashboardWs?.close();
     this.computerDesktopWs?.close();
+    this.computerTerminalWs?.close();
     this.terminalWs = null;
     this.codeServerWs?.close();
     this.codeServerWs = null;
