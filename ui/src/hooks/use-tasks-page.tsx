@@ -8,7 +8,7 @@
  */
 
 import { useState, useMemo, useCallback, createContext, use } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTasksInfinite, usePolpo, useProcesses, useMissions, useAgents } from "@polpo-ai/react";
 import type { Task, TaskFacets } from "@polpo-ai/react";
 import type { FilterOption } from "@/components/shared/multi-select-filter";
@@ -16,6 +16,15 @@ import {
   createDefaultTimeFilter,
   type TimeFilterState,
 } from "@/lib/time-filter";
+import {
+  STATUS_PARAM,
+  customStatusFilter,
+  statusTabParam,
+  taskStatusSelectionFromParam,
+  timeFilterFromParams,
+  writeTimeFilterParams,
+  type StatusTab,
+} from "@/lib/url-filters";
 import { useAsyncAction } from "@/hooks/use-polpo";
 import { tasksPageSize } from "@/lib/tasks-page-size";
 import { toast } from "sonner";
@@ -28,7 +37,7 @@ export type SortKey = "updated" | "created" | "name" | "status" | "priority" | "
 export type GroupByKey = "none" | "status" | "mission" | "team" | "agent";
 export type ColumnByKey = "status" | "mission" | "team" | "agent";
 /** The list view's status tabs: every one is a server-side filter, counted by the server. */
-export type StatusTab = "all" | "in_progress" | "review" | "done" | "failed" | "pending" | "paused" | "not_reached";
+export type { StatusTab };
 
 /** A status tab as the list's server filters. "pending" is queued (pending + assigned); "done" is what ran. */
 export function statusTabFilter(tab: StatusTab): { status?: string[]; notReached?: boolean } {
@@ -175,11 +184,38 @@ export function useTasksPageState() {
   const [search, setSearch] = useState("");
   const [selectedMissions, setSelectedMissions] = useState<Set<string>>(new Set());
   const [selectedTeams, setSelectedTeams] = useState<Set<string>>(new Set());
-  const [timeFilter, setTimeFilter] = useState<TimeFilterState | null>(() => createDefaultTimeFilter());
-  const [statusTab, setStatusTab] = useState<StatusTab>("all");
+  // The status and the time window live in the URL (?status=failed&period=7d&from=…, see
+  // lib/url-filters): the dashboard's numbers link here, a filtered list can be shared, Back works.
+  // A filter change replaces the entry, so Back leaves the page instead of undoing filters.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [defaultTimeFilter] = useState<TimeFilterState>(() => createDefaultTimeFilter());
+  const urlTimeFilter = useMemo(() => timeFilterFromParams(searchParams), [searchParams]);
+  const timeFilter = urlTimeFilter === undefined ? defaultTimeFilter : urlTimeFilter;
+  const setTimeFilter = useCallback((next: TimeFilterState | null) => {
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      writeTimeFilterParams(params, next);
+      return params;
+    }, { replace: true });
+  }, [setSearchParams]);
+  const statusSelection = useMemo(() => taskStatusSelectionFromParam(searchParams.get(STATUS_PARAM)), [searchParams]);
+  const statusTab = statusSelection.tab;
+  /** Statuses from the URL that are no tab's (the dashboard's "Running" is in_progress + review); null: a tab. */
+  const customStatuses = statusSelection.custom;
+  const setStatusTab = useCallback((tab: StatusTab) => {
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      const value = statusTabParam(tab);
+      if (value) params.set(STATUS_PARAM, value);
+      else params.delete(STATUS_PARAM);
+      return params;
+    }, { replace: true });
+  }, [setSearchParams]);
 
   // ── View preferences (persisted to localStorage) ──
+  // a link with a status opens the list, where the status tabs are
   const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    if (searchParams.has(STATUS_PARAM)) return "list";
     return (localStorage.getItem("polpo-tasks-view") as ViewMode) ?? "list";
   });
 
@@ -192,7 +228,7 @@ export function useTasksPageState() {
     return names.length > 0 ? [...new Set(names)].sort() : ["__polpo_no_agent__"];
   }, [teams, selectedTeams]);
   // the status tabs belong to the list view; the board shows every status in its columns
-  const tabFilter = viewMode === "list" ? statusTabFilter(statusTab) : {};
+  const tabFilter = viewMode !== "list" ? {} : customStatuses ? customStatusFilter(customStatuses) : statusTabFilter(statusTab);
   const timeSince = timeFilter ? new Date(timeFilter.after).toISOString() : undefined;
 
   // Cursor pagination + FTS5 search. A desktop asks for TASKS_PAGE_SIZE.desktop
@@ -319,7 +355,7 @@ export function useTasksPageState() {
     setSelectedMissions(new Set());
     setSelectedTeams(new Set());
     setTimeFilter(null);
-  }, []);
+  }, [setTimeFilter]);
 
   // ── Derived data ──
   const agentTeamMap = useMemo(() => {
@@ -345,6 +381,12 @@ export function useTasksPageState() {
 
   /** The status tabs' counts: server aggregates of every task matching the other filters. */
   const tabCounts = useMemo(() => statusTabCounts(counts), [counts]);
+  /** The custom status set's count (null while loading or without one): the same rule as the tabs. */
+  const customCount = useMemo(() => {
+    if (!customStatuses || !counts) return null;
+    const sum = customStatuses.reduce((n, s) => n + (counts.byStatus[s] ?? 0), 0);
+    return customStatuses.includes("done") ? sum - counts.notReached : sum;
+  }, [customStatuses, counts]);
 
   const missionFilterOptions = useMemo((): FilterOption[] => {
     const names = new Set<string>();
@@ -476,6 +518,8 @@ export function useTasksPageState() {
     setSearch,
     statusTab,
     setStatusTab,
+    customStatuses,
+    customCount,
     selectedMissions,
     setSelectedMissions,
     selectedTeams,

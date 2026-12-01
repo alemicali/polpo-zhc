@@ -1,0 +1,262 @@
+/**
+ * Dashboard numbers as links: the Tasks / Active Missions cards and every task-status number open
+ * the page behind them, filtered to the same statuses and the same window (period on updatedAt), and
+ * the Agents Online card scrolls to the Active Agents section. The link helpers (lib/dashboard-links,
+ * lib/url-filters) are checked here too.
+ */
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type { Mission, Task } from "@polpo-ai/react";
+
+const data = vi.hoisted(() => ({
+  tasks: [] as unknown[],
+  missions: [] as unknown[],
+  processes: [] as unknown[],
+}));
+
+vi.mock("@polpo-ai/react", () => ({
+  useTasks: () => ({ tasks: data.tasks, isLoading: false }),
+  useMissions: () => ({ missions: data.missions }),
+  useProcesses: () => ({ processes: data.processes }),
+  useAgents: () => ({ agents: [] }),
+}));
+vi.mock("@/hooks/use-token-usage", () => ({ useTokenUsage: () => ({ usage: null, loading: false }) }));
+
+import { DashboardPage } from "../src/pages/dashboard";
+import {
+  DASHBOARD_STATUS_GROUPS,
+  dashboardAgentsLabel,
+  dashboardMissionsHref,
+  dashboardMissionsLabel,
+  dashboardTasksHref,
+  dashboardTasksLabel,
+} from "../src/lib/dashboard-links";
+import {
+  missionStatusesFromParam,
+  statusTabParam,
+  taskStatusSelectionFromParam,
+  timeFilterFromParams,
+  writeTimeFilterParams,
+} from "../src/lib/url-filters";
+import { getTimeRangeAfter } from "../src/lib/time-filter";
+
+const NOW = new Date("2026-12-01T15:00:00.000Z");
+const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
+
+function task(id: string, status: Task["status"], updatedAt = hoursAgo(1), over: Partial<Task> = {}): Task {
+  return {
+    id, title: id, description: "", assignTo: "claudio", status, retries: 0, maxRetries: 2,
+    createdAt: updatedAt, updatedAt, ...over,
+  } as Task;
+}
+
+function mission(id: string, status: Mission["status"], updatedAt = hoursAgo(1)): Mission {
+  return { id, name: id, data: "{}", status, createdAt: updatedAt, updatedAt } as Mission;
+}
+
+function Where() {
+  const loc = useLocation();
+  return <p data-testid="where">{loc.pathname + loc.search}</p>;
+}
+
+function renderDashboard() {
+  return render(
+    <TooltipProvider>
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>
+    </TooltipProvider>,
+  );
+}
+
+const hrefOf = (testId: string) => new URL(screen.getByTestId(testId).getAttribute("href")!, "http://x");
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  data.tasks = [];
+  data.missions = [];
+  data.processes = [];
+});
+
+describe("dashboard link helpers", () => {
+  test("a status link carries the statuses and the dashboard's window", () => {
+    const cutoff = NOW.getTime() - 7 * 86_400_000;
+    const url = new URL(dashboardTasksHref(DASHBOARD_STATUS_GROUPS.failed, "7d", cutoff, NOW), "http://x");
+    expect(url.pathname).toBe("/tasks");
+    expect(url.searchParams.get("status")).toBe("failed");
+    expect(url.searchParams.get("period")).toBe("7d");
+    // the dashboard's 7 days are 7×24h back, not the Tasks page's preset (midnight 6 days ago)
+    expect(url.searchParams.get("from")).toBe(new Date(cutoff).toISOString());
+    expect(url.searchParams.get("field")).toBeNull();
+  });
+
+  test("today needs no instant (same start as the Tasks page), all time is period=all", () => {
+    const today = new URL(dashboardTasksHref(["in_progress", "review"], "today", getTimeRangeAfter("today", NOW), NOW), "http://x");
+    expect(today.searchParams.get("status")).toBe("in_progress,review");
+    expect(today.searchParams.get("period")).toBe("today");
+    expect(today.searchParams.has("from")).toBe(false);
+    const all = new URL(dashboardTasksHref("all", "all", 0, NOW), "http://x");
+    expect(all.searchParams.get("status")).toBe("all");
+    expect(all.searchParams.get("period")).toBe("all");
+  });
+
+  test("the missions link filters to active missions in the window", () => {
+    const url = new URL(dashboardMissionsHref("30d", NOW.getTime() - 30 * 86_400_000, NOW), "http://x");
+    expect(url.pathname).toBe("/missions");
+    expect(url.searchParams.get("status")).toBe("active");
+    expect(url.searchParams.get("period")).toBe("30d");
+    expect(url.searchParams.get("from")).not.toBeNull();
+  });
+
+  test("accessible names say the count, the statuses and the period", () => {
+    expect(dashboardTasksLabel(12, "failed", "7d")).toBe("Vedi i 12 task falliti nel periodo: ultimi 7 giorni");
+    expect(dashboardTasksLabel(1, "done", "today")).toBe("Vedi 1 task completato nel periodo: oggi");
+    expect(dashboardTasksLabel(0, "running", "all")).toBe("Nessun task in esecuzione nel periodo: da sempre");
+    expect(dashboardTasksLabel(5, "all", "30d")).toBe("Vedi i 5 task nel periodo: ultimi 30 giorni");
+    expect(dashboardMissionsLabel(3, "today")).toBe("Vedi le 3 missioni attive nel periodo: oggi");
+    expect(dashboardAgentsLabel(2)).toBe("Vai ai 2 agenti online, più in basso");
+    expect(dashboardTasksLabel(8, "failed", "today")).toBe("Vedi gli 8 task falliti nel periodo: oggi");
+    expect(dashboardAgentsLabel(11)).toBe("Vai agli 11 agenti online, più in basso");
+  });
+});
+
+describe("URL filters", () => {
+  test("a status value is a tab when it is exactly a tab's statuses, else a custom set", () => {
+    expect(taskStatusSelectionFromParam(null)).toEqual({ tab: "all", custom: null });
+    expect(taskStatusSelectionFromParam("all")).toEqual({ tab: "all", custom: null });
+    expect(taskStatusSelectionFromParam("failed")).toEqual({ tab: "failed", custom: null });
+    expect(taskStatusSelectionFromParam("assigned,pending")).toEqual({ tab: "pending", custom: null });
+    expect(taskStatusSelectionFromParam("not_reached")).toEqual({ tab: "not_reached", custom: null });
+    expect(taskStatusSelectionFromParam("review,in_progress")).toEqual({ tab: "all", custom: ["in_progress", "review"] });
+    expect(taskStatusSelectionFromParam("bogus,failed")).toEqual({ tab: "failed", custom: null });
+    expect(taskStatusSelectionFromParam("bogus")).toEqual({ tab: "all", custom: null });
+    expect(statusTabParam("pending")).toBe("pending,assigned");
+    expect(statusTabParam("all")).toBeNull();
+  });
+
+  test("the time window round-trips through the URL", () => {
+    const params = new URLSearchParams();
+    const after = NOW.getTime() - 7 * 86_400_000;
+    writeTimeFilterParams(params, { field: "createdAt", range: "7d", after }, NOW);
+    expect(timeFilterFromParams(params, NOW)).toEqual({ field: "createdAt", range: "7d", after });
+    writeTimeFilterParams(params, null, NOW);
+    expect(params.toString()).toBe("period=all");
+    expect(timeFilterFromParams(params, NOW)).toBeNull();
+    expect(timeFilterFromParams(new URLSearchParams(), NOW)).toBeUndefined();
+    // a preset without an instant starts where the page's preset starts
+    expect(timeFilterFromParams(new URLSearchParams("period=30d"), NOW)).toEqual({
+      field: "updatedAt", range: "30d", after: getTimeRangeAfter("30d", NOW),
+    });
+  });
+
+  test("mission statuses drop unknown values", () => {
+    expect([...missionStatusesFromParam("active,nope,paused")]).toEqual(["active", "paused"]);
+  });
+});
+
+describe("DashboardPage numbers", () => {
+  beforeEach(() => {
+    data.tasks = [
+      task("f1", "failed"), task("f2", "failed"),
+      task("d1", "done"),
+      task("skipped", "done", hoursAgo(1), { result: { skipped: { reason: "decision", node: "route", branch: "billing" } } } as Partial<Task>),
+      task("r1", "in_progress"), task("r2", "review"),
+      task("q1", "assigned"), task("q2", "awaiting_approval"),
+      task("p1", "pending"), task("p2", "paused"), task("p3", "draft"),
+      task("old", "failed", hoursAgo(24 * 40)),
+    ];
+    data.missions = [mission("m1", "active"), mission("m2", "completed"), mission("m3", "active", hoursAgo(24 * 40))];
+    data.processes = [];
+  });
+
+  test("the stat cards link to the Tasks and Missions pages with the dashboard's window", () => {
+    renderDashboard();
+    const tasksCard = screen.getByTestId("stat-tasks");
+    expect(tasksCard.tagName).toBe("A");
+    const tasksUrl = hrefOf("stat-tasks");
+    expect(tasksUrl.pathname).toBe("/tasks");
+    expect(tasksUrl.searchParams.get("status")).toBe("all");
+    expect(tasksUrl.searchParams.get("period")).toBe("today");
+    // 11 tasks updated today (the not-reached one included, as the Tasks page's All tab counts it)
+    expect(tasksCard.getAttribute("aria-label")).toBe("Vedi gli 11 task nel periodo: oggi");
+
+    const missionsUrl = hrefOf("stat-missions");
+    expect(missionsUrl.pathname).toBe("/missions");
+    expect(missionsUrl.searchParams.get("status")).toBe("active");
+    expect(screen.getByTestId("stat-missions").getAttribute("aria-label")).toBe("Vedi 1 missione attiva nel periodo: oggi");
+  });
+
+  test("every ticker number links to its statuses; the count matches its label", () => {
+    renderDashboard();
+    const expected: Record<string, [string, number]> = {
+      pending: ["pending,draft,paused", 3],
+      queued: ["awaiting_approval,assigned", 2],
+      running: ["in_progress,review", 2],
+      done: ["done", 1],
+      failed: ["failed", 2],
+    };
+    for (const [key, [status, count]] of Object.entries(expected)) {
+      const link = screen.getByTestId(`ticker-${key}`);
+      expect(link.tagName).toBe("A");
+      const url = hrefOf(`ticker-${key}`);
+      expect(url.searchParams.get("status")?.split(",").sort()).toEqual(status.split(",").sort());
+      expect(url.searchParams.get("period")).toBe("today");
+      expect(link.textContent).toContain(String(count));
+      expect(link.getAttribute("aria-label")).toContain(`${count} task`);
+    }
+  });
+
+  test("the Task Progress legend and throughput link to their statuses", () => {
+    renderDashboard();
+    expect(hrefOf("progress-legend-done").searchParams.get("status")).toBe("done");
+    expect(hrefOf("progress-legend-failed").searchParams.get("status")).toBe("failed");
+    expect(hrefOf("progress-legend-running").searchParams.get("status")).toBe("in_progress,review");
+    // the legend's Queued is the Tasks page's Queued tab: pending + assigned
+    expect(hrefOf("progress-legend-queued").searchParams.get("status")).toBe("pending,assigned");
+    expect(screen.getByTestId("progress-legend-queued").textContent).toContain("2");
+    expect(hrefOf("throughput-link").searchParams.get("status")).toBe("done");
+  });
+
+  test("a different period moves every link's window", () => {
+    renderDashboard();
+    fireEvent.click(screen.getByRole("radio", { name: /7d/i }));
+    const url = hrefOf("ticker-failed");
+    expect(url.searchParams.get("period")).toBe("7d");
+    expect(url.searchParams.get("from")).toBe(new Date(NOW.getTime() - 7 * 86_400_000).toISOString());
+    expect(screen.getByTestId("ticker-failed").getAttribute("aria-label")).toBe("Vedi i 2 task falliti nel periodo: ultimi 7 giorni");
+  });
+
+  test("clicking a number opens the filtered Tasks page", () => {
+    renderDashboard();
+    fireEvent.click(screen.getByTestId("ticker-failed"));
+    expect(screen.getByTestId("where").textContent).toBe("/tasks?status=failed&period=today");
+  });
+
+  test("Agents Online scrolls to the Active Agents section and focuses it, without a route change", () => {
+    renderDashboard();
+    const section = document.getElementById("active-agents")!;
+    expect(section).toBeTruthy();
+    expect(section.getAttribute("tabindex")).toBe("-1");
+    const scroll = vi.fn();
+    section.scrollIntoView = scroll;
+    const card = screen.getByTestId("stat-agents");
+    expect(card.getAttribute("href")).toBe("#active-agents");
+    expect(card.getAttribute("aria-label")).toBe("Vai alla sezione agenti online, più in basso");
+    fireEvent.click(card);
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" }));
+    expect(document.activeElement).toBe(section);
+    expect(screen.queryByTestId("where")).toBeNull();
+  });
+});
