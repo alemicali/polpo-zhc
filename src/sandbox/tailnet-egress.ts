@@ -25,6 +25,7 @@
  * (browser-egress.ts): directly from the VM, except a profile signed in through the proxy, which
  * pauses.
  */
+import { FREE_PORT_FN } from "./port-strays.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { VaultStore } from "@polpo-ai/core";
@@ -149,6 +150,8 @@ export function tailnetForwarderCommand(host: string, port: number): string {
     + `if alive "$D/fwd.pid" && [ "$(cat "$D/fwd.target" 2>/dev/null)" = "$T" ]; then exit 0; fi; `
     + `command -v node >/dev/null 2>&1 || { echo "node is not installed: the tailnet forwarder needs it" >&2; exit 2; }; `
     + `if alive "$D/fwd.pid"; then kill "$(cat "$D/fwd.pid")" 2>/dev/null; sleep 0.3; fi; S=$(command -v setsid 2>/dev/null || true); `
+    // a forwarder that outlived its pid file (a snapshot wake, an older Polpo) holds 1081: ours would die with EADDRINUSE
+    + FREE_PORT_FN + `freeport ${TAILNET_FORWARD_PORT} "$D/fwd.pid"; `
     + `$S nohup node "$D/forwarder.mjs" serve ${TAILNET_FORWARD_PORT} ${TAILNET_SOCKS_PORT} ${q(host)} ${port} >"$D/forwarder.log" 2>&1 </dev/null & echo $! >"$D/fwd.pid"; `
     + `printf '%s' "$T" >"$D/fwd.target"; sleep 0.3; `
     + `alive "$D/fwd.pid" || { echo "the tailnet forwarder did not start: $(tail -c 400 "$D/forwarder.log" 2>/dev/null)" >&2; exit 1; }`;
