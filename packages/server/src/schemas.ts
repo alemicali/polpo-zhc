@@ -396,6 +396,13 @@ export const UpdateSettingsSchema = z.object({
   /** Named egress proxies for agents' browsers ({ home: "socks5://…" }); replaces them all, null removes them. */
   egressProxies: z.record(z.string(), z.string()).nullable().optional(),
   /**
+   * What remote computers with an egress do while their proxy does not answer, when they set no
+   * egressFailurePolicy of their own: "block" (nothing goes out), "direct" (out from the provider's
+   * address meanwhile) or "pause" (block, and their tasks are paused until it answers). null removes
+   * it (then: "block" for computers with egressMode "full", "direct" for browser-only egress).
+   */
+  egressFailurePolicy: z.enum(["block", "direct", "pause"]).nullable().optional(),
+  /**
    * Tailscale inside remote computers (their browser reaches a tailnet-only egress proxy):
    * { authKey: { owner, service } (a vault entry holding the key), tags?, hostnamePrefix? }; null removes it.
    */

@@ -311,12 +311,18 @@ export interface PolpoEventMap {
    */
   "computer:changed": {
     id: string;
-    action: "created" | "updated" | "deleted" | "status";
+    /** "egress": its egress tunnel changed state (egressMode "full", or a block / pause failure policy). */
+    action: "created" | "updated" | "deleted" | "status" | "egress";
     status?: import("./computers.js").ComputerStatus;
     remoteId?: string;
     error?: string;
     /** Something worth knowing that is not an error (e.g. a Daytona v2 VM that vanished was restored from its snapshot). */
     notice?: string;
+    /** action "egress": the new state (active, blocked, direct-fallback, paused, off) and the one before. */
+    egressState?: "active" | "blocked" | "direct-fallback" | "paused" | "off";
+    previousEgressState?: "active" | "blocked" | "direct-fallback" | "paused" | "off";
+    /** action "egress": the public address its traffic goes out from, when seen. */
+    exitIp?: string;
   } & EventOrigin;
   /**
    * Who holds a computer's desktop (its live view): a person took control or gave it back, an

@@ -1260,6 +1260,12 @@ export interface PolpoSettings {
   emailAllowedDomains?: string[];
   /** Named egress proxies for agents' browsers (agent.browserEgress): { home: "socks5://100.101.55.7:1080" }. */
   egressProxies?: Record<string, string>;
+  /**
+   * What remote computers with an egress do while their proxy does not answer, when they set no
+   * egressFailurePolicy of their own: "block", "direct" or "pause" (tailnet.ts). Absent: "block"
+   * for computers with egressMode "full", "direct" for browser-only egress.
+   */
+  egressFailurePolicy?: import("./tailnet.js").EgressFailurePolicy;
   /** Tailscale inside remote computers, so their browser can reach a tailnet-only egress proxy (see tailnet.ts). */
   tailscale?: import("./tailnet.js").TailscaleSettings;
   /** Official agent harnesses (Claude Code, Codex, OpenCode) agents may run on (agent.engine), with their credentials (vault references). */

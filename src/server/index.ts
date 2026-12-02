@@ -27,6 +27,8 @@ import { TAILNET_STATE_FILE, configureTailnetEgress } from "../sandbox/tailnet-e
 import { tailnetEgressFor } from "@polpo-ai/core/sandbox";
 import { SandboxReaper } from "../sandbox/reaper.js";
 import { ComputerUpkeep, RECONCILE_EVERY_MS, RECONCILE_WITH_WEBHOOKS_MS, computerManagerWithEvents } from "../sandbox/computers.js";
+import { EgressHealth, tasksOnComputer } from "../sandbox/egress-health.js";
+import { runComputerId } from "@polpo-ai/core";
 import { computerWebhooksFor } from "../sandbox/computer-webhooks.js";
 import { bridgeCommandRunner, HarnessSessionJanitor } from "../harness/janitor.js";
 import { computerSandbox } from "../sandbox/manager.js";
@@ -63,6 +65,7 @@ export class PolpoServer {
   private storage: StorageRuntime | null = null;
   private sandboxReaper: SandboxReaper | null = null;
   private computerUpkeep: ComputerUpkeep | null = null;
+  private egressHealth: EgressHealth | null = null;
   private harnessJanitor: HarnessSessionJanitor | null = null;
 
   constructor(private config: ServerConfig) {}
@@ -153,6 +156,36 @@ export class PolpoServer {
       },
     );
     this.computerUpkeep.start();
+
+    // Egress health (egressMode "full", or a block / pause failure policy): each running computer's
+    // tunnel checked and kept as its policy wants; state changes announced; "pause" pauses its tasks
+    this.egressHealth?.stop();
+    this.egressHealth = new EgressHealth({
+      computers: () => o.getConfig()?.settings?.computers ?? [],
+      settings: () => o.getConfig()?.settings,
+      instance: () => o.getConfig()?.project,
+      manager: () => computerManagerWithEvents(polpoDir, (payload) => o.emit("computer:changed", payload)),
+      emit: (payload) => o.emit("computer:changed", payload),
+      log: (level, message) => o.emit("log", { level, message: `[egress] ${message}` }),
+      pauseTasks: async (computerId, reason) => {
+        const [tasks, runs, agents] = await Promise.all([o.getStore().getAllTasks(), o.getRunStore().getActiveRuns(), o.getAgents()]);
+        const ids = tasksOnComputer(computerId, tasks, runs.map((r) => ({ taskId: r.taskId, computerId: runComputerId(r) })), agents);
+        const paused: string[] = [];
+        for (const id of ids) {
+          try { await o.pauseTask(id, { reason, by: "polpo" }); paused.push(id); } catch { /* finished or changed meanwhile */ }
+        }
+        return paused;
+      },
+      resumeTasks: async (_computerId, reason, message) => {
+        const tasks = (await o.getStore().getAllTasks()).filter((t) => t.status === "paused" && t.pause?.reason === reason);
+        const resumed: string[] = [];
+        for (const t of tasks) {
+          try { await o.resumeTask(t.id, { message, by: "polpo" }); resumed.push(t.id); } catch { /* resumed or deleted meanwhile */ }
+        }
+        return resumed;
+      },
+    });
+    this.egressHealth.start();
 
     // Harness sessions follow their task, agent and computer: reset when one is deleted, and a
     // sweep (now and every few minutes) for the orphans a delete left behind
@@ -374,6 +407,7 @@ export class PolpoServer {
     // Unmount buckets after the runners stopped using them.
     this.sandboxReaper?.stop();
     this.computerUpkeep?.stop();
+    this.egressHealth?.stop();
     this.harnessJanitor?.stop();
     await this.storage?.shutdown().catch((err) => {
       console.error("[PolpoServer] Storage unmount failed:", err instanceof Error ? err.message : err);

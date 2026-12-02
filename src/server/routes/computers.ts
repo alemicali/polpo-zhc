@@ -5,7 +5,7 @@
  *   GET    /computers                 list, with live status (?live=0: the last known status; the providers' answers are
  *                                     reused for 15 s, ?fresh=1 asks again) and the agents using each. Status "deleted":
  *                                     its machine (and snapshots) were deleted at the provider, outside Polpo
- *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, volumes?, desktop?, maxConcurrentRuns?, start? }
+ *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, egressMode?, egressFailurePolicy?, volumes?, desktop?, maxConcurrentRuns?, start? }
  *                                     maxConcurrentRuns: most task runs and live harness sessions at once on it, all agents (absent: no cap);
  *                                     every computer answers `concurrency` { running, max?, agents: [{ name, running }], full }
  *                                     imageRef { image, version? }: a computer image of the registry (/computer-images); the answer's
@@ -13,7 +13,7 @@
  *   GET    /computers/:id             one computer (?detail=1: also its snapshots, activity, harness sessions, recent
  *                                     task runs on it and their cost, the image and region a new machine gets); registryImage:
  *                                     its registry image, the version it resolves to, the build on its provider, a newer version
- *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, volumes, desktop { size },
+ *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, egressMode, egressFailurePolicy, volumes, desktop { size },
  *                                     maxConcurrentRuns (null: no cap) (id and kind stay)
  *   DELETE /computers/:id             { confirm: true }: deletes the machine and its disk (Daytona v2: and its snapshots), and the computer
  *   POST   /computers/:id/start       start, resume, or wake it from its snapshot (Daytona v2); created if it has no machine yet
@@ -25,7 +25,8 @@
  *   POST   /computers/:id/restart     { force? }: refused while busy like stop (waits for the stop and start)
  *   POST   /computers/:id/reset       { confirm: true }: delete the machine (and its snapshots) and create a new one (its disk is lost)
  *   GET    /computers/:id/egress      a remote computer's egress through Tailscale: tailnet up/down, node, path (direct/DERP),
- *                                     proxy reachable, where its browser goes out now (looks inside only a running machine)
+ *                                     proxy reachable, where its browser goes out now, egress mode / failure policy / tunnel state and exit address
+ *                                     (looks inside only a running machine). egressMode "full" + egressFailurePolicy: remote computers with egress only
  *   GET    /computers/:id/desktop     its live view (desktop.ts: display, VNC, websockify; never starts it, re-attaches after a
  *                                     restart) and who holds it; ?viewer=1 also this person's role (control or view) and the WS path
  *   POST   /computers/:id/desktop/start   start the live view (starts or wakes the computer); /desktop/stop stops it
@@ -51,13 +52,14 @@
  */
 import { Hono, type Context } from "hono";
 import {
-  ComputerConfigError, HOST_COMPUTER, HOST_COMPUTER_ID, agentEgressName, computerEgressProblem, computerUsers, isRemoteComputer, parseComputer,
+  ComputerConfigError, HOST_COMPUTER, HOST_COMPUTER_ID, agentEgressName, computerEgressMode, computerEgressProblem, computerUsers, effectiveEgressFailurePolicy, isRemoteComputer, parseComputer,
   type AgentConfig, type ComputerConfig, type ComputerLoad, type EffectiveSandbox, type PolpoEventMap, type PolpoSettings, type Task,
 } from "@polpo-ai/core";
 import { computerDesktopSize, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
 import type { HarnessSessionView } from "../../harness/control.js";
-import { ComputerDeletedError, ComputerResetIncompleteError, computerEgressStatus, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
+import { ComputerDeletedError, ComputerResetIncompleteError, computerEgressStatus, computerEgressSummary, driverHost, type ComputerEgressSummary, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
 import { computerChangeNote, computerNetworkProblem } from "../../sandbox/manager.js";
+import { tailnetEgress } from "../../sandbox/tailnet-egress.js";
 import { SandboxNetworkConfigError } from "../../sandbox/remote-adapters.js";
 import { desktopUnsupported, type ComputerDesktops, type DesktopStatus } from "../../sandbox/desktop.js";
 import { ComputerControlError, type ComputerControlView } from "../../sandbox/computer-control.js";
@@ -192,6 +194,8 @@ type View = ComputerConfig & ComputerLive & {
   providerApi?: "v0" | "v2";
   /** Its registry image (imageRef): resolved version, provider name, build status on its provider, a newer version, a warning. */
   registryImage?: ComputerImageInfo;
+  /** Remote computers with an egress: its mode, the failure policy in effect, the last state seen (active, blocked, direct-fallback, paused, off), the exit address. */
+  egressStatus?: ComputerEgressSummary;
 };
 
 function fail(c: Context, status: 400 | 403 | 404 | 409 | 500 | 502, error: string, code?: string) {
@@ -240,9 +244,11 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
       ? all.filter((a) => !a.defaultComputer || a.defaultComputer === HOST_COMPUTER_ID).map((a) => ({ name: a.name, isDefault: true }))
       : computerUsers(computer.id, all);
     const api = computer.kind === "daytona" ? (deps.settings()?.sandbox?.providers?.daytona?.api === "v2" ? "v2" : "v0") : undefined;
+    const liveNow = await liveOf(computer, live, fresh);
+    const egressStatus = computerEgressSummary(computer, deps.settings(), liveNow.status === "running");
     return {
-      ...computer, ...(await liveOf(computer, live, fresh)), ...(computer.id === HOST_COMPUTER_ID ? { builtin: true } : {}),
-      ...(api ? { providerApi: api } : {}), ...imageOf(computer), agents: users, concurrency,
+      ...computer, ...liveNow, ...(computer.id === HOST_COMPUTER_ID ? { builtin: true } : {}),
+      ...(api ? { providerApi: api } : {}), ...imageOf(computer), agents: users, concurrency, ...(egressStatus ? { egressStatus } : {}),
     } as View;
   };
 
@@ -371,6 +377,11 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     // a registry image replaces an image / snapshot / template by name, and the other way round
     if (patch.imageRef) for (const k of ["image", "snapshot", "template"]) { if (patch[k] === undefined) delete merged[k]; }
     if (["image", "snapshot", "template"].some((k) => patch[k]) && patch.imageRef === undefined) delete merged.imageRef;
+    // no egress any more: its mode and failure policy go with it (unless the patch sets them: then the error says why)
+    if (patch.egress === null || patch.egress === "") {
+      if (patch.egressMode === undefined) delete merged.egressMode;
+      if (patch.egressFailurePolicy === undefined) delete merged.egressFailurePolicy;
+    }
     let next: ComputerConfig;
     try {
       next = parseComputer(merged);
@@ -381,6 +392,12 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     if (egressError) return fail(c, 400, egressError, "VALIDATION_ERROR");
     await deps.save(existing.map((x) => (x.id === id ? next : x)));
     deps.emit({ id, action: "updated" });
+    // out of full mode (or no egress any more): the full tunnel in a running VM is taken down now, in
+    // the background (a stopped one: when it next starts); into full mode: set up on the next check
+    if (isRemoteComputer(next) && current.egressMode === "full" && (next.egressMode !== "full" || !next.egress)) {
+      void deps.manager().whenRunning(next, (d) => tailnetEgress.tunnelDown(driverHost(d), id)).catch(() => undefined);
+    }
+    if (current.egressMode !== next.egressMode || current.egressFailurePolicy !== next.egressFailurePolicy || current.egress !== next.egress) tailnetEgress.invalidate(id);
     // image and size are fixed when the machine is created; the network too, except on Daytona
     // v2, where the rule is applied again whenever its VM starts or wakes
     const fixed = ["image", "snapshot", "template", "imageRef", "resources", "network"].filter((k) => JSON.stringify((current as unknown as Record<string, unknown>)[k]) !== JSON.stringify((next as unknown as Record<string, unknown>)[k]));
@@ -755,6 +772,7 @@ export function egressRoutes(deps: ComputerRouteDeps & { reachable?: (url: strin
     const remote = await Promise.all(computers.filter((x) => isRemoteComputer(x) && x.egress).map(async (x) => {
       const status = await computerEgressStatus(deps.manager(), x, settings, deps.instance?.()).catch((err) => ({
         computerId: x.id, proxy: x.egress!, tailnet: "unknown" as const, proxyReachable: false, effective: `direct (${x.egress} could not be checked)`, machine: "unknown" as const, error: (err as Error).message,
+        mode: computerEgressMode(x), failurePolicy: effectiveEgressFailurePolicy(x, settings),
       }));
       return status ? { ...status, kind: x.kind } : undefined;
     }));

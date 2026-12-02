@@ -7,7 +7,7 @@ import { normalizeOrchestratorName, ORCHESTRATOR_NAME_MAX_LENGTH } from "./orche
 import { normalizeVaultRef } from "@polpo-ai/core/vault-ref";
 import { parseStoredProvider } from "@polpo-ai/core/provider-config";
 import { setArtifactLimits } from "@polpo-ai/core/artifacts";
-import { sanitizeAppearanceSettings, isEmptyAppearance, parseEgressProxies, parseComputers, parseTailscaleSettings, computerEgressProblem, isRemoteComputer, COMPUTER_ID_PATTERN, HOST_COMPUTER_ID, parseHarnessesSettings, parseAgentEngineSetting, connectorToolsProblems, normalizeConnectorTools, agentNotifyChannelsProblems, normalizeAgentNotifyChannels, normalizeDependencyResultsSettings, normalizeDecisionSettings, normalizeMediaSettings, normalizeCostSettings, talksToProblem, normalizeTalksTo } from "@polpo-ai/core";
+import { sanitizeAppearanceSettings, isEmptyAppearance, parseEgressProxies, parseComputers, parseTailscaleSettings, EGRESS_FAILURE_POLICIES, isEgressFailurePolicy, computerEgressProblem, isRemoteComputer, COMPUTER_ID_PATTERN, HOST_COMPUTER_ID, parseHarnessesSettings, parseAgentEngineSetting, connectorToolsProblems, normalizeConnectorTools, agentNotifyChannelsProblems, normalizeAgentNotifyChannels, normalizeDependencyResultsSettings, normalizeDecisionSettings, normalizeMediaSettings, normalizeCostSettings, talksToProblem, normalizeTalksTo } from "@polpo-ai/core";
 
 const DEFAULT_SETTINGS: PolpoSettings = {
   maxRetries: 3,
@@ -502,6 +502,10 @@ function parseSettings(raw: any): PolpoSettings {
   if (raw?.emailAllowedDomains) settings.emailAllowedDomains = raw.emailAllowedDomains;
   if (raw?.egressProxies && typeof raw.egressProxies === "object") {
     settings.egressProxies = parseEgressProxies(raw.egressProxies);
+  }
+  if (raw?.egressFailurePolicy !== undefined && raw?.egressFailurePolicy !== null && raw?.egressFailurePolicy !== "") {
+    if (!isEgressFailurePolicy(raw.egressFailurePolicy)) throw new Error(`settings.egressFailurePolicy must be one of ${EGRESS_FAILURE_POLICIES.join(", ")}`);
+    settings.egressFailurePolicy = raw.egressFailurePolicy;
   }
   if (raw?.tailscale !== undefined && raw?.tailscale !== null) {
     settings.tailscale = parseTailscaleSettings(raw.tailscale);

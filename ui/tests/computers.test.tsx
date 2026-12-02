@@ -258,7 +258,13 @@ test("actions by status, labels, sort and search, form validation and body", () 
     .toEqual({ id: "nina", name: "Nina", kind: "daytona", snapshot: "polpo-runner-1", lifecycle: { idleStopMinutes: 15, autoArchiveDays: 7 }, start: true });
   // editing clears what was emptied
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina" }, true))
-    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, maxConcurrentRuns: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, egressMode: null, egressFailurePolicy: null, maxConcurrentRuns: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+  // the egress mode and failure policy go with a remote computer's egress (cleared without one)
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", egress: "home", egressMode: "full", egressFailurePolicy: "pause" }))
+    .toMatchObject({ egress: "home", egressMode: "full", egressFailurePolicy: "pause" });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", egressMode: "full", egressFailurePolicy: "pause" }, true))
+    .toMatchObject({ egress: null, egressMode: null, egressFailurePolicy: null });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "h", kind: "host", egress: "home", egressMode: "full" })).not.toHaveProperty("egressMode");
   // a registry image replaces the image by name (cleared), and the other way round
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", image: "polpo-runner-1", imageRef: "python-data", imageRefVersion: "v1.2.0" }, true))
     .toMatchObject({ snapshot: null, image: null, imageRef: { image: "python-data", version: "1.2.0" } });

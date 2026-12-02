@@ -216,7 +216,60 @@ export interface ComputerSummary {
   lastUsedAt?: string;
   uptimeMinutes?: number;
   lastError?: string;
+  /** Egress proxy name (settings.egressProxies). */
+  egress?: string;
+  /** Remote computers with an egress: "browser" (default) or "full" (all its traffic through the proxy). */
+  egressMode?: ComputerEgressMode;
+  /** Remote computers with an egress: what happens while the proxy does not answer (absent: the settings' / mode's default). */
+  egressFailurePolicy?: ComputerEgressFailurePolicy;
+  /** Remote computers with an egress: mode, policy in effect, last state seen, exit address. */
+  egressStatus?: ComputerEgressSummary;
   [key: string]: unknown;
+}
+
+/** What goes out through a remote computer's egress proxy: only the browser, or all its traffic. */
+export type ComputerEgressMode = "browser" | "full";
+/** While the proxy does not answer: nothing goes out, out directly, or blocked with its tasks paused. */
+export type ComputerEgressFailurePolicy = "block" | "direct" | "pause";
+/** Where a computer's egress is: active (through the proxy), blocked, direct-fallback, paused, off. */
+export type ComputerEgressState = "active" | "blocked" | "direct-fallback" | "paused" | "off";
+
+/** A remote computer's egress in its view (the last check, no command run). */
+export interface ComputerEgressSummary {
+  proxy: string;
+  mode: ComputerEgressMode;
+  failurePolicy: ComputerEgressFailurePolicy;
+  /** Absent: not checked by the server yet. */
+  state?: ComputerEgressState;
+  exitIp?: string;
+  checkedAt?: string;
+  error?: string;
+}
+
+/** GET /computers/:id/egress: what its VM sees now (a stopped computer is not started). */
+export interface ComputerEgressStatus {
+  computerId: string;
+  proxy?: string;
+  /** null: the computer has no egress. */
+  egress?: null;
+  tailnet?: "up" | "down" | "starting" | "off" | "unknown" | null;
+  node?: string;
+  tailnetIp?: string;
+  path?: "direct" | "derp" | "unknown";
+  relay?: string;
+  proxyReachable?: boolean;
+  /** Where its traffic (or its browser) goes out now, in words. */
+  effective?: string;
+  machine?: string;
+  mode?: ComputerEgressMode;
+  failurePolicy?: ComputerEgressFailurePolicy;
+  tunnel?: {
+    mode: ComputerEgressMode; failurePolicy: ComputerEgressFailurePolicy; state: ComputerEgressState;
+    exitIp?: string; directIp?: string; verifiedAt?: string; checkedAt: string; error?: string;
+  };
+  checkedAt?: string;
+  error?: string;
+  note?: string;
 }
 
 /** PATCH /computers/:id: the fields to change (null clears one, e.g. maxConcurrentRuns: null = no cap). */
@@ -224,5 +277,8 @@ export interface ComputerUpdate {
   name?: string;
   description?: string | null;
   maxConcurrentRuns?: number | null;
+  egress?: string | null;
+  egressMode?: ComputerEgressMode | null;
+  egressFailurePolicy?: ComputerEgressFailurePolicy | null;
   [key: string]: unknown;
 }

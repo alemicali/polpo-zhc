@@ -16638,6 +16638,12 @@
                         ]
                       },
                       {
+                        "type": "string",
+                        "enum": [
+                          "external"
+                        ]
+                      },
+                      {
                         "type": "object",
                         "properties": {
                           "harness": {
@@ -17853,6 +17859,12 @@
                         "type": "string",
                         "enum": [
                           "polpo"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "external"
                         ]
                       },
                       {
@@ -44629,6 +44641,16 @@
                     "additionalProperties": {
                       "type": "string"
                     }
+                  },
+                  "egressFailurePolicy": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "block",
+                      "direct",
+                      "pause",
+                      null
+                    ]
                   },
                   "tailscale": {
                     "type": "object",

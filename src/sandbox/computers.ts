@@ -27,13 +27,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  COMPUTER_LABEL, computerEgressProblem, computerIdleStopMinutes, isRemoteComputer, tailnetEgressFor,
-  type ComputerConfig, type ComputerStatus, type EffectiveSandbox, type RemoteSandboxProvider,
+  COMPUTER_LABEL, computerEgressMode, computerEgressProblem, computerIdleStopMinutes, effectiveEgressFailurePolicy, isRemoteComputer, tailnetEgressFor,
+  type ComputerConfig, type ComputerStatus, type EffectiveSandbox, type EgressFailurePolicy, type EgressMode, type RemoteSandboxProvider,
 } from "@polpo-ai/core/sandbox";
 import { acquireFileLock } from "./file-lock.js";
 import { instanceLabel } from "./pool.js";
 import { remoteAdapter, snapshotFailed, type Hibernation, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteVmSummary } from "./remote-adapters.js";
 import { onComputerStarted, tailnetEgress, type TailnetHost, type TailnetStatus } from "./tailnet-egress.js";
+import { describeTunnel, type EgressTunnelStatus } from "./egress-tunnel.js";
 import { onComputerSshStarted } from "./computer-ssh.js";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
 
@@ -1485,6 +1486,10 @@ export interface ComputerEgressStatus extends Partial<Omit<TailnetStatus, "compu
   effective: string;
   /** The computer's machine status. */
   machine: ComputerStatus;
+  /** What goes out through the proxy: "browser" (default) or "full" (all the machine's traffic). */
+  mode: EgressMode;
+  /** What happens while the proxy does not answer (the computer's, else the settings', else the mode's default). */
+  failurePolicy: EgressFailurePolicy;
 }
 
 /**
@@ -1494,18 +1499,21 @@ export interface ComputerEgressStatus extends Partial<Omit<TailnetStatus, "compu
 export async function computerEgressStatus(
   manager: ComputerManager,
   c: ComputerConfig,
-  settings: { egressProxies?: Record<string, string>; tailscale?: unknown } | undefined,
+  settings: { egressProxies?: Record<string, string>; tailscale?: unknown; egressFailurePolicy?: unknown } | undefined,
   instance?: string,
 ): Promise<ComputerEgressStatus | undefined> {
   if (!isRemoteComputer(c) || !c.egress) return undefined;
   const proxy = c.egress;
   const egress = tailnetEgressFor(c, settings, instance);
   const machine = manager.live(c.id).status;
+  const policy = { mode: computerEgressMode(c), failurePolicy: effectiveEgressFailurePolicy(c, settings) };
   if (!egress) {
     const error = computerEgressProblem(c, settings) ?? "Tailscale is not set up (settings.tailscale)";
-    return { computerId: c.id, proxy, tailnet: "unknown", proxyReachable: false, effective: `direct (${proxy} not usable)`, machine, error };
+    return { computerId: c.id, proxy, tailnet: "unknown", proxyReachable: false, effective: `direct (${proxy} not usable)`, machine, error, ...policy };
   }
-  const label = (s: { tailnet: string; proxyReachable: boolean; rejoining?: boolean }) => (s.tailnet === "up" && s.proxyReachable
+  const label = (s: { tailnet: string; proxyReachable: boolean; rejoining?: boolean; tunnel?: EgressTunnelStatus }) => (s.tunnel && (policy.mode === "full" || s.tunnel.state !== "active")
+    ? describeTunnel(s.tunnel, proxy)
+    : s.tailnet === "up" && s.proxyReachable
     ? `via ${proxy}`
     : s.rejoining
       ? `via ${proxy} once it has re-joined (re-joining the tailnet now; if that fails, directly, and profiles signed in through ${proxy} pause)`
@@ -1514,7 +1522,7 @@ export async function computerEgressStatus(
   try {
     live = await manager.whenRunning(c, (d) => tailnetEgress.inspect(driverHost(d), egress.tailnet));
   } catch (err) {
-    return { computerId: c.id, proxy, tailnet: "unknown", proxyReachable: false, effective: label({ tailnet: "unknown", proxyReachable: false }), machine, error: (err as Error).message };
+    return { computerId: c.id, proxy, tailnet: "unknown", proxyReachable: false, effective: label({ tailnet: "unknown", proxyReachable: false }), machine, error: (err as Error).message, ...policy };
   }
   if (!live) {
     const last = tailnetEgress.last(c.id);
@@ -1524,10 +1532,43 @@ export async function computerEgressStatus(
       // not checked (nothing runs to check from): never "not reachable"
       effective: state === "hibernated" ? "checked again when it wakes" : `checked again when it next starts (it is ${state})`,
       ...(last?.node ? { node: last.node } : {}), ...(last?.checkedAt ? { checkedAt: last.checkedAt } : {}),
+      ...policy,
+      // nothing runs: its tunnel is off (the last exit address stays as a hint)
+      ...(last?.tunnel ? { tunnel: { ...last.tunnel, state: "off" as const } } : {}),
     };
   }
   const { computerId: _id, ...rest } = live;
-  return { computerId: c.id, proxy, ...rest, effective: label(live), machine: "running" };
+  return { computerId: c.id, proxy, ...rest, effective: label(live), machine: "running", ...policy };
+}
+
+/** A remote computer's egress in its view (no command run: the last check this process made). */
+export interface ComputerEgressSummary {
+  proxy: string;
+  mode: EgressMode;
+  /** The failure policy in effect (the computer's, else settings.egressFailurePolicy, else the mode's default). */
+  failurePolicy: EgressFailurePolicy;
+  /** Absent: not checked by this server yet. */
+  state?: EgressTunnelStatus["state"];
+  exitIp?: string;
+  checkedAt?: string;
+  error?: string;
+}
+
+/** The egress summary of a remote computer with `egress` (undefined otherwise), from the last check. */
+export function computerEgressSummary(c: ComputerConfig, settings: { egressFailurePolicy?: unknown } | undefined, running: boolean): ComputerEgressSummary | undefined {
+  if (!isRemoteComputer(c) || !c.egress) return undefined;
+  const out: ComputerEgressSummary = { proxy: c.egress, mode: computerEgressMode(c), failurePolicy: effectiveEgressFailurePolicy(c, settings) };
+  const last = tailnetEgress.last(c.id);
+  if (!last) return out;
+  const tunnel = last.tunnel;
+  const state = !running ? "off" : tunnel?.mode === out.mode && tunnel.failurePolicy === out.failurePolicy
+    ? tunnel.state
+    : out.mode === "browser" ? (last.tailnet === "up" && last.proxyReachable ? "active" : out.failurePolicy === "direct" ? "direct-fallback" : out.failurePolicy === "pause" ? "paused" : "blocked") : undefined;
+  const error = tunnel?.error ?? last.error;
+  return {
+    ...out, ...(state ? { state } : {}), ...(tunnel?.exitIp ? { exitIp: tunnel.exitIp } : {}),
+    checkedAt: tunnel?.checkedAt ?? last.checkedAt, ...(error && state !== "active" ? { error } : {}),
+  };
 }
 
 const capital = (s: string) => `${s[0]?.toUpperCase() ?? ""}${s.slice(1)}`;
@@ -1546,8 +1587,11 @@ export function describeComputerEgress(c: Pick<ComputerConfig, "id" | "kind">, s
       : `${head}: ${capital(s.machine)}: egress is checked again when it next starts${node}`;
   }
   const path = s.path ? `, path ${s.path === "derp" ? `DERP relay${s.relay ? ` ${s.relay}` : ""}` : s.path}` : "";
-  return `${head}: tailnet ${s.tailnet}${s.node ? ` as ${s.node}` : ""}${path}, proxy ${s.proxyReachable ? "reachable" : "not reachable"}; `
-    + `its browser goes out ${s.effective}${s.error ? ` (${s.error})` : ""}`;
+  const mode = s.mode === "full" ? ` [egress: all traffic, failure policy ${s.failurePolicy}]` : s.failurePolicy && s.failurePolicy !== "direct" ? ` [failure policy ${s.failurePolicy}]` : "";
+  const where = s.tunnel && (s.mode === "full" || s.tunnel.state !== "active") ? s.effective : `its browser goes out ${s.effective}`;
+  const tunnelError = s.tunnel?.error && s.tunnel.error !== s.error ? `; ${s.tunnel.error}` : "";
+  return `${head}${mode}: tailnet ${s.tailnet}${s.node ? ` as ${s.node}` : ""}${path}, proxy ${s.proxyReachable ? "reachable" : "not reachable"}; `
+    + `${where}${s.error ? ` (${s.error})` : ""}${tunnelError}${s.tunnel?.checkedAt ? ` (checked ${s.tunnel.checkedAt})` : ""}`;
 }
 
 const managers = new Map<string, ComputerManager>();
