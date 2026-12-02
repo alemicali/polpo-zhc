@@ -1,6 +1,6 @@
 import type {
   ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult, ComputerTakeoverRequest,
-  ComputerSummary, ComputerUpdate,
+  ComputerSummary, ComputerUpdate, ComputerEgressStatus,
 } from "./computer-types.js";
 import type { ComputerDirListing, ComputerFilePreview, ComputerInput, ComputerSshStatus, ComputerTerminalSession } from "./computer-operator-types.js";
 import type {
@@ -1261,6 +1261,14 @@ export class PolpoClient {
   /** Change a computer (null clears a field): e.g. { maxConcurrentRuns: 2 } caps it at 2 runs at once, { maxConcurrentRuns: null } removes the cap. */
   updateComputer(id: string, patch: ComputerUpdate): Promise<ComputerSummary> {
     return this.patch(this.computerAt(id), patch);
+  }
+
+  /**
+   * A remote computer's egress as its VM sees it now: tailnet, proxy reachable, egress mode, failure
+   * policy, tunnel state (active, blocked, direct-fallback, paused, off) and exit address. Never starts it.
+   */
+  getComputerEgress(id: string): Promise<ComputerEgressStatus> {
+    return this.get(`${this.computerAt(id)}/egress`);
   }
 
   // ── Computers: start, stop, restart, reset ──

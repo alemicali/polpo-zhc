@@ -116,7 +116,7 @@ type Settings = Record<string, unknown> & {
 
 /** The settings people choose, without secrets or internals. */
 function publicSettings(s: Settings): Record<string, unknown> {
-  const keys = ["orchestratorName", "orchestratorModel", "imageModel", "visionModel", "reasoning", ...GENERAL_KEYS, "storage", "compaction", "dependencyResults", "agents", "mcp", "connectors", "egressProxies", "tailscale",
+  const keys = ["orchestratorName", "orchestratorModel", "imageModel", "visionModel", "reasoning", ...GENERAL_KEYS, "storage", "compaction", "dependencyResults", "agents", "mcp", "connectors", "egressProxies", "egressFailurePolicy", "tailscale",
     "escalationPolicy", "sla", "appearance"];
   return Object.fromEntries(keys.filter((k) => s[k] !== undefined).map((k) => [k, k === "egressProxies" ? maskProxies(s[k]) : s[k]]));
 }
@@ -413,6 +413,8 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       reasoning: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).optional().describe("How much Polpo reasons before answering"),
       egress_proxies: z.record(z.string().regex(EGRESS_PROXY_NAME, "letters, digits, - and _"), z.string().regex(EGRESS_PROXY_URL, "a proxy URL like socks5://100.101.55.7:1080"))
         .nullable().optional().describe("Named proxies for agents' browsers, e.g. { home: 'socks5://100.101.55.7:1080' }: replaces them all; null removes them"),
+      egress_failure_policy: z.enum(["block", "direct", "pause"]).nullable().optional()
+        .describe("Default for remote computers with an egress that set none: while their proxy does not answer, block (nothing goes out), direct (out from the provider's address) or pause (block and pause their tasks). null: block for egressMode full, direct for browser-only"),
       allow_unlisted: z.boolean().optional().describe("true to accept a model that is not in the catalog (e.g. a gateway's own model)"),
       general: generalInput.optional().describe("General settings (Configuration → General); only the keys given change, null restores a default"),
       compaction: z.object({
@@ -446,7 +448,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
     },
     outputSchema: { changed: z.array(z.string()), settings: settingsView },
     annotations: UPDATE,
-  }, async ({ orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, allow_unlisted, general, compaction, dependency_results, tailscale, mcp, connectors, auto_deploy_agent_updates, auto_publish_skill_updates }) => {
+  }, async ({ orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, allow_unlisted, general, compaction, dependency_results, tailscale, mcp, connectors, auto_deploy_agent_updates, auto_publish_skill_updates }) => {
     const body: Record<string, unknown> = {};
     if (auto_deploy_agent_updates !== undefined) body.agents = { versioning: { autoDeployApiUpdates: auto_deploy_agent_updates } };
     if (auto_publish_skill_updates !== undefined) body.skills = { versioning: { autoPublishApiUpdates: auto_publish_skill_updates } };
@@ -457,6 +459,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
     if (media !== undefined) body.media = media;
     if (reasoning !== undefined) body.reasoning = reasoning;
     if (egress_proxies !== undefined) body.egressProxies = egress_proxies;
+    if (egress_failure_policy !== undefined) body.egressFailurePolicy = egress_failure_policy;
     for (const [k, v] of Object.entries(general ?? {})) if (v !== undefined) body[k] = v;
     if (compaction !== undefined) body.compaction = compaction;
     if (dependency_results !== undefined) body.dependencyResults = dependency_results;
@@ -483,7 +486,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       };
     }
     if (Object.keys(body).length === 0) {
-      return fail("Nothing to change: give orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, general, compaction, dependency_results, tailscale, mcp, connectors, auto_deploy_agent_updates or auto_publish_skill_updates.");
+      return fail("Nothing to change: give orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, general, compaction, dependency_results, tailscale, mcp, connectors, auto_deploy_agent_updates or auto_publish_skill_updates.");
     }
     const missing = await missingVaultRefs(deps, refs);
     if (missing.length) {

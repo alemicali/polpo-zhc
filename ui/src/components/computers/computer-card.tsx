@@ -18,6 +18,7 @@ import {
   availableActions, concurrencyFull, concurrencyText, formatLastUsed, formatSnapshot, formatUptime, kindLabel, type Computer, type ComputerAction,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
+import { EgressBadge } from "./egress-badge";
 
 export function ComputerCard({
   computer, busy, onAction, badge, showAgents = true, agentEngines, harnessSessions, children,
@@ -90,7 +91,13 @@ export function ComputerCard({
               </>
             )}
             {computer.egress && (
-              <><dt className="text-muted-foreground">Egress</dt><dd className="truncate" data-testid="computer-egress">via {computer.egress} proxy</dd></>
+              <>
+                <dt className="text-muted-foreground">Egress</dt>
+                <dd className="flex min-w-0 items-center gap-1.5" data-testid="computer-egress">
+                  <span className="truncate">via {computer.egress} proxy{computer.egressMode === "full" ? " · tutto il computer" : ""}</span>
+                  {computer.egressStatus?.state && <EgressBadge status={computer.egressStatus} />}
+                </dd>
+              </>
             )}
             {(computer.maxConcurrentRuns || (computer.concurrency?.running ?? 0) > 0) && (
               <>

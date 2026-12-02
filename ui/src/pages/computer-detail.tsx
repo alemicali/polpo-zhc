@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { ACTION_META, actionLabel } from "@/components/computers/computer-actions";
 import { ComputerConfirmDialog } from "@/components/computers/computer-confirm-dialog";
 import { ComputerDialog } from "@/components/computers/computer-dialog";
+import { EgressBadge } from "@/components/computers/egress-badge";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { BrandIcon } from "@/components/shared/brand-icon";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
@@ -42,7 +43,7 @@ import type { HarnessSession } from "@/lib/harnesses-api";
 import { agentEngineId, computerBrand, formatMs, formatUsd } from "@/lib/run-context";
 import { NETWORK_MODES } from "@/lib/sandbox-api";
 import {
-  DEFAULT_DESKTOP_SIZE, STATUS_SHORT_LABELS, availableActions, computersApi, concurrencyFull, concurrencyText, formatBytes, formatLastUsed, formatUptime, kindLabel, stopLabel,
+  DEFAULT_DESKTOP_SIZE, EGRESS_POLICY_LABELS, STATUS_SHORT_LABELS, availableActions, computersApi, concurrencyFull, concurrencyText, formatBytes, formatLastUsed, formatUptime, kindLabel, stopLabel,
   type Computer, type ComputerDetail, type ComputerEgress,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
@@ -213,10 +214,20 @@ function EgressRows({ computer, egress }: { computer: Computer; egress: Computer
   const route = !computer.egress
     ? "Direct"
     : computer.kind === "host" ? `Through the ${computer.egress} proxy` : `Through the ${computer.egress} proxy, via Tailscale in its VM`;
+  const remoteEgress = !!computer.egress && computer.kind !== "host";
+  const tunnel = egress?.tunnel;
+  const summary = computer.egressStatus;
+  // the live check when there is one, else the server's last check (the computer's view)
+  const state = tunnel ?? (summary?.state ? summary : undefined);
   return (
     <Rows rows={[
       ["Network", network],
-      ["Browser egress", route],
+      [remoteEgress ? "Egress" : "Browser egress", route],
+      remoteEgress && ["Uscita", computer.egressMode === "full" ? "Tutto il computer (harness, shell, git, npm, script, browser)" : "Solo browser"],
+      remoteEgress && ["Se il proxy non risponde", `${EGRESS_POLICY_LABELS[egress?.failurePolicy ?? summary?.failurePolicy ?? (computer.egressMode === "full" ? "block" : "direct")]}${computer.egressFailurePolicy ? "" : " (predefinito)"}`],
+      remoteEgress && !!state && ["Stato", <span className="inline-flex flex-wrap items-center gap-1.5"><EgressBadge status={{ mode: state.mode, state: state.state, exitIp: state.exitIp, checkedAt: state.checkedAt }} />
+        {state.exitIp && <span className="text-xs text-muted-foreground tabular-nums">esce da {state.exitIp}</span>}</span>],
+      remoteEgress && !!state?.error && ["Problema uscita", <span className="text-destructive">{state.error}</span>],
       !!computer.egress && egress !== undefined && ["Now", egress === null ? "Could not be checked" : egress.effective ?? egress.note ?? "—"],
       !!egress?.tailnet && ["Tailnet", `${egress.tailnet}${egress.node ? ` as ${egress.node}` : ""}${egress.path ? `, path ${egress.path}` : ""}`],
       !!egress?.checkedAt && ["Checked", formatLastUsed(egress.checkedAt)],
@@ -266,7 +277,7 @@ export function ComputerDetailPage() {
     let alive = true;
     void computersApi.egress(id).then((e) => { if (alive) setEgress(e); }).catch(() => { if (alive) setEgress(null); });
     return () => { alive = false; };
-  }, [id, egressName, remote, computer?.status]);
+  }, [id, egressName, remote, computer?.status, computer?.egressMode, computer?.egressFailurePolicy, computer?.egressStatus?.state]);
 
   // live: a change of this computer reloads it from the cached state
   const { events } = useEvents(COMPUTER_EVENTS, 20);

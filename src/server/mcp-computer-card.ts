@@ -68,7 +68,19 @@ export interface ComputerCard {
   link?: string;
   /** Its disk (polpo_computer_show disk: true). */
   disk?: ComputerCardDisk;
+  /** Its egress proxy: mode (browser / full), failure policy, last state seen (active, blocked, direct-fallback, paused, off), exit address. */
+  egress?: ComputerCardEgress;
   appearance?: CardAppearance;
+}
+
+export interface ComputerCardEgress {
+  proxy: string;
+  mode: string;
+  failurePolicy: string;
+  state?: string;
+  exitIp?: string;
+  checkedAt?: string;
+  error?: string;
 }
 
 export interface ComputerCardConcurrency {
@@ -78,7 +90,7 @@ export interface ComputerCardConcurrency {
 }
 
 export interface ComputerCardInput {
-  computer: { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> } };
+  computer: { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> }; egressStatus?: ComputerCardEgress };
   desktop: { state: string; startedAt?: string; note?: string; error?: string };
   control: { holder: "agent" | "person"; person?: string; since?: string; lastNote?: string; requests?: ComputerCardRequest[] };
   key: { createdAt: number; seq: number };
@@ -122,6 +134,7 @@ export function buildComputerCard(i: ComputerCardInput): ComputerCard {
     requests: [...open, ...closed].map(pick),
     ...(i.link ? { link: i.link } : {}),
     ...(i.disk ? { disk: i.disk } : {}),
+    ...(i.computer.egressStatus ? { egress: { ...i.computer.egressStatus } } : {}),
   };
 }
 
@@ -135,6 +148,11 @@ export function computerCardText(c: ComputerCard): string {
       ? `${c.control.person ?? "A person"} has control since ${c.control.since ?? "?"}: the agent's browser waits.`
       : `The agent has control.${c.control.lastNote ? ` Last note from a person: ${c.control.lastNote}` : ""}`,
   ];
+  if (c.egress) {
+    const e = c.egress;
+    lines.push(`Egress ${e.proxy}: ${e.mode === "full" ? "all traffic" : "browser only"}, failure policy ${e.failurePolicy}`
+      + `${e.state ? `, ${e.state}` : ""}${e.exitIp ? ` (exit ${e.exitIp})` : ""}${e.checkedAt ? `, checked ${e.checkedAt}` : ""}${e.error ? `: ${e.error}` : ""}.`);
+  }
   const open = c.requests.filter((r) => OPEN.has(r.status));
   if (open.length) {
     lines.push("Waiting for a person:");

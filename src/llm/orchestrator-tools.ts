@@ -1512,6 +1512,8 @@ const computerCreateTool: Tool = {
     idleStopMinutes: Type.Optional(Type.Number({ description: "Stop/pause after this many minutes without use (default 15)" })),
     autoArchiveDays: Type.Optional(Type.Number({ description: "Daytona: archive after this many days stopped (default Daytona's, 7)" })),
     egress: Type.Optional(Type.String({ description: "Egress proxy name (settings.egressProxies) its agents' browsers go out through. A remote computer reaches it through Tailscale in its VM: needs settings.tailscale and a SOCKS5 proxy on a tailnet address (egress_status)" })),
+    egressMode: Type.Optional(Type.Union([Type.Literal("browser"), Type.Literal("full")], { description: "Remote computers with an egress: \"browser\" (default) only the browser goes out through the proxy; \"full\" ALL the machine's traffic does (harnesses, shell, git, npm, scripts), transparently" })),
+    egressFailurePolicy: Type.Optional(Type.Union([Type.Literal("block"), Type.Literal("direct"), Type.Literal("pause")], { description: "Remote computers with an egress, while the proxy does not answer: block (nothing goes out), direct (out from the provider's address) or pause (block and pause its tasks until it answers). Default: settings.egressFailurePolicy, else block in full mode, direct in browser mode" })),
     maxConcurrentRuns: Type.Optional(Type.Number({ description: "Most task runs and live harness sessions at once on it, across all its agents (default: no cap). E.g. 2 for a browser-bound machine with 8 GB (computer_save maxConcurrentRuns changes it)" })),
     start: Type.Optional(Type.Boolean({ description: "Create the machine now instead of on first use" })),
   }),
@@ -1545,7 +1547,8 @@ const egressStatusTool: Tool = {
   name: "egress_status",
   description: "The egress proxies agents' browsers can go out through (settings.egressProxies, e.g. \"home\": a residential line over Tailscale), "
     + "whether each is reachable now, which agents use it (agent browserEgress, set with update_agent), and for remote computers with an egress "
-    + "(through Tailscale in their VM): tailnet up/down, node name, path (direct or DERP relay), proxy reachable and where their browser goes out now.",
+    + "(through Tailscale in their VM): tailnet up/down, node name, path (direct or DERP relay), proxy reachable and where their browser goes out now, "
+    + "their egress mode (browser only or full: all traffic), failure policy (block, direct, pause) and tunnel state (active, blocked, direct-fallback, paused, off) with the exit address.",
   parameters: Type.Object({}),
 };
 const setCheckInsTool: Tool = {
@@ -7933,6 +7936,7 @@ async function execComputerCreate(polpo: Orchestrator, args: Record<string, unkn
   try {
     computer = t.core.parseComputer({
       id: args.id, name: args.name, kind: args.kind, snapshot: args.snapshot, image: args.image, template: args.template, egress: args.egress,
+      egressMode: args.egressMode, egressFailurePolicy: args.egressFailurePolicy,
       ...(Object.keys(lifecycle).length ? { lifecycle } : {}), ...(args.maxConcurrentRuns !== undefined ? { maxConcurrentRuns: args.maxConcurrentRuns } : {}),
     });
   } catch (err) {

@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
-import { buildComputerCard, cardDisk, computerCardText, type ComputerCard, type ComputerCardDisk, type ComputerCardRequest } from "../mcp-computer-card.js";
+import { buildComputerCard, cardDisk, computerCardText, type ComputerCard, type ComputerCardDisk, type ComputerCardInput, type ComputerCardRequest } from "../mcp-computer-card.js";
 import type { DiskReport } from "../../sandbox/computer-disk.js";
 import { COMPUTER_CARD_HTML } from "../mcp-widgets.generated.js";
 import { cardAppearance } from "./card-appearance.js";
@@ -24,7 +24,7 @@ export async function loadComputerCard(deps: McpDeps, args: { id: string; disk?:
   if (!c.ok) return { ok: false, error: c.status === 404 ? `There is no computer "${args.id}" (polpo_computers_list).` : c.error };
   const d = unwrap(await deps.api("GET", `/api/v1/computers/${enc(args.id)}/desktop`));
   if (!d.ok) return { ok: false, error: d.error };
-  const computer = c.data as { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> } };
+  const computer = c.data as { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> }; egressStatus?: ComputerCardInput["computer"]["egressStatus"] };
   const view = d.data as { desktop: ComputerCard["desktop"]; control: ComputerCard["control"] & { requests?: ComputerCardRequest[] } };
   let disk: ComputerCardDisk | undefined;
   if (args.disk) {

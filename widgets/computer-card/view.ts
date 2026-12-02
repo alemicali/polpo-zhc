@@ -27,6 +27,10 @@ export const STRINGS = {
     clean: "Clean temporary files", cleanConfirm: (what: string) => `Remove ${what}? Browser profiles and sign-ins stay.`, confirm: "Confirm", cancel: "Cancel",
     nothingToClean: "Nothing temporary to clean", heldOpen: (s: string) => `${s} held by deleted files still open (restart the process)`,
     runs: (running: number, max: number | undefined) => (max ? `Parallel runs ${running}/${max}` : `Parallel runs ${running} (no cap)`), full: "full: new tasks wait",
+    egress: (proxy: string, full: boolean) => `Egress ${proxy}: ${full ? "the whole computer" : "browser only"}`,
+    egressPolicy: { block: "block", direct: "direct", pause: "pause tasks" } as Record<string, string>,
+    egressState: { active: "Active", blocked: "Blocked", "direct-fallback": "Direct (fallback)", paused: "Paused", off: "Off" } as Record<string, string>,
+    exit: (ip: string) => `exit ${ip}`, ifDown: "if it does not answer",
   },
   it: {
     open: "Apri", refresh: "Aggiorna", ask: "Chiedi", openLive: "Apri la vista dal vivo", take: "Prendi il controllo", give: "Restituisci",
@@ -46,6 +50,10 @@ export const STRINGS = {
     clean: "Pulisci file temporanei", cleanConfirm: (what: string) => `Rimuovere ${what}? Profili del browser e accessi restano.`, confirm: "Conferma", cancel: "Annulla",
     nothingToClean: "Niente di temporaneo da pulire", heldOpen: (s: string) => `${s} occupati da file cancellati ancora aperti (riavvia il processo)`,
     runs: (running: number, max: number | undefined) => (max ? `Esecuzioni in parallelo ${running}/${max}` : `Esecuzioni in parallelo ${running} (senza limite)`), full: "al massimo: i nuovi task aspettano",
+    egress: (proxy: string, full: boolean) => `Uscita ${proxy}: ${full ? "tutto il computer" : "solo browser"}`,
+    egressPolicy: { block: "blocca", direct: "diretta", pause: "metti in pausa i task" } as Record<string, string>,
+    egressState: { active: "Attiva", blocked: "Bloccata", "direct-fallback": "Diretta (ripiego)", paused: "In pausa", off: "Spenta" } as Record<string, string>,
+    exit: (ip: string) => `esce da ${ip}`, ifDown: "se non risponde",
   },
 };
 export type Strings = typeof STRINGS.en;
@@ -128,6 +136,17 @@ export function concurrencyView(k: NonNullable<ComputerCard["concurrency"]>, str
     `${str.runs(k.running, k.max)}${full ? ` — ${str.full}` : ""}${who ? ` (${who})` : ""}`);
 }
 
+/** Its egress: mode, failure policy, state and exit address. */
+export function egressView(e: NonNullable<ComputerCard["egress"]>, str: Strings): HTMLElement {
+  const tone = e.state === "active" ? "success" : e.state === "blocked" || e.state === "paused" ? "danger" : e.state === "direct-fallback" ? "warning" : "neutral";
+  return h("div", { class: "row", "data-egress": e.state ?? "unknown" },
+    h("div", { class: "row-main" },
+      h("div", { class: "small" }, str.egress(e.proxy, e.mode === "full")),
+      h("div", { class: "muted small" }, `${str.ifDown}: ${str.egressPolicy[e.failurePolicy] ?? e.failurePolicy}${e.exitIp ? ` · ${str.exit(e.exitIp)}` : ""}`),
+      e.error ? h("div", { class: "small danger-text" }, e.error) : null),
+    e.state ? h("span", { class: `chip chip-sm chip-${tone}` }, str.egressState[e.state] ?? e.state) : null);
+}
+
 export function computerView(c: ComputerCard, str: Strings): HTMLElement {
   const person = c.control.holder === "person";
   const open = c.requests.filter((r) => OPEN.has(r.status));
@@ -151,6 +170,7 @@ export function computerView(c: ComputerCard, str: Strings): HTMLElement {
       h("div", { class: "who" }, h("div", { class: "name" }, c.computer.name), h("div", { class: "role" }, `${c.computer.kind} · ${c.computer.status}`)),
       h("span", { class: `chip ${c.desktop.state === "running" ? "chip-success" : ""}`, "data-live": c.desktop.state }, str.live[c.desktop.state] ?? c.desktop.state)),
     c.concurrency ? concurrencyView(c.concurrency, str) : null,
+    c.egress ? egressView(c.egress, str) : null,
     h("p", { class: person ? "prose" : "muted small", "data-holder": c.control.holder },
       person ? str.personHolds(c.control.person ?? "?", when(c.control.since, env.locale)) : str.agentHolds),
     !person && c.control.lastNote ? h("p", { class: "muted small" }, `${str.lastNote}: ${c.control.lastNote}`) : null,

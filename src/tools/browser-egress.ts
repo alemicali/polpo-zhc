@@ -13,7 +13,9 @@
  *
  * A remote computer (Daytona, E2B) with `egress` reaches the proxy through Tailscale inside its VM
  * (src/sandbox/tailnet-egress.ts): its browser, which runs in the VM, uses the forwarder there
- * (socks5://127.0.0.1:1081), with the same fallback and pause rules (decideRemoteEgress).
+ * (socks5://127.0.0.1:1081), with the same fallback and pause rules (decideRemoteEgress), except
+ * that a computer whose failure policy is "block" or "pause" (the default with egressMode "full")
+ * never sends its browser out directly: it does not run until the proxy answers.
  */
 import { existsSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -22,6 +24,7 @@ import type { FileSystem } from "@polpo-ai/core/filesystem";
 import type { Shell } from "@polpo-ai/core/shell";
 import type { TailnetEgressRef } from "@polpo-ai/core/sandbox";
 import { TAILNET_BROWSER_PROXY, tailnetEgress, type TailnetHost, type TailnetStatus } from "../sandbox/tailnet-egress.js";
+import { refFailurePolicy } from "../sandbox/egress-tunnel.js";
 
 /** Marks a profile used through an egress proxy: `<profile>/.polpo-egress` holds the proxy name. */
 export const EGRESS_MARKER = ".polpo-egress";
@@ -226,6 +229,16 @@ export async function decideRemoteEgress(
       }
     },
   });
+  // the computer's failure policy is "block" or "pause" (the default in full mode): never directly
+  const policy = refFailurePolicy(egress.tailnet);
+  if (!decision.proxy && !decision.refusal && policy !== "direct") {
+    return {
+      label: `${policy === "pause" ? "paused" : "blocked"} (${egress.name} unreachable)`,
+      refusal: `The "${egress.name}" connection is unreachable (the computer it runs on may be off), and computer "${egress.tailnet.computerId}" `
+        + `${policy === "pause" ? "pauses its tasks" : "lets nothing out"} until it answers again (failure policy "${policy}"${egress.tailnet.mode === "full" ? ", all its traffic goes through it" : ""}), `
+        + `so the browser does not run now: try again later, or tell the person.${status?.error ? ` (${status.error})` : ""}`,
+    };
+  }
   if (!decision.proxy && !decision.refusal && status?.error) return { ...decision, label: `${decision.label}: ${status.error}` };
   // a paused profile: the agent sees why (e.g. re-joining the tailnet failed, tried again on the next use)
   if (decision.refusal && status?.error) return { ...decision, refusal: `${decision.refusal} (${status.error})` };
