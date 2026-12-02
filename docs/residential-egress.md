@@ -252,6 +252,13 @@ source must be the uplink's: rerouted packets would otherwise keep 198.18.0.1); 
 the main table for marked packets, DNS, the provider's control network (169.254.0.0/16 on Daytona,
 plus replies from its daemons' ports and E2B's envd), the uplink's subnet and loopback. `block`
 swaps table 77's default for `unreachable default` (it needs neither tun2socks nor the device).
+While the tunnel or the block is installed, **rp_filter is off** (0) on `all`, `default`, the
+uplink and the device. The replies to the exempt traffic (tailscaled, DNS) arrive on the uplink
+unmarked, so their reverse-path lookup goes through table 77. In block mode that lookup hits
+`unreachable default`, and even loose mode (2) dropped them before input: tailscaled could send but
+never heard back. The values from before are saved once in `/tmp/polpo-tailnet/rpf.saved`, and
+`down` puts them back. `tunnel.sh inspect` reports the value in effect on the uplink (`rpf=`). A VM
+found with it on is set up again by the next check.
 
 tailscaled's own traffic must go out directly, or the tunnel would loop into itself (or, blocked,
 the tailnet could never come back). How it is exempt is chosen once per VM (`/tmp/polpo-tailnet/exempt.method`):
@@ -312,6 +319,28 @@ tunnelled, so nothing leaks over IPv6). Everything is as fast as the home line t
 through home in full mode. Verified on Daytona v2 VMs (root, `/dev/net/tun`, cgroup v2 with
 `CONFIG_NET_CLS_CGROUP`: the `cgroup` exemption). E2B (user `user` with passwordless sudo,
 `/dev/net/tun`, nftables, no `CONFIG_NET_CLS_CGROUP`) uses the `uid` exemption.
+
+**E2B notes** (verified live: kernel 6.1, exit `194.147.9.42` through home, provider address
+`35.199.166.10`):
+
+- The network is unusual: eth0 has only a link-local address (`169.254.0.21/30`, default via
+  `169.254.0.22`, NAT by the provider). Several things follow from that:
+  - The blocked state needs rp_filter off (see above).
+  - Tailscale's netmon does not count a link-local-only interface as a usable IPv4 (`link state:
+    … ifs={eth0:[llu4 llu6]} v4=false`). tailscaled therefore paused its control client
+    (`control: setPaused(true)`), stayed "Logged out", and `tailscale up` timed out. That happens
+    whenever the `polpo0` device (198.18.0.1) is missing, which is exactly a fail-closed start. Once
+    the device exists, netmon sees `v4=true`.
+  - tailscaled is therefore always started with `TS_ASSUME_NETWORK_UP_FOR_TEST=1` (Tailscale's
+    `envknob.AssumeNetworkUp`; in 1.104.7 both the control client's pause and magicsock honour it).
+    Where an interface has a routable address (Daytona) the knob changes nothing.
+- There is no `sysctl` binary: the script writes `/proc/sys` directly. `nft` is only on root's PATH
+  (the script runs as root through `sudo -n`).
+- The nft `v6` chain matches `meta nfproto ipv6` (checked in the bytecode). `nft list` hides that
+  match next to `reject with icmpv6`, but IPv4 is not rejected: ordinary processes of `user` (curl,
+  python, node) go out through the tunnel, and IPv6 is unreachable.
+- On E2B, stop is a pause with a memory snapshot. Right after start the machine is closed (no
+  provider address leaks), and it is active again a few seconds later.
 
 ### Ephemeral machines
 

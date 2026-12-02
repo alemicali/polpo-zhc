@@ -21,7 +21,7 @@ import {
   parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelPresent,
 } from "../sandbox/egress-tunnel.js";
 import {
-  EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, TAILNET_DAEMON_COMMAND, TAILNET_INSPECT_COMMAND, TAILNET_RESTART_COMMAND, TailnetEgress, parseInspection,
+  EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, TAILNET_ASSUME_NETWORK_UP_ENV, TAILNET_DAEMON_COMMAND, TAILNET_INSPECT_COMMAND, TAILNET_RESTART_COMMAND, TailnetEgress, parseInspection,
   tailnetUpCommand, type TailnetHost,
 } from "../sandbox/tailnet-egress.js";
 import { EgressHealth, egressPauseReason, egressWatched, tasksOnComputer } from "../sandbox/egress-health.js";
@@ -221,6 +221,8 @@ class FakeVm implements TailnetHost {
   method: "" | "cgroup" | "uid" = "";
   /** uid exemption: tailscaled runs as the network user. */
   tsUser = false;
+  /** The uplink's rp_filter as tunnel.sh inspect reports it (undefined: an inspect that does not say). */
+  rpf: number | undefined = undefined;
 
   /** Whether the proxy the forwarder points at answers. */
   answers(): boolean { return this.proxyUp && this.forwarder && this.daemon && !this.dead.has(this.target); }
@@ -253,11 +255,12 @@ class FakeVm implements TailnetHost {
           const ts = this.method === "uid" ? (this.daemon ? [`cg_tailscaled=${this.tsUser ? 1 : 0}`] : []) : ["cg_tailscaled=1", "cg_fwd=1", ...(this.t2s ? ["cg_t2s=1"] : [])];
           return ok([`root=${this.root ? 1 : 0}`, `ip=${this.tools ? 1 : 0}`, `nft=${this.tools ? 1 : 0}`, `t2sbin=${this.tools && !this.noT2s ? 1 : 0}`, "devtun=1",
             `dev=${this.t2s ? 1 : 0}`, `t2s=${this.t2s ? 1 : 0}`, `rules=${this.rules}`, `method=${this.method}`, `rulesok=${set ? 1 : 0}`, `route=${this.route}`,
-            `nfttable=${set ? 1 : 0}`, ...(this.method === "uid" ? [`netuser=1`] : [`cgroup=${set ? 1 : 0}`]), ...ts, `mode=${this.mode}`].join("\n"));
+            `nfttable=${set ? 1 : 0}`, ...(this.method === "uid" ? [`netuser=1`] : [`cgroup=${set ? 1 : 0}`]), ...ts, `mode=${this.mode}`,
+            ...(this.rpf !== undefined ? [`rpf=${this.rpf}`] : [])].join("\n"));
         }
-        case "up": choose(); this.route = "full"; this.rules = 12; this.t2s = true; this.mode = "full"; return ok("tunnel=full");
-        case "block": choose(); this.route = "block"; this.rules = 12; this.mode = "block"; return ok("tunnel=block");
-        case "down": this.route = "none"; this.rules = 0; this.t2s = false; this.mode = ""; return ok("tunnel=down");
+        case "up": choose(); this.route = "full"; this.rules = 12; this.t2s = true; this.mode = "full"; if (this.rpf !== undefined) this.rpf = 0; return ok("tunnel=full");
+        case "block": choose(); this.route = "block"; this.rules = 12; this.mode = "block"; if (this.rpf !== undefined) this.rpf = 0; return ok("tunnel=block");
+        case "down": this.route = "none"; this.rules = 0; this.t2s = false; this.mode = ""; if (this.rpf !== undefined) this.rpf = 2; return ok("tunnel=down");
         case "exempt": return ok();
         case "ip": return ok(`tunnel=${this.goesOut()}\nproxy=${this.answers() ? this.exitProxy : ""}\ndirect=${this.direct}`);
         case "egress": return ok(`tunnel=${this.goesOut()}`);
@@ -503,6 +506,61 @@ describe("runtime", () => {
     expect(TAILNET_RESTART_COMMAND).not.toMatch(/pkill|killall/);
     for (const c of [TAILNET_DAEMON_COMMAND, TAILNET_RESTART_COMMAND, TAILNET_INSPECT_COMMAND]) expect(spawnSync("sh", ["-n"], { input: c }).status).toBe(0);
   });
+
+  test("tailscaled assumes the network is up (E2B: eth0 only link-local, else it pauses and never logs in), as any user", () => {
+    expect(TAILNET_ASSUME_NETWORK_UP_ENV).toBe("TS_ASSUME_NETWORK_UP_FOR_TEST=1");
+    // both branches: as the network user, and as the VM's own user
+    expect(TAILNET_DAEMON_COMMAND).toContain(`$ASNU env HOME="$D/net" STATE_DIRECTORY="$D/net" ${TAILNET_ASSUME_NETWORK_UP_ENV} sh -c`);
+    expect(TAILNET_DAEMON_COMMAND).toContain(`$S nohup env ${TAILNET_ASSUME_NETWORK_UP_ENV} "$TSD" --tun=userspace-networking`);
+  });
+
+  test("tailscaled really starts with the knob (stub tailscaled, no network user)", () => {
+    const d = mkdtempSync(join(tmpdir(), "polpo-tsd-")); dirs.push(d);
+    const bin = join(d, "bin"); mkdirSync(bin);
+    const state = join(d, "state");
+    // the stub records its environment (the command's wait for the socket waits for that file instead)
+    writeFileSync(join(bin, "tailscaled"), `#!/bin/sh\nenv > '${d}/env'\nsleep 5\n`);
+    writeFileSync(join(bin, "tailscale"), "#!/bin/sh\nexit 0\n");
+    for (const f of ["tailscaled", "tailscale"]) chmodSync(join(bin, f), 0o755);
+    const cmd = TAILNET_DAEMON_COMMAND.replace(/\/tmp\/polpo-tailnet/g, state).replace(/\[ -S "\$SOCK" \] && exit 0/, `[ -s '${d}/env' ] && exit 0`);
+    const r = spawnSync("sh", ["-c", cmd], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8", timeout: 15_000 });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(d, "env"), "utf8")).toContain("TS_ASSUME_NETWORK_UP_FOR_TEST=1");
+    const pid = Number(readFileSync(join(state, "tailscaled.pid"), "utf8"));
+    if (pid > 0) try { process.kill(pid); } catch { /* gone */ }
+  });
+
+  test("a VM left with rp_filter on (an older tunnel.sh set loose mode) is blocked again: off", async () => {
+    const vm = new FakeVm();
+    vm.kernel = "uid";
+    vm.proxyUp = false;
+    vm.files.set(EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT);
+    vm.route = "block"; vm.rules = 12; vm.mode = "block"; vm.method = "uid"; vm.tsUser = true; vm.rpf = 2;
+    const st = await runtime().ensure(vm, ref({ mode: "full", failurePolicy: "block" }));
+    expect(vm.calls).toContain("block");
+    expect(vm.rpf).toBe(0);
+    expect(st.tunnel?.state).toBe("blocked");
+    // off already: left alone
+    vm.calls = [];
+    await runtime().ensure(vm, ref({ mode: "full", failurePolicy: "block" }));
+    expect(vm.calls).not.toContain("block");
+  });
+
+  test("a status read does not stand in for a check: ensure() still applies the policy right after inspect()", async () => {
+    const vm = new FakeVm();
+    const t = runtime();
+    const r = ref({ mode: "full", failurePolicy: "block" });
+    vm.files.set(EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT);
+    vm.route = "block"; vm.rules = 12; vm.mode = "block";
+    vm.proxyUp = false;
+    expect((await t.inspect(vm, r)).tunnel?.state).toBe("blocked");
+    // the proxy answers again: the next check (within the status TTL) brings the tunnel up
+    vm.proxyUp = true;
+    vm.calls = [];
+    const st = await t.ensure(vm, r);
+    expect(vm.calls).toContain("up");
+    expect(st.tunnel?.state).toBe("active");
+  });
 });
 
 /**
@@ -550,10 +608,39 @@ describe("tunnel.sh on a simulated VM", () => {
     const state = join(d, "state"); mkdirSync(state);
     const cg = join(d, "net_cls");
     const script = join(d, "tunnel.sh");
-    writeFileSync(script, EGRESS_TUNNEL_SCRIPT.replace("D=/tmp/polpo-tailnet", `D=${state}`).replace("CG=/sys/fs/cgroup/net_cls", `CG=${cg}`));
+    // /proc/sys/net/ipv4/conf: E2B's values before the tunnel (all / default loose, the uplink strict)
+    const rpf = join(d, "conf");
+    for (const [i, v] of [["all", "2"], ["default", "2"], ["eth0", "1"], ["lo", "0"]]) { mkdirSync(join(rpf, i), { recursive: true }); writeFileSync(join(rpf, i, "rp_filter"), `${v}\n`); }
+    writeFileSync(script, EGRESS_TUNNEL_SCRIPT.replace("D=/tmp/polpo-tailnet", `D=${state}`).replace("CG=/sys/fs/cgroup/net_cls", `CG=${cg}`).replace("RPF=/proc/sys/net/ipv4/conf", `RPF=${rpf}`));
     const run = (action: string, packets: number) => spawnSync("sh", [script, action], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NFT_PROBE_PACKETS: String(packets) }, encoding: "utf8" });
-    return { d, log, rules, state, run };
+    const rp = (i: string) => readFileSync(join(rpf, i, "rp_filter"), "utf8").trim();
+    return { d, log, rules, state, run, rp };
   }
+
+  test("rp_filter off while blocked (the exempt traffic's replies would fail the reverse path through table 77), restored by down", () => {
+    const vm = vmDir();
+    expect(vm.run("block", 0).status).toBe(0);
+    expect([vm.rp("all"), vm.rp("default"), vm.rp("eth0")]).toEqual(["0", "0", "0"]);
+    expect(readFileSync(join(vm.state, "rpf.saved"), "utf8")).toBe("all 2\ndefault 2\neth0 1\n");
+    expect(parseTunnelInspection(vm.run("inspect", 0).stdout).rpFilter).toBe(0);
+    // a second block (or up) keeps the values from before the tunnel, not its own zeros
+    expect(vm.run("block", 0).status).toBe(0);
+    expect(readFileSync(join(vm.state, "rpf.saved"), "utf8")).toBe("all 2\ndefault 2\neth0 1\n");
+    // something turned it back on: inspect says so, and the tunnel is not healthy (repaired by the next block)
+    writeFileSync(join(vm.d, "conf", "all", "rp_filter"), "2\n");
+    const on = parseTunnelInspection(vm.run("inspect", 0).stdout);
+    expect(on.rpFilter).toBe(2);
+    const blocked = "root=1\nip=1\nnft=1\nrules=12\nmethod=uid\nrulesok=1\nroute=block\nnfttable=1\nnetuser=1\ncg_tailscaled=1\nmode=block\n";
+    expect(tunnelHealthy(parseTunnelInspection(`${blocked}rpf=0\n`), "block")).toBe(true);
+    expect(tunnelHealthy(parseTunnelInspection(blocked), "block")).toBe(true); // an inspect that does not report it
+    expect(tunnelHealthy(parseTunnelInspection(`${blocked}rpf=2\n`), "block")).toBe(false);
+    expect(vm.run("down", 0).status).toBe(0);
+    expect([vm.rp("all"), vm.rp("default"), vm.rp("eth0"), vm.rp("lo")]).toEqual(["2", "2", "1", "0"]);
+    expect(() => readFileSync(join(vm.state, "rpf.saved"))).toThrow();
+    // down again: nothing saved, nothing changed
+    expect(vm.run("down", 0).status).toBe(0);
+    expect(vm.rp("eth0")).toBe("1");
+  });
 
   test("E2B: the classid probe is not counted → the uid exemption (network user, meta skuid, rule 107), blocked", () => {
     const vm = vmDir();

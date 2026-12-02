@@ -16,7 +16,11 @@
  *     routing table;
  *   - nft table inet polpo_egress: the mark (route hook, so marked packets are routed again), and
  *     IPv6 out of anything but loopback rejected (only IPv4 is tunnelled: no IPv6 leak);
- *   - rp_filter loose (2) on all / default / the uplink;
+ *   - rp_filter off (0) on all / default / the uplink (and the device) while the tunnel or the block
+ *     is there, the previous values saved in TAILNET_DIR/rpf.saved and restored by `down`. Replies
+ *     to the exempt traffic (tailscaled, DNS) arrive on the uplink unmarked, and their reverse-path
+ *     lookup goes through table 77: in "block" that is `unreachable default`, so even loose mode
+ *     (2) dropped them before input (seen on E2B: tailscaled as polpo-net sent, nothing came back);
  *   - device polpo0 (198.18.0.1/15) and tun2socks v2.6.0 on it (`-loglevel warn`: "warning" is
  *     fatal), started from a shell that first joins the cgroup;
  *   - table 77: `default dev polpo0 src <uplink address>` (the source MUST be the uplink's: packets
@@ -53,7 +57,7 @@ export const TUN2SOCKS_SHA256: Readonly<Record<"amd64" | "arm64", string>> = {
 const DIR = "/tmp/polpo-tailnet";
 export const EGRESS_TUNNEL_SCRIPT_FILE = `${DIR}/tunnel.sh`;
 /** What the VM's tunnel.sh must contain to be current (an older one is uploaded again). */
-export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v2";
+export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v3";
 export const EGRESS_TUNNEL_DEVICE = "polpo0";
 export const EGRESS_TUNNEL_TABLE = 77;
 export const EGRESS_TUNNEL_MARK = "0x77";
@@ -86,6 +90,11 @@ export const EGRESS_VERIFY_TTL_MS = 10 * 60_000;
  * `ip`: the public address seen through the tunnel, through the proxy and directly; `egress`: only
  * the address an ordinary process goes out from (the check after a change: blocked = none).
  *
+ * rp_filter: off while the tunnel or the block is installed (see the header), on each interface
+ * that decides it (the kernel applies the max of `all` and the interface's own value), restored by
+ * `down` from TAILNET_DIR/rpf.saved (written once, by the first up / block). `inspect` reports the
+ * value in effect on the uplink (`rpf=`): anything but 0 is repaired by the next check.
+ *
  * How the tailnet's own traffic stays direct (the exemption, chosen once per VM and kept in
  * TAILNET_DIR/exempt.method):
  *   - "cgroup": the net_cls classid, when it really reaches the sockets: probed (a UDP datagram
@@ -110,6 +119,7 @@ DEV=${EGRESS_TUNNEL_DEVICE}
 NFT=${EGRESS_TUNNEL_NFT_TABLE}
 NU=${EGRESS_NET_USER}
 TUNADDR=198.18.0.1/15
+RPF=/proc/sys/net/ipv4/conf
 PROXY=socks5://127.0.0.1:1081
 PREFS="${EGRESS_TUNNEL_RULE_PREFS.join(" ")}"
 # alive: a process owned by another user (tailscaled as $NU) is alive too (kill -0 then says EPERM)
@@ -209,7 +219,23 @@ table inet $NFT {
 }
 EOT
 }
-rpf() { for i in all default "$1"; do sysctl -qw "net.ipv4.conf.$i.rp_filter=2" 2>/dev/null || echo 2 > "/proc/sys/net/ipv4/conf/$i/rp_filter" 2>/dev/null || true; done; }
+# rp_filter off: the exempt traffic's replies (unmarked, on the uplink) would fail the reverse-path
+# lookup through table 77 (unreachable in block). The previous values are saved once, for down.
+rpf() {
+  if [ ! -f "$D/rpf.saved" ]; then
+    for i in all default "$1"; do if [ -r "$RPF/$i/rp_filter" ]; then echo "$i $(cat "$RPF/$i/rp_filter")"; fi; done > "$D/rpf.saved.tmp" 2>/dev/null
+    mv "$D/rpf.saved.tmp" "$D/rpf.saved" 2>/dev/null
+  fi
+  for i in all default "$1" "$DEV"; do if [ -f "$RPF/$i/rp_filter" ]; then echo 0 > "$RPF/$i/rp_filter" 2>/dev/null; fi; done
+  return 0
+}
+rpfrestore() {
+  [ -f "$D/rpf.saved" ] || return 0
+  while read -r i v; do if [ -n "$i" ] && [ -f "$RPF/$i/rp_filter" ]; then echo "$v" > "$RPF/$i/rp_filter" 2>/dev/null; fi; done < "$D/rpf.saved"
+  rm -f "$D/rpf.saved"
+}
+# the rp_filter in effect on an interface: the max of all and its own (0 = off)
+rpfnow() { _a=$(cat "$RPF/all/rp_filter" 2>/dev/null || echo 0); _u=$(cat "$RPF/$1/rp_filter" 2>/dev/null || echo 0); if [ "$_a" -gt "$_u" ] 2>/dev/null; then echo "$_a"; else echo "$_u"; fi; }
 tunup() {
   ip link show "$DEV" >/dev/null 2>&1 || ip tuntap add dev "$DEV" mode tun || return 1
   ip -4 addr show dev "$DEV" 2>/dev/null | grep -q " \${TUNADDR%/*}/" || ip addr add "$TUNADDR" dev "$DEV" || return 1
@@ -265,6 +291,7 @@ down() {
     while kill -0 "$P" 2>/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done; kill -9 "$P" 2>/dev/null; fi
   rm -f "$D/t2s.pid" "$D/tunnel.mode"
   ip link del "$DEV" 2>/dev/null
+  rpfrestore
   echo tunnel=down
   return 0
 }
@@ -282,6 +309,7 @@ inspect() {
   R=$(ip -4 route show table $TABLE 2>/dev/null)
   case "$R" in *unreachable*) echo route=block;; *"dev $DEV"*) echo route=full;; *) echo route=none;; esac
   if nft list table inet "$NFT" >/dev/null 2>&1; then echo nfttable=1; else echo nfttable=0; fi
+  U=$(uplink); [ -z "$U" ] || echo "rpf=$(rpfnow "$U")"
   if [ "$M" = uid ]; then
     if id -u "$NU" >/dev/null 2>&1 && [ -f "$D/netuser" ]; then echo netuser=1; else echo netuser=0; fi
     if alive "$D/tailscaled.pid"; then
@@ -369,6 +397,8 @@ export interface TunnelInspection {
   exempt: Partial<Record<"tailscaled" | "fwd" | "t2s", boolean>>;
   /** What the last up / block wrote ("" when none). */
   mode: string;
+  /** The rp_filter in effect on the uplink (0 while the tunnel or the block is there; undefined: not reported). */
+  rpFilter?: number;
 }
 
 const kvOf = (stdout: string) => Object.fromEntries(stdout.split("\n").map((l) => l.trim()).filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
@@ -398,6 +428,7 @@ export function parseTunnelInspection(stdout: string): TunnelInspection {
     netUser: kv.netuser === "1",
     exempt,
     mode: kv.mode ?? "",
+    ...(kv.rpf !== undefined && /^\d+$/.test(kv.rpf) ? { rpFilter: Number(kv.rpf) } : {}),
   };
 }
 
@@ -406,10 +437,15 @@ export function tunnelPresent(t: TunnelInspection): boolean {
   return t.rules > 0 || t.route !== "none" || t.nftTable || t.device || t.tun2socks || !!t.mode;
 }
 
-/** Every piece of the full tunnel runs (the exit address is verified separately). */
+/**
+ * Every piece of the full tunnel runs (the exit address is verified separately). rp_filter must be
+ * off: on, the replies to tailscaled's own traffic are dropped while blocked (the tailnet never
+ * comes back), so a VM left with it on (an older tunnel.sh set it to 2) is set up again.
+ */
 export function tunnelHealthy(t: TunnelInspection, want: "full" | "block"): boolean {
   const exemption = t.method === "uid" ? t.netUser : t.cgroup;
-  const base = t.rulesOk && t.nftTable && exemption && t.route === want && t.exempt.tailscaled !== false && t.exempt.fwd !== false;
+  const base = t.rulesOk && t.nftTable && exemption && t.route === want && t.exempt.tailscaled !== false && t.exempt.fwd !== false
+    && (t.rpFilter === undefined || t.rpFilter === 0);
   return want === "full" ? base && t.device && t.tun2socks && t.exempt.t2s !== false : base;
 }
 

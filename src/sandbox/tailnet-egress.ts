@@ -151,19 +151,30 @@ export const TAILNET_INSTALL_COMMAND =
   + `tar xzf "$D/ts.tgz" -C "$D"; mv "$D/$F/tailscale" "$D/$F/tailscaled" "$D/bin/"; rm -rf "$D/$F" "$D/ts.tgz"; "$D/bin/tailscale" version | head -1`;
 
 /**
- * tailscaled in userspace networking, SOCKS5 on 127.0.0.1:1055, state in memory (once). With the
- * uid exemption it runs as the network user (TAILNET_DIR is group-writable for it: its pid file,
- * written by itself before the exec, its socket; its HOME is TAILNET_DIR/net).
+ * tailscaled's environment knob that makes it treat the network as up whatever its interfaces look
+ * like (envknob.AssumeNetworkUp, read by the control client's pause and by magicsock). Needed on
+ * E2B: eth0 has only a link-local address (169.254.0.21/30, NAT by the provider), which Tailscale's
+ * netmon does not count as a usable IPv4 (`v4=false`), so tailscaled paused its control client
+ * (`control: setPaused(true)`), never logged in and `tailscale up` timed out. Where an interface
+ * has a routable address (Daytona) it changes nothing.
+ */
+export const TAILNET_ASSUME_NETWORK_UP_ENV = "TS_ASSUME_NETWORK_UP_FOR_TEST=1";
+
+/**
+ * tailscaled in userspace networking, SOCKS5 on 127.0.0.1:1055, state in memory (once), with
+ * TAILNET_ASSUME_NETWORK_UP_ENV. With the uid exemption it runs as the network user (TAILNET_DIR
+ * is group-writable for it: its pid file, written by itself before the exec, its socket; its HOME
+ * is TAILNET_DIR/net).
  */
 export const TAILNET_DAEMON_COMMAND = TAILNET_FIND_BINARIES
   + `mkdir -p "$D"; [ -n "$NU" ] || chmod 700 "$D"; `
   + `[ -n "$TSD" ] || { echo "tailscaled is not installed" >&2; exit 2; }; `
   + `if ! alive "$D/tailscaled.pid"; then rm -f "$SOCK" "$D/tailscaled.pid"; S=$(command -v setsid 2>/dev/null || true); `
   + `if [ -n "$NU" ]; then `
-  + `$S nohup $ASNU env HOME="$D/net" STATE_DIRECTORY="$D/net" sh -c 'echo $$ > "$1"; exec "$2" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$3"' tailscaled "$D/tailscaled.pid" "$TSD" "$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & `
+  + `$S nohup $ASNU env HOME="$D/net" STATE_DIRECTORY="$D/net" ${TAILNET_ASSUME_NETWORK_UP_ENV} sh -c 'echo $$ > "$1"; exec "$2" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$3"' tailscaled "$D/tailscaled.pid" "$TSD" "$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & `
   + `i=0; while [ $i -lt 25 ] && ! [ -s "$D/tailscaled.pid" ]; do sleep 0.2; i=$((i+1)); done; `
   + `else `
-  + `$S nohup "$TSD" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & echo $! >"$D/tailscaled.pid"; fi; fi; `
+  + `$S nohup env ${TAILNET_ASSUME_NETWORK_UP_ENV} "$TSD" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & echo $! >"$D/tailscaled.pid"; fi; fi; `
   + `i=0; while [ $i -lt 50 ]; do [ -S "$SOCK" ] && exit 0; sleep 0.2; i=$((i+1)); done; `
   + `echo "tailscaled did not start: $(tail -c 400 "$D/tailscaled.log" 2>/dev/null)" >&2; exit 1`;
 
@@ -566,7 +577,12 @@ const sleep = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r,
 export const EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND = `if [ -f ${EGRESS_TUNNEL_SCRIPT_FILE} ]; then ${egressTunnelCommand("down")}; fi`;
 
 export class TailnetEgress {
-  private readonly cache = new Map<string, { status: TailnetStatus; at: number; target: string }>();
+  /**
+   * The last status of each computer. `observed`: read by inspect() (nothing started or applied):
+   * shown by last(), never reused by ensure() (a status page polled more often than the TTL kept
+   * the health check from ever bringing the tailnet or the tunnel up).
+   */
+  private readonly cache = new Map<string, { status: TailnetStatus; at: number; target: string; observed?: boolean }>();
   private readonly inflight = new Map<string, Promise<TailnetStatus>>();
   /** Computers started or resumed since their last check (and when): a tailscaled still alive there came back from a memory snapshot. */
   private readonly restored = new Map<string, number>();
@@ -677,7 +693,7 @@ export class TailnetEgress {
     if (running) return running;
     const hit = this.cache.get(ref.computerId);
     // a restored computer is always looked at again (never the cached steady state)
-    if (!o.force && !this.restored.has(ref.computerId) && hit && hit.target === target && this.now() - hit.at < TAILNET_STATUS_TTL_MS) return Promise.resolve(hit.status);
+    if (!o.force && !this.restored.has(ref.computerId) && hit && !hit.observed && hit.target === target && this.now() - hit.at < TAILNET_STATUS_TTL_MS) return Promise.resolve(hit.status);
     // a fresh healthy check by another process (the server, an earlier run), newer than any resume
     const shared = o.force ? undefined : this.sharedHealthy(ref.computerId, target);
     if (shared) {
@@ -731,7 +747,7 @@ export class TailnetEgress {
         const tunnel = await this.observeTunnel(host, ref, status, ins).catch(() => undefined);
         if (tunnel) status.tunnel = tunnel;
       }
-      this.cache.set(ref.computerId, { status, at: this.now(), target: checkKey(ref) });
+      this.cache.set(ref.computerId, { status, at: this.now(), target: checkKey(ref), observed: true });
       if (status.proxyReachable) this.share(ref.computerId, checkKey(ref), status);
       return status;
     } catch (err) {
