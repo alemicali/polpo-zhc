@@ -38,6 +38,7 @@ import { registerAutomationTools, registerWatcherTools } from "./mcp-server/auto
 import { registerConnectorTools } from "./mcp-server/connectors.js";
 import { registerMcpServerTools } from "./mcp-server/mcp-servers.js";
 import { registerChannelTools, registerVaultTools } from "./mcp-server/channels.js";
+import { registerVaultCards } from "./mcp-server/vault-cards.js";
 import { registerAppTools } from "./mcp-server/apps.js";
 import { registerComputerTools } from "./mcp-server/computers.js";
 import { registerComputerOperatorTools } from "./mcp-server/computer-operator.js";
@@ -125,6 +126,7 @@ const declareAll: Declare = (tool, app, deps) => {
   registerLearningTools(tool, deps);
   registerWatcherTools(tool, deps);
   registerVaultTools(tool, deps);
+  registerVaultCards(app, deps);
   registerAppTools(tool, deps);
   registerComputerTools(tool, deps);
   registerComputerOperatorTools(tool, deps);

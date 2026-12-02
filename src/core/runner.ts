@@ -29,6 +29,7 @@ import { socketAgentTalk } from "./agent-talk-bridge.js";
 import { socketAgentNotify } from "./agent-notify-bridge.js";
 import { socketComputerTakeover } from "./computer-takeover.js";
 import { socketVaultLogin } from "./vault-login-bridge.js";
+import { socketCardPayments } from "./card-payment-bridge.js";
 import { socketDecide } from "./decision-bridge.js";
 import { socketMedia } from "./media-bridge.js";
 import { createRunSecrets } from "../vault/env-from-vault.js";
@@ -397,6 +398,8 @@ async function main(): Promise<void> {
       ...(config.notifySocket ? { decide: socketDecide(config.notifySocket, config.runId) } : {}),
       // image_generate / image_edit / image_analyze: the orchestrator's media service, as this run's agent (this process has none)
       ...(config.notifySocket ? { media: socketMedia(config.notifySocket, config.runId, config.polpoDir) } : {}),
+      // browser_autofill with a card: the orchestrator decides (approval rule, Approvals) and logs the spending
+      ...(config.notifySocket ? { cardPayments: socketCardPayments(config.notifySocket, config.runId) } : {}),
       runSecrets,
       vaultStore,
       whatsappStore: waStore,

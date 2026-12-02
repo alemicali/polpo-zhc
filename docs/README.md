@@ -38,6 +38,8 @@ Agents posting to notification channels (`send_notification`: Slack as the Polpo
 
 Agents creating their own logins with a password Polpo generates and the model never sees (`vault_create_login`, `browser_fill` from the vault), and the provenance of vault entries (who created each, when, rotations), are documented in [agent-vault-logins.md](agent-vault-logins.md).
 
+Payment cards and addresses in the vault (types `card` and `address`), `browser_autofill` (checkout and invoicing forms, Italian fields included), approvals for card payments with a per-card automatic limit, the spending log and card masking are documented in [agent-vault-cards.md](agent-vault-cards.md).
+
 Communication lines between agents — who may talk to whom (`talksTo`: org chart, a list, anyone, nobody), how `ask_agent`, `message_agent`, `escalate` and rooms enforce them, and agents working a task talking to other agents — are documented in [agent-lines.md](agent-lines.md).
 
 Agent versions — drafts, semver versions, deploying to production, rollback, the deploy history with diffs, pinning a task or chat to a version (`writer@1.2.0`) and the API compatibility setting — are documented in [agent-versions.md](agent-versions.md).

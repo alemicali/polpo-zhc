@@ -50447,7 +50447,9 @@
                       "oauth",
                       "api_key",
                       "login",
-                      "custom"
+                      "custom",
+                      "address",
+                      "card"
                     ],
                     "description": "Credential type"
                   },
@@ -50471,7 +50473,7 @@
                     "additionalProperties": {
                       "type": "string"
                     },
-                    "description": "Key-value credential fields"
+                    "description": "Key-value credential fields. address: fullName, company, line1, line2, postalCode, city, province, country (ISO 2 letters), phone, email, vatNumber, taxCode, pec, sdiCode. card: cardholder, number, expiry (MM/YY), cvv, and optional billingAddress (an address entry of the same agent), approval (\"always\" | \"threshold\"), autoApproveBelow (amount) + autoApproveCurrency (ISO 4217). The card number is checked (Luhn), its brand derived; number and CVV are never returned by any API after save."
                   }
                 },
                 "required": [
@@ -50512,6 +50514,125 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "card": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "brand": {
+                              "type": "string",
+                              "enum": [
+                                "visa",
+                                "mastercard",
+                                "amex",
+                                "discover",
+                                "diners",
+                                "jcb",
+                                "unionpay",
+                                "maestro",
+                                "unknown"
+                              ]
+                            },
+                            "last4": {
+                              "type": "string"
+                            },
+                            "expiry": {
+                              "type": "string",
+                              "description": "MM/YY"
+                            },
+                            "cardholder": {
+                              "type": "string"
+                            },
+                            "expired": {
+                              "type": "boolean"
+                            },
+                            "billingAddress": {
+                              "type": "string",
+                              "description": "The address entry (service) used as billing address"
+                            },
+                            "approval": {
+                              "type": "string",
+                              "enum": [
+                                "always",
+                                "threshold"
+                              ],
+                              "description": "always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"
+                            },
+                            "autoApproveBelow": {
+                              "type": "object",
+                              "properties": {
+                                "amount": {
+                                  "type": "number"
+                                },
+                                "currency": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "amount",
+                                "currency"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "brand",
+                            "last4",
+                            "approval"
+                          ],
+                          "description": "Masked view of a payment card (type card)"
+                        },
+                        "address": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "fullName": {
+                              "type": "string"
+                            },
+                            "company": {
+                              "type": "string"
+                            },
+                            "line1": {
+                              "type": "string"
+                            },
+                            "line2": {
+                              "type": "string"
+                            },
+                            "postalCode": {
+                              "type": "string"
+                            },
+                            "city": {
+                              "type": "string"
+                            },
+                            "province": {
+                              "type": "string"
+                            },
+                            "country": {
+                              "type": "string"
+                            },
+                            "phone": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string"
+                            },
+                            "vatNumber": {
+                              "type": "string"
+                            },
+                            "taxCode": {
+                              "type": "string"
+                            },
+                            "pec": {
+                              "type": "string"
+                            },
+                            "sdiCode": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode"
                         }
                       },
                       "required": [
@@ -50531,7 +50652,7 @@
             }
           },
           "400": {
-            "description": "Reserved vault owner",
+            "description": "Reserved vault owner, or an invalid card / address",
             "content": {
               "application/json": {
                 "schema": {
@@ -50621,7 +50742,9 @@
                               "oauth",
                               "api_key",
                               "login",
-                              "custom"
+                              "custom",
+                              "address",
+                              "card"
                             ]
                           },
                           "label": {
@@ -50729,6 +50852,125 @@
                               "type": "string"
                             },
                             "description": "Keys whose values Polpo generated (never shown to a model)"
+                          },
+                          "card": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "brand": {
+                                "type": "string",
+                                "enum": [
+                                  "visa",
+                                  "mastercard",
+                                  "amex",
+                                  "discover",
+                                  "diners",
+                                  "jcb",
+                                  "unionpay",
+                                  "maestro",
+                                  "unknown"
+                                ]
+                              },
+                              "last4": {
+                                "type": "string"
+                              },
+                              "expiry": {
+                                "type": "string",
+                                "description": "MM/YY"
+                              },
+                              "cardholder": {
+                                "type": "string"
+                              },
+                              "expired": {
+                                "type": "boolean"
+                              },
+                              "billingAddress": {
+                                "type": "string",
+                                "description": "The address entry (service) used as billing address"
+                              },
+                              "approval": {
+                                "type": "string",
+                                "enum": [
+                                  "always",
+                                  "threshold"
+                                ],
+                                "description": "always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"
+                              },
+                              "autoApproveBelow": {
+                                "type": "object",
+                                "properties": {
+                                  "amount": {
+                                    "type": "number"
+                                  },
+                                  "currency": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "amount",
+                                  "currency"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "brand",
+                              "last4",
+                              "approval"
+                            ],
+                            "description": "Masked view of a payment card (type card)"
+                          },
+                          "address": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "fullName": {
+                                "type": "string"
+                              },
+                              "company": {
+                                "type": "string"
+                              },
+                              "line1": {
+                                "type": "string"
+                              },
+                              "line2": {
+                                "type": "string"
+                              },
+                              "postalCode": {
+                                "type": "string"
+                              },
+                              "city": {
+                                "type": "string"
+                              },
+                              "province": {
+                                "type": "string"
+                              },
+                              "country": {
+                                "type": "string"
+                              },
+                              "phone": {
+                                "type": "string"
+                              },
+                              "email": {
+                                "type": "string"
+                              },
+                              "vatNumber": {
+                                "type": "string"
+                              },
+                              "taxCode": {
+                                "type": "string"
+                              },
+                              "pec": {
+                                "type": "string"
+                              },
+                              "sdiCode": {
+                                "type": "string"
+                              }
+                            },
+                            "description": "Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode"
                           }
                         },
                         "required": [
@@ -51085,7 +51327,9 @@
                       "oauth",
                       "api_key",
                       "login",
-                      "custom"
+                      "custom",
+                      "address",
+                      "card"
                     ],
                     "description": "Update credential type"
                   },
@@ -51109,7 +51353,7 @@
                     "additionalProperties": {
                       "type": "string"
                     },
-                    "description": "Credential fields to add or update (merged with existing)"
+                    "description": "Credential fields to add or update (merged with existing). A card's settings: approval, autoApproveBelow, autoApproveCurrency, billingAddress; its number and CVV only when replacing them."
                   }
                 }
               }
@@ -51144,6 +51388,125 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "card": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "brand": {
+                              "type": "string",
+                              "enum": [
+                                "visa",
+                                "mastercard",
+                                "amex",
+                                "discover",
+                                "diners",
+                                "jcb",
+                                "unionpay",
+                                "maestro",
+                                "unknown"
+                              ]
+                            },
+                            "last4": {
+                              "type": "string"
+                            },
+                            "expiry": {
+                              "type": "string",
+                              "description": "MM/YY"
+                            },
+                            "cardholder": {
+                              "type": "string"
+                            },
+                            "expired": {
+                              "type": "boolean"
+                            },
+                            "billingAddress": {
+                              "type": "string",
+                              "description": "The address entry (service) used as billing address"
+                            },
+                            "approval": {
+                              "type": "string",
+                              "enum": [
+                                "always",
+                                "threshold"
+                              ],
+                              "description": "always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"
+                            },
+                            "autoApproveBelow": {
+                              "type": "object",
+                              "properties": {
+                                "amount": {
+                                  "type": "number"
+                                },
+                                "currency": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "amount",
+                                "currency"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "brand",
+                            "last4",
+                            "approval"
+                          ],
+                          "description": "Masked view of a payment card (type card)"
+                        },
+                        "address": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "fullName": {
+                              "type": "string"
+                            },
+                            "company": {
+                              "type": "string"
+                            },
+                            "line1": {
+                              "type": "string"
+                            },
+                            "line2": {
+                              "type": "string"
+                            },
+                            "postalCode": {
+                              "type": "string"
+                            },
+                            "city": {
+                              "type": "string"
+                            },
+                            "province": {
+                              "type": "string"
+                            },
+                            "country": {
+                              "type": "string"
+                            },
+                            "phone": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string"
+                            },
+                            "vatNumber": {
+                              "type": "string"
+                            },
+                            "taxCode": {
+                              "type": "string"
+                            },
+                            "pec": {
+                              "type": "string"
+                            },
+                            "sdiCode": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode"
                         }
                       },
                       "required": [
@@ -51186,6 +51549,331 @@
           },
           "404": {
             "description": "Vault entry not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Vault store not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Vault"
+        ],
+        "summary": "Get vault entry",
+        "description": "One vault entry of an agent (its own or shared with it): metadata and key names, a card's masked view (brand, last4, expiry, cardholder, label, approval rule), an address's fields. Never a secret value.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "agent",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "service",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry (no secret values)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "service": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "smtp",
+                            "imap",
+                            "oauth",
+                            "api_key",
+                            "login",
+                            "custom",
+                            "address",
+                            "card"
+                          ]
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "account": {
+                          "type": "string"
+                        },
+                        "allowedAgents": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "sharedFrom": {
+                          "type": "string"
+                        },
+                        "readOnly": {
+                          "type": "boolean"
+                        },
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "createdBy": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "agent",
+                                "person"
+                              ],
+                              "description": "agent: the agent made it (vault_create_login); person: someone through the dashboard or the API"
+                            },
+                            "agent": {
+                              "type": "string"
+                            },
+                            "taskId": {
+                              "type": "string"
+                            },
+                            "sessionId": {
+                              "type": "string"
+                            },
+                            "runId": {
+                              "type": "string"
+                            },
+                            "by": {
+                              "type": "string",
+                              "description": "The person, when known"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "rotatedAt": {
+                          "type": "string"
+                        },
+                        "generated": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "card": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "brand": {
+                              "type": "string",
+                              "enum": [
+                                "visa",
+                                "mastercard",
+                                "amex",
+                                "discover",
+                                "diners",
+                                "jcb",
+                                "unionpay",
+                                "maestro",
+                                "unknown"
+                              ]
+                            },
+                            "last4": {
+                              "type": "string"
+                            },
+                            "expiry": {
+                              "type": "string",
+                              "description": "MM/YY"
+                            },
+                            "cardholder": {
+                              "type": "string"
+                            },
+                            "expired": {
+                              "type": "boolean"
+                            },
+                            "billingAddress": {
+                              "type": "string",
+                              "description": "The address entry (service) used as billing address"
+                            },
+                            "approval": {
+                              "type": "string",
+                              "enum": [
+                                "always",
+                                "threshold"
+                              ],
+                              "description": "always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"
+                            },
+                            "autoApproveBelow": {
+                              "type": "object",
+                              "properties": {
+                                "amount": {
+                                  "type": "number"
+                                },
+                                "currency": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "amount",
+                                "currency"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "brand",
+                            "last4",
+                            "approval"
+                          ],
+                          "description": "Masked view of a payment card (type card)"
+                        },
+                        "address": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "fullName": {
+                              "type": "string"
+                            },
+                            "company": {
+                              "type": "string"
+                            },
+                            "line1": {
+                              "type": "string"
+                            },
+                            "line2": {
+                              "type": "string"
+                            },
+                            "postalCode": {
+                              "type": "string"
+                            },
+                            "city": {
+                              "type": "string"
+                            },
+                            "province": {
+                              "type": "string"
+                            },
+                            "country": {
+                              "type": "string"
+                            },
+                            "phone": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string"
+                            },
+                            "vatNumber": {
+                              "type": "string"
+                            },
+                            "taxCode": {
+                              "type": "string"
+                            },
+                            "pec": {
+                              "type": "string"
+                            },
+                            "sdiCode": {
+                              "type": "string"
+                            }
+                          },
+                          "description": "Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode"
+                        }
+                      },
+                      "required": [
+                        "service",
+                        "type",
+                        "keys"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Reserved vault owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -51308,6 +51996,248 @@
           },
           "503": {
             "description": "Vault store not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vault/cards/spending": {
+      "get": {
+        "tags": [
+          "Vault"
+        ],
+        "summary": "Card spending log",
+        "description": "Payments agents made (or tried) with vault cards through browser_autofill, newest first: when, agent, task, page origin, amount, approval id and outcome (pending, approved, filled, fill_failed, rejected, expired). Card numbers and CVVs are never in it.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The agent that paid"
+            },
+            "required": false,
+            "description": "The agent that paid",
+            "name": "agent",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The card's owner"
+            },
+            "required": false,
+            "description": "The card's owner",
+            "name": "owner",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The card's vault entry"
+            },
+            "required": false,
+            "description": "The card's vault entry",
+            "name": "service",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "taskId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "filled",
+                "fill_failed",
+                "rejected",
+                "expired"
+              ]
+            },
+            "required": false,
+            "name": "outcome",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "Default 100"
+            },
+            "required": false,
+            "description": "Default 100",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spending log",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          },
+                          "agent": {
+                            "type": "string",
+                            "description": "The agent that paid"
+                          },
+                          "owner": {
+                            "type": "string",
+                            "description": "The card's owner"
+                          },
+                          "service": {
+                            "type": "string"
+                          },
+                          "card": {
+                            "type": "object",
+                            "properties": {
+                              "brand": {
+                                "type": "string"
+                              },
+                              "last4": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "expiry": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "brand",
+                              "last4"
+                            ]
+                          },
+                          "taskId": {
+                            "type": "string"
+                          },
+                          "missionId": {
+                            "type": "string"
+                          },
+                          "runId": {
+                            "type": "string"
+                          },
+                          "sessionId": {
+                            "type": "string"
+                          },
+                          "origin": {
+                            "type": "string",
+                            "description": "The page's origin (merchant)"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "approvalId": {
+                            "type": "string"
+                          },
+                          "approvedBy": {
+                            "type": "string",
+                            "enum": [
+                              "auto",
+                              "person"
+                            ]
+                          },
+                          "resolvedBy": {
+                            "type": "string"
+                          },
+                          "decisionReason": {
+                            "type": "string"
+                          },
+                          "outcome": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "approved",
+                              "filled",
+                              "fill_failed",
+                              "rejected",
+                              "expired"
+                            ]
+                          },
+                          "filled": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "error": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "at",
+                          "agent",
+                          "owner",
+                          "service",
+                          "card",
+                          "outcome"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Spending log not available",
             "content": {
               "application/json": {
                 "schema": {

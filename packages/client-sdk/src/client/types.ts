@@ -3081,11 +3081,94 @@ export interface MissionPreviewPayload {
 
 // === Vault Entry Metadata (safe listing — no secret values) ===
 
+/** Vault entry types. "address": billing / shipping / invoicing data; "card": a payment card (masked everywhere after save). */
+export type VaultEntryType = "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom" | "address" | "card";
+
+export type CardBrand = "visa" | "mastercard" | "amex" | "discover" | "diners" | "jcb" | "unionpay" | "maestro" | "unknown";
+
+/** A payment card as every API shows it after save: never the number, never the CVV. */
+export interface MaskedCardView {
+  label?: string;
+  brand: CardBrand;
+  last4: string;
+  /** "MM/YY". */
+  expiry?: string;
+  cardholder?: string;
+  expired?: boolean;
+  /** The address entry (service) used as billing address. */
+  billingAddress?: string;
+  /** "always": every payment asks a person; "threshold": amounts below autoApproveBelow go ahead alone. */
+  approval: "always" | "threshold";
+  autoApproveBelow?: { amount: number; currency: string };
+}
+
+/** An address entry's fields (low sensitivity: shown in full). Italian invoicing: vatNumber = P.IVA, taxCode = codice fiscale, pec, sdiCode. */
+export interface VaultAddress {
+  label?: string;
+  fullName?: string;
+  company?: string;
+  line1?: string;
+  line2?: string;
+  postalCode?: string;
+  city?: string;
+  province?: string;
+  /** ISO 3166 two-letter code. */
+  country?: string;
+  phone?: string;
+  email?: string;
+  vatNumber?: string;
+  taxCode?: string;
+  pec?: string;
+  sdiCode?: string;
+}
+
+export type CardSpendOutcome = "pending" | "approved" | "filled" | "fill_failed" | "rejected" | "expired";
+
+/** One payment attempt with a vault card (browser_autofill): never the number or CVV. */
+export interface CardSpendRecord {
+  id: string;
+  at: string;
+  updatedAt?: string;
+  /** The agent that paid. */
+  agent: string;
+  /** The card's owner and vault entry. */
+  owner: string;
+  service: string;
+  card: Pick<MaskedCardView, "brand" | "last4" | "label" | "expiry">;
+  taskId?: string;
+  missionId?: string;
+  runId?: string;
+  sessionId?: string;
+  /** The page's origin (merchant) and title. */
+  origin?: string;
+  title?: string;
+  amount?: number;
+  currency?: string;
+  reason?: string;
+  approvalId?: string;
+  approvedBy?: "auto" | "person";
+  resolvedBy?: string;
+  decisionReason?: string;
+  outcome: CardSpendOutcome;
+  /** Field keys typed (never values). */
+  filled?: string[];
+  error?: string;
+}
+
+export interface CardSpendQuery {
+  agent?: string;
+  owner?: string;
+  service?: string;
+  taskId?: string;
+  outcome?: CardSpendOutcome;
+  limit?: number;
+}
+
 export interface VaultEntryMeta {
   /** Service name (vault key, e.g. "gmail", "stripe") */
   service: string;
   /** Credential type */
-  type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom";
+  type: VaultEntryType;
   /** Human-readable label */
   label?: string;
   /** Logical mailbox account this entry belongs to. Same value across the
@@ -3114,6 +3197,10 @@ export interface VaultEntryMeta {
   rotatedBy?: VaultEntryProvenance;
   /** Keys whose values Polpo generated (never shown to a model). */
   generated?: string[];
+  /** type "card": its masked view (brand, last4, expiry, cardholder, approval rule). */
+  card?: MaskedCardView;
+  /** type "address": its fields. */
+  address?: VaultAddress;
 }
 
 /** Who made or changed a vault entry (non-secret). */
@@ -3363,7 +3450,7 @@ export interface VaultPreviewPayload {
   /** Service name (vault key, e.g. "gmail", "stripe") */
   service: string;
   /** Credential type */
-  type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom";
+  type: VaultEntryType;
   /** Human-readable label */
   label?: string;
   /** Credential key-value pairs — user can edit before confirming */

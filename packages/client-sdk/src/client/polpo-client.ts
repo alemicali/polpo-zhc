@@ -50,6 +50,11 @@ import type {
   SearchAskOptions,
   SearchAskResult,
   VaultEntryMeta,
+  VaultEntryType,
+  CardSpendQuery,
+  CardSpendRecord,
+  MaskedCardView,
+  VaultAddress,
   GenerateVaultLoginRequest,
   GenerateVaultLoginResult,
   Task,
@@ -453,6 +458,16 @@ export class ChatCompletionStream implements AsyncIterable<ChatCompletionChunk> 
       throw err;
     }
   }
+}
+
+/** What saving or changing a vault entry returns: names, never values (a card: its masked view). */
+export interface VaultSaveResult {
+  agent: string;
+  service: string;
+  type: string;
+  keys: string[];
+  card?: MaskedCardView;
+  address?: VaultAddress;
 }
 
 export class PolpoClient {
@@ -926,15 +941,15 @@ export class PolpoClient {
   saveVaultEntry(req: {
     agent: string;
     service: string;
-    type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom";
+    type: VaultEntryType;
     label?: string;
     /** Logical mailbox account (groups SMTP+IMAP of the same mailbox). */
     account?: string;
     /** Other agent names allowed to use this credential (shared). */
     allowedAgents?: string[];
     credentials: Record<string, string>;
-  }): Promise<{ agent: string; service: string; type: string; keys: string[] }> {
-    return this.post<{ agent: string; service: string; type: string; keys: string[] }>("/vault/entries", req);
+  }): Promise<VaultSaveResult> {
+    return this.post<VaultSaveResult>("/vault/entries", req);
   }
 
   /**
@@ -945,11 +960,28 @@ export class PolpoClient {
     agent: string,
     service: string,
     patch: { type?: string; label?: string; account?: string; allowedAgents?: string[]; credentials?: Record<string, string> },
-  ): Promise<{ agent: string; service: string; type: string; keys: string[] }> {
-    return this.patch<{ agent: string; service: string; type: string; keys: string[] }>(
+  ): Promise<VaultSaveResult> {
+    return this.patch<VaultSaveResult>(
       `/vault/entries/${encodeURIComponent(agent)}/${encodeURIComponent(service)}`,
       patch,
     );
+  }
+
+  /**
+   * One vault entry (metadata; a card's masked view, an address's fields). Never a secret value.
+   */
+  getVaultEntry(agent: string, service: string): Promise<VaultEntryMeta> {
+    return this.get<VaultEntryMeta>(`/vault/entries/${encodeURIComponent(agent)}/${encodeURIComponent(service)}`);
+  }
+
+  /**
+   * The card spending log: payments agents made or tried with vault cards (browser_autofill), newest first.
+   */
+  listCardSpending(query: CardSpendQuery = {}): Promise<CardSpendRecord[]> {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+    const qs = q.toString();
+    return this.get<CardSpendRecord[]>(`/vault/cards/spending${qs ? `?${qs}` : ""}`);
   }
 
   /**

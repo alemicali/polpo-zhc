@@ -97,6 +97,8 @@ export { usePlaybooks, useTemplates } from "./hooks/use-playbooks.js";
 export { useSchedules } from "./hooks/use-schedules.js";
 export { useVaultEntries } from "./hooks/use-vault-entries.js";
 export type { UseVaultEntriesReturn } from "./hooks/use-vault-entries.js";
+export { useCardSpending } from "./hooks/use-card-spending.js";
+export type { UseCardSpendingReturn } from "./hooks/use-card-spending.js";
 export { useAuthStatus } from "./hooks/use-auth-status.js";
 export { usePreferences } from "./hooks/use-preferences.js";
 export type { UsePreferencesReturn } from "./hooks/use-preferences.js";
@@ -285,6 +287,13 @@ export type {
   AskUserAnswer,
   MissionPreviewPayload,
   VaultEntryMeta,
+  VaultEntryType,
+  MaskedCardView,
+  VaultAddress,
+  CardBrand,
+  CardSpendOutcome,
+  CardSpendRecord,
+  CardSpendQuery,
   VaultEntryProvenance,
   GenerateVaultLoginRequest,
   GenerateVaultLoginResult,

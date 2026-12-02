@@ -14,6 +14,7 @@ import type { ComputerTakeoverWireReply, ComputerTakeoverWireRequest } from "./c
 import type { VaultLoginWireReply, VaultLoginWireRequest } from "./vault-login-bridge.js";
 import type { DecideWireReply, DecideWireRequest } from "./decision-bridge.js";
 import type { MediaWireReply, MediaWireRequest } from "./media-bridge.js";
+import type { CardPaymentWireReply, CardPaymentWireRequest } from "./card-payment-bridge.js";
 import { createServer, createConnection, type Server } from "node:net";
 import { createHash } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
@@ -81,13 +82,14 @@ export interface AgentNotifyWireRequest {
 
 export type AgentNotifyWireReply = { ok: true; id: string; channel: string; to?: string } | { ok: false; error: string };
 
-type WireRequest = AgentTalkWireRequest | AgentNotifyWireRequest | ComputerTakeoverWireRequest | VaultLoginWireRequest | DecideWireRequest | MediaWireRequest;
-type WireReply<R extends WireRequest> = R extends MediaWireRequest ? MediaWireReply
+type WireRequest = AgentTalkWireRequest | AgentNotifyWireRequest | ComputerTakeoverWireRequest | VaultLoginWireRequest | DecideWireRequest | MediaWireRequest | CardPaymentWireRequest;
+type WireReply<R extends WireRequest> = R extends CardPaymentWireRequest ? CardPaymentWireReply
+  : R extends MediaWireRequest ? MediaWireReply
   : R extends AgentNotifyWireRequest ? AgentNotifyWireReply
   : R extends ComputerTakeoverWireRequest ? ComputerTakeoverWireReply
   : R extends VaultLoginWireRequest ? VaultLoginWireReply
   : R extends DecideWireRequest ? DecideWireReply : AgentTalkWireReply;
-type AnyWireReply = AgentTalkWireReply | AgentNotifyWireReply | ComputerTakeoverWireReply | VaultLoginWireReply | DecideWireReply | MediaWireReply;
+type AnyWireReply = AgentTalkWireReply | AgentNotifyWireReply | ComputerTakeoverWireReply | VaultLoginWireReply | DecideWireReply | MediaWireReply | CardPaymentWireReply;
 
 /** Server-side: orchestrator listens for runner completion notifications. */
 export function startNotificationServer(
@@ -107,6 +109,8 @@ export function startNotificationServer(
   onDecide?: (msg: DecideWireRequest) => Promise<DecideWireReply>,
   /** A task run's agent using the instance's media service (image_generate, image_edit, image_analyze). */
   onMedia?: (msg: MediaWireRequest) => Promise<MediaWireReply>,
+  /** A task run's agent paying with a card (browser_autofill): approval and spending log. */
+  onCardPayment?: (msg: CardPaymentWireRequest) => Promise<CardPaymentWireReply>,
 ): Server {
   const socketPath = getSocketPath(polpoDir);
 
@@ -126,10 +130,14 @@ export function startNotificationServer(
       if (answered || newline < 0) return;
       let msg: { type?: string } | undefined;
       try { msg = JSON.parse(buffer.slice(0, newline)); } catch { return; }
-      if (msg?.type !== "agent_talk" && msg?.type !== "agent_notify" && msg?.type !== "computer_takeover" && msg?.type !== "vault_login" && msg?.type !== "decide" && msg?.type !== "media") return;
+      if (msg?.type !== "agent_talk" && msg?.type !== "agent_notify" && msg?.type !== "computer_takeover" && msg?.type !== "vault_login" && msg?.type !== "decide" && msg?.type !== "media" && msg?.type !== "card_payment") return;
       answered = true;
       const failed = (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) });
-      const reply: Promise<AnyWireReply> = msg.type === "media"
+      const reply: Promise<AnyWireReply> = msg.type === "card_payment"
+        ? (onCardPayment
+          ? onCardPayment(msg as CardPaymentWireRequest).catch((err) => ({ ...failed(err), status: "error" as const }))
+          : Promise.resolve({ ok: false as const, status: "error" as const, error: "card payments are not available from here" }))
+        : msg.type === "media"
         ? (onMedia
           ? onMedia(msg as MediaWireRequest).catch(failed)
           : Promise.resolve({ ok: false as const, error: "the media service is not available from here" }))

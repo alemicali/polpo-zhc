@@ -16,6 +16,7 @@
  * barrier against a model that wants to print a secret.
  */
 
+import { createCardMasker } from "@polpo-ai/core/vault-cards";
 import type { ResolvedVault } from "./resolver.js";
 
 /** A vault reference: "service.key" or { service, key }. */
@@ -60,12 +61,19 @@ export interface EnvFromVaultResult {
   errors: string[];
 }
 
+/** A card's number and CVV are typed only by browser_autofill, never handed to a command or a field. */
+function protectedKeyError(service: string, key: string): string {
+  return `"${service}.${key}" is a payment card's ${key === "cvv" ? "CVV" : "number"}: it is never handed to commands or fields. `
+    + `Use browser_autofill { entry: "${service}", kind: "card" } on the checkout page (it asks for approval).`;
+}
+
 /** Resolve one reference. A service name may contain dots: every split is tried, the first that exists wins. */
 function resolveRef(ref: VaultRef, vault: ResolvedVault): { value: string; service: string; key: string } | { error: string } {
   if (ref && typeof ref === "object") {
     const service = typeof ref.service === "string" ? ref.service.trim() : "";
     const key = typeof ref.key === "string" ? ref.key.trim() : "";
     if (!service || !key) return { error: `invalid reference ${JSON.stringify(ref)}: use "service.key" or { service, key }` };
+    if (vault.isProtectedKey?.(service, key)) return { error: protectedKeyError(service, key) };
     const creds = vault.get(service);
     if (!creds) return { error: `no vault entry "${service}"` };
     if (!Object.hasOwn(creds, key)) return { error: `vault entry "${service}" has no key "${key}" (keys: ${Object.keys(creds).join(", ") || "none"})` };
@@ -79,6 +87,7 @@ function resolveRef(ref: VaultRef, vault: ResolvedVault): { value: string; servi
   }
   if (splits.length === 0) return { error: `invalid reference "${text}": use "service.key" (e.g. "github.token")` };
   for (const s of splits) {
+    if (vault.isProtectedKey?.(s.service, s.key)) return { error: protectedKeyError(s.service, s.key) };
     const creds = vault.get(s.service);
     if (creds && Object.hasOwn(creds, s.key) && typeof creds[s.key] === "string") return { value: creds[s.key]!, ...s };
   }
@@ -202,6 +211,11 @@ export function isNonSecretVaultField(key: string, value: string): boolean {
  */
 export interface RunSecrets {
   add(value: string): void;
+  /**
+   * A payment card the run can reach: its number (with or without spaces, dashes or dots) and its
+   * CVV (next to its label) are masked everywhere the run's output goes.
+   */
+  addCard(card: { number?: string; cvv?: string }): void;
   values(): readonly string[];
   /** Mask every known secret in a text. */
   mask(text: string): string;
@@ -211,15 +225,27 @@ export interface RunSecrets {
 
 export function createRunSecrets(initial: readonly string[] = []): RunSecrets {
   const known: string[] = [];
+  const cards: Array<{ number?: string; cvv?: string }> = [];
   let masker: (text: string) => string = (t) => t;
+  const rebuild = () => {
+    const secrets = createSecretMasker(known);
+    const cardMask = cards.length ? createCardMasker(cards) : undefined;
+    masker = cardMask ? (t) => cardMask(secrets(t)) : secrets;
+  };
   const add = (value: string) => {
     if (typeof value !== "string" || value.length < MIN_MASKED_SECRET_LENGTH || known.includes(value)) return;
     known.push(value);
-    masker = createSecretMasker(known);
+    rebuild();
+  };
+  const addCard = (card: { number?: string; cvv?: string }) => {
+    if (!card?.number && !card?.cvv) return;
+    if (cards.some((c) => c.number === card.number && c.cvv === card.cvv)) return;
+    cards.push({ ...(card.number ? { number: card.number } : {}), ...(card.cvv ? { cvv: card.cvv } : {}) });
+    rebuild();
   };
   for (const v of initial) add(v);
   const maskDeep = (value: unknown, depth = 0): unknown => {
-    if (known.length === 0) return value;
+    if (known.length === 0 && cards.length === 0) return value;
     if (typeof value === "string") return masker(value);
     if (depth > 20 || value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) return value.map((v) => maskDeep(v, depth + 1));
@@ -230,6 +256,7 @@ export function createRunSecrets(initial: readonly string[] = []): RunSecrets {
   };
   return {
     add,
+    addCard,
     values: () => known,
     mask: (text) => masker(text),
     maskDeep: <T>(value: T) => maskDeep(value) as T,

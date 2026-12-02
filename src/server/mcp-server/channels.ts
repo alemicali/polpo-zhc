@@ -277,10 +277,42 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
 }
 
 type Provenance = { kind: "agent" | "person"; agent?: string; taskId?: string; sessionId?: string; runId?: string; by?: string };
+type MaskedCard = {
+  label?: string; brand: string; last4: string; expiry?: string; cardholder?: string; expired?: boolean; billingAddress?: string;
+  approval: "always" | "threshold"; autoApproveBelow?: { amount: number; currency: string };
+};
 type VaultEntry = {
   service: string; type: string; label?: string; account?: string; keys?: string[]; sharedFrom?: string; readOnly?: boolean; allowedAgents?: string[];
   createdBy?: Provenance; createdAt?: string; rotatedAt?: string;
+  card?: MaskedCard; address?: Record<string, string>;
 };
+
+const BRAND_NAMES: Record<string, string> = {
+  visa: "Visa", mastercard: "Mastercard", amex: "American Express", discover: "Discover", diners: "Diners Club", jcb: "JCB", unionpay: "UnionPay", maestro: "Maestro",
+};
+/** Only the masked fields of a card, whatever the API returns: never a number or CVV. */
+function maskedCardOf(c: MaskedCard | undefined): MaskedCard | undefined {
+  if (!c || typeof c !== "object") return undefined;
+  return {
+    ...(c.label ? { label: c.label } : {}), brand: String(c.brand ?? "unknown"), last4: String(c.last4 ?? "").replace(/\D/g, "").slice(-4),
+    ...(c.expiry ? { expiry: c.expiry } : {}), ...(c.cardholder ? { cardholder: c.cardholder } : {}), ...(c.expired ? { expired: true } : {}),
+    ...(c.billingAddress ? { billingAddress: c.billingAddress } : {}), approval: c.approval === "threshold" ? "threshold" : "always",
+    ...(c.autoApproveBelow ? { autoApproveBelow: { amount: Number(c.autoApproveBelow.amount), currency: String(c.autoApproveBelow.currency) } } : {}),
+  };
+}
+/** "Visa •••• 4242 (exp 12/28)". */
+function cardLine(c: MaskedCard): string {
+  return `${BRAND_NAMES[c.brand] ?? "Card"} •••• ${c.last4 || "????"}${c.expiry ? ` (exp ${c.expiry}${c.expired ? ", EXPIRED" : ""})` : ""}${c.cardholder ? `, ${c.cardholder}` : ""}`
+    + `, approval ${c.approval === "threshold" && c.autoApproveBelow ? `automatic below ${c.autoApproveBelow.amount.toFixed(2)} ${c.autoApproveBelow.currency}` : "always"}`;
+}
+const ADDRESS_FIELDS = ["fullName", "company", "line1", "line2", "postalCode", "city", "province", "country", "phone", "email", "vatNumber", "taxCode", "pec", "sdiCode"] as const;
+/** "Mario Rossi, Via Roma 1, 20100 Milano (MI), IT, P.IVA …". */
+function addressLine(a: Record<string, string>): string {
+  const who = [a.fullName, a.company].filter(Boolean).join(" · ");
+  const city = `${[a.postalCode, a.city].filter(Boolean).join(" ")}${a.province ? ` (${a.province})` : ""}`;
+  const fiscal = [a.vatNumber && `P.IVA ${a.vatNumber}`, a.taxCode && `CF ${a.taxCode}`, a.pec && `PEC ${a.pec}`, a.sdiCode && `SDI ${a.sdiCode}`].filter(Boolean);
+  return [who, [a.line1, a.line2].filter(Boolean).join(", "), city.trim(), a.country, ...fiscal].filter((x) => x && String(x).trim()).join(", ");
+}
 
 /** "created by agent coach (task t1)" / "added by a person" — the provenance in a line. */
 function provenanceLine(e: { createdBy?: Provenance; createdAt?: string; rotatedAt?: string }): string {
@@ -298,6 +330,8 @@ export function registerVaultTools(tool: Register, deps: McpDeps): void {
       kind: z.enum(["agent", "person"]), agent: z.string().optional(), task_id: z.string().optional(), session_id: z.string().optional(), by: z.string().optional(),
     }).optional().describe("Who created it: an agent (vault_create_login) or a person"),
     created_at: z.string().optional(), rotated_at: z.string().optional(),
+    card: looseObject.optional().describe("type card: the masked view only (brand, last4, expiry, cardholder, label, approval rule, billing address): never the number or CVV"),
+    address: looseObject.optional().describe("type address: its fields (name, company, street, CAP, city, province, country, phone, email, P.IVA, codice fiscale, PEC, SDI)"),
   });
   /** Only names and metadata: whatever the API returns, values are never copied. */
   const view = (agent: string, e: VaultEntry) => ({
@@ -311,12 +345,17 @@ export function registerVaultTools(tool: Register, deps: McpDeps): void {
     } : {}),
     ...(typeof e.createdAt === "string" ? { created_at: e.createdAt } : {}),
     ...(typeof e.rotatedAt === "string" ? { rotated_at: e.rotatedAt } : {}),
+    ...(e.type === "card" && maskedCardOf(e.card) ? { card: maskedCardOf(e.card) } : {}),
+    ...(e.type === "address" && e.address && typeof e.address === "object"
+      ? { address: Object.fromEntries(ADDRESS_FIELDS.filter((f) => typeof e.address![f] === "string" && e.address![f]).map((f) => [f, e.address![f]!])) }
+      : {}),
   });
 
   tool("vault", "polpo_vault_list", {
     title: "List vault entries",
-    description: "The credentials agents have in the vault (mail accounts, API keys, logins…): service, type, label and the names of the fields, "
-      + "who created each (an agent or a person) and when, never their values. Secret values are added or changed only in the dashboard (setup_url), "
+    description: "The credentials agents have in the vault (mail accounts, API keys, logins, addresses, payment cards…): service, type, label and the names of the fields, "
+      + "who created each (an agent or a person) and when, never their values. Payment cards show only their masked view (brand, last 4 digits, expiry, cardholder, "
+      + "approval rule); addresses show their fields. Secret values are added or changed only in the dashboard (setup_url), "
       + "never through this connector; polpo_vault_generate makes a login whose password nobody here sees.",
     inputSchema: {
       agent: z.string().optional().describe("One agent's entries (default: every agent's)"),
@@ -349,7 +388,8 @@ export function registerVaultTools(tool: Register, deps: McpDeps): void {
       ...(e.created_by ? { createdBy: { kind: e.created_by.kind, agent: e.created_by.agent, taskId: e.created_by.task_id, by: e.created_by.by } } : {}),
       createdAt: e.created_at, rotatedAt: e.rotated_at,
     });
-    return ok(`${p.items.map((e) => `- ${e.agent}/${e.service} (${e.type}${e.label ? `, ${e.label}` : ""}): ${e.fields.join(", ") || "no fields"}${e.shared_from ? ` (shared from ${e.shared_from})` : ""}${prov(e) ? ` · ${prov(e)}` : ""}`).join("\n") || "No vault entries."}`
+    const detail = (e: ReturnType<typeof view>) => (e.card ? cardLine(e.card as MaskedCard) : e.address ? addressLine(e.address as Record<string, string>) : e.fields.join(", ") || "no fields");
+    return ok(`${p.items.map((e) => `- ${e.agent}/${e.service} (${e.type}${e.label ? `, ${e.label}` : ""}): ${detail(e)}${e.shared_from ? ` (shared from ${e.shared_from})` : ""}${prov(e) ? ` · ${prov(e)}` : ""}`).join("\n") || "No vault entries."}`
       + `${p.next_cursor ? `\n(more: cursor ${p.next_cursor})` : ""}\nTo add or change a secret: ${setup}`, { ...p, setup_url: setup });
   });
 
@@ -387,6 +427,103 @@ export function registerVaultTools(tool: Register, deps: McpDeps): void {
     return ok(`${d.action === "rotated" ? "Rotated the password of" : "Created"} ${agent}'s ${d.service} login (${d.keys.join(", ")}). `
       + `The password is not shown: ${agent} fills it with ${d.fill}. In the dashboard: ${setup}`,
     { agent, service: d.service, action: d.action, fields: d.keys, fill: d.fill, setup_url: setup });
+  });
+
+  tool("vault", "polpo_vault_address_save", {
+    title: "Save an address",
+    description: "Create or update an address in an agent's vault (billing, shipping, invoicing): the agent fills checkout and invoicing forms with it "
+      + "(browser_autofill { entry, kind: \"address\" }). Addresses are low sensitivity: their fields are shown in listings. Italian invoicing fields: "
+      + "vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode (codice destinatario). Updating merges the given fields; an empty string clears one.",
+    inputSchema: {
+      agent: z.string().min(1).describe("The agent whose vault holds the address"),
+      service: z.string().min(1).regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/).describe("A slug for it, e.g. \"billing\", \"shipping-milano\""),
+      label: z.string().optional().describe("A label for people (e.g. \"Billing – Acme Srl\")"),
+      ...Object.fromEntries(ADDRESS_FIELDS.map((f) => [f, z.string().optional().describe(f === "country" ? "ISO 3166 two-letter code, e.g. IT" : f === "province" ? "Province / region (e.g. MI)" : f)])),
+      allowed_agents: z.array(z.string()).optional().describe("Other agents that may use it (replaces the list)"),
+    },
+    outputSchema: { agent: z.string(), service: z.string(), action: z.enum(["created", "updated"]), address: looseObject, setup_url: z.string() },
+    annotations: UPDATE,
+  }, async (args) => {
+    const { agent, service, label, allowed_agents } = args as { agent: string; service: string; label?: string; allowed_agents?: string[] };
+    const fields = Object.fromEntries(ADDRESS_FIELDS.filter((f) => typeof (args as Record<string, unknown>)[f] === "string").map((f) => [f, String((args as Record<string, unknown>)[f])]));
+    const list = await apiGet(deps, `/vault/entries/${enc(agent)}`);
+    if (!list.ok) return list.status === 503 ? fail("The vault is not available on this instance.") : apiError(list, `Listing ${agent}'s vault`);
+    const existing = ((list.data as VaultEntry[]) ?? []).find((e) => e.service === service);
+    if (existing && (existing.readOnly || existing.sharedFrom)) return fail(`${service} is shared with ${agent} by ${existing.sharedFrom ?? "another agent"}: change it there.`);
+    if (existing && existing.type !== "address") return fail(`${agent} already has a ${existing.type} entry "${service}": pick another service name.`);
+    const r = existing
+      ? await apiSend(deps, "PATCH", `/vault/entries/${enc(agent)}/${enc(service)}`, { ...(label !== undefined ? { label } : {}), ...(allowed_agents ? { allowedAgents: allowed_agents } : {}), credentials: fields })
+      : await apiSend(deps, "POST", "/vault/entries", { agent, service, type: "address", ...(label ? { label } : {}), ...(allowed_agents?.length ? { allowedAgents: allowed_agents } : {}), credentials: fields });
+    if (!r.ok) return r.status === 503 ? fail("The vault is not available on this instance.") : apiError(r, `Saving ${agent}'s ${service} address`);
+    const address = ((r.data as { address?: Record<string, string> })?.address) ?? fields;
+    const setup = dashboardLink(deps, `/agents/${enc(agent)}?tab=credentials`);
+    return ok(`${existing ? "Updated" : "Saved"} ${agent}'s address ${service}: ${addressLine(address)}. ${agent} fills forms with it via browser_autofill { entry: "${service}", kind: "address" }.`,
+      { agent, service, action: existing ? "updated" : "created", address, setup_url: setup });
+  });
+
+  tool("vault", "polpo_vault_card_settings", {
+    title: "Change a card's approval rule",
+    description: "Change the settings of a payment card in an agent's vault: when a payment needs a person's approval (approval \"always\", the default, or "
+      + "\"threshold\": amounts below auto_approve_below in that currency are approved automatically), its billing address (an address entry of the same agent) and label. "
+      + "The card's number, expiry and CVV are entered only in the dashboard (setup_url), never through this connector.",
+    inputSchema: {
+      agent: z.string().min(1).describe("The card's owner"),
+      service: z.string().min(1).describe("The card's vault entry (polpo_vault_list)"),
+      approval: z.enum(["always", "threshold"]).optional(),
+      auto_approve_below: z.number().positive().optional().describe("With threshold: the automatic limit (strictly below it)"),
+      currency: z.string().length(3).optional().describe("With threshold: the limit's currency (ISO 4217, e.g. EUR)"),
+      billing_address: z.string().optional().describe("An address entry of the same agent; empty string removes it"),
+      label: z.string().optional(),
+    },
+    outputSchema: { agent: z.string(), service: z.string(), card: looseObject, setup_url: z.string() },
+    annotations: UPDATE,
+  }, async ({ agent, service, approval, auto_approve_below, currency, billing_address, label }) => {
+    const list = await apiGet(deps, `/vault/entries/${enc(agent)}`);
+    if (!list.ok) return list.status === 503 ? fail("The vault is not available on this instance.") : apiError(list, `Listing ${agent}'s vault`);
+    const existing = ((list.data as VaultEntry[]) ?? []).find((e) => e.service === service);
+    if (!existing || existing.type !== "card") return fail(`${agent} has no card "${service}". List them with polpo_vault_list.`);
+    if (existing.readOnly || existing.sharedFrom) return fail(`${service} is shared with ${agent} by ${existing.sharedFrom ?? "another agent"}: change it there.`);
+    if (approval === "threshold" && (auto_approve_below === undefined || !currency) && !existing.card?.autoApproveBelow) {
+      return fail("With approval \"threshold\" give auto_approve_below and currency.");
+    }
+    const credentials: Record<string, string> = {
+      ...(approval ? { approval } : {}),
+      ...(auto_approve_below !== undefined ? { autoApproveBelow: String(auto_approve_below) } : {}),
+      ...(currency ? { autoApproveCurrency: currency.toUpperCase() } : {}),
+      ...(billing_address !== undefined ? { billingAddress: billing_address } : {}),
+    };
+    const r = await apiSend(deps, "PATCH", `/vault/entries/${enc(agent)}/${enc(service)}`, { ...(label !== undefined ? { label } : {}), credentials });
+    if (!r.ok) return apiError(r, `Changing ${agent}'s card ${service}`);
+    const card = maskedCardOf((r.data as { card?: MaskedCard })?.card) ?? maskedCardOf(existing.card)!;
+    const setup = dashboardLink(deps, `/agents/${enc(agent)}?tab=credentials&service=${enc(service)}`);
+    return ok(`${agent}'s card ${service}: ${cardLine(card)}${card.billingAddress ? `, billing address ${card.billingAddress}` : ""}.`, { agent, service, card, setup_url: setup });
+  });
+
+  tool("vault", "polpo_vault_card_spending", {
+    title: "Card spending log",
+    description: "Payments agents made or tried with vault cards (browser_autofill), newest first: when, agent, task, site, amount, approval and outcome "
+      + "(pending, approved, filled, fill_failed, rejected, expired). Pending ones wait in polpo_approvals_list. Never card numbers or CVVs.",
+    inputSchema: {
+      agent: z.string().optional().describe("The agent that paid"),
+      owner: z.string().optional().describe("The card's owner"),
+      service: z.string().optional().describe("The card's vault entry"),
+      outcome: z.enum(["pending", "approved", "filled", "fill_failed", "rejected", "expired"]).optional(),
+      limit: limitParam(20, 200),
+    },
+    outputSchema: { payments: z.array(looseObject), setup_url: z.string() },
+    annotations: READ,
+  }, async ({ agent, owner, service, outcome, limit }) => {
+    const r = await apiGet(deps, `/vault/cards/spending${qs({ agent, owner, service, outcome, limit: String(limit ?? 20) })}`);
+    if (!r.ok) return r.status === 503 ? fail("The card spending log is not available on this instance.") : apiError(r, "Reading the card spending log");
+    type Row = { at: string; agent: string; owner: string; service: string; card: MaskedCard; amount?: number; currency?: string; origin?: string; outcome: string; approvedBy?: string; approvalId?: string; taskId?: string; reason?: string };
+    const rows = ((r.data as Row[]) ?? []).map((x) => ({ ...x, card: maskedCardOf(x.card) ?? x.card }));
+    const setup = dashboardLink(deps, agent ? `/agents/${enc(agent)}?tab=credentials` : "/agents");
+    const text = rows.length
+      ? rows.map((x) => `- ${x.at.slice(0, 16).replace("T", " ")} · ${x.agent} · ${BRAND_NAMES[x.card?.brand] ?? "Card"} •••• ${x.card?.last4 ?? "????"} · `
+        + `${x.amount !== undefined ? `${x.amount.toFixed(2)} ${x.currency ?? ""}`.trim() : "no amount"} · ${x.origin ?? "unknown site"} · ${x.outcome}${x.approvedBy === "auto" ? " (auto)" : ""}`
+        + `${x.approvalId ? ` · approval ${x.approvalId}` : ""}${x.taskId ? ` · task ${x.taskId}` : ""}`).join("\n")
+      : "No card payments recorded.";
+    return ok(text, { payments: rows, setup_url: setup });
   });
 
   tool("vault", "polpo_vault_delete", {

@@ -74,6 +74,8 @@ export {
   VAULT_PASSWORD_LOWER, VAULT_PASSWORD_UPPER, VAULT_PASSWORD_DIGITS, VAULT_PASSWORD_SYMBOLS, VAULT_SERVICE_PATTERN,
 } from "./vault-login.js";
 export type { VaultLoginRequest, VaultLoginResult, VaultPasswordOptions } from "./vault-login.js";
+// Payment cards and addresses in the vault: validation, masked views, approval rule, card masker
+export * from "./vault-cards.js";
 export type { PlaybookStore } from "./playbook-store.js";
 export type { AttachmentStore, Attachment } from "./attachment-store.js";
 

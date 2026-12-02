@@ -11,6 +11,7 @@ import type { EffectiveSandbox, ResolvedSandboxVolume } from "@polpo-ai/core/san
 import type { AgentConfig, AgentActivity, Task, TaskResult, TaskOutcome, OutcomeType } from "../core/types.js";
 import type { AgentHandle, SpawnContext } from "../core/adapter.js";
 import { resolveAgentVault, loadAgentVaultEntries, createRunSecrets, type RunSecrets } from "../vault/index.js";
+import { cardPaymentsFor } from "../vault/card-payments.js";
 import { createVaultLoginTools, localVaultLoginAccess, agentHasVaultLoginTool } from "../tools/vault-tools.js";
 import {
   buildAgentSystemPrompt,
@@ -173,6 +174,7 @@ export function describeToolsForAgent(agent: AgentConfig): string {
       "- `browser_navigate` — open a URL",
       "- `browser_snapshot` — capture page accessibility snapshot",
       "- `browser_click` / `browser_fill` / `browser_select` — interact with page elements",
+      "- `browser_autofill` — fill a form from your vault like a browser's autofill: an address (incl. P.IVA, codice fiscale, PEC, SDI) or a payment card (amount, currency and reason; a person approves the payment). Never type card data yourself",
       "- `browser_eval` — run JavaScript in the page",
       "- `browser_screenshot` — take a screenshot",
       "- Plus: browser_scroll, browser_back, browser_forward, browser_wait, browser_tabs, browser_tab_new, browser_tab_close, browser_tab_switch, browser_pdf, browser_drag, browser_hover, browser_keypress",
@@ -1101,6 +1103,8 @@ export async function buildAgentToolset(o: {
   // Rebuild tools with vault resolved
   // the run's secrets learned while it runs (vault_create_login): output is masked with them
   const runSecrets = ctx?.runSecrets ?? createRunSecrets();
+  // the payment cards it can reach: their number and CVV are masked in everything the run outputs
+  for (const card of vault.allCardSecrets?.() ?? []) runSecrets.addCard(card);
   // an external harness's host tools: run_with_vault, and vault_get / vault_list without values
   const harnessHost = o.harnessHost === true;
   let allTools = createSystemTools(cwd, agentConfig.allowedTools, effectiveAllowedPaths, outputDir, vault, remoteFs, shell, {
@@ -1150,6 +1154,12 @@ export async function buildAgentToolset(o: {
         : {}),
       // its computer's desktop: the screen size and its "Chrome di <name>" launcher
       ...(remoteComputer ? { browserDesktop: { size: computerDesktopSize(remoteComputer), label: agentConfig.identity?.displayName?.trim() || agentConfig.name } } : {}),
+      // browser_autofill with a card: a task run asks the server over the socket; in the server process its service directly
+      ...(() => {
+        const origin = o.task ? { taskId: o.task.id, ...(o.task.missionId ? { missionId: o.task.missionId } : {}), ...(ctx?.runId ? { runId: ctx.runId } : {}) } : (o.notifyOrigin ?? {});
+        const access = ctx?.cardPayments ?? cardPaymentsFor(ctx?.polpoDir)?.accessFor(agentConfig.name, origin);
+        return access ? { cardPayments: access } : {};
+      })(),
     });
   }
   if (ctx?.polpoDir) {

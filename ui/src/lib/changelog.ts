@@ -32,6 +32,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-02-vault-cards-addresses",
+    date: "2026-12-02",
+    kind: "new",
+    title: "Carte di pagamento e indirizzi nel vault: gli agenti compilano i checkout, tu approvi i pagamenti",
+    summary: "Nel vault di un agente puoi salvare indirizzi (con P.IVA, codice fiscale, PEC, SDI) e una carta di pagamento: l'agente li inserisce nei moduli con browser_autofill senza mai vedere numero e CVV, e ogni pagamento passa da te, salvo il limite automatico che decidi.",
+    body: [
+      "- **Indirizzi**: nella scheda **Credentials** dell'agente scegli **Address**. Nome o ragione sociale, indirizzo, CAP, città, provincia, paese, telefono, email e i dati per la fattura (**P.IVA**, **codice fiscale**, **PEC**, **codice SDI**). Un agente può averne più d'uno, ciascuno con la sua etichetta (Fatturazione, Spedizione…).",
+      "- **Carte di pagamento**: scegli **Payment card**. Il numero viene controllato mentre lo scrivi (circuito e cifra di controllo); numero e **CVV** si inseriscono una volta e poi non tornano mai indietro: né all'agente, né nei log, né nella dashboard. Ovunque vedi solo «Visa •••• 4242», scadenza (con l'avviso se è scaduta), intestatario e indirizzo di fatturazione.",
+      "- **browser_autofill**: l'agente compila il modulo della pagina dal vault, come l'autocompletamento del browser. Per una carta deve dire importo, valuta e motivo.",
+      "- **Approvazione dei pagamenti**: ogni pagamento con la carta arriva in **Approvazioni** con agente, carta mascherata, sito, importo e motivo. Se vuoi, imposti **Approva automaticamente sotto** un importo (per esempio 20 EUR): sotto quella cifra, nella stessa valuta, l'agente procede da solo; tutto il resto chiede.",
+      "- **Registro delle spese**: sotto ogni carta (**Payments**) e in fondo alla scheda Credentials vedi ogni tentativo: quando, quale agente, su quale sito, quanto, com'è andato (in attesa, approvato, compilato, non riuscito, rifiutato, scaduto), chi l'ha approvato (automatico o una persona), con il link all'approvazione e al task.",
+      "- **Usa una carta virtuale dedicata**: mai la carta principale. Revolut, Stripe Issuing o le carte virtuali della tua banca vanno benissimo: mettile un limite di spesa e, dove puoi, limita gli esercenti. Le conferme **3-D Secure** arrivano comunque sul tuo telefono.",
+      "- Una carta non si può salvare dalla chat con Polpo: solo dalla scheda Credentials.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli agenti", to: "/agents" },
+  },
+  {
     id: "2026-12-02-egress-full-tunnel",
     date: "2026-12-02",
     kind: "new",

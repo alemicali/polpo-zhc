@@ -1,6 +1,6 @@
 // ── Client ────────────────────────────────────────────────────
 export { PolpoClient, ChatCompletionStream } from "./client/polpo-client.js";
-export type { PolpoClientConfig } from "./client/polpo-client.js";
+export type { PolpoClientConfig, VaultSaveResult } from "./client/polpo-client.js";
 export { EventSourceManager } from "./client/event-source.js";
 export { POLPO_EVENT_NAMES } from "./client/event-names.js";
 export type { PolpoEventName } from "./client/event-names.js";
@@ -202,6 +202,13 @@ export type {
   WhatsAppPreviewPayload,
   EmailPreviewPayload,
   VaultEntryMeta,
+  VaultEntryType,
+  MaskedCardView,
+  VaultAddress,
+  CardBrand,
+  CardSpendOutcome,
+  CardSpendRecord,
+  CardSpendQuery,
   VaultEntryProvenance,
   GenerateVaultLoginRequest,
   GenerateVaultLoginResult,

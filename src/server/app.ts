@@ -1,3 +1,4 @@
+import { cardSpendingFor } from "../vault/card-payments.js";
 import { readFile, unlink } from "node:fs/promises";
 import { basename, join as joinPath } from "node:path";
 import { interpretChannelCompletion } from "./channel-chat-result.js";
@@ -654,6 +655,13 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         browserEgress: tailnetEgressFor(chatComputer, o.getConfig()?.settings, o.getConfig()?.project)
           ?? resolveBrowserEgress({ browserEgress: agentEgressName(agentConfig, o.getConfig()?.settings) }, o.getConfig()?.settings?.egressProxies),
         vault,
+        // browser_autofill with a card: the instance's approval rule, Approvals and spending log, as this agent
+        ...(o.getCardPayments() ? {
+          cardPayments: o.getCardPayments()!.accessFor(agentConfig.name, () => {
+            const sessionId = context?.sessionId?.();
+            return sessionId ? { sessionId } : {};
+          }),
+        } : {}),
         emailAllowedDomains: agentConfig.emailAllowedDomains,
         outputDir: undefined,
         // Large tool outputs go to <polpoDir>/tmp/tool-output/<agent>/ (no task output dir in chat).
@@ -732,6 +740,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // vault_create_login: a login with a password Polpo generates, in this agent's own vault (allowedTools
       // "vault_create_login" / "vault_*"). The value is never shown: it goes to this chat's masker and vault.
       const chatSecrets = createRunSecrets();
+      // its payment cards: number and CVV masked in every tool output of this chat
+      for (const card of vault.allCardSecrets?.() ?? []) chatSecrets.addCard(card);
       {
         const store = o.getVaultStore();
         if (store) {
@@ -2220,6 +2230,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   authed.route("/vault", vaultRoutes(() => ({
     vaultStore: o.getVaultStore(),
     agentDisplayName: async (agent: string) => (await o.getAgents()).find((a) => a.name === agent)?.identity?.displayName,
+    // the card spending log (browser_autofill payments)
+    cardSpending: o.getCardPayments()?.store ?? cardSpendingFor(o.getPolpoDir()),
   })));
 
   authed.route("/auth", authRoutes(() => ({

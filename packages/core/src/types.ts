@@ -357,8 +357,9 @@ export interface AgentIdentity {
 
 /** Vault credential entry */
 export interface VaultEntry {
-  /** Service type for semantic meaning */
-  type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom";
+  /** Service type for semantic meaning. "address": a postal/invoicing address (fields may be shown
+   *  to the model). "card": a payment card whose number and CVV never leave the server (vault-cards.ts). */
+  type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom" | "address" | "card";
   /** Human-readable label */
   label?: string;
   /** Logical account this entry belongs to — used to group SMTP+IMAP of

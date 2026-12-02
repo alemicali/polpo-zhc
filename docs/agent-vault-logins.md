@@ -86,3 +86,6 @@ show their database creation date, or nothing.
 
 A person generating a login from the dashboard, the API, MCP or Polpo's chat is recorded as
 `{ kind: "person" }` (with the signed-in member's email when known).
+
+Payment cards and addresses (types `card` and `address`) and `browser_autofill` are documented in
+[agent-vault-cards.md](agent-vault-cards.md).

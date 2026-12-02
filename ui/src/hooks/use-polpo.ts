@@ -103,7 +103,7 @@ export type MissionPreviewAction = "execute" | "draft" | "refine" | "cancel";
 export interface VaultPreviewData {
   agent: string;
   service: string;
-  type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom";
+  type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom" | "address" | "card";
   label?: string;
   credentials: Record<string, string>;
 }

@@ -39,6 +39,10 @@ import {
 import type { InkPackage, InkLockEntry } from "../core/ink.js";
 import { gitClone, gitPullFastForward, gitHeadCommit, sourceCacheKey } from "../core/git-source.js";
 import { isReservedVaultOwner, generateVaultLogin, vaultLoginFillHint } from "@polpo-ai/core/vault-store";
+import {
+  describeMaskedCard, formatAddressLine, formatMoney, validateVaultEntryCredentials, withVaultEntryExtras, type CardSpendOutcome,
+} from "@polpo-ai/core/vault-cards";
+import { cardSpendingFor } from "../vault/card-payments.js";
 import { redactSecrets } from "@polpo-ai/core/secret-redaction";
 import { describeMissionCost, isValidBudgetUsd, type MissionCostSummary } from "@polpo-ai/core/mission-cost";
 import { agentEffectiveModel, agentEngineIdOf, modelWithEngineText } from "@polpo-ai/core/engine-label";
@@ -1269,7 +1273,9 @@ const renameTeamTool: Tool = {
 
 const setVaultEntryTool: Tool = {
   name: "set_vault_entry",
-  description: "Add or update a credential in an agent's vault. Credentials are encrypted at rest (AES-256-GCM). Ask the user for actual values — do NOT use placeholder or template syntax. Common types: smtp (host, port, user, pass), imap (host, port, user, pass), api_key (key), oauth (clientId, clientSecret, refreshToken), login (username, password), custom (any fields). To share with other agents set `allowedAgents` to their names — the owner agent is always implicit.",
+  description: "Add or update a credential in an agent's vault. Credentials are encrypted at rest (AES-256-GCM). Ask the user for actual values — do NOT use placeholder or template syntax. Common types: smtp (host, port, user, pass), imap (host, port, user, pass), api_key (key), oauth (clientId, clientSecret, refreshToken), login (username, password), custom (any fields), "
+    + "address (fullName, company, line1, line2, postalCode, city, province, country as ISO code, phone, email, vatNumber = P.IVA, taxCode = codice fiscale, pec, sdiCode: billing / shipping / invoicing data the agent fills with browser_autofill). "
+    + "Payment cards are NEVER added through chat (the number would pass through the conversation): tell the person to add it in the dashboard, Agent → Credentials → Add → Card, ideally a dedicated virtual card with a spending limit. To share with other agents set `allowedAgents` to their names — the owner agent is always implicit.",
   parameters: Type.Object({
     agent: Type.String({ description: "Agent name (owner of the entry)" }),
     service: Type.String({ description: "Service name (vault key, e.g. 'gmail', 'sendgrid', 'stripe')" }),
@@ -1280,7 +1286,8 @@ const setVaultEntryTool: Tool = {
       Type.Literal("api_key"),
       Type.Literal("login"),
       Type.Literal("custom"),
-    ], { description: "Credential type" }),
+      Type.Literal("address"),
+    ], { description: "Credential type (payment cards: only from the dashboard)" }),
     label: Type.Optional(Type.String({ description: "Human-readable label (e.g. 'Work Gmail SMTP')" })),
     account: Type.Optional(Type.String({ description: "Mailbox account name (groups SMTP+IMAP of the same mailbox, e.g. 'work'). Only meaningful for smtp/imap." })),
     allowedAgents: Type.Optional(Type.Array(Type.String(), { description: "OTHER agent names that may use this credential. Owner is always implicit and not in this list. Omit / [] = owner-private." })),
@@ -1290,7 +1297,8 @@ const setVaultEntryTool: Tool = {
 
 const updateVaultCredentialsTool: Tool = {
   name: "update_vault_credentials",
-  description: "Update specific credential fields in an existing vault entry without overwriting the entire entry. Only the provided fields are merged — existing fields are preserved. Use this instead of set_vault_entry when you only need to change a password, rotate a key, or add a field. Pass `allowedAgents` to also update sharing (REPLACES the list, pass [] to revoke all shares).",
+  description: "Update specific credential fields in an existing vault entry without overwriting the entire entry. Only the provided fields are merged — existing fields are preserved. Use this instead of set_vault_entry when you only need to change a password, rotate a key, or add a field. Pass `allowedAgents` to also update sharing (REPLACES the list, pass [] to revoke all shares). "
+    + "A payment card: only its settings change here — approval (\"always\" or \"threshold\"), autoApproveBelow (amount) + autoApproveCurrency (e.g. EUR), billingAddress (an address entry of the same agent), cardholder; its number, expiry and CVV only in the dashboard.",
   parameters: Type.Object({
     agent: Type.String({ description: "Agent name (owner of the entry)" }),
     service: Type.String({ description: "Service name (vault key)" }),
@@ -1341,9 +1349,22 @@ const generateVaultLoginTool: Tool = {
 
 const listVaultTool: Tool = {
   name: "list_vault",
-  description: "List all credentials in an agent's vault. Values are masked (***) for security.",
+  description: "List all credentials in an agent's vault. Values are masked (***) for security; payment cards show only brand, last 4 digits, expiry, cardholder and approval rule; addresses show their fields.",
   parameters: Type.Object({
     agent: Type.String({ description: "Agent name" }),
+  }),
+};
+
+const cardSpendingTool: Tool = {
+  name: "card_spending",
+  description: "The spending log of vault payment cards: payments agents made or tried with browser_autofill (when, agent, task, site, amount, approval, outcome). "
+    + "Pending ones wait in approvals (list_approvals / approve_request / reject_request). Card numbers and CVVs are never in it.",
+  parameters: Type.Object({
+    agent: Type.Optional(Type.String({ description: "The agent that paid" })),
+    owner: Type.Optional(Type.String({ description: "The card's owner agent" })),
+    service: Type.Optional(Type.String({ description: "The card's vault entry" })),
+    outcome: Type.Optional(Type.Union(["pending", "approved", "filled", "fill_failed", "rejected", "expired"].map((v) => Type.Literal(v)))),
+    limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "Default 20" })),
   }),
 };
 
@@ -2682,7 +2703,7 @@ export const ALL_ORCHESTRATOR_TOOLS: Tool[] = [
   // Team (7)
   listTeamsTool, addAgentTool, removeAgentTool, updateAgentTool, renameTeamTool, addTeamTool, removeTeamTool, sandboxStatusTool,
   // Vault (5)
-  setVaultEntryTool, updateVaultCredentialsTool, removeVaultEntryTool, listVaultTool, shareVaultEntryTool, generateVaultLoginTool,
+  setVaultEntryTool, updateVaultCredentialsTool, removeVaultEntryTool, listVaultTool, shareVaultEntryTool, generateVaultLoginTool, cardSpendingTool,
   // Identity (2)
   setIdentityTool, getIdentityTool,
   // Approvals & Checkpoints (3)
@@ -2860,6 +2881,7 @@ const TOOL_LABELS: Record<string, string> = {
   remove_vault_entry: "Remove Vault Entry",
   share_vault_entry: "Share Vault Entry",
   generate_vault_login: "Generate Vault Login",
+  card_spending: "Card Spending",
   set_identity: "Set Agent Identity",
   approve_request: "Approve Request",
   reject_request: "Reject Request",
@@ -3159,6 +3181,7 @@ export async function executeOrchestratorTool(
       case "share_vault_entry":        return execShareVaultEntry(polpo, args);
       case "list_vault":               return execListVault(polpo, args);
       case "generate_vault_login":     return execGenerateVaultLogin(polpo, args);
+      case "card_spending":            return execCardSpending(polpo, args);
 
       // ── Identity ──
       case "set_identity":       return execSetIdentity(polpo, args);
@@ -5549,12 +5572,17 @@ async function execSetVaultEntry(polpo: Orchestrator, args: Record<string, unkno
   const allowedAgents = rawAllowed
     ? Array.from(new Set(rawAllowed.filter(n => typeof n === "string" && n.length > 0 && n !== agentName)))
     : undefined;
+  if (args.type === "card") return CARD_NOT_IN_CHAT;
+  const existingEntry = await vaultStore.get(agentName, service).catch(() => undefined);
+  if (existingEntry?.type === "card") return CARD_NOT_IN_CHAT;
+  const checked = validateVaultEntryCredentials(String(args.type), (args.credentials as Record<string, string>) ?? {});
+  if (checked.problems.length) return `Error: ${checked.problems.join("; ")}.`;
   const entry: VaultEntry = {
     type: args.type as VaultEntry["type"],
     ...(args.label ? { label: args.label as string } : {}),
     ...(args.account ? { account: args.account as string } : {}),
     ...(allowedAgents && allowedAgents.length > 0 ? { allowedAgents } : {}),
-    credentials: args.credentials as Record<string, string>,
+    credentials: checked.credentials,
   };
 
   await vaultStore.set(agentName, service, entry);
@@ -5579,7 +5607,20 @@ async function execUpdateVaultCredentials(polpo: Orchestrator, args: Record<stri
   const existing = await vaultStore.get(agentName, service);
   if (!existing) return `Error: No vault entry "${service}" for agent "${agentName}". Use set_vault_entry to create one.`;
 
-  const credentials = (args.credentials as Record<string, string> | undefined) ?? undefined;
+  let credentials = (args.credentials as Record<string, string> | undefined) ?? undefined;
+  // a card: only its settings change here; an address / card: the merged fields are validated
+  if (existing.type === "card" && credentials && Object.keys(credentials).some((k) => k === "number" || k === "cvv" || k === "expiry")) return CARD_NOT_IN_CHAT;
+  if (credentials && (existing.type === "card" || existing.type === "address")) {
+    const checked = validateVaultEntryCredentials(existing.type, credentials, { existing: existing.credentials });
+    if (checked.problems.length) return `Error: ${checked.problems.join("; ")}.`;
+    if (existing.type === "card" && checked.credentials.billingAddress) {
+      const addr = await vaultStore.get(agentName, checked.credentials.billingAddress).catch(() => undefined);
+      if (addr?.type !== "address") return `Error: billingAddress "${checked.credentials.billingAddress}" is not an address entry of ${agentName}.`;
+    }
+    credentials = Object.fromEntries(Object.keys(credentials).map((k) => [k, checked.credentials[k] ?? ""]));
+    // the threshold fields follow the approval mode
+    for (const k of ["approval", "autoApproveBelow", "autoApproveCurrency", "brand"]) if (k in checked.credentials) credentials[k] = checked.credentials[k]!;
+  }
   // allowedAgents semantics: present → REPLACES. omitted → preserved.
   const rawAllowed = args.allowedAgents;
   let allowedAgents: string[] | undefined;
@@ -5694,7 +5735,7 @@ async function execListVault(polpo: Orchestrator, args: Record<string, unknown>)
   const vaultStore = polpo.getVaultStore();
   if (!vaultStore) return `Error: Vault store not available.`;
 
-  const entries = await vaultStore.list(agentName);
+  const entries = await withVaultEntryExtras(vaultStore, agentName, await vaultStore.list(agentName));
   if (entries.length === 0) return `Agent "${agentName}" has no vault entries.`;
 
   const lines: string[] = [`Vault for "${agentName}" (${entries.length} entries):`];
@@ -5702,13 +5743,34 @@ async function execListVault(polpo: Orchestrator, args: Record<string, unknown>)
     const maskedCreds = e.keys.map((k: string) => `${k}: ***`).join(", ");
     let line = `  - ${e.service} [${e.type}]`;
     if (e.label) line += ` — ${e.label}`;
-    line += `: { ${maskedCreds} }`;
+    if (e.card) {
+      line += `: ${describeMaskedCard({ ...e.card, label: undefined })}${e.card.cardholder ? `, ${e.card.cardholder}` : ""}`
+        + `, approval ${e.card.approval === "threshold" && e.card.autoApproveBelow ? `automatic below ${formatMoney(e.card.autoApproveBelow.amount, e.card.autoApproveBelow.currency)}` : "always"}`
+        + `${e.card.billingAddress ? `, billing address ${e.card.billingAddress}` : ""}${e.card.expired ? " (EXPIRED)" : ""}`;
+    } else if (e.address) {
+      line += `: ${formatAddressLine(e.address)}${[e.address.vatNumber && `P.IVA ${e.address.vatNumber}`, e.address.taxCode && `CF ${e.address.taxCode}`, e.address.pec && `PEC ${e.address.pec}`, e.address.sdiCode && `SDI ${e.address.sdiCode}`].filter(Boolean).map((x) => `, ${x}`).join("")}`;
+    } else line += `: { ${maskedCreds} }`;
+    if (e.sharedFrom) line += ` (shared from ${e.sharedFrom})`;
     if (e.createdBy?.kind === "agent") line += ` · created by agent ${e.createdBy.agent ?? "?"}${e.createdAt ? ` on ${e.createdAt.slice(0, 10)}` : ""}`;
     else if (e.createdBy?.kind === "person") line += ` · added by ${e.createdBy.by ?? "a person"}${e.createdAt ? ` on ${e.createdAt.slice(0, 10)}` : ""}`;
     if (e.rotatedAt) line += `, rotated ${e.rotatedAt.slice(0, 10)}`;
     lines.push(line);
   }
   return lines.join("\n");
+}
+
+const CARD_NOT_IN_CHAT = "Error: payment cards are added and changed only in the dashboard (Agent → Credentials → Add → Card), never through chat: "
+  + "their number and CVV must not pass through the conversation. Suggest a dedicated virtual card with a spending limit. Here you can change a card's approval rule, threshold and billing address.";
+
+async function execCardSpending(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
+  const store = polpo.getCardPayments()?.store ?? cardSpendingFor(polpo.getPolpoDir());
+  const pick = (k: string) => (typeof args[k] === "string" && args[k] ? { [k]: args[k] as string } : {});
+  const limit = typeof args.limit === "number" ? Math.max(1, Math.min(200, Math.floor(args.limit))) : 20;
+  const rows = await store.list({ ...pick("agent"), ...pick("owner"), ...pick("service"), ...(typeof args.outcome === "string" ? { outcome: args.outcome as CardSpendOutcome } : {}), limit });
+  if (rows.length === 0) return "No card payments recorded.";
+  return [`${rows.length} card payment${rows.length === 1 ? "" : "s"} (newest first):`, ...rows.map((r) =>
+    `  - ${r.at.slice(0, 16).replace("T", " ")} · ${r.agent} · ${describeMaskedCard(r.card)} · ${r.amount !== undefined ? formatMoney(r.amount, r.currency) : "no amount"}`
+    + ` · ${r.origin ?? "unknown site"} · ${r.outcome}${r.approvedBy === "auto" ? " (auto)" : ""}${r.approvalId ? ` · approval ${r.approvalId}` : ""}${r.taskId ? ` · task ${r.taskId}` : ""}${r.reason ? ` · "${r.reason.slice(0, 80)}"` : ""}`)].join("\n");
 }
 
 // ═══════════════════════════════════════════════════════
