@@ -39,8 +39,9 @@ import { resolveToolOutputDir, withToolOutputOffload } from "./tool-output.js";
 import { browserProxyContext, proxyArgs, type BrowserNetworkGuard } from "./browser-network-guard.js";
 import type { ResolvedVault } from "../vault/index.js";
 import { createSecretMasker, formatVaultRef, resolveEnvFromVault } from "../vault/env-from-vault.js";
+import { createCardMasker } from "@polpo-ai/core/vault-cards";
 import type { CardPaymentAccess } from "../vault/card-payments.js";
-import { AUTOFILL_SCAN_SCRIPT, createBrowserAutofillTool, snapshotFrameFields, type AutofillPage, type AutofillScan } from "./browser-autofill.js";
+import { AUTOFILL_SCAN_SCRIPT, autofillConcealScript, createBrowserAutofillTool, snapshotFrameFields, type AutofillPage, type AutofillScan } from "./browser-autofill.js";
 import { decideEgress, decideRemoteEgress, execWithin, shellHost, type BrowserEgressConfig } from "./browser-egress.js";
 import { DESKTOP_DISPLAY, DESKTOP_SCREEN, desktopDisplayCommand, ensureDesktopDisplay, type DesktopOptions } from "../sandbox/desktop.js";
 import { waitForAgentControl, type ComputerControlStore } from "../sandbox/computer-control.js";
@@ -1065,6 +1066,11 @@ export function agentBrowserAutofillPage(exec: BrowserExec): AutofillPage {
       const r = await exec([select ? "select" : "fill", target, BROWSER_SECRET_ARG], { secret: value });
       return r.success ? { ok: true } : { ok: false, error: createSecretMasker([value])(r.error ?? r.raw ?? "could not fill") };
     },
+    async conceal(targets) {
+      const css = targets.filter((t) => !t.startsWith("@"));
+      if (css.length === 0) return;
+      await exec(browserEvalArgs(autofillConcealScript(css))).catch(() => undefined);
+    },
   };
 }
 
@@ -1288,8 +1294,29 @@ export function createBrowserTools(
       if (headed !== false && !noDefaultDisplay.has(shell)) void ensureSandboxDisplay(shell, desktopOptionsOf(identity, desktop)).catch(() => undefined);
     },
   };
+  // the payment cards this agent can reach: a page that shows a typed card (a field's value in a
+  // snapshot, browser_get value, a page script's result) never hands the number or the labelled CVV to the model
+  const cards = vault?.allCardSecrets?.() ?? [];
+  const cardMask = cards.length ? createCardMasker(cards) : undefined;
   return names.map(n => timedBrowserTool(withToolOutputOffload(
-    withEgress(guardedByNetwork(factories[n](), network, inSandbox), egress, network, inSandbox, session, profileDir, remote),
+    withCardMask(withEgress(guardedByNetwork(factories[n](), network, inSandbox), egress, network, inSandbox, session, profileDir, remote), cardMask),
     { dir: toolOutputDir, maxChars: MAX_OUTPUT_BYTES, fs },
   )));
+}
+
+/** A browser tool whose text and details are passed through the card masker (when the agent has cards). */
+function withCardMask(tool: AgentTool<any>, mask: ((text: string) => string) | undefined): AgentTool<any> {
+  if (!mask) return tool;
+  return {
+    ...tool,
+    async execute(id, params: any, signal, ...rest) {
+      const result = await tool.execute(id, params, signal, ...rest);
+      const content = (result.content ?? []).map((c) => (c.type === "text" ? { ...c, text: mask((c as { text: string }).text) } : c));
+      let details = result.details;
+      if (details !== undefined) {
+        try { details = JSON.parse(mask(JSON.stringify(details))); } catch { /* not JSON: leave it */ }
+      }
+      return { ...result, content, details } as typeof result;
+    },
+  };
 }

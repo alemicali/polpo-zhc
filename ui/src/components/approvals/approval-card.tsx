@@ -11,9 +11,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  CheckCircle2, ChevronDown, Clock, ExternalLink, FileText, Loader2, MessageSquare, Paperclip, Sparkles,
+  CheckCircle2, ChevronDown, Clock, CreditCard, ExternalLink, FileText, Loader2, MessageSquare, Paperclip, Sparkles,
   ThumbsDown, ThumbsUp, Timer, User, XCircle, Target,
 } from "lucide-react";
+import { CARD_BRAND_LABELS, type CardBrand } from "@polpo-ai/core/vault-cards";
 import { useApprovalContext, usePolpo } from "@polpo-ai/react";
 import type { ApprovalContext, ApprovalRequest, ApprovalStatus } from "@polpo-ai/react";
 import { toast } from "sonner";
@@ -113,6 +114,84 @@ function Header({ request, ctx, compact }: { request: ApprovalRequest; ctx?: App
         </div>
       )}
     </div>
+  );
+}
+
+// ── Card payment (gate "vault-card-payment") ──
+
+/** The payload of a card payment approval (browser_autofill): never the card number or CVV. */
+interface CardPaymentPayload {
+  kind: "card_payment";
+  agent?: string;
+  owner?: string;
+  service?: string;
+  card?: { brand?: string; last4?: string; label?: string; expiry?: string };
+  origin?: string;
+  title?: string;
+  amount?: number;
+  currency?: string;
+  reason?: string;
+  taskId?: string;
+  missionId?: string;
+  decisionReason?: string;
+}
+
+function cardPaymentPayload(payload: unknown): CardPaymentPayload | null {
+  return payload && typeof payload === "object" && (payload as { kind?: unknown }).kind === "card_payment"
+    ? (payload as CardPaymentPayload)
+    : null;
+}
+
+function cardLabel(card: CardPaymentPayload["card"]): string {
+  const brand = CARD_BRAND_LABELS[(card?.brand ?? "unknown") as CardBrand] ?? "Card";
+  return `${brand} •••• ${card?.last4 || "????"}`;
+}
+
+function moneyLabel(amount?: number, currency?: string): string | null {
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return null;
+  if (currency) {
+    try { return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amount); } catch { /* not ISO 4217 */ }
+  }
+  return `${amount.toFixed(2)}${currency ? ` ${currency}` : ""}`;
+}
+
+function hostOf(origin?: string): string | undefined {
+  if (!origin) return undefined;
+  try { return new URL(origin).host; } catch { return origin; }
+}
+
+function CardPayment({ p }: { p: CardPaymentPayload }) {
+  const amount = moneyLabel(p.amount, p.currency);
+  const host = hostOf(p.origin);
+  return (
+    <section aria-label="Card payment" className="space-y-2 rounded-card border border-warning/30 bg-warning/5 px-3 py-2.5" data-testid="approval-card-payment">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="flex items-center gap-1.5 text-sm font-medium">
+          <CreditCard className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+          Card payment{host ? <> on <span className="font-semibold">{host}</span></> : null}
+        </p>
+        <span className="text-body font-semibold font-mono" data-testid="approval-card-payment-amount">{amount ?? "Amount not given"}</span>
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+        {p.agent && (<><dt className="text-muted-foreground">Agent</dt><dd>{p.agent}</dd></>)}
+        <dt className="text-muted-foreground">Card</dt>
+        <dd className="font-mono">{cardLabel(p.card)}{p.card?.label ? <span className="font-sans text-muted-foreground"> · {p.card.label}</span> : null}{p.card?.expiry ? <span className="text-muted-foreground"> · exp {p.card.expiry}</span> : null}</dd>
+        {(p.origin || p.title) && (
+          <>
+            <dt className="text-muted-foreground">Site</dt>
+            <dd className="min-w-0 break-words">{p.title ?? host}{p.title && p.origin ? <span className="text-muted-foreground"> · {p.origin}</span> : null}</dd>
+          </>
+        )}
+        {p.reason && (<><dt className="text-muted-foreground">Why</dt><dd className="break-words">{p.reason}</dd></>)}
+        {p.taskId && (
+          <>
+            <dt className="text-muted-foreground">Task</dt>
+            <dd><Link to={`/tasks/${encodeURIComponent(p.taskId)}`} className="inline-flex items-center gap-1 text-primary hover:underline">{p.taskId}<ExternalLink className="h-2.5 w-2.5" aria-hidden /></Link></dd>
+          </>
+        )}
+      </dl>
+      {p.decisionReason && <p className="text-micro text-muted-foreground">Asked because {p.decisionReason}.</p>}
+    </section>
   );
 }
 
@@ -349,6 +428,7 @@ export function ApprovalCard({ request, onApprove, onReject, onResolved, highlig
 
   const resultText = ctx?.task?.resultText;
   const attachments = ctx?.attachments ?? [];
+  const payment = cardPaymentPayload(request.payload);
 
   return (
     <Card
@@ -376,6 +456,8 @@ export function ApprovalCard({ request, onApprove, onReject, onResolved, highlig
             )}
           </>
         )}
+
+        {payment && <CardPayment p={payment} />}
 
         {open && isLoading && !ctx && (
           <div className="space-y-2" aria-busy="true">
@@ -465,12 +547,21 @@ export function ApprovalCompactCard({ request, className }: { request: ApprovalR
   const thumb = useMemo(() => (ctx ? firstThumbnail(ctx.attachments) : undefined), [ctx]);
   const counts = ctx ? attachmentCountsLabel(ctx.attachments) : "";
   const href = `/approvals?request=${encodeURIComponent(request.id)}`;
+  const payment = cardPaymentPayload(request.payload);
 
   return (
     <Card className={cn("gap-0 border-border/40 bg-card/80 py-0", request.status === "pending" && "ring-1 ring-warning/20", className)} data-testid="approval-compact">
       <CardContent className="flex gap-3 p-3">
         <div className="min-w-0 flex-1 space-y-1.5">
           <Header request={request} ctx={ctx} compact />
+          {payment && (
+            <p className="flex items-center gap-1.5 text-xs text-foreground/90" data-testid="approval-compact-card-payment">
+              <CreditCard className="h-3 w-3 shrink-0 text-warning" aria-hidden />
+              <span className="truncate">
+                {moneyLabel(payment.amount, payment.currency) ?? "Payment"} · {cardLabel(payment.card)}{hostOf(payment.origin) ? ` · ${hostOf(payment.origin)}` : ""}
+              </span>
+            </p>
+          )}
           {isLoading && !ctx ? (
             <Skeleton className="h-3 w-3/4" />
           ) : d?.kind === "choice" ? (

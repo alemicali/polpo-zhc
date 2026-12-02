@@ -452,6 +452,8 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_vault_address_save: "set_vault_entry",
   polpo_vault_card_settings: "update_vault_credentials",
   polpo_vault_card_spending: "card_spending",
+  // the vault card (an MCP App): list_vault and card_spending answer with the same (masked cards, addresses, field names, payments)
+  polpo_vault_show: "list_vault",
   polpo_computers_list: "computers_list",
   polpo_computer_show: "computer_get",
   polpo_egress_status: "egress_status",

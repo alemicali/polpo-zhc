@@ -104,7 +104,7 @@ export function autocompleteSection(value: string | undefined): "shipping" | "bi
 const HEURISTICS: Array<[AutofillKey, RegExp]> = [
   ["cc-csc", /\b(cvv2?|cvc2?|csc|cid|cvn)\b|security.?code|codice.?(di.?)?sicurezza|card.?code|card.?verification/],
   ["cc-number", /card.?num|cardnumber|\bcc.?num|numero.?(della.?)?carta|num.?carta|card.?no\b|n\.?\s?carta|\bpan\b|credit.?card|carta.?di.?credito/],
-  ["cc-exp-month", /(exp|scad)\w*.?(month|mese|\bmm\b)|cc.?month|card.?month|\bexp.?m\b|mese.?scadenza/],
+  ["cc-exp-month", /(exp|scad)\w*.?(month|mese|\bmm\b(?!\s*\/))|cc.?month|card.?month|\bexp.?m\b|mese.?scadenza/],
   ["cc-exp-year", /(exp|scad)\w*.?(year|anno|\byy\b|\baa\b)|cc.?year|card.?year|\bexp.?y\b|anno.?scadenza/],
   ["cc-exp", /expir|expiry|exp.?date|\bexp\b|scadenza|valid.?thru|valid.?until|mm.?\/.?(yy|aa)|mm\s?\/\s?(yy|aa)/],
   ["cc-name", /card.?holder|cardholder|name.?on.?card|\bcc.?name|titolare|intestatario|nome.?(sulla|della).?carta/],
@@ -121,9 +121,10 @@ const HEURISTICS: Array<[AutofillKey, RegExp]> = [
   ["address-level2", /\bcity\b|citt[aà]|\bcomune\b|\btown\b|locality|localit[aà]/],
   ["address-level1", /province|provincia|\bstate\b|region|regione|county|\bprov\b/],
   ["address-line1", /address|street|indirizzo|\bvia\b|\baddr|line.?1|civico/],
+  ["name", /full.?name|fullname|nome.?e.?cognome|nominativo/],
   ["given-name", /first.?name|given.?name|\bnome\b(?!.?(e|and).?cognome)|\bfname\b|firstname/],
   ["family-name", /last.?name|surname|family.?name|cognome|\blname\b|lastname/],
-  ["name", /full.?name|\bname\b|nome.?e.?cognome|nominativo|fullname/],
+  ["name", /\bname\b/],
 ];
 
 /** Text that means "not a form field to autofill" (search boxes, logins, coupons, newsletters). */
@@ -338,6 +339,13 @@ export interface AutofillPage {
   frameFields(): Promise<AutofillField[]>;
   /** Type a value into one field (select: pick the option with this value). */
   fill(target: string, value: string, select: boolean): Promise<{ ok: boolean; error?: string }>;
+  /** Show these fields' values as dots (a typed card number / CVV in screenshots); refs inside iframes cannot be styled. */
+  conceal?(targets: string[]): Promise<void>;
+}
+
+/** The page script that renders the given fields' values as dots (-webkit-text-security), so screenshots do not show a typed card. */
+export function autofillConcealScript(selectors: string[]): string {
+  return `(() => { for (const s of ${JSON.stringify(selectors)}) { const el = document.querySelector(s); if (el) { el.style.setProperty("-webkit-text-security", "disc"); } } return true; })()`;
 }
 
 /** The page script that lists the form fields of the main document and marks each with data-polpo-af. */
@@ -555,6 +563,8 @@ export function createBrowserAutofillTool(deps: () => BrowserAutofillDeps): Agen
       const typedMask = outputMasker(vault, [secrets.number, ...(secrets.cvv && secrets.cvv.length >= 6 ? [secrets.cvv] : [])].filter((x): x is string => !!x));
       const { filled, failed } = await runSteps(page, plan.steps);
       const cardFilled = filled.filter((s) => CARD_KEYS.has(s.key));
+      // a typed number and CVV show as dots in screenshots (fields of the main page; a provider's frame keeps its own look)
+      await page.conceal?.(filled.filter((s) => s.key === "cc-number" || s.key === "cc-csc").map((s) => s.target)).catch(() => undefined);
       await cardPayments.complete(auth.spendId, {
         outcome: cardFilled.length > 0 ? "filled" : "fill_failed", filled: filled.map((s) => s.key),
         ...(failed.length ? { error: typedMask(failed.map((f) => `${f.step.key}: ${f.error}`).join("; ")).slice(0, 300) } : {}),
@@ -566,7 +576,8 @@ export function createBrowserAutofillTool(deps: () => BrowserAutofillDeps): Agen
       if (failed.length) lines.push(`Could not fill: ${failed.map((f) => `${f.step.key} (${typedMask(f.error).slice(0, 120)})`).join("; ")}`);
       const missing = (["cc-number", "cc-csc"] as const).filter((k) => !filled.some((s) => s.key === k) && !(k === "cc-csc" && !secrets.cvv));
       if (missing.length) lines.push(`Not filled: ${missing.join(", ")}. If they are in a payment provider's frame Polpo cannot reach, ask a person to take control for that step.`);
-      lines.push("Check the order total, then submit. If the bank asks for 3-D Secure, the cardholder confirms it on their phone: wait for it.");
+      lines.push("Check the order total, then submit. If the bank asks for 3-D Secure, the cardholder confirms it on their phone: wait for it. "
+        + "Do not screenshot or read back the card fields.");
       return {
         content: [{ type: "text" as const, text: typedMask(lines.join("\n")) }],
         details: {

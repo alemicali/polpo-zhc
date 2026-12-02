@@ -1,4 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
+import { credentialsTabPath } from "@/lib/vault-ref";
 import {
   Fragment,
   lazy,
@@ -963,7 +964,11 @@ function VaultPreviewCard({
     api_key: "API Key",
     login: "Login",
     custom: "Custom",
+    address: "Address",
+    card: "Payment card",
   };
+  // A card is never saved from the chat: its number and CVV belong in the Credentials tab only.
+  const isCard = preview.type === "card";
 
   const handleAction = async (action: VaultPreviewAction) => {
     setSubmitting(true);
@@ -1007,7 +1012,20 @@ function VaultPreviewCard({
           </Badge>
         </div>
 
-        {/* Credential fields — editable */}
+        {isCard ? (
+          <div className="px-4 py-3 space-y-2" data-testid="vault-preview-card-note">
+            <p className="text-sm text-foreground/90">
+              Payment cards can't be saved from the chat. Add it from the agent's{" "}
+              <Link to={credentialsTabPath(preview.agent)} className="font-medium text-primary hover:underline">
+                Credentials tab
+              </Link>
+              : the number and CVV are typed there once and never shown again.
+            </p>
+            <p className="text-caption text-muted-foreground">
+              Use a dedicated virtual card with a spending limit, never your main card.
+            </p>
+          </div>
+        ) : (
         <div className="px-4 py-3 space-y-2">
           {Object.entries(credentials).map(([key, value]) => {
             const sensitive = isSensitive(key);
@@ -1043,6 +1061,7 @@ function VaultPreviewCard({
             );
           })}
         </div>
+        )}
       </div>
 
       {/* Action buttons — outside the box, consistent with AskUser pattern */}
@@ -1057,6 +1076,7 @@ function VaultPreviewCard({
           <Ban className="h-3.5 w-3.5" />
           Cancel
         </Button>
+        {!isCard && (
         <Button
           size="sm"
           disabled={disabled || submitting}
@@ -1070,6 +1090,7 @@ function VaultPreviewCard({
           )}
           Save to vault
         </Button>
+        )}
       </div>
     </div>
   );

@@ -1,0 +1,15 @@
+/* The vault card: on top of the cards' common look (agent-card/style.css); tokens only. */
+.requests { display: flex; flex-direction: column; }
+.vault-section { margin-top: 12px; }
+.section-title { font-size: var(--t-xs); font-weight: var(--w-medium); color: var(--fg2); margin-bottom: 4px; }
+.mono { font-family: var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.chips .chip-sm { margin-inline-start: 6px; }
+.row .chips { flex: none; }
+.address-line { overflow-wrap: anywhere; }
+.fiscal { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 2px; }
+.fiscal-item { overflow-wrap: anywhere; }
+.pan { font-weight: var(--w-medium); }
+.type-chip { margin-inline-start: 0; }
+.note { margin-top: 6px; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--fg); font: inherit; font-weight: var(--w-medium); text-align: start; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line2); }
+.link-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

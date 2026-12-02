@@ -24,7 +24,7 @@ import {
 import { useVaultCatalog } from "@/hooks/use-vault-catalog";
 
 const TYPE_LABEL: Record<VaultCatalogEntry["type"], string> = {
-  api_key: "API key", login: "Login", oauth: "OAuth", smtp: "SMTP", imap: "IMAP", custom: "Custom",
+  api_key: "API key", login: "Login", oauth: "OAuth", smtp: "SMTP", imap: "IMAP", custom: "Custom", address: "Address", card: "Card",
 };
 
 function sharedLabel(entry: VaultCatalogEntry): string | null {

@@ -16,7 +16,7 @@ export interface VaultRef {
 export interface VaultCatalogEntry {
   owner: string;
   service: string;
-  type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom";
+  type: "smtp" | "imap" | "oauth" | "api_key" | "login" | "custom" | "address" | "card";
   label?: string;
   keys: string[];
   allowedAgents: string[];

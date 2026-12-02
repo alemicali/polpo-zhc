@@ -33,6 +33,7 @@ import { cleanupAgentBrowserSession, createBrowserTools, sandboxBrowserCommand, 
 import { AGENT_BROWSER_EXECUTABLE_ENV } from "../tools/agent-chrome.js";
 import type { BrowserNetworkGuard } from "../tools/browser-network-guard.js";
 import { remoteAllowedRoots } from "../tools/path-sandbox.js";
+import { resolveAgentVault } from "../vault/resolver.js";
 
 /** A remote VM's shell: records commands, answers like agent-browser would. */
 class FakeVmShell implements Shell {
@@ -281,5 +282,57 @@ describe("browser egress through a residential proxy", () => {
     const remote = createBrowserTools(CWD, "growth-egress-5", ["browser_navigate"], undefined, "/tmp/out", undefined, undefined, { shell, egress: { name: "home", url: "socks5://127.0.0.1:1" } });
     const r = await tool(remote, "browser_navigate").execute("1", { url: "https://example.com" });
     expect(JSON.stringify(r)).not.toMatch(/paused|unreachable/);
+  });
+});
+
+describe("payment cards in the browser", () => {
+  const PAN = "4242424242424242";
+  const cardVault = () => resolveAgentVault({
+    card: { type: "card", label: "Agent card", credentials: { cardholder: "Mario Rossi", number: PAN, expiry: "03/29", cvv: "737", brand: "visa", approval: "always" } },
+  });
+
+  test("a page showing a typed card never hands the number or the labelled CVV to the model", async () => {
+    const shell = new FakeVmShell();
+    shell.execute = async (command: string) => {
+      shell.commands.push(command);
+      if (command === AGENT_BROWSER_CHECK_COMMAND) return { stdout: "/usr/bin/agent-browser\n", stderr: "", exitCode: 0 };
+      return { stdout: JSON.stringify({ success: true, data: { value: "4242 4242 4242 4242", note: "CVC: 737" } }), stderr: "", exitCode: 0 };
+    };
+    const tools = createBrowserTools(CWD, "ada", ["browser_get"], undefined, "/vm/out", undefined, undefined, { shell, vault: cardVault(), headed: false });
+    const r = await tool(tools, "browser_get").execute("1", { what: "value", selector: "#card" });
+    const out = JSON.stringify(r);
+    expect(out).not.toContain("4242 4242 4242 4242");
+    expect(out).not.toContain("737");
+    expect(out).toContain("**** **** **** 4242");
+  });
+
+  test("browser_autofill in a VM types the card through the environment, never on the command line", async () => {
+    const envs: Array<Record<string, string> | undefined> = [];
+    const shell = new FakeVmShell();
+    shell.execute = async (command: string, opts?: ShellOptions) => {
+      shell.commands.push(command);
+      envs.push(opts?.env);
+      if (command === AGENT_BROWSER_CHECK_COMMAND) return { stdout: "/usr/bin/agent-browser\n", stderr: "", exitCode: 0 };
+      if (command.includes(" 'eval' ")) {
+        return { stdout: JSON.stringify({ success: true, data: { result: { origin: "https://shop.example", title: "Pay", fields: [
+          { target: "[data-polpo-af=\"0\"]", tag: "input", autocomplete: "cc-number" },
+          { target: "[data-polpo-af=\"1\"]", tag: "input", autocomplete: "cc-csc" },
+        ] } } }), stderr: "", exitCode: 0 };
+      }
+      return { stdout: JSON.stringify({ success: true, data: { filled: true } }), stderr: "", exitCode: 0 };
+    };
+    const cardPayments = {
+      authorize: async () => ({ ok: true as const, status: "approved" as const, spendId: "s1", approvedBy: "auto" as const, reason: "below the limit" }),
+      complete: async () => {},
+    };
+    const tools = createBrowserTools(CWD, "ada", ["browser_autofill"], undefined, "/vm/out", undefined, undefined, { shell, vault: cardVault(), headed: false, cardPayments });
+    const r = await tool(tools, "browser_autofill").execute("1", { entry: "card", kind: "card", amount: 5, currency: "EUR" });
+    const fills = shell.commands.filter((c) => c.includes(" 'fill' "));
+    expect(fills).toHaveLength(2);
+    for (const f of fills) expect(f).toContain('"$POLPO_BROWSER_SECRET"');
+    expect(shell.commands.join("\n")).not.toContain(PAN);
+    expect(envs.filter((e) => e?.POLPO_BROWSER_SECRET).map((e) => e!.POLPO_BROWSER_SECRET)).toEqual([PAN, "737"]);
+    expect(JSON.stringify(r)).not.toContain(PAN);
+    expect(r.content[0].text).toContain("**** **** **** 4242");
   });
 });

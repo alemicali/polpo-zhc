@@ -444,8 +444,8 @@ export function createCardMasker(cards: Array<{ number?: string; cvv?: string }>
   for (const card of cards) {
     const n = normalizeCardNumber(card.number ?? "");
     if (/^\d{12,19}$/.test(n)) {
-      // digits in order, any of space, dash or dot (at most two) between them, not inside a longer number
-      pans.push({ re: new RegExp(String.raw`(?<!\d)` + n.split("").map(escapeRe).join(String.raw`[ \-. ]{0,2}`) + String.raw`(?!\d)`, "g"), last4: n.slice(-4) });
+      // digits in order, any of space, dash or dot (at most three, "4242 - 4242") between them, not inside a longer number
+      pans.push({ re: new RegExp(String.raw`(?<!\d)` + n.split("").map(escapeRe).join(String.raw`[\s\-.]{0,3}`) + String.raw`(?!\d)`, "g"), last4: n.slice(-4) });
     }
     const cvv = (card.cvv ?? "").replace(/\s/g, "");
     if (/^\d{3,4}$/.test(cvv)) cvvs.add(cvv);

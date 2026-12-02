@@ -38,6 +38,9 @@ import {
   Wand2,
   Bot,
   User,
+  CreditCard,
+  MapPin,
+  ChevronDown,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SectionHeader } from "@/components/shared/section-header";
@@ -46,6 +49,20 @@ import { useAgentDetail } from "./agent-detail-context";
 import { usePolpo, useAgents } from "@polpo-ai/react";
 import type { VaultEntryMeta } from "@polpo-ai/react";
 import { toast } from "sonner";
+import { Field, Toggle } from "./vault-form-primitives";
+import { AddressForm, AddressSummary, CardForm, CardSpendingLog, CardSummary, VirtualCardAdvice } from "./vault-card-forms";
+import {
+  buildAddressCredentials,
+  buildCardCredentials,
+  defaultAddressForm,
+  defaultCardForm,
+  validateAddressForm,
+  validateCardForm,
+  type AddressErrors,
+  type AddressFormState,
+  type CardErrors,
+  type CardFormState,
+} from "@/lib/vault-card-form";
 
 // ── Type metadata ──
 
@@ -93,6 +110,20 @@ const TYPE_META: Record<VaultType, {
     icon: LogIn,
     color: "text-chart-3 bg-chart-3/10 border-chart-3/20",
   },
+  address: {
+    label: "Address",
+    description: "Billing or shipping address",
+    example: "Name, street, city, VAT number (P.IVA), PEC, SDI — filled into checkout and invoice forms",
+    icon: MapPin,
+    color: "text-info bg-info/10 border-info/20",
+  },
+  card: {
+    label: "Payment card",
+    description: "Card the agent can pay with",
+    example: "Use a dedicated virtual card — number and CVV are never shown again",
+    icon: CreditCard,
+    color: "text-primary bg-primary/10 border-primary/20",
+  },
   custom: {
     label: "Custom",
     description: "Arbitrary key/value fields",
@@ -102,7 +133,7 @@ const TYPE_META: Record<VaultType, {
   },
 };
 
-const ALL_VAULT_TYPES: VaultType[] = ["smtp", "imap", "api_key", "oauth", "login", "custom"];
+const ALL_VAULT_TYPES: VaultType[] = ["smtp", "imap", "api_key", "oauth", "login", "card", "address", "custom"];
 
 // ── Form state ──
 
@@ -142,6 +173,10 @@ interface FormState {
   url: string;
   // custom
   customFields: CustomField[];
+  // address
+  address: AddressFormState;
+  // card
+  card: CardFormState;
 }
 
 const SERVICE_RE = /^[a-zA-Z0-9_.-]+$/;
@@ -169,6 +204,8 @@ function defaultForm(type: VaultType): FormState {
     password: "",
     url: "",
     customFields: [{ id: 1, key: "", value: "" }],
+    address: defaultAddressForm(),
+    card: defaultCardForm(),
   };
 }
 
@@ -187,9 +224,11 @@ interface FormErrors {
   host?: string;
   provider?: string;
   customFields?: string;
+  address?: AddressErrors;
+  card?: CardErrors;
 }
 
-function validateForm(form: FormState, isEdit: boolean): FormErrors {
+function validateForm(form: FormState, isEdit: boolean, storedCard?: VaultEntryMeta["card"]): FormErrors {
   const errors: FormErrors = {};
 
   if (!isEdit) {
@@ -248,11 +287,22 @@ function validateForm(form: FormState, isEdit: boolean): FormErrors {
       }
       break;
     }
+    case "address": {
+      const e = validateAddressForm(form.address);
+      if (Object.keys(e).length > 0) errors.address = e;
+      break;
+    }
+    case "card": {
+      const e = validateCardForm(form.card, { isEdit, stored: storedCard });
+      if (Object.keys(e).length > 0) errors.card = e;
+      break;
+    }
   }
   return errors;
 }
 
-function buildCredentials(form: FormState): Record<string, string> {
+/** `initialCard`: editing a card, its form as opened (only the changed fields are sent). */
+function buildCredentials(form: FormState, initialCard?: CardFormState): Record<string, string> {
   switch (form.type) {
     case "smtp":
     case "imap":
@@ -293,80 +343,11 @@ function buildCredentials(form: FormState): Record<string, string> {
       }
       return out;
     }
+    case "address":
+      return buildAddressCredentials(form.address);
+    case "card":
+      return buildCardCredentials(form.card, initialCard);
   }
-}
-
-// ── Small UI primitives ──
-
-function Field({
-  label,
-  hint,
-  error,
-  required,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  error?: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="space-y-1">
-      <label className="text-xs font-medium text-foreground">
-        {label}
-        {required && <span className="text-destructive ml-0.5">*</span>}
-      </label>
-      {children}
-      {error ? (
-        <p className="text-micro text-destructive leading-tight">{error}</p>
-      ) : hint ? (
-        <p className="text-micro text-muted-foreground leading-tight">{hint}</p>
-      ) : null}
-    </div>
-  );
-}
-
-function Toggle({
-  checked,
-  onChange,
-  label,
-  hint,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-  hint?: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        "w-full flex items-center justify-between gap-3 rounded-md border border-border/50 bg-card/40 px-3 py-2 hover:border-primary/30 transition-colors text-left cursor-pointer",
-      )}
-    >
-      <div className="min-w-0">
-        <p className="text-xs font-medium">{label}</p>
-        {hint && <p className="text-micro text-muted-foreground mt-0.5">{hint}</p>}
-      </div>
-      <span
-        className={cn(
-          "inline-flex h-5 w-9 shrink-0 items-center rounded-pill transition-colors",
-          checked ? "bg-primary" : "bg-muted",
-        )}
-      >
-        <span
-          className={cn(
-            "inline-block h-4 w-4 rounded-pill bg-background shadow-control transition-transform",
-            checked ? "translate-x-4" : "translate-x-0.5",
-          )}
-        />
-      </span>
-    </button>
-  );
 }
 
 // ── Provenance ──
@@ -409,15 +390,23 @@ export function VaultProvenanceBadge({ entry }: { entry: Pick<VaultEntryMeta, "c
 
 function VaultEntryCard({
   entry,
+  agent,
+  addresses,
   onEdit,
   onDelete,
 }: {
   entry: VaultEntryMeta;
+  /** The agent whose vault this is (the card's owner unless it is shared from another agent). */
+  agent: string;
+  /** The agent's own address entries (to name a card's billing address). */
+  addresses: VaultEntryMeta[];
   onEdit: () => void;
   onDelete: () => void;
 }) {
   const meta = TYPE_META[entry.type] ?? TYPE_META.custom;
   const TypeIcon = meta.icon;
+  const [expanded, setExpanded] = useState(false);
+  const isCard = entry.type === "card";
 
   return (
     <div className="rounded-lg border border-border/30 bg-card/60 px-4 py-3 space-y-2.5 group">
@@ -464,6 +453,19 @@ function VaultEntryCard({
         <Badge variant="outline" className={cn("text-micro shrink-0 gap-1 border", meta.color)}>
           {meta.label}
         </Badge>
+        {isCard && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs gap-1 text-muted-foreground"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title="Payments made with this card and how to keep it safe"
+          >
+            {expanded ? "Hide" : "Payments"}
+            <ChevronDown className={cn("h-3 w-3 transition-transform", expanded && "rotate-180")} />
+          </Button>
+        )}
         <div className="flex items-center gap-1 ml-1 opacity-0 group-hover:opacity-100 transition-opacity">
           {entry.readOnly ? (
             <span
@@ -496,6 +498,23 @@ function VaultEntryCard({
           )}
         </div>
       </div>
+      {isCard ? (
+        <div className="ml-9.5">
+          {entry.card ? (
+            <CardSummary card={entry.card} addresses={entry.sharedFrom ? undefined : addresses} />
+          ) : (
+            <p className="text-caption text-muted-foreground italic">Card details unavailable</p>
+          )}
+        </div>
+      ) : entry.type === "address" ? (
+        <div className="ml-9.5">
+          {entry.address ? (
+            <AddressSummary address={entry.address} />
+          ) : (
+            <p className="text-caption text-muted-foreground italic">Address details unavailable</p>
+          )}
+        </div>
+      ) : (
       <div className="flex flex-wrap gap-1.5 ml-9.5">
         {entry.keys.map((k: string) => (
           <span
@@ -509,6 +528,17 @@ function VaultEntryCard({
           </span>
         ))}
       </div>
+      )}
+      {isCard && expanded && (
+        <div className="ml-9.5 space-y-3 border-t border-border/30 pt-3">
+          <VirtualCardAdvice />
+          <CardSpendingLog
+            query={{ owner: entry.sharedFrom ?? agent, service: entry.service }}
+            showCard={false}
+            title="Payments with this card"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -885,48 +915,61 @@ function ShareWithSelector({
 
 // ── Main wizard dialog ──
 
+/** The entry being edited, as the listing gives it (a card's masked view, an address's fields). */
+type DialogInitial = Pick<VaultEntryMeta, "type" | "service" | "label" | "account" | "allowedAgents" | "card" | "address">;
+
+function formFromInitial(init: DialogInitial): FormState {
+  const f = defaultForm(init.type);
+  f.service = init.service;
+  f.label = init.label ?? "";
+  f.account = init.account ?? "";
+  f.allowedAgents = init.allowedAgents ?? [];
+  if (init.type === "address") f.address = defaultAddressForm(init.address);
+  if (init.type === "card") f.card = defaultCardForm(init.card);
+  return f;
+}
+
+const LABEL_PLACEHOLDER: Partial<Record<VaultType, string>> = { address: "Billing", card: "Agents' virtual card" };
+const LABEL_HINT: Partial<Record<VaultType, string>> = {
+  address: "Name this address (e.g. Billing, Shipping) — an agent can have several",
+  card: "Shown in approvals and in the spending log",
+};
+const SERVICE_PLACEHOLDER: Partial<Record<VaultType, string>> = { address: "billing-address", card: "virtual-card" };
+
 function CredentialDialog({
   open,
   onOpenChange,
   agent,
   initial,
   isEdit,
+  addresses,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   agent: string;
-  initial: { type: VaultType; service: string; label?: string; account?: string; allowedAgents?: string[] } | null;
+  initial: DialogInitial | null;
   isEdit: boolean;
+  /** The agent's own address entries (a card's billing address). */
+  addresses: VaultEntryMeta[];
   onSaved: () => void;
 }) {
   const { client } = usePolpo();
 
   const [step, setStep] = useState<1 | 2>(initial ? 2 : 1);
-  const [form, setForm] = useState<FormState>(() => {
-    if (initial) {
-      const f = defaultForm(initial.type);
-      f.service = initial.service;
-      f.label = initial.label ?? "";
-      f.account = initial.account ?? "";
-      f.allowedAgents = initial.allowedAgents ?? [];
-      return f;
-    }
-    return defaultForm("api_key");
-  });
+  const [form, setForm] = useState<FormState>(() => (initial ? formFromInitial(initial) : defaultForm("api_key")));
+  // Editing a card: the form as opened, so only the changed fields are sent.
+  const [initialCard] = useState<CardFormState | undefined>(() =>
+    isEdit && initial?.type === "card" ? defaultCardForm(initial.card) : undefined,
+  );
   const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Reset state when (re)opened
-  const resetTo = (init: { type: VaultType; service: string; label?: string; account?: string; allowedAgents?: string[] } | null) => {
+  const resetTo = (init: DialogInitial | null) => {
     if (init) {
-      const f = defaultForm(init.type);
-      f.service = init.service;
-      f.label = init.label ?? "";
-      f.account = init.account ?? "";
-      f.allowedAgents = init.allowedAgents ?? [];
-      setForm(f);
+      setForm(formFromInitial(init));
       setStep(2);
     } else {
       setForm(defaultForm("api_key"));
@@ -961,14 +1004,14 @@ function CredentialDialog({
   };
 
   const handleSave = async () => {
-    const errs = validateForm(form, isEdit);
+    const errs = validateForm(form, isEdit, initial?.card);
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
     setSaving(true);
     setSubmitError(null);
     try {
-      const credentials = buildCredentials(form);
+      const credentials = buildCredentials(form, initialCard);
       // Mailbox account is only meaningful for smtp/imap entries — clear
       // for any other type so users don't accidentally tag api_keys etc.
       const accountValue = (form.type === "smtp" || form.type === "imap")
@@ -985,7 +1028,7 @@ function CredentialDialog({
           // Always send the list on patch so the user can clear sharing
           // by deselecting everything (REPLACE semantics).
           allowedAgents,
-          credentials,
+          ...(Object.keys(credentials).length > 0 ? { credentials } : {}),
         });
         toast.success(`Updated credential "${form.service.trim()}"`);
       } else {
@@ -1036,7 +1079,9 @@ function CredentialDialog({
           </DialogTitle>
           <DialogDescription className="text-xs">
             {isEdit
-              ? `Updating "${form.service}" — leave fields blank only if you want to clear them.`
+              ? form.type === "card"
+                ? `Updating "${form.service}" — only the fields you change are sent. The stored number and CVV stay unless you replace them.`
+                : `Updating "${form.service}" — leave fields blank only if you want to clear them.`
               : step === 1
                 ? "Pick the kind of credential you want to store."
                 : meta.example}
@@ -1060,17 +1105,17 @@ function CredentialDialog({
               >
                 <Input
                   className="h-8 text-xs font-mono"
-                  placeholder="openai"
+                  placeholder={SERVICE_PLACEHOLDER[form.type] ?? "openai"}
                   value={form.service}
                   onChange={(e) => updateForm({ service: e.target.value })}
                   disabled={isEdit}
                   autoFocus={!isEdit}
                 />
               </Field>
-              <Field label="Label" hint="Optional — human-readable description">
+              <Field label="Label" hint={LABEL_HINT[form.type] ?? "Optional — human-readable description"}>
                 <Input
                   className="h-8 text-xs"
-                  placeholder="Production API key"
+                  placeholder={LABEL_PLACEHOLDER[form.type] ?? "Production API key"}
                   value={form.label}
                   onChange={(e) => updateForm({ label: e.target.value })}
                 />
@@ -1106,6 +1151,23 @@ function CredentialDialog({
                 )}
                 {form.type === "custom" && (
                   <CustomForm form={form} errors={errors} onChange={updateForm} />
+                )}
+                {form.type === "address" && (
+                  <AddressForm
+                    value={form.address}
+                    errors={errors.address ?? {}}
+                    onChange={(patch) => setForm((prev) => ({ ...prev, address: { ...prev.address, ...patch } }))}
+                  />
+                )}
+                {form.type === "card" && (
+                  <CardForm
+                    value={form.card}
+                    errors={errors.card ?? {}}
+                    onChange={(patch) => setForm((prev) => ({ ...prev, card: { ...prev.card, ...patch } }))}
+                    isEdit={isEdit}
+                    stored={initial?.card}
+                    addresses={addresses}
+                  />
                 )}
               </div>
 
@@ -1271,7 +1333,7 @@ export function AgentCredentialsTab() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogKey, setDialogKey] = useState(0);
-  const [editing, setEditing] = useState<{ type: VaultType; service: string; label?: string; account?: string; allowedAgents?: string[] } | null>(null);
+  const [editing, setEditing] = useState<DialogInitial | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<VaultEntryMeta | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -1291,6 +1353,8 @@ export function AgentCredentialsTab() {
       label: entry.label,
       account: entry.account,
       allowedAgents: entry.allowedAgents,
+      card: entry.card,
+      address: entry.address,
     });
     setDialogKey((k) => k + 1);
     setDialogOpen(true);
@@ -1314,6 +1378,13 @@ export function AgentCredentialsTab() {
   const handleSaved = async () => {
     await refetchVault();
   };
+
+  // A card's billing address is an address entry of the same agent (not one shared from another).
+  const ownAddresses = useMemo(
+    () => vaultEntries.filter((e: VaultEntryMeta) => e.type === "address" && !e.sharedFrom),
+    [vaultEntries],
+  );
+  const hasCards = vaultEntries.some((e: VaultEntryMeta) => e.type === "card");
 
   const headerAction = useMemo(
     () => (
@@ -1359,6 +1430,8 @@ export function AgentCredentialsTab() {
                 <VaultEntryCard
                   key={entry.service}
                   entry={entry}
+                  agent={agentName}
+                  addresses={ownAddresses}
                   onEdit={() => openEdit(entry)}
                   onDelete={() => setDeleteTarget(entry)}
                 />
@@ -1396,6 +1469,17 @@ export function AgentCredentialsTab() {
             </div>
           )}
         </div>
+
+        {hasCards && (
+          <div className="rounded-lg border border-border/30 bg-card/60 px-4 py-3">
+            <CardSpendingLog
+              query={{ agent: agentName }}
+              showAgent={false}
+              title={`Card payments by ${agentName}`}
+              emptyText="No card payments yet. Each attempt — approved, automatic, rejected or failed — will be listed here."
+            />
+          </div>
+        )}
       </div>
 
       <CredentialDialog
@@ -1405,6 +1489,7 @@ export function AgentCredentialsTab() {
         agent={agentName}
         initial={editing}
         isEdit={!!editing}
+        addresses={ownAddresses}
         onSaved={handleSaved}
       />
 
