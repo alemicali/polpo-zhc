@@ -106,6 +106,7 @@ import { readProviderSecrets } from "../llm/provider-secrets.js";
 import { startNotificationServer, getSocketPath } from "./notification.js";
 import { AgentNotifier, registerAgentNotifier } from "../notifications/agent-notify.js";
 import { ComputerTakeoverService, registerComputerTakeover } from "./computer-takeover.js";
+import { CardPaymentService, registerCardPayments } from "../vault/card-payments.js";
 import { createBrowserNetworkGuard, type BrowserNetworkGuard } from "../tools/browser-network-guard.js";
 import { NetworkDeniedLog, type NetworkDeniedReport } from "../sandbox/denied-log.js";
 import { HookRegistry } from "./hooks.js";
@@ -260,6 +261,8 @@ export class Orchestrator extends TypedEmitter {
   /** Take control of computers' desktops (people) and agents' requests for it. */
   private computerTakeover?: ComputerTakeoverService;
   private unregisterComputerTakeover?: () => void;
+  private cardPayments?: CardPaymentService;
+  private unregisterCardPayments?: () => void;
   private hookRegistry = new HookRegistry();
   private approvalMgr?: ApprovalManager;
   private notificationRouter?: NotificationRouter;
@@ -352,6 +355,8 @@ export class Orchestrator extends TypedEmitter {
   getAgentNotifier(): AgentNotifier | undefined { return this.agentNotifier; }
   /** Take control of computers' desktops, and agents' requests for it. */
   getComputerTakeover(): ComputerTakeoverService | undefined { return this.computerTakeover; }
+  /** Card payments from browser_autofill: approvals and the spending log. */
+  getCardPayments(): CardPaymentService | undefined { return this.cardPayments; }
 
   /**
    * The agent config a task run uses: the run's own (cloud runners keep it), else the version the
@@ -1309,7 +1314,34 @@ export class Orchestrator extends TypedEmitter {
           agentFor: (run, task) => this.runAgentConfig(run, task),
         });
       },
+      // a task run's agent paying with a card (browser_autofill): the approval rule, Approvals, the spending log
+      async (msg) => {
+        const { handleCardPaymentWire } = await import("./card-payment-bridge.js");
+        return handleCardPaymentWire(msg, {
+          service: this.cardPayments,
+          run: async (runId) => {
+            const run = await this.runStore.getRun(runId);
+            if (!run) return undefined;
+            const task = await this.registry.getTask(run.taskId).catch(() => undefined);
+            return { ...run, ...(task?.missionId ? { missionId: task.missionId } : {}) };
+          },
+        });
+      },
     );
+    // card payments (browser_autofill): chats in this process, task runs over the socket above
+    this.cardPayments = new CardPaymentService({
+      polpoDir: this.polpoDir,
+      vaultStore: () => this.vaultStore,
+      requestApproval: (opts) => this.requestHumanApproval(opts),
+      getApproval: (id) => this.getApprovalRequest(id),
+      onApprovalResolved: (listener) => {
+        this.on("approval:resolved", (e) => listener({ requestId: e.requestId, status: e.status, ...(e.resolvedBy ? { resolvedBy: e.resolvedBy } : {}) }));
+        this.on("approval:timeout", (e) => listener({ requestId: e.requestId, status: "timeout" }));
+      },
+      emit: (event, data) => this.emit(event, data),
+    });
+    this.unregisterCardPayments?.();
+    this.unregisterCardPayments = registerCardPayments(this.polpoDir, this.cardPayments);
     // send_notification from agents (chats in this process, task runs over the socket above)
     this.agentNotifier = new AgentNotifier({ router: () => this.notificationRouter });
     this.unregisterAgentNotifier?.();
@@ -1344,8 +1376,9 @@ export class Orchestrator extends TypedEmitter {
     this.unregisterComputerTakeover?.();
     this.unregisterComputerTakeover = registerComputerTakeover(this.polpoDir, this.computerTakeover);
 
-    // Initialize approval gates if configured
-    if (this.config.settings.approvalGates && this.config.settings.approvalGates.length > 0) {
+    // Approvals: always on. Configured gates register their hooks; requests asked by the system
+    // itself (hosted MCP server calls, card payments from browser_autofill) need it without any gate.
+    {
       const approvalStore = ctx.approvalStore ?? this.fileApprovalStore();
       this.approvalMgr = new ApprovalManager(ctx, approvalStore);
       this.approvalMgr.init();
@@ -3018,6 +3051,8 @@ export class Orchestrator extends TypedEmitter {
     this.unregisterAgentNotifier = undefined;
     this.unregisterComputerTakeover?.();
     this.unregisterComputerTakeover = undefined;
+    this.unregisterCardPayments?.();
+    this.unregisterCardPayments = undefined;
     this.approvalMgr?.dispose();
     this.notificationRouter?.dispose();
     this.escalationMgr?.dispose();
@@ -3113,8 +3148,8 @@ export class Orchestrator extends TypedEmitter {
 
     // 4. Re-initialize optional subsystems from new config
 
-    // Approval gates
-    if (this.config.settings.approvalGates && this.config.settings.approvalGates.length > 0) {
+    // Approvals (always on: system requests need them without any configured gate)
+    {
       const approvalStore = ctx.approvalStore ?? this.fileApprovalStore();
       this.approvalMgr = new ApprovalManager(ctx, approvalStore);
       this.approvalMgr.init();

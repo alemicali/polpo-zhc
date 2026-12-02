@@ -8,6 +8,7 @@
  */
 
 import type { VaultEntry } from "../core/types.js";
+import { cardSecretValues, isProtectedVaultKey, maskedCardView, type MaskedCardView } from "@polpo-ai/core/vault-cards";
 
 // ─── Env Var Resolution ──────────────────────────────
 
@@ -90,6 +91,21 @@ export interface ResolvedVault {
   upsert?(service: string, entry: VaultEntry): void;
   /** The keys of an entry whose values Polpo generated (never shown to the model). */
   generatedKeys?(service: string): string[];
+  /** The entry's type ("card", "address", "login"…), undefined when there is no such entry. */
+  typeOf?(service: string): string | undefined;
+  /**
+   * True for a key nobody but browser_autofill may read: a card's number and CVV. They are not in
+   * get() / getKey() / env_from_vault / browser_fill from_vault.
+   */
+  isProtectedKey?(service: string, key: string): boolean;
+  /** A card's number and CVV, for browser_autofill only (after the payment was approved). Never show or log them. */
+  cardSecrets?(service: string): { number?: string; cvv?: string } | undefined;
+  /** A card's masked view (brand, last4, expiry, cardholder, label, approval rule): what may be shown. */
+  cardView?(service: string): MaskedCardView | undefined;
+  /** Every card's number and CVV the run can reach: the run's masker hides them. */
+  allCardSecrets?(): Array<{ number?: string; cvv?: string }>;
+  /** Owner of an entry (the agent that shared it, undefined for the agent's own). */
+  sharedFromOf?(service: string): string | undefined;
 }
 
 /**
@@ -106,15 +122,29 @@ export function resolveAgentVault(vault?: Record<string, VaultEntry>): ResolvedV
     label?: string;
     creds: Record<string, string>;
     generated?: string[];
+    /** A card's number and CVV: kept apart, never in creds (only browser_autofill reads them). */
+    cardSecrets?: { number?: string; cvv?: string };
+    cardView?: MaskedCardView;
+    sharedFrom?: string;
   }>();
 
   const put = (service: string, entry: VaultEntry) => {
+    const all = resolveVaultCredentials(entry);
+    let creds = all;
+    let secrets: { number?: string; cvv?: string } | undefined;
+    if (entry.type === "card") {
+      secrets = cardSecretValues(all);
+      creds = Object.fromEntries(Object.entries(all).filter(([k]) => !isProtectedVaultKey("card", k)));
+    }
+    const sharedFrom = (entry as VaultEntry & { sharedFrom?: unknown }).sharedFrom;
     resolved.set(service, {
       type: entry.type,
       account: entry.account ?? service,
       label: entry.label,
-      creds: resolveVaultCredentials(entry),
+      creds,
       ...(entry.metadata?.generated?.length ? { generated: [...entry.metadata.generated] } : {}),
+      ...(secrets ? { cardSecrets: secrets, cardView: maskedCardView(all, entry.label) } : {}),
+      ...(typeof sharedFrom === "string" && sharedFrom ? { sharedFrom } : {}),
     });
   };
   if (vault) {
@@ -214,6 +244,31 @@ export function resolveAgentVault(vault?: Record<string, VaultEntry>): ResolvedV
 
     generatedKeys(service: string) {
       return resolved.get(service)?.generated ?? [];
+    },
+
+    typeOf(service: string) {
+      return resolved.get(service)?.type;
+    },
+
+    isProtectedKey(service: string, key: string) {
+      return isProtectedVaultKey(resolved.get(service)?.type, key);
+    },
+
+    cardSecrets(service: string) {
+      const e = resolved.get(service);
+      return e?.type === "card" ? { ...(e.cardSecrets ?? {}) } : undefined;
+    },
+
+    cardView(service: string) {
+      return resolved.get(service)?.cardView;
+    },
+
+    allCardSecrets() {
+      return [...resolved.values()].filter((e) => e.cardSecrets).map((e) => ({ ...e.cardSecrets! }));
+    },
+
+    sharedFromOf(service: string) {
+      return resolved.get(service)?.sharedFrom;
     },
   };
 }

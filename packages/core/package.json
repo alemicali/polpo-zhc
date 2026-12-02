@@ -34,6 +34,10 @@
       "types": "./dist/hook-events.d.ts",
       "import": "./dist/hook-events.js"
     },
+    "./vault-cards": {
+      "types": "./dist/vault-cards.d.ts",
+      "import": "./dist/vault-cards.js"
+    },
     "./approval-context": {
       "types": "./dist/approval-context.d.ts",
       "import": "./dist/approval-context.js"

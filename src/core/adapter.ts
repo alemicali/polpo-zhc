@@ -87,6 +87,12 @@ export interface SpawnContext {
    */
   media?: import("./media-bridge.js").MediaAccess;
   /**
+   * browser_autofill with a card: task runs ask over the notification socket (the server applies the
+   * card's approval rule, asks in Approvals and keeps the spending log); unset in the server process,
+   * where the instance's service is used directly. Card secrets never cross it.
+   */
+  cardPayments?: import("../vault/card-payments.js").CardPaymentAccess;
+  /**
    * Secrets the run learns while it runs (a generated password): the transcript, logs and harness
    * output are masked with them. Created by the runner; an engine without one makes its own.
    */

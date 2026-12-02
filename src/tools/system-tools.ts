@@ -1005,6 +1005,8 @@ export interface CreateAllToolsOptions {
   browserIdentity?: BrowserIdentity;
   /** A remote computer's desktop: its size (desktop.size) and the agent's "Chrome di <name>" launcher label. */
   browserDesktop?: BrowserDesktop;
+  /** browser_autofill with a card: the approval step and the spending log (unset: cards cannot be filled). */
+  cardPayments?: import("../vault/card-payments.js").CardPaymentAccess;
 }
 
 /**
@@ -1066,6 +1068,7 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
       ...(typeof options.browserHeaded === "boolean" ? { headed: options.browserHeaded } : {}), ...(options.browserControl ? { control: options.browserControl } : {}),
       ...(options.browserIdentity ? { identity: options.browserIdentity } : {}),
       ...(options.browserDesktop ? { desktop: options.browserDesktop } : {}),
+      ...(options.cardPayments ? { cardPayments: options.cardPayments } : {}),
     }));
   }
 

@@ -39,6 +39,8 @@ import { resolveToolOutputDir, withToolOutputOffload } from "./tool-output.js";
 import { browserProxyContext, proxyArgs, type BrowserNetworkGuard } from "./browser-network-guard.js";
 import type { ResolvedVault } from "../vault/index.js";
 import { createSecretMasker, formatVaultRef, resolveEnvFromVault } from "../vault/env-from-vault.js";
+import type { CardPaymentAccess } from "../vault/card-payments.js";
+import { AUTOFILL_SCAN_SCRIPT, createBrowserAutofillTool, snapshotFrameFields, type AutofillPage, type AutofillScan } from "./browser-autofill.js";
 import { decideEgress, decideRemoteEgress, execWithin, shellHost, type BrowserEgressConfig } from "./browser-egress.js";
 import { DESKTOP_DISPLAY, DESKTOP_SCREEN, desktopDisplayCommand, ensureDesktopDisplay, type DesktopOptions } from "../sandbox/desktop.js";
 import { waitForAgentControl, type ComputerControlStore } from "../sandbox/computer-control.js";
@@ -1040,6 +1042,32 @@ function createBrowserTabsTool(exec: BrowserExec): AgentTool<typeof BrowserTabsS
   };
 }
 
+// ─── Tool: browser_autofill ───
+
+/** The page as browser_autofill sees it, through agent-browser: a DOM scan, the snapshot's iframe fields, fill / select with the value as the call's secret. */
+export function agentBrowserAutofillPage(exec: BrowserExec): AutofillPage {
+  return {
+    async scan() {
+      const r = await exec(browserEvalArgs(AUTOFILL_SCAN_SCRIPT));
+      if (!r.success) throw new Error(r.error ?? "the page could not be read");
+      const data = r.data && typeof r.data === "object" && "result" in r.data ? (r.data as { result: unknown }).result : r.data;
+      const scan = (typeof data === "string" ? JSON.parse(data) : data) as AutofillScan | undefined;
+      if (!scan || !Array.isArray(scan.fields)) throw new Error("the page could not be read");
+      return scan;
+    },
+    async frameFields() {
+      const r = await exec(["snapshot", "-i"]);
+      if (!r.success || !r.data || typeof r.data !== "object") return [];
+      const d = r.data as { snapshot?: string; refs?: Record<string, { name?: string; role?: string }> };
+      return snapshotFrameFields(d.snapshot ?? "", d.refs ?? {});
+    },
+    async fill(target, value, select) {
+      const r = await exec([select ? "select" : "fill", target, BROWSER_SECRET_ARG], { secret: value });
+      return r.success ? { ok: true } : { ok: false, error: createSecretMasker([value])(r.error ?? r.raw ?? "could not fill") };
+    },
+  };
+}
+
 // ─── Factory ───
 
 export type BrowserToolName =
@@ -1047,14 +1075,14 @@ export type BrowserToolName =
   | "browser_type" | "browser_press" | "browser_screenshot" | "browser_get"
   | "browser_select" | "browser_hover" | "browser_scroll" | "browser_wait"
   | "browser_eval" | "browser_close" | "browser_back" | "browser_forward"
-  | "browser_reload" | "browser_tabs" | "browser_set_user_agent";
+  | "browser_reload" | "browser_tabs" | "browser_set_user_agent" | "browser_autofill";
 
 export const ALL_BROWSER_TOOL_NAMES: BrowserToolName[] = [
   "browser_navigate", "browser_snapshot", "browser_click", "browser_fill",
   "browser_type", "browser_press", "browser_screenshot", "browser_get",
   "browser_select", "browser_hover", "browser_scroll", "browser_wait",
   "browser_eval", "browser_close", "browser_back", "browser_forward",
-  "browser_reload", "browser_tabs", "browser_set_user_agent",
+  "browser_reload", "browser_tabs", "browser_set_user_agent", "browser_autofill",
 ];
 
 /**
@@ -1174,9 +1202,11 @@ export function createBrowserTools(
     identity?: BrowserIdentity;
     /** The remote computer's desktop: its size (Chrome's window) and the agent's launcher label. */
     desktop?: BrowserDesktop;
+    /** browser_autofill with a card: the approval step and the spending log (unset: cards cannot be filled). */
+    cardPayments?: CardPaymentAccess;
   } = {},
 ): AgentTool<any>[] {
-  const { shell, fs, vault, egress, headed, control, identity, desktop } = runtime;
+  const { shell, fs, vault, egress, headed, control, identity, desktop, cardPayments } = runtime;
   const inSandbox = () => shellIsRemote(shell);
   const profileName = profileDir ? browserProfileName(profileDir) : undefined;
   const exec: BrowserExec = async (args, options = {}) => {
@@ -1238,6 +1268,7 @@ export function createBrowserTools(
     browser_reload: () => createBrowserReloadTool(exec),
     browser_tabs: () => createBrowserTabsTool(exec),
     browser_set_user_agent: () => createBrowserSetUserAgentTool(exec),
+    browser_autofill: () => createBrowserAutofillTool(() => ({ page: agentBrowserAutofillPage(exec), vault, ...(cardPayments ? { cardPayments } : {}) })),
   };
 
   const names = allowedTools

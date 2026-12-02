@@ -324,6 +324,18 @@ export interface PolpoEventMap {
    * request timed out or was cancelled, the desktop started or stopped. Never carries the VNC
    * password or anything the person typed.
    */
+  /**
+   * A card payment from browser_autofill changed (asked, approved automatically or by a person,
+   * rejected, filled, failed): the spending log row's id, agent, card owner + entry and outcome.
+   * Never the card number or CVV.
+   */
+  "card-payment:changed": {
+    id: string;
+    agent: string;
+    owner: string;
+    service: string;
+    outcome: "pending" | "approved" | "filled" | "fill_failed" | "rejected" | "expired";
+  };
   "computer:takeover": {
     id: string;
     /** parked: a hard (blocking) request nobody took in time: its task was paused, the request stays open. */

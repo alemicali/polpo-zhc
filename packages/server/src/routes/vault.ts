@@ -15,6 +15,46 @@ import {
   isReservedVaultOwner, generateVaultLogin, vaultLoginFillHint,
   VAULT_PASSWORD_DEFAULT_LENGTH, VAULT_PASSWORD_MAX_LENGTH, VAULT_PASSWORD_MIN_LENGTH,
 } from "@polpo-ai/core/vault-store";
+import {
+  validateVaultEntryCredentials, vaultEntryPublicExtras, withVaultEntryExtras, VAULT_ADDRESS_FIELDS,
+  type CardSpendingReader, type CardSpendOutcome,
+} from "@polpo-ai/core/vault-cards";
+
+const vaultTypeSchema = z.enum(["smtp", "imap", "oauth", "api_key", "login", "custom", "address", "card"]);
+
+/** A card as the API shows it: never the number, never the CVV. */
+const maskedCardSchema = z.object({
+  label: z.string().optional(),
+  brand: z.enum(["visa", "mastercard", "amex", "discover", "diners", "jcb", "unionpay", "maestro", "unknown"]),
+  last4: z.string(),
+  expiry: z.string().optional().describe("MM/YY"),
+  cardholder: z.string().optional(),
+  expired: z.boolean().optional(),
+  billingAddress: z.string().optional().describe("The address entry (service) used as billing address"),
+  approval: z.enum(["always", "threshold"]).describe("always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"),
+  autoApproveBelow: z.object({ amount: z.number(), currency: z.string() }).optional(),
+}).describe("Masked view of a payment card (type card)");
+
+/** An address's fields (type address): low sensitivity, shown in full. */
+const addressSchema = z.object(Object.fromEntries([["label", z.string().optional()], ...VAULT_ADDRESS_FIELDS.map((f) => [f, z.string().optional()])]) as Record<string, z.ZodOptional<z.ZodString>>)
+  .describe("Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode");
+
+const spendOutcomes = ["pending", "approved", "filled", "fill_failed", "rejected", "expired"] as const satisfies readonly CardSpendOutcome[];
+const spendRecordSchema = z.object({
+  id: z.string(), at: z.string(), updatedAt: z.string().optional(),
+  agent: z.string().describe("The agent that paid"), owner: z.string().describe("The card's owner"), service: z.string(),
+  card: z.object({ brand: z.string(), last4: z.string(), label: z.string().optional(), expiry: z.string().optional() }),
+  taskId: z.string().optional(), missionId: z.string().optional(), runId: z.string().optional(), sessionId: z.string().optional(),
+  origin: z.string().optional().describe("The page's origin (merchant)"), title: z.string().optional(),
+  amount: z.number().optional(), currency: z.string().optional(), reason: z.string().optional(),
+  approvalId: z.string().optional(), approvedBy: z.enum(["auto", "person"]).optional(), resolvedBy: z.string().optional(),
+  decisionReason: z.string().optional(), outcome: z.enum(spendOutcomes), filled: z.array(z.string()).optional(), error: z.string().optional(),
+});
+
+/** Problems of a card / address entry, as one message (never a secret value). */
+function validationError(problems: string[]): string {
+  return `Invalid entry: ${problems.join("; ")}`;
+}
 
 const provenanceSchema = z.object({
   kind: z.enum(["agent", "person"]).describe("agent: the agent made it (vault_create_login); person: someone through the dashboard or the API"),
@@ -38,10 +78,21 @@ function personOf(c: { get(key: never): unknown }): string | undefined {
  */
 const RESERVED_OWNER_ERROR = 'Vault owners starting with "$" are reserved for system use';
 
+/** A card's billingAddress must be an address entry of the same owner. */
+async function billingAddressProblem(store: { get(agent: string, service: string): Promise<VaultEntry | undefined> }, agent: string, type: string, creds: Record<string, string>): Promise<string | undefined> {
+  if (type !== "card" || !creds.billingAddress) return undefined;
+  const addr = await store.get(agent, creds.billingAddress).catch(() => undefined);
+  if (!addr) return `billingAddress "${creds.billingAddress}" is not a vault entry of ${agent}`;
+  if (addr.type !== "address") return `billingAddress "${creds.billingAddress}" is not an address entry`;
+  return undefined;
+}
+
 export function vaultRoutes(getDeps: () => {
   vaultStore?: any;
   /** The agent's display name (default label "<Service> – <display name>"). */
   agentDisplayName?: (agent: string) => string | undefined | Promise<string | undefined>;
+  /** The card spending log (browser_autofill payments). */
+  cardSpending?: CardSpendingReader;
 }): OpenAPIHono {
   const app = new OpenAPIHono();
 
@@ -59,11 +110,13 @@ export function vaultRoutes(getDeps: () => {
             schema: z.object({
               agent: z.string().min(1).describe("Agent name (owner)"),
               service: z.string().min(1).describe("Service name (vault key)"),
-              type: z.enum(["smtp", "imap", "oauth", "api_key", "login", "custom"]).describe("Credential type"),
+              type: vaultTypeSchema.describe("Credential type"),
               label: z.string().optional().describe("Human-readable label"),
               account: z.string().optional().describe("Logical mailbox account (groups SMTP+IMAP of the same mailbox). Optional — defaults to `service` for grouping purposes."),
               allowedAgents: z.array(z.string()).optional().describe("Other agent names allowed to use this credential (shared). Owner is always implicit and never in this list. Empty/omitted = owner-private."),
-              credentials: z.record(z.string(), z.string()).describe("Key-value credential fields"),
+              credentials: z.record(z.string(), z.string()).describe("Key-value credential fields. address: fullName, company, line1, line2, postalCode, city, province, country (ISO 2 letters), phone, email, vatNumber, taxCode, pec, sdiCode. "
+                + "card: cardholder, number, expiry (MM/YY), cvv, and optional billingAddress (an address entry of the same agent), approval (\"always\" | \"threshold\"), autoApproveBelow (amount) + autoApproveCurrency (ISO 4217). "
+                + "The card number is checked (Luhn), its brand derived; number and CVV are never returned by any API after save."),
             }),
           },
         },
@@ -80,6 +133,8 @@ export function vaultRoutes(getDeps: () => {
                 service: z.string(),
                 type: z.string(),
                 keys: z.array(z.string()),
+                card: maskedCardSchema.optional(),
+                address: addressSchema.optional(),
               }),
             }),
           },
@@ -88,7 +143,7 @@ export function vaultRoutes(getDeps: () => {
       },
       400: {
         content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string() }) } },
-        description: "Reserved vault owner",
+        description: "Reserved vault owner, or an invalid card / address",
       },
       503: {
         content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string() }) } },
@@ -117,25 +172,34 @@ export function vaultRoutes(getDeps: () => {
     const metadata = existing?.metadata
       ? kept
       : { createdBy: { kind: "person" as const, ...(by ? { by } : {}) }, createdAt: new Date().toISOString() };
+    // a card / address: validated and normalized (a replaced card keeps its stored number and CVV when not given again)
+    const checked = validateVaultEntryCredentials(body.type, body.credentials, existing?.type === body.type ? { existing: existing.credentials } : {});
+    if (checked.problems.length) return c.json({ ok: false, error: validationError(checked.problems) }, 400);
+    if (existing?.type === "card" && body.type !== "card") {
+      return c.json({ ok: false, error: "A card cannot become another type of entry: delete it and create the new one" }, 400);
+    }
+    const billingProblem = await billingAddressProblem(vaultStore, body.agent, body.type, checked.credentials);
+    if (billingProblem) return c.json({ ok: false, error: billingProblem }, 400);
     const entry: VaultEntry = {
       type: body.type,
       ...(body.label ? { label: body.label } : {}),
       ...(body.account ? { account: body.account } : {}),
       ...(allowedAgents.length > 0 ? { allowedAgents } : {}),
-      credentials: body.credentials,
+      credentials: checked.credentials,
       ...(Object.keys(metadata).length ? { metadata } : {}),
     };
 
     await vaultStore.set(body.agent, body.service, entry);
 
-    // Return only metadata — NEVER return credential values
+    // Return only metadata — NEVER return credential values (a card: its masked view only)
     return c.json({
       ok: true,
       data: {
         agent: body.agent,
         service: body.service,
         type: body.type,
-        keys: Object.keys(body.credentials),
+        keys: Object.keys(entry.credentials),
+        ...(vaultEntryPublicExtras(entry) ?? {}),
       },
     }, 200);
   });
@@ -160,7 +224,7 @@ export function vaultRoutes(getDeps: () => {
               ok: z.boolean(),
               data: z.array(z.object({
                 service: z.string(),
-                type: z.enum(["smtp", "imap", "oauth", "api_key", "login", "custom"]),
+                type: vaultTypeSchema,
                 label: z.string().optional(),
                 account: z.string().optional(),
                 allowedAgents: z.array(z.string()).optional(),
@@ -172,6 +236,8 @@ export function vaultRoutes(getDeps: () => {
                 rotatedAt: z.string().optional().describe("When its generated password was last rotated (ISO)"),
                 rotatedBy: provenanceSchema.optional(),
                 generated: z.array(z.string()).optional().describe("Keys whose values Polpo generated (never shown to a model)"),
+                card: maskedCardSchema.optional(),
+                address: addressSchema.optional(),
               })),
             }),
           },
@@ -199,7 +265,7 @@ export function vaultRoutes(getDeps: () => {
     if (isReservedVaultOwner(agent)) {
       return c.json({ ok: false, error: RESERVED_OWNER_ERROR }, 400);
     }
-    const entries = await vaultStore.list(agent);
+    const entries: any[] = await withVaultEntryExtras(vaultStore, agent, await vaultStore.list(agent));
     return c.json({ ok: true, data: entries }, 200);
   });
 
@@ -305,11 +371,11 @@ export function vaultRoutes(getDeps: () => {
         content: {
           "application/json": {
             schema: z.object({
-              type: z.enum(["smtp", "imap", "oauth", "api_key", "login", "custom"]).optional().describe("Update credential type"),
+              type: vaultTypeSchema.optional().describe("Update credential type"),
               label: z.string().optional().describe("Update human-readable label"),
               account: z.string().optional().describe("Update logical mailbox account name. Pass empty string to clear."),
               allowedAgents: z.array(z.string()).optional().describe("Replace the list of agents allowed to use this credential. Pass [] to revoke all shares (turn back into owner-private)."),
-              credentials: z.record(z.string(), z.string()).optional().describe("Credential fields to add or update (merged with existing)"),
+              credentials: z.record(z.string(), z.string()).optional().describe("Credential fields to add or update (merged with existing). A card's settings: approval, autoApproveBelow, autoApproveCurrency, billingAddress; its number and CVV only when replacing them."),
             }),
           },
         },
@@ -326,6 +392,8 @@ export function vaultRoutes(getDeps: () => {
                 service: z.string(),
                 type: z.string(),
                 keys: z.array(z.string()),
+                card: maskedCardSchema.optional(),
+                address: addressSchema.optional(),
               }),
             }),
           },
@@ -369,12 +437,38 @@ export function vaultRoutes(getDeps: () => {
     const allowedAgents = body.allowedAgents
       ? body.allowedAgents.filter((n: string) => n && n !== agent)
       : undefined;
+    const nextType = body.type ?? existing.type;
+    if (existing.type === "card" && nextType !== "card") {
+      return c.json({ ok: false, error: "A card cannot become another type of entry: delete it and create the new one" }, 400);
+    }
+    // a card / address: the merged credentials are validated (and normalized) before they are stored
+    let credentials = body.credentials;
+    if (nextType === "card" || nextType === "address") {
+      // empty values clear an address field; a card's number and CVV are kept unless given again
+      const given = Object.fromEntries(Object.entries(body.credentials ?? {}).filter(([k, v]) => !(nextType === "card" && (k === "number" || k === "cvv") && !v)));
+      const checked = validateVaultEntryCredentials(nextType, given, { existing: existing.credentials });
+      if (checked.problems.length) return c.json({ ok: false, error: validationError(checked.problems) }, 400);
+      const billingProblem = await billingAddressProblem(vaultStore, agent, nextType, checked.credentials);
+      if (billingProblem) return c.json({ ok: false, error: billingProblem }, 400);
+      credentials = checked.credentials;
+      // fields left out by validation (cleared) go away: replace the whole record
+      if (Object.keys(existing.credentials).some((k) => !(k in checked.credentials))) {
+        await vaultStore.set(agent, service, {
+          ...existing, type: nextType,
+          ...(body.label !== undefined ? { label: body.label } : {}),
+          ...(allowedAgents !== undefined ? { allowedAgents } : {}),
+          credentials: checked.credentials,
+        });
+        const replaced = (await vaultStore.get(agent, service))!;
+        return c.json({ ok: true, data: { agent, service, type: replaced.type, keys: Object.keys(replaced.credentials), ...(vaultEntryPublicExtras(replaced) ?? {}) } }, 200);
+      }
+    }
     const mergedKeys = await vaultStore.patch(agent, service, {
       type: body.type,
       label: body.label,
       account: body.account,
       allowedAgents,
-      credentials: body.credentials,
+      credentials,
     });
 
     const updated = (await vaultStore.get(agent, service))!;
@@ -385,8 +479,87 @@ export function vaultRoutes(getDeps: () => {
         service,
         type: updated.type,
         keys: mergedKeys,
+        ...(vaultEntryPublicExtras(updated) ?? {}),
       },
     }, 200);
+  });
+
+  // GET /vault/entries/:agent/:service — one entry (metadata; a card masked, an address in full)
+  const getEntryRoute = createRoute({
+    method: "get",
+    path: "/entries/{agent}/{service}",
+    tags: ["Vault"],
+    summary: "Get vault entry",
+    description: "One vault entry of an agent (its own or shared with it): metadata and key names, a card's masked view (brand, last4, expiry, cardholder, label, approval rule), an address's fields. Never a secret value.",
+    request: { params: z.object({ agent: z.string(), service: z.string() }) },
+    responses: {
+      200: {
+        content: {
+          "application/json": {
+            schema: z.object({
+              ok: z.boolean(),
+              data: z.object({
+                service: z.string(), type: vaultTypeSchema, label: z.string().optional(), account: z.string().optional(),
+                allowedAgents: z.array(z.string()).optional(), sharedFrom: z.string().optional(), readOnly: z.boolean().optional(),
+                keys: z.array(z.string()), createdBy: provenanceSchema.optional(), createdAt: z.string().optional(),
+                rotatedAt: z.string().optional(), generated: z.array(z.string()).optional(),
+                card: maskedCardSchema.optional(), address: addressSchema.optional(),
+              }),
+            }),
+          },
+        },
+        description: "The entry (no secret values)",
+      },
+      400: { content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string() }) } }, description: "Reserved vault owner" },
+      404: { content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string() }) } }, description: "No such entry" },
+      503: { content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string() }) } }, description: "Vault store not available" },
+    },
+  });
+
+  app.openapi(getEntryRoute, async (c) => {
+    const { vaultStore } = getDeps();
+    if (!vaultStore) return c.json({ ok: false, error: "Vault store not available." }, 503);
+    const { agent, service } = c.req.valid("param");
+    if (isReservedVaultOwner(agent)) return c.json({ ok: false, error: RESERVED_OWNER_ERROR }, 400);
+    const meta = ((await vaultStore.list(agent)) as Array<{ service: string; type: string; sharedFrom?: string }>).find((e) => e.service === service);
+    if (!meta) return c.json({ ok: false, error: `No vault entry "${service}" for agent "${agent}".` }, 404);
+    const [withExtras] = await withVaultEntryExtras(vaultStore, agent, [meta]);
+    return c.json({ ok: true, data: withExtras as any }, 200);
+  });
+
+  // GET /vault/cards/spending — the card spending log (browser_autofill payments)
+  const spendingRoute = createRoute({
+    method: "get",
+    path: "/cards/spending",
+    tags: ["Vault"],
+    summary: "Card spending log",
+    description: "Payments agents made (or tried) with vault cards through browser_autofill, newest first: when, agent, task, page origin, amount, "
+      + "approval id and outcome (pending, approved, filled, fill_failed, rejected, expired). Card numbers and CVVs are never in it.",
+    request: {
+      query: z.object({
+        agent: z.string().optional().describe("The agent that paid"),
+        owner: z.string().optional().describe("The card's owner"),
+        service: z.string().optional().describe("The card's vault entry"),
+        taskId: z.string().optional(),
+        outcome: z.enum(spendOutcomes).optional(),
+        limit: z.coerce.number().int().min(1).max(1000).optional().describe("Default 100"),
+      }),
+    },
+    responses: {
+      200: { content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.array(spendRecordSchema) }) } }, description: "Spending log" },
+      503: { content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string() }) } }, description: "Spending log not available" },
+    },
+  });
+
+  app.openapi(spendingRoute, async (c) => {
+    const { cardSpending } = getDeps();
+    if (!cardSpending) return c.json({ ok: false, error: "The card spending log is not available on this server." }, 503);
+    const q = c.req.valid("query");
+    const rows = await cardSpending.list({
+      ...(q.agent ? { agent: q.agent } : {}), ...(q.owner ? { owner: q.owner } : {}), ...(q.service ? { service: q.service } : {}),
+      ...(q.taskId ? { taskId: q.taskId } : {}), ...(q.outcome ? { outcome: q.outcome } : {}), ...(q.limit ? { limit: q.limit } : {}),
+    });
+    return c.json({ ok: true, data: rows }, 200);
   });
 
   // DELETE /vault/entries/:agent/:service — remove a vault entry

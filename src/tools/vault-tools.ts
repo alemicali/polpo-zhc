@@ -22,6 +22,9 @@ import {
   type VaultLoginRequest, type VaultLoginResult,
 } from "@polpo-ai/core";
 import type { VaultStore } from "@polpo-ai/core/vault-store";
+import {
+  addressView, CARD_BRAND_LABELS, describeMaskedCard, formatAddressLine, formatMoney, VAULT_ADDRESS_FIELDS, type MaskedCardView,
+} from "@polpo-ai/core/vault-cards";
 import type { ResolvedVault } from "../vault/index.js";
 import { isNonSecretVaultField, suggestedEnvVarName, SECRET_MASK, type RunSecrets } from "../vault/env-from-vault.js";
 
@@ -89,6 +92,28 @@ function createVaultGetTool(vault: ResolvedVault, opts: VaultToolsOptions = {}):
           details: { service: params.service, found: false },
         };
       }
+      // a payment card: only its masked view, ever (the number and CVV are typed by browser_autofill)
+      const type = vault.typeOf?.(params.service);
+      if (type === "card") {
+        const card = vault.cardView?.(params.service);
+        return {
+          content: [{ type: "text", text: cardDescription(params.service, card) }],
+          details: { service: params.service, found: true, type: "card", ...(card ? { card } : {}) },
+        };
+      }
+      // an address: low sensitivity, shown in full (also in sandboxed runs)
+      if (type === "address") {
+        const address = addressView(creds, vault.list().find((s) => s.service === params.service)?.label);
+        const lines = VAULT_ADDRESS_FIELDS.filter((f) => address[f]).map((f) => `  ${f}: ${address[f]}`);
+        return {
+          content: [{
+            type: "text",
+            text: [`Address "${params.service}"${address.label ? ` (${address.label})` : ""}:`, ...lines, "",
+              `Fill a form with it: browser_autofill { entry: "${params.service}", kind: "address" }.`].join("\n"),
+          }],
+          details: { service: params.service, found: true, type: "address", address },
+        };
+      }
       const generated = new Set(vault.generatedKeys?.(params.service) ?? []);
       if (hidden || generated.size > 0) {
         const info = vault.list().find((s) => s.service === params.service);
@@ -125,6 +150,27 @@ function createVaultGetTool(vault: ResolvedVault, opts: VaultToolsOptions = {}):
   };
 }
 
+/** A card as the model sees it: the masked view and how to pay with it. Never the number or CVV. */
+export function cardDescription(service: string, card: MaskedCardView | undefined): string {
+  if (!card) return `Vault entry "${service}" is a payment card. Its number and CVV are never shown.`;
+  const rule = card.approval === "threshold" && card.autoApproveBelow
+    ? `payments below ${formatMoney(card.autoApproveBelow.amount, card.autoApproveBelow.currency)} go ahead without asking; the others need a person's approval`
+    : "every payment needs a person's approval";
+  return [
+    `Payment card "${service}":`,
+    ...(card.label ? [`  label: ${card.label}`] : []),
+    `  brand: ${CARD_BRAND_LABELS[card.brand] ?? card.brand}`,
+    `  last4: ${card.last4}`,
+    ...(card.expiry ? [`  expiry: ${card.expiry}${card.expired ? " (EXPIRED)" : ""}`] : []),
+    ...(card.cardholder ? [`  cardholder: ${card.cardholder}`] : []),
+    ...(card.billingAddress ? [`  billing address: vault entry "${card.billingAddress}"`] : []),
+    `  approval: ${rule}`,
+    "",
+    "The number and CVV are never shown to you. To pay, open the checkout page and call "
+      + `browser_autofill { entry: "${service}", kind: "card", amount, currency, reason }: Polpo types the card into the page after the approval.`,
+  ].join("\n");
+}
+
 // ─── Tool: vault_list ───
 
 const VaultListSchema = Type.Object({});
@@ -147,7 +193,16 @@ function createVaultListTool(vault: ResolvedVault, opts: VaultToolsOptions = {})
           details: { count: 0, services: [] },
         };
       }
-      const lines = services.map(s => `  - ${s.service} (${s.type}): keys=[${s.keys.join(", ")}]`);
+      const lines = services.map((s) => {
+        if (s.type === "card") {
+          const card = vault.cardView?.(s.service);
+          return `  - ${s.service} (card): ${card ? describeMaskedCard(card) : "payment card"}, use with browser_autofill (asks for approval)`;
+        }
+        if (s.type === "address") {
+          return `  - ${s.service} (address${s.label ? `, ${s.label}` : ""}): ${formatAddressLine(addressView(vault.get(s.service)))}`;
+        }
+        return `  - ${s.service} (${s.type}): keys=[${s.keys.join(", ")}]`;
+      });
       const hint = hidden ? `\nSecret values reach commands only through ${via}'s env_from_vault, e.g. {"VAR": "service.key"}.` : "";
       return {
         content: [{ type: "text", text: `${services.length} vault service(s):\n${lines.join("\n")}${hint}` }],
