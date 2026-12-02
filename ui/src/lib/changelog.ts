@@ -32,6 +32,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-02-egress-full-tunnel-e2b",
+    date: "2026-12-02",
+    kind: "fixed",
+    title: "Uscita da tutto il computer su E2B: ora diventa attiva",
+    summary: "Su E2B il computer restava Bloccato per sempre. Ora, quando il proxy risponde, tutto il traffico esce da casa, come su Daytona.",
+    body: [
+      "- **Risposte scartate**: in modalità bloccata il sistema scartava le risposte destinate a Tailscale, che quindi non riusciva mai a ricollegarsi. Ora non succede più, e quando il tunnel viene tolto si ripristinano le impostazioni di prima.",
+      "- **Tailscale in pausa**: su E2B la scheda di rete ha solo un indirizzo locale e Tailscale credeva di essere senza rete, quindi non si collegava. Ora parte sapendo che la rete c'è.",
+      "- **Stato letto spesso**: tenere aperta la pagina dello stato non impedisce più al controllo periodico di attivare il tunnel.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-02-egress-full-tunnel-fixes",
     date: "2026-12-02",
     kind: "fixed",
