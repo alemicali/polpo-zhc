@@ -16,7 +16,7 @@
  *     reaches (Daytona v2 signed links carry their token; VNC still asks its password).
  *
  * Missing packages (a VM from an older image) are installed once with apt-get (no recommends),
- * idempotently; the runner image polpo-runner-vm-4 ships them (scripts/build-sandbox-images.mjs).
+ * idempotently; the runner image polpo-runner-vm-5 ships them (scripts/build-sandbox-images.mjs).
  * The clipboard goes both ways through x11vnc (xclip/xsel are there for agents' scripts).
  *
  * The server side (ComputerDesktops) starts and stops the live view and keeps the password: in

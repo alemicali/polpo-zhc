@@ -18,7 +18,7 @@
  */
 import type { SandboxNetwork, SandboxResources, SandboxSettings, SandboxVolumeSelection } from "./sandbox.js";
 import { normalizeSandboxSettings } from "./sandbox-settings.js";
-import { remoteEgressProblem } from "./tailnet.js";
+import { EGRESS_FAILURE_POLICIES, EGRESS_MODES, isEgressFailurePolicy, remoteEgressProblem, type EgressFailurePolicy, type EgressMode } from "./tailnet.js";
 
 export * from "./tailnet.js";
 
@@ -77,6 +77,19 @@ export interface ComputerConfig {
    * needs settings.tailscale and a SOCKS5 proxy on a tailnet address (computerEgressProblem).
    */
   egress?: string;
+  /**
+   * What goes out through `egress` (remote computers with an egress only): "browser" (default)
+   * only its agents' browsers; "full" all the machine's traffic (harnesses, shell, git, npm,
+   * scripts, the browser), transparently through a TUN device and tun2socks in its VM.
+   */
+  egressMode?: EgressMode;
+  /**
+   * While the proxy does not answer (remote computers with an egress only): "block" (nothing goes
+   * out until it answers again), "direct" (out from the provider's address meanwhile) or "pause"
+   * (block, and its tasks are paused until it answers again). Absent: settings.egressFailurePolicy,
+   * else "block" in full mode and "direct" in browser mode.
+   */
+  egressFailurePolicy?: EgressFailurePolicy;
   /** Volumes attached to runs on this computer (names granted to the agent on their storage entry). */
   volumes?: SandboxVolumeSelection[];
   /** Its desktop (remote computers): the screen the live view shows and headed browsers open on. */
@@ -298,6 +311,25 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
     const egress = str(r.egress);
     if (!egress || !/^[A-Za-z0-9_-]+$/.test(egress)) throw new ComputerConfigError(`${where}.egress must be the name of a proxy in settings.egressProxies`);
     out.egress = egress;
+  }
+  if (r.egressMode !== undefined && r.egressMode !== null && r.egressMode !== "") {
+    if (typeof r.egressMode !== "string" || !(EGRESS_MODES as readonly string[]).includes(r.egressMode)) {
+      throw new ComputerConfigError(`${where}.egressMode must be "browser" (only the browser goes out through the egress proxy) or "full" (all the machine's traffic)`);
+    }
+    if (r.egressMode === "full") out.egressMode = "full";
+  }
+  if (r.egressFailurePolicy !== undefined && r.egressFailurePolicy !== null && r.egressFailurePolicy !== "") {
+    if (!isEgressFailurePolicy(r.egressFailurePolicy)) {
+      throw new ComputerConfigError(`${where}.egressFailurePolicy must be one of ${EGRESS_FAILURE_POLICIES.join(", ")} (what happens while the egress proxy does not answer)`);
+    }
+    out.egressFailurePolicy = r.egressFailurePolicy;
+  }
+  if (out.egressMode || out.egressFailurePolicy) {
+    const field = out.egressMode ? "egressMode" : "egressFailurePolicy";
+    if (out.kind === "host") {
+      throw new ComputerConfigError(`${where}.${field}: a computer on this server ("host") uses its egress proxy only for the browser; egress modes and failure policies are for remote computers (Daytona, E2B)`);
+    }
+    if (!out.egress) throw new ComputerConfigError(`${where}.${field} needs an egress proxy: set egress to a proxy in settings.egressProxies first`);
   }
   if (r.volumes !== undefined && r.volumes !== null) {
     const volumes = normalizeSandboxSettings({ volumes: r.volumes })?.volumes;

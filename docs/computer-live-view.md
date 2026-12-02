@@ -39,7 +39,7 @@ Maps, Instagram and Facebook.
 - **Remote computer**: `/usr/bin/google-chrome`. A VM without it installs it once, before the first
   browser command, from Google's package
   (`https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb`, with `apt-get`, only
-  when `command -v google-chrome` fails; amd64 only). The runner image `polpo-runner-vm-4` ships it.
+  when `command -v google-chrome` fails; amd64 only). The runner image `polpo-runner-vm-5` ships it.
   As root (Daytona VMs) Chrome gets `--no-sandbox`, which it needs to start as root. Polpo
   launches it itself and agent-browser attaches over CDP: see the next section.
 - **This server**: the installed Chrome (`google-chrome-stable` / `google-chrome` on `PATH`,
@@ -180,7 +180,7 @@ belongs to. After a server restart, a live view still running on the same VM is 
 with it (the server looks without starting a stopped machine): no "Start live view" needed. A new
 VM, or a password the VNC server refuses, gets a new one at the next start.
 
-The runner image `polpo-runner-vm-4` ships these packages (`DESKTOP_IMAGE_PACKAGES` in
+The runner image `polpo-runner-vm-5` ships these packages (`DESKTOP_IMAGE_PACKAGES` in
 `src/sandbox/desktop.ts`: `xvfb`, `x11-xkb-utils`, `x11-xserver-utils`, `xclip`, `xsel`, `x11vnc`,
 `websockify`, `xdotool`, `xfce4`, `xfce4-terminal`, `thunar`, `mousepad`, `xfce4-taskmanager`,
 `dbus-x11`, `at-spi2-core`, `fonts-dejavu`, `fonts-liberation`, `tango-icon-theme`,

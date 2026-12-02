@@ -453,3 +453,25 @@ describe("MCP computer tools", () => {
     expect(t.provider.created).toEqual([]);
   });
 });
+
+describe("egress mode and failure policy (REST)", () => {
+  const post = (app: ReturnType<typeof makeApp>["app"], body: unknown) => app.request("/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  it("refused on a computer on this server and without an egress, with a clear message", async () => {
+    const t = makeApp();
+    const host = await post(t.app, { id: "box", kind: "host", egress: "home", egressMode: "full" });
+    expect(host.status).toBe(400);
+    expect((await host.json()).error).toMatch(/remote computers \(Daytona, E2B\)/);
+    const bare = await post(t.app, { id: "nina", kind: "daytona", egressFailurePolicy: "pause" });
+    expect(bare.status).toBe(400);
+    expect((await bare.json()).error).toMatch(/needs an egress proxy/);
+    const bad = await post(t.app, { id: "nina", kind: "daytona", egress: "home", egressMode: "everything" });
+    expect(bad.status).toBe(400);
+  });
+  it("clearing the egress clears its mode and policy", async () => {
+    const t = makeApp({ computers: [{ id: "nina", name: "Nina", kind: "daytona", egress: "home", egressMode: "full", egressFailurePolicy: "block" }] });
+    const r = await t.app.request("/nina", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ egress: null }) });
+    expect(r.status).toBe(200);
+    expect(t.state.computers[0]).not.toHaveProperty("egressMode");
+    expect(t.state.computers[0]).not.toHaveProperty("egressFailurePolicy");
+  });
+});

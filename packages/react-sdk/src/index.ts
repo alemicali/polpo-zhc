@@ -26,6 +26,8 @@ export type { UseSlackStatusReturn, UsePeersReturn } from "./hooks/use-channels.
 export { useTriggers, useTriggerDeliveries, useTriggerDelivery } from "./hooks/use-triggers.js";
 export type { UseTriggersReturn, UseTriggerDeliveriesReturn, UseTriggerDeliveryReturn } from "./hooks/use-triggers.js";
 export { useComputerDesktop, useComputerTakeovers } from "./hooks/use-computer-desktop.js";
+export { useComputerEgress } from "./hooks/use-computer-egress.js";
+export type { UseComputerEgressReturn } from "./hooks/use-computer-egress.js";
 export type { UseComputerDesktopReturn, UseComputerTakeoversReturn } from "./hooks/use-computer-desktop.js";
 export { useComputerFiles, useComputerSsh, useComputerControl } from "./hooks/use-computer-operator.js";
 export type { UseComputerFilesReturn, UseComputerSshReturn, UseComputerControlReturn } from "./hooks/use-computer-operator.js";
@@ -469,7 +471,7 @@ export type {
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
   ComputerFileType, ComputerFileEntry, ComputerDirListing, ComputerFilePreview, ComputerInputAction, ComputerInput, ComputerSshStatus, ComputerTerminalSession,
   ComputerDiskCleanTarget, ComputerDiskFilesystem, ComputerDiskReport, ComputerDiskCleanResult, ComputerExecResult,
-  ComputerConcurrency, ComputerSummary, ComputerUpdate,
+  ComputerConcurrency, ComputerSummary, ComputerUpdate, ComputerEgressMode, ComputerEgressFailurePolicy, ComputerEgressState, ComputerEgressSummary, ComputerEgressStatus,
   ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,
   GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
   EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, SecretMigrationItem, SecretMigrationResult,

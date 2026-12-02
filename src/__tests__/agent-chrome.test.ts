@@ -221,9 +221,9 @@ describe("Google Chrome in a remote computer", () => {
     });
   });
 
-  it("the runner image (polpo-runner-vm-4) ships Google Chrome from the same .deb", async () => {
+  it("the runner image (polpo-runner-vm-5) ships Google Chrome from the same .deb", async () => {
     const { ROOT_STEPS, CHROME_DEB_URL, DAYTONA_V2_IMAGE } = await import("../../scripts/build-sandbox-images.mjs");
-    expect(DAYTONA_V2_IMAGE).toBe("polpo-runner-vm-4");
+    expect(DAYTONA_V2_IMAGE).toBe("polpo-runner-vm-5");
     expect(CHROME_DEB_URL).toBe(SANDBOX_CHROME_DEB_URL);
     const step = (ROOT_STEPS as string[]).find((s) => s.includes(CHROME_DEB_URL));
     expect(step).toMatch(/^command -v google-chrome .*apt-get install -y \/tmp\/google-chrome\.deb/);

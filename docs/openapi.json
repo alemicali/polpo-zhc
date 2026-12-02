@@ -44642,6 +44642,16 @@
                       "type": "string"
                     }
                   },
+                  "egressFailurePolicy": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "block",
+                      "direct",
+                      "pause",
+                      null
+                    ]
+                  },
                   "tailscale": {
                     "type": "object",
                     "nullable": true,

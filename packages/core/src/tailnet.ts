@@ -128,6 +128,58 @@ export interface TailnetEgressRef {
   proxyPort: number;
   /** Tailscale SSH is on for this node (settings.computers[].ssh.enabled): every `tailscale up` keeps it. */
   ssh?: boolean;
+  /**
+   * "full": all the machine's traffic goes out through the proxy (a TUN device + tun2socks in the
+   * VM, src/sandbox/egress-tunnel.ts). Absent: only the browser does.
+   */
+  mode?: "full";
+  /** What happens while the proxy does not answer (absent: "direct", the browser-only default). */
+  failurePolicy?: EgressFailurePolicy;
+}
+
+/**
+ * What goes out through a remote computer's egress proxy (settings.computers[].egressMode):
+ *   - "browser" (default): only its agents' browsers (socks5://127.0.0.1:1081 in the VM);
+ *   - "full": everything on the machine (harnesses, shell, git, npm, scripts, the browser),
+ *     transparently, through a TUN device and tun2socks.
+ */
+export type EgressMode = "browser" | "full";
+export const EGRESS_MODES: readonly EgressMode[] = ["browser", "full"];
+
+/**
+ * What a remote computer does while its egress proxy does not answer
+ * (settings.computers[].egressFailurePolicy, default settings.egressFailurePolicy):
+ *   - "block": fail closed: nothing goes out (only the tailnet, DNS and the provider's control
+ *     traffic) until the proxy answers again; the browser does not run;
+ *   - "direct": out from the provider's own address until the proxy answers again (a browser
+ *     profile signed in through the proxy still pauses);
+ *   - "pause": like "block", and the tasks running on (or pinned to) the computer are paused,
+ *     then resumed when the proxy answers again.
+ * Default: "block" for egressMode "full", "direct" for "browser" (as before).
+ */
+export type EgressFailurePolicy = "block" | "direct" | "pause";
+export const EGRESS_FAILURE_POLICIES: readonly EgressFailurePolicy[] = ["block", "direct", "pause"];
+
+export function isEgressFailurePolicy(v: unknown): v is EgressFailurePolicy {
+  return typeof v === "string" && (EGRESS_FAILURE_POLICIES as readonly string[]).includes(v);
+}
+
+/** A computer's egress mode ("browser" when it sets none). */
+export function computerEgressMode(c: { egressMode?: EgressMode } | undefined): EgressMode {
+  return c?.egressMode === "full" ? "full" : "browser";
+}
+
+/**
+ * The failure policy that applies to a computer: its own, else settings.egressFailurePolicy,
+ * else "block" in full mode and "direct" in browser mode.
+ */
+export function effectiveEgressFailurePolicy(
+  c: { egressMode?: EgressMode; egressFailurePolicy?: EgressFailurePolicy } | undefined,
+  settings: { egressFailurePolicy?: unknown } | undefined,
+): EgressFailurePolicy {
+  if (isEgressFailurePolicy(c?.egressFailurePolicy)) return c!.egressFailurePolicy!;
+  if (isEgressFailurePolicy(settings?.egressFailurePolicy)) return settings!.egressFailurePolicy as EgressFailurePolicy;
+  return computerEgressMode(c) === "full" ? "block" : "direct";
 }
 
 /** A DNS label from free text: lowercase letters, digits and -. */
@@ -149,8 +201,8 @@ export function tailnetHostname(prefix: string | undefined, instance: string | u
  * Tailscale not set up, or a proxy remote computers cannot use: see remoteEgressProblem).
  */
 export function tailnetEgressFor(
-  computer: { id: string; kind: string; egress?: string; ssh?: { enabled?: boolean } } | undefined,
-  settings: { tailscale?: unknown; egressProxies?: Record<string, string> } | undefined,
+  computer: { id: string; kind: string; egress?: string; ssh?: { enabled?: boolean }; egressMode?: EgressMode; egressFailurePolicy?: EgressFailurePolicy } | undefined,
+  settings: { tailscale?: unknown; egressProxies?: Record<string, string>; egressFailurePolicy?: unknown } | undefined,
   instance?: string,
 ): { name: string; url: string; tailnet: TailnetEgressRef } | undefined {
   if (!computer?.egress || (computer.kind !== "daytona" && computer.kind !== "e2b")) return undefined;
@@ -158,6 +210,8 @@ export function tailnetEgressFor(
   if (remoteEgressProblem(computer.egress, url, settings)) return undefined;
   const ts = parseTailscaleSettings(settings!.tailscale);
   const ep = proxyEndpoint(url!)!;
+  const full = computerEgressMode(computer) === "full";
+  const policy = effectiveEgressFailurePolicy(computer, settings);
   return {
     name: computer.egress,
     url: url!,
@@ -169,6 +223,9 @@ export function tailnetEgressFor(
       proxyHost: ep.host,
       proxyPort: ep.port,
       ...(computer.ssh?.enabled === true ? { ssh: true } : {}),
+      // browser mode with the "direct" default: the reference stays as it was before egress modes
+      ...(full ? { mode: "full" as const } : {}),
+      ...(full || policy !== "direct" ? { failurePolicy: policy } : {}),
     },
   };
 }

@@ -42,6 +42,12 @@ export interface Computer {
   lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number };
   network?: ComputerNetwork;
   egress?: string;
+  /** Remote computers with an egress: "browser" (default) only the browser goes out through it; "full" the whole computer. */
+  egressMode?: ComputerEgressMode;
+  /** Remote computers with an egress: while the proxy does not answer (absent: the settings' default, else block in full mode, direct in browser mode). */
+  egressFailurePolicy?: ComputerEgressFailurePolicy;
+  /** Remote computers with an egress: mode, policy in effect, last state seen, exit address (the server's last check). */
+  egressStatus?: ComputerEgressSummary;
   volumes?: Array<string | { name: string; access?: string }>;
   /** Its desktop (remote computers): the screen size, "WIDTHxHEIGHT" (default 1280x800). */
   desktop?: { size?: string };
@@ -140,8 +146,38 @@ export interface ComputerDetail extends Computer {
   cost: { runsUsd: number; chatSessionsUsd: number; totalUsd: number };
 }
 
+export type ComputerEgressMode = "browser" | "full";
+export type ComputerEgressFailurePolicy = "block" | "direct" | "pause";
+export type ComputerEgressState = "active" | "blocked" | "direct-fallback" | "paused" | "off";
+
+export interface ComputerEgressSummary {
+  proxy: string;
+  mode: ComputerEgressMode;
+  failurePolicy: ComputerEgressFailurePolicy;
+  state?: ComputerEgressState;
+  exitIp?: string;
+  checkedAt?: string;
+  error?: string;
+}
+
+/** The egress state as people read it. */
+export const EGRESS_STATE_LABELS: Record<ComputerEgressState, string> = {
+  active: "Attiva", blocked: "Bloccata", "direct-fallback": "Diretta (ripiego)", paused: "In pausa", off: "Spenta",
+};
+export const EGRESS_POLICY_LABELS: Record<ComputerEgressFailurePolicy, string> = {
+  block: "Blocca tutto", direct: "Esci diretto", pause: "Metti in pausa i task",
+};
+/** The badge tone of an egress state (theme tokens only). */
+export function egressStateTone(state: ComputerEgressState | undefined): "success" | "warning" | "destructive" | "muted" {
+  return state === "active" ? "success" : state === "direct-fallback" ? "warning" : state === "blocked" || state === "paused" ? "destructive" : "muted";
+}
+
 /** GET /computers/:id/egress (a remote computer with an egress proxy). */
 export interface ComputerEgress {
+  mode?: ComputerEgressMode;
+  failurePolicy?: ComputerEgressFailurePolicy;
+  /** Full mode or a block / pause policy: the tunnel's state and exit address. */
+  tunnel?: { mode: ComputerEgressMode; failurePolicy: ComputerEgressFailurePolicy; state: ComputerEgressState; exitIp?: string; directIp?: string; verifiedAt?: string; checkedAt: string; error?: string };
   computerId: string;
   proxy?: string;
   egress?: null;
@@ -159,7 +195,7 @@ export interface ComputerEgress {
   note?: string;
 }
 
-export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "desktop" | "maxConcurrentRuns">> & { start?: boolean };
+export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "egressMode" | "egressFailurePolicy" | "desktop" | "maxConcurrentRuns">> & { start?: boolean };
 
 /** "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image). */
 export type ComputerAction = "start" | "stop" | "restart" | "reset" | "recreate";
@@ -376,6 +412,10 @@ export interface ComputerForm {
   idleStopMinutes: string;
   autoArchiveDays: string;
   egress: string;
+  /** "browser" (only the browser) or "full" (the whole computer). */
+  egressMode: ComputerEgressMode;
+  /** "" = the default (settings.egressFailurePolicy, else block in full mode, direct in browser mode). */
+  egressFailurePolicy: "" | ComputerEgressFailurePolicy;
   /** The desktop's screen "WIDTHxHEIGHT" ("" = 1280x800). */
   desktopSize: string;
   /** "" = the agent's or the instance's rule. */
@@ -392,7 +432,7 @@ export interface ComputerForm {
 }
 
 export const EMPTY_COMPUTER_FORM: ComputerForm = {
-  id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", desktopSize: "",
+  id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", egressMode: "browser", egressFailurePolicy: "", desktopSize: "",
   networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", maxConcurrentRuns: "", start: false,
 };
 
@@ -407,6 +447,8 @@ export function formFromComputer(c: Computer): ComputerForm {
     idleStopMinutes: c.lifecycle?.idleStopMinutes ? String(c.lifecycle.idleStopMinutes) : "15",
     autoArchiveDays: c.lifecycle?.autoArchiveDays ? String(c.lifecycle.autoArchiveDays) : "",
     egress: c.egress ?? "",
+    egressMode: c.egressMode === "full" ? "full" : "browser",
+    egressFailurePolicy: c.egressFailurePolicy ?? "",
     desktopSize: c.desktop?.size ?? "",
     networkMode: c.network?.mode ?? "", networkAllow: (c.network?.allow ?? []).join("\n"),
     cpus: c.resources?.cpus ? String(c.resources.cpus) : "", memoryGb: gbOf(c.resources?.memoryMb), diskGb: gbOf(c.resources?.diskMb),
@@ -487,6 +529,10 @@ export function computerInput(form: ComputerForm, editing = false): Record<strin
   }
   // remote computers reach their egress proxy through Tailscale in their VM (settings.tailscale)
   out.egress = form.egress.trim() || (editing ? null : undefined);
+  // the egress mode and failure policy: remote computers with an egress only (null clears)
+  const withEgress = form.kind !== "host" && !!form.egress.trim();
+  out.egressMode = withEgress && form.egressMode === "full" ? "full" : editing ? null : undefined;
+  out.egressFailurePolicy = withEgress && form.egressFailurePolicy ? form.egressFailurePolicy : editing ? null : undefined;
   out.maxConcurrentRuns = form.maxConcurrentRuns.trim() ? Number(form.maxConcurrentRuns) : editing ? null : undefined;
   if (form.kind !== "host") {
     const lifecycle: Record<string, number> = { idleStopMinutes: Number(form.idleStopMinutes) };

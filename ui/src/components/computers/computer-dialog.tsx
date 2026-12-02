@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { NETWORK_MODES } from "@/lib/sandbox-api";
 import {
-  DEFAULT_DESKTOP_SIZE, DESKTOP_SIZE_PRESETS, EMPTY_COMPUTER_FORM, computerInput, computersApi, formFromComputer, validateComputerForm,
+  DEFAULT_DESKTOP_SIZE, DESKTOP_SIZE_PRESETS, EGRESS_POLICY_LABELS, EMPTY_COMPUTER_FORM, computerInput, computersApi, formFromComputer, validateComputerForm,
   type Computer, type ComputerForm, type ComputerKind,
 } from "@/lib/computers-api";
 
@@ -210,6 +210,34 @@ export function ComputerDialog({
           >
             <Input value={form.egress} onChange={(e) => set("egress", e.target.value)} placeholder="home" />
           </Field>
+          {kind !== "host" && !!form.egress.trim() && (
+            <>
+              <Field
+                label="Uscita"
+                hint={form.egressMode === "full"
+                  ? "Tutto il traffico del computer (harness, shell, git, npm, script, browser) esce dal proxy. DNS e UDP che non è DNS escono diretti, IPv6 è bloccato; più lento della connessione diretta."
+                  : "Solo il browser dei suoi agenti esce dal proxy; il resto esce dall'indirizzo del provider."}
+              >
+                <select className={selectClass} value={form.egressMode} onChange={(e) => set("egressMode", e.target.value as ComputerForm["egressMode"])}
+                  aria-label="Uscita" data-testid="computer-egress-mode">
+                  <option value="browser">Solo browser</option>
+                  <option value="full">Tutto il computer</option>
+                </select>
+              </Field>
+              <Field
+                label="Se il proxy non risponde"
+                hint="Blocca tutto: niente esce finché il proxy torna (restano tailnet, DNS e il controllo del provider). Esci diretto: esce dall'indirizzo del provider e rientra nel proxy quando torna. Metti in pausa i task: blocca e mette in pausa i task di questo computer, poi li riprende. Un profilo del browser con accessi fatti dal proxy non esce mai diretto."
+              >
+                <select className={selectClass} value={form.egressFailurePolicy} onChange={(e) => set("egressFailurePolicy", e.target.value as ComputerForm["egressFailurePolicy"])}
+                  aria-label="Se il proxy non risponde" data-testid="computer-egress-policy">
+                  <option value="">Predefinito ({form.egressMode === "full" ? "blocca tutto" : "esci diretto"}, salvo diversa impostazione generale)</option>
+                  <option value="block">{EGRESS_POLICY_LABELS.block}</option>
+                  <option value="direct">{EGRESS_POLICY_LABELS.direct}</option>
+                  <option value="pause">{EGRESS_POLICY_LABELS.pause}</option>
+                </select>
+              </Field>
+            </>
+          )}
           {!editing && kind !== "host" && (
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.start} onChange={(e) => set("start", e.target.checked)} />

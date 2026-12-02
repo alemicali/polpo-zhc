@@ -19,7 +19,7 @@ versions are pinned exactly and only `src/harness/sdk.ts` imports them).
    On this server (no remote computer) only
    when `settings.harnesses.allowHost` is true, and then with an **isolated HOME**
    (`.polpo/harness/<agent>/home`): never the server's `~/.claude`, `~/.codex` or environment.
-2. **The runner image `polpo-runner-vm-4`** in the Daytona project (pnpm 10.30.1, which the harness
+2. **The runner image `polpo-runner-vm-5`** in the Daytona project (pnpm 10.30.1, which the harness
    bootstrap needs, since vm-3; the live view's desktop since vm-4): `DAYTONA_V2_API_KEY=… node scripts/build-sandbox-images.mjs --provider daytona-v2`.
    Without it Polpo uses `polpo-runner-vm-3` (with pnpm); an older image gets pnpm activated with corepack at run time (about 1 s).
 3. **A credential in the vault**, chosen in Settings → Harnesses (a vault reference: owner + service;
@@ -579,7 +579,7 @@ default computer) runs every task that way. `"ephemeral"` without a provider, fo
 default computer is a remote one, gets a fresh machine of that computer's provider (a playbook's
 `computer` parameter set to `"ephemeral"` works this way).
 
-- **Image**: the runner image (`polpo-runner-vm-4`, or `providers.daytona.image`), or a registry
+- **Image**: the runner image (`polpo-runner-vm-5`, or `providers.daytona.image`), or a registry
   image named by `sandbox.imageRef: { "image": "<id>", "version"?: "1.2.0" }` (agent, mission or
   task level).
 - **Bootstrap**: exactly as on a computer — pnpm, the bridge on a free port behind Daytona's preview

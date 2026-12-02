@@ -25,6 +25,8 @@ type Computer = {
   maxConcurrentRuns?: number; concurrency?: { running: number; max?: number; agents?: Array<{ name: string; running: number }>; full?: boolean };
   lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string; warning?: string;
   imageRef?: { image: string; version?: string };
+  egress?: string; egressMode?: "browser" | "full"; egressFailurePolicy?: string;
+  egressStatus?: { proxy: string; mode: string; failurePolicy: string; state?: string; exitIp?: string; checkedAt?: string; error?: string };
   registryImage?: { image: string; name?: string; requested: string; version?: string; providerName?: string; target?: string; build?: { status: string }; production?: string; newer?: string; warning?: string };
 };
 
@@ -75,13 +77,22 @@ export function concurrencyLine(c: Pick<Computer, "concurrency" | "maxConcurrent
   return `runs ${max ? `${running}/${max}${running >= max ? " (full: new tasks wait)" : ""}` : `${running} (no cap)`}${who ? ` [${who}]` : ""}`;
 }
 
+/** "egress home: all traffic, policy block, active (exit 93.1.2.3)" */
+export function egressLine(c: Pick<Computer, "egress" | "egressStatus">): string {
+  const e = c.egressStatus;
+  if (!e) return c.egress ? `egress ${c.egress}` : "";
+  return `egress ${e.proxy}: ${e.mode === "full" ? "all traffic" : "browser only"}, policy ${e.failurePolicy}`
+    + `${e.state ? `, ${e.state}` : ""}${e.exitIp ? ` (exit ${e.exitIp})` : ""}${e.error ? ` — ${e.error}` : ""}`;
+}
+
 const line = (c: Computer) => {
   const image = c.imageRef ? registryLine(c) : c.snapshot ? `snapshot ${c.snapshot}` : c.image ? `image ${c.image}` : c.template ? `template ${c.template}` : "";
   const users = (c.agents ?? []).map((a) => `${a.name}${a.isDefault ? " (default)" : ""}`).join(", ");
   return `- ${c.id}${c.builtin ? " (this server)" : ` "${c.name}"`} [${c.kind}${image ? `, ${image}` : ""}]: ${c.status}${c.status === "hibernated" ? " (resumes in a few seconds on its next use)" : c.status === "deleted" ? " (deleted at the provider: its next use makes a new machine from the image)" : ""}`
     + `${c.lastUsedAt ? `, last used ${c.lastUsedAt}` : ""}${c.uptimeMinutes ? `, ${c.uptimeMinutes} min running so far` : ""}`
     + `${c.lastSnapshot ? `, ${snapshotLine(c.lastSnapshot)}` : ""}${c.notice ? `, note: ${c.notice}` : ""}`
-    + `${c.lastError ? `, error: ${c.lastError}` : ""}${c.concurrency || c.maxConcurrentRuns ? ` · ${concurrencyLine(c)}` : ""}${users ? ` · agents: ${users}` : ""}`;
+    + `${c.lastError ? `, error: ${c.lastError}` : ""}${c.concurrency || c.maxConcurrentRuns ? ` · ${concurrencyLine(c)}` : ""}${users ? ` · agents: ${users}` : ""}`
+    + `${c.egress ? ` · ${egressLine(c)}` : ""}`;
 };
 
 type TakeoverRequest = { id: string; computerId: string; agent: string; reason: string; url?: string; whatToDo?: string; createdAt: string; expiresAt: string; status: string; takenBy?: string; note?: string; taskId?: string; level?: "soft" | "hard"; parkedAt?: string };
@@ -317,6 +328,13 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       network: z.object({ mode: z.enum(["deny", "allowlist", "open", "unrestricted"]), allow: z.array(z.string()).optional() }).nullable().optional()
         .describe("Network rule; default the instance's. allow: host names (\"*.example.com\" covers subdomains); Daytona v2 takes host names only"),
       egress: z.string().nullable().optional().describe("Egress proxy name (settings.egressProxies) for its agents' browsers; a remote computer reaches it through Tailscale in its VM (needs settings.tailscale and a SOCKS5 proxy on a tailnet address)"),
+      egressMode: z.enum(["browser", "full"]).nullable().optional()
+        .describe("Remote computers with an egress only: \"browser\" (default) only its agents' browsers go out through the proxy; \"full\" ALL the machine's traffic "
+          + "(harnesses, shell, git, npm, scripts, browser) does, transparently (TUN + tun2socks in its VM; DNS and UDP other than DNS stay direct, IPv6 is blocked). null: back to browser"),
+      egressFailurePolicy: z.enum(["block", "direct", "pause"]).nullable().optional()
+        .describe("Remote computers with an egress only: while the proxy does not answer, \"block\" (nothing goes out but the tailnet, DNS and the provider's control traffic), "
+          + "\"direct\" (out from the provider's own address until it answers again) or \"pause\" (block, and the tasks on the computer are paused, resumed when it answers). "
+          + "null: settings.egressFailurePolicy, else block in full mode and direct in browser mode. A browser profile signed in through the proxy never goes direct"),
       volumes: z.array(z.union([z.string(), looseObject])).nullable().optional().describe("Volumes attached to runs on it (names granted to the agent)"),
       desktop: z.object({
         size: z.string().regex(/^\d{3,4}x\d{3,4}$/, "WIDTHxHEIGHT, e.g. 1600x900").optional()
@@ -457,7 +475,9 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     title: "Egress status",
     description: "Where agents' browsers go out to the internet: each egress proxy (settings.egressProxies, e.g. a residential line) — "
       + "whether this server reaches it and which agents (browser on this server) and host computers use it — and each remote computer "
-      + "with an egress, as seen from its VM through Tailscale (tailnet up/down, node, path, proxy reachable, where its browser goes out now). "
+      + "with an egress, as seen from its VM through Tailscale (tailnet up/down, node, path, proxy reachable, where its browser goes out now), "
+      + "its egress mode (browser only, or full: all its traffic), the failure policy in effect (block, direct, pause) and the tunnel state "
+      + "(active, blocked, direct-fallback, paused, off) with the exit address. "
       + "Read-only: a stopped or hibernated computer is not started (its egress is checked again when it wakes). With computer, one computer.",
     inputSchema: { computer: z.string().min(1).optional().describe("One computer's id (polpo_computers_list)") },
     outputSchema: {

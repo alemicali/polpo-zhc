@@ -9,6 +9,7 @@
  *     flag Chromium as a bot), agent-browser's Chromium with every shared library it needs, and
  *     fonts; playwright-core (pdf_create renders HTML with that Chromium, in the VM)
  *   - mountpoint-s3, rclone and FUSE (storage mounts)
+ *   - tun2socks, iproute2, nftables (vm-5): computers whose whole traffic goes out through their egress proxy
  *   - tailscale + tailscaled (a pinned release, checksum checked): computers whose browser goes out
  *     through a tailnet-only egress proxy join the tailnet from inside the VM
  *   - git, curl, python3 (+ edge-tts), poppler-utils, sudo, node 22
@@ -26,7 +27,7 @@ export const BASE_IMAGE = "node:22-bookworm-slim";
  * change (Polpo's DAYTONA_V2_RUNNER_IMAGE in packages/core/src/sandbox.ts must match; a test checks
  * it). A named v2 image with other contents cannot be rebuilt under the same name.
  */
-export const DAYTONA_V2_IMAGE = "polpo-runner-vm-4";
+export const DAYTONA_V2_IMAGE = "polpo-runner-vm-5";
 /** pnpm for agent harness bootstraps (src/adapters/harness-engine.ts HARNESS_PNPM_VERSION must match; a test checks it). */
 export const PNPM_VERSION = "10.30.1";
 
@@ -53,6 +54,8 @@ export const DESKTOP_PACKAGES = [
 /** Debian packages: baseline tools, PDF text, python for edge-tts, FUSE, every library agent-browser's Chromium links against, fonts. */
 export const APT_PACKAGES = [
   "git", "curl", "ca-certificates", "sudo", "unzip", "procps", "fuse3", "libfuse2",
+  // the full egress tunnel (egressMode "full", src/sandbox/egress-tunnel.ts): ip rules/routes and nft marks (vm-5)
+  "iproute2", "nftables",
   "poppler-utils", "python3", "python3-pip",
   "libnss3", "libnspr4", "libatk1.0-0", "libatk-bridge2.0-0", "libcups2", "libxkbcommon0", "libxcomposite1",
   "libxdamage1", "libxrandr2", "libgbm1", "libxss1", "libasound2", "libpangocairo-1.0-0", "libpango-1.0-0",
@@ -79,6 +82,21 @@ const TAILSCALE_STEP =
   + ` && F=tailscale_${TAILSCALE_VERSION}_$A && curl -fsSL -o /tmp/ts.tgz "https://pkgs.tailscale.com/stable/$F.tgz"`
   + ` && echo "$S  /tmp/ts.tgz" | sha256sum -c - && tar xzf /tmp/ts.tgz -C /tmp`
   + ` && install -m 755 "/tmp/$F/tailscale" "/tmp/$F/tailscaled" /usr/local/bin/ && rm -rf /tmp/ts.tgz "/tmp/$F" && tailscale version`;
+
+/**
+ * tun2socks for computers whose whole traffic goes out through their egress proxy (egressMode
+ * "full"; src/sandbox/egress-tunnel.ts pins the same release for VMs without it; a test checks they match).
+ */
+export const TUN2SOCKS_VERSION = "2.6.0";
+export const TUN2SOCKS_SHA256 = {
+  amd64: "2c4d9891ca898ecb2b582d158612d44c66793008328852b3465b77828c867e77",
+  arm64: "a5b326f79585851a7518b1072e1e2610d0a1ca6803b92f0630fcf97c035b5c81",
+};
+const TUN2SOCKS_STEP =
+  `case "$(uname -m)" in x86_64|amd64) A=amd64; S=${TUN2SOCKS_SHA256.amd64};; aarch64|arm64) A=arm64; S=${TUN2SOCKS_SHA256.arm64};; *) echo "unsupported architecture" >&2; exit 1;; esac`
+  + ` && F=tun2socks-linux-$A && curl -fsSL -o /tmp/t2s.zip "https://github.com/xjasonlyu/tun2socks/releases/download/v${TUN2SOCKS_VERSION}/$F.zip"`
+  + ` && echo "$S  /tmp/t2s.zip" | sha256sum -c - && unzip -q -o /tmp/t2s.zip -d /tmp/t2s`
+  + ` && install -m 755 "/tmp/t2s/$F" /usr/local/bin/tun2socks && rm -rf /tmp/t2s.zip /tmp/t2s && tun2socks -version`;
 
 /** Google Chrome from Google's .deb (apt-get pulls its libraries), only when it is not there yet. */
 export const CHROME_DEB_URL = "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb";
@@ -111,6 +129,8 @@ export const ROOT_STEPS = [
   "curl -fsSL https://rclone.org/install.sh | bash",
   // tailscale (userspace networking: no TUN, no root needed when it runs)
   TAILSCALE_STEP,
+  // tun2socks: the full egress tunnel (a TUN device whose traffic goes to the tailnet forwarder)
+  TUN2SOCKS_STEP,
   // edge-tts: free voices for audio_speak (slim Debian is PEP 668 locked)
   pipInstallStep(["edge-tts"]),
   // agent-browser CLI (its Chromium is downloaded per user, below, for pdf_create only); playwright-core for pdf_create

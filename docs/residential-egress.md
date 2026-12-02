@@ -82,7 +82,7 @@ browser in the VM ──socks5──▶ 127.0.0.1:1081 (forwarder) ──socks5 
 In the VM (all under `/tmp/polpo-tailnet`, mode 0700):
 
 - `tailscale` / `tailscaled` 1.104.7: in the runner images (`scripts/build-sandbox-images.mjs`: Daytona
-  v0 snapshot, E2B template, and the Daytona v2 image `polpo-runner-vm-4`); otherwise downloaded on
+  v0 snapshot, E2B template, and the Daytona v2 image `polpo-runner-vm-5`); otherwise downloaded on
   first use from `pkgs.tailscale.com` and checked against a pinned SHA-256. Computers run on Daytona
   v0 (containers), E2B and Daytona v2 (Linux VMs that hibernate: their memory snapshot keeps
   tailscaled running, but its ephemeral node is usually removed from the tailnet while the VM sleeps,
@@ -209,6 +209,71 @@ Refused, with the reason, unless `settings.tailscale` is set, the proxy is SOCKS
 for remote computers yet. The VM needs to reach Tailscale's coordination and DERP servers: use network
 `open` (an allowlist would have to include Tailscale's hosts, which are not stable names).
 
+### The whole computer through the proxy (`egressMode: "full"`)
+
+By default only the browser of a remote computer goes out through its egress proxy. With
+`egressMode: "full"` **all** of the machine's traffic does — agent harnesses (Claude Code, Codex,
+OpenCode), the shell, git, npm, pip, scripts and the browser — transparently, without proxy
+variables:
+
+```bash
+curl -sS -X PATCH "$URL/api/v1/computers/nina" -H "authorization: Bearer $POLPO_KEY" \
+  -H "content-type: application/json" -d '{"egressMode": "full", "egressFailurePolicy": "block"}'
+```
+
+| Field | Values | Meaning |
+|---|---|---|
+| `egressMode` | `"browser"` (default), `"full"` | what goes out through the proxy: only the browser, or everything |
+| `egressFailurePolicy` | `"block"`, `"direct"`, `"pause"` | what happens while the proxy does not answer (below) |
+| `settings.egressFailurePolicy` | same | the default for computers that set none |
+
+Both are for **remote computers with an `egress`** only: on a computer on this server (`host`), or
+without an egress, they are refused with the reason. Clearing `egress` clears them too. Existing
+computers do not change: browser mode with the `direct` policy is exactly the behaviour before.
+
+**Failure policy** (the computer's, else `settings.egressFailurePolicy`, else `block` in full mode and
+`direct` in browser mode):
+
+- `block` — fail closed: nothing leaves the machine except the tailnet itself, DNS and the
+  provider's control traffic, until the proxy answers again (then it goes back through the tunnel by
+  itself). The browser does not run meanwhile (it says why).
+- `direct` — out from the provider's own address until the proxy answers, then back into the tunnel.
+  A browser profile signed in through the proxy still pauses instead of going direct (as always).
+- `pause` — like `block`, and the tasks running on the computer (and the pending ones pinned to it:
+  their `sandbox.computer`, or their agent's default computer) are **paused** with the reason
+  `egress proxy "home" unreachable from computer nina (failure policy pause)`, then resumed, told
+  why, when it answers again. While they are paused the computer is kept up (not idle-stopped) so the
+  proxy's return is seen.
+
+**How it works in the VM** (as root; `sudo -n` when commands run as another user):
+a TUN device `polpo0` (198.18.0.1/15) with tun2socks v2.6.0 pointed at the tailnet forwarder
+(`socks5://127.0.0.1:1081`); routing table 77 with `default dev polpo0 src <uplink address>` (the
+source must be the uplink's: rerouted packets would otherwise keep 198.18.0.1); ip rules that keep
+the main table for marked packets, DNS, the provider's control network (169.254.0.0/16 on Daytona,
+plus replies from its daemons' ports and E2B's envd), the uplink's subnet and loopback; tailscaled,
+the forwarder and tun2socks in a `net_cls` cgroup whose packets nft marks `0x77` (they must go out
+directly, or the tunnel would loop into itself). `block` swaps table 77's default for
+`unreachable default`. The runner image `polpo-runner-vm-5` ships tun2socks, iproute2 and nftables;
+VMs from older images get them at first use (apt, and a pinned tun2socks download with its SHA-256
+checked). Every check repairs only what is missing (a Daytona v2 wake from a memory snapshot keeps it
+all; a tailscaled that was restarted joins the cgroup again). Switching back to browser mode, or
+removing the egress, takes the tunnel down (idempotent; a hibernated computer: when it wakes).
+
+**Health**: once a minute the server checks every running computer in full mode (or with a `block`
+/ `pause` policy), keeps its tunnel as the policy wants, and announces each change of state as
+`computer:changed` with `action: "egress"`, `egressState` (`active`, `blocked`, `direct-fallback`,
+`paused`, `off`), `previousEgressState` and `exitIp`. "Active" in full mode is declared only after
+an end-to-end check: the public address seen through the tunnel is the one seen through the proxy
+(or at least not the provider's own); traffic still leaving from the provider's address is treated
+as a failure (the policy applies). The check is repeated every 10 minutes.
+
+**Limits**: UDP other than DNS is not tunnelled (QUIC falls back to TCP; WebRTC/voice may not
+work), DNS goes to the VM's resolvers directly, IPv6 out of the machine is rejected (only IPv4 is
+tunnelled, so nothing leaks over IPv6). Everything is as fast as the home line through Tailscale
+(seen live: ~1.3 MB/s through home vs ~10 MB/s direct) — model API calls of a harness also go
+through home in full mode. Verified on Daytona v2 VMs (root, `/dev/net/tun`, cgroup v2 with
+`CONFIG_NET_CLS_CGROUP`); E2B is untested.
+
 ### Ephemeral machines
 
 A task on an **ephemeral** remote machine (`sandbox.computer: "ephemeral"` with `sandbox.provider`
@@ -246,8 +311,12 @@ goes out another way silently. `egressScope` also applies on a declared remote c
 - `GET /api/v1/computers/nina/egress`: `tailnet` (`up`, `down`, `starting`, or `off` when the computer is
   not running: it never starts it to look), `node`, `tailnetIp`, `path` (`direct` or `derp`, with `relay`,
   the DERP region), `proxyReachable`, `effective` (where its browser goes out now), `error`, and
-  `rejoining: true` while a stale node re-joins the tailnet (a status check that finds one starts that).
-- Polpo's `egress_status` lists the same for every remote computer with an egress.
+  `rejoining: true` while a stale node re-joins the tailnet (a status check that finds one starts that);
+  `mode`, `failurePolicy` (in effect) and, in full mode or with a `block` / `pause` policy, `tunnel`
+  (`state`, `exitIp`, `directIp`, `verifiedAt`, `checkedAt`, `error`).
+- `GET /api/v1/computers/:id` has `egressStatus` (mode, policy, last state seen, exit address, when) without
+  running anything in the VM; the dashboard shows it as a badge on the computer and in its settings.
+- Polpo's `egress_status` (and MCP `polpo_egress_status`) lists the same for every remote computer with an egress.
 
 ### Latency
 

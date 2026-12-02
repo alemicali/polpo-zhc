@@ -431,6 +431,7 @@ export function configRoutes(getDeps: () => {
       const settings = config.settings ?? {};
       if (egressProxies !== undefined) settings.egressProxies = egressProxies === null || Object.keys(egressProxies).length === 0 ? undefined : egressProxies;
       if (tailscale !== undefined) settings.tailscale = tailscale === null ? undefined : tailscale;
+      if (body.egressFailurePolicy !== undefined) settings.egressFailurePolicy = body.egressFailurePolicy ?? undefined;
       if (harnesses !== undefined) settings.harnesses = harnesses === null ? undefined : harnesses;
       if (body.orchestratorModel !== undefined) settings.orchestratorModel = body.orchestratorModel;
       // the orchestrator's display name: null or "" goes back to the default ("Polpo")
