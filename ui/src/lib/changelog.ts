@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-02-egress-full-tunnel-fixes",
+    date: "2026-12-02",
+    kind: "fixed",
+    title: "Uscita da tutto il computer: funziona su E2B, blocca fin dall'avvio e dice cosa fa davvero la macchina",
+    summary: "Su E2B il tunnel ora si attiva, la macchina resta bloccata dall'avvio finché il proxy risponde, e cambiare proxy o regola si applica subito sulla macchina, con lo stato verificato.",
+    body: [
+      "- **E2B**: il tunnel restava *Bloccato* per sempre, perché Tailscale stesso finiva nel tunnel. Ora su E2B Tailscale gira come un utente di sistema dedicato ed esce diretto; su Daytona v2 non cambia niente.",
+      "- **Bloccato fin dall'avvio**: con *Tutto il computer* e *Blocca tutto* (o *Metti in pausa i task*) la macchina viene bloccata appena si avvia o si risveglia, prima che Polpo ci esegua qualunque cosa. Prima, per qualche istante dopo l'avvio, usciva dall'indirizzo del provider. Con *Esci diretto* esce diretta finché il tunnel non è pronto, e lo stato lo dice.",
+      "- **Cambi di proxy e di regola**: si applicano subito sulla macchina, non al controllo successivo. Lo stato mostrato è quello verificato sulla macchina (bloccata: non esce niente; diretta: indirizzo del provider; attiva: indirizzo del proxy), non quello richiesto.",
+      "- **Daytona v2**: se l'immagine `polpo-runner-vm-5` non è ancora costruita nel progetto, i nuovi computer partono davvero da `polpo-runner-vm-4`, con un avviso.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-02-vault-cards-addresses",
     date: "2026-12-02",
     kind: "new",

@@ -250,14 +250,52 @@ a TUN device `polpo0` (198.18.0.1/15) with tun2socks v2.6.0 pointed at the tailn
 (`socks5://127.0.0.1:1081`); routing table 77 with `default dev polpo0 src <uplink address>` (the
 source must be the uplink's: rerouted packets would otherwise keep 198.18.0.1); ip rules that keep
 the main table for marked packets, DNS, the provider's control network (169.254.0.0/16 on Daytona,
-plus replies from its daemons' ports and E2B's envd), the uplink's subnet and loopback; tailscaled,
-the forwarder and tun2socks in a `net_cls` cgroup whose packets nft marks `0x77` (they must go out
-directly, or the tunnel would loop into itself). `block` swaps table 77's default for
-`unreachable default`. The runner image `polpo-runner-vm-5` ships tun2socks, iproute2 and nftables;
-VMs from older images get them at first use (apt, and a pinned tun2socks download with its SHA-256
-checked). Every check repairs only what is missing (a Daytona v2 wake from a memory snapshot keeps it
-all; a tailscaled that was restarted joins the cgroup again). Switching back to browser mode, or
-removing the egress, takes the tunnel down (idempotent; a hibernated computer: when it wakes).
+plus replies from its daemons' ports and E2B's envd), the uplink's subnet and loopback. `block`
+swaps table 77's default for `unreachable default` (it needs neither tun2socks nor the device).
+
+tailscaled's own traffic must go out directly, or the tunnel would loop into itself (or, blocked,
+the tailnet could never come back). How it is exempt is chosen once per VM (`/tmp/polpo-tailnet/exempt.method`):
+
+- **`cgroup`** (Daytona v2: kernel 6.18, root) — tailscaled, the forwarder and tun2socks in a
+  `net_cls` cgroup whose packets nft marks `0x77`. Used only when the classid really reaches the
+  sockets: a UDP datagram sent from inside the cgroup must be counted by an nft `meta cgroup` rule,
+  and `/proc/config.gz`, when present, must have `CONFIG_NET_CLS_CGROUP`.
+- **`uid`** (E2B: kernel 6.1 without `CONFIG_NET_CLS_CGROUP`; there the cgroup mounts but its classid
+  never reaches a socket, and tailscaled was locked out of its own tailnet) — a system user
+  `polpo-net` is created and runs tailscaled (userspace networking, as before); nft marks its packets
+  by `meta skuid`, and ip rule 107 `uidrange` (a routing rule: it needs no netfilter) keeps the main
+  table for them. The tailscale CLI runs as root (tailscaled's admin), tailscaled is stopped as root,
+  by pid file; `/tmp/polpo-tailnet` becomes group-writable for `polpo-net` (its pid file, socket and
+  log; the auth key file stays 0600, readable by its owner only). The forwarder and tun2socks only
+  talk over loopback, so they need no exemption. A tailscaled found running as another user (it
+  started before the tunnel chose `uid`) is restarted as `polpo-net` and joins again.
+
+The runner image `polpo-runner-vm-5` ships tun2socks, iproute2 and nftables; VMs from older images
+(and E2B templates without them) get them at first use (apt, and a pinned tun2socks download with
+its SHA-256 checked). Every check repairs only what is missing (a Daytona v2 wake from a memory
+snapshot keeps it all; a tailscaled that was restarted joins the cgroup again). Switching back to
+browser mode, or removing the egress, takes the tunnel down (idempotent; a hibernated computer: when
+it wakes).
+
+**Fail closed from the start**: with `egressMode: "full"` and a `block` / `pause` policy, the machine
+is blocked as part of every start, resume or wake, before Polpo hands it out (exec, task runs,
+harnesses) and before the tailnet is up — tailscaled, DNS and the provider's control traffic stay
+exempt; the tunnel comes up as soon as the proxy answers. A machine found already running that this
+Polpo process has not checked yet gets the same before its first use. Before this, a just-started E2B
+computer answered `curl api.ipify.org` with the provider's address until the first check. With the
+`direct` policy it goes out directly until the tunnel is set up, and the status says so
+(`direct-fallback`, "not set up yet: traffic goes out directly"). If the machine cannot be blocked
+(no root, no apt to install nftables) the computer's activity log says so.
+
+**Changes are applied, and what is reported is what the machine does**: changing a running
+computer's egress proxy, mode or policy applies it at once (not at the next minute's check): the
+forwarder is restarted towards the new proxy, then `blocked` puts `unreachable default` in table 77,
+`direct-fallback` removes the tunnel's rules and routes, `active` brings the tunnel up. Each is
+verified on the machine afterwards (blocked: nothing goes out; direct: the provider's address;
+active: the proxy's address, checked again after a proxy change). The status endpoints, which never
+change anything, report what the routes and the forwarder do now — e.g. "still going out via the
+previous proxy" until the change is applied, or `blocked` for a full route whose proxy does not
+answer even when the policy is `direct`.
 
 **Health**: once a minute the server checks every running computer in full mode (or with a `block`
 / `pause` policy), keeps its tunnel as the policy wants, and announces each change of state as
@@ -272,7 +310,8 @@ work), DNS goes to the VM's resolvers directly, IPv6 out of the machine is rejec
 tunnelled, so nothing leaks over IPv6). Everything is as fast as the home line through Tailscale
 (seen live: ~1.3 MB/s through home vs ~10 MB/s direct) — model API calls of a harness also go
 through home in full mode. Verified on Daytona v2 VMs (root, `/dev/net/tun`, cgroup v2 with
-`CONFIG_NET_CLS_CGROUP`); E2B is untested.
+`CONFIG_NET_CLS_CGROUP`: the `cgroup` exemption). E2B (user `user` with passwordless sudo,
+`/dev/net/tun`, nftables, no `CONFIG_NET_CLS_CGROUP`) uses the `uid` exemption.
 
 ### Ephemeral machines
 

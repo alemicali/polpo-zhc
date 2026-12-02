@@ -7,10 +7,13 @@
  *
  * In the VM (root: Daytona runs commands as root; elsewhere `sudo -n`), the script
  * TAILNET_DIR/tunnel.sh (EGRESS_TUNNEL_SCRIPT, uploaded through the provider's file API):
- *   - a net_cls cgroup (v1, mounted at /sys/fs/cgroup/net_cls even on cgroup v2 hosts) with
- *     classid 0x00770001 holding tailscaled, the forwarder and tun2socks: nft marks their packets
- *     (and DNS) 0x77, and marked packets keep the main routing table (they go out directly: the
- *     tailnet itself, and tun2socks' own connection to the forwarder);
+ *   - the exemption of the tailnet's own traffic (it must go out directly), chosen once per VM:
+ *     a net_cls cgroup (v1, mounted at /sys/fs/cgroup/net_cls even on cgroup v2 hosts) with
+ *     classid 0x00770001 holding tailscaled, the forwarder and tun2socks, where the classid really
+ *     reaches the sockets (probed: Daytona v2); else (E2B: no CONFIG_NET_CLS_CGROUP) tailscaled
+ *     runs as the system user polpo-net and is exempt by uid (nft `meta skuid`, ip rule 107
+ *     uidrange). nft marks the exempt packets (and DNS) 0x77, and marked packets keep the main
+ *     routing table;
  *   - nft table inet polpo_egress: the mark (route hook, so marked packets are routed again), and
  *     IPv6 out of anything but loopback rejected (only IPv4 is tunnelled: no IPv6 leak);
  *   - rp_filter loose (2) on all / default / the uplink;
@@ -20,8 +23,13 @@
  *     rerouted after the mark otherwise keep 198.18.0.1 and break, DNS first); in "block" it is
  *     `unreachable default` instead (nothing goes out, fails fast);
  *   - ip rules: 100 fwmark 0x77 → main; 101-104 replies from the providers' control daemons
- *     (source ports) → main; 105/106 DNS → main; 110 169.254.0.0/16 (Daytona's control traffic
- *     arrives from there) → main; 111 the uplink's subnet → main; 112 loopback → main; 120 → 77.
+ *     (source ports) → main; 105/106 DNS → main; 107 the network user (uid exemption only) → main;
+ *     110 169.254.0.0/16 (Daytona's control traffic arrives from there) → main; 111 the uplink's
+ *     subnet → main; 112 loopback → main; 120 → 77.
+ *
+ * Fail closed from the start: with egressMode "full" and a "block" / "pause" policy, `block` is
+ * applied when the computer starts or resumes, before Polpo runs anything on it and before the
+ * tailnet is up (tailscaled and DNS stay exempt); the tunnel comes up once the proxy answers.
  *
  * Every action is idempotent and repairs only what is missing: a Daytona v2 wake from a memory
  * snapshot brings everything back as it was, except a tailscaled that ensure() restarted (its new
@@ -45,14 +53,19 @@ export const TUN2SOCKS_SHA256: Readonly<Record<"amd64" | "arm64", string>> = {
 const DIR = "/tmp/polpo-tailnet";
 export const EGRESS_TUNNEL_SCRIPT_FILE = `${DIR}/tunnel.sh`;
 /** What the VM's tunnel.sh must contain to be current (an older one is uploaded again). */
-export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v1";
+export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v2";
 export const EGRESS_TUNNEL_DEVICE = "polpo0";
 export const EGRESS_TUNNEL_TABLE = 77;
 export const EGRESS_TUNNEL_MARK = "0x77";
 export const EGRESS_TUNNEL_CLASSID = "0x00770001";
 export const EGRESS_TUNNEL_NFT_TABLE = "polpo_egress";
 /** ip rule preferences the tunnel owns (removed by `down`). */
-export const EGRESS_TUNNEL_RULE_PREFS = [100, 101, 102, 103, 104, 105, 106, 110, 111, 112, 120] as const;
+export const EGRESS_TUNNEL_RULE_PREFS = [100, 101, 102, 103, 104, 105, 106, 107, 110, 111, 112, 120] as const;
+/**
+ * The system user tailscaled runs as where the net_cls classid does not reach the sockets (E2B):
+ * its packets keep the main table by uid (ip rule 107 uidrange, nft meta skuid).
+ */
+export const EGRESS_NET_USER = "polpo-net";
 /**
  * Source ports of the providers' control daemons whose replies must keep the main table (inbound
  * connections from outside the uplink's subnet): Daytona's daemon (2280, 2281) and terminal
@@ -65,15 +78,28 @@ export const EGRESS_IP_URL = "https://api.ipify.org";
 export const EGRESS_VERIFY_TTL_MS = 10 * 60_000;
 
 /**
- * The script in the VM: `sh tunnel.sh up | block | down | exempt | inspect | ip`. POSIX sh, run as
- * root. `up`: the full tunnel (the default route of table 77 through the device); `block`: the
- * same rules with `unreachable default` (fail closed); `exempt`: tailscaled, the forwarder and
- * tun2socks into the direct cgroup (after a restart); `inspect`: key=value lines of what is there;
- * `ip`: the public address seen through the tunnel, through the proxy and directly.
+ * The script in the VM: `sh tunnel.sh up | block | down | exempt | inspect | ip | egress`. POSIX
+ * sh, run as root. `up`: the full tunnel (the default route of table 77 through the device);
+ * `block`: the same rules with `unreachable default` (fail closed; needs neither tun2socks nor the
+ * device); `exempt`: tailscaled, the forwarder and tun2socks into the direct cgroup (after a
+ * restart; nothing to do with the uid exemption); `inspect`: key=value lines of what is there;
+ * `ip`: the public address seen through the tunnel, through the proxy and directly; `egress`: only
+ * the address an ordinary process goes out from (the check after a change: blocked = none).
+ *
+ * How the tailnet's own traffic stays direct (the exemption, chosen once per VM and kept in
+ * TAILNET_DIR/exempt.method):
+ *   - "cgroup": the net_cls classid, when it really reaches the sockets: probed (a UDP datagram
+ *     sent from inside the cgroup must be counted by an nft `meta cgroup` rule), and refused at
+ *     once when /proc/config.gz says CONFIG_NET_CLS_CGROUP is not set (E2B's kernel 6.1: the mount
+ *     works, the classid never reaches a socket, and tailscaled was locked out of its own tailnet);
+ *   - "uid": otherwise. A system user (EGRESS_NET_USER) runs tailscaled (the tailnet commands
+ *     start it so once TAILNET_DIR/netuser exists); nft marks its packets by `meta skuid`, and ip
+ *     rule 107 (`uidrange`, a fib rule: no netfilter needed) sends them to the main table. The
+ *     forwarder and tun2socks only talk over loopback (rule 112), so they need no exemption.
  */
 export const EGRESS_TUNNEL_SCRIPT = `#!/bin/sh
 # ${EGRESS_TUNNEL_SCRIPT_VERSION}: all of this VM's traffic out through the egress proxy (src/sandbox/egress-tunnel.ts)
-# usage: tunnel.sh up | block | down | exempt | inspect | ip
+# usage: tunnel.sh up | block | down | exempt | inspect | ip | egress
 D=${DIR}
 CG=/sys/fs/cgroup/net_cls
 CGD=$CG/polpo-direct
@@ -82,10 +108,12 @@ MARK=${EGRESS_TUNNEL_MARK}
 TABLE=${EGRESS_TUNNEL_TABLE}
 DEV=${EGRESS_TUNNEL_DEVICE}
 NFT=${EGRESS_TUNNEL_NFT_TABLE}
+NU=${EGRESS_NET_USER}
 TUNADDR=198.18.0.1/15
 PROXY=socks5://127.0.0.1:1081
 PREFS="${EGRESS_TUNNEL_RULE_PREFS.join(" ")}"
-alive() { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
+# alive: a process owned by another user (tailscaled as $NU) is alive too (kill -0 then says EPERM)
+alive() { [ -f "$1" ] && _p=$(cat "$1" 2>/dev/null) && [ -n "$_p" ] && { kill -0 "$_p" 2>/dev/null || [ -d "/proc/$_p" ]; }; }
 t2sbin() { command -v tun2socks 2>/dev/null || { [ -x "$D/bin/tun2socks" ] && echo "$D/bin/tun2socks"; }; }
 has() { ip -4 rule show 2>/dev/null | grep -q "^$1:"; }
 uplink() { ip -4 route show table main default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}'; }
@@ -95,6 +123,7 @@ need() {
   [ "$(id -u)" = 0 ] || { echo "the egress tunnel needs root" >&2; return 2; }
   command -v ip >/dev/null 2>&1 || { echo "iproute2 is not installed" >&2; return 2; }
   command -v nft >/dev/null 2>&1 || { echo "nftables is not installed" >&2; return 2; }
+  [ "$1" = full ] || return 0
   [ -n "$(t2sbin)" ] || { echo "tun2socks is not installed" >&2; return 2; }
   [ -c /dev/net/tun ] || { mkdir -p /dev/net && mknod /dev/net/tun c 10 200 2>/dev/null; } || { echo "/dev/net/tun is not available" >&2; return 2; }
 }
@@ -105,18 +134,71 @@ cgroup() {
   fi
   mkdir -p "$CGD" 2>/dev/null && echo "$CLASSID" > "$CGD/net_cls.classid" || { echo "the direct cgroup cannot be set up" >&2; return 1; }
 }
+# one UDP datagram to 127.0.0.1:9 from a process inside the direct cgroup
+probesend() {
+  if command -v node >/dev/null 2>&1; then
+    sh -c 'echo $$ > "$1/cgroup.procs" || exit 1; exec node -e "const s=require(\\"dgram\\").createSocket(\\"udp4\\"); s.send(\\"polpo\\", 9, \\"127.0.0.1\\", () => s.close())"' x "$CGD"
+  elif command -v python3 >/dev/null 2>&1; then
+    sh -c 'echo $$ > "$1/cgroup.procs" || exit 1; exec python3 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b\\"polpo\\", (\\"127.0.0.1\\", 9))"' x "$CGD"
+  else return 1; fi
+}
+# the classid really reaches the sockets (an nft meta cgroup rule counts the probe)
+classid() {
+  if [ -r /proc/config.gz ] && command -v zcat >/dev/null 2>&1; then
+    zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_NET_CLS_CGROUP=[ym]' || return 1
+  fi
+  cgroup 2>/dev/null || return 1
+  nft delete table inet polpo_probe 2>/dev/null
+  nft -f - <<EOT || return 1
+table inet polpo_probe {
+  chain out {
+    type filter hook output priority 10; policy accept;
+    meta cgroup $CLASSID udp dport 9 counter
+  }
+}
+EOT
+  probesend >/dev/null 2>&1; sleep 0.2
+  N=$(nft list chain inet polpo_probe out 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="packets"){print $(i+1); exit}}')
+  nft delete table inet polpo_probe 2>/dev/null
+  [ "\${N:-0}" -gt 0 ] 2>/dev/null
+}
+method() {
+  M=$(cat "$D/exempt.method" 2>/dev/null)
+  case "$M" in cgroup|uid) echo "$M"; return 0;; esac
+  if classid; then M=cgroup; else M=uid; fi
+  printf '%s' "$M" > "$D/exempt.method"
+  echo "$M"
+}
+# the uid exemption: the system user tailscaled runs as; TAILNET_DIR group-writable for it (its pid file, socket and log)
+netuser() {
+  id -u "$NU" >/dev/null 2>&1 || useradd -r -M -d /nonexistent -s /usr/sbin/nologin -U "$NU" >/dev/null 2>&1 \\
+    || adduser --system --no-create-home --group "$NU" >/dev/null 2>&1 || adduser -S -D -H "$NU" >/dev/null 2>&1
+  id -u "$NU" >/dev/null 2>&1 || { echo "the network user $NU could not be created" >&2; return 1; }
+  chgrp "$(id -g "$NU")" "$D" && chmod 770 "$D" || { echo "$D cannot be shared with $NU" >&2; return 1; }
+  mkdir -p "$D/net" && chown "$NU" "$D/net" && chmod 700 "$D/net"
+  printf '%s' "$NU" > "$D/netuser"; chmod 644 "$D/netuser"
+}
+asnet() {
+  if command -v runuser >/dev/null 2>&1; then runuser -u "$NU" -- "$@"
+  elif command -v setpriv >/dev/null 2>&1; then setpriv --reuid="$(id -u "$NU")" --regid="$(id -g "$NU")" --clear-groups -- "$@"
+  else sudo -n -u "$NU" -- "$@"; fi
+}
 exempt() {
+  # uid: tailscaled is started as $NU by the tailnet commands (a tailscaled running as anyone else is restarted there)
+  [ "$(cat "$D/exempt.method" 2>/dev/null)" = uid ] && return 0
+  cgroup || return 1
   for p in tailscaled fwd t2s; do
     if alive "$D/$p.pid"; then P=$(cat "$D/$p.pid"); grep -qx "$P" "$CGD/cgroup.procs" 2>/dev/null || echo "$P" > "$CGD/cgroup.procs" 2>/dev/null || true; fi
   done
 }
 nftup() {
   nft list table inet "$NFT" >/dev/null 2>&1 && return 0
-  nft -f - <<EOF
+  if [ "$1" = uid ]; then SEL="meta skuid $(id -u "$NU")"; else SEL="meta cgroup $CLASSID"; fi
+  nft -f - <<EOT
 table inet $NFT {
   chain out {
     type route hook output priority mangle; policy accept;
-    meta cgroup $CLASSID meta mark set $MARK
+    $SEL meta mark set $MARK
     udp dport 53 meta mark set $MARK
     tcp dport 53 meta mark set $MARK
   }
@@ -125,7 +207,7 @@ table inet $NFT {
     meta nfproto ipv6 oifname != "lo" meta mark != $MARK reject
   }
 }
-EOF
+EOT
 }
 rpf() { for i in all default "$1"; do sysctl -qw "net.ipv4.conf.$i.rp_filter=2" 2>/dev/null || echo 2 > "/proc/sys/net/ipv4/conf/$i/rp_filter" 2>/dev/null || true; done; }
 tunup() {
@@ -146,21 +228,22 @@ rules() {
   n=101; for p in ${EGRESS_TUNNEL_CONTROL_PORTS.join(" ")}; do has $n || ip -4 rule add pref $n ipproto tcp sport "$p" lookup main; n=$((n+1)); done
   has 105 || ip -4 rule add pref 105 ipproto udp dport 53 lookup main
   has 106 || ip -4 rule add pref 106 ipproto tcp dport 53 lookup main
+  if [ "$2" = uid ]; then NUID=$(id -u "$NU"); has 107 || ip -4 rule add pref 107 uidrange "$NUID-$NUID" lookup main; fi
   has 110 || ip -4 rule add pref 110 to 169.254.0.0/16 lookup main
   [ -z "$1" ] || has 111 || ip -4 rule add pref 111 to "$1" lookup main
   has 112 || ip -4 rule add pref 112 to 127.0.0.0/8 lookup main
   has 120 || ip -4 rule add pref 120 lookup $TABLE
 }
 up() {
-  need || return $?
+  need "$1" || return $?
   U=$(uplink); [ -n "$U" ] || { echo "no default route in the main table" >&2; return 1; }
   A=$(upaddr "$U"); SRC=\${A%/*}; [ -n "$SRC" ] || { echo "$U has no IPv4 address" >&2; return 1; }
-  cgroup || return 1
-  exempt
-  nftup || { echo "the nft rules could not be added" >&2; return 1; }
+  M=$(method)
+  if [ "$M" = uid ]; then netuser || return 1; else cgroup || return 1; exempt; fi
+  nftup "$M" || { echo "the nft rules could not be added" >&2; return 1; }
   rpf "$U"
-  tunup || { echo "the $DEV device could not be set up" >&2; return 1; }
   if [ "$1" = full ]; then
+    tunup || { echo "the $DEV device could not be set up" >&2; return 1; }
     t2sup || return 1
     ip route replace default dev "$DEV" src "$SRC" table $TABLE || return 1
   else
@@ -168,10 +251,11 @@ up() {
     ip route replace unreachable default table $TABLE 2>/dev/null || { ip route del default table $TABLE 2>/dev/null; ip route add unreachable default table $TABLE; } || return 1
   fi
   exempt
-  rules "$(upnet "$U")"
+  rules "$(upnet "$U")" "$M"
   has 120 || { echo "the routing rules could not be added" >&2; return 1; }
   printf '%s' "$1" > "$D/tunnel.mode"
   echo "tunnel=$1"
+  echo "method=$M"
 }
 down() {
   for p in $PREFS; do i=0; while has $p && [ $i -lt 10 ]; do ip -4 rule del pref $p 2>/dev/null; i=$((i+1)); done; done
@@ -193,34 +277,49 @@ inspect() {
   if ip link show "$DEV" 2>/dev/null | grep -q '[<,]UP[,>]'; then echo dev=1; else echo dev=0; fi
   if alive "$D/t2s.pid"; then echo t2s=1; else echo t2s=0; fi
   n=0; for p in $PREFS; do has $p && n=$((n+1)); done; echo "rules=$n"
-  if has 100 && has 120; then echo rulesok=1; else echo rulesok=0; fi
+  M=$(cat "$D/exempt.method" 2>/dev/null); echo "method=$M"
+  if has 100 && has 120 && { [ "$M" != uid ] || has 107; }; then echo rulesok=1; else echo rulesok=0; fi
   R=$(ip -4 route show table $TABLE 2>/dev/null)
   case "$R" in *unreachable*) echo route=block;; *"dev $DEV"*) echo route=full;; *) echo route=none;; esac
   if nft list table inet "$NFT" >/dev/null 2>&1; then echo nfttable=1; else echo nfttable=0; fi
-  if grep -q " $CG cgroup " /proc/mounts 2>/dev/null && [ -d "$CGD" ]; then echo cgroup=1; else echo cgroup=0; fi
-  for p in tailscaled fwd t2s; do if alive "$D/$p.pid"; then if grep -qx "$(cat "$D/$p.pid")" "$CGD/cgroup.procs" 2>/dev/null; then echo "cg_$p=1"; else echo "cg_$p=0"; fi; fi; done
+  if [ "$M" = uid ]; then
+    if id -u "$NU" >/dev/null 2>&1 && [ -f "$D/netuser" ]; then echo netuser=1; else echo netuser=0; fi
+    if alive "$D/tailscaled.pid"; then
+      if [ "$(awk '/^Uid:/ {print $2}' "/proc/$(cat "$D/tailscaled.pid")/status" 2>/dev/null)" = "$(id -u "$NU" 2>/dev/null)" ]; then echo cg_tailscaled=1; else echo cg_tailscaled=0; fi
+    fi
+  else
+    if grep -q " $CG cgroup " /proc/mounts 2>/dev/null && [ -d "$CGD" ]; then echo cgroup=1; else echo cgroup=0; fi
+    for p in tailscaled fwd t2s; do if alive "$D/$p.pid"; then if grep -qx "$(cat "$D/$p.pid")" "$CGD/cgroup.procs" 2>/dev/null; then echo "cg_$p=1"; else echo "cg_$p=0"; fi; fi; done
+  fi
   echo "mode=$(cat "$D/tunnel.mode" 2>/dev/null)"
+}
+direct() {
+  if [ "$(cat "$D/exempt.method" 2>/dev/null)" = uid ]; then
+    id -u "$NU" >/dev/null 2>&1 && asnet curl -fsS --max-time 10 ${EGRESS_IP_URL} 2>/dev/null
+  elif [ -d "$CGD" ]; then
+    sh -c 'echo $$ > "$1/cgroup.procs" 2>/dev/null; exec curl -fsS --max-time 10 "$2"' x "$CGD" ${EGRESS_IP_URL} 2>/dev/null
+  fi
 }
 ipcheck() {
   echo "tunnel=$(curl -fsS --max-time 10 ${EGRESS_IP_URL} 2>/dev/null)"
   echo "proxy=$(curl -fsS --max-time 10 --socks5-hostname 127.0.0.1:1081 ${EGRESS_IP_URL} 2>/dev/null)"
-  if [ -d "$CGD" ] && [ "$(id -u)" = 0 ]; then
-    echo "direct=$(sh -c 'echo $$ > "$1/cgroup.procs" 2>/dev/null; exec curl -fsS --max-time 10 "$2"' x "$CGD" ${EGRESS_IP_URL} 2>/dev/null)"
-  fi
+  [ "$(id -u)" = 0 ] && echo "direct=$(direct)"
+  return 0
 }
 case "$1" in
   up) up full;;
   block) up block;;
   down) down;;
-  exempt) cgroup && exempt;;
+  exempt) exempt;;
   inspect) inspect;;
   ip) ipcheck;;
-  *) echo "usage: tunnel.sh up | block | down | exempt | inspect | ip" >&2; exit 64;;
+  egress) echo "tunnel=$(curl -fsS --max-time 8 ${EGRESS_IP_URL} 2>/dev/null)";;
+  *) echo "usage: tunnel.sh up | block | down | exempt | inspect | ip | egress" >&2; exit 64;;
 esac
 `;
 
 /** Run an action of the VM's tunnel.sh as root (sudo -n when the commands run as another user). */
-export function egressTunnelCommand(action: "up" | "block" | "down" | "exempt" | "inspect" | "ip"): string {
+export function egressTunnelCommand(action: "up" | "block" | "down" | "exempt" | "inspect" | "ip" | "egress"): string {
   const f = EGRESS_TUNNEL_SCRIPT_FILE;
   return `if [ "$(id -u)" = 0 ]; then sh ${f} ${action}; elif command -v sudo >/dev/null 2>&1; then sudo -n sh ${f} ${action}; else sh ${f} ${action}; fi`;
 }
@@ -230,7 +329,7 @@ export function egressTunnelCommand(action: "up" | "block" | "down" | "exempt" |
  * SHA-256 checked; unzipped with unzip, python3 or busybox): for VMs not made from the runner image.
  */
 export const EGRESS_TUNNEL_INSTALL_COMMAND =
-  `set -e; D=${DIR}; mkdir -p "$D/bin"; chmod 700 "$D"; SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo -n"; `
+  `set -e; D=${DIR}; mkdir -p "$D/bin"; [ -f "$D/netuser" ] || chmod 700 "$D"; SUDO="";[ "$(id -u)" = 0 ] || SUDO="sudo -n"; `
   + `if ! command -v ip >/dev/null 2>&1 || ! command -v nft >/dev/null 2>&1; then `
   + `command -v apt-get >/dev/null 2>&1 || { echo "iproute2 and nftables are not installed, and there is no apt-get to install them" >&2; exit 2; }; `
   + `$SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null; $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends iproute2 nftables >/dev/null; fi; `
@@ -251,6 +350,8 @@ export interface TunnelInspection {
   root: boolean;
   /** iproute2, nftables, tun2socks and /dev/net/tun are there. */
   tools: boolean;
+  /** What `block` needs (iproute2 and nftables) is there. */
+  blockTools: boolean;
   missing: string[];
   device: boolean;
   tun2socks: boolean;
@@ -260,7 +361,11 @@ export interface TunnelInspection {
   route: "full" | "block" | "none";
   nftTable: boolean;
   cgroup: boolean;
-  /** Each running helper (tailscaled, fwd, t2s) is in the direct cgroup. */
+  /** How the tailnet's own traffic is exempt ("" until the first up / block chose it). */
+  method: "cgroup" | "uid" | "";
+  /** uid exemption: the network user exists and TAILNET_DIR/netuser says so. */
+  netUser: boolean;
+  /** Each running helper is exempt (cgroup: tailscaled, fwd, t2s in the direct cgroup; uid: tailscaled runs as the network user). */
   exempt: Partial<Record<"tailscaled" | "fwd" | "t2s", boolean>>;
   /** What the last up / block wrote ("" when none). */
   mode: string;
@@ -280,6 +385,7 @@ export function parseTunnelInspection(stdout: string): TunnelInspection {
   return {
     root: kv.root === "1",
     tools: missing.length === 0,
+    blockTools: kv.ip === "1" && kv.nft === "1",
     missing,
     device: kv.dev === "1",
     tun2socks: kv.t2s === "1",
@@ -288,6 +394,8 @@ export function parseTunnelInspection(stdout: string): TunnelInspection {
     route: kv.route === "full" || kv.route === "block" ? kv.route : "none",
     nftTable: kv.nfttable === "1",
     cgroup: kv.cgroup === "1",
+    method: kv.method === "cgroup" || kv.method === "uid" ? kv.method : "",
+    netUser: kv.netuser === "1",
     exempt,
     mode: kv.mode ?? "",
   };
@@ -300,13 +408,24 @@ export function tunnelPresent(t: TunnelInspection): boolean {
 
 /** Every piece of the full tunnel runs (the exit address is verified separately). */
 export function tunnelHealthy(t: TunnelInspection, want: "full" | "block"): boolean {
-  const base = t.rulesOk && t.nftTable && t.cgroup && t.route === want && t.exempt.tailscaled !== false && t.exempt.fwd !== false;
+  const exemption = t.method === "uid" ? t.netUser : t.cgroup;
+  const base = t.rulesOk && t.nftTable && exemption && t.route === want && t.exempt.tailscaled !== false && t.exempt.fwd !== false;
   return want === "full" ? base && t.device && t.tun2socks && t.exempt.t2s !== false : base;
 }
 
 /** A helper that runs outside the direct cgroup (a tailscaled restarted after a snapshot wake). */
 export function tunnelNeedsExempt(t: TunnelInspection): boolean {
-  return Object.values(t.exempt).some((v) => v === false);
+  return t.method !== "uid" && Object.values(t.exempt).some((v) => v === false);
+}
+
+/** uid exemption: tailscaled runs as someone other than the network user (restarted as that user). */
+export function tunnelNeedsTailnetRestart(t: TunnelInspection): boolean {
+  return t.method === "uid" && t.exempt.tailscaled === false;
+}
+
+/** tunnel.sh egress: the address an ordinary process of the VM goes out from (undefined: none). */
+export function parseEgressProbe(stdout: string): string | undefined {
+  return parseExitIps(stdout).tunnel;
 }
 
 /** tunnel.sh ip: the public address through the tunnel, through the proxy, and directly. */
@@ -344,6 +463,8 @@ export interface EgressTunnelStatus {
   directIp?: string;
   /** When the exit address was last verified end to end. */
   verifiedAt?: string;
+  /** How the tailnet's own traffic is exempt in the VM (net_cls cgroup, or the network user's uid). */
+  exemption?: "cgroup" | "uid";
   checkedAt: string;
   error?: string;
 }
@@ -367,14 +488,19 @@ export function refFailurePolicy(ref: { mode?: "full"; failurePolicy?: EgressFai
 
 /**
  * The state of a tunnel only looked at (no change made): the status endpoints read it without
- * touching the VM's network. `last`: the last verified status (its exit address).
+ * touching the VM's network. It says what the machine DOES, not what the policy wants (that is
+ * applied by the next check): a full route carries traffic only while tun2socks runs and the
+ * forwarder answers (`forwarderAnswers`: a SOCKS5 greeting through 127.0.0.1:1081, whatever proxy
+ * it points at), else nothing goes out (blocked, even under policy "direct"); a block route is
+ * blocked; no route is direct (policy "direct": direct-fallback; otherwise off, with an error that
+ * says traffic goes out directly). Browser mode: where the browser goes.
  */
-export function observedTunnelState(t: TunnelInspection, mode: EgressMode, policy: EgressFailurePolicy, proxyReachable: boolean): EgressTunnelState {
-  if (mode === "browser") return desiredTunnel(mode, policy, proxyReachable).state;
-  if (t.rulesOk && t.route === "full") return proxyReachable ? "active" : policy === "direct" ? "direct-fallback" : policy === "pause" ? "paused" : "blocked";
-  if (t.rulesOk && t.route === "block") return policy === "pause" ? "paused" : "blocked";
-  if (!proxyReachable && policy === "direct") return "direct-fallback";
-  return "off";
+export function observedTunnelState(t: TunnelInspection, mode: EgressMode, policy: EgressFailurePolicy, forwarderAnswers: boolean): EgressTunnelState {
+  if (mode === "browser") return desiredTunnel(mode, policy, forwarderAnswers).state;
+  const closed: EgressTunnelState = policy === "pause" ? "paused" : "blocked";
+  if (t.rulesOk && t.route === "full") return t.tun2socks && forwarderAnswers ? "active" : closed;
+  if (t.rulesOk && t.route === "block") return closed;
+  return policy === "direct" ? "direct-fallback" : "off";
 }
 
 /** One line for people and models: "all traffic via home (exit 93.1.2.3)", "blocked: home does not answer"… */

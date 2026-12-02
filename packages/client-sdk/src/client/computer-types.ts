@@ -266,6 +266,8 @@ export interface ComputerEgressStatus {
   tunnel?: {
     mode: ComputerEgressMode; failurePolicy: ComputerEgressFailurePolicy; state: ComputerEgressState;
     exitIp?: string; directIp?: string; verifiedAt?: string; checkedAt: string; error?: string;
+    /** How the tailnet's own traffic stays direct in the VM: net_cls cgroup, or the network user's uid (E2B). */
+    exemption?: "cgroup" | "uid";
   };
   checkedAt?: string;
   error?: string;

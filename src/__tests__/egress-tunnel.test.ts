@@ -20,7 +20,10 @@ import {
   TUN2SOCKS_SHA256, TUN2SOCKS_VERSION, desiredTunnel, describeTunnel, egressTunnelCommand, observedTunnelState, parseExitIps,
   parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelPresent,
 } from "../sandbox/egress-tunnel.js";
-import { EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, TAILNET_INSPECT_COMMAND, TailnetEgress, parseInspection, type TailnetHost } from "../sandbox/tailnet-egress.js";
+import {
+  EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, TAILNET_DAEMON_COMMAND, TAILNET_INSPECT_COMMAND, TAILNET_RESTART_COMMAND, TailnetEgress, parseInspection,
+  tailnetUpCommand, type TailnetHost,
+} from "../sandbox/tailnet-egress.js";
 import { EgressHealth, egressPauseReason, egressWatched, tasksOnComputer } from "../sandbox/egress-health.js";
 import { decideRemoteEgress } from "../tools/browser-egress.js";
 import { egressLine } from "../server/mcp-server/computers.js";
@@ -78,7 +81,11 @@ describe("the VM script", () => {
     expect(s).toContain("ip -4 rule add pref 110 to 169.254.0.0/16 lookup main");
     expect(s).toContain("ip -4 rule add pref 112 to 127.0.0.0/8 lookup main");
     expect(s).toContain("ip -4 rule add pref 120 lookup $TABLE");
-    expect(s).toContain("meta cgroup $CLASSID meta mark set $MARK");
+    expect(s).toContain('SEL="meta cgroup $CLASSID"');
+    expect(s).toContain('SEL="meta skuid $(id -u "$NU")"');
+    expect(s).toContain("$SEL meta mark set $MARK");
+    expect(s).toContain('ip -4 rule add pref 107 uidrange "$NUID-$NUID" lookup main');
+    expect(s).toContain("CONFIG_NET_CLS_CGROUP");
     expect(s).toContain("udp dport 53 meta mark set $MARK");
     expect(s).toContain("net_cls.classid");
     expect(s).toContain("cgroup.procs");
@@ -87,7 +94,7 @@ describe("the VM script", () => {
     const down = s.slice(s.indexOf("down() {"));
     expect(down.indexOf("ip -4 rule del")).toBeLessThan(down.indexOf("ip route flush"));
     expect(down.indexOf("ip route flush")).toBeLessThan(down.indexOf("ip link del"));
-    expect(EGRESS_TUNNEL_RULE_PREFS).toEqual([100, 101, 102, 103, 104, 105, 106, 110, 111, 112, 120]);
+    expect(EGRESS_TUNNEL_RULE_PREFS).toEqual([100, 101, 102, 103, 104, 105, 106, 107, 110, 111, 112, 120]);
   });
 
   test("it is valid POSIX sh", () => {
@@ -165,13 +172,18 @@ describe("policy", () => {
   });
 
   test("an observed tunnel (status only)", () => {
-    const full = parseTunnelInspection("rulesok=1\nroute=full\n");
+    const full = parseTunnelInspection("rulesok=1\nroute=full\nt2s=1\n");
     const block = parseTunnelInspection("rulesok=1\nroute=block\n");
     const none = parseTunnelInspection("rulesok=0\nroute=none\n");
     expect(observedTunnelState(full, "full", "block", true)).toBe("active");
     expect(observedTunnelState(block, "full", "pause", false)).toBe("paused");
     expect(observedTunnelState(none, "full", "direct", false)).toBe("direct-fallback");
     expect(observedTunnelState(none, "full", "block", true)).toBe("off");
+    // what the machine does, not what the policy wants: a full route whose forwarder does not
+    // answer carries nothing (blocked), even under policy "direct" (applied on the next check)
+    expect(observedTunnelState(full, "full", "direct", false)).toBe("blocked");
+    expect(observedTunnelState(parseTunnelInspection("rulesok=1\nroute=full\nt2s=0\n"), "full", "block", true)).toBe("blocked");
+    expect(observedTunnelState(block, "full", "direct", true)).toBe("blocked");
     expect(describeTunnel({ mode: "full", failurePolicy: "block", state: "active", exitIp: "93.1.2.3", checkedAt: "" }, "home")).toBe("all traffic goes out via home (exit 93.1.2.3)");
   });
 });
@@ -196,40 +208,72 @@ class FakeVm implements TailnetHost {
   exitTunnel = "93.1.2.3";
   exitProxy = "93.1.2.3";
   direct = "34.5.6.7";
+  /** tun2socks is missing (iproute2 and nftables are there): `block` needs no install. */
+  noT2s = false;
+  /** The tailnet side: the forwarder's proxy, tailscaled running (and as the network user). */
+  target = "100.101.55.7:1080";
+  forwarder = true;
+  daemon = true;
+  /** Proxies that do not answer (a proxy switched off: "test-spento"). */
+  dead = new Set<string>();
+  /** The exemption the VM's kernel allows ("uid": no net_cls, as on E2B); chosen at the first up / block. */
+  kernel: "cgroup" | "uid" = "cgroup";
+  method: "" | "cgroup" | "uid" = "";
+  /** uid exemption: tailscaled runs as the network user. */
+  tsUser = false;
+
+  /** Whether the proxy the forwarder points at answers. */
+  answers(): boolean { return this.proxyUp && this.forwarder && this.daemon && !this.dead.has(this.target); }
 
   async exec(command: string) {
     const ok = (stdout = "") => ({ exitCode: 0, stdout, stderr: "" });
-    const up = this.proxyUp ? 1 : 0;
+    const up = this.answers() ? 1 : 0;
     if (command === TAILNET_INSPECT_COMMAND) {
       this.calls.push("tailnet-inspect");
-      const lines = ["bin=1", "daemon=1", "forwarder=1", "target=100.101.55.7:1080", "fwdv2=1", `probe=${up}`, `tunnel=${up}`];
+      const lines = ["bin=1", `daemon=${this.daemon ? 1 : 0}`, `forwarder=${this.forwarder ? 1 : 0}`, `target=${this.forwarder ? this.target : ""}`, "fwdv2=1",
+        ...(this.forwarder ? [`probe=${up}`] : []), ...(this.daemon ? [`tunnel=${this.proxyUp && !this.dead.has(this.target) ? 1 : 0}`] : [])];
       const script = this.files.get(EGRESS_TUNNEL_SCRIPT_FILE);
       if (script !== undefined) lines.push(`tunv=${script.includes(EGRESS_TUNNEL_SCRIPT_VERSION) ? 1 : 0}`);
       if (this.mode) lines.push(`fullmode=${this.mode}`);
+      if (this.method === "uid" && this.daemon) lines.push(`tsuser=${this.tsUser ? 1 : 0}`);
       lines.push("---status---", JSON.stringify({ BackendState: "Running", Self: { DNSName: "polpo-sbx-p-nina.ts.net.", TailscaleIPs: ["100.80.1.2"], Online: true }, Peer: {} }));
       return ok(lines.join("\n"));
     }
-    for (const action of ["inspect", "up", "block", "down", "exempt", "ip"] as const) {
+    if (command === TAILNET_RESTART_COMMAND) { this.calls.push("tailnet-restart"); this.daemon = false; this.forwarder = false; this.tsUser = false; return ok(); }
+    if (command === TAILNET_DAEMON_COMMAND) { this.calls.push("tailnet-daemon"); this.daemon = true; this.tsUser = this.method === "uid"; return ok(); }
+    const fwd = /forwarder\.mjs" serve 1081 1055 '([^']+)' (\d+)/.exec(command);
+    if (fwd) { this.calls.push(`forwarder ${fwd[1]}:${fwd[2]}`); this.target = `${fwd[1]}:${fwd[2]}`; this.forwarder = true; return ok(); }
+    for (const action of ["inspect", "up", "block", "down", "exempt", "ip", "egress"] as const) {
       if (command !== egressTunnelCommand(action)) continue;
       this.calls.push(action);
+      const choose = () => { if (!this.method) this.method = this.kernel; };
       switch (action) {
         case "inspect": {
           const set = this.route !== "none";
-          return ok([`root=${this.root ? 1 : 0}`, `ip=${this.tools ? 1 : 0}`, `nft=${this.tools ? 1 : 0}`, `t2sbin=${this.tools ? 1 : 0}`, "devtun=1",
-            `dev=${set ? 1 : 0}`, `t2s=${this.t2s ? 1 : 0}`, `rules=${this.rules}`, `rulesok=${set ? 1 : 0}`, `route=${this.route}`,
-            `nfttable=${set ? 1 : 0}`, `cgroup=${set ? 1 : 0}`, "cg_tailscaled=1", "cg_fwd=1", ...(this.t2s ? ["cg_t2s=1"] : []), `mode=${this.mode}`].join("\n"));
+          const ts = this.method === "uid" ? (this.daemon ? [`cg_tailscaled=${this.tsUser ? 1 : 0}`] : []) : ["cg_tailscaled=1", "cg_fwd=1", ...(this.t2s ? ["cg_t2s=1"] : [])];
+          return ok([`root=${this.root ? 1 : 0}`, `ip=${this.tools ? 1 : 0}`, `nft=${this.tools ? 1 : 0}`, `t2sbin=${this.tools && !this.noT2s ? 1 : 0}`, "devtun=1",
+            `dev=${this.t2s ? 1 : 0}`, `t2s=${this.t2s ? 1 : 0}`, `rules=${this.rules}`, `method=${this.method}`, `rulesok=${set ? 1 : 0}`, `route=${this.route}`,
+            `nfttable=${set ? 1 : 0}`, ...(this.method === "uid" ? [`netuser=1`] : [`cgroup=${set ? 1 : 0}`]), ...ts, `mode=${this.mode}`].join("\n"));
         }
-        case "up": this.route = "full"; this.rules = 11; this.t2s = true; this.mode = "full"; return ok("tunnel=full");
-        case "block": this.route = "block"; this.rules = 11; this.mode = "block"; return ok("tunnel=block");
+        case "up": choose(); this.route = "full"; this.rules = 12; this.t2s = true; this.mode = "full"; return ok("tunnel=full");
+        case "block": choose(); this.route = "block"; this.rules = 12; this.mode = "block"; return ok("tunnel=block");
         case "down": this.route = "none"; this.rules = 0; this.t2s = false; this.mode = ""; return ok("tunnel=down");
         case "exempt": return ok();
-        case "ip": return ok(`tunnel=${this.route === "full" && this.proxyUp ? this.exitTunnel : ""}\nproxy=${this.proxyUp ? this.exitProxy : ""}\ndirect=${this.direct}`);
+        case "ip": return ok(`tunnel=${this.goesOut()}\nproxy=${this.answers() ? this.exitProxy : ""}\ndirect=${this.direct}`);
+        case "egress": return ok(`tunnel=${this.goesOut()}`);
       }
     }
-    if (command === EGRESS_TUNNEL_INSTALL_COMMAND) { this.calls.push("install"); this.tools = true; return ok("installed"); }
+    if (command === EGRESS_TUNNEL_INSTALL_COMMAND) { this.calls.push("install"); this.tools = true; this.noT2s = false; return ok("installed"); }
     if (command === EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND) { this.calls.push("down-if-present"); this.route = "none"; this.rules = 0; this.t2s = false; this.mode = ""; return ok(); }
     this.calls.push("other");
     return { exitCode: 1, stdout: "", stderr: "" };
+  }
+
+  /** What an ordinary process goes out from, given the routes ("" = nothing). */
+  goesOut(): string {
+    if (this.route === "block") return "";
+    if (this.route === "full") return this.t2s && this.answers() ? this.exitTunnel : "";
+    return this.direct;
   }
 
   async writeFile(path: string, data: Uint8Array) {
@@ -247,7 +291,7 @@ describe("runtime", () => {
     expect(st.proxyReachable).toBe(true);
     expect(st.tunnel).toMatchObject({ mode: "full", failurePolicy: "block", state: "active", exitIp: "93.1.2.3", directIp: "34.5.6.7" });
     expect(vm.files.get(EGRESS_TUNNEL_SCRIPT_FILE)).toBe(EGRESS_TUNNEL_SCRIPT);
-    expect(vm.calls).toEqual(["tailnet-inspect", "inspect", "up", "ip"]);
+    expect(vm.calls).toEqual(["tailnet-inspect", "inspect", "up", "inspect", "ip"]);
     vm.calls = [];
     const again = await t.ensure(vm, ref({ mode: "full", failurePolicy: "block" }), { force: true });
     expect(again.tunnel?.state).toBe("active");
@@ -323,6 +367,230 @@ describe("runtime", () => {
   test("the tailnet inspection reports the tunnel script and what up / block left", () => {
     expect(parseInspection("bin=1\ntunv=1\nfullmode=block\n")).toMatchObject({ tunv: true, fullmode: "block" });
     expect(parseInspection("bin=1\n").fullmode).toBeUndefined();
+    expect(parseInspection("bin=1\ntsuser=0\n").tsuser).toBe(false);
+  });
+
+  test("proxy change to one that does not answer: the forwarder follows, the machine is blocked and checked", async () => {
+    const vm = new FakeVm();
+    const t = runtime();
+    expect((await t.ensure(vm, ref({ mode: "full", failurePolicy: "block" }))).tunnel).toMatchObject({ state: "active", exitIp: "93.1.2.3" });
+    // switched to "test-spento" (socks5://100.101.55.7:1099), which does not answer
+    vm.dead.add("100.101.55.7:1099");
+    vm.calls = [];
+    const st = await t.ensure(vm, ref({ mode: "full", failurePolicy: "block", proxyPort: 1099 }));
+    expect(vm.calls).toContain("forwarder 100.101.55.7:1099");
+    expect(vm.target).toBe("100.101.55.7:1099");
+    expect(vm.route).toBe("block");
+    expect(vm.calls).toContain("egress");
+    expect(st.tunnel).toMatchObject({ state: "blocked" });
+    expect(st.tunnel?.exitIp).toBeUndefined();
+    expect(vm.goesOut()).toBe("");
+    // policy → direct: the tunnel's routes go, traffic leaves from the provider's address (verified)
+    const direct = await t.ensure(vm, ref({ mode: "full", failurePolicy: "direct", proxyPort: 1099 }));
+    expect(vm.route).toBe("none");
+    expect(vm.rules).toBe(0);
+    expect(direct.tunnel).toMatchObject({ state: "direct-fallback", exitIp: "34.5.6.7" });
+    // policy → pause: blocked again
+    expect((await t.ensure(vm, ref({ mode: "full", failurePolicy: "pause", proxyPort: 1099 }))).tunnel?.state).toBe("paused");
+    expect(vm.route).toBe("block");
+    // back to the proxy that answers: the forwarder follows, the tunnel is up and verified again (not the old exit cached)
+    vm.exitTunnel = vm.exitProxy = "93.9.9.9";
+    const back = await t.ensure(vm, ref({ mode: "full", failurePolicy: "block" }));
+    expect(vm.target).toBe("100.101.55.7:1080");
+    expect(vm.route).toBe("full");
+    expect(back.tunnel).toMatchObject({ state: "active", exitIp: "93.9.9.9" });
+  });
+
+  test("a change between two proxies that answer: the exit address is verified again", async () => {
+    const vm = new FakeVm();
+    const t = runtime();
+    await t.ensure(vm, ref({ mode: "full" }));
+    vm.exitTunnel = vm.exitProxy = "81.2.2.2";
+    vm.calls = [];
+    const st = await t.ensure(vm, ref({ mode: "full", proxyPort: 1099 }));
+    expect(vm.calls).toContain("forwarder 100.101.55.7:1099");
+    expect(vm.calls).toContain("ip");
+    expect(st.tunnel).toMatchObject({ state: "active", exitIp: "81.2.2.2" });
+  });
+
+  test("the status (nothing changed) says what the machine does, not what the policy wants", async () => {
+    const vm = new FakeVm();
+    const t = runtime();
+    await t.ensure(vm, ref({ mode: "full", failurePolicy: "block" }));
+    // the proxy was changed in the settings, not applied yet: traffic still leaves via the old one
+    const st = await t.inspect(vm, ref({ mode: "full", failurePolicy: "block", proxyPort: 1099 }));
+    expect(st.tunnel?.state).toBe("active");
+    expect(st.tunnel?.error).toMatch(/previous proxy 100\.101\.55\.7:1080/);
+    // the forwarder's proxy is down and the policy says direct: still blocked on the machine
+    vm.proxyUp = false;
+    const down = await t.inspect(vm, ref({ mode: "full", failurePolicy: "direct" }));
+    expect(down.tunnel?.state).toBe("blocked");
+    expect(down.tunnel?.error).toMatch(/direct-fallback \(failure policy direct\) is applied on the next check/);
+  });
+
+  test("before the first setup: a full + direct computer says it goes out directly; full + block says it is not blocked", async () => {
+    const vm = new FakeVm();
+    const t = runtime();
+    expect((await t.inspect(vm, ref({ mode: "full", failurePolicy: "direct" }))).tunnel).toMatchObject({ state: "direct-fallback", error: expect.stringMatching(/goes out directly/) });
+    expect((await t.inspect(vm, ref({ mode: "full", failurePolicy: "block" }))).tunnel).toMatchObject({ state: "off", error: expect.stringMatching(/not blocked/) });
+  });
+
+  test("E2B (no net_cls): the uid exemption; a tailscaled running as another user starts again as the network user", async () => {
+    const vm = new FakeVm();
+    vm.kernel = "uid";
+    const t = runtime();
+    const st = await t.ensure(vm, ref({ mode: "full", failurePolicy: "block" }));
+    // up chose the uid exemption; tailscaled (started before, as the VM's user) was restarted as polpo-net
+    expect(vm.method).toBe("uid");
+    expect(vm.calls).toEqual(expect.arrayContaining(["up", "tailnet-restart", "tailnet-daemon", "forwarder 100.101.55.7:1080", "ip"]));
+    expect(vm.calls.indexOf("tailnet-restart")).toBeGreaterThan(vm.calls.indexOf("up"));
+    expect(vm.tsUser).toBe(true);
+    expect(st.tunnel).toMatchObject({ state: "active", exitIp: "93.1.2.3", exemption: "uid" });
+    // a later check: tailscaled found running as another user (it was restarted by hand) → restarted before anything else
+    vm.tsUser = false;
+    vm.calls = [];
+    await t.ensure(vm, ref({ mode: "full", failurePolicy: "block" }), { force: true });
+    expect(vm.calls.slice(0, 3)).toEqual(["tailnet-inspect", "tailnet-restart", "tailnet-inspect"]);
+    expect(vm.tsUser).toBe(true);
+  });
+
+  test("Daytona v2 (net_cls works): the cgroup exemption, no tailnet restart", async () => {
+    const vm = new FakeVm();
+    const st = await runtime().ensure(vm, ref({ mode: "full" }));
+    expect(vm.method).toBe("cgroup");
+    expect(vm.calls).not.toContain("tailnet-restart");
+    expect(st.tunnel).toMatchObject({ state: "active", exemption: "cgroup" });
+  });
+
+  test("fail closed at start: full + block is blocked before use (once), without tun2socks; direct and browser mode are left alone", async () => {
+    const vm = new FakeVm();
+    vm.noT2s = true;
+    vm.forwarder = false; vm.daemon = false; // nothing of the tailnet yet
+    expect(vm.goesOut()).toBe("34.5.6.7");
+    const t = runtime();
+    expect(await t.failClosed(vm, ref({ mode: "full", failurePolicy: "block" }))).toEqual({ state: "blocked" });
+    expect(vm.files.get(EGRESS_TUNNEL_SCRIPT_FILE)).toBe(EGRESS_TUNNEL_SCRIPT);
+    expect(vm.calls).toEqual(["inspect", "block"]);
+    expect(vm.goesOut()).toBe("");
+    vm.calls = [];
+    expect(await t.failClosed(vm, ref({ mode: "full", failurePolicy: "block" }))).toEqual({ state: "skipped" });
+    expect(vm.calls).toEqual([]);
+    // started again (e.g. a snapshot wake): looked at again; a tunnel already there is kept
+    t.invalidate("nina", { restored: true });
+    vm.route = "full";
+    expect(await t.failClosed(vm, ref({ mode: "full", failurePolicy: "pause" }))).toEqual({ state: "tunnel" });
+    expect(vm.calls).toEqual(["inspect"]);
+    const other = new FakeVm();
+    expect(await t.failClosed(other, ref({ computerId: "ugo", mode: "full", failurePolicy: "direct" }))).toEqual({ state: "direct" });
+    expect(await t.failClosed(other, ref({ computerId: "ugo" }))).toEqual({ state: "skipped" });
+    expect(other.calls).toEqual([]);
+  });
+
+  test("fail closed without root: not blocked, and it says so", async () => {
+    const vm = new FakeVm();
+    vm.root = false;
+    const r = await runtime().failClosed(vm, ref({ mode: "full", failurePolicy: "block" }));
+    expect(r.state).toBe("off");
+    expect(r.error).toMatch(/NOT blocked/);
+  });
+
+  test("the tailnet commands run tailscaled as the network user and the CLI as root when TAILNET_DIR/netuser exists", () => {
+    expect(TAILNET_DAEMON_COMMAND).toContain('NU=$(cat "$D/netuser" 2>/dev/null)');
+    expect(TAILNET_DAEMON_COMMAND).toContain("$ASNU env HOME=\"$D/net\"");
+    expect(TAILNET_DAEMON_COMMAND).toContain("echo $$ > \"$1\"; exec \"$2\" --tun=userspace-networking");
+    expect(tailnetUpCommand("h", [])).toContain("$TSC --socket=\"$SOCK\" up --reset");
+    expect(TAILNET_RESTART_COMMAND).toContain("K=$KILLTS");
+    expect(TAILNET_RESTART_COMMAND).not.toMatch(/pkill|killall/);
+    for (const c of [TAILNET_DAEMON_COMMAND, TAILNET_RESTART_COMMAND, TAILNET_INSPECT_COMMAND]) expect(spawnSync("sh", ["-n"], { input: c }).status).toBe(0);
+  });
+});
+
+/**
+ * tunnel.sh against a simulated VM: stub ip / nft / id / useradd / chgrp / chown / mount on PATH,
+ * TAILNET_DIR and the net_cls mount point in a temp dir. The nft stub counts the classid probe as
+ * NFT_PROBE_PACKETS (0: E2B, where the classid never reaches a socket; 1: Daytona v2).
+ */
+describe("tunnel.sh on a simulated VM", () => {
+  function vmDir() {
+    const d = mkdtempSync(join(tmpdir(), "polpo-tunvm-")); dirs.push(d);
+    const bin = join(d, "bin"); mkdirSync(bin);
+    const log = join(d, "calls.log");
+    const rules = join(d, "rules"); writeFileSync(rules, "");
+    const stub = (name: string, body: string) => { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755); };
+    stub("ip", [
+      `echo "ip $*" >> '${log}'`,
+      `case "$*" in`,
+      `  "-4 route show table main default") echo "default via 10.0.0.1 dev eth0";;`,
+      `  "-4 -o addr show dev eth0") echo "2: eth0    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0";;`,
+      `  "-4 route show table main dev eth0 scope link") echo "10.0.0.0/24 proto kernel scope link src 10.0.0.5";;`,
+      `  "-4 rule show") cat '${rules}';;`,
+      `  "-4 rule add pref "*) p=$5; shift 5; echo "$p: $*" >> '${rules}';;`,
+      `  "-4 route show table 77") cat '${d}/table77' 2>/dev/null;;`,
+      `  "route replace unreachable default table 77") echo "unreachable default" > '${d}/table77';;`,
+      `  "route replace default dev polpo0 "*) echo "default dev polpo0" > '${d}/table77';;`,
+      `esac`,
+      `exit 0`,
+    ].join("\n"));
+    stub("nft", [
+      `if [ "$1" = "-f" ]; then echo "--- nft -f" >> '${log}'; cat >> '${log}'; exit 0; fi`,
+      `echo "nft $*" >> '${log}'`,
+      `case "$*" in`,
+      `  "list chain inet polpo_probe out") echo "meta cgroup 7798785 udp dport 9 counter packets \${NFT_PROBE_PACKETS:-0} bytes 33";;`,
+      `  "list table inet polpo_egress") [ -f '${d}/nft_egress' ] || exit 1;;`,
+      `esac`,
+      `exit 0`,
+    ].join("\n"));
+    stub("id", [
+      `if [ "$1" = "-u" ] && [ -z "$2" ]; then echo 0; exit 0; fi`,
+      `if [ "$2" = polpo-net ]; then [ -f '${d}/user' ] && { echo 990; exit 0; }; exit 1; fi`,
+      `exec /usr/bin/id "$@"`,
+    ].join("\n"));
+    stub("useradd", `echo "useradd $*" >> '${log}'; touch '${d}/user'`);
+    for (const t of ["chgrp", "chown", "mount", "sysctl", "tun2socks"]) stub(t, `echo "${t} $*" >> '${log}'; exit 0`);
+    const state = join(d, "state"); mkdirSync(state);
+    const cg = join(d, "net_cls");
+    const script = join(d, "tunnel.sh");
+    writeFileSync(script, EGRESS_TUNNEL_SCRIPT.replace("D=/tmp/polpo-tailnet", `D=${state}`).replace("CG=/sys/fs/cgroup/net_cls", `CG=${cg}`));
+    const run = (action: string, packets: number) => spawnSync("sh", [script, action], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NFT_PROBE_PACKETS: String(packets) }, encoding: "utf8" });
+    return { d, log, rules, state, run };
+  }
+
+  test("E2B: the classid probe is not counted → the uid exemption (network user, meta skuid, rule 107), blocked", () => {
+    const vm = vmDir();
+    const r = vm.run("block", 0);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("tunnel=block");
+    expect(r.stdout).toContain("method=uid");
+    expect(readFileSync(join(vm.state, "exempt.method"), "utf8")).toBe("uid");
+    expect(readFileSync(join(vm.state, "netuser"), "utf8")).toBe("polpo-net");
+    const calls = readFileSync(vm.log, "utf8");
+    expect(calls).toContain("useradd -r -M");
+    expect(calls).toContain("meta skuid 990 meta mark set 0x77");
+    expect(calls).not.toContain("meta cgroup 0x00770001 meta mark set");
+    expect(calls).toContain("route replace unreachable default table 77");
+    // block needs neither tun2socks nor the device
+    expect(calls).not.toContain("tuntap");
+    const rules = readFileSync(vm.rules, "utf8");
+    expect(rules).toContain("107: uidrange 990-990 lookup main");
+    expect(rules).toContain("100: fwmark 0x77 lookup main");
+    expect(rules).toContain("120: lookup 77");
+    // inspect: uid exemption in place, blocking
+    const ins = parseTunnelInspection(vm.run("inspect", 0).stdout);
+    expect(ins).toMatchObject({ method: "uid", netUser: true, route: "block", rulesOk: true });
+  });
+
+  test("Daytona v2: the classid probe is counted → the cgroup exemption (meta cgroup, no network user)", () => {
+    const vm = vmDir();
+    const r = vm.run("block", 1);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("method=cgroup");
+    const calls = readFileSync(vm.log, "utf8");
+    expect(calls).toContain("meta cgroup 0x00770001 udp dport 9 counter");
+    expect(calls).toContain("meta cgroup 0x00770001 meta mark set 0x77");
+    expect(calls).not.toContain("useradd");
+    expect(readFileSync(vm.rules, "utf8")).not.toContain("107:");
+    // chosen once: a later run keeps it whatever the probe would say
+    expect(vm.run("block", 0).stdout).toContain("method=cgroup");
   });
 });
 

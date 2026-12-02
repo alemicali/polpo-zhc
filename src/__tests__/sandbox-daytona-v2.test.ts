@@ -239,7 +239,7 @@ vi.mock("../sandbox/tailnet-egress.js", async (importOriginal) => ({
 }));
 
 const { remoteAdapter, resetRemoteAdapters, SandboxNetworkConfigError } = await import("../sandbox/remote-adapters.js");
-const { daytonaV2NetworkPolicy, daytonaV2Resources, daytonaV2Lifecycle, DAYTONA_V2_COMPUTER_TIMEOUT_SECONDS } = await import("../sandbox/daytona-v2.js");
+const { daytonaV2NetworkPolicy, daytonaV2Resources, daytonaV2Lifecycle, DAYTONA_V2_COMPUTER_TIMEOUT_SECONDS, resetDaytonaV2ImageFallback } = await import("../sandbox/daytona-v2.js");
 const { ComputerManager, computerMachineName, computerSnapshotName, isComputerSnapshotName } = await import("../sandbox/computers.js");
 const { onComputerStarted } = await import("../sandbox/tailnet-egress.js");
 const { poolKey } = await import("../sandbox/pool.js");
@@ -252,6 +252,7 @@ const spec = (sb: EffectiveSandbox, over: Record<string, unknown> = {}) => ({ sa
 
 const dirs: string[] = [];
 beforeEach(() => {
+  resetDaytonaV2ImageFallback();
   Object.assign(v2, {
     ctor: [], creates: [], calls: [], execs: [], execResult: undefined, createError: undefined, searchError: undefined,
     createClass: "linux", createdState: "started", networkUpdates: [], networkResets: [], lifecycleUpdates: [], n: 0,
@@ -371,12 +372,37 @@ describe("providers.daytona.api", () => {
       } };
     });
     try {
-      await remoteAdapter("daytona").create(spec(sandbox(), { onWarning: (m: string) => warnings.push(m) }));
+      await remoteAdapter("daytona").create(spec(sandbox(), { onWarning: (m: string) => warnings.push(m), name: "polpo-c-nina", idempotencyKey: "polpo-c-nina:1" }));
       expect(v2.creates.at(-1)!.image).toBe("polpo-runner-vm-4");
+      // the fallback has its own create key (the first one's key replayed the first create's IMAGE_NOT_FOUND live)
+      expect(v2.creates.at(-1)!.opts.idempotencyKey).toBe("polpo-c-nina:1:polpo-runner-vm-4");
       expect(warnings[0]).toMatch(/not built in this project yet: using "polpo-runner-vm-4"/);
+      // the next machine goes straight to the previous image, without a second warning
+      await remoteAdapter("daytona").create(spec(sandbox(), { onWarning: (m: string) => warnings.push(m), name: "polpo-c-ugo", idempotencyKey: "polpo-c-ugo:2" }));
+      expect(v2.creates.at(-1)).toMatchObject({ image: "polpo-runner-vm-4", opts: { idempotencyKey: "polpo-c-ugo:2:polpo-runner-vm-4" } });
+      expect(warnings).toHaveLength(1);
     } finally {
       spy.mockRestore();
       v2.createError = realCreate;
+      resetDaytonaV2ImageFallback();
+    }
+  });
+
+  test("neither the default nor the previous runner image: the error names both", async () => {
+    const realCreate = v2.createError;
+    v2.createError = undefined;
+    const { Daytona } = await import("@daytona/sdk-v2") as any;
+    const proto = Object.getOwnPropertyDescriptor(Daytona.prototype, "v2")!.get!;
+    const spy = vi.spyOn(Daytona.prototype, "v2", "get").mockImplementation(function (this: any) {
+      const client = proto.call(this);
+      return { ...client, create: async () => { throw Object.assign(new Error("image not found"), { code: "IMAGE_NOT_FOUND" }); } };
+    });
+    try {
+      await expect(remoteAdapter("daytona").create(spec(sandbox()))).rejects.toThrow(/"polpo-runner-vm-5" not found in this project \(nor the previous runner image "polpo-runner-vm-4"\)/);
+    } finally {
+      spy.mockRestore();
+      v2.createError = realCreate;
+      resetDaytonaV2ImageFallback();
     }
   });
 

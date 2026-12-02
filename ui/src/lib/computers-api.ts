@@ -177,7 +177,7 @@ export interface ComputerEgress {
   mode?: ComputerEgressMode;
   failurePolicy?: ComputerEgressFailurePolicy;
   /** Full mode or a block / pause policy: the tunnel's state and exit address. */
-  tunnel?: { mode: ComputerEgressMode; failurePolicy: ComputerEgressFailurePolicy; state: ComputerEgressState; exitIp?: string; directIp?: string; verifiedAt?: string; checkedAt: string; error?: string };
+  tunnel?: { mode: ComputerEgressMode; failurePolicy: ComputerEgressFailurePolicy; state: ComputerEgressState; exitIp?: string; directIp?: string; verifiedAt?: string; exemption?: "cgroup" | "uid"; checkedAt: string; error?: string };
   computerId: string;
   proxy?: string;
   egress?: null;

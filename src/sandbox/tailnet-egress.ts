@@ -36,9 +36,10 @@ import { dirname } from "node:path";
 import type { VaultStore } from "@polpo-ai/core";
 import { TAILSCALE_AUTH_KEY_NAMES, type EgressMode, type TailnetEgressRef } from "@polpo-ai/core/sandbox";
 import {
-  EGRESS_IP_URL, EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_SCRIPT,EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION, EGRESS_VERIFY_TTL_MS,
-  desiredTunnel, egressTunnelCommand, observedTunnelState, parseExitIps, parseTunnelInspection, refFailurePolicy, tunnelHealthy,
-  tunnelNeedsExempt, tunnelPresent, type EgressTunnelStatus, type TunnelInspection,
+  EGRESS_IP_URL, EGRESS_NET_USER, EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
+  EGRESS_TUNNEL_TABLE, EGRESS_VERIFY_TTL_MS, desiredTunnel, egressTunnelCommand, observedTunnelState, parseEgressProbe, parseExitIps,
+  parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelNeedsTailnetRestart, tunnelPresent,
+  type EgressTunnelStatus, type TunnelInspection,
 } from "./egress-tunnel.js";
 import { pickCredential, resolveVaultRef } from "@polpo-ai/core/vault-ref";
 import { createSecretMasker } from "../vault/env-from-vault.js";
@@ -96,12 +97,22 @@ export const TAILNET_NETMAP_STALE_MS = 10 * 60_000;
 
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** Where the binaries are: the image's (PATH), else the downloaded ones. */
+/**
+ * Where the binaries are: the image's (PATH), else the downloaded ones. With the full tunnel's uid
+ * exemption (TAILNET_DIR/netuser, written by tunnel.sh where the net_cls classid does not reach
+ * the sockets: E2B), tailscaled runs as that system user (ASNU), the CLI runs as root (TSC: root
+ * is always tailscaled's admin) and tailscaled is stopped as root (KILLTS). alive() also counts a
+ * process of another user (kill -0 says EPERM there).
+ */
 export const TAILNET_FIND_BINARIES =
   `D=${TAILNET_DIR}; SOCK=${TAILNET_SOCKET}; `
   + `TS=$(command -v tailscale 2>/dev/null || { [ -x "$D/bin/tailscale" ] && echo "$D/bin/tailscale"; }); `
   + `TSD=$(command -v tailscaled 2>/dev/null || { [ -x "$D/bin/tailscaled" ] && echo "$D/bin/tailscaled"; }); `
-  + `alive() { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }; `;
+  + `alive() { [ -f "$1" ] && _p=$(cat "$1" 2>/dev/null) && [ -n "$_p" ] && { kill -0 "$_p" 2>/dev/null || [ -d "/proc/$_p" ]; }; }; `
+  + `NU=$(cat "$D/netuser" 2>/dev/null); ROOT=""; [ "$(id -u)" = 0 ] || ROOT="sudo -n"; TSC="$TS"; KILLTS=kill; ASNU=""; `
+  + `if [ -n "$NU" ] && id -u "$NU" >/dev/null 2>&1; then TSC="$ROOT $TS"; KILLTS="$ROOT kill"; `
+  + `if [ -z "$ROOT" ] && command -v runuser >/dev/null 2>&1; then ASNU="runuser -u $NU --"; elif [ -z "$ROOT" ]; then ASNU="setpriv --reuid=$(id -u "$NU") --regid=$(id -g "$NU") --clear-groups --"; else ASNU="sudo -n -u $NU --"; fi; `
+  + `else NU=""; fi; `;
 
 /**
  * What runs now, and (when everything does) whether the proxy answers. Two end-to-end probes, each
@@ -121,15 +132,17 @@ export const TAILNET_INSPECT_COMMAND = TAILNET_FIND_BINARIES
   // the full egress tunnel (egress-tunnel.ts): whether its script is current, and what up / block left
   + `if [ -f "$D/tunnel.sh" ]; then if grep -q '${EGRESS_TUNNEL_SCRIPT_VERSION}' "$D/tunnel.sh" 2>/dev/null; then echo tunv=1; else echo tunv=0; fi; fi; `
   + `if [ -f "$D/tunnel.mode" ]; then echo "fullmode=$(cat "$D/tunnel.mode" 2>/dev/null)"; fi; `
+  // the uid exemption: whether tailscaled runs as the network user (one running as anyone else is restarted)
+  + `if [ -n "$NU" ] && alive "$D/tailscaled.pid"; then if [ "$(awk '/^Uid:/ {print $2}' "/proc/$(cat "$D/tailscaled.pid")/status" 2>/dev/null)" = "$(id -u "$NU")" ]; then echo tsuser=1; else echo tsuser=0; fi; fi; `
   + `if alive "$D/fwd.pid" && command -v node >/dev/null 2>&1; then if node "$D/forwarder.mjs" probe 127.0.0.1 ${TAILNET_FORWARD_PORT} >/dev/null 2>&1; then echo probe=1; else echo probe=0; fi; fi; `
   + `if [ -n "$T" ] && alive "$D/tailscaled.pid" && [ -S "$SOCK" ] && command -v node >/dev/null 2>&1 && grep -q probe-via "$D/forwarder.mjs" 2>/dev/null; then `
   + `if node "$D/forwarder.mjs" probe-via ${TAILNET_SOCKS_PORT} "\${T%:*}" "\${T##*:}" >/dev/null 2>&1; then echo tunnel=1; else echo tunnel=0; fi; fi; `
   + `echo ---status---; `
-  + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then "$TS" --socket="$SOCK" status --json 2>/dev/null; fi; true`;
+  + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then $TSC --socket="$SOCK" status --json 2>/dev/null; fi; true`;
 
 /** Download the pinned release into TAILNET_DIR/bin, checking its SHA-256. */
 export const TAILNET_INSTALL_COMMAND =
-  `set -e; D=${TAILNET_DIR}; mkdir -p "$D/bin"; chmod 700 "$D"; `
+  `set -e; D=${TAILNET_DIR}; mkdir -p "$D/bin"; [ -f "$D/netuser" ] || chmod 700 "$D"; `
   + `case "$(uname -m)" in x86_64|amd64) A=amd64; SUM=${TAILSCALE_SHA256.amd64};; aarch64|arm64) A=arm64; SUM=${TAILSCALE_SHA256.arm64};; `
   + `*) echo "Tailscale: unsupported architecture $(uname -m)" >&2; exit 2;; esac; `
   + `F=tailscale_${TAILSCALE_VERSION}_$A; `
@@ -137,12 +150,20 @@ export const TAILNET_INSTALL_COMMAND =
   + `if ! echo "$SUM  $D/ts.tgz" | sha256sum -c - >/dev/null 2>&1; then rm -f "$D/ts.tgz"; echo "Tailscale download: checksum mismatch" >&2; exit 3; fi; `
   + `tar xzf "$D/ts.tgz" -C "$D"; mv "$D/$F/tailscale" "$D/$F/tailscaled" "$D/bin/"; rm -rf "$D/$F" "$D/ts.tgz"; "$D/bin/tailscale" version | head -1`;
 
-/** tailscaled in userspace networking, SOCKS5 on 127.0.0.1:1055, state in memory (once). */
+/**
+ * tailscaled in userspace networking, SOCKS5 on 127.0.0.1:1055, state in memory (once). With the
+ * uid exemption it runs as the network user (TAILNET_DIR is group-writable for it: its pid file,
+ * written by itself before the exec, its socket; its HOME is TAILNET_DIR/net).
+ */
 export const TAILNET_DAEMON_COMMAND = TAILNET_FIND_BINARIES
-  + `mkdir -p "$D"; chmod 700 "$D"; `
+  + `mkdir -p "$D"; [ -n "$NU" ] || chmod 700 "$D"; `
   + `[ -n "$TSD" ] || { echo "tailscaled is not installed" >&2; exit 2; }; `
-  + `if ! alive "$D/tailscaled.pid"; then rm -f "$SOCK"; S=$(command -v setsid 2>/dev/null || true); `
-  + `$S nohup "$TSD" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & echo $! >"$D/tailscaled.pid"; fi; `
+  + `if ! alive "$D/tailscaled.pid"; then rm -f "$SOCK" "$D/tailscaled.pid"; S=$(command -v setsid 2>/dev/null || true); `
+  + `if [ -n "$NU" ]; then `
+  + `$S nohup $ASNU env HOME="$D/net" STATE_DIRECTORY="$D/net" sh -c 'echo $$ > "$1"; exec "$2" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$3"' tailscaled "$D/tailscaled.pid" "$TSD" "$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & `
+  + `i=0; while [ $i -lt 25 ] && ! [ -s "$D/tailscaled.pid" ]; do sleep 0.2; i=$((i+1)); done; `
+  + `else `
+  + `$S nohup "$TSD" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & echo $! >"$D/tailscaled.pid"; fi; fi; `
   + `i=0; while [ $i -lt 50 ]; do [ -S "$SOCK" ] && exit 0; sleep 0.2; i=$((i+1)); done; `
   + `echo "tailscaled did not start: $(tail -c 400 "$D/tailscaled.log" 2>/dev/null)" >&2; exit 1`;
 
@@ -150,7 +171,7 @@ export const TAILNET_DAEMON_COMMAND = TAILNET_FIND_BINARIES
 export function tailnetUpCommand(hostname: string, tags: string[], ssh = false): string {
   return TAILNET_FIND_BINARIES
     + `chmod 600 "$D/authkey" 2>/dev/null; `
-    + `"$TS" --socket="$SOCK" up --reset --auth-key=file:"$D/authkey" --hostname=${q(hostname)}`
+    + `$TSC --socket="$SOCK" up --reset --auth-key=file:"$D/authkey" --hostname=${q(hostname)}`
     + `${tags.length ? ` --advertise-tags=${q(tags.join(","))}` : ""}${ssh ? " --ssh" : ""} --accept-dns=false --timeout=60s >"$D/up.log" 2>&1; rc=$?; `
     + `rm -f "$D/authkey"; [ $rc -eq 0 ] || tail -c 600 "$D/up.log" >&2; exit $rc`;
 }
@@ -179,9 +200,9 @@ export function tailnetForwarderCommand(host: string, port: number): string {
  * the forwarder starts again.
  */
 export const TAILNET_RESTART_COMMAND = TAILNET_FIND_BINARIES
-  + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then timeout 5 "$TS" --socket="$SOCK" logout >/dev/null 2>&1 || true; fi; `
-  + `for p in fwd tailscaled; do if alive "$D/$p.pid"; then P=$(cat "$D/$p.pid"); kill "$P" 2>/dev/null; i=0; `
-  + `while kill -0 "$P" 2>/dev/null && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; kill -9 "$P" 2>/dev/null; fi; rm -f "$D/$p.pid"; done; `
+  + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then timeout 5 $TSC --socket="$SOCK" logout >/dev/null 2>&1 || true; fi; `
+  + `for p in fwd tailscaled; do K=kill; [ $p = tailscaled ] && K=$KILLTS; if alive "$D/$p.pid"; then P=$(cat "$D/$p.pid"); $K "$P" 2>/dev/null; i=0; `
+  + `while [ -d "/proc/$P" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; $K -9 "$P" 2>/dev/null; fi; rm -f "$D/$p.pid"; done; `
   + `rm -f "$SOCK" "$D/fwd.target" "$D/authkey"; true`;
 
 /** Stop the forwarder only (its tunnel works but it does not relay): it is started again. */
@@ -190,8 +211,8 @@ export const TAILNET_FORWARDER_STOP_COMMAND = TAILNET_FIND_BINARIES
 
 /** Leave the tailnet (computer reset or deleted): best effort. */
 export const TAILNET_LOGOUT_COMMAND = TAILNET_FIND_BINARIES
-  + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then timeout 15 "$TS" --socket="$SOCK" logout >/dev/null 2>&1 || true; fi; `
-  + `for p in fwd tailscaled; do alive "$D/$p.pid" && kill "$(cat "$D/$p.pid")" 2>/dev/null; done; rm -f "$D/authkey"; true`;
+  + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then timeout 15 $TSC --socket="$SOCK" logout >/dev/null 2>&1 || true; fi; `
+  + `alive "$D/fwd.pid" && kill "$(cat "$D/fwd.pid")" 2>/dev/null; alive "$D/tailscaled.pid" && $KILLTS "$(cat "$D/tailscaled.pid")" 2>/dev/null; rm -f "$D/authkey"; true`;
 
 /**
  * The forwarder, run with node in the VM (no dependencies).
@@ -347,6 +368,8 @@ interface Inspection {
   tunv?: boolean;
   /** What the full tunnel's last up / block left ("full", "block"; undefined: none, or taken down). */
   fullmode?: string;
+  /** uid exemption: tailscaled runs as the network user (undefined: no network user, or no tailscaled). */
+  tsuser?: boolean;
   status?: TailscaleStatusJson;
 }
 
@@ -386,6 +409,7 @@ export function parseInspection(stdout: string): Inspection {
     ...(kv.fwdv2 !== undefined ? { fwdv2: kv.fwdv2 === "1" } : {}),
     ...(kv.tunv !== undefined ? { tunv: kv.tunv === "1" } : {}),
     ...(kv.fullmode ? { fullmode: kv.fullmode } : {}),
+    ...(kv.tsuser !== undefined ? { tsuser: kv.tsuser === "1" } : {}),
     ...(status ? { status } : {}),
   };
 }
@@ -551,7 +575,12 @@ export class TailnetEgress {
   /** What the last look found of each computer's full tunnel: left by up / block (fullmode), script current (tunv). */
   private readonly tunnelSeen = new Map<string, { fullmode: boolean; tunv?: boolean }>();
   /** The last end-to-end verification of each full tunnel (exit address through it = through the proxy). */
-  private readonly verified = new Map<string, { at: number; exitIp?: string; directIp?: string }>();
+  private readonly verified = new Map<string, { at: number; target: string; exitIp?: string; directIp?: string }>();
+  /** The last check of what a blocked / direct machine goes out from (after the policy was applied). */
+  private readonly applied = new Map<string, { at: number; state: EgressTunnelStatus["state"]; target: string; ip?: string }>();
+  /** Computers blocked (or found tunnelled) before anything ran on them, since they last started. */
+  private readonly failClosedDone = new Map<string, number>();
+  private readonly failClosedInflight = new Map<string, Promise<{ state: "blocked" | "tunnel" | "direct" | "skipped" | "off"; error?: string }>>();
   /** Computers the full tunnel was set up on (when there is no shared state file). */
   private readonly tunnelUsedHere = new Set<string>();
 
@@ -608,7 +637,9 @@ export class TailnetEgress {
   invalidate(computerId?: string, o: { restored?: boolean } = {}): void {
     if (computerId) {
       this.cache.delete(computerId);
+      this.applied.delete(computerId);
       const at = this.now();
+      this.failClosedDone.delete(computerId);
       if (o.restored) this.restored.set(computerId, at);
       // every process forgets its healthy check too (the VM went, or came back from a snapshot)
       const file = this.stateFile();
@@ -730,6 +761,8 @@ export class TailnetEgress {
    */
   async tunnelDown(host: TailnetHost, computerId: string): Promise<{ ok: boolean; error?: string }> {
     this.verified.delete(computerId);
+    this.applied.delete(computerId);
+    this.failClosedDone.delete(computerId);
     this.cache.delete(computerId);
     const r = await host.exec(EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, { timeoutMs: 60_000 }).catch((err) => ({ exitCode: 1, stdout: "", stderr: (err as Error).message }));
     if (r.exitCode === 0) this.tunnelSeen.set(computerId, { fullmode: false });
@@ -740,38 +773,41 @@ export class TailnetEgress {
    * After a check: the full tunnel as the computer's mode and failure policy want it now (full
    * mode), a leftover taken down (browser mode), and the egress state in the status. Browser-only
    * egress with the default policy and nothing left over: the status as it was. Never throws.
+   * The state reported is what the machine was seen doing after the change (verified), not only
+   * what was asked of it.
    */
   private async withTunnel(host: TailnetHost, ref: TailnetEgressRef, status: TailnetStatus): Promise<TailnetStatus> {
     const mode: EgressMode = ref.mode === "full" ? "full" : "browser";
     const leftover = this.tunnelSeen.get(ref.computerId)?.fullmode === true;
     if (mode === "browser" && !ref.failurePolicy && !leftover) return status;
     try {
-      const tunnel = await this.applyTunnel(host, ref, status, mode, leftover);
-      return tunnel ? { ...status, tunnel } : status;
+      const out = await this.applyTunnel(host, ref, status, mode, leftover);
+      return out.tunnel ? { ...out.status, tunnel: out.tunnel } : out.status;
     } catch (err) {
       const checkedAt = new Date(this.now()).toISOString();
       return { ...status, tunnel: { mode, failurePolicy: refFailurePolicy(ref), state: "off", checkedAt, error: (err as Error).message ?? String(err) } };
     }
   }
 
-  private async applyTunnel(host: TailnetHost, ref: TailnetEgressRef, status: TailnetStatus, mode: EgressMode, leftover: boolean): Promise<EgressTunnelStatus | undefined> {
+  private async applyTunnel(host: TailnetHost, ref: TailnetEgressRef, statusIn: TailnetStatus, mode: EgressMode, leftover: boolean): Promise<{ status: TailnetStatus; tunnel?: EgressTunnelStatus }> {
     const id = ref.computerId;
+    const target = checkKey(ref);
+    let status = statusIn;
     const policy = refFailurePolicy(ref);
     const checkedAt = new Date(this.now()).toISOString();
-    const reachable = status.tailnet === "up" && status.proxyReachable;
-    const want = desiredTunnel(mode, policy, reachable);
     const run = (command: string, timeoutMs: number) => host.exec(command, { timeoutMs });
     const why = (r: { stdout: string; stderr: string; exitCode: number }) => (r.stderr || r.stdout).trim().slice(-400) || `exit ${r.exitCode}`;
     const base = { mode, failurePolicy: policy, checkedAt };
     if (mode === "browser") {
+      const want = desiredTunnel(mode, policy, status.tailnet === "up" && status.proxyReachable);
       // switched back from full mode: nothing of the tunnel stays
       if (leftover) {
         const r = await run(egressTunnelCommand("down"), 60_000);
         if (r.exitCode === 0) this.tunnelSeen.set(id, { fullmode: false });
         this.verified.delete(id);
-        if (r.exitCode !== 0 && ref.failurePolicy) return { ...base, state: want.state, error: `The old full tunnel could not be taken down: ${why(r)}` };
+        if (r.exitCode !== 0 && ref.failurePolicy) return { status, tunnel: { ...base, state: want.state, error: `The old full tunnel could not be taken down: ${why(r)}` } };
       }
-      return ref.failurePolicy ? { ...base, state: want.state } : undefined;
+      return { status, tunnel: ref.failurePolicy ? { ...base, state: want.state } : undefined };
     }
     if (this.tunnelSeen.get(id)?.tunv !== true) {
       await host.writeFile(EGRESS_TUNNEL_SCRIPT_FILE, enc(EGRESS_TUNNEL_SCRIPT));
@@ -779,37 +815,78 @@ export class TailnetEgress {
     }
     const look = async () => parseTunnelInspection((await run(egressTunnelCommand("inspect"), 30_000)).stdout);
     let t = await look();
-    if (!t.root) return { ...base, state: "off", error: "The full tunnel needs root in the VM (its commands run as another user, and sudo -n is not allowed)" };
-    if (!t.tools && want.action !== "down") {
+    const done = (tunnel: EgressTunnelStatus) => ({ status, tunnel: { ...tunnel, ...(t.method ? { exemption: t.method } : {}) } });
+    if (!t.root) return done({ ...base, state: "off", error: "The full tunnel needs root in the VM (its commands run as another user, and sudo -n is not allowed)" });
+    let want = desiredTunnel(mode, policy, status.tailnet === "up" && status.proxyReachable);
+    if (want.action !== "down" && !(want.action === "up" ? t.tools : t.blockTools)) {
       this.opts.onProgress?.(`Installing the egress tunnel of computer "${id}" (${t.missing.join(", ")})…`);
       const r = await run(EGRESS_TUNNEL_INSTALL_COMMAND, 300_000);
-      if (r.exitCode !== 0) return { ...base, state: "off", error: `The full tunnel could not be installed: ${why(r)}` };
+      if (r.exitCode !== 0) return done({ ...base, state: "off", error: `The full tunnel could not be installed: ${why(r)}` });
       t = await look();
     }
+    // the uid exemption (no net_cls here): a tailscaled that does not run as the network user is
+    // restarted as that user, and the proxy looked at again (at most once per check)
+    let restartedTailnet = false;
+    const restartTailnetIfNeeded = async () => {
+      if (restartedTailnet || !tunnelNeedsTailnetRestart(t)) return;
+      restartedTailnet = true;
+      this.opts.onProgress?.(`Computer "${id}": tailscaled starts again as the network user ${EGRESS_NET_USER} (this VM exempts the tailnet by uid)…`);
+      await run(TAILNET_RESTART_COMMAND, 60_000).catch(() => undefined);
+      status = await this.ensureNow(host, ref);
+      want = desiredTunnel(mode, policy, status.tailnet === "up" && status.proxyReachable);
+      t = await look();
+    };
+    await restartTailnetIfNeeded();
     const exitOf = () => {
       const v = this.verified.get(id);
       return v?.directIp ? { directIp: v.directIp } : {};
     };
-    // the proxy does not answer (or the tunnel cannot carry traffic): the failure policy
-    const failed = async (error?: string): Promise<EgressTunnelStatus> => {
+    // after a change (or once in a while), what an ordinary process of the VM goes out from
+    const probeEgress = async (state: EgressTunnelStatus["state"], changed: boolean): Promise<{ ip?: string; checked: boolean }> => {
+      const seen = this.applied.get(id);
+      if (!changed && seen && seen.state === state && seen.target === target && this.now() - seen.at < EGRESS_VERIFY_TTL_MS) return { ip: seen.ip, checked: false };
+      const ip = parseEgressProbe((await run(egressTunnelCommand("egress"), 30_000).catch(() => ({ stdout: "" }))).stdout);
+      this.applied.set(id, { state, target, at: this.now(), ...(ip ? { ip } : {}) });
+      return { ip, checked: true };
+    };
+    // the proxy does not answer (or the tunnel cannot carry traffic): the failure policy, applied and checked
+    const failed = async (error?: string): Promise<{ status: TailnetStatus; tunnel: EgressTunnelStatus }> => {
       const state: EgressTunnelStatus["state"] = policy === "direct" ? "direct-fallback" : policy === "pause" ? "paused" : "blocked";
       const keep = { ...exitOf() };
       this.verified.delete(id);
       if (policy === "direct") {
+        let changed = false;
         if (tunnelPresent(t)) {
           const r = await run(egressTunnelCommand("down"), 60_000);
-          if (r.exitCode !== 0) return { ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}the tunnel could not be taken down: ${why(r)}` };
+          if (r.exitCode !== 0) return done({ ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}the tunnel could not be taken down: ${why(r)}` });
           this.tunnelSeen.set(id, { fullmode: false, tunv: true });
+          t = await look();
+          changed = true;
         }
-        return { ...base, state, ...keep, ...(error ? { error } : {}) };
+        if (tunnelPresent(t) && (t.rulesOk || t.route !== "none")) {
+          return done({ ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}the tunnel's routes are still there after taking it down` });
+        }
+        const seen = await probeEgress(state, changed);
+        return done({ ...base, state, ...keep, ...(seen.ip ? { exitIp: seen.ip } : {}), ...(error ? { error } : {}) });
       }
+      let changed = false;
       if (!tunnelHealthy(t, "block")) {
         const r = await run(egressTunnelCommand("block"), 90_000);
-        if (r.exitCode !== 0) return { ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}the machine could not be blocked: ${why(r)}` };
+        if (r.exitCode !== 0) return done({ ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}the machine could not be blocked: ${why(r)}` });
         this.markTunnelUsed(id);
         this.tunnelSeen.set(id, { fullmode: true, tunv: true });
+        t = await look();
+        changed = true;
+        await restartTailnetIfNeeded();
       } else if (tunnelNeedsExempt(t)) await run(egressTunnelCommand("exempt"), 30_000);
-      return { ...base, state, ...keep, ...(error ? { error } : {}) };
+      if (t.route !== "block" || !t.rulesOk) {
+        return done({ ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}the blocking routes are not in place (table ${EGRESS_TUNNEL_TABLE}: ${t.route}, rules ${t.rules})` });
+      }
+      const seen = await probeEgress(state, changed);
+      if (seen.ip) {
+        return done({ ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}blocked, but the machine still goes out from ${seen.ip}` });
+      }
+      return done({ ...base, state, ...keep, ...(error ? { error } : {}) });
     };
     if (want.action !== "up") return failed();
     // the proxy answers: all traffic through it
@@ -824,10 +901,13 @@ export class TailnetEgress {
       this.markTunnelUsed(id);
       this.tunnelSeen.set(id, { fullmode: true, tunv: true });
       changed = true;
+      t = await look().catch(() => t);
+      await restartTailnetIfNeeded();
+      if (!(status.tailnet === "up" && status.proxyReachable)) return failed(status.error ?? "The proxy does not answer since tailscaled started again");
     } else if (tunnelNeedsExempt(t)) await run(egressTunnelCommand("exempt"), 30_000);
     const last = this.verified.get(id);
-    if (!changed && last && this.now() - last.at < EGRESS_VERIFY_TTL_MS) {
-      return { ...base, state: "active", ...(last.exitIp ? { exitIp: last.exitIp } : {}), ...(last.directIp ? { directIp: last.directIp } : {}), verifiedAt: new Date(last.at).toISOString() };
+    if (!changed && last && last.target === target && this.now() - last.at < EGRESS_VERIFY_TTL_MS) {
+      return done({ ...base, state: "active", ...(last.exitIp ? { exitIp: last.exitIp } : {}), ...(last.directIp ? { directIp: last.directIp } : {}), verifiedAt: new Date(last.at).toISOString() });
     }
     // end to end: right after the switch a few connections may still go out directly (seen live),
     // so "active" only once the address seen through the tunnel is the proxy's (or at least not the provider's)
@@ -838,21 +918,76 @@ export class TailnetEgress {
       if (i < 2) await sleep(this.opts.tunnelRetryMs ?? 1_500);
     }
     const directIp = ips.direct ? { directIp: ips.direct } : {};
+    const withDirect = (out: { status: TailnetStatus; tunnel: EgressTunnelStatus }) => ({ ...out, tunnel: { ...out.tunnel, ...directIp } });
     if (ips.tunnel && ips.direct && ips.tunnel === ips.direct) {
       t = await look().catch(() => t);
-      return { ...(await failed(`Traffic still goes out from the provider's address ${ips.direct} through the tunnel`)), ...directIp };
+      return withDirect(await failed(`Traffic still goes out from the provider's address ${ips.direct} through the tunnel`));
     }
     if (!ips.tunnel && ips.proxy) {
       t = await look().catch(() => t);
-      return { ...(await failed(`Nothing goes out through the tunnel (the proxy answers, as ${ips.proxy})`)), ...directIp };
+      return withDirect(await failed(`Nothing goes out through the tunnel (the proxy answers, as ${ips.proxy})`));
     }
     if (!ips.tunnel) {
       // the address service did not answer at all: the tunnel is up, its exit address not verified
-      return { ...base, state: "active", ...directIp, error: `The exit address could not be verified (${new URL(EGRESS_IP_URL).host} did not answer)` };
+      return done({ ...base, state: "active", ...directIp, error: `The exit address could not be verified (${new URL(EGRESS_IP_URL).host} did not answer)` });
     }
     const at = this.now();
-    this.verified.set(id, { at, exitIp: ips.tunnel, ...(ips.direct ? { directIp: ips.direct } : {}) });
-    return { ...base, state: "active", exitIp: ips.tunnel, ...directIp, verifiedAt: new Date(at).toISOString() };
+    this.verified.set(id, { at, target, exitIp: ips.tunnel, ...(ips.direct ? { directIp: ips.direct } : {}) });
+    return done({ ...base, state: "active", exitIp: ips.tunnel, ...directIp, verifiedAt: new Date(at).toISOString() });
+  }
+
+  /**
+   * Fail closed before anything runs on a computer with egressMode "full" and a "block" / "pause"
+   * policy (it started, resumed, or is used for the first time by this process): the blocking
+   * routes (`tunnel.sh block`: tailscaled and DNS stay exempt), unless its tunnel is already up or
+   * blocking (a memory snapshot wake brings it back). The tunnel itself comes up on the next
+   * ensure(). Policy "direct": nothing (it goes out directly until the tunnel is set up, and the
+   * result says so). Done once per computer per process until it starts again (invalidate with
+   * restored). Never throws.
+   */
+  failClosed(host: TailnetHost, ref: TailnetEgressRef): Promise<{ state: "blocked" | "tunnel" | "direct" | "skipped" | "off"; error?: string }> {
+    if (ref.mode !== "full") return Promise.resolve({ state: "skipped" });
+    if (refFailurePolicy(ref) === "direct") return Promise.resolve({ state: "direct" });
+    const id = ref.computerId;
+    const until = this.failClosedDone.get(id);
+    if (until !== undefined && this.now() < until) return Promise.resolve({ state: "skipped" });
+    const running = this.failClosedInflight.get(id);
+    if (running) return running;
+    const p = this.failClosedNow(host, ref).then((r) => {
+      // done: until the computer starts again; not possible (no root, install failed): looked at again in a minute
+      this.failClosedDone.set(id, r.state === "blocked" || r.state === "tunnel" ? Number.POSITIVE_INFINITY : this.now() + 60_000);
+      return r;
+    }).finally(() => this.failClosedInflight.delete(id));
+    this.failClosedInflight.set(id, p);
+    return p;
+  }
+
+  private async failClosedNow(host: TailnetHost, ref: TailnetEgressRef): Promise<{ state: "blocked" | "tunnel" | "off"; error?: string }> {
+    const id = ref.computerId;
+    const run = (command: string, timeoutMs: number) => host.exec(command, { timeoutMs });
+    const why = (r: { stdout: string; stderr: string; exitCode: number }) => (r.stderr || r.stdout).trim().slice(-400) || `exit ${r.exitCode}`;
+    try {
+      await host.writeFile(EGRESS_TUNNEL_SCRIPT_FILE, enc(EGRESS_TUNNEL_SCRIPT));
+      this.tunnelSeen.set(id, { fullmode: this.tunnelSeen.get(id)?.fullmode === true, tunv: true });
+      const look = async () => parseTunnelInspection((await run(egressTunnelCommand("inspect"), 30_000)).stdout);
+      let t = await look();
+      if (!t.root) return { state: "off", error: "The full tunnel needs root in the VM (its commands run as another user, and sudo -n is not allowed): the machine is NOT blocked" };
+      if (t.rulesOk && (t.route === "full" || t.route === "block")) return { state: "tunnel" };
+      if (!t.blockTools) {
+        this.opts.onProgress?.(`Installing the egress tunnel of computer "${id}" (${t.missing.join(", ")}); it is blocked right after…`);
+        const r = await run(EGRESS_TUNNEL_INSTALL_COMMAND, 300_000);
+        if (r.exitCode !== 0) return { state: "off", error: `The full tunnel could not be installed (the machine is NOT blocked): ${why(r)}` };
+        t = await look();
+      }
+      const r = await run(egressTunnelCommand("block"), 90_000);
+      if (r.exitCode !== 0) return { state: "off", error: `The machine could not be blocked: ${why(r)}` };
+      this.markTunnelUsed(id);
+      this.tunnelSeen.set(id, { fullmode: true, tunv: true });
+      this.opts.onProgress?.(`Computer "${id}": blocked until its egress proxy answers (failure policy ${refFailurePolicy(ref)})`);
+      return { state: "blocked" };
+    } catch (err) {
+      return { state: "off", error: (err as Error).message ?? String(err) };
+    }
   }
 
   /** The tunnel's state as it is in the VM, nothing changed (status for people and Polpo). */
@@ -863,20 +998,33 @@ export class TailnetEgress {
     const reachable = status.tailnet === "up" && status.proxyReachable;
     const base = { mode, failurePolicy: policy, checkedAt };
     if (mode === "browser") return { ...base, state: desiredTunnel(mode, policy, reachable).state };
-    if (ins.tunv === undefined) return { ...base, state: "off", error: "The full tunnel is not set up yet (on the next check, or the computer's next use)" };
+    if (ins.tunv === undefined) {
+      return policy === "direct"
+        ? { ...base, state: "direct-fallback", error: "The full tunnel is not set up yet: traffic goes out directly from the provider's address until it is (failure policy direct; on the next check, or the computer's next use)" }
+        : { ...base, state: "off", error: "The full tunnel is not set up yet and the machine is not blocked: traffic goes out directly until the next check" };
+    }
     let t: TunnelInspection;
     try {
       t = parseTunnelInspection((await host.exec(egressTunnelCommand("inspect"), { timeoutMs: 30_000 })).stdout);
     } catch (err) {
       return { ...base, state: "off", error: (err as Error).message };
     }
-    const state = observedTunnelState(t, mode, policy, reachable);
+    // what the machine does: a full route carries traffic as long as the forwarder answers, to
+    // whatever proxy it points at (after a proxy change: the old one until the next check)
+    const state = observedTunnelState(t, mode, policy, ins.probe === true);
+    const wantTarget = `${ref.proxyHost}:${ref.proxyPort}`;
     const v = this.verified.get(ref.computerId);
+    const verifiedHere = v && v.target === checkKey(ref);
+    const pending = desiredTunnel(mode, policy, reachable).state;
+    let error: string | undefined;
+    if (state === "active" && ins.target && ins.target !== wantTarget) error = `Traffic still goes out via the previous proxy ${ins.target}: it switches to ${wantTarget} on the next check`;
+    else if (state === "off") error = "The full tunnel is not set up and the machine is not blocked: traffic goes out directly until the next check";
+    else if (state !== pending) error = `The machine is ${state} now; ${pending} (failure policy ${policy}) is applied on the next check`;
     return {
-      ...base, state,
-      ...(state === "active" && v?.exitIp ? { exitIp: v.exitIp, verifiedAt: new Date(v.at).toISOString() } : {}),
+      ...base, state, ...(t.method ? { exemption: t.method } : {}),
+      ...(state === "active" && verifiedHere && v?.exitIp && !error ? { exitIp: v.exitIp, verifiedAt: new Date(v.at).toISOString() } : {}),
       ...(v?.directIp ? { directIp: v.directIp } : {}),
-      ...(state === "off" ? { error: "The full tunnel is not set up (it is on the next check)" } : {}),
+      ...(error ? { error } : {}),
     };
   }
 
@@ -928,6 +1076,9 @@ export class TailnetEgress {
       // process that woke it), or only when the proxy does not answer through it (task runners)
       const restartRestored = restored && (this.restoredRestart() === "always" || !answers(ins));
       let stale = ins.daemon && restartRestored ? "the computer was restored from a memory snapshot" : undefined;
+      // the full tunnel exempts the tailnet by uid here (no net_cls): a tailscaled running as anyone
+      // but the network user has no network once the tunnel is there
+      if (!stale && ins.daemon && ins.tsuser === false) stale = `tailscaled must run as the network user ${EGRESS_NET_USER} (the full tunnel exempts the tailnet's own traffic by uid on this VM)`;
       if (!stale && ins.daemon && !answers(ins)) stale = tailnetStaleReason(ins.status);
       // steady state: everything runs and the proxy answers end to end
       if (!stale && ins.daemon && ins.forwarder && ins.target === target && answers(ins) && ins.status?.BackendState === "Running") {
@@ -1023,8 +1174,12 @@ export const tailnetEgress = new TailnetEgress();
  * tailnet has removed. Forget its last check, mark it restored (a tailscaled found alive is
  * restarted and joins again) and, when it goes out through the tailnet, bring the tailnet up in
  * the background (the browser waits for it anyway on its next use).
+ *
+ * egressMode "full" with a "block" / "pause" policy fails closed first: the returned promise ends
+ * once the machine is blocked (or found tunnelled), so the computer manager hands the machine out
+ * (exec, runs, harnesses) only after that. Bounded by FAIL_CLOSED_DEADLINE_MS; never throws.
  */
-export function onComputerStarted(computer: { id: string; kind: string; egress?: string }, host: TailnetHost): void {
+export async function onComputerStarted(computer: { id: string; kind: string; egress?: string }, host: TailnetHost, log?: (message: string) => void): Promise<void> {
   tailnetEgress.invalidate(computer.id, { restored: true });
   const egress = computer.egress ? egressFor?.(computer) : undefined;
   if (!egress?.tailnet) {
@@ -1032,5 +1187,32 @@ export function onComputerStarted(computer: { id: string; kind: string; egress?:
     if (tailnetEgress.tunnelUsed(computer.id)) void tailnetEgress.tunnelDown(host, computer.id).catch(() => undefined);
     return;
   }
+  await failClosedWithin(computer.id, host, egress.tailnet, log);
   void tailnetEgress.ensure(host, egress.tailnet).catch(() => undefined);
+}
+
+/** How long a start waits for the machine to be blocked (installing iproute2 / nftables included). */
+export const FAIL_CLOSED_DEADLINE_MS = 330_000;
+
+async function failClosedWithin(computerId: string, host: TailnetHost, ref: TailnetEgressRef, log?: (message: string) => void): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<{ state: "off"; error: string }>((resolve) => {
+    timer = setTimeout(() => resolve({ state: "off", error: `not blocked within ${Math.round(FAIL_CLOSED_DEADLINE_MS / 1000)} s` }), FAIL_CLOSED_DEADLINE_MS);
+    timer.unref?.();
+  });
+  const r = await Promise.race([tailnetEgress.failClosed(host, ref), deadline]).catch((err) => ({ state: "off" as const, error: (err as Error).message }));
+  if (timer) clearTimeout(timer);
+  if (r.state === "direct") log?.(`Computer "${computerId}": its traffic goes out directly from the provider's address until the full tunnel is set up (failure policy direct)`);
+  else if (r.state === "off") log?.(`Computer "${computerId}": it could not be blocked before use (failure policy ${refFailurePolicy(ref)})${r.error ? `: ${r.error}` : ""}`);
+}
+
+/**
+ * A computer about to be used that was already running (not started by this process): with
+ * egressMode "full" and a "block" / "pause" policy, blocked first unless its tunnel is already up
+ * or blocking (once per computer per process; tailnetEgress.failClosed). Never throws.
+ */
+export async function guardComputerEgress(computer: { id: string; kind: string; egress?: string }, host: TailnetHost, log?: (message: string) => void): Promise<void> {
+  const egress = computer.egress ? egressFor?.(computer) : undefined;
+  if (egress?.tailnet?.mode !== "full" || refFailurePolicy(egress.tailnet) === "direct") return;
+  await failClosedWithin(computer.id, host, egress.tailnet, log);
 }
