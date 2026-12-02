@@ -81,14 +81,14 @@ export function computerSshPolicyRule(computer: Pick<ComputerConfig, "ssh">, set
 export const SSH_INSPECT_COMMAND = TAILNET_FIND_BINARIES
   + `echo "user=$(id -un 2>/dev/null)"; `
   + `if [ -n "$TS" ] && [ -S "$SOCK" ] && alive "$D/tailscaled.pid"; then echo daemon=1; `
-  + `if "$TS" --socket="$SOCK" debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then echo ssh=1; else echo ssh=0; fi; `
-  + `echo ---status---; "$TS" --socket="$SOCK" status --json 2>/dev/null; else echo daemon=0; fi; true`;
+  + `if $TSC --socket="$SOCK" debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then echo ssh=1; else echo ssh=0; fi; `
+  + `echo ---status---; $TSC --socket="$SOCK" status --json 2>/dev/null; else echo daemon=0; fi; true`;
 
 /** Turn Tailscale SSH on or off on a running node. */
 export function sshSetCommand(on: boolean): string {
   return TAILNET_FIND_BINARIES
     + `[ -n "$TS" ] && [ -S "$SOCK" ] || { echo "tailscaled is not running" >&2; exit 3; }; `
-    + `"$TS" --socket="$SOCK" set --ssh=${on ? "true" : "false"} 2>&1 || exit 4`;
+    + `$TSC --socket="$SOCK" set --ssh=${on ? "true" : "false"} 2>&1 || exit 4`;
 }
 
 interface Inspected { user?: string; daemon: boolean; ssh: boolean; backend?: string; node?: string; dnsName?: string; ip?: string }

@@ -59,6 +59,11 @@ function isNotFound(err: unknown): boolean {
   return status === 404 || code === "NOT_FOUND";
 }
 
+/** API keys (projects) whose default runner image this process found missing, until when: the fallback is used at once (warned once an hour). */
+const missingDefaultImage = new Map<string, number>();
+/** Tests: forget which projects lack the default runner image. */
+export function resetDaytonaV2ImageFallback(): void { missingDefaultImage.clear(); }
+
 function isImageNotFound(err: unknown): boolean {
   const { code, message } = errorCode(err);
   return code === "IMAGE_NOT_FOUND" || /IMAGE_NOT_FOUND|image\b.*\bnot found/i.test(message);
@@ -154,28 +159,41 @@ export class DaytonaV2Adapter implements RemoteAdapter {
     const image = (typeof opts.image === "string" && opts.image.trim()) || instanceImage || DAYTONA_V2_RUNNER_IMAGE;
     const sandboxRegion = (typeof opts.region === "string" && opts.region.trim()) || region;
     let sandbox: Sandbox;
-    const createFrom = (name: string) => client.create(name, {
+    // a create's key belongs to that create: the fallback to the previous image needs its own (with
+    // the first one's key the API answered the first create's IMAGE_NOT_FOUND again: seen live)
+    const createFrom = (name: string, keySuffix = "") => client.create(name, {
       ...(spec.name ? { name: spec.name } : {}),
       labels: spec.labels,
       resources: daytonaV2Resources(spec.sandbox),
       lifecyclePolicy: daytonaV2Lifecycle(spec, maxTimeoutSeconds),
       ...(networkPolicy ? { networkPolicy } : {}),
       ...(sandboxRegion ? { region: sandboxRegion } : {}),
-      ...(spec.idempotencyKey ? { idempotencyKey: spec.idempotencyKey } : {}),
+      ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}${keySuffix}` } : spec.name && keySuffix ? { idempotencyKey: `name:${spec.name}${keySuffix}:${Date.now()}` } : {}),
       waitSeconds: WAIT_SECONDS,
     });
+    let tried = image;
     try {
-      try {
-        sandbox = await createFrom(image);
-      } catch (err) {
-        // the default runner image of this release is not built in the project yet: the previous one
-        if (!isImageNotFound(err) || image !== DAYTONA_V2_RUNNER_IMAGE) throw err;
-        spec.onWarning?.(`Daytona v2 image "${image}" is not built in this project yet: using "${DAYTONA_V2_PREVIOUS_RUNNER_IMAGE}" (build it with \`node scripts/build-sandbox-images.mjs --provider daytona-v2\`)`);
-        sandbox = await createFrom(DAYTONA_V2_PREVIOUS_RUNNER_IMAGE);
+      // the default runner image is known missing in this project (this process saw it): straight to the previous one
+      if (image === DAYTONA_V2_RUNNER_IMAGE && (missingDefaultImage.get(this.cached?.key ?? "") ?? 0) > Date.now()) {
+        tried = DAYTONA_V2_PREVIOUS_RUNNER_IMAGE;
+        sandbox = await createFrom(DAYTONA_V2_PREVIOUS_RUNNER_IMAGE, `:${DAYTONA_V2_PREVIOUS_RUNNER_IMAGE}`);
+      } else {
+        try {
+          sandbox = await createFrom(image);
+        } catch (err) {
+          // the default runner image of this release is not built in the project yet: the previous one
+          // (its missing tools — tun2socks, nftables for the full tunnel — are installed on first use)
+          if (!isImageNotFound(err) || image !== DAYTONA_V2_RUNNER_IMAGE) throw err;
+          missingDefaultImage.set(this.cached?.key ?? "", Date.now() + 3_600_000);
+          spec.onWarning?.(`Daytona v2 image "${image}" is not built in this project yet: using "${DAYTONA_V2_PREVIOUS_RUNNER_IMAGE}" (what it lacks is installed on first use; build the new one with \`node scripts/build-sandbox-images.mjs --provider daytona-v2\`)`);
+          tried = DAYTONA_V2_PREVIOUS_RUNNER_IMAGE;
+          sandbox = await createFrom(DAYTONA_V2_PREVIOUS_RUNNER_IMAGE, `:${DAYTONA_V2_PREVIOUS_RUNNER_IMAGE}`);
+        }
       }
     } catch (err) {
       if (isImageNotFound(err)) {
-        throw new Error(`Daytona v2 image "${image}" not found in this project. Build it with \`node scripts/build-sandbox-images.mjs --provider daytona-v2\`, or set providers.daytona.image to an image of the project (Settings → Sandbox). (${errorCode(err).message})`);
+        const both = tried !== image ? ` (nor the previous runner image "${tried}")` : "";
+        throw new Error(`Daytona v2 image "${image}" not found in this project${both}. Build it with \`node scripts/build-sandbox-images.mjs --provider daytona-v2\`, or set providers.daytona.image to an image of the project (Settings → Sandbox). (${errorCode(err).message})`);
       }
       throw err;
     }

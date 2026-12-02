@@ -33,7 +33,7 @@ import {
 import { acquireFileLock } from "./file-lock.js";
 import { instanceLabel } from "./pool.js";
 import { remoteAdapter, snapshotFailed, type Hibernation, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteVmSummary } from "./remote-adapters.js";
-import { onComputerStarted, tailnetEgress, type TailnetHost, type TailnetStatus } from "./tailnet-egress.js";
+import { guardComputerEgress, onComputerStarted, tailnetEgress, type TailnetHost, type TailnetStatus } from "./tailnet-egress.js";
 import { describeTunnel, type EgressTunnelStatus } from "./egress-tunnel.js";
 import { onComputerSshStarted } from "./computer-ssh.js";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
@@ -526,7 +526,8 @@ export class ComputerManager {
         }
         await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: this.iso(), ...(found.createdAt ? { createdAt: found.createdAt } : {}) });
         // started or resumed: its tailnet daemons may be gone (checked again, brought up in the background)
-        if (!wasRunning) this.started(c, driver);
+        if (!wasRunning) await this.started(c, driver);
+        else await this.guarded(c, driver);
         return driver;
       }
       // none: first use, or its machine was deleted outside Polpo (the state still knew one)
@@ -536,7 +537,7 @@ export class ComputerManager {
       const now = this.iso();
       await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: now, createdAt: now, notice: lost ? RECREATED_NOTICE : undefined });
       if (lost) this.recreated(c, onWarning);
-      this.started(c, driver);
+      await this.started(c, driver);
       return driver;
     } catch (err) {
       if (!(err instanceof ComputerDeletedError)) await this.setStatus(c, "error", { lastError: (err as Error).message ?? String(err) }).catch(() => undefined);
@@ -610,7 +611,8 @@ export class ComputerManager {
       const fresh = before?.status !== "running" || before.remoteId !== driver.remoteId;
       const timeoutAt = fresh || !before?.timeoutAt ? (await h.machine(driver.remoteId).catch(() => undefined))?.timeoutAt : before.timeoutAt;
       await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: this.iso(), ...(timeoutAt ? { timeoutAt } : {}) });
-      if (fresh) this.started(c, driver);
+      if (fresh) await this.started(c, driver);
+      else await this.guarded(c, driver);
       return driver;
     }
     // a VM of this computer that failed goes (its snapshots stay); one in another state (not seen
@@ -676,7 +678,7 @@ export class ComputerManager {
       this.bump(c.id);
       if (notice) this.notify(c, "warn", notice);
       // its tailnet daemons came back with the memory: checked again (brought up when they did not)
-      this.started(c, driver);
+      await this.started(c, driver);
       // older snapshots go only now that a VM runs from this one
       await this.pruneSnapshots(c, h, cand.id).catch((err) => this.notify(c, "warn", `Could not delete old snapshots: ${(err as Error).message}`));
       return driver;
@@ -691,7 +693,7 @@ export class ComputerManager {
     this.bump(c.id);
     if (o.deleted) this.recreated(c, o.onWarning);
     else if (notice) this.notify(c, "warn", notice);
-    this.started(c, driver);
+    await this.started(c, driver);
     return driver;
   }
 
@@ -880,10 +882,20 @@ export class ComputerManager {
     });
   }
 
-  /** After a start, resume or create (tests replace it). */
-  started(c: ComputerConfig, driver: RemoteDriver): void {
-    try { onComputerStarted(c, driverHost(driver)); } catch { /* never changes the start */ }
+  /**
+   * After a start, resume or create (tests replace it). A computer with egressMode "full" and a
+   * "block" / "pause" policy is blocked before this returns (fail closed: nothing Polpo runs on it
+   * goes out before the tunnel is up); the tailnet then comes up in the background.
+   */
+  async started(c: ComputerConfig, driver: RemoteDriver): Promise<void> {
+    const log = (message: string) => this.notify(c, "warn", message);
+    try { await onComputerStarted(c, driverHost(driver), log); } catch { /* never changes the start */ }
     try { onComputerSshStarted(c, driverHost(driver)); } catch { /* never changes the start */ }
+  }
+
+  /** A machine found running (started elsewhere, or before this process): its egress fails closed before use too. */
+  private async guarded(c: ComputerConfig, driver: RemoteDriver): Promise<void> {
+    try { await guardComputerEgress(c, driverHost(driver), (message) => this.notify(c, "warn", message)); } catch { /* never changes the use */ }
   }
 
   /**

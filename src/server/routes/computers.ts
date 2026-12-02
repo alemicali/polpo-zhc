@@ -52,14 +52,14 @@
  */
 import { Hono, type Context } from "hono";
 import {
-  ComputerConfigError, HOST_COMPUTER, HOST_COMPUTER_ID, agentEgressName, computerEgressMode, computerEgressProblem, computerUsers, effectiveEgressFailurePolicy, isRemoteComputer, parseComputer,
+  ComputerConfigError, HOST_COMPUTER, HOST_COMPUTER_ID, agentEgressName, computerEgressMode, computerEgressProblem, computerUsers, effectiveEgressFailurePolicy, isRemoteComputer, parseComputer, tailnetEgressFor,
   type AgentConfig, type ComputerConfig, type ComputerLoad, type EffectiveSandbox, type PolpoEventMap, type PolpoSettings, type Task,
 } from "@polpo-ai/core";
 import { computerDesktopSize, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
 import type { HarnessSessionView } from "../../harness/control.js";
 import { ComputerDeletedError, ComputerResetIncompleteError, computerEgressStatus, computerEgressSummary, driverHost, type ComputerEgressSummary, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
 import { computerChangeNote, computerNetworkProblem } from "../../sandbox/manager.js";
-import { tailnetEgress } from "../../sandbox/tailnet-egress.js";
+import { guardComputerEgress, tailnetEgress } from "../../sandbox/tailnet-egress.js";
 import { SandboxNetworkConfigError } from "../../sandbox/remote-adapters.js";
 import { desktopUnsupported, type ComputerDesktops, type DesktopStatus } from "../../sandbox/desktop.js";
 import { ComputerControlError, type ComputerControlView } from "../../sandbox/computer-control.js";
@@ -397,7 +397,14 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     if (isRemoteComputer(next) && current.egressMode === "full" && (next.egressMode !== "full" || !next.egress)) {
       void deps.manager().whenRunning(next, (d) => tailnetEgress.tunnelDown(driverHost(d), id)).catch(() => undefined);
     }
-    if (current.egressMode !== next.egressMode || current.egressFailurePolicy !== next.egressFailurePolicy || current.egress !== next.egress) tailnetEgress.invalidate(id);
+    const egressChanged = current.egressMode !== next.egressMode || current.egressFailurePolicy !== next.egressFailurePolicy || current.egress !== next.egress;
+    if (egressChanged) tailnetEgress.invalidate(id);
+    // full mode (or a block / pause policy) on a running VM: applied now, not at the next check (a
+    // proxy change restarts the forwarder; blocked / direct / active is put in place and verified)
+    const ref = egressChanged && isRemoteComputer(next) ? tailnetEgressFor(next, deps.settings(), deps.instance?.())?.tailnet : undefined;
+    if (ref && (ref.mode === "full" || (ref.failurePolicy && ref.failurePolicy !== "direct"))) {
+      void deps.manager().whenRunning(next, (d) => tailnetEgress.ensure(driverHost(d), ref, { force: true })).catch(() => undefined);
+    }
     // image and size are fixed when the machine is created; the network too, except on Daytona
     // v2, where the rule is applied again whenever its VM starts or wakes
     const fixed = ["image", "snapshot", "template", "imageRef", "resources", "network"].filter((k) => JSON.stringify((current as unknown as Record<string, unknown>)[k]) !== JSON.stringify((next as unknown as Record<string, unknown>)[k]));
@@ -612,7 +619,8 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     } catch (err) {
       return operationError(c, `Reaching the machine of computer "${computer.id}"`, err);
     }
-    if (running) return running;
+    // a machine this process has not looked at yet (full mode, block / pause): blocked before the command runs
+    if (running) { await guardComputerEgress(computer, driverHost(running)).catch(() => undefined); return running; }
     const status = manager.live(computer.id).status;
     if (status === "missing" || status === "deleted") {
       return fail(c, 409, `Computer "${computer.id}" has no machine (${status}): there is nothing to look at until it is used or started`, "NOT_RUNNING");
