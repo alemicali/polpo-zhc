@@ -42,6 +42,8 @@ export interface AgentDetailState {
   taskStats: TaskStats;
   /** All tasks assigned to this agent, sorted (active first) */
   sortedTasks: Task[];
+  /** The agent's tasks are still loading (first fetch). */
+  tasksLoading: boolean;
   /** Skill pool map (name -> info) */
   skillPool: Map<string, SkillInfo>;
   /** Vault entries for this agent */

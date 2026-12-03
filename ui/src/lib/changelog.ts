@@ -32,6 +32,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-agent-performance-profiles",
+    date: "2026-12-03",
+    kind: "improved",
+    title: "Pagina dell'agente: performance con grafico a ciambella e profili del motore",
+    summary: "Le performance di un agente ora si leggono a colpo d'occhio: un grafico a ciambella di come sono finiti i suoi task, con percentuali e spiegazioni. E una nuova scheda mostra i profili del motore che l'agente può usare.",
+    body: [
+      "- **Performance a colpo d'occhio**: nella colonna a sinistra un grafico a ciambella mostra quanti task sono finiti, falliti, annullati, in corso o in coda, con il numero e la percentuale di ciascuno. Sotto, il tasso di successo spiegato (finiti ÷ finiti più falliti; gli annullati non contano).",
+      "- **Scheda Performance**: lo stesso grafico più grande, con una riga di spiegazione per ogni voce, il tasso di successo, il voto medio della revisione, il costo medio e la durata media di un task, e un grafico dei task finiti settimana per settimana (ultime 8 settimane). Funziona anche da telefono, dove la colonna a sinistra non c'è.",
+      "- **Scheda Profili del motore**: il motore su cui l'agente gira adesso (harness, gateway, modello, effort e come è stato scelto livello per livello), poi tutti i profili: prima quelli che usa (il suo predefinito, quelli dei suoi task aperti o già eseguiti), poi gli altri che può scegliere. Per ognuno: se può girare per questo agente, i computer preferiti confrontati con i suoi, quanti suoi task aperti lo usano, e il pulsante «Imposta come predefinito». Il link porta a Impostazioni → Motori.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli agenti", to: "/agents" },
+  },
+  {
     id: "2026-12-03-broken-computers-kill-cascade",
     date: "2026-12-03",
     kind: "fixed",

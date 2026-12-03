@@ -26,6 +26,8 @@ import {
   Monitor,
   FlaskConical,
   FlaskRound,
+  PieChart,
+  Route,
 } from "lucide-react";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelWithEngine } from "@/components/shared/model-with-engine";
@@ -40,7 +42,7 @@ import { cn } from "@/lib/utils";
 import { AgentHeroCard } from "@/components/agents/agent-hero-card";
 import { AgentSocialsCard } from "@/components/agents/agent-socials-card";
 import { AgentHierarchyCard } from "@/components/agents/agent-hierarchy-card";
-import { AgentPerformanceCard } from "@/components/agents/agent-performance-card";
+import { AgentPerformanceCard, AgentPerformanceTab } from "@/components/agents/agent-performance";
 
 // Content area
 import { LiveActivity } from "@/components/agents/live-activity";
@@ -61,6 +63,7 @@ import { AgentMemoryTab } from "@/components/agents/agent-memory-tab";
 import { AgentVersionsTab, AgentVersionBadges } from "@/components/agents/agent-versions-tab";
 import { AgentTestsTab } from "@/components/agents/agent-tests-tab";
 import { AgentSuitesTab } from "@/components/agents/agent-suites-tab";
+import { AgentProfilesTab } from "@/components/agents/agent-profiles-tab";
 import { PageFill } from "@/components/layout/page-scroll";
 
 // ── Breadcrumb ──
@@ -194,6 +197,14 @@ function AgentDetailContent() {
         >
         <TabsList className="shrink-0">
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="performance">
+            <PieChart className="h-3.5 w-3.5 mr-1" />
+            Performance
+          </TabsTrigger>
+          <TabsTrigger value="profiles">
+            <Route className="h-3.5 w-3.5 mr-1" />
+            Engine profiles
+          </TabsTrigger>
           <TabsTrigger value="instructions">Instructions</TabsTrigger>
           <TabsTrigger value="tools">
             Tools & Skills
@@ -244,6 +255,14 @@ function AgentDetailContent() {
 
         <TabsContent value="overview" className="mt-2 min-w-0 flex-none">
           <AgentOverviewTab />
+        </TabsContent>
+
+        <TabsContent value="performance" className="mt-2 min-w-0 flex-none">
+          <AgentPerformanceTab />
+        </TabsContent>
+
+        <TabsContent value="profiles" className="mt-2 min-w-0 flex-none">
+          <AgentProfilesTab />
         </TabsContent>
 
         <TabsContent value="instructions" className="mt-2 min-w-0 flex-none">

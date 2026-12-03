@@ -42,7 +42,7 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
   const { processes, refetch: refetchProcesses } = useProcesses();
   const { skills: allSkills, refetch: refetchSkills } = useSkills();
   const { entries: vaultEntries, refetch: refetchVault } = useVaultEntries(agentName);
-  const { tasks: agentTasks, refetch: refetchTasks } = useTasks({ assignTo: agentName });
+  const { tasks: agentTasks, isLoading: tasksLoading, refetch: refetchTasks } = useTasks({ assignTo: agentName });
 
   const [refetch, isRefreshing] = useAsyncAction(async () => {
     await Promise.all([
@@ -145,6 +145,7 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
       manager,
       taskStats,
       sortedTasks,
+      tasksLoading,
       skillPool,
       vaultEntries,
       agentAllowedTools,
@@ -156,7 +157,7 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
     meta: { agentName },
   }), [
     agent, isLoading, isRefreshing, error, process, subordinates, manager,
-    taskStats, sortedTasks, skillPool, vaultEntries,
+    taskStats, sortedTasks, tasksLoading, skillPool, vaultEntries,
     agentAllowedTools, enabledCategories, teamInfo, refetch, refetchVault, agentName,
   ]);
 

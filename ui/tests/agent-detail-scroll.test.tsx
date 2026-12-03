@@ -46,7 +46,8 @@ vi.mock("../src/components/shared/model-with-engine", () => ({ AgentModelWithEng
 vi.mock("../src/components/shared/agent-avatar", () => ({ AgentAvatar: () => <span>avatar</span> }));
 vi.mock("../src/components/agents/agent-hero-card", () => ({ AgentHeroCard: () => <div>hero</div> }));
 vi.mock("../src/components/agents/agent-hierarchy-card", () => ({ AgentHierarchyCard: () => <div>hierarchy</div> }));
-vi.mock("../src/components/agents/agent-performance-card", () => ({ AgentPerformanceCard: () => <div>performance</div> }));
+vi.mock("../src/components/agents/agent-performance", () => ({ AgentPerformanceCard: () => <div>performance</div>, AgentPerformanceTab: () => <div>performance tab</div> }));
+vi.mock("../src/components/agents/agent-profiles-tab", () => ({ AgentProfilesTab: () => <div>profiles tab</div> }));
 vi.mock("../src/components/agents/live-activity", () => ({ LiveActivity: () => null }));
 for (const [path, name] of [
   ["agent-overview-tab", "AgentOverviewTab"], ["agent-tools-tab", "AgentToolsTab"], ["agent-credentials-tab", "AgentCredentialsTab"],
