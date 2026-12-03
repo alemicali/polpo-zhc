@@ -57,7 +57,7 @@ import { EngineGatewayDialog } from "./engine-gateway-dialog";
 import { EngineMigrations } from "./engine-migrations";
 
 /** The rows' grid: one column, two on wide screens (the agent page's connector rows). */
-const listClass = "grid grid-cols-1 gap-1.5 xl:grid-cols-2";
+const listClass = "space-y-1.5";
 const selectClass = "h-8 rounded-md border bg-transparent px-2 text-xs";
 
 type Editing<T> = { mode: "create" | "edit"; initial?: Partial<T> } | null;
