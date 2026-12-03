@@ -8,7 +8,7 @@
 import { Route } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ProfileLogos } from "@/components/shared/engine-logo";
-import { useEngineIndex } from "@/components/shared/engine-index";
+import { useEngineIndex } from "@/components/shared/engine-index-context";
 import { HARNESS_LABELS, profileBadgeInfo, type ProfileBadgeInfo } from "@/lib/engines";
 import { profileLogos } from "@/lib/engine-logos";
 import { cn } from "@/lib/utils";

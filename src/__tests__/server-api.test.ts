@@ -19,6 +19,8 @@ const POLPO_CONFIG = JSON.stringify({
 
 let tmpDir: string;
 let app: Hono;
+/** The suite drives one app from one client key within a minute, past the default 200/min: its own budget. */
+const API_RATE_LIMIT = 1_000;
 let orchestrator: Orchestrator;
 
 /**
@@ -60,7 +62,7 @@ beforeAll(async () => {
   sseBridge.start();
 
   // Create Hono app without API key auth
-  app = createApp(orchestrator, sseBridge);
+  app = createApp(orchestrator, sseBridge, { apiRateLimit: { maxReqs: API_RATE_LIMIT } });
 }, 30_000);
 
 afterAll(async () => {
@@ -87,7 +89,7 @@ describe("Health", () => {
     // its own client key: the other tests keep their budget
     const headers = { Origin: "http://127.0.0.1:5176", "X-Forwarded-For": "cors-rate-limit-test" };
     let res = await app.request("/api/v1/health", { headers });
-    for (let i = 0; i < 200 && res.status !== 429; i++) res = await app.request("/api/v1/health", { headers });
+    for (let i = 0; i < API_RATE_LIMIT && res.status !== 429; i++) res = await app.request("/api/v1/health", { headers });
     expect(res.status).toBe(429);
     expect(res.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5176");
     expect(res.headers.get("access-control-expose-headers")).toContain("retry-after");

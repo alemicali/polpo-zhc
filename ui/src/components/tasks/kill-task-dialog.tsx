@@ -5,7 +5,7 @@
  * retried and done, or their dependsOn points at another task. After the kill, a toast says which
  * tasks went with it (the server's answer).
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { waitingDependents } from "@polpo-ai/core/task-dependents";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,7 +34,12 @@ export function KillTaskDialog({
 }) {
   const [cascade, setCascade] = useState(true);
   const [reason, setReason] = useState("");
-  useEffect(() => { if (target) { setCascade(true); setReason(""); } }, [target?.id]);
+  // A new target starts from the defaults (adjusted while rendering, not in an effect).
+  const [shownId, setShownId] = useState(target?.id);
+  if (shownId !== target?.id) {
+    setShownId(target?.id);
+    if (target) { setCascade(true); setReason(""); }
+  }
   const dependents = useMemo(() => (target ? waitingDependents(tasks, target.id) : []), [tasks, target]);
   return (
     <Dialog open={!!target} onOpenChange={(open) => { if (!open) onCancel(); }}>
@@ -79,12 +84,4 @@ export function KillTaskDialog({
       </DialogContent>
     </Dialog>
   );
-}
-
-/** The toast after a kill: which tasks went with it, or stayed pending. */
-export function killResultMessage(r: { cascaded?: Array<{ title: string }>; waiting?: Array<{ title: string }> } | undefined): string {
-  const names = (list: Array<{ title: string }>) => list.slice(0, 5).map((t) => `"${t.title}"`).join(", ") + (list.length > 5 ? ` and ${list.length - 5} more` : "");
-  if (r?.cascaded?.length) return `Task stopped (cancelled, not failed), with ${r.cascaded.length} that depended on it: ${names(r.cascaded)}`;
-  if (r?.waiting?.length) return `Task stopped (cancelled, not failed). Its dependents stay pending: ${names(r.waiting)}`;
-  return "Task stopped: cancelled, not failed";
 }

@@ -7,7 +7,7 @@
  * KanbanColumn → GroupBlock → TaskCard.
  */
 
-import { useState, useMemo, useCallback, useRef, createContext, use } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect, createContext, use } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTasksInfinite, usePolpo, useProcesses, useMissions, useAgents } from "@polpo-ai/react";
 import type { Task, TaskFacets } from "@polpo-ai/react";
@@ -29,7 +29,8 @@ import { useAsyncAction } from "@/hooks/use-polpo";
 import { tasksPageSize } from "@/lib/tasks-page-size";
 import { toast } from "sonner";
 import { Target, Users } from "lucide-react";
-import { killResultMessage, type KillChoice, type KillTarget } from "@/components/tasks/kill-task-dialog";
+import type { KillChoice, KillTarget } from "@/components/tasks/kill-task-dialog";
+import { killResultMessage } from "@/lib/kill-result";
 
 // ── Re-export types used by the page ──
 
@@ -431,7 +432,7 @@ export function useTasksPageState() {
   // Kill asks first (KillTaskDialog): the tasks that depend on it go with it unless kept pending
   const [killTarget, setKillTarget] = useState<KillTarget | null>(null);
   const tasksRef = useRef(tasks);
-  tasksRef.current = tasks;
+  useEffect(() => { tasksRef.current = tasks; }, [tasks]);
   const handleKill = useCallback(async (id: string) => {
     const t = tasksRef.current.find((x) => x.id === id);
     setKillTarget({ id, title: t?.title ?? id, status: t?.status ?? "" });
