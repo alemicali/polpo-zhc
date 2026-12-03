@@ -1,22 +1,23 @@
 /**
  * Settings → Engines (docs/engine-profiles.md): one agent, several engines. Profile-centric, in the
- * connectors' look: tabs with their counts and cards with the official marks.
+ * look of the agent page's connectors: tabs with their counts and compact rows with the official marks;
+ * a row opens its detail in a sheet, the way a connector opens its sheet.
  *
- * - Profiles (the default tab): one card per profile — the marks of its harness, gateway and model
- *   maker, "Codex on the ChatGPT plan with GPT-6.2 Sol", a status pill (default, ready, key missing,
- *   runs held by the budget, can't run), the composition harness → gateway → model → key params
- *   (effort, budget per run, loop guard, provider options), then who uses it (agents with
- *   agent.engineProfile, missions and open tasks overriding to it), its preferred computers, its
- *   gateway's budget (spent vs budget, levels, new runs held) and the tasks waiting out a rate limit
- *   (429) on it, and the reason it cannot run. The default profile is marked and changed inline.
- *   Settings profiles are edited and deleted (a profile in use asks to force it: 409 IN_USE);
- *   derived ones (from today's configuration) are read-only and can be adopted. On phones a card
- *   shows its name and composition, the rest on tap.
+ * - Profiles (the default tab): one row per profile — the marks of its harness, gateway and model
+ *   maker, its name, one line "Codex on the ChatGPT plan with GPT-6.2 Sol · 1 agent · 2 open tasks"
+ *   (or the reason it cannot run), a status pill (default, ready, key missing, runs held by the
+ *   budget, can't run) and Make default / Edit (Adopt for derived ones). Its detail: the composition
+ *   harness → gateway → model → key params (effort, budget per run, loop guard, provider options),
+ *   who uses it (agents with agent.engineProfile, missions and open tasks overriding to it), its
+ *   preferred computers, its gateway's budget (spent vs budget, levels, new runs held), the tasks
+ *   waiting out a rate limit (429) on it, and Delete (a profile in use asks to force it: 409 IN_USE).
+ *   Derived ones (from today's configuration) are read-only and can be adopted.
  * - New profile / Edit: the stepped composer (engine-profile-composer.tsx): harness, gateway (or a
  *   new one inline), model from the gateway's catalog, params; checked with the server's rules.
- * - Gateways: one card per gateway with its mark — kind, key status (a missing key links to its
- *   owner's Credentials tab: keys are never typed here), models, billing, budget levels and spend,
- *   and "used by N profiles" (filters the profile list). Derived gateways (env, OAuth, legacy) are
+ * - Gateways: one row per gateway with its mark — kind, billing, how many profiles use it, budget
+ *   used, a status pill; its detail has the key status (a missing key links to its owner's
+ *   Credentials tab: keys are never typed here), models, budget levels and spend, rate limits, and
+ *   "used by N profiles" (filters the profile list). Derived gateways (env, OAuth, legacy) are
  *   labelled and read-only.
  * - Harnesses: Polpo, Claude Code, Codex, OpenCode and the CLI, with how many profiles run on each,
  *   a new profile on it and their settings (Settings → Harnesses).
@@ -39,7 +40,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ProfileBadge } from "@/components/shared/profile-badge";
 import { EngineLogoGlyph, EngineLogoTile, ProfileLogos } from "@/components/shared/engine-logo";
-import { ConnectorCard } from "@/components/connectors/connector-card";
+import { EngineChip, EngineRow } from "@/components/shared/engine-row";
+import { EngineDetailBlock, EngineDetailSheet } from "@/components/shared/engine-detail-sheet";
 import { StatusPill } from "@/components/connectors/connector-bits";
 import { computersApi } from "@/lib/computers-api";
 import { costUsd } from "@/lib/costs";
@@ -54,6 +56,8 @@ import { EngineProfileComposer } from "./engine-profile-composer";
 import { EngineGatewayDialog } from "./engine-gateway-dialog";
 import { EngineMigrations } from "./engine-migrations";
 
+/** The rows' grid: one column, two on wide screens (the agent page's connector rows). */
+const listClass = "grid grid-cols-1 gap-1.5 xl:grid-cols-2";
 const selectClass = "h-8 rounded-md border bg-transparent px-2 text-xs";
 
 type Editing<T> = { mode: "create" | "edit"; initial?: Partial<T> } | null;
@@ -175,53 +179,82 @@ function ProfileStatus({ p, gw }: { p: ProfileView; gw?: GatewayView }) {
   return <StatusPill tone="success" icon={CheckCircle2} label="Ready" />;
 }
 
-function ProfileCard({ p, engines, waits, onEdit, onDelete, onAdopt, onMakeDefault, onFilterGateway }: {
+
+const iconButton = "h-7 w-7";
+
+/** A profile as a compact row: marks, name, sentence and who uses it, status; Make default, Edit / Adopt. */
+function ProfileRow({ p, gw, waits, onOpen, onEdit, onAdopt, onMakeDefault }: {
+  p: ProfileView; gw?: GatewayView; waits: RateLimitWait[];
+  onOpen: () => void; onEdit: () => void; onAdopt: () => void; onMakeDefault: () => void;
+}) {
+  const logos = profileLogos(p, gw);
+  return (
+    <EngineRow
+      testId={`engine-profile-${p.id}`}
+      openTestId={`engine-profile-open-${p.id}`}
+      openLabel={`Open ${p.id}`}
+      onOpen={onOpen}
+      className={cn(p.usage.default && "border-primary/40", p.problem && "border-destructive/30")}
+      icon={<ProfileLogos logos={logos} size="sm" />}
+      title={p.label ?? p.id}
+      chips={p.origin === "derived" ? <EngineChip title="From today's configuration: read-only (adopt it to edit a settings copy)">derived</EngineChip> : undefined}
+      line={p.problem
+        ? <span className="text-destructive" data-testid="engine-profile-problem">{p.problem}</span>
+        : <>
+            <span data-testid="engine-profile-sentence">{logos.sentence}</span>
+            {" · "}<span data-testid="engine-profile-usage">{usageText(p.usage)}</span>
+            {waits.length > 0 && <span className="text-warning" data-testid="engine-profile-waits"> · {waits.length} waiting on a rate limit</span>}
+          </>}
+      status={<ProfileStatus p={p} gw={gw} />}
+      actions={<>
+        {!p.usage.default && !p.problem && (
+          <Button size="icon" variant="ghost" className={iconButton} onClick={onMakeDefault} aria-label={`Make ${p.id} default`} title="Make it the default profile"><Star className="h-3.5 w-3.5" /></Button>
+        )}
+        {p.editable
+          ? <Button size="icon" variant="ghost" className={iconButton} onClick={onEdit} aria-label={`Edit ${p.id}`} title="Edit"><Pencil className="h-3.5 w-3.5" /></Button>
+          : <Button size="icon" variant="ghost" className={iconButton} onClick={onAdopt} aria-label={`Adopt ${p.id}`} title="Create a settings copy with the same id (then editable)"><Copy className="h-3.5 w-3.5" /></Button>}
+      </>}
+    />
+  );
+}
+
+/** A profile's detail: composition, who uses it, computers, its gateway's budget, rate limits, actions. */
+function ProfileDetail({ p, engines, waits, onClose, onEdit, onDelete, onAdopt, onMakeDefault, onFilterGateway }: {
   p: ProfileView;
   engines: { profiles: ProfileView[]; gateways: GatewayView[] };
   waits: RateLimitWait[];
-  onEdit: () => void; onDelete: () => void; onAdopt: () => void; onMakeDefault: () => void; onFilterGateway: (id: string) => void;
+  onClose: () => void; onEdit: () => void; onDelete: () => void; onAdopt: () => void; onMakeDefault: () => void; onFilterGateway: (id: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const gw = p.gateway ? engines.gateways.find((g) => g.id === p.gateway) : undefined;
   const logos = profileLogos(p, gw);
   return (
-    <ConnectorCard
-      testId={`engine-profile-${p.id}`}
-      className={cn(p.usage.default && "border-primary/40 ring-1 ring-primary/20", p.problem && "border-destructive/30")}
+    <EngineDetailSheet
+      open onOpenChange={(o) => { if (!o) onClose(); }}
+      testId="engine-profile-detail"
       icon={<ProfileLogos logos={logos} />}
-      title={
-        <button type="button" className="flex max-w-full min-w-0 items-center gap-1 text-left sm:pointer-events-none" onClick={() => setOpen(!open)} aria-expanded={open}
-          data-testid={`engine-profile-toggle-${p.id}`}>
-          <span className="sm:hidden">{open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</span>
-          <span className="truncate">{p.label ?? p.id}</span>
-        </button>
-      }
-      subtitle={<span data-testid="engine-profile-sentence">{logos.sentence}</span>}
+      title={p.label ?? p.id}
+      subtitle={logos.sentence}
       status={<ProfileStatus p={p} gw={gw} />}
-      footer={
-        <>
-          <ProfileBadge id={p.id} info={profileBadgeInfo(p.id, engines)} />
-          <OriginBadge origin={p.origin} />
-          {p.version !== undefined && <span className="text-micro text-muted-foreground">v{p.version}</span>}
-          <div className="ml-auto flex flex-wrap gap-1">
-            {!p.usage.default && !p.problem && (
-              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onMakeDefault} aria-label={`Make ${p.id} default`} title="Make it the default profile"><Star className="h-3 w-3" /><span className="hidden md:inline"> Make default</span></Button>
-            )}
-            {p.editable ? (
-              <>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" onClick={onDelete} aria-label={`Delete ${p.id}`}><Trash2 className="h-3 w-3" /><span className="hidden md:inline"> Delete</span></Button>
-                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onEdit} aria-label={`Edit ${p.id}`}><Pencil className="h-3 w-3" /> Edit</Button>
-              </>
-            ) : (
-              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onAdopt} aria-label={`Adopt ${p.id}`} title="Create a settings copy with the same id (then editable)"><Copy className="h-3 w-3" /> Adopt</Button>
-            )}
-          </div>
-        </>
-      }
+      badges={<>
+        <ProfileBadge id={p.id} info={profileBadgeInfo(p.id, engines)} />
+        <OriginBadge origin={p.origin} />
+        {p.version !== undefined && <span className="text-micro text-muted-foreground">v{p.version}</span>}
+      </>}
+      actions={<>
+        {p.editable && (
+          <Button size="sm" variant="ghost" className="h-8 text-xs text-destructive" onClick={onDelete} aria-label={`Delete ${p.id}`}><Trash2 className="h-3.5 w-3.5" /> Delete</Button>
+        )}
+        {!p.usage.default && !p.problem && (
+          <Button size="sm" variant="outline" className="h-8 text-xs" onClick={onMakeDefault} aria-label={`Make ${p.id} default`}><Star className="h-3.5 w-3.5" /> Make default</Button>
+        )}
+        {p.editable
+          ? <Button size="sm" className="h-8 text-xs" onClick={onEdit} aria-label={`Edit ${p.id}`}><Pencil className="h-3.5 w-3.5" /> Edit</Button>
+          : <Button size="sm" className="h-8 text-xs" onClick={onAdopt} aria-label={`Adopt ${p.id}`} title="Create a settings copy with the same id (then editable)"><Copy className="h-3.5 w-3.5" /> Adopt</Button>}
+      </>}
     >
-      <Composition p={p} gw={gw} />
+      <EngineDetailBlock label="Composition"><Composition p={p} gw={gw} /></EngineDetailBlock>
       {p.problem && <p className="flex items-start gap-1 text-xs text-destructive" data-testid="engine-profile-problem"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />{p.problem}</p>}
-      <div className={cn("gap-2 border-t pt-2 text-xs", open ? "grid" : "hidden sm:grid")} data-testid="engine-profile-details">
+      <div className="grid gap-2 text-xs" data-testid="engine-profile-details">
         <UsedBy p={p} />
         {p.computers?.length ? (
           <p className="flex items-center gap-1 text-muted-foreground" data-testid="engine-profile-computers-line"><Monitor className="h-3 w-3" />Prefers <span className="font-mono text-foreground">{p.computers.join(", ")}</span></p>
@@ -237,10 +270,9 @@ function ProfileCard({ p, engines, waits, onEdit, onDelete, onAdopt, onMakeDefau
         {gw && <BudgetBar g={gw} compact />}
         <RateLimitLine waits={waits} />
       </div>
-    </ConnectorCard>
+    </EngineDetailSheet>
   );
 }
-
 function CredentialLine({ g }: { g: GatewayView }) {
   const c = g.credential;
   if (!c) {
@@ -271,82 +303,108 @@ function GatewayStatus({ g }: { g: GatewayView }) {
   return <StatusPill tone="muted" icon={CircleDashed} label="No key" />;
 }
 
-function GatewayCard({ g, waits, filtered, onEdit, onDelete, onAdopt, onFilter }: {
-  g: GatewayView; waits: RateLimitWait[]; filtered: boolean;
-  onEdit: () => void; onDelete: () => void; onAdopt?: () => void; onFilter: () => void;
+const usedByText = (g: GatewayView) => (g.profiles.length ? `used by ${g.profiles.length} profile${g.profiles.length === 1 ? "" : "s"}` : "used by no profile");
+
+/** A gateway as a compact row: mark, name, kind · billing · how many profiles, status; Edit / Adopt. */
+function GatewayRow({ g, filtered, onOpen, onEdit, onAdopt }: {
+  g: GatewayView; filtered: boolean; onOpen: () => void; onEdit: () => void; onAdopt?: () => void;
+}) {
+  const derived = derivedGatewayLabel(g);
+  return (
+    <EngineRow
+      testId={`engine-gateway-${g.id}`}
+      openTestId={`engine-gateway-open-${g.id}`}
+      openLabel={`Open ${g.id}`}
+      onOpen={onOpen}
+      className={cn(filtered && "border-primary/40")}
+      icon={<EngineLogoTile logo={gatewayLogo(g)} size="sm" />}
+      title={g.label ?? g.id}
+      chips={derived ? <EngineChip testId="engine-gateway-derived" title="Read-only: from today's configuration">{derived}</EngineChip> : undefined}
+      line={<>
+        {GATEWAY_KIND_LABELS[g.kind] ?? g.kind} · <span data-testid="engine-gateway-billing">{gatewayBilling(g)}</span> · {usedByText(g)}
+        {g.budgetStatus && <> · <span className={cn(g.budgetStatus.percent >= 100 ? "text-destructive" : g.budgetStatus.reached.length ? "text-warning" : "")}>{Math.round(g.budgetStatus.percent)}% of budget</span></>}
+      </>}
+      status={<GatewayStatus g={g} />}
+      actions={g.editable
+        ? <Button size="icon" variant="ghost" className={iconButton} onClick={onEdit} aria-label={`Edit ${g.id}`} title="Edit"><Pencil className="h-3.5 w-3.5" /></Button>
+        : onAdopt ? <Button size="icon" variant="ghost" className={iconButton} onClick={onAdopt} aria-label={`Adopt ${g.id}`} title="Create a settings gateway with the same id (then editable)"><Copy className="h-3.5 w-3.5" /></Button>
+        : undefined}
+    />
+  );
+}
+
+/** A gateway's detail: key, models, budget and levels, rate limits, its profiles, actions. */
+function GatewayDetail({ g, waits, onClose, onEdit, onDelete, onAdopt, onFilter }: {
+  g: GatewayView; waits: RateLimitWait[];
+  onClose: () => void; onEdit: () => void; onDelete: () => void; onAdopt?: () => void; onFilter: () => void;
 }) {
   const target = gatewayTarget(g);
   const derived = derivedGatewayLabel(g);
   const models = gatewayModelCatalog(g);
   return (
-    <ConnectorCard
-      testId={`engine-gateway-${g.id}`}
-      className={cn(filtered && "border-primary/40 ring-1 ring-primary/20")}
+    <EngineDetailSheet
+      open onOpenChange={(o) => { if (!o) onClose(); }}
+      testId="engine-gateway-detail"
       icon={<EngineLogoTile logo={gatewayLogo(g)} />}
       title={<>{g.label ?? g.id}{g.label && <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{g.id}</span>}</>}
       subtitle={[GATEWAY_KIND_LABELS[g.kind] ?? g.kind, target].filter(Boolean).join(" · ")}
       status={<GatewayStatus g={g} />}
-      footer={
-        <>
-          <Badge variant="outline" className="text-micro font-normal text-muted-foreground" data-testid="engine-gateway-billing">{gatewayBilling(g)}</Badge>
-          {derived ? <Badge variant="outline" className="text-micro font-normal text-muted-foreground" data-testid="engine-gateway-derived" title="Read-only: from today's configuration">{derived}</Badge> : <OriginBadge origin={g.origin} />}
-          <div className="ml-auto flex gap-1">
-            {g.editable ? (
-              <>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" onClick={onDelete} aria-label={`Delete ${g.id}`}><Trash2 className="h-3 w-3" /><span className="hidden md:inline"> Delete</span></Button>
-                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onEdit} aria-label={`Edit ${g.id}`}><Pencil className="h-3 w-3" /> Edit</Button>
-              </>
-            ) : onAdopt ? (
-              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onAdopt} aria-label={`Adopt ${g.id}`} title="Create a settings gateway with the same id (then editable)"><Copy className="h-3 w-3" /> Adopt</Button>
-            ) : null}
-          </div>
-        </>
-      }
+      badges={<>
+        <Badge variant="outline" className="text-micro font-normal text-muted-foreground">{gatewayBilling(g)}</Badge>
+        {derived ? <Badge variant="outline" className="text-micro font-normal text-muted-foreground" title="Read-only: from today's configuration">{derived}</Badge> : <OriginBadge origin={g.origin} />}
+      </>}
+      actions={<>
+        {g.editable && <Button size="sm" variant="ghost" className="h-8 text-xs text-destructive" onClick={onDelete} aria-label={`Delete ${g.id}`}><Trash2 className="h-3.5 w-3.5" /> Delete</Button>}
+        {g.editable
+          ? <Button size="sm" className="h-8 text-xs" onClick={onEdit} aria-label={`Edit ${g.id}`}><Pencil className="h-3.5 w-3.5" /> Edit</Button>
+          : onAdopt ? <Button size="sm" className="h-8 text-xs" onClick={onAdopt} aria-label={`Adopt ${g.id}`} title="Create a settings gateway with the same id (then editable)"><Copy className="h-3.5 w-3.5" /> Adopt</Button>
+          : null}
+      </>}
     >
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><CredentialLine g={g} /></p>
+      <EngineDetailBlock label="Key">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><CredentialLine g={g} /></p>
+      </EngineDetailBlock>
       {models.length > 0 && (
-        <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground" data-testid="engine-gateway-models">
-          models
-          {models.slice(0, 6).map((m) => <span key={m} className="rounded-badge bg-muted px-1.5 py-0.5 font-mono text-foreground">{m}</span>)}
-          {models.length > 6 && <span title={models.slice(6).join(", ")}>+{models.length - 6}</span>}
-        </p>
+        <EngineDetailBlock label="Models">
+          <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground" data-testid="engine-gateway-models">
+            {models.map((m) => <span key={m} className="rounded-badge bg-muted px-1.5 py-0.5 font-mono text-foreground">{m}</span>)}
+          </p>
+        </EngineDetailBlock>
       )}
-      <BudgetBar g={g} />
+      {g.budgetStatus && <EngineDetailBlock label="Budget"><BudgetBar g={g} /></EngineDetailBlock>}
       <RateLimitLine waits={waits} />
       <button type="button" onClick={onFilter} disabled={!g.profiles.length} data-testid={`engine-gateway-filter-${g.id}`}
         className="inline-flex items-center gap-1 self-start text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:no-underline disabled:opacity-60">
         <Filter className="h-3 w-3" />{g.profiles.length ? `Used by ${g.profiles.length} profile${g.profiles.length === 1 ? "" : "s"}` : "Used by no profile"}
       </button>
-    </ConnectorCard>
+    </EngineDetailSheet>
   );
 }
 
-/** A harness: its mark, what it runs on, how many profiles use it; a new profile on it. */
-function HarnessCard({ harness, profiles, onNewProfile }: { harness: EngineHarness; profiles: ProfileView[]; onNewProfile: () => void }) {
+/** A harness as a compact row: its mark, what it is, how many profiles run on it; its settings, a new profile on it. */
+function HarnessRow({ harness, profiles, onNewProfile }: { harness: EngineHarness; profiles: ProfileView[]; onNewProfile: () => void }) {
   const on = profiles.filter((p) => p.harness === harness);
   return (
-    <ConnectorCard
+    <EngineRow
       testId={`engine-harness-${harness}`}
-      icon={<EngineLogoTile logo={harnessLogo(harness)} />}
+      icon={<EngineLogoTile logo={harnessLogo(harness)} size="sm" />}
       title={HARNESS_LABELS[harness]}
-      subtitle={harness === "polpo" ? "Polpo's own engine" : harness === "cli" ? "Official CLI on a person's plan" : "Agent harness"}
+      line={<span title={HARNESS_HINTS[harness]}>{harness === "polpo" ? "Polpo's own engine" : harness === "cli" ? "Official CLI on a person's plan" : "Agent harness"} · {HARNESS_HINTS[harness]}</span>}
       status={on.length
         ? <StatusPill tone="success" icon={CheckCircle2} label={`${on.length} profile${on.length === 1 ? "" : "s"}`} />
         : <StatusPill tone="muted" icon={CircleDashed} label="No profile" />}
-      description={HARNESS_HINTS[harness]}
-      footer={
-        <>
-          {harness !== "polpo" && (
-            <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-xs">
-              <Link to="/config?section=harnesses"><Settings2 className="h-3 w-3" /> Settings</Link>
-            </Button>
-          )}
-          <Button size="sm" className="ml-auto h-7 px-2 text-xs" onClick={onNewProfile} data-testid={`engine-harness-new-${harness}`}><Plus className="h-3 w-3" /> New profile</Button>
-        </>
-      }
+      actions={<>
+        {harness !== "polpo" && (
+          <Button asChild size="icon" variant="ghost" className={iconButton}>
+            <Link to="/config?section=harnesses" aria-label={`${HARNESS_LABELS[harness]} settings`} title="Settings"><Settings2 className="h-3.5 w-3.5" /></Link>
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onNewProfile} data-testid={`engine-harness-new-${harness}`} aria-label={`New profile on ${HARNESS_LABELS[harness]}`}><Plus className="h-3 w-3" /><span className="hidden sm:inline"> Profile</span></Button>
+      </>}
     />
   );
 }
+
 
 function EngineHistory() {
   const [open, setOpen] = useState(false);
@@ -387,6 +445,8 @@ export function EnginesSection() {
   const [busy, setBusy] = useState(false);
   const [gatewayFilter, setGatewayFilter] = useState<string | null>(null);
   const [tab, setTab] = useState<EnginesTab>("profiles");
+  // the item whose detail is open (looked up live, so the sheet follows SSE updates)
+  const [openItem, setOpenItem] = useState<{ kind: "profile" | "gateway"; id: string } | null>(null);
 
   useEffect(() => {
     computersApi.list(false).then((l) => setComputers((l ?? []).map((c) => c.id))).catch(() => setComputers([]));
@@ -429,6 +489,12 @@ export function EnginesSection() {
   const profiles = [...engines.profiles]
     .filter((p) => !gatewayFilter || p.gateway === gatewayFilter)
     .sort((a, b) => Number(b.usage.default) - Number(a.usage.default));
+  const gatewayOf = (id?: string) => (id ? engines.gateways.find((g) => g.id === id) : undefined);
+  const adoptGateway = (g: GatewayView) => (g.source === "env" || g.source === "oauth" ? undefined : () => setEditGateway({ mode: "create", initial: { ...g, source: "settings" } }));
+  const shownProfile = openItem?.kind === "profile" ? engines.profiles.find((p) => p.id === openItem.id) : undefined;
+  const shownGateway = openItem?.kind === "gateway" ? gatewayOf(openItem.id) : undefined;
+  // an action that opens a dialog closes the sheet first (one dialog at a time)
+  const fromSheet = (fn: () => void) => () => { setOpenItem(null); fn(); };
   const missingKeys = engines.gateways.filter((g) => g.credential?.status === "missing").length;
   const held = engines.gateways.filter((g) => g.budgetStatus?.holdsNew).length;
 
@@ -472,14 +538,13 @@ export function EnginesSection() {
             </p>
           )}
           {profiles.length === 0 ? <p className="text-caption text-muted-foreground">{gatewayFilter ? "No profile uses this gateway." : "No profiles yet."}</p> : (
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+            <div className={listClass}>
               {profiles.map((p) => (
-                <ProfileCard key={p.id} p={p} engines={engines} waits={waits.get(p.id) ?? []}
+                <ProfileRow key={p.id} p={p} gw={gatewayOf(p.gateway)} waits={waits.get(p.id) ?? []}
+                  onOpen={() => setOpenItem({ kind: "profile", id: p.id })}
                   onEdit={() => setEditProfile({ mode: "edit", initial: p })}
-                  onDelete={() => setDeleting({ kind: "profile", id: p.id })}
                   onAdopt={() => setEditProfile({ mode: "create", initial: adoptedProfile(p) })}
-                  onMakeDefault={() => makeDefault(p.id)}
-                  onFilterGateway={(id) => filterBy(id)} />
+                  onMakeDefault={() => makeDefault(p.id)} />
               ))}
             </div>
           )}
@@ -493,13 +558,12 @@ export function EnginesSection() {
           </p>
           <p className="text-caption text-muted-foreground">Where model requests go and how they authenticate, with a monthly budget and rate limits. Keys stay in the vault.</p>
           {engines.gateways.length === 0 ? <p className="text-caption text-muted-foreground">No gateways yet.</p> : (
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+            <div className={listClass}>
               {engines.gateways.map((g) => (
-                <GatewayCard key={g.id} g={g} waits={gatewayWaits(g)} filtered={gatewayFilter === g.id}
+                <GatewayRow key={g.id} g={g} filtered={gatewayFilter === g.id}
+                  onOpen={() => setOpenItem({ kind: "gateway", id: g.id })}
                   onEdit={() => setEditGateway({ mode: "edit", initial: g })}
-                  onDelete={() => setDeleting({ kind: "gateway", id: g.id })}
-                  onFilter={() => filterBy(gatewayFilter === g.id ? null : g.id)}
-                  {...(g.source === "env" || g.source === "oauth" ? {} : { onAdopt: () => setEditGateway({ mode: "create", initial: { ...g, source: "settings" } }) })} />
+                  {...(adoptGateway(g) ? { onAdopt: adoptGateway(g) } : {})} />
               ))}
             </div>
           )}
@@ -507,13 +571,31 @@ export function EnginesSection() {
 
         <TabsContent value="harnesses" forceMount className="space-y-3 data-[state=inactive]:hidden" data-testid="engine-harnesses">
           <p className="text-caption text-muted-foreground">The runtimes a profile runs on. Their sign-ins and keys are in Settings → Harnesses.</p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className={listClass}>
             {ENGINE_HARNESSES.map((h) => (
-              <HarnessCard key={h} harness={h} profiles={engines.profiles} onNewProfile={() => setEditProfile({ mode: "create", initial: { harness: h } })} />
+              <HarnessRow key={h} harness={h} profiles={engines.profiles} onNewProfile={() => setEditProfile({ mode: "create", initial: { harness: h } })} />
             ))}
           </div>
         </TabsContent>
       </Tabs>
+
+      {shownProfile && (
+        <ProfileDetail p={shownProfile} engines={engines} waits={waits.get(shownProfile.id) ?? []}
+          onClose={() => setOpenItem(null)}
+          onEdit={fromSheet(() => setEditProfile({ mode: "edit", initial: shownProfile }))}
+          onDelete={fromSheet(() => setDeleting({ kind: "profile", id: shownProfile.id }))}
+          onAdopt={fromSheet(() => setEditProfile({ mode: "create", initial: adoptedProfile(shownProfile) }))}
+          onMakeDefault={() => makeDefault(shownProfile.id)}
+          onFilterGateway={(id) => { setOpenItem(null); filterBy(id); }} />
+      )}
+      {shownGateway && (
+        <GatewayDetail g={shownGateway} waits={gatewayWaits(shownGateway)}
+          onClose={() => setOpenItem(null)}
+          onEdit={fromSheet(() => setEditGateway({ mode: "edit", initial: shownGateway }))}
+          onDelete={fromSheet(() => setDeleting({ kind: "gateway", id: shownGateway.id }))}
+          onFilter={fromSheet(() => filterBy(gatewayFilter === shownGateway.id ? null : shownGateway.id))}
+          {...(adoptGateway(shownGateway) ? { onAdopt: fromSheet(adoptGateway(shownGateway)!) } : {})} />
+      )}
 
       <div className="border-t pt-4"><EngineHistory /></div>
       <div className="border-t pt-4"><EngineMigrations /></div>

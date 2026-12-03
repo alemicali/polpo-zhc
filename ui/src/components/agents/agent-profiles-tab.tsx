@@ -1,17 +1,20 @@
 /**
  * The agent's engine profiles (Settings → Engines, docs/engine-profiles.md), on its own page:
  *
- * - the engine it runs on now: the resolved one (POST /engines/resolve { agent }) with the marks of
- *   its harness, gateway and model maker, then harness, gateway, model, effort and the selection
- *   trace. Named after its profile when `resolved.profile` is set; unset (a level replaced harness,
- *   gateway or model without naming a profile) it is a custom engine — the agent's own;
+ * Everything is a compact row in the look of the agent's connectors (agent-connectors-section.tsx):
+ * the marks, the name, one line, a status pill and a small action; the name opens the detail sheet.
+ *
+ * - "Runs on now": the resolved engine (POST /engines/resolve { agent }) with the marks of its
+ *   harness, gateway and model maker. Named after its profile when `resolved.profile` is set; unset (a
+ *   level replaced harness, gateway or model without naming a profile) it is a custom engine — the
+ *   agent's own. Its detail: harness, gateway, model, effort, where it comes from and the selection trace;
  * - the profiles it can use: a profile can be the agent's default (agent.engineProfile) or picked
  *   per task (task.engineOverride.profile), so every profile is listed, in two sub-tabs with their
  *   counts — "Used by this agent" (the default tab: its default, its open tasks', the ones its tasks
- *   ran on, the ones naming it) and "Also available". Cards like the connectors': the profile's
- *   marks, "Codex on the ChatGPT plan with GPT-6.2 Sol", whether it can run for this agent (resolved
- *   with run: { profile }), its preferred computers against the agent's, this agent's open tasks on
- *   it; "Set as default" saves it as the agent's profile (PATCH /agents/:name { engineProfile }).
+ *   ran on, the ones naming it) and "Also available". A row: the profile's marks, its name, "Codex on
+ *   the ChatGPT plan with GPT-6.2 Sol" (or why it cannot run for this agent: resolved with run:
+ *   { profile }), "Set as default" (PATCH /agents/:name { engineProfile }). Its detail: the engine,
+ *   its preferred computers against the agent's, this agent's open tasks on it.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -25,12 +28,14 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SectionHeader } from "@/components/shared/section-header";
 import { ProfileLogos } from "@/components/shared/engine-logo";
-import { ConnectorCard } from "@/components/connectors/connector-card";
+import { EngineChip, EngineRow } from "@/components/shared/engine-row";
+import { EngineDetailBlock, EngineDetailSheet } from "@/components/shared/engine-detail-sheet";
 import { StatusPill } from "@/components/connectors/connector-bits";
 import { HARNESS_LABELS, effectiveProfile, traceRows } from "@/lib/engines";
-import { agentComputersOf, agentProfileRows, type AgentProfileRow } from "@/lib/agent-profile-rows";
+import { agentComputersOf, agentProfileRows, type AgentProfileRow } from "@/lib/agent-profiles";
 import { profileLogos } from "@/lib/engine-logos";
 import { harnessesApi } from "@/lib/harnesses-api";
+import { cn } from "@/lib/utils";
 import { useAgentDetail } from "./agent-detail-context";
 
 type Check = { state: "checking" } | { state: "ok" } | { state: "problem"; problem: string };
@@ -45,6 +50,7 @@ function CurrentEngine({ agentName }: { agentName: string }) {
   const gateway = r?.gateway ? gw?.label ?? r.gateway : undefined;
   const problem = resolution?.problem ?? r?.problem;
   const rows = traceRows(r?.trace);
+  const [open, setOpen] = useState(false);
   const source = effectiveProfile(r);
   const gatewayInfo = gw ?? resolution?.snapshot?.gatewayInfo;
   const logos = r ? profileLogos({ harness: r.harness, ...(r.model ? { model: r.model } : {}) }, gatewayInfo) : undefined;
@@ -58,44 +64,55 @@ function CurrentEngine({ agentName }: { agentName: string }) {
       ) : !r || !logos ? (
         <p className="text-caption text-muted-foreground">Unknown</p>
       ) : (
-        <div className="space-y-3 rounded-card border bg-card p-4">
-          <div className="flex items-start gap-3">
-            <ProfileLogos logos={logos} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium leading-tight" data-testid="agent-current-name">
-                {source.profile ?? "Custom engine"}
-              </p>
-              <p className="text-xs text-muted-foreground" data-testid="agent-current-sentence">{logos.sentence}</p>
-            </div>
-            {problem
+        <>
+          <EngineRow
+            testId="agent-current-row"
+            openTestId="agent-current-open"
+            openLabel="Open the engine it runs on now"
+            onOpen={() => setOpen(true)}
+            className={cn(problem && "border-destructive/30")}
+            icon={<ProfileLogos logos={logos} size="sm" />}
+            title={<span data-testid="agent-current-name">{source.profile ?? "Custom engine"}</span>}
+            line={problem ? <span className="text-destructive">{problem}</span> : <span data-testid="agent-current-sentence">{logos.sentence}</span>}
+            status={problem
               ? <StatusPill tone="destructive" icon={AlertTriangle} label="Can't run" />
               : <StatusPill tone="success" icon={CheckCircle2} label="In use" />}
-          </div>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-4">
-            <div className="min-w-0"><dt className="text-label text-muted-foreground">Harness</dt><dd className="truncate" data-testid="agent-current-harness">{HARNESS_LABELS[r.harness] ?? r.harness}</dd></div>
-            <div className="min-w-0"><dt className="text-label text-muted-foreground">Gateway</dt><dd className="truncate" data-testid="agent-current-gateway">{gateway ?? "—"}</dd></div>
-            <div className="min-w-0"><dt className="text-label text-muted-foreground">Model</dt><dd className="truncate font-mono" data-testid="agent-current-model">{r.model ?? "default"}</dd></div>
-            <div className="min-w-0"><dt className="text-label text-muted-foreground">Effort</dt><dd className="truncate">{r.params?.effort ?? "default"}</dd></div>
-          </dl>
-          <p className="text-caption text-muted-foreground" data-testid="agent-current-source">
-            {source.profile
-              ? <>From profile <span className="font-mono text-foreground">{source.profile}</span>{source.overrides.length ? `, changed at the ${source.overrides.join(", ")} level` : ""}.</>
-              : "Custom: the agent's own engine (no profile sets its harness)."}
-            {resolution?.computers?.length ? ` Computers: ${resolution.computers.join(", ")}.` : ""}
-          </p>
-          {rows.length > 0 && (
-            <div>
-              <p className="text-label text-muted-foreground">How it was chosen (later levels win)</p>
-              <ol className="mt-1 space-y-0.5 text-caption" data-testid="agent-current-trace">
-                {rows.map((t, i) => (
-                  <li key={`${t.level}-${i}`} className="flex gap-2"><span className="w-28 shrink-0 text-muted-foreground">{t.label}</span><span className="min-w-0 break-words font-mono">{t.choice}</span></li>
-                ))}
-              </ol>
-            </div>
-          )}
-          {problem && <p className="flex items-start gap-1.5 text-caption text-destructive"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{problem}</p>}
-          {r.warnings?.length ? <p className="text-caption text-warning">{r.warnings.join(" · ")}</p> : null}
-        </div>
+          />
+          <EngineDetailSheet
+            open={open} onOpenChange={setOpen}
+            testId="agent-current-detail"
+            icon={<ProfileLogos logos={logos} />}
+            title={source.profile ?? "Custom engine"}
+            subtitle={logos.sentence}
+            status={problem
+              ? <StatusPill tone="destructive" icon={AlertTriangle} label="Can't run" />
+              : <StatusPill tone="success" icon={CheckCircle2} label="In use" />}
+          >
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-4">
+              <div className="min-w-0"><dt className="text-label text-muted-foreground">Harness</dt><dd className="truncate" data-testid="agent-current-harness">{HARNESS_LABELS[r.harness] ?? r.harness}</dd></div>
+              <div className="min-w-0"><dt className="text-label text-muted-foreground">Gateway</dt><dd className="truncate" data-testid="agent-current-gateway">{gateway ?? "—"}</dd></div>
+              <div className="min-w-0"><dt className="text-label text-muted-foreground">Model</dt><dd className="truncate font-mono" data-testid="agent-current-model">{r.model ?? "default"}</dd></div>
+              <div className="min-w-0"><dt className="text-label text-muted-foreground">Effort</dt><dd className="truncate">{r.params?.effort ?? "default"}</dd></div>
+            </dl>
+            <p className="text-caption text-muted-foreground" data-testid="agent-current-source">
+              {source.profile
+                ? <>From profile <span className="font-mono text-foreground">{source.profile}</span>{source.overrides.length ? `, changed at the ${source.overrides.join(", ")} level` : ""}.</>
+                : "Custom: the agent's own engine (no profile sets its harness)."}
+              {resolution?.computers?.length ? ` Computers: ${resolution.computers.join(", ")}.` : ""}
+            </p>
+            {rows.length > 0 && (
+              <EngineDetailBlock label="How it was chosen (later levels win)">
+                <ol className="space-y-0.5 text-caption" data-testid="agent-current-trace">
+                  {rows.map((t, i) => (
+                    <li key={`${t.level}-${i}`} className="flex gap-2"><span className="w-28 shrink-0 text-muted-foreground">{t.label}</span><span className="min-w-0 break-words font-mono">{t.choice}</span></li>
+                  ))}
+                </ol>
+              </EngineDetailBlock>
+            )}
+            {problem && <p className="flex items-start gap-1.5 text-caption text-destructive"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{problem}</p>}
+            {r.warnings?.length ? <p className="text-caption text-warning">{r.warnings.join(" · ")}</p> : null}
+          </EngineDetailSheet>
+        </>
       )}
     </section>
   );
@@ -109,62 +126,108 @@ function CheckPill({ check }: { check: Check | undefined }) {
   return <span data-testid="profile-cannot-run" title={check.problem} className="inline-flex shrink-0"><StatusPill tone="destructive" icon={AlertTriangle} label="Can't run" /></span>;
 }
 
-function ProfileRow({ row, check, gateway, agentComputers, onSetDefault, busy }: {
+function ProfileRow({ row, check, gateway, onSetDefault, busy, onOpen }: {
+  row: AgentProfileRow;
+  check: Check | undefined;
+  gateway?: GatewayView;
+  onSetDefault: (id: string | null) => void;
+  busy: boolean;
+  onOpen: () => void;
+}) {
+  const p = row.profile;
+  const usable = check?.state !== "problem";
+  const logos = profileLogos(p, gateway);
+  return (
+    <li className="flex min-w-0" data-testid={`agent-profile-${p.id}`} data-usable={check?.state === "checking" ? undefined : String(usable)}>
+      <EngineRow
+        className="w-full"
+        openTestId={`agent-profile-open-${p.id}`}
+        openLabel={`Open ${p.id}`}
+        onOpen={onOpen}
+        icon={<ProfileLogos logos={logos} size="sm" />}
+        title={p.label ?? p.id}
+        chips={<>
+          {row.isCurrent && <EngineChip tone="primary">In use now</EngineChip>}
+          {row.isDefault && <EngineChip>Agent default</EngineChip>}
+        </>}
+        line={check?.state === "problem"
+          ? <span className="text-destructive" data-testid={`agent-profile-problem-${p.id}`}>{check.problem}</span>
+          : <span data-testid={`agent-profile-sentence-${p.id}`}>{logos.sentence}</span>}
+        status={<CheckPill check={check} />}
+        actions={row.isDefault ? (
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => onSetDefault(null)}>Clear default</Button>
+        ) : (
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy || !usable} onClick={() => onSetDefault(p.id)} data-testid={`agent-profile-default-${p.id}`}
+            aria-label={`Set ${p.id} as default`}>
+            <span className="sm:hidden">Default</span><span className="hidden sm:inline">Set as default</span>
+          </Button>
+        )}
+      />
+    </li>
+  );
+}
+
+/** A profile's detail for this agent: its engine, whether it can run, computers, this agent's tasks on it. */
+function ProfileDetail({ row, check, gateway, agentComputers, onSetDefault, busy, onClose }: {
   row: AgentProfileRow;
   check: Check | undefined;
   gateway?: GatewayView;
   agentComputers: string[];
   onSetDefault: (id: string | null) => void;
   busy: boolean;
+  onClose: () => void;
 }) {
   const p = row.profile;
   const usable = check?.state !== "problem";
   const logos = profileLogos(p, gateway);
   return (
-    <li className="flex" data-testid={`agent-profile-${p.id}`} data-usable={check?.state === "checking" ? undefined : String(usable)}>
-      <ConnectorCard
-        className="w-full"
-        icon={<ProfileLogos logos={logos} />}
-        title={<>{p.label ?? p.id}{p.label && p.label !== p.id && <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{p.id}</span>}</>}
-        subtitle={<span data-testid={`agent-profile-sentence-${p.id}`}>{logos.sentence}</span>}
-        status={<CheckPill check={check} />}
-        description={
-          <span data-testid={`agent-profile-engine-${p.id}`}>
-            {[HARNESS_LABELS[p.harness] ?? p.harness, gateway?.label ?? p.gateway, p.model, p.params?.effort ? `effort ${p.params.effort}` : ""].filter(Boolean).join(" · ")}
+    <EngineDetailSheet
+      open onOpenChange={(o) => { if (!o) onClose(); }}
+      testId="agent-profile-detail"
+      icon={<ProfileLogos logos={logos} />}
+      title={<>{p.label ?? p.id}{p.label && p.label !== p.id && <span className="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{p.id}</span>}</>}
+      subtitle={logos.sentence}
+      status={<CheckPill check={check} />}
+      badges={<>
+        {row.isCurrent && <Badge className="text-micro">In use now</Badge>}
+        {row.isDefault && <Badge variant="secondary" className="text-micro">Agent default</Badge>}
+      </>}
+      actions={row.isDefault ? (
+        <Button size="sm" variant="ghost" className="h-8 text-xs" disabled={busy} onClick={() => onSetDefault(null)}>Clear default</Button>
+      ) : (
+        <Button size="sm" className="h-8 text-xs" disabled={busy || !usable} onClick={() => onSetDefault(p.id)}>Set as default</Button>
+      )}
+    >
+      <EngineDetailBlock label="Engine">
+        <p className="text-xs" data-testid={`agent-profile-engine-${p.id}`}>
+          {[HARNESS_LABELS[p.harness] ?? p.harness, gateway?.label ?? p.gateway, p.model, p.params?.effort ? `effort ${p.params.effort}` : ""].filter(Boolean).join(" · ")}
+        </p>
+      </EngineDetailBlock>
+      {check?.state === "problem" && <p className="text-caption text-destructive">{check.problem}</p>}
+      <div className="space-y-1 text-caption text-muted-foreground" data-testid={`agent-profile-details-${p.id}`}>
+        <p className="flex items-start gap-1">
+          <Cpu className="mt-0.5 h-3 w-3 shrink-0" />
+          <span>
+            {p.computers?.length
+              ? row.sharedComputers.length
+                ? <>Preferred computers: {p.computers.join(", ")} · this agent has {row.sharedComputers.join(", ")}</>
+                : <>Preferred computers: {p.computers.join(", ")} · none is this agent&apos;s (it runs on {agentComputers[0]})</>
+              : "No preferred computer: runs on the agent's"}
           </span>
-        }
-        footer={
-          <>
-            {row.isCurrent && <Badge className="text-micro">In use now</Badge>}
-            {row.isDefault && <Badge variant="secondary" className="text-micro">Agent default</Badge>}
-            <span className="ml-auto" />
-            {row.isDefault ? (
-              <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={busy} onClick={() => onSetDefault(null)}>Clear default</Button>
-            ) : (
-              <Button size="sm" className="h-7 text-xs" disabled={busy || !usable} onClick={() => onSetDefault(p.id)} data-testid={`agent-profile-default-${p.id}`}>Set as default</Button>
-            )}
-          </>
-        }
-      >
-        {check?.state === "problem" && <p className="text-caption text-destructive" data-testid={`agent-profile-problem-${p.id}`}>{check.problem}</p>}
-        <div className="space-y-1 text-caption text-muted-foreground">
-          <p className="flex items-start gap-1">
-            <Cpu className="mt-0.5 h-3 w-3 shrink-0" />
-            <span>
-              {p.computers?.length
-                ? row.sharedComputers.length
-                  ? <>Preferred computers: {p.computers.join(", ")} · this agent has {row.sharedComputers.join(", ")}</>
-                  : <>Preferred computers: {p.computers.join(", ")} · none is this agent&apos;s (it runs on {agentComputers[0]})</>
-                : "No preferred computer: runs on the agent's"}
-            </span>
-          </p>
-          <p data-testid={`agent-profile-open-${p.id}`}>
-            {row.openTasks.length ? `${row.openTasks.length} open task${row.openTasks.length === 1 ? "" : "s"} of this agent` : "No open task of this agent"}
-            {row.ranTasks ? ` · ran ${row.ranTasks} of its task${row.ranTasks === 1 ? "" : "s"}` : ""}
-          </p>
-        </div>
-      </ConnectorCard>
-    </li>
+        </p>
+        <p data-testid={`agent-profile-open-tasks-${p.id}`}>
+          {row.openTasks.length ? `${row.openTasks.length} open task${row.openTasks.length === 1 ? "" : "s"} of this agent` : "No open task of this agent"}
+          {row.ranTasks ? ` · ran ${row.ranTasks} of its task${row.ranTasks === 1 ? "" : "s"}` : ""}
+        </p>
+        {row.openTasks.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {row.openTasks.map((t) => (
+              <Link key={t.id} to={`/tasks/${encodeURIComponent(t.id)}`} className="max-w-48 truncate rounded-badge border px-1.5 py-0.5 hover:bg-muted/50" title={t.title}>{t.title}</Link>
+            ))}
+          </div>
+        )}
+      </div>
+    </EngineDetailSheet>
   );
 }
 
@@ -180,6 +243,8 @@ export function AgentProfilesTab() {
   const [checks, setChecks] = useState<Record<string, Check>>({});
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<ProfilesTab>("related");
+  // the profile whose detail is open (looked up live in the rows)
+  const [openId, setOpenId] = useState<string | null>(null);
   const agentLike = agent as typeof agent & { engineProfile?: unknown; computers?: string[]; defaultComputer?: string };
   const agentComputers = agentComputersOf(agentLike);
   // what it runs: a profile only when the server says so (unset: a custom engine)
@@ -223,13 +288,14 @@ export function AgentProfilesTab() {
   const others = rows.filter((r) => !r.related);
   const gatewayOf = (id?: string) => (id ? engines.gateways.find((g) => g.id === id) : undefined);
   const list = (items: AgentProfileRow[], testId: string) => (
-    <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" data-testid={testId}>
+    <ul className="grid grid-cols-1 gap-1.5 xl:grid-cols-2" data-testid={testId}>
       {items.map((r) => (
         <ProfileRow key={r.profile.id} row={r} check={checks[r.profile.id]} gateway={gatewayOf(r.profile.gateway)}
-          agentComputers={agentComputers} onSetDefault={(id) => void setDefault(id)} busy={busy} />
+          onOpen={() => setOpenId(r.profile.id)} onSetDefault={(id) => void setDefault(id)} busy={busy} />
       ))}
     </ul>
   );
+  const shown = openId ? rows.find((r) => r.profile.id === openId) : undefined;
 
   return (
     <Card className="gap-0 border-border/40 bg-card/80 py-0" data-testid="agent-profiles-tab">
@@ -270,6 +336,10 @@ export function AgentProfilesTab() {
               )}
             </TabsContent>
           </Tabs>
+        )}
+        {shown && (
+          <ProfileDetail row={shown} check={checks[shown.profile.id]} gateway={gatewayOf(shown.profile.gateway)} agentComputers={agentComputers}
+            onSetDefault={(id) => void setDefault(id)} busy={busy} onClose={() => setOpenId(null)} />
         )}
       </CardContent>
     </Card>

@@ -1,7 +1,4 @@
-/**
- * The engine profiles an agent can use, with what each means for it (its default, its open tasks
- * on it, the runs that used it, shared computers): the rows of the agent page's Profiles tab.
- */
+/** What each engine profile means for one agent (the agent page's Engine profiles tab). */
 import type { ProfileView, Task } from "@polpo-ai/react";
 import { agentProfileId, taskProfileOf } from "@/lib/engines";
 
