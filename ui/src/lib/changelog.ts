@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-engines-compact-rows",
+    date: "2026-12-03",
+    kind: "improved",
+    title: "Motori: righe compatte come i connettori dell'agente",
+    summary: "Profili, gateway e harness ora sono righe piccole, come i connettori nella pagina dell'agente: logo, nome, una riga di stato. I dettagli si aprono con un clic.",
+    body: [
+      "- **Impostazioni → Motori**: profili, gateway e harness sono righe compatte con i loghi piccoli, il nome, una riga («Codex sul piano ChatGPT con GPT-6.2 Sol · 1 agente · 2 task aperti») e lo stato. Restano a portata di mano «Rendi predefinito», «Modifica» e «Adotta».",
+      "- **Dettagli con un clic**: cliccando il nome si apre il pannello laterale, come per i connettori: composizione, chi lo usa, computer preferiti, budget del gateway, limiti di frequenza (429), chiave e modelli del gateway, filtro dei profili per gateway ed «Elimina».",
+      "- **Pagina dell'agente → Profili del motore**: «Gira ora», «Usati da questo agente» e «Disponibili» usano le stesse righe; i dettagli (motore, computer, task aperti dell'agente, come è stato scelto) si aprono con un clic. «Imposta come predefinito» resta sulla riga.",
+    ].join("\n"),
+    cta: { label: "Apri Motori", to: "/config?section=engines" },
+  },
+  {
     id: "2026-12-03-engines-connector-style",
     date: "2026-12-03",
     kind: "improved",

@@ -115,6 +115,9 @@ const openTab = async (tab: string) => {
   await act(async () => { q(`[data-testid="engine-tab-${tab}"]`)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); });
   await flush();
 };
+/** Open an item's detail sheet from its row (the name is the button). */
+const openDetail = (kind: "profile" | "gateway", id: string) => click(q(`[data-testid="engine-${kind}-open-${id}"]`));
+const closeSheet = () => click([...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === "Close"));
 const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === text);
 async function render() {
   await act(async () => root.render(<MemoryRouter><EnginesSection /></MemoryRouter>));
@@ -128,8 +131,14 @@ describe("Settings → Engines", () => {
     const cards = [...document.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")).filter((id) => ids.includes(id!));
     // the default profile leads the list
     expect(cards).toEqual(["engine-profile-polpo", "engine-profile-nina-sol", "engine-profile-cf-ink"]);
-    const sol = q('[data-testid="engine-profile-nina-sol"]')!;
-    expect(sol.textContent).toContain("GPT-6.2 Sol (ChatGPT plan)");
+    const row = q('[data-testid="engine-profile-nina-sol"]')!;
+    expect(row.textContent).toContain("GPT-6.2 Sol (ChatGPT plan)");
+    expect(row.querySelector('[data-testid="engine-profile-usage"]')!.textContent).toBe("1 agent · 1 mission · 2 open tasks");
+    expect(row.querySelector('button[aria-label="Edit nina-sol"]')).not.toBeNull();
+    // the composition, users, computers and budget are in the detail sheet
+    expect(row.querySelector('[data-testid="engine-profile-composition"]')).toBeNull();
+    await openDetail("profile", "nina-sol");
+    const sol = q('[data-testid="engine-profile-detail"]')!;
     const chain = sol.querySelector('[data-testid="engine-profile-composition"]')!.textContent;
     expect(chain).toBe("harnessCodexgatewayChatGPT (Nina)modelgpt-6.2-solparamsHigh");
     expect(sol.querySelector('[data-testid="engine-profile-computers-line"]')!.textContent).toContain("mac-mini");
@@ -141,7 +150,8 @@ describe("Settings → Engines", () => {
     expect(badge.getAttribute("data-profile")).toBe("nina-sol");
     expect(badge.getAttribute("title")).toBe("Engine profile GPT-6.2 Sol (ChatGPT plan) (nina-sol): Codex · ChatGPT (Nina) · gpt-6.2-sol");
     expect(sol.textContent).toContain("v3");
-    expect(sol.querySelector('button[aria-label="Edit nina-sol"]')).not.toBeNull();
+    expect(sol.querySelector('button[aria-label="Delete nina-sol"]')).not.toBeNull();
+    await closeSheet();
 
     const derived = q('[data-testid="engine-profile-polpo"]')!;
     expect(derived.textContent).toContain("derived");
@@ -150,7 +160,10 @@ describe("Settings → Engines", () => {
     expect(derived.querySelector('button[aria-label="Edit polpo"]')).toBeNull();
     expect(derived.querySelector('button[aria-label="Delete polpo"]')).toBeNull();
     expect(derived.querySelector('button[aria-label="Adopt polpo"]')).not.toBeNull();
-    expect(derived.querySelector('[data-testid="engine-profile-composition"]')!.textContent).toContain("by provider");
+    await openDetail("profile", "polpo");
+    expect(q('[data-testid="engine-profile-detail"] [data-testid="engine-profile-composition"]')!.textContent).toContain("by provider");
+    expect(q('[data-testid="engine-profile-detail"] button[aria-label="Delete polpo"]')).toBeNull();
+    await closeSheet();
 
     expect(q('[data-testid="engine-profile-cf-ink"] [data-testid="engine-profile-problem"]')!.textContent).toContain("does not exist");
     // a profile that cannot run is not offered as the default
@@ -166,10 +179,15 @@ describe("Settings → Engines", () => {
 
   test("a profile shows its tasks waiting out a rate limit (429) and its gateway's budget", async () => {
     await render();
-    const rl = q('[data-testid="engine-profile-nina-sol"] [data-testid="engine-rate-limits"]')!;
+    expect(q('[data-testid="engine-profile-nina-sol"] [data-testid="engine-profile-waits"]')!.textContent).toContain("1 waiting on a rate limit");
+    expect(q('[data-testid="engine-profile-polpo"] [data-testid="engine-profile-waits"]')).toBeNull();
+    await openDetail("profile", "nina-sol");
+    const rl = q('[data-testid="engine-profile-detail"] [data-testid="engine-rate-limits"]')!;
     expect(rl.textContent).toContain("1 task waiting on a rate limit (429) from OpenAI");
     expect(rl.textContent).toContain("next retry in 4 minutes");
-    expect(q('[data-testid="engine-profile-polpo"] [data-testid="engine-rate-limits"]')).toBeNull();
+    await closeSheet();
+    await openDetail("profile", "polpo");
+    expect(q('[data-testid="engine-profile-detail"] [data-testid="engine-rate-limits"]')).toBeNull();
   });
 
   test("tabs like the connectors': Profiles (default), Gateways and Harnesses, with their counts", async () => {
@@ -212,23 +230,27 @@ describe("Settings → Engines", () => {
     await openTab("gateways");
     expect(q('[data-testid="engine-gateways"]')!.getAttribute("data-state")).toBe("active");
     expect(q('[data-testid="engine-gateway-chatgpt-nina"] [data-testid="engine-gateway-billing"]')!.textContent).toBe("subscription");
-    expect(q('[data-testid="engine-gateway-chatgpt-nina"] [data-testid="engine-gateway-models"]')!.textContent).toContain("gpt-6.2");
     expect(q('[data-testid="engine-gateway-anthropic-api"] [data-testid="engine-gateway-billing"]')!.textContent).toBe("metered");
-    expect(q('[data-testid="engine-gateway-anthropic-api"] [data-testid="engine-gateway-levels"]')!.textContent).toBe("Levels: alert at 80% · hold new runs at 100%");
+    expect(q('[data-testid="engine-gateway-anthropic-api"]')!.textContent).toContain("Provider API");
     expect(q('[data-testid="engine-gateway-env-openai"] [data-testid="engine-gateway-derived"]')!.textContent).toBe("derived · env");
-    const present = q('[data-testid="engine-gateway-chatgpt-nina"]')!;
+    await openDetail("gateway", "chatgpt-nina");
+    const present = q('[data-testid="engine-gateway-detail"]')!;
+    expect(present.querySelector('[data-testid="engine-gateway-models"]')!.textContent).toContain("gpt-6.2");
     expect(present.querySelector('[data-testid="engine-gateway-credential"]')!.textContent).toContain("present");
     expect(present.querySelector('[data-testid="engine-gateway-add-key"]')).toBeNull();
+    await closeSheet();
 
-    const api = q('[data-testid="engine-gateway-anthropic-api"]')!;
-    expect(api.textContent).toContain("Provider API");
+    await openDetail("gateway", "anthropic-api");
+    const api = q('[data-testid="engine-gateway-detail"]')!;
     expect(api.textContent).toContain("anthropic");
+    expect(api.querySelector('[data-testid="engine-gateway-levels"]')!.textContent).toBe("Levels: alert at 80% · hold new runs at 100%");
     expect(api.querySelector('[data-testid="engine-gateway-credential"]')!.textContent).toContain("missing");
     expect(api.querySelector<HTMLAnchorElement>('[data-testid="engine-gateway-add-key"]')!.getAttribute("href")).toBe("/agents/claudio?tab=credentials&service=anthropic");
     const budget = api.querySelector('[data-testid="engine-gateway-budget-status"]')!;
     expect(budget.textContent).toContain("$210.00 of $200.00 · 105%");
     expect(budget.querySelector('[data-testid="engine-gateway-holds"]')!.textContent).toContain("New runs held");
 
+    await closeSheet();
     const env = q('[data-testid="engine-gateway-env-openai"]')!;
     expect(env.textContent).toContain("derived");
     expect(env.querySelector('button[aria-label="Edit env-openai"]')).toBeNull();
@@ -236,9 +258,45 @@ describe("Settings → Engines", () => {
     expect(env.querySelector('button[aria-label="Adopt env-openai"]')).toBeNull();
   });
 
+  test("compact rows like the agent page's connectors: small marks, one line, status; the detail opens on click", async () => {
+    await render();
+    const rows = [...document.querySelectorAll('[data-testid="engine-profiles"] [data-slot="engine-row"]')];
+    expect(rows).toHaveLength(3);
+    const sol = q('[data-testid="engine-profile-nina-sol"]')!;
+    expect(sol.getAttribute("data-slot")).toBe("engine-row");
+    // small tiles (h-7), one status line, the pill; no details on the row
+    expect([...sol.querySelectorAll('[data-testid="engine-logo-tile"]')].every((t) => t.className.includes("h-7"))).toBe(true);
+    expect(sol.querySelector('[data-testid="engine-profile-sentence"]')!.textContent).toBe("Codex on the ChatGPT plan with GPT-6.2 Sol");
+    expect(sol.querySelector('[data-slot="status-pill"]')!.textContent).toBe("Ready");
+    expect(sol.querySelector('[data-testid="engine-profile-details"]')).toBeNull();
+    expect(q('[data-testid="engine-profile-detail"]')).toBeNull();
+    // gateways and harnesses are rows too
+    await openTab("gateways");
+    expect(q('[data-testid="engine-gateway-chatgpt-nina"]')!.getAttribute("data-slot")).toBe("engine-row");
+    await openDetail("gateway", "chatgpt-nina");
+    expect(q('[data-testid="engine-gateway-detail"] [data-testid="engine-gateway-credential"]')).not.toBeNull();
+    await closeSheet();
+    await openTab("harnesses");
+    expect(q('[data-testid="engine-harness-codex"]')!.getAttribute("data-slot")).toBe("engine-row");
+    await openTab("profiles");
+    // click → the detail sheet with the composition, the users and the actions
+    await openDetail("profile", "nina-sol");
+    const detail = q('[data-testid="engine-profile-detail"]')!;
+    expect(detail.getAttribute("role")).toBe("dialog");
+    expect(detail.textContent).toContain("GPT-6.2 Sol (ChatGPT plan)");
+    expect(detail.querySelector('[data-testid="engine-profile-details"]')).not.toBeNull();
+    // Edit from the sheet closes it and opens the composer
+    await click(detail.querySelector('button[aria-label="Edit nina-sol"]'));
+    expect(q('[data-testid="engine-profile-detail"]')).toBeNull();
+    expect(q('[data-testid="composer-version"]')!.textContent).toBe("v3");
+  });
+
   test("a delete refused as IN_USE asks to force it; forcing deletes", async () => {
     await render();
-    await click(q('button[aria-label="Delete nina-sol"]'));
+    await openDetail("profile", "nina-sol");
+    await click(q('[data-testid="engine-profile-detail"] button[aria-label="Delete nina-sol"]'));
+    // the sheet closes: one dialog at a time
+    expect(q('[data-testid="engine-profile-detail"]')).toBeNull();
     await click(dialogButton("Delete"));
     expect(state.calls.filter((c) => c.fn === "deleteProfile")).toEqual([{ fn: "deleteProfile", args: ["nina-sol", { force: false }] }]);
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain("is in use");
@@ -283,9 +341,14 @@ describe("Settings → Engines", () => {
   test("gateway filter: 'used by N profiles' opens the Profiles tab narrowed to it; Show all clears it", async () => {
     await render();
     await openTab("gateways");
-    expect(q('[data-testid="engine-gateway-filter-chatgpt-nina"]')!.textContent).toBe("Used by 1 profile");
+    expect(q('[data-testid="engine-gateway-chatgpt-nina"]')!.textContent).toContain("used by 1 profile");
+    await openDetail("gateway", "anthropic-api");
     expect(q<HTMLButtonElement>('[data-testid="engine-gateway-filter-anthropic-api"]')!.disabled).toBe(true);
+    await closeSheet();
+    await openDetail("gateway", "chatgpt-nina");
+    expect(q('[data-testid="engine-gateway-filter-chatgpt-nina"]')!.textContent).toBe("Used by 1 profile");
     await click(q('[data-testid="engine-gateway-filter-chatgpt-nina"]'));
+    expect(q('[data-testid="engine-gateway-detail"]')).toBeNull();
     expect(q('[data-testid="engine-tab-profiles"]')!.getAttribute("aria-selected")).toBe("true");
     expect(q('[data-testid="engine-profile-filter"]')!.textContent).toContain("Profiles on gateway ChatGPT (Nina)(1 of 3)");
     expect(q('[data-testid="engine-profile-nina-sol"]')).not.toBeNull();

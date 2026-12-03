@@ -251,33 +251,36 @@ way tasks do.
 
 ## Dashboard
 
-- **Settings → Engines** is profile-centric and looks like the Connectors page: three tabs with
-  their counts, **Profiles** (the default), **Gateways** and **Harnesses**, and cards with the
-  official marks. A profile card shows the marks of its harness, its gateway and its model's maker
+- **Settings → Engines** is profile-centric: three tabs with their counts, **Profiles** (the
+  default), **Gateways** and **Harnesses**, where every item is a compact row in the look of the
+  agent page's connectors: small official marks, the name, one status line and a status pill, with
+  small actions. A profile row shows the marks of its harness, its gateway and its model's maker
   (from the model id: `deepseek/…`, `zai/…`, `moonshotai/…`, `gpt-…`, `claude-…`, `anthropic.…`,
-  `@cf/<maker>/…`), the sentence that reads them ("Codex on the ChatGPT plan with GPT-6.2 Sol"), a
-  status pill (Default, Ready, Key missing, Budget reached, Can't run) and its composition,
-  harness → gateway → model → params (effort, budget per run, loop guard, provider options), then
-  who uses it (agents, missions, open tasks, with links), its preferred computers, its gateway's
-  budget this month (levels, "new runs held") and the tasks waiting out a rate limit (429) on it,
-  and why it cannot run. The default comes first; "Make default" on a card changes it. **New
-  profile** / **Edit** open a stepped composer: 1 harness, 2 gateway (an existing one, or a new one
-  created inline with only the key's vault reference), 3 model (the gateway's catalog, or typed),
-  4 params and preferred computers; each step is checked with the server's rules
+  `@cf/<maker>/…`), the sentence that reads them ("Codex on the ChatGPT plan with GPT-6.2 Sol") and
+  who uses it (or why it cannot run), a status pill (Default, Ready, Key missing, Budget reached,
+  Can't run), and Make default / Edit (Adopt for derived ones). Clicking the name opens its detail
+  in a side sheet, like a connector's: the composition harness → gateway → model → params (effort,
+  budget per run, loop guard, provider options), who uses it (agents, missions, open tasks, with
+  links), its preferred computers, its gateway's budget this month (levels, "new runs held"), the
+  tasks waiting out a rate limit (429) on it, and Delete. The default comes first. **New profile** /
+  **Edit** open a stepped composer: 1 harness, 2 gateway (an existing one, or a new one created
+  inline with only the key's vault reference), 3 model (the gateway's catalog, or typed), 4 params
+  and preferred computers; each step is checked with the server's rules
   (`engineCompatibilityProblem`: the harness × gateway matrix and the gateway's models), and editing
   shows the profile's version and change history. The **Gateways** tab (a summary of missing keys
-  and held gateways): each gateway's mark and status, kind, endpoint, the key's vault entry and its
-  status with a link to add it (keys are never typed here), models, billing (metered /
-  subscription), budget levels and spend, and "Used by N profiles", which opens the Profiles tab
-  filtered to it. Derived gateways are labelled (env, OAuth, legacy custom provider). The
-  **Harnesses** tab: Polpo, Claude Code, Codex, OpenCode and the CLI, how many profiles run on each,
-  a new profile on it and a link to Settings → Harnesses. Below the tabs, the change history and
-  the migrations (a dry run shows the plan, then Apply after a confirmation). Derived entries are
-  read-only; Adopt creates a settings copy. On phones: one column, a card shows its name and
-  composition, the rest on tap.
-- **Agent → Engine profiles**: what it runs on now (marks, harness, gateway, model, effort, the
-  trace), named after its profile only when the resolution has one, else "Custom engine"; then
-  "Used by this agent" and "Also available" as sub-tabs with their counts.
+  and held gateways): a row per gateway with its mark, kind, billing (metered / subscription), how
+  many profiles use it, budget used and status; its sheet has the endpoint, the key's vault entry
+  and its status with a link to add it (keys are never typed here), models, budget levels and
+  spend, and "Used by N profiles", which opens the Profiles tab filtered to it. Derived gateways
+  are labelled (env, OAuth, legacy custom provider). The **Harnesses** tab: Polpo, Claude Code,
+  Codex, OpenCode and the CLI, how many profiles run on each, a new profile on it and a link to
+  Settings → Harnesses. Below the tabs, the change history and the migrations (a dry run shows the
+  plan, then Apply after a confirmation). Derived entries are read-only; Adopt creates a settings copy.
+- **Agent → Engine profiles**: the same compact rows. "Runs on now": the marks and the name of its
+  profile only when the resolution has one, else "Custom engine"; its sheet has harness, gateway,
+  model, effort and the trace. Then "Used by this agent" and "Also available" as sub-tabs with their
+  counts: a row per profile with "Set as default", its sheet with the engine, the preferred
+  computers against the agent's and this agent's open tasks on it.
 - **Agent → Computer → Engine**: a profile picker ("own engine" or a profile); with a profile the
   agent's own engine fields are shown as not in use. Disabled agents carry a badge.
 - **Task engine control** (task page, mission task cards, playbooks): a profile next to effort and

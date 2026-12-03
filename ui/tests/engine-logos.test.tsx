@@ -131,6 +131,16 @@ describe("engine logo components", () => {
     expect([...stack.querySelectorAll('[data-testid="engine-logo-tile"]')].map((t) => t.getAttribute("data-logo"))).toEqual(["opencode", "workers-ai", "zai"]);
   });
 
+  test("the compact rows' stack: every tile small (sm), still named by the sentence", async () => {
+    const logos = profileLogos({ harness: "codex", gateway: "chatgpt-nina", model: "gpt-6.2-sol" }, { id: "chatgpt-nina", kind: "cli-plan", provider: "openai" } as never);
+    await render(<ProfileLogos logos={logos} size="sm" />);
+    const stack = container.querySelector('[data-testid="profile-logos"]')!;
+    expect(stack.getAttribute("aria-label")).toBe(logos.sentence);
+    const tiles = [...stack.querySelectorAll('[data-testid="engine-logo-tile"]')];
+    expect(tiles.length).toBeGreaterThan(0);
+    expect(tiles.every((t) => t.className.includes("h-7 w-7"))).toBe(true);
+  });
+
   test("a profile badge shows its marks when its profile is known, the id either way", async () => {
     await render(<ProfileBadge id="nina-sol" info={{ harness: "codex", gateway: "chatgpt-nina", model: "gpt-6.2-sol",
       logos: profileLogos({ harness: "codex", model: "gpt-6.2-sol" }, { id: "chatgpt-nina", kind: "chatgpt-subscription" }) }} />);
