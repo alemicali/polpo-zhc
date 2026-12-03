@@ -107,7 +107,8 @@ import { cn } from "@/lib/utils";
 import { taskStatusStyles, taskPhaseStyles, tones, scoreTone } from "@/lib/status-tokens";
 import { confidenceText, notReachedOf, notReachedTooltip, taskDisplayStyle } from "@/lib/task-not-reached";
 import { PageFill } from "@/components/layout/page-scroll";
-import { KillTaskDialog, killResultMessage, type KillChoice } from "@/components/tasks/kill-task-dialog";
+import { KillTaskDialog, type KillChoice } from "@/components/tasks/kill-task-dialog";
+import { killResultMessage } from "@/lib/kill-result";
 
 // ── Heavy-content helpers ──
 //

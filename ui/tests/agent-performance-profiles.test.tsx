@@ -43,7 +43,8 @@ const ctx = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../src/components/agents/agent-detail-context", () => ({ useAgentDetail: () => ctx.value }));
 
 import { AgentPerformanceView, AgentPerformanceSummary } from "../src/components/agents/agent-performance";
-import { AgentProfilesTab, agentProfileRows } from "../src/components/agents/agent-profiles-tab";
+import { AgentProfilesTab } from "../src/components/agents/agent-profiles-tab";
+import { agentProfileRows } from "../src/lib/agent-profile-rows";
 import { effectiveProfile } from "../src/lib/engines";
 import { outcomeCounts, outcomeSlices, weeklyTrend, taskAverages, formatTaskDuration } from "../src/lib/agent-performance";
 

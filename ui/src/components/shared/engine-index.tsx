@@ -4,16 +4,10 @@
  * on demand — only once a badge asks — and at most once a minute. Outside the provider (tests, the
  * setup wizard) badges simply show the profile id.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { usePolpo } from "@polpo-ai/react";
-import type { EnginesView } from "@polpo-ai/react";
+import { EngineIndexContext, type EngineIndex } from "./engine-index-context";
 
-interface EngineIndex {
-  engines: Pick<EnginesView, "profiles" | "gateways"> | null;
-  request: () => void;
-}
-
-const EngineIndexContext = createContext<EngineIndex | null>(null);
 const STALE_MS = 60_000;
 
 export function EngineIndexProvider({ children }: { children: React.ReactNode }) {
@@ -32,11 +26,4 @@ export function EngineIndexProvider({ children }: { children: React.ReactNode })
   }, [client]);
   const value = useMemo(() => ({ engines, request }), [engines, request]);
   return <EngineIndexContext.Provider value={value}>{children}</EngineIndexContext.Provider>;
-}
-
-/** The shared engines view (null until fetched, or outside the provider); asks for it on mount. */
-export function useEngineIndex(enabled = true): EngineIndex["engines"] {
-  const ctx = useContext(EngineIndexContext);
-  useEffect(() => { if (enabled) ctx?.request(); }, [ctx, enabled]);
-  return ctx?.engines ?? null;
 }

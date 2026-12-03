@@ -200,6 +200,9 @@ export interface AppOptions {
   syncScheduler?: SyncScheduler;
   /** Coding chats: starts the CLI program (tests inject fake programs; default: the official one on this server). */
   codingChatLaunch?: CliLauncher;
+  /** Global per-IP limit on /api/* and /v1/* (default 200 requests a minute). An in-process
+   * client that is not a browser (a test suite driving one app) can raise it. */
+  apiRateLimit?: { maxReqs?: number; windowMs?: number };
 }
 
 /**
@@ -297,8 +300,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   app.route("/api/v1/channels/whatsapp-business/webhooks", waBusinessWebhookRoutes({ service: waBusiness }));
 
   // Rate limit API routes only (not static assets)
-  app.use("/api/*", rateLimitMiddleware());
-  app.use("/v1/*", rateLimitMiddleware());
+  app.use("/api/*", rateLimitMiddleware(opts?.apiRateLimit?.maxReqs, opts?.apiRateLimit?.windowMs));
+  app.use("/v1/*", rateLimitMiddleware(opts?.apiRateLimit?.maxReqs, opts?.apiRateLimit?.windowMs));
 
   // ── Public routes (no auth) ───────────────────────────────────────────
 

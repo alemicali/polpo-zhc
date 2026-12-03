@@ -6,7 +6,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { KillTaskDialog, killResultMessage, type KillChoice } from "../src/components/tasks/kill-task-dialog";
+import { KillTaskDialog, type KillChoice } from "../src/components/tasks/kill-task-dialog";
+import { killResultMessage } from "../src/lib/kill-result";
 
 let root: Root;
 let container: HTMLDivElement;
