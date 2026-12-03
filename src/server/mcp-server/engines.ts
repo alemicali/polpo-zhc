@@ -212,7 +212,7 @@ export function registerEngineTools(tool: Register, deps: McpDeps): void {
     const d = r.data as { resolved: { harness: string; profile?: string; gateway?: string; model?: string; params: Record<string, unknown>; trace: Array<{ level: string; profile?: string; fields: string[] }>; warnings: string[] }; profileDriven: boolean; problem?: string; computers?: string[] };
     const x = d.resolved;
     return ok([
-      `${agent}: ${HARNESS_TEXT[x.harness] ?? x.harness}${x.profile ? ` (profile ${x.profile})` : ""}${x.gateway ? ` via ${x.gateway}` : ""}${x.model ? ` · ${x.model}` : ""}${Object.keys(x.params).length ? ` · ${JSON.stringify(x.params)}` : ""}`,
+      `${agent}: ${HARNESS_TEXT[x.harness] ?? x.harness}${x.profile ? ` (profile ${x.profile})` : x.trace.some((t) => t.profile) ? " (custom engine, no profile: a later level changed harness, gateway or model)" : ""}${x.gateway ? ` via ${x.gateway}` : ""}${x.model ? ` · ${x.model}` : ""}${Object.keys(x.params).length ? ` · ${JSON.stringify(x.params)}` : ""}`,
       d.profileDriven ? "The run uses this resolved engine." : "No profile in the cascade: the agent's own engine configuration runs as before.",
       ...x.trace.map((t) => `- ${t.level}: ${t.profile ? `profile ${t.profile}` : t.fields.join(", ")}`),
       ...(d.computers?.length ? [`Preferred computers: ${d.computers.join(", ")}`] : []),

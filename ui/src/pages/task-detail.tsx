@@ -1579,8 +1579,12 @@ export function TaskDetailPage() {
                           <span className="truncate text-muted-foreground">{identity?.displayName ? `@${task.assignTo}` : task.assignTo}</span>
                         </Link>
                         {(() => {
-                          // the profile its runs use: the latest run's, else the task's, else the agent's
-                          const id = taskProfileOf(task)?.profile ?? agentProfileId(agentConfig);
+                          // the profile its runs use: the latest run's, else the task's, else the agent's.
+                          // A latest run resolved to a custom engine (no profile) has no badge, unless a next-run profile is set.
+                          const shown = taskProfileOf(task);
+                          const last = task.runs?.at(-1);
+                          const custom = !!last?.engineSnapshot && !last.profile && shown?.source !== "next-run";
+                          const id = custom ? undefined : shown?.profile ?? agentProfileId(agentConfig);
                           return <ProfileBadge id={id} info={profileBadgeInfo(id, engines)} className="ml-1.5" testId="task-profile" />;
                         })()}
                       </dd>

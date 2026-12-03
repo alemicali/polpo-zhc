@@ -94,7 +94,9 @@ describe("resolveEngine: the cascade", () => {
       { level: "mission", selection: { params: { effort: "low", providerOptions: { b: 2 } } } },
       { level: "task", selection: { model: "kimi-k3" } },
     ], ctx);
-    expect(r).toMatchObject({ harness: "opencode", profile: "glm", gateway: "cf-chat", model: "kimi-k3" });
+    // the task's model is not glm's: a custom engine, no longer the glm profile (the trace keeps it)
+    expect(r).toMatchObject({ harness: "opencode", gateway: "cf-chat", model: "kimi-k3" });
+    expect(r.profile).toBeUndefined();
     expect(r.params).toEqual({ effort: "low", loopGuardSteps: 3, maxBudgetUsd: 2, providerOptions: { b: 2 } });
     expect(r.trace).toEqual([
       { level: "instance", profile: "polpo", fields: ["profile", "harness", "model"] },
@@ -103,6 +105,40 @@ describe("resolveEngine: the cascade", () => {
       { level: "task", fields: ["model"] },
     ]);
     expect(r.problem).toBeUndefined();
+  });
+
+  it("the resolved profile: kept by params-only overrides, dropped when a later level changes harness, gateway or model", () => {
+    // the live case: the instance names "polpo", the agent picks its own OpenCode engine without a profile
+    const kimi = resolveEngine([
+      { level: "instance", selection: { profile: "polpo" } },
+      { level: "agent", selection: { harness: "opencode", gateway: "cf-chat", model: "glm-5.3", params: { effort: "high" } } },
+    ], ctx);
+    expect(kimi).toMatchObject({ harness: "opencode", gateway: "cf-chat", model: "glm-5.3" });
+    expect(kimi.profile).toBeUndefined();
+    expect(kimi.trace[0]).toEqual({ level: "instance", profile: "polpo", fields: ["profile", "harness"] });
+    // the same profile with another effort (and other params, computers): still that profile
+    const effort = resolveEngine([
+      { level: "agent", selection: { profile: "glm" } },
+      { level: "mission", selection: { params: { effort: "high", loopGuardSteps: 9 } } },
+      { level: "task", selection: { params: { effort: "low" } } },
+    ], ctx);
+    expect(effort).toMatchObject({ profile: "glm", harness: "opencode", model: "glm-5.3", params: { effort: "low", loopGuardSteps: 9 } });
+    // a later level repeating the profile's own harness / gateway / model keeps it
+    expect(resolveEngine([{ level: "agent", selection: { profile: "glm" } }, { level: "task", selection: { harness: "opencode", gateway: "cf-chat", model: "glm-5.3" } }], ctx).profile).toBe("glm");
+    // each of harness, gateway, model changed alone drops it
+    expect(resolveEngine([{ level: "agent", selection: { profile: "glm" } }, { level: "task", selection: { harness: "polpo" } }], ctx).profile).toBeUndefined();
+    expect(resolveEngine([{ level: "agent", selection: { profile: "claude" } }, { level: "task", selection: { gateway: "bedrock" } }], ctx).profile).toBeUndefined();
+    expect(resolveEngine([{ level: "agent", selection: { profile: "glm" } }, { level: "run", selection: { model: "kimi-k3" } }], ctx).profile).toBeUndefined();
+    // a level that names a profile keeps it with its own overrides, and a later profile wins again
+    expect(resolveEngine([{ level: "agent", selection: { profile: "glm", model: "kimi-k3" } }], ctx).profile).toBe("glm");
+    const named = resolveEngine([
+      { level: "instance", selection: { profile: "polpo" } },
+      { level: "agent", selection: { harness: "opencode", gateway: "cf-chat", model: "glm-5.3" } },
+      { level: "mission", selection: { profile: "claude" } },
+      { level: "task", selection: { params: { effort: "low" } } },
+    ], ctx);
+    expect(named).toMatchObject({ profile: "claude", harness: "claude-code", params: { effort: "low" } });
+    expect(resolveEngine([{ level: "agent", selection: { model: "kimi-k3" } }, { level: "task", selection: { profile: "glm" } }], ctx).profile).toBe("glm");
   });
 
   it("a later profile switch drops every override above it", () => {

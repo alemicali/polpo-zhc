@@ -12,6 +12,12 @@
  * dropped with a warning, and the harness / gateway / model combination is checked
  * (engineCompatibilityProblem).
  *
+ * The resolved `profile` is the last one named, as long as no later level that names no profile
+ * changes the harness, gateway or model to a different value: such a level makes a custom engine
+ * and the profile is dropped (the trace still shows where it came from). Overrides that keep the
+ * harness / gateway / model (params.effort and other params, computers) keep the profile: the
+ * same profile with another effort.
+ *
  * The result (ResolvedEngine) is plain JSON: a run keeps it as its snapshot (toEngineSnapshot),
  * since profiles and gateways are mutable (their changes are stamped: model-gateways.ts ChangeStamp).
  *
@@ -105,7 +111,11 @@ export interface EngineTraceStep {
 
 export interface ResolvedEngine {
   harness: EngineHarness;
-  /** The last profile named in the cascade. */
+  /**
+   * The last profile named in the cascade, unless a later level (naming no profile) changed the
+   * harness, gateway or model to another value: then absent (a custom engine; see `trace`).
+   * Params-only overrides (effort…) keep it.
+   */
   profile?: string;
   gateway?: string;
   model?: string;
@@ -381,6 +391,13 @@ export function resolveEngine(levels: readonly EngineSelectionLevel[], ctx: Reso
         applyFields(state, p, fields, "");
       }
     }
+    // a level naming no profile that changes the engine itself (harness, gateway, model) leaves the
+    // profile above it: the result is a custom engine, not that profile (params-only overrides keep it)
+    if (profileId && !selection.profile && (
+      (selection.harness && selection.harness !== state.harness)
+      || (selection.gateway && selection.gateway !== state.gateway)
+      || (selection.model && selection.model !== state.model)
+    )) profileId = undefined;
     applyFields(state, selection, fields);
     if (fields.length) trace.push(step);
   }
