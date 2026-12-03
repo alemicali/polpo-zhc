@@ -57,7 +57,7 @@ export const TUN2SOCKS_SHA256: Readonly<Record<"amd64" | "arm64", string>> = {
 const DIR = "/tmp/polpo-tailnet";
 export const EGRESS_TUNNEL_SCRIPT_FILE = `${DIR}/tunnel.sh`;
 /** What the VM's tunnel.sh must contain to be current (an older one is uploaded again). */
-export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v3";
+export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v4";
 export const EGRESS_TUNNEL_DEVICE = "polpo0";
 export const EGRESS_TUNNEL_TABLE = 77;
 export const EGRESS_TUNNEL_MARK = "0x77";
@@ -82,13 +82,17 @@ export const EGRESS_IP_URL = "https://api.ipify.org";
 export const EGRESS_VERIFY_TTL_MS = 10 * 60_000;
 
 /**
- * The script in the VM: `sh tunnel.sh up | block | down | exempt | inspect | ip | egress`. POSIX
+ * The script in the VM: `sh tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url>`. POSIX
  * sh, run as root. `up`: the full tunnel (the default route of table 77 through the device);
  * `block`: the same rules with `unreachable default` (fail closed; needs neither tun2socks nor the
  * device); `exempt`: tailscaled, the forwarder and tun2socks into the direct cgroup (after a
  * restart; nothing to do with the uid exemption); `inspect`: key=value lines of what is there;
  * `ip`: the public address seen through the tunnel, through the proxy and directly; `egress`: only
- * the address an ordinary process goes out from (the check after a change: blocked = none).
+ * the address an ordinary process goes out from (the check after a change: blocked = none);
+ * `fetch <url>`: the URL's body on stdout, downloaded through the exemption (as the network user,
+ * or from inside the direct cgroup) once one is set up, so the pinned binaries (tailscale,
+ * tun2socks) can be downloaded while the machine stays blocked (EGRESS_FETCH_FN). The caller's
+ * shell writes the file (its owner and permissions are the caller's, not the network user's).
  *
  * rp_filter: off while the tunnel or the block is installed (see the header), on each interface
  * that decides it (the kernel applies the max of `all` and the interface's own value), restored by
@@ -108,7 +112,7 @@ export const EGRESS_VERIFY_TTL_MS = 10 * 60_000;
  */
 export const EGRESS_TUNNEL_SCRIPT = `#!/bin/sh
 # ${EGRESS_TUNNEL_SCRIPT_VERSION}: all of this VM's traffic out through the egress proxy (src/sandbox/egress-tunnel.ts)
-# usage: tunnel.sh up | block | down | exempt | inspect | ip | egress
+# usage: tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url>
 D=${DIR}
 CG=/sys/fs/cgroup/net_cls
 CGD=$CG/polpo-direct
@@ -334,6 +338,21 @@ ipcheck() {
   [ "$(id -u)" = 0 ] && echo "direct=$(direct)"
   return 0
 }
+# a download through the exemption (the machine may be blocked): the body on stdout, the caller writes the file
+fetch() {
+  [ -n "$1" ] || { echo "usage: tunnel.sh fetch <url>" >&2; return 64; }
+  M=$(cat "$D/exempt.method" 2>/dev/null)
+  if [ "$M" = uid ] && id -u "$NU" >/dev/null 2>&1; then
+    VIA="as the network user $NU"; asnet curl -fsSL --retry 2 --connect-timeout 20 "$1"
+  elif [ "$M" = cgroup ] && cgroup 2>/dev/null; then
+    VIA="from the direct cgroup"; sh -c 'echo $$ > "$1/cgroup.procs" || exit 1; exec curl -fsSL --retry 2 --connect-timeout 20 "$2"' x "$CGD" "$1"
+  else
+    VIA="directly (no exemption set up)"; curl -fsSL --retry 2 --connect-timeout 20 "$1"
+  fi
+  rc=$?
+  [ $rc -eq 0 ] || echo "the download of $1 failed ($VIA, curl exit $rc)" >&2
+  return $rc
+}
 case "$1" in
   up) up full;;
   block) up block;;
@@ -342,7 +361,8 @@ case "$1" in
   inspect) inspect;;
   ip) ipcheck;;
   egress) echo "tunnel=$(curl -fsS --max-time 8 ${EGRESS_IP_URL} 2>/dev/null)";;
-  *) echo "usage: tunnel.sh up | block | down | exempt | inspect | ip | egress" >&2; exit 64;;
+  fetch) fetch "$2";;
+  *) echo "usage: tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url>" >&2; exit 64;;
 esac
 `;
 
@@ -353,18 +373,41 @@ export function egressTunnelCommand(action: "up" | "block" | "down" | "exempt" |
 }
 
 /**
+ * `pfetch <url>`: a download for the install commands (the body on stdout; the caller's shell
+ * writes the file, so it belongs to the caller whoever downloaded it). Once the full tunnel's
+ * exemption is set up (TAILNET_DIR/exempt.method, written by the first up / block) it goes through
+ * tunnel.sh fetch as root: as the network user (uid) or from the direct cgroup (cgroup), the only
+ * identities with a network while the machine is blocked (a fail-closed start blocks it before
+ * the binaries are there: a plain curl as the VM's user never got out, and tailscaled never
+ * started). Before that, a plain curl. Never unblocks anything.
+ */
+export const EGRESS_FETCH_FN =
+  `pfetch() { if grep -q '${EGRESS_TUNNEL_SCRIPT_VERSION}' "${DIR}/tunnel.sh" 2>/dev/null && [ -f "${DIR}/exempt.method" ]; then `
+  + `if [ "$(id -u)" = 0 ]; then sh "${DIR}/tunnel.sh" fetch "$1"; else sudo -n sh "${DIR}/tunnel.sh" fetch "$1"; fi; `
+  + `else curl -fsSL --retry 2 --connect-timeout 20 "$1" || { _rc=$?; echo "the download of $1 failed (directly, curl exit $_rc)" >&2; return $_rc; }; fi; }; `;
+
+/**
  * iproute2, nftables (apt, when missing) and the pinned tun2socks (into TAILNET_DIR/bin, its
- * SHA-256 checked; unzipped with unzip, python3 or busybox): for VMs not made from the runner image.
+ * SHA-256 checked; unzipped with unzip, python3 or busybox): for VMs not made from the runner image
+ * (Daytona v2 from the vm-4 fallback image or a registry image, E2B templates). tun2socks is
+ * downloaded through the exemption when the machine is blocked (EGRESS_FETCH_FN); apt runs only
+ * before the first block (`block` itself needs iproute2 and nftables), and they are looked for
+ * on root's PATH, where tunnel.sh runs them (E2B: nft is in /usr/sbin, not on the user's PATH; a
+ * check on the user's PATH ran apt on a blocked machine and the tun2socks install always failed).
+ * TAILNET_DIR/bin and the binary stay 0755: tunnel.sh runs tun2socks as root.
  */
 export const EGRESS_TUNNEL_INSTALL_COMMAND =
-  `set -e; D=${DIR}; mkdir -p "$D/bin"; [ -f "$D/netuser" ] || chmod 700 "$D"; SUDO="";[ "$(id -u)" = 0 ] || SUDO="sudo -n"; `
-  + `if ! command -v ip >/dev/null 2>&1 || ! command -v nft >/dev/null 2>&1; then `
+  `set -e; D=${DIR}; mkdir -p "$D/bin"; chmod 755 "$D/bin" 2>/dev/null || true; [ -f "$D/netuser" ] || chmod 700 "$D"; SUDO="";[ "$(id -u)" = 0 ] || SUDO="sudo -n"; `
+  + EGRESS_FETCH_FN
+  + `rootcmd() { command -v "$1" >/dev/null 2>&1 || $SUDO sh -c 'command -v "$1"' x "$1" >/dev/null 2>&1; }; `
+  + `if ! rootcmd ip || ! rootcmd nft; then `
   + `command -v apt-get >/dev/null 2>&1 || { echo "iproute2 and nftables are not installed, and there is no apt-get to install them" >&2; exit 2; }; `
   + `$SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null; $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends iproute2 nftables >/dev/null; fi; `
   + `if ! command -v tun2socks >/dev/null 2>&1 && [ ! -x "$D/bin/tun2socks" ]; then `
   + `case "$(uname -m)" in x86_64|amd64) A=amd64; SUM=${TUN2SOCKS_SHA256.amd64};; aarch64|arm64) A=arm64; SUM=${TUN2SOCKS_SHA256.arm64};; `
   + `*) echo "tun2socks: unsupported architecture $(uname -m)" >&2; exit 2;; esac; `
-  + `F=tun2socks-linux-$A; curl -fsSL --retry 2 -o "$D/t2s.zip" "https://github.com/xjasonlyu/tun2socks/releases/download/v${TUN2SOCKS_VERSION}/$F.zip"; `
+  + `F=tun2socks-linux-$A; `
+  + `if ! pfetch "https://github.com/xjasonlyu/tun2socks/releases/download/v${TUN2SOCKS_VERSION}/$F.zip" >"$D/t2s.zip"; then rm -f "$D/t2s.zip"; echo "tun2socks ${TUN2SOCKS_VERSION} could not be downloaded" >&2; exit 4; fi; `
   + `if ! echo "$SUM  $D/t2s.zip" | sha256sum -c - >/dev/null 2>&1; then rm -f "$D/t2s.zip"; echo "tun2socks download: checksum mismatch" >&2; exit 3; fi; `
   + `rm -rf "$D/t2s"; mkdir -p "$D/t2s"; `
   + `if command -v unzip >/dev/null 2>&1; then unzip -q -o "$D/t2s.zip" -d "$D/t2s"; `

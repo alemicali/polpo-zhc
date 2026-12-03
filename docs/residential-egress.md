@@ -279,7 +279,25 @@ the tailnet could never come back). How it is exempt is chosen once per VM (`/tm
 
 The runner image `polpo-runner-vm-5` ships tun2socks, iproute2 and nftables; VMs from older images
 (and E2B templates without them) get them at first use (apt, and a pinned tun2socks download with
-its SHA-256 checked). Every check repairs only what is missing (a Daytona v2 wake from a memory
+its SHA-256 checked).
+
+**Downloads on a blocked machine**: a fail-closed start blocks the machine before anything is
+downloaded, so on a fresh VM without the binaries (an E2B sandbox; a Daytona v2 machine from the
+`vm-4` fallback image, which may have tailscale but not tun2socks; a Daytona registry image) the
+pinned downloads of tailscale and tun2socks go through the exemption, never by unblocking:
+`tunnel.sh fetch <url>` runs curl as `polpo-net` (`uid`) or from inside the direct cgroup
+(`cgroup`) and writes the body to stdout; the install command (as the VM's user) writes the file,
+checks the SHA-256 and installs into `/tmp/polpo-tailnet/bin` (0755: tailscaled runs as
+`polpo-net`, the tailscale CLI and tun2socks as root). Before the first block (no
+`exempt.method` yet) it is a plain curl. A download that fails is reported in the status (the
+error says what is missing and how the download went out) and in the tunnel's error, instead of a
+bare `blocked`; it is retried on the next check. apt (iproute2, nftables) runs only before the
+first block, since `block` needs them; they are looked for on root's PATH (on E2B `nft` is only in
+`/usr/sbin`).
+
+Only a check that found the egress `active` is shared with other processes
+(`.polpo/tailnet-egress.json`): a status read of a machine still blocked while the proxy answers is
+not, so polling the status page never delays the health check that brings the tunnel up. Every check repairs only what is missing (a Daytona v2 wake from a memory
 snapshot keeps it all; a tailscaled that was restarted joins the cgroup again). Switching back to
 browser mode, or removing the egress, takes the tunnel down (idempotent; a hibernated computer: when
 it wakes).
@@ -401,7 +419,8 @@ allows it, or UPnP/NAT-PMP is on).
 | `No Tailscale auth key in the vault entry …` | The entry exists, with a field named `authKey` (or `key`, `token`). |
 | `tailscale up failed: … invalid key` / `requested tags … are invalid or not permitted` | The key expired or was revoked; the key's tags and `settings.tailscale.tags` must match, and `tagOwners` must list the tag. |
 | `tailnet up`, `proxyReachable: false` | The home machine or `microsocks` is off, or the ACL lacks `tag:polpo-sandbox → ahp0:1080`. From the VM: `/tmp/polpo-tailnet/bin/tailscale --socket=/tmp/polpo-tailnet/tailscaled.sock ping 100.101.55.7` (or `tailscale` if in PATH). |
-| `Tailscale could not be installed in the VM` | The VM has no network to `pkgs.tailscale.com` (network rule), or an unsupported architecture. Rebuild the runner image so it is preinstalled. |
+| `Tailscale is not installed in the VM and its download failed` | The VM has no network to `pkgs.tailscale.com` (network rule), or an unsupported architecture. On a blocked machine (full mode) the message says how it went out: `as the network user polpo-net` / `from the direct cgroup` (the exemption: check that `sudo -u polpo-net curl https://api.ipify.org` answers in the VM). Rebuild the runner image so it is preinstalled. Retried on every check. |
+| `The full tunnel could not be installed (tun2socks missing)` | As above, for `github.com` (tun2socks release). The machine stays blocked meanwhile; retried on every check. |
 | `tailscaled could not start` | `/tmp/polpo-tailnet/tailscaled.log` in the VM. |
 | After a hibernation or resume: `proxyReachable: false`, `effective: direct (home unreachable…)`; in the VM `tailscale status` shows Self offline and "Unable to connect to the Tailscale coordination server" / "hasn't received a network map … in 63h" | The node from before the snapshot was removed from the tailnet (ephemeral key, state in memory). Polpo now restarts tailscaled and joins again by itself (status "re-joining the tailnet"). If it does not come back: the error after "Re-joining the tailnet (…) failed:" says why (expired or single-use key, tags or ACL); by hand, `kill $(cat /tmp/polpo-tailnet/tailscaled.pid) $(cat /tmp/polpo-tailnet/fwd.pid)` in the VM and the browser's next command joins again. |
 | `Re-joining the tailnet (…) failed: tailscale up failed: …` | As for `tailscale up failed` above: the key must be **reusable** (every re-join uses it again), not expired, pre-approved (no `NeedsMachineAuth`), with tags the ACL's `tagOwners` allows. |

@@ -8,7 +8,8 @@
  */
 import { afterEach, describe, expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,8 +22,8 @@ import {
   parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelPresent,
 } from "../sandbox/egress-tunnel.js";
 import {
-  EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, TAILNET_ASSUME_NETWORK_UP_ENV, TAILNET_DAEMON_COMMAND, TAILNET_INSPECT_COMMAND, TAILNET_RESTART_COMMAND, TailnetEgress, parseInspection,
-  tailnetUpCommand, type TailnetHost,
+  EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, TAILNET_ASSUME_NETWORK_UP_ENV, TAILNET_DAEMON_COMMAND, TAILNET_INSPECT_COMMAND, TAILNET_INSTALL_COMMAND, TAILNET_RESTART_COMMAND,
+  TAILSCALE_SHA256, TAILSCALE_VERSION, TailnetEgress, parseInspection, tailnetUpCommand, type TailnetHost,
 } from "../sandbox/tailnet-egress.js";
 import { EgressHealth, egressPauseReason, egressWatched, tasksOnComputer } from "../sandbox/egress-health.js";
 import { decideRemoteEgress } from "../tools/browser-egress.js";
@@ -223,6 +224,30 @@ class FakeVm implements TailnetHost {
   tsUser = false;
   /** The uplink's rp_filter as tunnel.sh inspect reports it (undefined: an inspect that does not say). */
   rpf: number | undefined = undefined;
+  /** tailscale + tailscaled are on the VM (a fresh E2B sandbox: not). */
+  bin = true;
+  /** Downloads that fail whatever the route (the network, the release site): "tailscale", "tun2socks". */
+  downloadFails = new Set<string>();
+  /** Each download, and how it went out ("tailscale exemption", "tun2socks direct"…). */
+  downloads: string[] = [];
+
+  /**
+   * A pinned download (the install commands' pfetch): a blocked machine lets out only the exemption,
+   * which pfetch uses once the current tunnel.sh (with fetch) and an exemption are there.
+   */
+  download(what: "tailscale" | "tun2socks", onDone: () => void) {
+    const viaExemption = (this.files.get(EGRESS_TUNNEL_SCRIPT_FILE) ?? "").includes(EGRESS_TUNNEL_SCRIPT_VERSION) && this.method !== "";
+    const blocked = this.route === "block" || (this.route === "full" && !(this.t2s && this.answers()));
+    const via = viaExemption ? (this.method === "uid" ? "as the network user polpo-net" : "from the direct cgroup") : "directly";
+    this.downloads.push(`${what} ${viaExemption ? "exemption" : "direct"}`);
+    if (this.downloadFails.has(what) || (blocked && !viaExemption)) {
+      const url = what === "tailscale" ? `https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_amd64.tgz` : `https://github.com/xjasonlyu/tun2socks/releases/download/v${TUN2SOCKS_VERSION}/tun2socks-linux-amd64.zip`;
+      const label = what === "tailscale" ? `Tailscale ${TAILSCALE_VERSION}` : `tun2socks ${TUN2SOCKS_VERSION}`;
+      return { exitCode: 4, stdout: "", stderr: `curl: (7) Failed to connect\nthe download of ${url} failed (${via}, curl exit 7)\n${label} could not be downloaded\n` };
+    }
+    onDone();
+    return { exitCode: 0, stdout: what === "tailscale" ? `${TAILSCALE_VERSION}\n` : "installed\n", stderr: "" };
+  }
 
   /** Whether the proxy the forwarder points at answers. */
   answers(): boolean { return this.proxyUp && this.forwarder && this.daemon && !this.dead.has(this.target); }
@@ -232,7 +257,7 @@ class FakeVm implements TailnetHost {
     const up = this.answers() ? 1 : 0;
     if (command === TAILNET_INSPECT_COMMAND) {
       this.calls.push("tailnet-inspect");
-      const lines = ["bin=1", `daemon=${this.daemon ? 1 : 0}`, `forwarder=${this.forwarder ? 1 : 0}`, `target=${this.forwarder ? this.target : ""}`, "fwdv2=1",
+      const lines = [`bin=${this.bin ? 1 : 0}`, `daemon=${this.daemon ? 1 : 0}`, `forwarder=${this.forwarder ? 1 : 0}`, `target=${this.forwarder ? this.target : ""}`, "fwdv2=1",
         ...(this.forwarder ? [`probe=${up}`] : []), ...(this.daemon ? [`tunnel=${this.proxyUp && !this.dead.has(this.target) ? 1 : 0}`] : [])];
       const script = this.files.get(EGRESS_TUNNEL_SCRIPT_FILE);
       if (script !== undefined) lines.push(`tunv=${script.includes(EGRESS_TUNNEL_SCRIPT_VERSION) ? 1 : 0}`);
@@ -242,7 +267,12 @@ class FakeVm implements TailnetHost {
       return ok(lines.join("\n"));
     }
     if (command === TAILNET_RESTART_COMMAND) { this.calls.push("tailnet-restart"); this.daemon = false; this.forwarder = false; this.tsUser = false; return ok(); }
-    if (command === TAILNET_DAEMON_COMMAND) { this.calls.push("tailnet-daemon"); this.daemon = true; this.tsUser = this.method === "uid"; return ok(); }
+    if (command === TAILNET_DAEMON_COMMAND) {
+      this.calls.push("tailnet-daemon");
+      if (!this.bin) return { exitCode: 2, stdout: "", stderr: "tailscaled is not installed" };
+      this.daemon = true; this.tsUser = this.method === "uid"; return ok();
+    }
+    if (command === TAILNET_INSTALL_COMMAND) { this.calls.push("tailnet-install"); return this.download("tailscale", () => { this.bin = true; }); }
     const fwd = /forwarder\.mjs" serve 1081 1055 '([^']+)' (\d+)/.exec(command);
     if (fwd) { this.calls.push(`forwarder ${fwd[1]}:${fwd[2]}`); this.target = `${fwd[1]}:${fwd[2]}`; this.forwarder = true; return ok(); }
     for (const action of ["inspect", "up", "block", "down", "exempt", "ip", "egress"] as const) {
@@ -266,7 +296,12 @@ class FakeVm implements TailnetHost {
         case "egress": return ok(`tunnel=${this.goesOut()}`);
       }
     }
-    if (command === EGRESS_TUNNEL_INSTALL_COMMAND) { this.calls.push("install"); this.tools = true; this.noT2s = false; return ok("installed"); }
+    if (command === EGRESS_TUNNEL_INSTALL_COMMAND) {
+      this.calls.push("install");
+      // iproute2 / nftables come from apt (only before the first block: block needs them); tun2socks is a pinned download
+      if (this.tools && this.noT2s) return this.download("tun2socks", () => { this.noT2s = false; });
+      this.tools = true; this.noT2s = false; return ok("installed");
+    }
     if (command === EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND) { this.calls.push("down-if-present"); this.route = "none"; this.rules = 0; this.t2s = false; this.mode = ""; return ok(); }
     this.calls.push("other");
     return { exitCode: 1, stdout: "", stderr: "" };
@@ -561,6 +596,113 @@ describe("runtime", () => {
     expect(vm.calls).toContain("up");
     expect(st.tunnel?.state).toBe("active");
   });
+
+  test("a status read shared with other processes does not stand in for a check either (status page polled faster than the shared TTL)", async () => {
+    const d = mkdtempSync(join(tmpdir(), "polpo-share-")); dirs.push(d);
+    const stateFile = join(d, "tailnet-egress.json");
+    const vm = new FakeVm();
+    vm.files.set(EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT);
+    vm.route = "block"; vm.rules = 12; vm.mode = "block";
+    const r = ref({ mode: "full", failurePolicy: "block" });
+    // the server's status endpoint (another runtime: the same file) sees the proxy answer while the machine is still blocked
+    const status = new TailnetEgress({ tunnelRetryMs: 0, stateFile });
+    expect((await status.inspect(vm, r)).tunnel?.state).toBe("blocked");
+    vm.calls = [];
+    const st = await new TailnetEgress({ tunnelRetryMs: 0, stateFile }).ensure(vm, r);
+    expect(vm.calls).toContain("up");
+    expect(st.tunnel?.state).toBe("active");
+    // an active check is shared, and trusted by the next process
+    vm.calls = [];
+    expect((await new TailnetEgress({ tunnelRetryMs: 0, stateFile }).ensure(vm, r)).tunnel?.state).toBe("active");
+    expect(vm.calls).toEqual([]);
+  });
+
+  test("cold start on E2B (fresh sandbox, no binaries, full + block): blocked first, the binaries downloaded through the exemption, then active", async () => {
+    const vm = new FakeVm();
+    vm.kernel = "uid";
+    vm.bin = false; vm.daemon = false; vm.forwarder = false; vm.noT2s = true;
+    const t = runtime();
+    const r = ref({ mode: "full", failurePolicy: "block" });
+    expect(await t.failClosed(vm, r)).toEqual({ state: "blocked" });
+    expect(vm.goesOut()).toBe("");
+    const st = await t.ensure(vm, r);
+    // tailscale and tun2socks went out as polpo-net while the machine was blocked (never unblocked to download)
+    expect(vm.downloads).toEqual(["tailscale exemption", "tun2socks exemption"]);
+    expect(vm.calls.indexOf("tailnet-install")).toBeLessThan(vm.calls.indexOf("tailnet-daemon"));
+    expect(vm.calls.indexOf("install")).toBeLessThan(vm.calls.indexOf("up"));
+    expect(vm.calls).not.toContain("down");
+    expect(vm.tsUser).toBe(true);
+    expect(st.proxyReachable).toBe(true);
+    expect(st.tunnel).toMatchObject({ state: "active", exitIp: "93.1.2.3", exemption: "uid" });
+    expect(t.installError("nina")).toBeUndefined();
+  });
+
+  test("a VM left with an older tunnel.sh (no fetch): the current one is uploaded before Tailscale is downloaded", async () => {
+    const vm = new FakeVm();
+    vm.kernel = "uid";
+    vm.files.set(EGRESS_TUNNEL_SCRIPT_FILE, "#!/bin/sh\n# polpo-tunnel v3\n");
+    vm.route = "block"; vm.rules = 12; vm.mode = "block"; vm.method = "uid"; vm.rpf = 0;
+    vm.bin = false; vm.daemon = false; vm.forwarder = false;
+    const st = await runtime().ensure(vm, ref({ mode: "full", failurePolicy: "block" }));
+    expect(vm.downloads[0]).toBe("tailscale exemption");
+    expect(st.tunnel?.state).toBe("active");
+  });
+
+  test("a binary download that fails is reported (status and tunnel), the machine stays blocked, and the next check retries", async () => {
+    const vm = new FakeVm();
+    vm.kernel = "uid";
+    vm.bin = false; vm.daemon = false; vm.forwarder = false; vm.noT2s = true;
+    vm.downloadFails.add("tailscale");
+    const t = runtime();
+    const r = ref({ mode: "full", failurePolicy: "block" });
+    await t.failClosed(vm, r);
+    const st = await t.ensure(vm, r);
+    expect(st.proxyReachable).toBe(false);
+    expect(st.error).toMatch(/Tailscale is not installed in the VM and its download failed \(through the tailnet's exemption: the machine stays blocked\)/);
+    expect(st.error).toMatch(/as the network user polpo-net, curl exit 7/);
+    expect(st.tunnel?.state).toBe("blocked");
+    expect(st.tunnel?.error).toMatch(/download failed/);
+    expect(vm.route).toBe("block");
+    expect(vm.goesOut()).toBe("");
+    // the status read (nothing changed) says the same, not just "blocked"
+    const seen = await t.inspect(vm, r);
+    expect(seen.error).toMatch(/download failed/);
+    expect(seen.tunnel).toMatchObject({ state: "blocked", error: expect.stringMatching(/Tailscale is not installed in the VM and its download failed/) });
+    // the network is back: the next check installs it and the tunnel comes up
+    vm.downloadFails.clear();
+    const back = await t.ensure(vm, r, { force: true });
+    expect(back.tunnel?.state).toBe("active");
+    expect(t.installError("nina")).toBeUndefined();
+  });
+
+  test("before any download: the status says Tailscale is missing and comes through the exemption", async () => {
+    const vm = new FakeVm();
+    vm.kernel = "uid";
+    vm.files.set(EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT);
+    vm.route = "block"; vm.rules = 12; vm.mode = "block"; vm.method = "uid";
+    vm.bin = false; vm.daemon = false; vm.forwarder = false;
+    const st = await runtime().inspect(vm, ref({ mode: "full", failurePolicy: "block" }));
+    expect(st.error).toMatch(/Tailscale is not installed in the VM yet: it is downloaded on the next check \(through the tailnet's exemption/);
+    expect(st.tunnel).toMatchObject({ state: "blocked", error: expect.stringMatching(/not installed/) });
+  });
+
+  test("Daytona v2 from the vm-4 image (tailscale, no tun2socks), blocked: tun2socks from the direct cgroup; a failed download keeps it blocked", async () => {
+    const vm = new FakeVm();
+    vm.noT2s = true;
+    vm.downloadFails.add("tun2socks");
+    const t = runtime();
+    const r = ref({ mode: "full", failurePolicy: "block" });
+    expect(await t.failClosed(vm, r)).toEqual({ state: "blocked" });
+    const st = await t.ensure(vm, r);
+    expect(vm.downloads).toEqual(["tun2socks exemption"]);
+    expect(st.proxyReachable).toBe(true);
+    expect(st.tunnel?.state).toBe("blocked");
+    expect(st.tunnel?.error).toMatch(/The full tunnel could not be installed \(tun2socks missing\).*from the direct cgroup.*tun2socks 2\.6\.0 could not be downloaded/s);
+    expect(vm.route).toBe("block");
+    vm.downloadFails.clear();
+    const back = await t.ensure(vm, r, { force: true });
+    expect(back.tunnel).toMatchObject({ state: "active", exemption: "cgroup" });
+  });
 });
 
 /**
@@ -678,6 +820,113 @@ describe("tunnel.sh on a simulated VM", () => {
     expect(readFileSync(vm.rules, "utf8")).not.toContain("107:");
     // chosen once: a later run keeps it whatever the probe would say
     expect(vm.run("block", 0).stdout).toContain("method=cgroup");
+  });
+
+  /**
+   * The install commands on a blocked simulated VM: curl (stub) gets out only as polpo-net (via the
+   * runuser stub) or from inside the direct cgroup (its pid in cgroup.procs); real tar, sha256sum
+   * and zip extraction, the pinned checksums swapped for the fixtures'. `e2b`: the commands run as
+   * `user` (uid 1001) with sudo -n, and ip / nft are only on root's PATH (/usr/sbin on E2B).
+   */
+  function installVm(method: "uid" | "cgroup" | "", o: { e2b?: boolean } = {}) {
+    const vm = vmDir();
+    const bin = join(vm.d, "bin");
+    const sbin = join(vm.d, "sbin"); mkdirSync(sbin);
+    const stub = (name: string, body: string) => { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755); };
+    rmSync(join(bin, "tun2socks"));
+    stub("apt-get", `echo "apt-get $*" >> '${vm.log}'; echo "E: The repository does not have a Release file." >&2; exit 100`);
+    if (o.e2b) {
+      for (const t of ["ip", "nft"]) { writeFileSync(join(sbin, t), readFileSync(join(bin, t))); chmodSync(join(sbin, t), 0o755); rmSync(join(bin, t)); }
+      stub("id", [
+        `if [ "$1" = "-u" ] && [ -z "$2" ]; then if [ -n "$POLPO_ROOT" ]; then echo 0; else echo 1001; fi; exit 0; fi`,
+        `if [ "$2" = polpo-net ]; then [ -f '${vm.d}/user' ] && { echo 990; exit 0; }; exit 1; fi`,
+        `exec /usr/bin/id "$@"`,
+      ].join("\n"));
+      // sudo -n [-u user --] cmd: root's PATH has the sbin dir
+      stub("sudo", `[ "$1" = -n ] && shift; if [ "$1" = -u ]; then U=$2; shift 3; POLPO_AS=$U exec "$@"; fi; POLPO_ROOT=1 PATH='${sbin}':$PATH exec "$@"`);
+    }
+    const A = process.arch === "arm64" ? "arm64" : "amd64";
+    // fixtures: the tailscale tgz and the tun2socks zip
+    const fx = join(vm.d, "fx"); mkdirSync(join(fx, `tailscale_${TAILSCALE_VERSION}_${A}`), { recursive: true });
+    for (const b of ["tailscale", "tailscaled"]) { writeFileSync(join(fx, `tailscale_${TAILSCALE_VERSION}_${A}`, b), `#!/bin/sh\necho ${TAILSCALE_VERSION}\n`); chmodSync(join(fx, `tailscale_${TAILSCALE_VERSION}_${A}`, b), 0o700); }
+    expect(spawnSync("tar", ["czf", join(fx, "ts.tgz"), "-C", fx, `tailscale_${TAILSCALE_VERSION}_${A}`]).status).toBe(0);
+    writeFileSync(join(fx, `tun2socks-linux-${A}`), "#!/bin/sh\nexit 0\n");
+    expect(spawnSync("python3", ["-c", "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], 'w'); z.write(sys.argv[2], sys.argv[3]); z.close()", join(fx, "t2s.zip"), join(fx, `tun2socks-linux-${A}`), `tun2socks-linux-${A}`]).status).toBe(0);
+    const sum = (f: string) => createHash("sha256").update(readFileSync(join(fx, f))).digest("hex");
+    const cg = join(vm.d, "net_cls");
+    stub("runuser", `echo "runuser $*" >> '${vm.log}'; [ "$1" = -u ] && U=$2; shift 3; POLPO_AS=$U exec "$@"`);
+    stub("curl", [
+      `for a in "$@"; do last=$a; done`,
+      `echo "curl as=\${POLPO_AS:-caller} $last" >> '${vm.log}'`,
+      // blocked: only the network user, or a process in the direct cgroup, gets out
+      `if [ "$POLPO_AS" != polpo-net ] && ! grep -qx "$$" '${cg}/polpo-direct/cgroup.procs' 2>/dev/null; then echo "curl: (7) Failed to connect to $last" >&2; exit 7; fi`,
+      `[ -f '${vm.d}/offline' ] && { echo "curl: (6) Could not resolve host" >&2; exit 6; }`,
+      `case "$last" in *tailscale_*.tgz) cat '${fx}/ts.tgz';; *tun2socks-linux-*.zip) cat '${fx}/t2s.zip';; *) exit 22;; esac`,
+    ].join("\n"));
+    writeFileSync(join(vm.state, "tunnel.sh"), readFileSync(join(vm.d, "tunnel.sh")));
+    if (method) writeFileSync(join(vm.state, "exempt.method"), method);
+    if (method === "uid") { writeFileSync(join(vm.d, "user"), ""); writeFileSync(join(vm.state, "netuser"), "polpo-net"); }
+    const localize = (cmd: string) => cmd.replaceAll("/tmp/polpo-tailnet", vm.state);
+    const ts = localize(TAILNET_INSTALL_COMMAND).replace(TAILSCALE_SHA256.amd64, sum("ts.tgz")).replace(TAILSCALE_SHA256.arm64, sum("ts.tgz"));
+    const t2s = localize(EGRESS_TUNNEL_INSTALL_COMMAND).replace(TUN2SOCKS_SHA256.amd64, sum("t2s.zip")).replace(TUN2SOCKS_SHA256.arm64, sum("t2s.zip"));
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const sh = (cmd: string) => spawnSync("sh", ["-c", cmd], { env, encoding: "utf8", timeout: 30_000 });
+    return { ...vm, fx, ts, t2s, sh };
+  }
+
+  test("E2B cold start, blocked: Tailscale is downloaded as polpo-net (checksum checked), usable by polpo-net and root", () => {
+    const vm = installVm("uid", { e2b: true });
+    const r = vm.sh(vm.ts);
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(TAILSCALE_VERSION);
+    expect(readFileSync(vm.log, "utf8")).toMatch(/runuser -u polpo-net -- curl .*\ncurl as=polpo-net https:\/\/pkgs\.tailscale\.com\/stable\/tailscale_/);
+    for (const f of ["bin", "bin/tailscale", "bin/tailscaled"]) expect(statSync(join(vm.state, f)).mode & 0o777).toBe(0o755);
+    expect(existsSync(join(vm.state, "ts.tgz"))).toBe(false);
+  });
+
+  test("blocked without the exemption (before this fix: a plain curl as the VM's user): the download fails and says so", () => {
+    const vm = installVm("");
+    const r = vm.sh(vm.ts);
+    expect(r.status).toBe(4);
+    expect(r.stderr).toMatch(/failed \(directly, curl exit 7\)/);
+    expect(r.stderr).toContain(`Tailscale ${TAILSCALE_VERSION} could not be downloaded`);
+    expect(existsSync(join(vm.state, "bin", "tailscaled"))).toBe(false);
+  });
+
+  test("a download that fails through the exemption is reported; a corrupted one is refused by its checksum", () => {
+    const vm = installVm("uid");
+    writeFileSync(join(vm.d, "offline"), "");
+    const r = vm.sh(vm.ts);
+    expect(r.status).toBe(4);
+    expect(r.stderr).toMatch(/failed \(as the network user polpo-net, curl exit 6\)/);
+    expect(r.stderr).toContain("could not be downloaded");
+    rmSync(join(vm.d, "offline"));
+    writeFileSync(join(vm.fx, "ts.tgz"), "not the release");
+    const bad = vm.sh(vm.ts);
+    expect(bad.status).toBe(3);
+    expect(bad.stderr).toContain("checksum mismatch");
+    expect(existsSync(join(vm.state, "bin", "tailscaled"))).toBe(false);
+  });
+
+  test("E2B, blocked, nft only on root's PATH: no apt, tun2socks downloaded as polpo-net", () => {
+    const vm = installVm("uid", { e2b: true });
+    const r = vm.sh(vm.t2s);
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+    const calls = readFileSync(vm.log, "utf8");
+    expect(calls).not.toContain("apt-get");
+    expect(calls).toMatch(/curl as=polpo-net https:\/\/github\.com\/xjasonlyu\/tun2socks\//);
+    expect(statSync(join(vm.state, "bin", "tun2socks")).mode & 0o777).toBe(0o755);
+  });
+
+  test("Daytona v2 (cgroup exemption), blocked: tun2socks is downloaded from inside the direct cgroup", () => {
+    const vm = installVm("cgroup");
+    const r = vm.sh(vm.t2s);
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+    expect(readFileSync(vm.log, "utf8")).toMatch(/curl as=caller https:\/\/github\.com\/xjasonlyu\/tun2socks\/releases\/download\/v2\.6\.0\/tun2socks-linux-/);
+    expect(statSync(join(vm.state, "bin", "tun2socks")).mode & 0o777).toBe(0o755);
   });
 });
 
