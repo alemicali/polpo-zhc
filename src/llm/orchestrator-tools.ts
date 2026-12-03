@@ -68,6 +68,7 @@ import { getAppRegistryRuntime } from "../server/app-runtime-manager.js";
 import { DATA_ORCHESTRATOR_TOOLS, executeDataTool } from "../tools/data-tools.js";
 import { ARTIFACT_TOOLS, executeArtifactTool, workspaceFileReader } from "../tools/artifact-tools.js";
 import { getArtifactStore } from "../server/artifact-runtime.js";
+import { engineSelectionProblemFor } from "../server/engine-host.js";
 import { BRAIN_ORCHESTRATOR_TOOLS, executeCompanyBrainTool } from "../tools/company-brain-tools.js";
 import { STORAGE_ORCHESTRATOR_TOOLS, executeStorageTool } from "../tools/storage-tools.js";
 import { CONNECTOR_TOOLS, executeConnectorTool } from "../tools/connector-tools.js";
@@ -1104,6 +1105,21 @@ const agentProgressiveToolsParam = Type.Optional(Type.Union([Type.Literal("auto"
   description: "Progressive tool discovery for this agent: auto (default: on with many tools), always, never (every tool up front)",
 }));
 
+const agentEngineProfileParam = Type.Optional(Type.Union([
+  Type.String({ description: "An engine profile id (engines_list), used as it is" }),
+  Type.Object({
+    profile: Type.String({ description: "An engine profile id (engines_list)" }),
+    params: Type.Optional(Type.Object({
+      effort: Type.Optional(Type.Union(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((e) => Type.Literal(e)), { description: "Reasoning effort instead of the profile's" })),
+      maxBudgetUsd: Type.Optional(Type.Number({ description: "Budget per run (USD) instead of the profile's (harness engines only)" })),
+    })),
+  }, { description: "A profile with small overrides, e.g. { profile: \"codex-sol\", params: { effort: \"medium\" } }" }),
+  Type.Null(),
+], {
+  description: "Its engine profile (Settings → Engines: harness, gateway, model, params): the preferred way to give an agent its engine. Set, it replaces engine and model at run time. "
+    + "Unset, the agent runs on the instance default profile (when it has no engine and no model of its own). null clears it (update_agent).",
+}));
+
 const addAgentTool: Tool = {
   name: "add_agent",
   description: "Add a new agent to a team. If no team is specified, adds to the default (first) team. It can get its engine (a Claude Code / Codex / OpenCode harness: engine + a remote computer as defaultComputer), computers, per-connector tools (connectorTools) and browser egress right here. Use allowedTools to grant extended tool access (e.g. ['browser_*', 'email_*', 'artifact_*', 'image_*', 'video_*', 'audio_*', 'excel_*', 'pdf_*', 'docx_*', 'whatsapp_*', 'phone_*']); artifact_* lets it make artifacts (docs, html dashboards, diagrams) people open in Polpo, also on a Claude Code / Codex / OpenCode harness (Polpo tools run on the Polpo server). phone_* grants the agent the VAPI phone tools and requires VAPI credentials in that agent's vault or environment. To let it post to notification channels (Slack as the Polpo bot, Telegram, email…), give it notifyChannels and send_notification in allowedTools. Core tools (including vault_get/vault_list) are always available. Use allowedTools to restrict to specific tool names.",
@@ -1131,6 +1147,7 @@ const addAgentTool: Tool = {
     browserHeaded: Type.Optional(Type.Boolean({ description: "Headed browser (always real Google Chrome): a visible window on its computer's virtual display, so a person can watch it live and take control (login, 2FA, CAPTCHA). Unset: headed on a remote computer, headless on this server; false: always headless" })),
     emailAllowedDomains: Type.Optional(Type.Array(Type.String(), { description: "Restrict email sending to these domains only (e.g. ['company.com'])" })),
     engine: agentEngineParam,
+    engineProfile: agentEngineProfileParam,
     computers: agentComputersParam,
     defaultComputer: agentDefaultComputerParam,
     connectorTools: agentConnectorToolsParam,
@@ -1217,6 +1234,7 @@ const updateAgentTool: Tool = {
     browserHeaded: Type.Optional(Type.Boolean({ description: "true: headed browser (a visible window on its computer's display, watchable and controllable live); false: headless. Unset: headed on a remote computer, headless on this server" })),
     emailAllowedDomains: Type.Optional(Type.Array(Type.String(), { description: "Restrict email to these domains" })),
     engine: agentEngineParam,
+    engineProfile: agentEngineProfileParam,
     computers: agentComputersParam,
     defaultComputer: agentDefaultComputerParam,
     connectorTools: Type.Optional(Type.Union([agentConnectorToolsParam, Type.Null()], { description: "Per-connector tool selection (see add_agent), replacing the whole selection; null clears it (every tool of every granted connector)" })),
@@ -4716,6 +4734,7 @@ function agentPlatformFields(polpo: Orchestrator, args: Record<string, unknown>,
   if (problem) return { error: `Error: ${problem} with computer_save (computers_list shows them).` };
   const fields: Record<string, unknown> = {};
   if (args.engine !== undefined) fields.engine = args.engine === "polpo" || args.engine === null ? undefined : args.engine;
+  if (args.engineProfile !== undefined) fields.engineProfile = args.engineProfile ?? undefined;
   if (computers !== undefined) fields.computers = computers?.length ? computers : undefined;
   if (defaultComputer !== undefined) fields.defaultComputer = defaultComputer && defaultComputer !== "host" ? defaultComputer : undefined;
   if (args.connectorTools !== undefined) fields.connectorTools = normalizeConnectorTools(args.connectorTools as AgentConfig["connectorTools"]);
@@ -4736,6 +4755,13 @@ function agentPlatformFields(polpo: Orchestrator, args: Record<string, unknown>,
   }
   if (!clearing) for (const k of Object.keys(fields)) if (fields[k] === undefined) delete fields[k];
   return { fields, warnings };
+}
+
+/** Why an agent's engineProfile cannot be used (unknown profile or gateway), as an answer; null when it can (or is unset / cleared). */
+async function engineProfileProblemOf(polpo: Orchestrator, selection: unknown): Promise<string | null> {
+  if (selection === undefined || selection === null) return null;
+  const problem = await engineSelectionProblemFor(polpo, selection);
+  return problem ? `Error: engineProfile: ${problem}. engines_list shows the profiles.` : null;
 }
 
 /** An engine the settings refuse (harness not enabled, no computer that can run it) as an answer the model can act on. */
@@ -4778,6 +4804,8 @@ async function execAddAgent(polpo: Orchestrator, args: Record<string, unknown>):
   };
   const platform = agentPlatformFields(polpo, args, false);
   if ("error" in platform) return platform.error;
+  const profileProblem = await engineProfileProblemOf(polpo, args.engineProfile);
+  if (profileProblem) return profileProblem;
   // Strip undefined values so addAgent only receives explicitly set fields
   const cleaned = Object.fromEntries(Object.entries({ ...config, ...platform.fields }).filter(([, v]) => v !== undefined));
   try {
@@ -4861,6 +4889,8 @@ async function execUpdateAgent(polpo: Orchestrator, args: Record<string, unknown
 
   const platform = agentPlatformFields(polpo, args, true);
   if ("error" in platform) return platform.error;
+  const profileProblem = await engineProfileProblemOf(polpo, args.engineProfile);
+  if (profileProblem) return profileProblem;
   Object.assign(updates, platform.fields);
 
   // versioned: the draft, then (flags or the instance setting) publish and deploy

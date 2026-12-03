@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect } from "react";
 import type { EnginesView } from "@polpo-ai/react";
 
 export interface EngineIndex {
-  engines: Pick<EnginesView, "profiles" | "gateways"> | null;
+  engines: Pick<EnginesView, "profiles" | "gateways" | "defaultProfile"> | null;
   request: () => void;
 }
 

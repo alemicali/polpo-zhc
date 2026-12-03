@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-agent-engine-at-a-glance",
+    date: "2026-12-03",
+    kind: "improved",
+    title: "Agente: il motore a colpo d'occhio, e si sceglie per profilo",
+    summary: "Nella colonna di sinistra dell'agente c'è la scheda Motore: profilo, harness, gateway, modello, effort, budget e computer, con gli override segnati. Le schede con tanti dati non si tagliano più.",
+    body: [
+      "- **Scheda Motore nella pagina dell'agente**: il profilo e tutto quello che porta (harness, gateway e modello con i loro loghi, effort, budget per run, altri parametri, computer preferiti). Se l'agente usa il profilo così com'è c'è «as profile»; se cambia qualcosa il campo è evidenziato con un chip «override» e il suggerimento «profile: high → agent: medium». Senza profilo proprio: «instance default: codex-sol»; con campi propri: «custom engine» e l'invito a convertirlo in profilo.",
+      "- **Elenco agenti**: per ogni agente una riga chiara, «codex-sol · Codex · GPT-6.2 Sol · high», con i loghi, il segno di override e «instance default» quando eredita.",
+      "- **Si sceglie il profilo**: creando o modificando un agente si sceglie un profilo (vuoto = il predefinito dell'istanza) e al massimo effort e budget come override. I vecchi campi motore/modello restano visibili in sola lettura con «Converti in profilo».",
+      "- **Predefinito dell'istanza in vista**: in Impostazioni → Motori il profilo predefinito, «per i nuovi agenti e per quelli senza profilo», è in evidenza con i suoi loghi.",
+      "- **Schede che reggono tanti dati**: gerarchia (gestisce / riporta a / parla con), computer e skill mostrano i primi elementi e «+N altri» per vedere tutto; i nomi lunghi si tagliano con il nome intero al passaggio del mouse. Su telefono le stesse schede sono in «Motore, team, computer e skill».",
+      "- Anche da MCP e dalla chat di Polpo si crea un agente con il suo profilo (`engineProfile`, con effort e budget come override).",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli agenti", to: "/agents" },
+  },
+  {
     id: "2026-12-03-engine-profile-switch",
     date: "2026-12-03",
     kind: "new",

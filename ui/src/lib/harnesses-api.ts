@@ -7,7 +7,7 @@
  */
 import { apiUrl, config } from "@/lib/config";
 import type { VaultRef } from "@/lib/vault-ref";
-import type { EnginesView } from "@polpo-ai/react";
+import type { EngineProfile, EngineResolution, EngineSelection, EnginesView } from "@polpo-ai/react";
 
 export type HarnessId = "claude-code" | "codex" | "opencode";
 export const HARNESS_IDS: readonly HarnessId[] = ["claude-code", "codex", "opencode"];
@@ -280,7 +280,17 @@ export const harnessesApi = {
   /** An agent's engine profile (Settings → Engines; null: its own engine), same update path. */
   setEngineProfile: (agent: string, engineProfile: string | null) => request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { engineProfile, publish: false })),
   /** The engine profiles and gateways (GET /engines), for the agent's profile picker. */
-  engines: () => request<EnginesView>("/engines"),
+  engines: () => request<Partial<EnginesView> | null>("/engines").then((v): EnginesView => ({
+    ...(v ?? {}), gateways: v?.gateways ?? [], profiles: v?.profiles ?? [], warnings: v?.warnings ?? [],
+  })),
+  /** Which engine a run of the agent would use (POST /engines/resolve { agent }): the agent page's Engine card. */
+  resolve: (agent: string) => request<EngineResolution>("/engines/resolve", json("POST", { agent })),
+  /** agent.engineProfile as a selection: a profile id, { profile, params } (overrides) or null (the instance default). */
+  setEngineSelection: (agent: string, engineProfile: EngineSelection | null) => request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { engineProfile, publish: false })),
+  /** Drop an agent's legacy engine fields (agent.engine, agent.model): its profile (or the instance default) runs it. */
+  clearLegacyEngine: (agent: string) => request<unknown>(`/agents/${encodeURIComponent(agent)}`, json("PATCH", { engine: null, model: "", publish: false })),
+  /** A new engine profile (Settings → Engines), e.g. from an agent's legacy engine. */
+  createProfile: (profile: EngineProfile) => request<unknown>("/engines/profiles", json("POST", profile)),
   // ── CLI accounts (personal sign-ins; Polpo never sees a token) ──
   cliAccounts: (o: { status?: boolean } = {}) => request<CliOverview>(`/harnesses/cli/accounts${o.status === false ? "?status=0" : ""}`),
   addCliAccount: (a: { cli: CliId; computer?: string; label?: string; id?: string }) => request<CliAccount>("/harnesses/cli/accounts", json("POST", a)),

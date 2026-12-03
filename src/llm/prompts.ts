@@ -794,6 +794,7 @@ export async function buildChatSystemPrompt(
     `  - **name** (required): Unique identifier across all teams.`,
     `  - **role**: Description of what the agent does (injected into system prompt).`,
     `  - **model**: LLM to use, format "provider:model" (e.g. "anthropic:claude-sonnet-4-5-20250929").`,
+    `  - **engineProfile**: Its engine profile (engines_list), the preferred way to give it an engine: a profile id, or { profile, params: { effort?, maxBudgetUsd? } } for small overrides. Omit it (and model) to run on the instance default profile.`,
     `  - **systemPrompt**: Custom instructions appended to the agent's built-in prompt.`,
     `  - **skills**: Array of skill names from the installed pool (see "Available agent skills" below).`,
     `  - **suggestions**: Starter prompts shown in the UI when opening a new chat with this agent. Use short, actionable strings or objects { title, prompt?, description? }. Add 2-4 useful suggestions when creating user-facing agents.`,

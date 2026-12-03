@@ -57,6 +57,7 @@ import { cn } from "@/lib/utils";
 import { EngineProfileComposer } from "./engine-profile-composer";
 import { EngineGatewayDialog } from "./engine-gateway-dialog";
 import { EngineMigrations } from "./engine-migrations";
+import { InstanceDefaultProfile } from "./instance-default-profile";
 
 /** The rows' grid: one column, two on wide screens (the agent page's connector rows). */
 const listClass = "space-y-1.5";
@@ -589,15 +590,7 @@ export function EnginesSection() {
         </div>
 
         <TabsContent value="profiles" forceMount className="space-y-3 data-[state=inactive]:hidden" data-testid="engine-profiles">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-caption text-muted-foreground">The default profile runs agents that have no engine and no model of their own.</p>
-            <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">Default
-              <select className={selectClass} aria-label="Default profile" value={engines.defaultProfile ?? ""} onChange={(e) => makeDefault(e.target.value || null)}>
-                <option value="">None</option>
-                {engines.profiles.map((p) => <option key={p.id} value={p.id} className={cn(p.enabled === false && "text-muted-foreground")}>{p.label ?? p.id}{p.enabled === false ? " (disabled)" : ""}</option>)}
-              </select>
-            </label>
-          </div>
+          <InstanceDefaultProfile engines={engines} onChange={makeDefault} selectClassName={selectClass} />
           {gatewayFilter && (
             <p className="flex flex-wrap items-center gap-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs" data-testid="engine-profile-filter">
               <Filter className="h-3 w-3 text-muted-foreground" />

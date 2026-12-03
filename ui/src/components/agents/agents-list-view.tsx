@@ -25,9 +25,7 @@ import {
 } from "lucide-react";
 import type { AgentConfig, AgentProcess } from "@polpo-ai/react";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
-import { AgentModelWithEngine } from "@/components/shared/model-with-engine";
-import { ProfileBadge } from "@/components/shared/profile-badge";
-import { agentProfileId } from "@/lib/engines";
+import { AgentEngineLabel } from "@/components/shared/agent-engine-label";
 import { useAsyncAction } from "@/hooks/use-polpo";
 import { RemoveAgentDialog } from "./agents-dialogs";
 import { useAgentsPage } from "./agents-page-context";
@@ -126,11 +124,10 @@ function AgentCard({
             </div>
             <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
               {agent.identity?.title && <span className="text-micro text-muted-foreground truncate max-w-[200px]">{agent.identity.title}</span>}
-              <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-micro text-muted-foreground sm:max-w-[320px]">
-                {agent.identity?.title ? <>&middot; </> : ""}
-                <AgentModelWithEngine agent={agent} mono size={12} testId="agent-row-model" />
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-micro text-muted-foreground sm:max-w-[420px]">
+                {agent.identity?.title ? <span aria-hidden>&middot;</span> : ""}
+                <AgentEngineLabel agent={agent} />
               </span>
-              <ProfileBadge id={agentProfileId(agent)} />
               {agent.role && !agent.identity?.title && (
                 <span className="text-micro text-muted-foreground truncate max-w-[200px] hidden lg:inline">&middot; {agent.role}</span>
               )}
