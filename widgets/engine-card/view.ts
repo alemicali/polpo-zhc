@@ -2,7 +2,7 @@
  * The engines card's view: DOM from a card (src/server/mcp-engine-card.ts) with no host wiring, so
  * it can be tested in a DOM. main.ts connects it to the MCP host.
  *
- * Profiles: harness, gateway, model, effort, who uses it, a problem if it cannot run.
+ * Profiles: harness, gateway, model, effort, who uses it, unhealthy (the reason) or disabled (its paused tasks).
  * Gateways: kind, the key's vault status, this month's budget (a bar; held when a hold-new level is reached).
  */
 import type { EngineCard } from "../../src/server/mcp-engine-card.js";
@@ -10,7 +10,7 @@ import type { EngineCard } from "../../src/server/mcp-engine-card.js";
 export const STRINGS = {
   en: {
     profiles: "Engine profiles", gateways: "Gateways", refresh: "Refresh", ask: "Ask about it", openDashboard: "Open in the dashboard", all: "Show all", open: "Open",
-    def: "default", derived: "derived", cannotRun: "Cannot run", agents: "Agents", missions: (n: number) => `${n} missions`, tasks: (n: number) => `${n} open tasks`,
+    def: "default", derived: "derived", unhealthy: "Unhealthy", disabled: "Disabled", paused: (n: number) => `${n} paused tasks`, agents: "Agents", missions: (n: number) => `${n} missions`, tasks: (n: number) => `${n} open tasks`,
     key: { present: "key in the vault", missing: "key missing", unchecked: "key: Polpo's section" } as Record<string, string>,
     budget: (s: string, m: string, p: number) => `${s} of ${m} this month (${p}%)`, held: "New runs wait", none: "No engine profiles yet.",
     error: "Could not load the card", superseded: "There is a newer card for this below",
@@ -18,7 +18,7 @@ export const STRINGS = {
   },
   it: {
     profiles: "Profili motore", gateways: "Gateway", refresh: "Aggiorna", ask: "Chiedi", openDashboard: "Apri nella dashboard", all: "Mostra tutti", open: "Apri",
-    def: "predefinito", derived: "derivato", cannotRun: "Non può partire", agents: "Agenti", missions: (n: number) => `${n} missioni`, tasks: (n: number) => `${n} task aperti`,
+    def: "predefinito", derived: "derivato", unhealthy: "Non sano", disabled: "Disattivato", paused: (n: number) => `${n} task in pausa`, agents: "Agenti", missions: (n: number) => `${n} missioni`, tasks: (n: number) => `${n} task aperti`,
     key: { present: "chiave nel vault", missing: "chiave mancante", unchecked: "chiave: sezione di Polpo" } as Record<string, string>,
     budget: (s: string, m: string, p: number) => `${s} di ${m} questo mese (${p}%)`, held: "I nuovi task aspettano", none: "Nessun profilo motore.",
     error: "Non riesco a caricare la scheda", superseded: "C'è una scheda più recente più sotto",
@@ -65,13 +65,15 @@ export function engineView(c: EngineCard, str: Strings): HTMLElement {
   const disabled = env.superseded || env.busy;
   return h("div", { class: env.full ? "full" : "card", "data-view": "engines" },
     h("div", { class: "section-title" }, str.profiles),
-    c.profiles.length ? h("div", { class: "requests" }, ...c.profiles.map((p) => h("div", { class: "row", "data-profile": p.id },
+    c.profiles.length ? h("div", { class: "requests" }, ...c.profiles.map((p) => h("div", { class: "row", "data-profile": p.id, "data-disabled": p.disabled ? "yes" : undefined },
       h("div", { class: "row-main" },
         h("div", { class: "name" }, p.label ?? p.id, p.label ? h("span", { class: "muted mono small" }, ` ${p.id}`) : null),
         h("div", { class: "muted small" }, [HARNESS[p.harness] ?? p.harness, p.gateway, p.model, p.effort ? `effort ${p.effort}` : ""].filter(Boolean).join(" · ")),
         p.agents.length ? h("div", { class: "small" }, `${str.agents}: ${p.agents.join(", ")}`) : null,
-        p.problem ? h("div", { class: "small danger-text" }, `${str.cannotRun}: ${p.problem}`) : null),
+        p.problem ? h("div", { class: "small danger-text" }, `${str.unhealthy} · ${p.problem}`) : null),
       h("span", { class: "chips" },
+        p.disabled ? h("span", { class: "chip chip-sm chip-warning", "data-chip": "disabled" }, str.disabled) : null,
+        p.pausedTasks ? h("span", { class: "chip chip-sm" }, str.paused(p.pausedTasks)) : null,
         p.isDefault ? h("span", { class: "chip chip-sm chip-info" }, str.def) : null,
         p.derived ? h("span", { class: "chip chip-sm" }, str.derived) : null,
         p.missions ? h("span", { class: "chip chip-sm" }, str.missions(p.missions)) : null,

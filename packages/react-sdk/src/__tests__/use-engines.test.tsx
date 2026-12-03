@@ -23,6 +23,7 @@ describe("engine hooks", () => {
       updateGateway: vi.fn().mockResolvedValue({ gateway: { id: "cf" }, warnings: [], change: {} }),
       deleteEngineProfile: vi.fn().mockResolvedValue({ change: {}, warnings: [] }),
       setDefaultEngineProfile: vi.fn().mockResolvedValue({ defaultProfile: "glm" }),
+      setEngineProfileEnabled: vi.fn().mockResolvedValue({ profile: { id: "glm", harness: "opencode" }, enabled: true, resumed: ["t1"], usage: { agents: [], missions: [], tasks: [], default: false }, warnings: [] }),
       getEngineHistory: vi.fn().mockResolvedValue([{ kind: "profile", id: "glm", version: 1, at: "x", action: "create" }]),
       resolveEngine: vi.fn().mockResolvedValue({ resolved: { harness: "opencode", profile: "glm", params: {}, trace: [], warnings: [] }, snapshot: {}, profileDriven: true }),
     });
@@ -43,6 +44,16 @@ describe("engine hooks", () => {
     await act(async () => { await result.current.setDefaultProfile("glm"); });
     expect(client.setDefaultEngineProfile).toHaveBeenCalledWith("glm");
     expect(client.getEngines).toHaveBeenCalledTimes(5);
+  });
+
+  it("useEngines turns a profile's safety switch and refetches", async () => {
+    const { result } = renderHook(() => useEngines(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    let r: Awaited<ReturnType<typeof result.current.setProfileEnabled>> | undefined;
+    await act(async () => { r = await result.current.setProfileEnabled("glm", true); });
+    expect(client.setEngineProfileEnabled).toHaveBeenCalledWith("glm", true);
+    expect(r!.resumed).toEqual(["t1"]);
+    expect(client.getEngines).toHaveBeenCalledTimes(2);
   });
 
   it("useEngineHistory and useEngineResolution", async () => {

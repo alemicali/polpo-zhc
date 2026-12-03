@@ -30,6 +30,14 @@ export interface TaskEngineProfileOption {
   harness: string;
   gateway?: string;
   model?: string;
+  /** false: its safety switch is off (Settings → Engines): it can be picked, but its runs are paused. */
+  enabled?: boolean;
+}
+
+/** The disabled profiles among the ids picked (their runs are paused until they are enabled). */
+export function disabledPicks(profiles: ReadonlyArray<TaskEngineProfileOption> | undefined, ...ids: Array<string | null | undefined>): string[] {
+  const off = new Set((profiles ?? []).filter((p) => p.enabled === false).map((p) => p.id));
+  return [...new Set(ids.filter((id): id is string => !!id && off.has(id)))];
 }
 
 /** The value of "As the agent" in the selects (never an effort or a model id). */

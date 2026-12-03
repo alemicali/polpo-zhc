@@ -298,8 +298,16 @@ export interface PolpoEventMap {
   "sandbox:destroyed": { workspaceId: string; provider: string; durationMs: number; reason: "done" | "idle" | "error" | "shutdown" | "expired" | "orphan"; remoteId?: string; outcome?: "pooled" | "destroyed" | "shared" | "kept"; runningMs?: number; agentName?: string; taskId?: string; sessionId?: string };
   /** open Polpo's volume.* events: attached, written back (checkpoint or end), revision conflict. */
   "sandbox:volume": { workspaceId: string; provider: string; step: "prepared" | "checkpointed" | "finalized" | "conflict"; name: string; revision?: number; message?: string; agentName?: string; taskId?: string; sessionId?: string };
-  /** Gateways, engine profiles or the default profile changed (created, updated, deleted, migrated). */
-  "engine:changed": { kind: "gateway" | "profile" | "default" | "migration"; id?: string; action: "created" | "updated" | "deleted" | "migrated"; version?: number } & EventOrigin;
+  /**
+   * Gateways, engine profiles or the default profile changed (created, updated, deleted, migrated).
+   * A profile's safety switch: action "disabled" (new runs on it are paused; `inUse`: how many agents
+   * and open tasks name it) or "enabled" (`resumed`: the tasks paused for it that were resumed).
+   */
+  "engine:changed": {
+    kind: "gateway" | "profile" | "default" | "migration"; id?: string;
+    action: "created" | "updated" | "deleted" | "migrated" | "enabled" | "disabled"; version?: number;
+    label?: string; resumed?: number; inUse?: { agents: number; tasks: number };
+  } & EventOrigin;
   "storage:changed": { name: string; action: "created" | "updated" | "deleted" | "mounted" | "unmounted" | "mount-failed" | "direct"; error?: string } & EventOrigin;
   /** A connector (MCP server) was added, changed, removed, or its connection status changed. */
   "connector:changed": import("./connectors.js").ConnectorChangedEvent & EventOrigin;

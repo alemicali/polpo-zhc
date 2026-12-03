@@ -121,8 +121,8 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     names: ["harnesses_get", "harnesses_update", "harness_sessions_list", "harness_session_control"],
   },
   {
-    id: "engines", label: "Gateways and engine profiles: one agent runs with several engines (harness + gateway + model + params) picked by the agent, a mission, a task or a single run instead of clone agents; list, create or change gateways (keys via the setup link, never in chat) and profiles, delete, assign a profile, preview which engine a run uses, gateway budgets, and the migrations (env / OAuth secrets into the vault, clone agents into profiles, dry run first)",
-    names: ["engines_list", "engine_gateway_save", "engine_profile_save", "engine_delete", "engine_assign", "engine_resolve", "engine_migrate"],
+    id: "engines", label: "Gateways and engine profiles: one agent runs with several engines (harness + gateway + model + params) picked by the agent, a mission, a task or a single run instead of clone agents; list, create or change gateways (keys via the setup link, never in chat) and profiles, enable or disable a profile (the safety switch: new runs on a disabled one are paused), delete, assign a profile, preview which engine a run uses, gateway budgets, and the migrations (env / OAuth secrets into the vault, clone agents into profiles, dry run first)",
+    names: ["engines_list", "engine_gateway_save", "engine_profile_save", "engine_profile_enable", "engine_delete", "engine_assign", "engine_resolve", "engine_migrate"],
   },
   {
     id: "connectors", label: "Connectors: catalog search, settings (name, on/off, tool policy allow/ask/off, access), test, sign out",

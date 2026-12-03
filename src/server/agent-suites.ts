@@ -600,7 +600,11 @@ export class AgentSuiteRunner {
     try { config = await this.deps.resolveAgent(agent, ref); } catch (err) { throw new AgentSuiteError(errorText(err), "NOT_FOUND"); }
     if (!config) throw new AgentSuiteError(`Agent "${agent}" not found`, "NOT_FOUND");
     const applied = applySuiteOverrides(config, overrides);
-    const effective = this.deps.materializeEngine ? await this.deps.materializeEngine(applied).catch(() => applied) : applied;
+    const effective = this.deps.materializeEngine ? await this.deps.materializeEngine(applied).catch((err: Error) => {
+      // a disabled profile (the safety switch) stops the case; anything else runs the agent as given
+      if (err?.name === "EngineProfileDisabledError") throw err;
+      return applied;
+    }) : applied;
     const engine = engineOf(effective);
     const version = target === "production" ? await this.deps.productionVersion?.(agent).catch(() => undefined) : target === "draft" ? undefined : target;
     const out = [...notes];

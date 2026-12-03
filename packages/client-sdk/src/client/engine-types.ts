@@ -83,6 +83,11 @@ export interface EngineProfile {
   params?: EngineParams;
   /** Preferred computers (used when the task, mission and agent name none). */
   computers?: string[];
+  /**
+   * The safety switch (absent: enabled). false: new runs whose engine cascade names it are paused,
+   * never moved to another engine; running runs go on. Only settings profiles can be disabled.
+   */
+  enabled?: boolean;
   version?: number;
   updatedAt?: string;
   updatedBy?: string;
@@ -98,8 +103,26 @@ export interface EngineUsage {
 export interface ProfileView extends EngineProfile {
   origin: "settings" | "derived";
   editable: boolean;
+  /** The safety switch (always set in views; derived profiles are always enabled). */
+  enabled: boolean;
+  /** Unhealthy: why its engine cannot run (never set for being disabled). */
   problem?: string;
   usage: EngineUsage;
+  /** Tasks paused because it is disabled (they resume when it is enabled again). */
+  pausedTasks: number;
+}
+
+/** What turning a profile's safety switch did (POST /engines/profiles/:id/enable | disable). */
+export interface ProfileSwitchResult {
+  profile: EngineProfile;
+  enabled: boolean;
+  /** Absent: it already was in that state. */
+  change?: EngineConfigChange;
+  /** Enabled again: the paused tasks that resumed. */
+  resumed: string[];
+  /** Who names it (disabled: their new runs are paused). */
+  usage: EngineUsage;
+  warnings: string[];
 }
 
 export interface EnginesView {
@@ -118,7 +141,8 @@ export interface EngineConfigChange {
   version: number;
   at: string;
   by?: string;
-  action: "create" | "update" | "delete";
+  /** enable / disable: a profile's safety switch turned. */
+  action: "create" | "update" | "delete" | "enable" | "disable";
   fields?: string[];
   before?: unknown;
   after?: unknown;
@@ -136,6 +160,8 @@ export interface ResolvedEngine {
   trace: EngineTraceStep[];
   warnings: string[];
   problem?: string;
+  /** Disabled profiles its cascade names: the run does not start (its task is paused). */
+  disabledProfiles?: string[];
 }
 
 export interface EngineSnapshot extends ResolvedEngine {
@@ -183,4 +209,9 @@ export interface CloneMigrationStep {
 export interface CloneMigrationResult { dryRun: boolean; steps: CloneMigrationStep[] }
 
 /** engine:changed event payload. */
-export interface EngineChangedEvent { kind: "gateway" | "profile" | "default" | "migration"; id?: string; action: "created" | "updated" | "deleted" | "migrated"; version?: number }
+export interface EngineChangedEvent {
+  kind: "gateway" | "profile" | "default" | "migration"; id?: string;
+  /** "disabled" / "enabled": a profile's safety switch turned (`resumed`: the paused tasks that resumed). */
+  action: "created" | "updated" | "deleted" | "migrated" | "enabled" | "disabled"; version?: number;
+  label?: string; resumed?: number; inUse?: { agents: number; tasks: number }; by?: string;
+}

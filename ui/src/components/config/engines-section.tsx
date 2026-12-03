@@ -5,8 +5,10 @@
  *
  * - Profiles (the default tab): one row per profile — the marks of its harness, gateway and model
  *   maker, its name, one line "Codex on the ChatGPT plan with GPT-6.2 Sol · 1 agent · 2 open tasks"
- *   (or the reason it cannot run), a status pill (default, ready, key missing, runs held by the
- *   budget, can't run) and Make default / Edit (Adopt for derived ones). Its detail: the composition
+ *   (or why it is unhealthy), a status pill (disabled, unhealthy, unhealthy · key missing, runs held
+ *   by the budget, default, healthy), its safety switch (enabled / disabled: disabling one that agents,
+ *   missions or open tasks use asks first and lists them — their new runs are paused, running runs go
+ *   on) and Make default / Edit (Adopt for derived ones, always enabled). Its detail: the composition
  *   harness → gateway → model → key params (effort, budget per run, loop guard, provider options),
  *   who uses it (agents with agent.engineProfile, missions and open tasks overriding to it), its
  *   preferred computers, its gateway's budget (spent vs budget, levels, new runs held), the tasks
@@ -42,12 +44,12 @@ import { ProfileBadge } from "@/components/shared/profile-badge";
 import { EngineLogoGlyph, EngineLogoTile, ProfileLogos } from "@/components/shared/engine-logo";
 import { EngineChip, EngineRow } from "@/components/shared/engine-row";
 import { EngineDetailBlock, EngineDetailSheet } from "@/components/shared/engine-detail-sheet";
-import { StatusPill } from "@/components/connectors/connector-bits";
+import { StatusPill, Switch } from "@/components/connectors/connector-bits";
 import { computersApi } from "@/lib/computers-api";
 import { costUsd } from "@/lib/costs";
 import {
   ENGINE_HARNESSES, GATEWAY_KIND_LABELS, HARNESS_HINTS, HARNESS_LABELS, adoptedProfile, budgetLevelsText, derivedGatewayLabel, gatewayBilling, gatewayModelCatalog, gatewayTarget,
-  isInUseError, profileBadgeInfo, rateLimitWaitsByProfile, retryInText, usageText, vaultEntryLink, type RateLimitWait,
+  isInUseError, profileBadgeInfo, profileUsers, rateLimitWaitsByProfile, retryInText, usageText, vaultEntryLink, type RateLimitWait,
 } from "@/lib/engines";
 import { gatewayLogo, harnessLogo, profileLogos } from "@/lib/engine-logos";
 import { effortLabel } from "@/lib/task-engine";
@@ -62,6 +64,8 @@ const selectClass = "h-8 rounded-md border bg-transparent px-2 text-xs";
 
 type Editing<T> = { mode: "create" | "edit"; initial?: Partial<T> } | null;
 type Deleting = { kind: "profile" | "gateway"; id: string; force?: string } | null;
+/** A profile about to be disabled whose users are asked about first. */
+type Disabling = { id: string; users: string[] } | null;
 type EnginesTab = "profiles" | "gateways" | "harnesses";
 
 function OriginBadge({ origin }: { origin: "settings" | "derived" }) {
@@ -164,10 +168,17 @@ function UsedBy({ p }: { p: ProfileView }) {
   );
 }
 
-/** A profile's status in one pill: what stops it first, else default / ready. */
+/** A profile's status in one pill: disabled first, then what stops it, else default / healthy. */
 function ProfileStatus({ p, gw }: { p: ProfileView; gw?: GatewayView }) {
-  if (p.problem) return <StatusPill tone="destructive" icon={AlertTriangle} label="Can't run" />;
-  if (gw?.credential?.status === "missing") return <StatusPill tone="warning" icon={KeyRound} label="Key missing" />;
+  if (p.enabled === false) {
+    return (
+      <span data-testid="engine-profile-disabled" title="Disabled: new runs naming it are paused (running runs go on)" className="inline-flex shrink-0">
+        <StatusPill tone="muted" icon={PauseCircle} label="Disabled" />
+      </span>
+    );
+  }
+  if (p.problem) return <span title={p.problem} className="inline-flex shrink-0"><StatusPill tone="destructive" icon={AlertTriangle} label="Unhealthy" /></span>;
+  if (gw?.credential?.status === "missing") return <StatusPill tone="warning" icon={KeyRound} label="Unhealthy · key missing" />;
   if (gw?.budgetStatus?.holdsNew) return <StatusPill tone="warning" icon={PauseCircle} label="Budget reached" />;
   if (p.usage.default) {
     return (
@@ -176,30 +187,48 @@ function ProfileStatus({ p, gw }: { p: ProfileView; gw?: GatewayView }) {
       </span>
     );
   }
-  return <StatusPill tone="success" icon={CheckCircle2} label="Ready" />;
+  return <StatusPill tone="success" icon={CheckCircle2} label="Healthy" />;
+}
+
+/** A profile's safety switch: settings profiles only (derived ones are always enabled). */
+function ProfileSwitch({ p, busy, onToggle }: { p: ProfileView; busy: boolean; onToggle: (enabled: boolean) => void }) {
+  const on = p.enabled !== false;
+  return (
+    <span className="inline-flex shrink-0 items-center" data-testid={`engine-profile-switch-${p.id}`} data-enabled={String(on)}
+      title={p.editable ? (on ? "Enabled: disable it to pause the new runs that name it" : "Disabled: enable it to resume its paused tasks") : "Derived profiles are always enabled (adopt it to get one you can disable)"}>
+      <Switch label={`${p.id} enabled`} checked={on} disabled={busy || !p.editable} onChange={onToggle} />
+    </span>
+  );
 }
 
 
 const iconButton = "h-7 w-7";
 
-/** A profile as a compact row: marks, name, sentence and who uses it, status; Make default, Edit / Adopt. */
-function ProfileRow({ p, gw, waits, onOpen, onEdit, onAdopt, onMakeDefault }: {
-  p: ProfileView; gw?: GatewayView; waits: RateLimitWait[];
-  onOpen: () => void; onEdit: () => void; onAdopt: () => void; onMakeDefault: () => void;
+/** A profile as a compact row: marks, name, sentence and who uses it, status, its switch; Make default, Edit / Adopt. */
+function ProfileRow({ p, gw, waits, busy, onOpen, onEdit, onAdopt, onMakeDefault, onToggle }: {
+  p: ProfileView; gw?: GatewayView; waits: RateLimitWait[]; busy: boolean;
+  onOpen: () => void; onEdit: () => void; onAdopt: () => void; onMakeDefault: () => void; onToggle: (enabled: boolean) => void;
 }) {
   const logos = profileLogos(p, gw);
+  const off = p.enabled === false;
   return (
     <EngineRow
       testId={`engine-profile-${p.id}`}
       openTestId={`engine-profile-open-${p.id}`}
       openLabel={`Open ${p.id}`}
       onOpen={onOpen}
-      className={cn(p.usage.default && "border-primary/40", p.problem && "border-destructive/30")}
-      icon={<ProfileLogos logos={logos} size="sm" />}
-      title={p.label ?? p.id}
-      chips={p.origin === "derived" ? <EngineChip title="From today's configuration: read-only (adopt it to edit a settings copy)">derived</EngineChip> : undefined}
-      line={p.problem
-        ? <span className="text-destructive" data-testid="engine-profile-problem">{p.problem}</span>
+      data-disabled={off ? "true" : undefined}
+      className={cn(p.usage.default && "border-primary/40", p.problem && !off && "border-destructive/30", off && "bg-muted/40")}
+      icon={<span className={cn("inline-flex shrink-0", off && "opacity-50 grayscale")}><ProfileLogos logos={logos} size="sm" /></span>}
+      title={<span className={cn(off && "text-muted-foreground")}>{p.label ?? p.id}</span>}
+      chips={<>
+        {off && <EngineChip testId="engine-profile-disabled-chip" title="New runs naming it are paused">disabled</EngineChip>}
+        {p.origin === "derived" && <EngineChip title="From today's configuration: read-only (adopt it to edit a settings copy)">derived</EngineChip>}
+      </>}
+      line={off
+        ? <span data-testid="engine-profile-paused-line">New runs paused{p.pausedTasks ? ` · ${p.pausedTasks} task${p.pausedTasks === 1 ? "" : "s"} paused` : ""} · <span data-testid="engine-profile-usage">{usageText(p.usage)}</span></span>
+        : p.problem
+        ? <span className="text-destructive" data-testid="engine-profile-problem">Unhealthy · {p.problem}</span>
         : <>
             <span data-testid="engine-profile-sentence">{logos.sentence}</span>
             {" · "}<span data-testid="engine-profile-usage">{usageText(p.usage)}</span>
@@ -207,6 +236,7 @@ function ProfileRow({ p, gw, waits, onOpen, onEdit, onAdopt, onMakeDefault }: {
           </>}
       status={<ProfileStatus p={p} gw={gw} />}
       actions={<>
+        <ProfileSwitch p={p} busy={busy} onToggle={onToggle} />
         {!p.usage.default && !p.problem && (
           <Button size="icon" variant="ghost" className={iconButton} onClick={onMakeDefault} aria-label={`Make ${p.id} default`} title="Make it the default profile"><Star className="h-3.5 w-3.5" /></Button>
         )}
@@ -219,11 +249,13 @@ function ProfileRow({ p, gw, waits, onOpen, onEdit, onAdopt, onMakeDefault }: {
 }
 
 /** A profile's detail: composition, who uses it, computers, its gateway's budget, rate limits, actions. */
-function ProfileDetail({ p, engines, waits, onClose, onEdit, onDelete, onAdopt, onMakeDefault, onFilterGateway }: {
+function ProfileDetail({ p, engines, waits, busy, onClose, onEdit, onDelete, onAdopt, onMakeDefault, onFilterGateway, onToggle }: {
   p: ProfileView;
   engines: { profiles: ProfileView[]; gateways: GatewayView[] };
   waits: RateLimitWait[];
+  busy: boolean;
   onClose: () => void; onEdit: () => void; onDelete: () => void; onAdopt: () => void; onMakeDefault: () => void; onFilterGateway: (id: string) => void;
+  onToggle: (enabled: boolean) => void;
 }) {
   const gw = p.gateway ? engines.gateways.find((g) => g.id === p.gateway) : undefined;
   const logos = profileLogos(p, gw);
@@ -252,8 +284,20 @@ function ProfileDetail({ p, engines, waits, onClose, onEdit, onDelete, onAdopt, 
           : <Button size="sm" className="h-8 text-xs" onClick={onAdopt} aria-label={`Adopt ${p.id}`} title="Create a settings copy with the same id (then editable)"><Copy className="h-3.5 w-3.5" /> Adopt</Button>}
       </>}
     >
+      <EngineDetailBlock label="Safety switch" testId="engine-profile-switch-block">
+        <div className="flex items-start gap-3 text-xs">
+          <ProfileSwitch p={p} busy={busy} onToggle={onToggle} />
+          <p className="text-muted-foreground">
+            {!p.editable
+              ? "Derived profiles are always enabled. Adopt it to get a settings copy you can disable."
+              : p.enabled === false
+                ? <>Disabled: new runs naming it (as the default, an agent&apos;s, a mission&apos;s or a task&apos;s profile) are paused, not moved to another engine.{p.pausedTasks ? <> <span className="text-foreground" data-testid="engine-profile-paused-count">{p.pausedTasks} task{p.pausedTasks === 1 ? "" : "s"} paused</span>: they resume when it is enabled again.</> : " Enabling it resumes the tasks paused for it."}</>
+                : "Enabled. Turn it off to stop every new run that names it at once; runs already going are not stopped."}
+          </p>
+        </div>
+      </EngineDetailBlock>
       <EngineDetailBlock label="Composition"><Composition p={p} gw={gw} /></EngineDetailBlock>
-      {p.problem && <p className="flex items-start gap-1 text-xs text-destructive" data-testid="engine-profile-problem"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />{p.problem}</p>}
+      {p.problem && <p className="flex items-start gap-1 text-xs text-destructive" data-testid="engine-profile-problem"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />Unhealthy · {p.problem}</p>}
       <div className="grid gap-2 text-xs" data-testid="engine-profile-details">
         <UsedBy p={p} />
         {p.computers?.length ? (
@@ -436,13 +480,15 @@ function EngineHistory() {
 }
 
 export function EnginesSection() {
-  const { engines, isLoading, error, refetch, saveProfile, deleteProfile, saveGateway, deleteGateway, setDefaultProfile } = useEngines();
+  const { engines, isLoading, error, refetch, saveProfile, deleteProfile, saveGateway, deleteGateway, setDefaultProfile, setProfileEnabled } = useEngines();
   const { tasks } = useTasks();
   const [computers, setComputers] = useState<string[]>([]);
   const [editProfile, setEditProfile] = useState<Editing<ProfileView>>(null);
   const [editGateway, setEditGateway] = useState<Editing<ModelGateway>>(null);
   const [deleting, setDeleting] = useState<Deleting>(null);
+  const [disabling, setDisabling] = useState<Disabling>(null);
   const [busy, setBusy] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [gatewayFilter, setGatewayFilter] = useState<string | null>(null);
   const [tab, setTab] = useState<EnginesTab>("profiles");
   // the item whose detail is open (looked up live, so the sheet follows SSE updates)
@@ -479,8 +525,31 @@ export function EnginesSection() {
       setBusy(false);
     }
   };
+  const switchTo = async (id: string, enabled: boolean) => {
+    setSwitching(true);
+    try {
+      const r = await setProfileEnabled(id, enabled);
+      toast.success(enabled
+        ? `Profile ${id} enabled${r.resumed.length ? `: ${r.resumed.length} paused task${r.resumed.length === 1 ? "" : "s"} resumed` : ""}`
+        : `Profile ${id} disabled: new runs on it are paused`);
+      setDisabling(null);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSwitching(false);
+    }
+  };
+  // disabling one in use asks first, listing who uses it
+  const toggle = (p: ProfileView, enabled: boolean) => {
+    const users = profileUsers(p.usage);
+    if (!enabled && users.length) setDisabling({ id: p.id, users });
+    else void switchTo(p.id, enabled);
+  };
   const makeDefault = (id: string | null) => void setDefaultProfile(id).then(
-    () => toast.success(id ? `Default profile ${id}` : "No default profile"),
+    () => {
+      toast.success(id ? `Default profile ${id}` : "No default profile");
+      if (id && engines.profiles.find((p) => p.id === id)?.enabled === false) toast.warning(`${id} is disabled: the runs it is the default for are paused until it is enabled`);
+    },
     (err: Error) => toast.error(err.message),
   );
   const filterBy = (id: string | null) => { setGatewayFilter(id); if (id) setTab("profiles"); };
@@ -525,7 +594,7 @@ export function EnginesSection() {
             <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">Default
               <select className={selectClass} aria-label="Default profile" value={engines.defaultProfile ?? ""} onChange={(e) => makeDefault(e.target.value || null)}>
                 <option value="">None</option>
-                {engines.profiles.map((p) => <option key={p.id} value={p.id}>{p.label ?? p.id}</option>)}
+                {engines.profiles.map((p) => <option key={p.id} value={p.id} className={cn(p.enabled === false && "text-muted-foreground")}>{p.label ?? p.id}{p.enabled === false ? " (disabled)" : ""}</option>)}
               </select>
             </label>
           </div>
@@ -540,7 +609,8 @@ export function EnginesSection() {
           {profiles.length === 0 ? <p className="text-caption text-muted-foreground">{gatewayFilter ? "No profile uses this gateway." : "No profiles yet."}</p> : (
             <div className={listClass}>
               {profiles.map((p) => (
-                <ProfileRow key={p.id} p={p} gw={gatewayOf(p.gateway)} waits={waits.get(p.id) ?? []}
+                <ProfileRow key={p.id} p={p} gw={gatewayOf(p.gateway)} waits={waits.get(p.id) ?? []} busy={switching}
+                  onToggle={(on) => toggle(p, on)}
                   onOpen={() => setOpenItem({ kind: "profile", id: p.id })}
                   onEdit={() => setEditProfile({ mode: "edit", initial: p })}
                   onAdopt={() => setEditProfile({ mode: "create", initial: adoptedProfile(p) })}
@@ -580,7 +650,8 @@ export function EnginesSection() {
       </Tabs>
 
       {shownProfile && (
-        <ProfileDetail p={shownProfile} engines={engines} waits={waits.get(shownProfile.id) ?? []}
+        <ProfileDetail p={shownProfile} engines={engines} waits={waits.get(shownProfile.id) ?? []} busy={switching}
+          onToggle={(on) => { if (!on && profileUsers(shownProfile.usage).length) setOpenItem(null); toggle(shownProfile, on); }}
           onClose={() => setOpenItem(null)}
           onEdit={fromSheet(() => setEditProfile({ mode: "edit", initial: shownProfile }))}
           onDelete={fromSheet(() => setDeleting({ kind: "profile", id: shownProfile.id }))}
@@ -623,6 +694,24 @@ export function EnginesSection() {
           toast.success(`Gateway ${gateway.id} saved`);
           r.warnings.forEach((w) => toast.warning(w));
         }}
+      />
+      <ConfirmDialog
+        open={!!disabling}
+        onOpenChange={(o) => { if (!o) setDisabling(null); }}
+        title={`Disable ${disabling?.id}?`}
+        description={disabling ? (
+          <span className="block space-y-2" data-testid="engine-profile-disable-confirm">
+            <span className="block">New runs will be paused for:</span>
+            <span className="block">
+              {disabling.users.map((u) => <span key={u} className="block font-medium text-foreground" data-testid="engine-profile-disable-user">{u}</span>)}
+            </span>
+            <span className="block">They are not moved to another engine: their tasks wait, paused, and resume when you enable it again. Runs already going are not stopped.</span>
+          </span>
+        ) : ""}
+        confirmLabel="Disable"
+        destructive
+        loading={switching}
+        onConfirm={() => { if (disabling) void switchTo(disabling.id, false); }}
       />
       <ConfirmDialog
         open={!!deleting}

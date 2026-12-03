@@ -425,7 +425,7 @@ export type {
 export type {
   ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,
   GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
-  EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, SecretMigrationItem, SecretMigrationResult,
+  EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, ProfileSwitchResult, SecretMigrationItem, SecretMigrationResult,
   CloneMigrationStep, CloneMigrationResult, EngineChangedEvent,
 } from "./client/engine-types.js";
 export type {

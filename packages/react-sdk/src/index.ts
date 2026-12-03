@@ -476,7 +476,7 @@ export type {
   ComputerConcurrency, ComputerSummary, ComputerUpdate, ComputerEgressMode, ComputerEgressFailurePolicy, ComputerEgressState, ComputerEgressSummary, ComputerEgressStatus,
   ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,
   GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
-  EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, SecretMigrationItem, SecretMigrationResult,
+  EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, ProfileSwitchResult, SecretMigrationItem, SecretMigrationResult,
   CloneMigrationStep, CloneMigrationResult, EngineChangedEvent,
   ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
   ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,

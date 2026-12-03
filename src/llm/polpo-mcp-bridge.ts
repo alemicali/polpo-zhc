@@ -97,6 +97,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_engines_list", name: "engines_list", group: "engines" },
   { mcp: "polpo_engine_gateway_save", name: "engine_gateway_save", group: "engines" },
   { mcp: "polpo_engine_profile_save", name: "engine_profile_save", group: "engines" },
+  { mcp: "polpo_engine_profile_enable", name: "engine_profile_enable", group: "engines" },
   { mcp: "polpo_engine_delete", name: "engine_delete", group: "engines" },
   { mcp: "polpo_engine_assign", name: "engine_assign", group: "engines" },
   { mcp: "polpo_engine_resolve", name: "engine_resolve", group: "engines" },

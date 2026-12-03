@@ -9,8 +9,10 @@
  *   DELETE /gateways/{id}             delete (?force=true when profiles / agents / missions use it)
  *   GET    /profiles                  the profiles
  *   POST   /profiles                  create { id, harness, gateway?, model?, params?, computers? }
- *   GET    /profiles/{id}             one profile (problem, usage)
- *   PUT    /profiles/{id}             replace a settings profile
+ *   GET    /profiles/{id}             one profile (enabled, problem, usage, pausedTasks)
+ *   PUT    /profiles/{id}             replace a settings profile (enabled: the safety switch; absent keeps it)
+ *   POST   /profiles/{id}/enable      the safety switch on: the tasks paused for it resume
+ *   POST   /profiles/{id}/disable     the safety switch off: new runs naming it are paused (running ones go on)
  *   DELETE /profiles/{id}             delete (?force=true when in use)
  *   PUT    /default                   { profile: id | null }: the instance level of the cascade
  *   GET    /history                   the change log (?kind=gateway|profile&id&limit), newest first
@@ -92,6 +94,7 @@ const profileSchema = z.object({
     args: z.array(z.string()).optional(), cliAccount: z.string().optional(), cli: z.string().optional(), maxTurns: z.number().int().optional(),
   }).optional(),
   computers: z.array(z.string()).optional().openapi({ description: "Preferred computers (used when the task, mission and agent name none)" }),
+  enabled: z.boolean().optional().openapi({ description: "The safety switch (default true). false: new runs whose engine cascade names this profile (at any level) are paused with the reason, never moved to another engine; running runs are not stopped. On a replace, absent keeps the current value." }),
 }).passthrough().openapi("EngineProfileInput");
 
 const selectionSchema = z.union([z.string(), z.record(z.string(), z.unknown())]);
@@ -135,6 +138,17 @@ export function engineRoutes(deps: EngineRouteDeps): OpenAPIHono {
     (c) => guard(c, async () => c.json({ ok: true as const, data: await svc().getProfile((c.req.valid("param" as never) as { id: string }).id) }, 200)) as never);
   app.openapi(createRoute({ method: "put", path: "/profiles/{id}", tags: TAGS, summary: "Replace an engine profile", request: { params: idParam, body: body(profileSchema.partial()) }, responses: { 200: json(okAny, "Updated"), ...errors } }),
     (c) => guard(c, async () => c.json({ ok: true as const, data: await svc().saveProfile(c.req.valid("json" as never), { id: (c.req.valid("param" as never) as { id: string }).id, by: by(c) }) }, 200)) as never);
+  for (const enabled of [true, false]) {
+    app.openapi(createRoute({
+      method: "post", path: `/profiles/{id}/${enabled ? "enable" : "disable"}`, tags: TAGS,
+      summary: enabled ? "Enable an engine profile" : "Disable an engine profile",
+      description: enabled
+        ? "Turn the profile's safety switch back on: the tasks paused because it was disabled resume (data.resumed). Logged (action enable) and announced (engine:changed enabled)."
+        : "The safety switch: new runs whose engine cascade names this profile (instance default, agent, mission, mission agent, task or run) are paused with the reason, never moved to another engine; runs already going are not stopped. data.usage lists who names it. Logged (action disable) and announced (engine:changed disabled). Derived profiles cannot be disabled (409 READ_ONLY).",
+      request: { params: idParam },
+      responses: { 200: json(okAny, enabled ? "Enabled" : "Disabled"), ...errors },
+    }), (c) => guard(c, async () => c.json({ ok: true as const, data: await svc().setProfileEnabled((c.req.valid("param" as never) as { id: string }).id, enabled, { by: by(c) }) }, 200)) as never);
+  }
   app.openapi(createRoute({ method: "delete", path: "/profiles/{id}", tags: TAGS, summary: "Delete an engine profile", request: { params: idParam, query: forceQuery }, responses: { 200: json(okAny, "Deleted"), ...errors } }),
     (c) => guard(c, async () => c.json({ ok: true as const, data: await svc().deleteProfile((c.req.valid("param" as never) as { id: string }).id, { force: c.req.query("force") === "true", by: by(c) }) }, 200)) as never);
 

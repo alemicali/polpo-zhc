@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-engine-profile-switch",
+    date: "2026-12-03",
+    kind: "new",
+    title: "Motori: un interruttore per accendere e spegnere ogni profilo",
+    summary: "Spegni un profilo del motore per fermare in un colpo solo un modello o un gateway: i nuovi task che lo usano vanno in pausa e ripartono da soli quando lo riaccendi.",
+    body: [
+      "- **Interruttore di sicurezza**: ogni profilo in Impostazioni → Motori (riga e pannello) ha un interruttore. Spento, ogni nuovo run che lo nomina — predefinito, agente, missione, task o singolo run — non parte: il task va **in pausa** con il motivo, non viene spostato su un altro motore.",
+      "- **Conferma**: se agenti, missioni o task aperti lo usano, prima di spegnerlo vedi chi è coinvolto e che «i nuovi run andranno in pausa». I run già in corso non vengono fermati.",
+      "- **Riaccensione**: riaccendendolo i task messi in pausa per lui ripartono da soli; spegnimento e riaccensione finiscono nella cronologia del profilo (chi e quando) e arriva una notifica.",
+      "- **Sano / Non sano**: lo stato dei profili ora dice «Sano» o «Non sano · motivo» (prima «Può partire» / «Non può partire»); un profilo spento mostra «Disattivato». Nei selettori di task e missioni i profili spenti sono in grigio con l'etichetta «disabled»: si possono scegliere lo stesso, con un avviso.",
+      "- Anche da REST (`POST /engines/profiles/:id/enable|disable`), MCP (`polpo_engine_profile_enable`), chat di Polpo, SDK e React (`setProfileEnabled`).",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri Motori", to: "/config?section=engines" },
+  },
+  {
     id: "2026-12-03-engines-compact-rows",
     date: "2026-12-03",
     kind: "improved",

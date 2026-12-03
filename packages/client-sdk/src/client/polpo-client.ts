@@ -10,7 +10,7 @@ import type {
 import { PolpoApiError } from "./errors.js";
 import type {
   CloneMigrationResult, EngineConfigChange, EngineProfile, EngineResolution, EngineSelection, EnginesView, GatewayBudgetStatus, GatewayView, ModelGateway,
-  ProfileView, SaveGatewayResult, SaveProfileResult, SecretMigrationResult,
+  ProfileSwitchResult, ProfileView, SaveGatewayResult, SaveProfileResult, SecretMigrationResult,
 } from "./engine-types.js";
 import type { DataTransactionRequest, DataTransactionResult } from "./data-types.js";
 import type {
@@ -1428,6 +1428,14 @@ export class PolpoClient {
 
   updateEngineProfile(id: string, profile: Partial<EngineProfile>): Promise<SaveProfileResult> {
     return this.put(`/engines/profiles/${encodeURIComponent(id)}`, profile);
+  }
+
+  /**
+   * The safety switch of an engine profile. Disabled: new runs whose cascade names it are paused (never
+   * moved to another engine; running runs go on). Enabled again: the tasks paused for it resume.
+   */
+  setEngineProfileEnabled(id: string, enabled: boolean): Promise<ProfileSwitchResult> {
+    return this.post(`/engines/profiles/${encodeURIComponent(id)}/${enabled ? "enable" : "disable"}`, {});
   }
 
   deleteEngineProfile(id: string, opts: { force?: boolean } = {}): Promise<{ change: EngineConfigChange; warnings: string[] }> {

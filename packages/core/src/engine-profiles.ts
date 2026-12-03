@@ -81,7 +81,19 @@ export interface EngineProfile extends ChangeStamp {
   params?: EngineParams;
   /** Preferred computers (a subset of the agent's computers; the others are ignored for that agent). */
   computers?: string[];
+  /**
+   * The safety switch: false stops every new run whose cascade names it (at any level) — the run's
+   * task is paused, never rerouted to another engine; runs already going are not stopped. Absent:
+   * enabled. Only settings profiles can be disabled (derived ones are always enabled).
+   */
+  enabled?: boolean;
 }
+
+/** Whether a profile is enabled (absent: enabled). */
+export const isProfileEnabled = (p: Pick<EngineProfile, "enabled">): boolean => p.enabled !== false;
+
+/** The problem a run reports for a disabled profile named at a level of its cascade. */
+export const disabledProfileProblem = (level: EngineLevel, id: string): string => `${level}: profile "${id}" is disabled`;
 
 /** A choice at one level of the cascade: a profile and/or partial overrides. */
 export interface EngineSelection {
@@ -123,8 +135,13 @@ export interface ResolvedEngine {
   computers?: string[];
   trace: EngineTraceStep[];
   warnings: string[];
-  /** Why this engine cannot run (unknown profile or gateway, incompatible gateway…); absent: it can. */
+  /** Why this engine cannot run (unknown profile or gateway, incompatible gateway, a disabled profile…); absent: it can. */
   problem?: string;
+  /**
+   * The disabled profiles its cascade names (any level): the run must not start (its task is
+   * paused until they are enabled again). Also in `problem`. Absent: none.
+   */
+  disabledProfiles?: string[];
 }
 
 /** What a run keeps of its engine: the resolution and the profile / gateway as they were (no secret). */
@@ -224,7 +241,7 @@ function parseSelectionFields(r: Record<string, unknown>, where: string): Omit<E
 export function parseEngineProfile(raw: unknown, where = "profile"): EngineProfile {
   if (!isObj(raw)) throw new HarnessConfigError(`${where} must be an object { id, harness, gateway?, model?, params?, computers? }`);
   for (const k of Object.keys(raw)) {
-    if (!["id", "label", "description", "harness", "gateway", "model", "params", "computers", "version", "updatedAt", "updatedBy"].includes(k)) throw new HarnessConfigError(`${where}.${k} is not a profile field`);
+    if (!["id", "label", "description", "harness", "gateway", "model", "params", "computers", "enabled", "version", "updatedAt", "updatedBy"].includes(k)) throw new HarnessConfigError(`${where}.${k} is not a profile field`);
   }
   const id = str(raw.id);
   if (!id || !ENGINE_PROFILE_ID_PATTERN.test(id)) throw new HarnessConfigError(`${where}.id must be lowercase letters, digits, ".", "_" or "-" (up to 64)`);
@@ -235,6 +252,11 @@ export function parseEngineProfile(raw: unknown, where = "profile"): EngineProfi
   if (label) out.label = label.slice(0, 80);
   const description = str(raw.description);
   if (description) out.description = description.slice(0, 500);
+  if (raw.enabled !== undefined && raw.enabled !== null) {
+    if (typeof raw.enabled !== "boolean") throw new HarnessConfigError(`${where}.enabled must be true or false`);
+    // absent means enabled: only a disabled profile records it
+    if (!raw.enabled) out.enabled = false;
+  }
   if (typeof raw.version === "number" && Number.isInteger(raw.version) && raw.version >= 1) out.version = raw.version;
   if (typeof raw.updatedAt === "string" && !Number.isNaN(Date.parse(raw.updatedAt))) out.updatedAt = raw.updatedAt;
   const by = str(raw.updatedBy);
@@ -342,6 +364,11 @@ export interface ResolveEngineContext {
   agentComputers?: readonly string[];
   /** The CLI accounts (to know an account's CLI). */
   cliAccounts?: readonly CliAccount[];
+  /**
+   * Leave disabled profiles out of `problem` (whether a profile can be chosen, or is healthy:
+   * choosing a disabled profile is allowed). Runs never set it.
+   */
+  ignoreDisabled?: boolean;
 }
 
 interface State { harness?: EngineHarness; gateway?: string; model?: string; params: EngineParams; computers?: string[] }
@@ -374,6 +401,7 @@ export function resolveEngine(levels: readonly EngineSelectionLevel[], ctx: Reso
   const trace: EngineTraceStep[] = [];
   const warnings: string[] = [];
   const problems: string[] = [];
+  const disabled: string[] = [];
   for (const { level, selection } of ordered) {
     if (!selection) continue;
     const fields: string[] = [];
@@ -383,6 +411,12 @@ export function resolveEngine(levels: readonly EngineSelectionLevel[], ctx: Reso
       if (!p) {
         problems.push(`${level}: unknown engine profile "${selection.profile}"`);
       } else {
+        // the safety switch: a disabled profile anywhere in the cascade stops the run (no fallback to
+        // another level's engine, even when a later level names another profile)
+        if (!isProfileEnabled(p) && !ctx.ignoreDisabled) {
+          problems.push(disabledProfileProblem(level, p.id));
+          if (!disabled.includes(p.id)) disabled.push(p.id);
+        }
         // a profile resets everything chosen above it
         state.harness = undefined; state.gateway = undefined; state.model = undefined; state.params = {}; state.computers = undefined;
         profileId = p.id;
@@ -436,7 +470,7 @@ export function resolveEngine(levels: readonly EngineSelectionLevel[], ctx: Reso
     computers = kept.length ? kept : undefined;
   }
 
-  if (!problems.length && (gateway || harness !== "polpo") && ctx.gateways) {
+  if (problems.length === disabled.length && (gateway || harness !== "polpo") && ctx.gateways) {
     const p = engineCompatibilityProblem(harness, gateway, state.model, cli ? { cli } : {});
     if (p) problems.push(p);
   }
@@ -450,6 +484,7 @@ export function resolveEngine(levels: readonly EngineSelectionLevel[], ctx: Reso
     trace,
     warnings,
     ...(problems.length ? { problem: problems.join("; ") } : {}),
+    ...(disabled.length ? { disabledProfiles: disabled } : {}),
   };
 }
 

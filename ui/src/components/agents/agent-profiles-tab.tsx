@@ -12,14 +12,17 @@
  *   per task (task.engineOverride.profile), so every profile is listed, in two sub-tabs with their
  *   counts — "Used by this agent" (the default tab: its default, its open tasks', the ones its tasks
  *   ran on, the ones naming it) and "Also available". A row: the profile's marks, its name, "Codex on
- *   the ChatGPT plan with GPT-6.2 Sol" (or why it cannot run for this agent: resolved with run:
- *   { profile }), "Set as default" (PATCH /agents/:name { engineProfile }). Its detail: the engine,
- *   its preferred computers against the agent's, this agent's open tasks on it.
+ *   the ChatGPT plan with GPT-6.2 Sol" (or why it is unhealthy for this agent: resolved with run:
+ *   { profile }), a Healthy / Unhealthy / Disabled pill, "Set as default" (PATCH /agents/:name
+ *   { engineProfile }; a disabled profile can be set, with a warning). Its detail: the engine, its
+ *   preferred computers against the agent's, this agent's open tasks on it.
+ * - A disabled profile (its safety switch, Settings → Engines) is greyed out with a "disabled" chip;
+ *   when the engine it runs on now names one, "Runs on now" warns that its new runs are paused.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { AlertTriangle, CheckCircle2, Cpu, Loader2, Route, Settings2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Cpu, Loader2, PauseCircle, Route, Settings2 } from "lucide-react";
 import { useEngineResolution, useEngines, usePolpo } from "@polpo-ai/react";
 import type { GatewayView } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
@@ -38,7 +41,7 @@ import { harnessesApi } from "@/lib/harnesses-api";
 import { cn } from "@/lib/utils";
 import { useAgentDetail } from "./agent-detail-context";
 
-type Check = { state: "checking" } | { state: "ok" } | { state: "problem"; problem: string };
+type Check = { state: "checking" } | { state: "ok" } | { state: "problem"; problem: string } | { state: "disabled" };
 
 // ── Current engine ──
 
@@ -49,6 +52,14 @@ function CurrentEngine({ agentName }: { agentName: string }) {
   const gw = r?.gateway ? engines.gateways.find((g) => g.id === r.gateway) : undefined;
   const gateway = r?.gateway ? gw?.label ?? r.gateway : undefined;
   const problem = resolution?.problem ?? r?.problem;
+  // the safety switch: a disabled profile in its cascade pauses its new runs
+  const disabled = r?.disabledProfiles?.length ? r.disabledProfiles : undefined;
+  const pill = disabled
+    ? <span data-testid="agent-current-disabled" className="inline-flex shrink-0"><StatusPill tone="warning" icon={PauseCircle} label="Disabled" /></span>
+    : problem
+      ? <StatusPill tone="destructive" icon={AlertTriangle} label="Unhealthy" />
+      : <StatusPill tone="success" icon={CheckCircle2} label="In use" />;
+  const disabledText = disabled ? `Profile ${disabled.join(", ")} ${disabled.length === 1 ? "is" : "are"} disabled: this agent's new runs are paused until it is enabled again (Settings → Engines)` : undefined;
   const rows = traceRows(r?.trace);
   const [open, setOpen] = useState(false);
   const source = effectiveProfile(r);
@@ -70,13 +81,13 @@ function CurrentEngine({ agentName }: { agentName: string }) {
             openTestId="agent-current-open"
             openLabel="Open the engine it runs on now"
             onOpen={() => setOpen(true)}
-            className={cn(problem && "border-destructive/30")}
+            className={cn(disabled ? "border-warning/40" : problem && "border-destructive/30")}
             icon={<ProfileLogos logos={logos} size="sm" />}
             title={<span data-testid="agent-current-name">{source.profile ?? "Custom engine"}</span>}
-            line={problem ? <span className="text-destructive">{problem}</span> : <span data-testid="agent-current-sentence">{logos.sentence}</span>}
-            status={problem
-              ? <StatusPill tone="destructive" icon={AlertTriangle} label="Can't run" />
-              : <StatusPill tone="success" icon={CheckCircle2} label="In use" />}
+            line={disabled
+              ? <span className="text-warning" data-testid="agent-current-disabled-warning">{disabledText}</span>
+              : problem ? <span className="text-destructive">Unhealthy · {problem}</span> : <span data-testid="agent-current-sentence">{logos.sentence}</span>}
+            status={pill}
           />
           <EngineDetailSheet
             open={open} onOpenChange={setOpen}
@@ -84,10 +95,9 @@ function CurrentEngine({ agentName }: { agentName: string }) {
             icon={<ProfileLogos logos={logos} />}
             title={source.profile ?? "Custom engine"}
             subtitle={logos.sentence}
-            status={problem
-              ? <StatusPill tone="destructive" icon={AlertTriangle} label="Can't run" />
-              : <StatusPill tone="success" icon={CheckCircle2} label="In use" />}
+            status={pill}
           >
+            {disabledText && <p className="flex items-start gap-1.5 text-caption text-warning"><PauseCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{disabledText}. Runs already going are not stopped.</p>}
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-4">
               <div className="min-w-0"><dt className="text-label text-muted-foreground">Harness</dt><dd className="truncate" data-testid="agent-current-harness">{HARNESS_LABELS[r.harness] ?? r.harness}</dd></div>
               <div className="min-w-0"><dt className="text-label text-muted-foreground">Gateway</dt><dd className="truncate" data-testid="agent-current-gateway">{gateway ?? "—"}</dd></div>
@@ -109,7 +119,7 @@ function CurrentEngine({ agentName }: { agentName: string }) {
                 </ol>
               </EngineDetailBlock>
             )}
-            {problem && <p className="flex items-start gap-1.5 text-caption text-destructive"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{problem}</p>}
+            {problem && !disabled && <p className="flex items-start gap-1.5 text-caption text-destructive"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />Unhealthy · {problem}</p>}
             {r.warnings?.length ? <p className="text-caption text-warning">{r.warnings.join(" · ")}</p> : null}
           </EngineDetailSheet>
         </>
@@ -122,9 +132,15 @@ function CurrentEngine({ agentName }: { agentName: string }) {
 
 function CheckPill({ check }: { check: Check | undefined }) {
   if (!check || check.state === "checking") return <StatusPill tone="muted" icon={Loader2} label="Checking" busy />;
-  if (check.state === "ok") return <span data-testid="profile-can-run" className="inline-flex shrink-0"><StatusPill tone="success" icon={CheckCircle2} label="Can run" /></span>;
-  return <span data-testid="profile-cannot-run" title={check.problem} className="inline-flex shrink-0"><StatusPill tone="destructive" icon={AlertTriangle} label="Can't run" /></span>;
+  if (check.state === "disabled") return <span data-testid="profile-disabled" title="Disabled: new runs naming it are paused" className="inline-flex shrink-0"><StatusPill tone="muted" icon={PauseCircle} label="Disabled" /></span>;
+  if (check.state === "ok") return <span data-testid="profile-healthy" className="inline-flex shrink-0"><StatusPill tone="success" icon={CheckCircle2} label="Healthy" /></span>;
+  return <span data-testid="profile-unhealthy" title={check.problem} className="inline-flex shrink-0"><StatusPill tone="destructive" icon={AlertTriangle} label="Unhealthy" /></span>;
 }
+
+/** Why "Set as default" is off (an unhealthy profile), or the warning a disabled one carries. */
+const defaultTitle = (check: Check | undefined): string | undefined =>
+  check?.state === "problem" ? `Unhealthy · ${check.problem}`
+    : check?.state === "disabled" ? "Disabled: it can be its default, but its new runs are paused until the profile is enabled" : undefined;
 
 function ProfileRow({ row, check, gateway, onSetDefault, busy, onOpen }: {
   row: AgentProfileRow;
@@ -136,17 +152,19 @@ function ProfileRow({ row, check, gateway, onSetDefault, busy, onOpen }: {
 }) {
   const p = row.profile;
   const usable = check?.state !== "problem";
+  const off = check?.state === "disabled";
   const logos = profileLogos(p, gateway);
   return (
-    <li className="flex min-w-0" data-testid={`agent-profile-${p.id}`} data-usable={check?.state === "checking" ? undefined : String(usable)}>
+    <li className="flex min-w-0" data-testid={`agent-profile-${p.id}`} data-usable={check?.state === "checking" ? undefined : String(usable)} data-disabled={off ? "true" : undefined}>
       <EngineRow
-        className="w-full"
+        className={cn("w-full", off && "bg-muted/40")}
         openTestId={`agent-profile-open-${p.id}`}
         openLabel={`Open ${p.id}`}
         onOpen={onOpen}
-        icon={<ProfileLogos logos={logos} size="sm" />}
-        title={p.label ?? p.id}
+        icon={<span className={cn("inline-flex shrink-0", off && "opacity-50 grayscale")}><ProfileLogos logos={logos} size="sm" /></span>}
+        title={<span className={cn(off && "text-muted-foreground")}>{p.label ?? p.id}</span>}
         chips={<>
+          {off && <EngineChip testId={`agent-profile-disabled-chip-${p.id}`} title="New runs naming it are paused">disabled</EngineChip>}
           {row.isCurrent && <EngineChip tone="primary">In use now</EngineChip>}
           {row.isDefault && <EngineChip>Agent default</EngineChip>}
         </>}
@@ -157,10 +175,12 @@ function ProfileRow({ row, check, gateway, onSetDefault, busy, onOpen }: {
         actions={row.isDefault ? (
           <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => onSetDefault(null)}>Clear default</Button>
         ) : (
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy || !usable} onClick={() => onSetDefault(p.id)} data-testid={`agent-profile-default-${p.id}`}
-            aria-label={`Set ${p.id} as default`}>
-            <span className="sm:hidden">Default</span><span className="hidden sm:inline">Set as default</span>
-          </Button>
+          <span className="inline-flex" title={defaultTitle(check)}>
+            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy || !usable} onClick={() => onSetDefault(p.id)} data-testid={`agent-profile-default-${p.id}`}
+              aria-label={`Set ${p.id} as default`}>
+              <span className="sm:hidden">Default</span><span className="hidden sm:inline">Set as default</span>
+            </Button>
+          </span>
         )}
       />
     </li>
@@ -195,15 +215,22 @@ function ProfileDetail({ row, check, gateway, agentComputers, onSetDefault, busy
       actions={row.isDefault ? (
         <Button size="sm" variant="ghost" className="h-8 text-xs" disabled={busy} onClick={() => onSetDefault(null)}>Clear default</Button>
       ) : (
-        <Button size="sm" className="h-8 text-xs" disabled={busy || !usable} onClick={() => onSetDefault(p.id)}>Set as default</Button>
+        <span className="inline-flex" title={defaultTitle(check)}>
+          <Button size="sm" className="h-8 text-xs" disabled={busy || !usable} onClick={() => onSetDefault(p.id)}>Set as default</Button>
+        </span>
       )}
     >
+      {check?.state === "disabled" && (
+        <p className="flex items-start gap-1.5 text-caption text-warning" data-testid={`agent-profile-disabled-${p.id}`}>
+          <PauseCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />Disabled: new runs naming it are paused until it is enabled again (Settings → Engines). It can still be set as the default, to have it ready.
+        </p>
+      )}
       <EngineDetailBlock label="Engine">
         <p className="text-xs" data-testid={`agent-profile-engine-${p.id}`}>
           {[HARNESS_LABELS[p.harness] ?? p.harness, gateway?.label ?? p.gateway, p.model, p.params?.effort ? `effort ${p.params.effort}` : ""].filter(Boolean).join(" · ")}
         </p>
       </EngineDetailBlock>
-      {check?.state === "problem" && <p className="text-caption text-destructive">{check.problem}</p>}
+      {check?.state === "problem" && <p className="text-caption text-destructive">Unhealthy · {check.problem}</p>}
       <div className="space-y-1 text-caption text-muted-foreground" data-testid={`agent-profile-details-${p.id}`}>
         <p className="flex items-start gap-1">
           <Cpu className="mt-0.5 h-3 w-3 shrink-0" />
@@ -250,15 +277,16 @@ export function AgentProfilesTab() {
   // what it runs: a profile only when the server says so (unset: a custom engine)
   const current = effectiveProfile(resolution?.resolved).profile ?? undefined;
   const rows = useMemo(() => agentProfileRows(engines.profiles, agentLike, sortedTasks, current), [engines.profiles, agentLike, sortedTasks, current]);
-  const ids = engines.profiles.map((p) => p.id).join(",");
+  const ids = engines.profiles.map((p) => `${p.id}${p.enabled === false ? ":off" : ""}`).join(",");
 
   // can each profile run for this agent? the server resolves it as a run-level choice
   useEffect(() => {
     let cancelled = false;
     const profiles = engines.profiles;
-    setChecks(Object.fromEntries(profiles.map((p) => [p.id, p.problem ? { state: "problem", problem: p.problem } : { state: "checking" }])));
+    setChecks(Object.fromEntries(profiles.map((p): [string, Check] => [p.id,
+      p.enabled === false ? { state: "disabled" } : p.problem ? { state: "problem", problem: p.problem } : { state: "checking" }])));
     for (const p of profiles) {
-      if (p.problem) continue;
+      if (p.problem || p.enabled === false) continue;
       clientRef.current.resolveEngine({ agent: agentName, run: { profile: p.id } }).then(
         (r) => {
           const problem = r.problem ?? r.resolved?.problem;
@@ -268,7 +296,7 @@ export function AgentProfilesTab() {
       );
     }
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-check when the set of profiles changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-check when the set of profiles (or their switches) changes
   }, [agentName, ids]);
 
   const setDefault = async (id: string | null) => {
@@ -277,6 +305,7 @@ export function AgentProfilesTab() {
       await harnessesApi.setEngineProfile(agentName, id);
       await Promise.all([refetch(), refetchEngines(), refetchResolution()]);
       toast.success(id ? `${agentName} now runs on profile ${id}` : `${agentName} runs on its own engine`);
+      if (id && engines.profiles.find((p) => p.id === id)?.enabled === false) toast.warning(`${id} is disabled: ${agentName}'s new runs are paused until it is enabled`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {

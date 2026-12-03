@@ -99,6 +99,26 @@ export class TaskRunner {
     await this.ctx.registry.transition(task.id, "failed");
   }
 
+  /**
+   * Pause a task whose run's cascade names a disabled engine profile, before any run: the record says
+   * why (`pause.engineProfile`), no retry is spent; enabling the profile resumes it
+   * (Orchestrator.resumeTasksPausedForEngineProfile).
+   */
+  private async pauseForDisabledProfile(task: Task, profileId: string): Promise<void> {
+    const from = task.status;
+    const reason = `Engine profile "${profileId}" is disabled: this task's runs are paused until it is enabled again (Settings → Engines), or until the task, its mission or its agent picks another profile`;
+    await this.ctx.registry.updateTask(task.id, {
+      pause: { at: new Date().toISOString(), from, by: "Polpo", reason, engineProfile: { id: profileId } },
+    });
+    try {
+      await this.ctx.registry.transition(task.id, "paused");
+    } catch {
+      await this.ctx.registry.unsafeSetStatus(task.id, "paused", "disabled engine profile pause fallback");
+    }
+    this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] Paused: ${reason}` });
+    this.ctx.emitter.emit("task:paused", { taskId: task.id, title: task.title, from, reason, pausedBy: "Polpo" });
+  }
+
   /** The run's communication lines: who the agent may reach (and its manager), for its talk tools. */
   /** The approval gate requests of the given tasks, by task id (none without an approval store). */
   private async loadApprovals(taskIds: readonly string[]): Promise<Map<string, TaskApproval[]>> {
@@ -725,6 +745,13 @@ export class TaskRunner {
       this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] engine profiles not resolved: ${err instanceof Error ? err.message : String(err)}` });
     }
     if (engineRun?.profileDriven) {
+      // the safety switch: a disabled profile anywhere in the cascade pauses the task (never another
+      // engine instead); enabling the profile again resumes it
+      const disabled = engineRun.resolved.disabledProfiles?.[0];
+      if (disabled) {
+        await this.pauseForDisabledProfile(task, disabled);
+        return;
+      }
       if (engineRun.problem) {
         await this.failBeforeRun(task, `Engine profile: ${engineRun.problem}. Fix the profile or gateway (Settings → Engines), or change the task's / mission's / agent's profile.`);
         return;

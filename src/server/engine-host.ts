@@ -29,30 +29,44 @@ export function engineConfigFor(o: Orchestrator): EngineConfigService {
     vault: () => o.getVaultStore(),
     budget: (g) => costServiceFor(o).gatewayBudget(g),
     emit: (event, payload) => o.emit(event, payload as never),
+    // a profile enabled again: the tasks paused because it was disabled run again
+    resumePausedFor: (profileId) => o.resumeTasksPausedForEngineProfile(profileId),
   });
   services.set(o, { polpoDir, service });
   return service;
+}
+
+/** An agent's engine profile is disabled (the safety switch): it does not run, on any engine. */
+export class EngineProfileDisabledError extends Error {
+  constructor(readonly profile: string, agent: string) {
+    super(`Engine profile "${profile}" of agent "${agent}" is disabled: it does not run until the profile is enabled again (Settings → Engines) or the agent gets another profile`);
+    this.name = "EngineProfileDisabledError";
+  }
 }
 
 /**
  * An agent config with its engine profile (agent.engineProfile, or a suite / playground / benchmark
  * variant's) materialized into today's engine fields, for paths that run the agent outside a task
  * (chats, suite cases). Unchanged without a profile or when it cannot run (the reason is logged).
+ * A disabled profile throws EngineProfileDisabledError: the safety switch stops, never falls back.
  */
 export async function materializeAgentEngine<A extends AgentConfig>(o: Orchestrator, agent: A): Promise<A> {
   if (!agent?.engineProfile) return agent;
+  let r: ReturnType<typeof resolveRunEngine<A>>;
   try {
     const catalog = await o.engineCatalog(agent);
-    const r = resolveRunEngine({ catalog, agent });
-    if (!r.profileDriven) return agent;
-    if (r.problem) {
-      o.emit("log", { level: "warn", message: `[${agent.name}] engine profile not applied: ${r.problem}` } as never);
-      return agent;
-    }
-    return r.agent;
+    r = resolveRunEngine({ catalog, agent });
   } catch {
     return agent;
   }
+  const disabled = r.resolved.disabledProfiles?.[0];
+  if (disabled) throw new EngineProfileDisabledError(disabled, agent.name);
+  if (!r.profileDriven) return agent;
+  if (r.problem) {
+    o.emit("log", { level: "warn", message: `[${agent.name}] engine profile not applied: ${r.problem}` } as never);
+    return agent;
+  }
+  return r.agent;
 }
 
 /** Why an agent's engine selection (engineProfile) cannot be used; null when it can. */

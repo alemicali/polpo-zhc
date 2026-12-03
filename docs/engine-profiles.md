@@ -68,6 +68,8 @@ separate gateways (both keep working as before).
   dropped with a warning.
 - `computers`: **preferred computers**, in order. A run uses the first one the agent may use when the
   task, the mission and the agent (`defaultComputer`) name none.
+- `enabled`: the safety switch (default `true`). `false` pauses every new run that names the profile;
+  see "Enabling and disabling a profile".
 
 A profile is checked when it is saved: its gateway must exist and the engine must be able to run on
 it (e.g. Claude Code needs an Anthropic-format gateway; Codex the OpenAI Responses format or its
@@ -122,14 +124,48 @@ When the task starts (`TaskRunner.spawnForTask`):
    (with `engine.upstream` / `engine.openCode` when the gateway differs from the instance's setting)
    or, for Polpo's engine, `model` (`provider:model`, prefixed with the gateway's provider), `reasoning`
    and `maxTurns`. Identity, skills, vault, grants, computers and browser stay the agent's;
-3. an engine that cannot run (unknown profile or gateway, incompatible gateway) fails the task before
-   any run, with the reason as its result;
+3. a cascade that names a **disabled** profile pauses the task before any run (see "Enabling and
+   disabling a profile" below); an engine that cannot run otherwise (unknown profile or gateway,
+   incompatible gateway) fails the task before any run, with the reason as its result;
 4. the run records `profile`, `gateway { id, label, kind }`, `selectionTrace` (what each level chose)
    and `engineSnapshot` (the full resolved engine with the profile and gateway versions it ran with)
    in `Task.runs[]`. Legacy runs record them too (their derived profile and gateway), so costs group by
    gateway from day one;
 5. a task continued on a different harness starts a new session (the harness engine never resumes
    another harness's conversation).
+
+## Enabling and disabling a profile
+
+Every settings profile has a safety switch, `enabled` (absent: enabled, so existing configurations
+are unchanged). Turn it off to stop all use of a model or a gateway at once.
+
+- **Which profiles.** Only settings profiles can be disabled. Derived profiles (from the harness
+  settings, CLI accounts, custom providers, env / OAuth) are always enabled: adopt one to get a
+  settings copy you can disable (`409 READ_ONLY` otherwise).
+- **In the cascade.** When a run's cascade names a disabled profile at *any* level (instance default,
+  agent, mission, mission per-agent, task, run), `resolveEngine` reports a `problem`
+  («`agent: profile "x" is disabled`») and lists it in `disabledProfiles`. It never falls back to
+  another engine, not even when a later level names another (enabled) profile: a safety switch
+  stops, it does not reroute. Health problems of the same engine are reported too.
+- **The run.** The task does not start: it is **paused** (not failed, no retry spent) with the reason
+  «Engine profile "x" is disabled…» and `pause.engineProfile: { id }`, and `task:paused` is emitted.
+  Chats and suite cases on an agent whose profile is disabled are refused the same way.
+- **Running runs are not stopped.** The switch only affects new runs; runs already going finish on
+  the engine they started with.
+- **Enabling it again** resumes every task paused for it (a fresh run each: none of theirs started).
+- **Choosing a disabled profile** as an agent default, the instance default, a mission's or a task's
+  profile is allowed (to prepare it); the dashboard warns that its runs will be paused. Its health
+  (`problem`, "Healthy" / "Unhealthy") is computed as if enabled.
+- **History and events.** Disabling and enabling are logged in the profile's change history as
+  `disable` / `enable` (who and when; a new version), and announced as `engine:changed` with
+  `action: "disabled"` (`inUse`: how many agents and open tasks name it) or `"enabled"` (`resumed`:
+  how many paused tasks resumed). Without rules of its own on `engine:changed`, the instance's
+  channels get a notification for both.
+- **Replacing a profile** (`PUT /engines/profiles/{id}`, the composer, `polpo_engine_profile_save`)
+  without `enabled` keeps its current state: editing a disabled profile never re-enables it.
+
+Views: `GET /engines` and `GET /engines/profiles/{id}` show `enabled` and `pausedTasks` (how many
+tasks are paused because of it).
 
 ## Budgets per gateway
 
@@ -207,7 +243,9 @@ Running it again reports the clones already migrated as done.
 | GET / POST | `/api/v1/engines/gateways` | list / create |
 | GET / PUT / DELETE | `/api/v1/engines/gateways/{id}` | one / replace / delete (`?force=true`) |
 | GET / POST | `/api/v1/engines/profiles` | list / create |
-| GET / PUT / DELETE | `/api/v1/engines/profiles/{id}` | one / replace / delete (`?force=true`) |
+| GET / PUT / DELETE | `/api/v1/engines/profiles/{id}` | one (`enabled`, `problem`, `usage`, `pausedTasks`) / replace (`enabled` optional: absent keeps it) / delete (`?force=true`) |
+| POST | `/api/v1/engines/profiles/{id}/enable` | the safety switch on: `{ profile, enabled, change?, resumed: [taskIds], usage, warnings }` |
+| POST | `/api/v1/engines/profiles/{id}/disable` | the safety switch off: new runs naming it are paused; `usage` lists who names it |
 | PUT | `/api/v1/engines/default` | `{ profile: id \| null }` |
 | GET | `/api/v1/engines/history` | the change log (`?kind`, `id`, `limit`) |
 | GET | `/api/v1/engines/budgets` | gateway budgets this month |
@@ -221,9 +259,9 @@ Selections elsewhere: `PATCH /agents/{name} { engineProfile, disabled }`, `POST/
 `agentEngineProfiles`. Events: `engine:changed`, `costs:gateway-budget`, `costs:gateway-hold`.
 
 SDK: `client.getEngines()`, `createGateway`, `updateGateway`, `deleteGateway`, `createEngineProfile`,
-`updateEngineProfile`, `deleteEngineProfile`, `setDefaultEngineProfile`, `getEngineHistory`,
+`updateEngineProfile`, `setEngineProfileEnabled(id, enabled)`, `deleteEngineProfile`, `setDefaultEngineProfile`, `getEngineHistory`,
 `getGatewayBudgets`, `resolveEngine`, `setMissionEngineProfiles`, `migrateProviderSecrets`,
-`migrateCloneAgents`. React: `useEngines`, `useEngineHistory`, `useEngineResolution`.
+`migrateCloneAgents`. React: `useEngines` (with `setProfileEnabled`), `useEngineHistory`, `useEngineResolution`.
 
 ## MCP and Polpo's chat
 
@@ -232,6 +270,7 @@ SDK: `client.getEngines()`, `createGateway`, `updateGateway`, `deleteGateway`, `
 | `polpo_engines_list` | `engines_list` | gateways, profiles (who uses each), default, budgets; `history_of` for one object's change log |
 | `polpo_engine_gateway_save` | `engine_gateway_save` | create / replace a gateway; a missing key returns `setup_url` + `setup_id` (`polpo_setup_wait`) — keys never pass through chat |
 | `polpo_engine_profile_save` | `engine_profile_save` | create / replace a profile |
+| `polpo_engine_profile_enable` | `engine_profile_enable` | the safety switch: `{ id, enabled, confirm? }`; disabling needs `confirm: true` (new runs naming it are paused; running runs go on), enabling resumes its paused tasks |
 | `polpo_engine_delete` | `engine_delete` | a gateway or profile (`confirm`, `force`) |
 | `polpo_engine_assign` | `engine_assign` | the profile of an agent, a mission, a mission's agent or the instance default |
 | `polpo_engine_resolve` | `engine_resolve` | which engine a run would use, level by level |
@@ -257,10 +296,14 @@ way tasks do.
   small actions. A profile row shows the marks of its harness, its gateway and its model's maker
   (from the model id: `deepseek/…`, `zai/…`, `moonshotai/…`, `gpt-…`, `claude-…`, `anthropic.…`,
   `@cf/<maker>/…`), the sentence that reads them ("Codex on the ChatGPT plan with GPT-6.2 Sol") and
-  who uses it (or why it cannot run), a status pill (Default, Ready, Key missing, Budget reached,
-  Can't run), and Make default / Edit (Adopt for derived ones). Clicking the name opens its detail
+  who uses it (or why it is unhealthy), a status pill (Disabled, Unhealthy, Unhealthy · key missing,
+  Budget reached, Default, Healthy), its safety switch (the connectors' switch; locked on for derived
+  profiles) and Make default / Edit (Adopt for derived ones). Turning off a profile that agents,
+  missions, open tasks or the instance default use asks first, lists them and says that new runs
+  will be paused (running runs are not stopped). A disabled profile is greyed out with a "disabled"
+  chip, "New runs paused" and how many tasks are paused. Clicking the name opens its detail
   in a side sheet, like a connector's: the composition harness → gateway → model → params (effort,
-  budget per run, loop guard, provider options), who uses it (agents, missions, open tasks, with
+  budget per run, loop guard, provider options), its safety switch with what it does, who uses it (agents, missions, open tasks, with
   links), its preferred computers, its gateway's budget this month (levels, "new runs held"), the
   tasks waiting out a rate limit (429) on it, and Delete. The default comes first. **New profile** /
   **Edit** open a stepped composer: 1 harness, 2 gateway (an existing one, or a new one created
@@ -279,15 +322,21 @@ way tasks do.
 - **Agent → Engine profiles**: the same compact rows. "Runs on now": the marks and the name of its
   profile only when the resolution has one, else "Custom engine"; its sheet has harness, gateway,
   model, effort and the trace. Then "Used by this agent" and "Also available" as sub-tabs with their
-  counts: a row per profile with "Set as default", its sheet with the engine, the preferred
-  computers against the agent's and this agent's open tasks on it.
+  counts: a row per profile with a Healthy / Unhealthy / Disabled pill and "Set as default" (off,
+  with the reason as its tooltip, for an unhealthy one; allowed with a warning for a disabled one),
+  its sheet with the engine, the preferred computers against the agent's and this agent's open
+  tasks on it. When the engine it runs on now names a disabled profile, "Runs on now" shows
+  "Disabled" and warns that its new runs are paused.
 - **Agent → Computer → Engine**: a profile picker ("own engine" or a profile); with a profile the
   agent's own engine fields are shown as not in use. Disabled agents carry a badge.
 - **Task engine control** (task page, mission task cards, playbooks): a profile next to effort and
-  model, and a profile for the next run only.
-- **Mission → Engine**: the mission's default profile and a profile per agent.
+  model, and a profile for the next run only. Disabled profiles are greyed out with a "disabled"
+  chip; picking one shows a warning that the task's runs are paused until it is enabled.
+- **Mission → Engine**: the mission's default profile and a profile per agent (disabled ones listed
+  as "(disabled)", with the same warning).
 - **Profile badge** (with the marks of its harness, gateway and model maker) wherever an agent appears with its engine: task rows and cards, the task page,
   mission task nodes, agent lists and the org chart, the agent page; the run card shows the profile
   (with its version), the gateway and the selection trace level by level.
 - **Costs**: tabs by profile and by gateway; gateway budgets under Budgets.
-- **Notification rules**: `costs:gateway-budget`, `costs:gateway-hold`, `engine:changed`.
+- **Notification rules**: `costs:gateway-budget`, `costs:gateway-hold`, `engine:changed` (also
+  `disabled` / `enabled`).

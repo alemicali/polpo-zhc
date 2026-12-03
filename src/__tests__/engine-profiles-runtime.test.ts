@@ -318,6 +318,31 @@ describe("spawnForTask with profiles", () => {
     expect(t.result.stderr).toMatch(/Engine profile: .*Anthropic format/);
   });
 
+  it("a disabled profile pauses the task before any run (not failed, not rerouted), with the reason", async () => {
+    const off = { ...settings, engineProfiles: engineProfiles.map((p) => (p.id === "glm" ? { ...p, enabled: false } : p)) };
+    const paused: any[] = [];
+    // at the agent level, and at the task level over an enabled agent profile
+    for (const [t, agent] of [
+      [task(), { ...nina, engineProfile: "glm" } as AgentConfig],
+      [task({ engineOverride: { profile: "glm" } }), { ...nina, engineProfile: "claude-api" } as AgentConfig],
+    ] as const) {
+      const r = runner(t, agent, { settings: off });
+      (r.runner as any).ctx.emitter.on("task:paused", (e: any) => paused.push(e));
+      await r.runner.spawnForTask(t);
+      expect(r.spawned).toHaveLength(0);
+      expect(t.status).toBe("paused");
+      expect(t.pause).toMatchObject({ from: "pending", by: "Polpo", engineProfile: { id: "glm" } });
+      expect(t.pause.reason).toMatch(/Engine profile "glm" is disabled/);
+      expect(t.result).toBeUndefined();
+    }
+    expect(paused.map((e) => e.taskId)).toEqual(["t1", "t1"]);
+    // enabled again: the same task runs
+    const t = task({ engineOverride: { profile: "glm" } });
+    const r = runner(t, nina);
+    await r.runner.spawnForTask(t);
+    expect(r.spawned).toHaveLength(1);
+  });
+
   it("a gateway at a hold-new level: the task waits (pending), announced once; running runs are not touched", async () => {
     const t = task({ engineOverride: { profile: "glm" } });
     const r = runner(t, nina, { spend: 120 });

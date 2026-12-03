@@ -3452,6 +3452,10 @@
               "type": "string"
             },
             "description": "Preferred computers (used when the task, mission and agent name none)"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "The safety switch (default true). false: new runs whose engine cascade names this profile (at any level) are paused with the reason, never moved to another engine; running runs are not stopped. On a replace, absent keeps the current value."
           }
         },
         "required": [
@@ -32510,6 +32514,10 @@
                       "type": "string"
                     },
                     "description": "Preferred computers (used when the task, mission and agent name none)"
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "The safety switch (default true). false: new runs whose engine cascade names this profile (at any level) are paused with the reason, never moved to another engine; running runs are not stopped. On a replace, absent keeps the current value."
                   }
                 },
                 "additionalProperties": {
@@ -32663,6 +32671,266 @@
         "responses": {
           "200": {
             "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (exists, in use, read-only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/engines/profiles/{id}/enable": {
+      "post": {
+        "tags": [
+          "Engines"
+        ],
+        "summary": "Enable an engine profile",
+        "description": "Turn the profile's safety switch back on: the tasks paused because it was disabled resume (data.resumed). Logged (action enable) and announced (engine:changed enabled).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "nina-sol"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict (exists, in use, read-only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/engines/profiles/{id}/disable": {
+      "post": {
+        "tags": [
+          "Engines"
+        ],
+        "summary": "Disable an engine profile",
+        "description": "The safety switch: new runs whose engine cascade names this profile (instance default, agent, mission, mission agent, task or run) are paused with the reason, never moved to another engine; runs already going are not stopped. data.usage lists who names it. Logged (action disable) and announced (engine:changed disabled). Derived profiles cannot be disabled (409 READ_ONLY).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "nina-sol"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Disabled",
             "content": {
               "application/json": {
                 "schema": {

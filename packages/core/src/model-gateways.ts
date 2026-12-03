@@ -115,7 +115,8 @@ export interface EngineConfigChange {
   version: number;
   at: string;
   by?: string;
-  action: "create" | "update" | "delete";
+  /** enable / disable: a profile's safety switch turned (an update of `enabled` only). */
+  action: "create" | "update" | "delete" | "enable" | "disable";
   /** The top-level fields that changed (update). */
   fields?: string[];
   /** The object before / after the change (never a secret: credentials are vault references). */

@@ -7,6 +7,8 @@
  * - polpo_engine_gateway_save / polpo_engine_profile_save (settings, admin): create or replace (a new
  *   version, the change logged). A gateway's key is a vault reference: when the entry is missing the
  *   tool returns setup_url + setup_id (polpo_setup_wait); inline secrets are refused.
+ * - polpo_engine_profile_enable (settings, admin): a profile's safety switch (disabling asks confirm:
+ *   new runs naming it are paused, running ones go on; enabling resumes the tasks paused for it).
  * - polpo_engine_delete (settings, admin, confirm): a gateway or a profile (force when in use).
  * - polpo_engine_assign (settings, admin): a profile (or overrides) for an agent, a mission, a mission's
  *   agent, or the instance default. A task's profile: polpo_task_create / polpo_task_update `profile`.
@@ -30,6 +32,7 @@ type Gateway = {
 type Profile = {
   id: string; label?: string; harness: string; gateway?: string; model?: string; params?: Record<string, unknown>; computers?: string[]; origin: "settings" | "derived";
   version?: number; problem?: string; usage: { agents: string[]; missions: Array<{ id: string; name: string }>; tasks: Array<{ id: string; title: string }>; default: boolean };
+  enabled?: boolean; pausedTasks?: number;
 };
 type Engines = { gateways: Gateway[]; profiles: Profile[]; defaultProfile?: string; warnings: string[] };
 
@@ -48,7 +51,8 @@ export const profileLine = (p: Profile, def?: string) => [
   p.params && Object.keys(p.params).length ? `params ${JSON.stringify(p.params)}` : "",
   p.computers?.length ? `prefers ${p.computers.join(", ")}` : "",
   p.origin === "derived" ? "derived (read-only)" : `v${p.version ?? 1}`,
-  p.problem ? `CANNOT RUN: ${p.problem}` : "",
+  p.enabled === false ? `DISABLED (new runs paused${p.pausedTasks ? `, ${p.pausedTasks} tasks paused` : ""})` : "",
+  p.problem ? `UNHEALTHY: ${p.problem}` : "healthy",
   p.usage.agents.length ? `agents ${p.usage.agents.join(", ")}` : "",
   p.usage.missions.length ? `missions ${p.usage.missions.map((m) => m.name).join(", ")}` : "",
   p.usage.tasks.length ? `${p.usage.tasks.length} open tasks` : "",
@@ -125,8 +129,9 @@ export function registerEngineTools(tool: Register, deps: McpDeps): void {
   tool("settings", "polpo_engine_profile_save", {
     title: "Create or change an engine profile",
     description: "Create (create: true) or replace an engine profile: { id, label?, harness (polpo, claude-code, codex, opencode, cli), gateway? (a gateway id; harnesses need "
-      + "one), model?, params? { effort, maxBudgetUsd, loopGuardSteps, permissionMode, providerOptions, args, cliAccount, cli, maxTurns }, computers? (preferred computers) }. "
-      + "Checked: the gateway exists and the engine can run on it. Each save is a new version, logged; runs keep the snapshot they ran with.",
+      + "one), model?, params? { effort, maxBudgetUsd, loopGuardSteps, permissionMode, providerOptions, args, cliAccount, cli, maxTurns }, computers? (preferred computers), "
+      + "enabled? (the safety switch; absent on a replace keeps it — prefer polpo_engine_profile_enable to turn it) }. "
+      + "Checked: the gateway exists and the engine can run on it (healthy). Each save is a new version, logged; runs keep the snapshot they ran with.",
     inputSchema: {
       profile: z.record(z.string(), z.unknown()).describe("The profile (id, harness, gateway, model, params, computers, label)"),
       create: z.boolean().optional().describe("true: a new profile (refused when the id exists); default: replace it"),
@@ -138,8 +143,34 @@ export function registerEngineTools(tool: Register, deps: McpDeps): void {
     if (!id) return fail("profile.id is required.");
     const r = create ? await apiSend(deps, "POST", "/engines/profiles", profile) : await apiSend(deps, "PUT", `/engines/profiles/${enc(id)}`, profile);
     if (!r.ok) return apiError(r, `Saving profile ${id}`, r.status === 404 ? "It is not a settings profile yet: pass create: true." : undefined);
-    const d = r.data as { profile: { id: string; version: number }; warnings: string[] };
-    return ok([`Saved profile ${d.profile.id} (v${d.profile.version}).`, ...d.warnings].join("\n"), d as unknown as Record<string, unknown>);
+    const d = r.data as { profile: { id: string; version: number; enabled?: boolean }; warnings: string[] };
+    return ok([`Saved profile ${d.profile.id} (v${d.profile.version}${d.profile.enabled === false ? ", disabled" : ""}).`, ...d.warnings].join("\n"), d as unknown as Record<string, unknown>);
+  });
+
+  tool("settings", "polpo_engine_profile_enable", {
+    title: "Enable or disable an engine profile",
+    description: "The safety switch of an engine profile, e.g. to stop all use of a model or gateway at once. enabled: false — new runs whose engine cascade names it "
+      + "(instance default, agent, mission, mission agent, task or run) are paused with the reason «engine profile X disabled», never moved to another engine; runs "
+      + "already going are NOT stopped. Disabling needs confirm: true: tell the person first who uses it (polpo_engines_list usage) and that their new runs will be paused. "
+      + "enabled: true — the tasks paused for it resume. Logged with who and when. Derived profiles are always enabled (adopt them first).",
+    inputSchema: {
+      id: z.string().describe("The profile id (polpo_engines_list)"),
+      enabled: z.boolean().describe("true: enable (paused tasks resume); false: disable (new runs paused)"),
+      confirm: z.boolean().optional().describe("Required (true) to disable: the person agreed"),
+    },
+    outputSchema: { profile: looseObject, enabled: z.boolean(), resumed: z.array(z.string()), usage: looseObject, warnings: z.array(z.string()), change: looseObject.optional() },
+    annotations: { title: "Enable or disable an engine profile", ...UPDATE },
+  }, async ({ id, enabled, confirm }) => {
+    if (!enabled && confirm !== true) return fail(`Disabling profile ${id} pauses the new runs of everyone using it: ask the person, then call again with confirm: true.`);
+    const r = await apiSend(deps, "POST", `/engines/profiles/${enc(id)}/${enabled ? "enable" : "disable"}`);
+    if (!r.ok) return apiError(r, `${enabled ? "Enabling" : "Disabling"} profile ${id}`, r.status === 409 ? "A derived profile is always enabled: adopt it first (polpo_engine_profile_save create: true)." : undefined);
+    const d = r.data as { enabled: boolean; resumed: string[]; change?: unknown; usage: { agents: string[]; tasks: unknown[] }; warnings: string[] };
+    const head = !d.change
+      ? `Profile ${id} was already ${enabled ? "enabled" : "disabled"}.`
+      : enabled
+        ? `Enabled profile ${id}${d.resumed.length ? `: ${d.resumed.length} paused task${d.resumed.length === 1 ? "" : "s"} resumed` : ""}.`
+        : `Disabled profile ${id}: new runs naming it are paused (running runs go on).`;
+    return ok([head, ...d.warnings].join("\n"), d as unknown as Record<string, unknown>);
   });
 
   tool("settings", "polpo_engine_delete", {
@@ -217,7 +248,7 @@ export function registerEngineTools(tool: Register, deps: McpDeps): void {
       ...x.trace.map((t) => `- ${t.level}: ${t.profile ? `profile ${t.profile}` : t.fields.join(", ")}`),
       ...(d.computers?.length ? [`Preferred computers: ${d.computers.join(", ")}`] : []),
       ...x.warnings.map((w) => `Warning: ${w}`),
-      ...(d.problem ? [`CANNOT RUN: ${d.problem}`] : []),
+      ...(d.problem ? [`${/profile "[^"]+" is disabled/.test(d.problem) ? "DISABLED" : "UNHEALTHY"}: ${d.problem}`] : []),
     ].join("\n"), d as unknown as Record<string, unknown>);
   });
 

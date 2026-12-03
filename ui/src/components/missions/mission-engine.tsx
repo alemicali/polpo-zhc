@@ -2,15 +2,17 @@
  * A mission's engine (docs/engine-profiles.md): the profile its tasks run with by default (the
  * mission level of the cascade) and one per agent of its tasks (mission per-agent: it wins over the
  * mission's). A task's own profile, and a run's, still win over both. Read from the mission
- * document (engineProfile, agentEngineProfiles), saved with PUT /engines/missions/:id.
+ * document (engineProfile, agentEngineProfiles), saved with PUT /engines/missions/:id. A disabled
+ * profile (its safety switch) is listed greyed out as "(disabled)"; picking it warns that the runs
+ * it covers are paused until it is enabled.
  */
 import { useState } from "react";
-import { Loader2, Route, Save } from "lucide-react";
+import { AlertTriangle, Loader2, Route, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { HARNESS_LABELS, missionEngineSelections } from "@/lib/engines";
-import type { TaskEngineProfileOption } from "@/lib/task-engine";
+import { disabledPicks, type TaskEngineProfileOption } from "@/lib/task-engine";
 import { cn } from "@/lib/utils";
 import { profileLogos } from "@/lib/engine-logos";
 import { ProfileLogos } from "@/components/shared/engine-logo";
@@ -44,12 +46,17 @@ export function MissionEngineButton({
   const allAgents = [...new Set([...agents, ...Object.keys(saved.agentEngineProfiles)])].sort();
   const missionProfile = saved.engineProfile ? profiles.find((p) => p.id === saved.engineProfile) : undefined;
   const set = Object.keys(saved.agentEngineProfiles).length + (saved.engineProfile ? 1 : 0);
+  const offPicks = disabledPicks(profiles, mission, ...Object.values(perAgent));
 
   const reset = () => { setMission(saved.engineProfile ?? ""); setPerAgent(saved.agentEngineProfiles); };
   const options = (current: string) => (
     <>
       {current && !profiles.some((p) => p.id === current) && <option value={current}>{current}</option>}
-      {profiles.map((p) => <option key={p.id} value={p.id}>{optionText(p)}</option>)}
+      {profiles.map((p) => (
+        <option key={p.id} value={p.id} className={cn(p.enabled === false && "text-muted-foreground")} data-disabled={p.enabled === false ? "true" : undefined}>
+          {optionText(p)}{p.enabled === false ? " (disabled)" : ""}
+        </option>
+      ))}
     </>
   );
 
@@ -105,6 +112,12 @@ export function MissionEngineButton({
               </label>
             ))}
           </div>
+        )}
+        {offPicks.length > 0 && (
+          <p className="flex items-start gap-1 text-warning" data-testid="mission-engine-disabled-warning">
+            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+            Profile {offPicks.join(", ")} {offPicks.length === 1 ? "is" : "are"} disabled: the runs {offPicks.length === 1 ? "it covers" : "they cover"} are paused until {offPicks.length === 1 ? "it is" : "they are"} enabled (Settings → Engines).
+          </p>
         )}
         <div className="flex justify-end">
           <Button size="sm" onClick={() => void save()} disabled={saving} data-testid="mission-engine-save">

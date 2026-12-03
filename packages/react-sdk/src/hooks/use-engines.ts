@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { useEvents } from "./use-events.js";
 import type {
-  EngineConfigChange, EngineProfile, EngineResolution, EngineSelection, EnginesView, ModelGateway, SaveGatewayResult, SaveProfileResult,
+  EngineConfigChange, EngineProfile, EngineResolution, EngineSelection, EnginesView, ModelGateway, ProfileSwitchResult, SaveGatewayResult, SaveProfileResult,
 } from "@polpo-ai/sdk";
 
 /** Live: a gateway, a profile or the default profile changed, or a migration ran. */
@@ -29,6 +29,8 @@ export interface UseEnginesReturn {
   deleteGateway: (id: string, opts?: { force?: boolean }) => Promise<void>;
   saveProfile: (profile: Partial<EngineProfile> & { id: string }, opts?: { create?: boolean }) => Promise<SaveProfileResult>;
   deleteProfile: (id: string, opts?: { force?: boolean }) => Promise<void>;
+  /** The safety switch: disabled, new runs naming it are paused; enabled again, its paused tasks resume. */
+  setProfileEnabled: (id: string, enabled: boolean) => Promise<ProfileSwitchResult>;
   setDefaultProfile: (id: string | null) => Promise<void>;
 }
 
@@ -71,11 +73,16 @@ export function useEngines(): UseEnginesReturn {
     await client.deleteEngineProfile(id, opts);
     await refetch();
   }, [client, refetch]);
+  const setProfileEnabled = useCallback(async (id: string, enabled: boolean) => {
+    const r = await client.setEngineProfileEnabled(id, enabled);
+    await refetch();
+    return r;
+  }, [client, refetch]);
   const setDefaultProfile = useCallback(async (id: string | null) => {
     await client.setDefaultEngineProfile(id);
     await refetch();
   }, [client, refetch]);
-  return { engines, isLoading, error, refetch, saveGateway, deleteGateway, saveProfile, deleteProfile, setDefaultProfile };
+  return { engines, isLoading, error, refetch, saveGateway, deleteGateway, saveProfile, deleteProfile, setProfileEnabled, setDefaultProfile };
 }
 
 export interface UseEngineHistoryReturn {

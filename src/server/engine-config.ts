@@ -10,6 +10,10 @@
  * - Secrets never: a gateway's credential is a vault reference (inline keys are refused by the parser).
  * - Who uses what: a profile in use (agents, missions, open tasks, the default) or a gateway used
  *   by a profile is not deleted unless forced.
+ * - The safety switch: a settings profile can be disabled (enabled: false). New runs whose cascade
+ *   names it are paused (never rerouted); runs going on are not stopped. Enabling it again resumes
+ *   the tasks paused for it. Both are logged (action "disable" / "enable") and announced
+ *   (engine:changed "disabled" / "enabled").
  */
 import {
   deletionChange, engineProfileProblem, gatewayBudgetStatus, HarnessConfigError, isReservedVaultOwner, parseEngineProfile, parseEngineSelection, parseModelGateway,
@@ -39,6 +43,8 @@ export interface EngineConfigDeps {
   /** A gateway's monthly budget at this month's spend (the cost service). */
   budget?: (g: ModelGateway) => Promise<GatewayBudgetStatus | undefined>;
   emit?: (event: "engine:changed", payload: Record<string, unknown>) => void;
+  /** A profile was enabled again: resume the tasks paused because it was disabled; their ids. */
+  resumePausedFor?: (profileId: string) => Promise<string[]>;
   now?: () => Date;
 }
 
@@ -63,9 +69,26 @@ export interface GatewayView extends ModelGateway {
 export interface ProfileView extends EngineProfile {
   origin: "settings" | "derived";
   editable: boolean;
-  /** Why it cannot run (unknown gateway, incompatible gateway…). */
+  /** The safety switch (always set here; derived profiles are always enabled). */
+  enabled: boolean;
+  /** Why it is unhealthy: its engine cannot run (unknown gateway, incompatible gateway…). Not set for being disabled. */
   problem?: string;
   usage: EngineUsage;
+  /** Tasks paused because it is disabled (they resume when it is enabled again). */
+  pausedTasks: number;
+}
+
+/** What turning a profile's safety switch did. */
+export interface ProfileSwitchResult {
+  profile: EngineProfile;
+  enabled: boolean;
+  /** Absent when it already was in that state (nothing changed, nothing logged). */
+  change?: EngineConfigChange;
+  /** Enabled again: the tasks paused for it that were resumed. */
+  resumed: string[];
+  /** Disabled: who names it (their new runs are paused; running runs go on). */
+  usage: EngineUsage;
+  warnings: string[];
 }
 
 export interface EnginesView {
@@ -102,8 +125,8 @@ export class EngineConfigService {
     return Array.isArray(raw) ? raw.map((p) => structuredClone(p)) : [];
   }
 
-  /** Who uses each profile and gateway (agents, open missions, open tasks, the default). */
-  async usage(): Promise<{ profiles: Record<string, EngineUsage>; gateways: Record<string, EngineUsage> }> {
+  /** Who uses each profile and gateway (agents, open missions, open tasks, the default); tasks paused per disabled profile. */
+  async usage(): Promise<{ profiles: Record<string, EngineUsage>; gateways: Record<string, EngineUsage>; paused: Record<string, number> }> {
     const [agents, missions, tasks] = await Promise.all([
       this.deps.agents().catch(() => [] as AgentConfig[]),
       this.deps.missions().catch(() => [] as Mission[]),
@@ -131,7 +154,12 @@ export class EngineConfigService {
     }
     const d = this.deps.settings()?.defaultEngineProfile;
     if (d) of(profiles, d).default = true;
-    return { profiles, gateways };
+    const paused: Record<string, number> = {};
+    for (const t of tasks) {
+      const id = t.status === "paused" ? t.pause?.engineProfile?.id : undefined;
+      if (id) paused[id] = (paused[id] ?? 0) + 1;
+    }
+    return { profiles, gateways, paused };
   }
 
   private async credentialOf(g: ModelGateway): Promise<GatewayView["credential"]> {
@@ -160,8 +188,9 @@ export class EngineConfigService {
       const origin = catalog.origin.profiles[p.id] ?? "derived";
       const problem = engineProfileProblem(catalog, p.id);
       return {
-        ...p, origin, editable: origin === "settings", ...(problem ? { problem } : {}),
+        ...p, origin, editable: origin === "settings", enabled: origin === "settings" ? p.enabled !== false : true, ...(problem ? { problem } : {}),
         usage: usage.profiles[p.id] ?? { agents: [], missions: [], tasks: [], default: false },
+        pausedTasks: usage.paused[p.id] ?? 0,
       };
     });
     return { gateways, profiles, ...(catalog.defaultProfile ? { defaultProfile: catalog.defaultProfile } : {}), warnings: catalog.warnings };
@@ -254,6 +283,11 @@ export class EngineConfigService {
       input.id = o.id;
     }
     delete input.version; delete input.updatedAt; delete input.updatedBy;
+    // views carry these (GET): not profile fields
+    delete input.origin; delete input.editable; delete input.problem; delete input.usage; delete input.pausedTasks;
+    const before0 = this.ownProfiles().find((p) => p.id === (o.id ?? input.id));
+    // a replace that says nothing about the switch keeps it (editing a disabled profile never enables it)
+    if (input.enabled === undefined && before0 && !o.create) input.enabled = before0.enabled !== false;
     let parsed: EngineProfile;
     try { parsed = parseEngineProfile(input, "profile"); } catch (err) {
       throw new EngineConfigError(err instanceof HarnessConfigError ? err.message : String(err));
@@ -278,11 +312,72 @@ export class EngineConfigService {
     }
     if (derived && !before) warnings.push(`It adopts the derived profile "${parsed.id}"`);
     const { next, change } = stampChange("profile", before, parsed, { at: this.at(), ...(o.by ? { by: o.by } : {}) });
+    const switched = !!before && (before.enabled !== false) !== (next.enabled !== false);
+    if (switched && change.fields?.length === 1) change.action = next.enabled === false ? "disable" : "enable";
+    if (!before && next.enabled === false) warnings.push(`It is created disabled: runs naming it are paused until it is enabled`);
     const out = before ? list.map((p) => (p.id === next.id ? next : p)) : [...list, next];
     await this.deps.saveSettingsKey("engineProfiles", out);
     this.deps.changes.append(change);
     this.emit({ kind: "profile", id: next.id, action: before ? "updated" : "created", version: next.version, ...(o.by ? { by: o.by } : {}) });
+    if (switched) {
+      const r = await this.afterSwitch(next, o.by);
+      warnings.push(...r.warnings);
+    }
     return { profile: next, warnings, change };
+  }
+
+  /**
+   * The safety switch of a settings profile (derived ones are always enabled: 409 READ_ONLY).
+   * Disabling it: new runs whose cascade names it are paused, running runs go on. Enabling it again
+   * resumes the tasks paused for it. Logged (action "disable" / "enable", who and when) and announced.
+   */
+  async setProfileEnabled(id: string, enabled: boolean, o: { by?: string } = {}): Promise<ProfileSwitchResult> {
+    const list = this.ownProfiles();
+    const before = list.find((p) => p.id === id);
+    if (!before) {
+      const catalog = await this.deps.catalog();
+      if (catalog.profiles.some((p) => p.id === id)) throw new EngineConfigError(`Engine profile "${id}" is derived from the configuration: it is always enabled (adopt it to get a settings copy you can disable)`, 409, "READ_ONLY");
+      throw new EngineConfigError(`Engine profile "${id}" not found`, 404, "NOT_FOUND");
+    }
+    if ((before.enabled !== false) === enabled) {
+      const usage = (await this.usage()).profiles[id] ?? { agents: [], missions: [], tasks: [], default: false };
+      return { profile: before, enabled, resumed: [], usage, warnings: [`Engine profile "${id}" is already ${enabled ? "enabled" : "disabled"}`] };
+    }
+    const { enabled: _e, ...rest } = before;
+    const after: EngineProfile = enabled ? rest : { ...rest, enabled: false };
+    const { next, change } = stampChange("profile", before, after, { at: this.at(), ...(o.by ? { by: o.by } : {}) });
+    change.action = enabled ? "enable" : "disable";
+    await this.deps.saveSettingsKey("engineProfiles", list.map((p) => (p.id === id ? next : p)));
+    this.deps.changes.append(change);
+    const r = await this.afterSwitch(next, o.by);
+    return { profile: next, enabled, change, ...r };
+  }
+
+  /** After the switch turned: announce it; enabled again, resume the tasks paused for it. */
+  private async afterSwitch(p: EngineProfile, by: string | undefined): Promise<{ resumed: string[]; usage: EngineUsage; warnings: string[] }> {
+    const enabled = p.enabled !== false;
+    const usage = (await this.usage()).profiles[p.id] ?? { agents: [], missions: [], tasks: [], default: false };
+    const warnings: string[] = [];
+    let resumed: string[] = [];
+    if (enabled) {
+      try { resumed = (await this.deps.resumePausedFor?.(p.id)) ?? []; } catch (err) {
+        warnings.push(`The tasks paused for it could not all be resumed: ${(err as Error).message}`);
+      }
+    } else {
+      const users = [
+        usage.agents.length ? `${usage.agents.length} agent${usage.agents.length === 1 ? "" : "s"}` : "",
+        usage.missions.length ? `${usage.missions.length} mission${usage.missions.length === 1 ? "" : "s"}` : "",
+        usage.tasks.length ? `${usage.tasks.length} open task${usage.tasks.length === 1 ? "" : "s"}` : "",
+        usage.default ? "the instance default" : "",
+      ].filter(Boolean);
+      if (users.length) warnings.push(`Used by ${users.join(", ")}: their new runs are paused until it is enabled again (runs already going are not stopped)`);
+    }
+    this.emit({
+      kind: "profile", id: p.id, action: enabled ? "enabled" : "disabled", version: p.version, ...(p.label ? { label: p.label } : {}),
+      ...(enabled ? { resumed: resumed.length } : { inUse: { agents: usage.agents.length, tasks: usage.tasks.length } }),
+      ...(by ? { by } : {}),
+    });
+    return { resumed, usage, warnings };
   }
 
   async deleteProfile(id: string, o: { by?: string; force?: boolean } = {}): Promise<{ change: EngineConfigChange; warnings: string[] }> {

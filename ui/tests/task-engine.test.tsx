@@ -8,8 +8,9 @@ vi.mock("../src/hooks/use-configured-providers", () => ({
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { TaskEngineControl, TaskEngineOverrideBadge } from "../src/components/tasks/task-engine";
+import { MissionEngineButton } from "../src/components/missions/mission-engine";
 import {
-  AS_AGENT, agentEffortModel, describeTaskEngine, isTemplatedEngineOverride, modelProvider, normalizeEngineOverride,
+  AS_AGENT, agentEffortModel, describeTaskEngine, disabledPicks, isTemplatedEngineOverride, modelProvider, normalizeEngineOverride,
   taskEngineKind, withEngineField, withPlaybookTaskEngineOverride,
 } from "../src/lib/task-engine";
 
@@ -64,6 +65,38 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   document.body.innerHTML = "";
+});
+
+describe("disabled profiles in the pickers", () => {
+  const PROFILES = [
+    { id: "on-p", harness: "polpo", model: "openai:gpt-5" },
+    { id: "off-p", label: "Off", harness: "codex", gateway: "gw", model: "gpt-x", enabled: false },
+  ];
+
+  test("disabledPicks: the picked ids whose switch is off", () => {
+    expect(disabledPicks(PROFILES, "on-p", undefined, "off-p", "off-p", "unknown")).toEqual(["off-p"]);
+    expect(disabledPicks(undefined, "off-p")).toEqual([]);
+  });
+
+  test("a task on a disabled profile: the picker shows it greyed with a disabled chip, and a warning that its runs are paused", async () => {
+    await act(async () => { root.render(<TaskEngineControl override={{ profile: "off-p" }} agent={writer} onSave={vi.fn()} profiles={PROFILES} />); });
+    const trigger = host.querySelector('[data-testid="task-engine-profile"]')!;
+    expect(trigger.querySelector('[data-testid="profile-option-disabled-off-p"]')!.textContent).toBe("disabled");
+    expect(host.querySelector('[data-testid="task-engine-disabled-warning"]')!.textContent).toContain("Profile off-p is disabled: this task's runs are paused");
+    await act(async () => { root.render(<TaskEngineControl override={{ profile: "on-p" }} agent={writer} onSave={vi.fn()} profiles={PROFILES} />); });
+    expect(host.querySelector('[data-testid="task-engine-disabled-warning"]')).toBeNull();
+  });
+
+  test("the mission engine lists a disabled profile as (disabled) and warns when one is picked", async () => {
+    const data = JSON.stringify({ engineProfile: "off-p" });
+    await act(async () => { root.render(<MissionEngineButton data={data} agents={["writer"]} profiles={PROFILES} onSave={vi.fn(async () => undefined)} />); });
+    await act(async () => { (host.querySelector('[data-testid="mission-engine"]') as HTMLButtonElement).click(); });
+    const panel = document.querySelector('[data-testid="mission-engine-panel"]')!;
+    const options = [...panel.querySelectorAll<HTMLOptionElement>('select[aria-label="Mission profile"] option')];
+    expect(options.find((o) => o.value === "off-p")!.textContent).toContain("(disabled)");
+    expect(options.find((o) => o.value === "on-p")!.textContent).not.toContain("(disabled)");
+    expect(panel.querySelector('[data-testid="mission-engine-disabled-warning"]')!.textContent).toContain("Profile off-p is disabled");
+  });
 });
 
 describe("the Engine control", () => {
