@@ -86,6 +86,12 @@ export interface TaskPause {
    * recovering the computer (Recreate from image) resumes it.
    */
   computer?: { id: string; reason: string };
+  /**
+   * Set when Polpo paused it because its run's cascade names a disabled engine profile (the safety
+   * switch, docs/engine-profiles.md): it did not start, no retry was spent; enabling the profile
+   * again resumes it.
+   */
+  engineProfile?: { id: string };
   /** When it was resumed, and by whom (absent while paused). */
   resumedAt?: string;
   resumedBy?: string;

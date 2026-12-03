@@ -164,6 +164,7 @@ import { listSkillVersions, migrateSkillVersions, onSkillLifecycle, skillVersion
 import { installComputerImageResolver, onComputerImageChange } from "../sandbox/computer-images.js";
 import type { ApprovalRequest, ApprovalStatus, ChannelReplyTarget, NotificationAction, TaskKillResult } from "./types.js";
 import { ComputerBrokenNotifier } from "./computer-broken-notify.js";
+import { EngineProfileSwitchNotifier } from "./engine-profile-notify.js";
 import { EncryptedVaultStore } from "../vault/encrypted-store.js";
 import type { VaultStore } from "./vault-store.js";
 import type { PlaybookStore } from "./playbook-store.js";
@@ -268,6 +269,7 @@ export class Orchestrator extends TypedEmitter {
   private approvalMgr?: ApprovalManager;
   private notificationRouter?: NotificationRouter;
   private computerBrokenNotifier?: ComputerBrokenNotifier;
+  private engineSwitchNotifier?: EngineProfileSwitchNotifier;
   private escalationMgr?: EscalationManager;
   private slaMonitor?: SLAMonitor;
   private qualityController?: QualityController;
@@ -1387,6 +1389,16 @@ export class Orchestrator extends TypedEmitter {
       this.computerBrokenNotifier = notifier;
       this.on("computer:changed", (e) => { void notifier.handle(e).catch(() => undefined); });
     }
+    // an engine profile disabled (new runs on it paused) or enabled again (its paused tasks resume)
+    if (!this.engineSwitchNotifier) {
+      const notifier = new EngineProfileSwitchNotifier({
+        router: () => this.notificationRouter,
+        pageUrl: () => (process.env.POLPO_PUBLIC_URL ? `${process.env.POLPO_PUBLIC_URL.replace(/\/+$/, "")}/config?section=engines` : undefined),
+        log: (level, message) => this.emit("log", { level, message: `[engines] ${message}` }),
+      });
+      this.engineSwitchNotifier = notifier;
+      this.on("engine:changed", (e) => { void notifier.handle(e).catch(() => undefined); });
+    }
 
     // Approvals: always on. Configured gates register their hooks; requests asked by the system
     // itself (hosted MCP server calls, card payments from browser_autofill) need it without any gate.
@@ -2108,6 +2120,24 @@ export class Orchestrator extends TypedEmitter {
         out.push(t.id);
       } catch (err) {
         this.emit("log", { level: "warn", message: `[computers] task ${t.id} could not be resumed after "${computerId}" was recovered: ${(err as Error).message}` });
+      }
+    }
+    return out;
+  }
+  /**
+   * After a disabled engine profile was enabled again: the tasks Polpo paused because their cascade
+   * named it (pause.engineProfile) are resumed (a fresh run each: none of theirs started). Their ids.
+   */
+  async resumeTasksPausedForEngineProfile(profileId: string): Promise<string[]> {
+    const tasks = await this.registry.getAllTasks();
+    const out: string[] = [];
+    for (const t of tasks) {
+      if (t.status !== "paused" || t.pause?.engineProfile?.id !== profileId) continue;
+      try {
+        await this.resumeTask(t.id, { by: "Polpo", message: `Engine profile "${profileId}" was enabled again.` });
+        out.push(t.id);
+      } catch (err) {
+        this.emit("log", { level: "warn", message: `[engines] task ${t.id} could not be resumed after profile "${profileId}" was enabled: ${(err as Error).message}` });
       }
     }
     return out;

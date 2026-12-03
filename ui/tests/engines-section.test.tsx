@@ -43,6 +43,10 @@ vi.mock("@polpo-ai/react", () => {
       },
       deleteGateway: async (...args: unknown[]) => { state.calls.push({ fn: "deleteGateway", args }); },
       setDefaultProfile: async (...args: unknown[]) => { state.calls.push({ fn: "setDefaultProfile", args }); },
+      setProfileEnabled: async (id: string, enabled: boolean) => {
+        state.calls.push({ fn: "setProfileEnabled", args: [id, enabled] });
+        return { profile: { id, harness: "codex" }, enabled, resumed: enabled ? ["t1"] : [], usage: { agents: [], missions: [], tasks: [], default: false }, warnings: [] };
+      },
     }),
     useEngineHistory: (q: { kind?: string; id?: string } = {}) => {
       state.historyQueries.push(q);
@@ -214,8 +218,8 @@ describe("Settings → Engines", () => {
     expect(marks.getAttribute("aria-label")).toBe("Codex on the ChatGPT plan with GPT-6.2 Sol");
     expect(sol.querySelector('[data-testid="engine-profile-sentence"]')!.textContent).toBe("Codex on the ChatGPT plan with GPT-6.2 Sol");
     expect([...marks.querySelectorAll('[data-testid="engine-logo-tile"]')].map((t) => t.getAttribute("data-logo"))).toEqual(["openai", "openai"]);
-    expect(sol.querySelector('[data-slot="status-pill"]')!.textContent).toBe("Ready");
-    expect(q('[data-testid="engine-profile-cf-ink"] [data-slot="status-pill"]')!.textContent).toBe("Can't run");
+    expect(sol.querySelector('[data-slot="status-pill"]')!.textContent).toBe("Healthy");
+    expect(q('[data-testid="engine-profile-cf-ink"] [data-slot="status-pill"]')!.textContent).toBe("Unhealthy");
     expect(q('[data-testid="engine-profile-polpo"] [data-slot="status-pill"]')!.textContent).toBe("Default");
     expect(q('[data-testid="engine-profile-polpo"] [data-testid="engine-profile-sentence"]')!.textContent).toBe("Polpo with its default model");
     // the gateways' cards carry their marks too
@@ -267,7 +271,7 @@ describe("Settings → Engines", () => {
     // small tiles (h-7), one status line, the pill; no details on the row
     expect([...sol.querySelectorAll('[data-testid="engine-logo-tile"]')].every((t) => t.className.includes("h-7"))).toBe(true);
     expect(sol.querySelector('[data-testid="engine-profile-sentence"]')!.textContent).toBe("Codex on the ChatGPT plan with GPT-6.2 Sol");
-    expect(sol.querySelector('[data-slot="status-pill"]')!.textContent).toBe("Ready");
+    expect(sol.querySelector('[data-slot="status-pill"]')!.textContent).toBe("Healthy");
     expect(sol.querySelector('[data-testid="engine-profile-details"]')).toBeNull();
     expect(q('[data-testid="engine-profile-detail"]')).toBeNull();
     // gateways and harnesses are rows too
@@ -357,6 +361,49 @@ describe("Settings → Engines", () => {
     await click(q('[data-testid="engine-profile-filter-clear"]'));
     expect(q('[data-testid="engine-profile-polpo"]')).not.toBeNull();
     expect(q('[data-testid="engine-profile-filter"]')).toBeNull();
+  });
+});
+
+describe("the safety switch", () => {
+  test("each row has a switch; derived profiles' is locked on; turning off one nobody uses disables it at once", async () => {
+    state.engines = { ...ENGINES, profiles: [...ENGINES.profiles, { id: "spare", harness: "polpo", origin: "settings", editable: true, enabled: true, pausedTasks: 0, usage: usage() }] };
+    await render();
+    const sw = (id: string) => q(`[data-testid="engine-profile-switch-${id}"] [data-slot="switch"]`) as HTMLButtonElement;
+    expect(sw("nina-sol").getAttribute("aria-checked")).toBe("true");
+    expect(sw("polpo").disabled).toBe(true);
+    await click(sw("spare"));
+    // nobody uses it: no confirmation
+    expect(q('[data-testid="engine-profile-disable-confirm"]')).toBeNull();
+    expect(state.calls.filter((c) => c.fn === "setProfileEnabled")).toEqual([{ fn: "setProfileEnabled", args: ["spare", false] }]);
+  });
+
+  test("disabling a profile in use asks first, lists its agents, missions and open tasks and says new runs will be paused", async () => {
+    await render();
+    await click(q('[data-testid="engine-profile-switch-nina-sol"] [data-slot="switch"]'));
+    const confirm = q('[data-testid="engine-profile-disable-confirm"]')!;
+    expect(confirm.textContent).toContain("New runs will be paused");
+    expect(confirm.textContent).toContain("Runs already going are not stopped");
+    expect([...document.querySelectorAll('[data-testid="engine-profile-disable-user"]')].map((e) => e.textContent)).toEqual(["Agent nina", "Mission Lead 1", "Task Logo", "Task Site"]);
+    expect(state.calls.some((c) => c.fn === "setProfileEnabled")).toBe(false);
+    await click(dialogButton("Disable"));
+    expect(state.calls.filter((c) => c.fn === "setProfileEnabled")).toEqual([{ fn: "setProfileEnabled", args: ["nina-sol", false] }]);
+  });
+
+  test("a disabled profile: Disabled pill and chip, greyed, its paused tasks; the sheet's switch enables it without asking", async () => {
+    state.engines = { ...ENGINES, profiles: ENGINES.profiles.map((p) => (p.id === "nina-sol" ? { ...p, enabled: false, pausedTasks: 2 } : p)) };
+    await render();
+    const row = q('[data-testid="engine-profile-nina-sol"]')!;
+    expect(row.getAttribute("data-disabled")).toBe("true");
+    expect(row.querySelector('[data-slot="status-pill"]')!.textContent).toBe("Disabled");
+    expect(row.querySelector('[data-testid="engine-profile-disabled-chip"]')!.textContent).toBe("disabled");
+    expect(row.querySelector('[data-testid="engine-profile-paused-line"]')!.textContent).toContain("2 tasks paused");
+    await openDetail("profile", "nina-sol");
+    expect(q('[data-testid="engine-profile-paused-count"]')!.textContent).toBe("2 tasks paused");
+    await click(q('[data-testid="engine-profile-detail"] [data-testid="engine-profile-switch-nina-sol"] [data-slot="switch"]'));
+    expect(q('[data-testid="engine-profile-disable-confirm"]')).toBeNull();
+    expect(state.calls.filter((c) => c.fn === "setProfileEnabled")).toEqual([{ fn: "setProfileEnabled", args: ["nina-sol", true] }]);
+    // the default picker marks it
+    expect([...document.querySelectorAll<HTMLOptionElement>('select[aria-label="Default profile"] option')].map((o) => o.textContent)).toContain("GPT-6.2 Sol (ChatGPT plan) (disabled)");
   });
 });
 

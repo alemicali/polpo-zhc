@@ -94,6 +94,17 @@ export function vaultEntryLink(owner: string, service: string): string | undefin
 }
 
 /** The server refused a delete because the object is used (409 IN_USE): ask to force it. */
+/** Who names a profile, one line each ("Agent nina", "Mission Launch", "Task Fix the header", "The instance default"). */
+export function profileUsers(u: ProfileView["usage"] | undefined): string[] {
+  if (!u) return [];
+  return [
+    ...(u.default ? ["The instance default (agents with no engine of their own)"] : []),
+    ...u.agents.map((a) => `Agent ${a}`),
+    ...u.missions.map((m) => `Mission ${m.name}`),
+    ...u.tasks.map((t) => `Task ${t.title}`),
+  ];
+}
+
 export function isInUseError(e: unknown): boolean {
   const err = e as { status?: unknown; code?: unknown } | null;
   return !!err && (err.status === 409 || err.code === "IN_USE");

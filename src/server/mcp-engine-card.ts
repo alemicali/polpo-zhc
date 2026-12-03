@@ -1,6 +1,6 @@
 /**
  * The engines card (MCP App, widgets/engine-card): the engine profiles (harness, gateway, model, who
- * uses each, whether it can run) and the model gateways (kind, the key's vault status — never the
+ * uses each, healthy / unhealthy, disabled by its safety switch with its paused tasks) and the model gateways (kind, the key's vault status — never the
  * key — and the monthly budget), built from GET /api/v1/engines. The text form is what hosts without
  * apps (and the model) read.
  */
@@ -9,6 +9,10 @@ import type { CardAppearance } from "./mcp-server/card-appearance.js";
 export interface EngineCardProfile {
   id: string; label?: string; harness: string; gateway?: string; model?: string; effort?: string; computers?: string[];
   derived: boolean; isDefault: boolean; problem?: string; agents: string[]; missions: number; tasks: number;
+  /** The safety switch is off: new runs naming it are paused. */
+  disabled?: boolean;
+  /** Tasks paused because it is disabled. */
+  pausedTasks?: number;
 }
 export interface EngineCardGateway {
   id: string; label?: string; kind: string; source: string; derived: boolean; provider?: string;
@@ -36,6 +40,7 @@ export interface EngineCardInput {
   profiles: Array<{
     id: string; label?: string; harness: string; gateway?: string; model?: string; params?: { effort?: string }; computers?: string[]; origin: "settings" | "derived";
     problem?: string; usage: { agents: string[]; missions: unknown[]; tasks: unknown[]; default: boolean };
+    enabled?: boolean; pausedTasks?: number;
   }>;
   defaultProfile?: string;
   warnings: string[];
@@ -50,6 +55,7 @@ export function buildEngineCard(i: EngineCardInput & { key: { createdAt: number;
       agents: [...p.usage.agents], missions: p.usage.missions.length, tasks: p.usage.tasks.length,
       ...(p.label ? { label: p.label } : {}), ...(p.gateway ? { gateway: p.gateway } : {}), ...(p.model ? { model: p.model } : {}),
       ...(p.params?.effort ? { effort: p.params.effort } : {}), ...(p.computers?.length ? { computers: [...p.computers] } : {}), ...(p.problem ? { problem: p.problem } : {}),
+      ...(p.enabled === false ? { disabled: true } : {}), ...(p.pausedTasks ? { pausedTasks: p.pausedTasks } : {}),
     }));
   const used = new Set(profiles.map((p) => p.gateway).filter(Boolean));
   const gateways = i.gateways
@@ -72,7 +78,7 @@ export function engineCardText(c: EngineCard): string {
   return [
     `Engine profiles (${c.profiles.length})${c.defaultProfile ? `, default ${c.defaultProfile}` : ""}:`,
     ...c.profiles.map((p) => `- ${p.label ?? p.id}${p.label ? ` [${p.id}]` : ""}: ${HARNESS[p.harness] ?? p.harness}${p.gateway ? ` via ${p.gateway}` : ""}${p.model ? ` · ${p.model}` : ""}${p.effort ? ` · effort ${p.effort}` : ""}`
-      + `${p.derived ? " (derived)" : ""}${p.problem ? ` — cannot run: ${p.problem}` : ""}${p.agents.length ? ` · agents ${p.agents.join(", ")}` : ""}${p.missions ? ` · ${p.missions} missions` : ""}${p.tasks ? ` · ${p.tasks} open tasks` : ""}`),
+      + `${p.derived ? " (derived)" : ""}${p.disabled ? ` — disabled (new runs paused${p.pausedTasks ? `, ${p.pausedTasks} paused tasks` : ""})` : ""}${p.problem ? ` — unhealthy: ${p.problem}` : ""}${p.agents.length ? ` · agents ${p.agents.join(", ")}` : ""}${p.missions ? ` · ${p.missions} missions` : ""}${p.tasks ? ` · ${p.tasks} open tasks` : ""}`),
     `Gateways (${c.gateways.length}):`,
     ...c.gateways.map((g) => `- ${g.label ?? g.id}${g.label ? ` [${g.id}]` : ""}: ${g.kind}${g.provider ? ` ${g.provider}` : ""}${g.derived ? ` (derived from ${g.source})` : ""}`
       + `${g.credential ? ` · key ${g.credential.owner}/${g.credential.service} ${g.credential.status}` : ""}`

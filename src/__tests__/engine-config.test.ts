@@ -206,6 +206,72 @@ describe("REST /engines", () => {
     expect((await r.json()).data).toMatchObject({ profileDriven: false, resolved: { harness: "claude-code" } });
   });
 
+  it("the safety switch: POST enable / disable, PUT enabled (absent keeps it), GET enabled + paused tasks, history, events, derived refused", async () => {
+    const resumedFor: string[] = [];
+    const svc = new EngineConfigService({ ...(service() as any).deps, resumePausedFor: async (id: string) => { resumedFor.push(id); return ["t-paused"]; } });
+    const a = engineRoutes({
+      service: () => svc, author: () => "person:hello@polpo.sh",
+      getMission: async () => undefined, updateMission: async () => { throw new Error("no"); },
+      migrateSecrets: async ({ dryRun }) => ({ dryRun, items: [], moved: 0 }), migrateClones: async ({ dryRun }) => ({ dryRun, steps: [] }),
+    });
+    await send(a, "POST", "/gateways", cf);
+    await send(a, "POST", "/profiles", { id: "glm", harness: "opencode", gateway: "cf-workers-ai" });
+    agents.push({ name: "kimi", role: "x", engineProfile: "glm" } as AgentConfig);
+    tasks.push({ id: "t1", title: "Open", status: "pending", assignTo: "nina", engineOverride: { profile: "glm" } } as Task);
+    events.length = 0;
+
+    let r = await send(a, "POST", "/profiles/glm/disable");
+    expect(r.status).toBe(200);
+    let d = (await r.json()).data;
+    expect(d).toMatchObject({ enabled: false, resumed: [], profile: { id: "glm", enabled: false, version: 2 }, usage: { agents: ["kimi"], tasks: [{ id: "t1" }] } });
+    expect(d.warnings.join(" ")).toMatch(/new runs are paused until it is enabled again \(runs already going are not stopped\)/);
+    expect((settings.engineProfiles as any[])[0].enabled).toBe(false);
+    expect(events).toContainEqual(["engine:changed", expect.objectContaining({ kind: "profile", id: "glm", action: "disabled", by: "person:hello@polpo.sh", inUse: { agents: 1, tasks: 1 } })]);
+
+    // GET: enabled false, healthy (no problem for being disabled), the tasks paused for it
+    tasks.push({ id: "t-paused", title: "Paused", status: "paused", assignTo: "kimi", pause: { at: "2026-11-30T10:00:00.000Z", from: "pending", engineProfile: { id: "glm" } } } as Task);
+    r = await send(a, "GET", "/profiles/glm");
+    expect((await r.json()).data).toMatchObject({ enabled: false, pausedTasks: 1 });
+    expect(((await (await send(a, "GET", "/profiles/glm")).json()).data.problem)).toBeUndefined();
+
+    // a replace that says nothing about the switch keeps it off; choosing it stays allowed
+    r = await send(a, "PUT", "/profiles/glm", { harness: "opencode", gateway: "cf-workers-ai", params: { effort: "low" } });
+    expect((await r.json()).data.profile.enabled).toBe(false);
+    r = await send(a, "PUT", "/default", { profile: "glm" });
+    expect(r.status).toBe(200);
+
+    // disabling again: nothing changes
+    r = await send(a, "POST", "/profiles/glm/disable");
+    d = (await r.json()).data;
+    expect(d.change).toBeUndefined();
+
+    r = await send(a, "POST", "/profiles/glm/enable");
+    d = (await r.json()).data;
+    expect(d).toMatchObject({ enabled: true, resumed: ["t-paused"] });
+    expect(d.profile.enabled).toBeUndefined();
+    expect(resumedFor).toEqual(["glm"]);
+    expect(events.at(-1)).toEqual(["engine:changed", expect.objectContaining({ action: "enabled", resumed: 1 })]);
+
+    // PUT enabled: false is the same switch (logged as disable)
+    r = await send(a, "PUT", "/profiles/glm", { harness: "opencode", gateway: "cf-workers-ai", params: { effort: "low" }, enabled: false });
+    expect((await r.json()).data.change.action).toBe("disable");
+    expect(events.at(-1)).toEqual(["engine:changed", expect.objectContaining({ action: "disabled" })]);
+
+    // history: who and when, as enable / disable
+    r = await send(a, "GET", "/history?kind=profile&id=glm");
+    const changes = (await r.json()).data.changes as any[];
+    expect(changes.map((c) => c.action)).toEqual(["disable", "enable", "update", "disable", "create"]);
+    expect(changes[1]).toMatchObject({ by: "person:hello@polpo.sh", at: "2026-11-30T10:00:00.000Z", fields: ["enabled"] });
+
+    // derived profiles are always enabled; unknown ones 404
+    r = await send(a, "POST", "/profiles/claude-code/disable");
+    expect(r.status).toBe(409);
+    expect(await r.json()).toMatchObject({ code: "READ_ONLY" });
+    r = await send(a, "POST", "/profiles/nope/disable");
+    expect(r.status).toBe(404);
+    expect((await (await send(a, "GET", "/")).json()).data.profiles.find((p: any) => p.origin === "derived")).toMatchObject({ enabled: true, pausedTasks: 0 });
+  });
+
   it("a mission's selections: set, merge per agent, clear", async () => {
     const x = app();
     await send(x.app, "POST", "/gateways", cf);

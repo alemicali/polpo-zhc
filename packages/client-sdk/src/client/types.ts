@@ -63,6 +63,8 @@ export interface TaskPause {
   takeover?: { requestId: string; computerId: string };
   /** Polpo paused it because its computer is broken (no retry spent): recovering the computer resumes it. */
   computer?: { id: string; reason: string };
+  /** Set when Polpo paused it because its engine cascade names a disabled profile: enabling the profile resumes it. */
+  engineProfile?: { id: string };
   resumedAt?: string;
   resumedBy?: string;
 }

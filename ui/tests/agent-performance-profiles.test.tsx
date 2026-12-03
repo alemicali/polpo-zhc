@@ -38,7 +38,8 @@ vi.mock("@polpo-ai/react", () => ({
   usePolpo: () => ({ client: { resolveEngine } }),
 }));
 vi.mock("../src/lib/harnesses-api", () => ({ harnessesApi: { setEngineProfile } }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const toastWarning = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: toastWarning } }));
 const ctx = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../src/components/agents/agent-detail-context", () => ({ useAgentDetail: () => ctx.value }));
 
@@ -194,7 +195,7 @@ describe("agent engine profiles", () => {
 
     expect(resolveEngine).toHaveBeenCalledWith({ agent: "kimi", run: { profile: "kimi-broken" } });
     expect(q('[data-testid="agent-profile-kimi-broken"]')!.dataset.usable).toBe("false");
-    expect(q('[data-testid="agent-profile-kimi-broken"] [data-testid="profile-cannot-run"]')).not.toBeNull();
+    expect(q('[data-testid="agent-profile-kimi-broken"] [data-testid="profile-unhealthy"]')).not.toBeNull();
     expect(q('[data-testid="agent-profile-problem-kimi-broken"]')!.textContent).toBe("Codex cannot run through gateway cf");
     expect(q<HTMLButtonElement>('[data-testid="agent-profile-default-kimi-broken"]' as never)!.hasAttribute("disabled")).toBe(true);
     expect(q('[data-testid="agent-profile-kimi-k3"]')!.dataset.usable).toBe("true");
@@ -203,6 +204,35 @@ describe("agent engine profiles", () => {
     await flush();
     expect(setEngineProfile).toHaveBeenCalledWith("kimi", "kimi-k3");
     expect(container.querySelector('a[href="/config?section=engines"]')).not.toBeNull();
+  });
+
+  test("a disabled profile: greyed with a Disabled pill and chip, not resolved, still settable as default with a warning; Runs on now warns", async () => {
+    const nina = ENGINES.profiles.find((p) => p.id === "nina-ds")! as Record<string, unknown>;
+    nina.enabled = false;
+    RESOLUTION.value = {
+      ...PROFILE_RESOLUTION, problem: "agent: profile \"kimi-sol\" is disabled",
+      resolved: { ...PROFILE_RESOLUTION.resolved, problem: "agent: profile \"kimi-sol\" is disabled", disabledProfiles: ["kimi-sol"] },
+    };
+    try {
+      ctx.value = { state: { agent, sortedTasks: TASKS }, actions: { refetch: async () => undefined }, meta: { agentName: "kimi" } };
+      await render(<AgentProfilesTab />);
+      expect(q('[data-testid="agent-current-row"] [data-testid="agent-current-disabled"]')!.textContent).toBe("Disabled");
+      expect(q('[data-testid="agent-current-disabled-warning"]')!.textContent).toContain("this agent's new runs are paused");
+      const row = q('[data-testid="agent-profile-nina-ds"]')!;
+      expect(row.dataset.disabled).toBe("true");
+      expect(row.querySelector('[data-testid="profile-disabled"]')!.textContent).toBe("Disabled");
+      expect(row.querySelector('[data-testid="agent-profile-disabled-chip-nina-ds"]')).not.toBeNull();
+      expect(resolveEngine).not.toHaveBeenCalledWith({ agent: "kimi", run: { profile: "nina-ds" } });
+      const btn = q('[data-testid="agent-profile-default-nina-ds"]') as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+      expect(btn.parentElement!.getAttribute("title")).toContain("Disabled");
+      await act(async () => { btn.click(); });
+      await flush();
+      expect(setEngineProfile).toHaveBeenCalledWith("kimi", "nina-ds");
+      expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("nina-ds is disabled"));
+    } finally {
+      delete nina.enabled;
+    }
   });
 
   test("used / available are sub-tabs with their counts, the used one first; compact rows carry the profile's marks", async () => {

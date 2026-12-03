@@ -1,6 +1,6 @@
 /**
  * The engines card: an MCP App (interactive UI in Claude, ChatGPT…; text elsewhere) shown by
- * polpo_engines_show — the engine profiles (who uses each, whether it can run) and the model
+ * polpo_engines_show — the engine profiles (who uses each, healthy or unhealthy, disabled) and the model
  * gateways (the key's vault status, the monthly budget). Its UI calls the same tool to refresh.
  */
 import { z } from "zod";
@@ -36,7 +36,7 @@ export function registerEngineCards(app: AppRegister, deps: McpDeps): void {
   const card = app.gate("settings", READ, ["polpo_engines_show"]);
 
   registerAppResource(card, "Engines card", ENGINE_CARD_URI, {
-    description: "The engine profiles (who uses each, whether it can run) and the model gateways (key status, monthly budget).",
+    description: "The engine profiles (who uses each, healthy or unhealthy, disabled) and the model gateways (key status, monthly budget).",
   }, async () => ({
     contents: [{
       uri: ENGINE_CARD_URI,
@@ -49,7 +49,7 @@ export function registerEngineCards(app: AppRegister, deps: McpDeps): void {
   registerAppTool(card, "polpo_engines_show", {
     title: "Show engine profiles and gateways",
     description: "Show the engine profiles and model gateways as a card: each profile with its harness, gateway, model and effort, the agents, missions and tasks using it, "
-      + "and whether it can run; each gateway with its kind, the key's vault status (never the key) and this month's budget. Use it when the person asks which engines or "
+      + "healthy or unhealthy (the reason) and whether it is disabled (its paused tasks); each gateway with its kind, the key's vault status (never the key) and this month's budget. Use it when the person asks which engines or "
       + "profiles there are, what an agent can run on, or how a gateway's budget is going. all: also the derived profiles and gateways nobody uses.",
     inputSchema: { all: z.boolean().optional().describe("Also the derived profiles and gateways that nothing uses") },
     annotations: { title: "Show engine profiles and gateways", ...READ },

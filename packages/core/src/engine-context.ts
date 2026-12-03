@@ -20,14 +20,17 @@ export async function engineCatalogOf(ctx: Pick<OrchestratorContext, "agentStore
   }, { detected });
 }
 
-/** Why a profile cannot be chosen (unknown, or its engine cannot run: gateway missing or incompatible); null when it can. */
+/**
+ * Why a profile cannot be chosen (unknown, or its engine cannot run: gateway missing or incompatible);
+ * null when it can. A disabled profile can be chosen (to prepare it): its runs are paused instead.
+ */
 export function engineProfileProblem(catalog: EngineCatalog, id: string, agent?: { computers?: string[] }): string | null {
   if (!catalog.profiles.some((p) => p.id === id)) {
     const known = catalog.profiles.map((p) => p.id);
     return `unknown engine profile (profiles: ${known.slice(0, 12).join(", ")}${known.length > 12 ? "…" : ""})`;
   }
   const r = resolveEngine([{ level: "run", selection: { profile: id } }], {
-    profiles: catalog.profiles, gateways: catalog.gateways, cliAccounts: catalog.harnesses?.cli?.accounts,
+    profiles: catalog.profiles, gateways: catalog.gateways, cliAccounts: catalog.harnesses?.cli?.accounts, ignoreDisabled: true,
     ...(agent?.computers ? { agentComputers: agent.computers } : {}),
   });
   return r.problem ?? null;

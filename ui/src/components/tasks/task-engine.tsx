@@ -8,11 +8,13 @@
  * before a retry: cleared when that run starts). Polpo's engine picks the model from the agent's provider (the shared
  * ModelPicker); a harness or CLI engine takes the runtime's model id. The server checks both
  * against the agent's engine (400 INVALID_ENGINE_OVERRIDE). Saved with onSave (null = inherit). A
- * running task keeps its current run; retries and continuations use it.
+ * running task keeps its current run; retries and continuations use it. A disabled profile (its
+ * safety switch) is offered greyed out with a "disabled" chip; picking it is allowed, with a warning:
+ * the task's runs are paused until it is enabled.
  */
 import { useState } from "react";
 import { toast } from "sonner";
-import { Brain, ChevronDown, Loader2, Route, RotateCcw } from "lucide-react";
+import { AlertTriangle, Brain, ChevronDown, Loader2, Route, RotateCcw } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
@@ -22,7 +24,7 @@ import { ModelPicker } from "@/components/shared/model-picker";
 import { useConfiguredProviders } from "@/hooks/use-configured-providers";
 import { cn } from "@/lib/utils";
 import {
-  AS_AGENT, TASK_ENGINE_EFFORTS, agentEffortModel, describeTaskEngine, effortLabel, modelProvider, normalizeEngineOverride,
+  AS_AGENT, TASK_ENGINE_EFFORTS, agentEffortModel, describeTaskEngine, disabledPicks, effortLabel, modelProvider, normalizeEngineOverride,
   taskEngineKind, withEngineField, withRunProfile, type TaskEngineAgent, type TaskEngineOverrideValue, type TaskEngineProfileOption,
 } from "@/lib/task-engine";
 import { HARNESS_LABELS } from "@/lib/engines";
@@ -31,6 +33,18 @@ import { ProfileLogos } from "@/components/shared/engine-logo";
 
 const profileOptionText = (p: TaskEngineProfileOption) =>
   `${p.label ?? p.id} · ${[HARNESS_LABELS[p.harness as keyof typeof HARNESS_LABELS] ?? p.harness, p.gateway, p.model].filter(Boolean).join(" · ")}`;
+
+/** A profile in a picker: greyed out with a "disabled" chip when its safety switch is off. */
+function ProfileOption({ p, text }: { p: TaskEngineProfileOption; text: string }) {
+  const off = p.enabled === false;
+  return (
+    <span className={cn("inline-flex min-w-0 items-center gap-1", off && "text-muted-foreground")} data-disabled={off ? "true" : undefined}>
+      <ProfileLogos logos={profileLogos(p)} inline size="sm" className={cn("mr-1 align-middle", off && "opacity-50 grayscale")} />
+      <span className="truncate">{text}</span>
+      {off && <span className="shrink-0 rounded-badge border px-1 text-micro" data-testid={`profile-option-disabled-${p.id}`}>disabled</span>}
+    </span>
+  );
+}
 
 /** A small read-only badge: shown only when the task overrides its agent's profile, effort or model. */
 export function TaskEngineOverrideBadge({ override, className }: {
@@ -112,6 +126,7 @@ export function TaskEngineControl({
     }
   };
   const off = disabled || saving || !agent;
+  const offPicks = disabledPicks(profiles, o?.profile, o?.run?.profile);
 
   return (
     <div data-testid="task-engine" className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -130,7 +145,7 @@ export function TaskEngineControl({
           <SelectContent>
             <SelectItem value={AS_AGENT}>Profile: inherit</SelectItem>
             {o?.profile && !profiles?.some((p) => p.id === o.profile) && <SelectItem value={o.profile}>{`Profile: ${o.profile}`}</SelectItem>}
-            {(profiles ?? []).map((p) => <SelectItem key={p.id} value={p.id}><ProfileLogos logos={profileLogos(p)} inline size="sm" className="mr-1 align-middle" />{`Profile: ${profileOptionText(p)}`}</SelectItem>)}
+            {(profiles ?? []).map((p) => <SelectItem key={p.id} value={p.id}><ProfileOption p={p} text={`Profile: ${profileOptionText(p)}`} /></SelectItem>)}
           </SelectContent>
         </Select>
       ) : null}
@@ -143,7 +158,7 @@ export function TaskEngineControl({
           <SelectContent>
             <SelectItem value={AS_AGENT}>Next run: as the others</SelectItem>
             {o?.run?.profile && !profiles?.some((p) => p.id === o.run?.profile) && <SelectItem value={o.run.profile}>{`Next run only: ${o.run.profile}`}</SelectItem>}
-            {(profiles ?? []).map((p) => <SelectItem key={p.id} value={p.id}><ProfileLogos logos={profileLogos(p)} inline size="sm" className="mr-1 align-middle" />{`Next run only: ${p.label ?? p.id}`}</SelectItem>)}
+            {(profiles ?? []).map((p) => <SelectItem key={p.id} value={p.id}><ProfileOption p={p} text={`Next run only: ${p.label ?? p.id}`} /></SelectItem>)}
           </SelectContent>
         </Select>
       ) : null}
@@ -200,6 +215,12 @@ export function TaskEngineControl({
         </Button>
       )}
       {saving && <Loader2 className="h-3 w-3 shrink-0 animate-spin" />}
+      {offPicks.length > 0 && (
+        <span className="flex basis-full items-center gap-1 text-warning" data-testid="task-engine-disabled-warning">
+          <AlertTriangle className="h-3 w-3 shrink-0" />
+          Profile {offPicks.join(", ")} {offPicks.length === 1 ? "is" : "are"} disabled: this task&apos;s runs are paused until {offPicks.length === 1 ? "it is" : "they are"} enabled (Settings → Engines).
+        </span>
+      )}
     </div>
   );
 }

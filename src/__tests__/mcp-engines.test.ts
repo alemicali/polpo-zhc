@@ -129,6 +129,38 @@ describe("MCP engine tools over /engines", () => {
     expect(r.isError).toBeFalsy();
   });
 
+  it("the safety switch: disabling asks confirm, lists show DISABLED, resolve says DISABLED, the card marks it; enabling turns it back", async () => {
+    await call("polpo_engine_gateway_save", { gateway: cf, create: true });
+    await call("polpo_engine_profile_save", { profile: { id: "glm", harness: "opencode", gateway: "cf", model: "@cf/zai-org/glm-5.3" }, create: true });
+    await call("polpo_engine_assign", { agent: "nina", profile: "glm" });
+    let r = await call("polpo_engine_profile_enable", { id: "glm", enabled: false });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/confirm: true/);
+    r = await call("polpo_engine_profile_enable", { id: "glm", enabled: false, confirm: true });
+    expect(r.isError).toBeFalsy();
+    expect(r.content[0].text).toMatch(/Disabled profile glm: new runs naming it are paused \(running runs go on\)/);
+    expect(r.content[0].text).toMatch(/Used by 1 agent/);
+    expect(calls.at(-1)).toMatchObject({ method: "POST", path: "/api/v1/engines/profiles/glm/disable" });
+    r = await call("polpo_engines_list", {});
+    expect(r.content[0].text).toMatch(/profile glm: .*DISABLED \(new runs paused\)/);
+    expect((r.structuredContent as any).profiles.find((p: any) => p.id === "glm")).toMatchObject({ enabled: false, pausedTasks: 0 });
+    r = await call("polpo_engine_resolve", { agent: "nina" });
+    expect(r.content[0].text).toMatch(/DISABLED: agent: profile "glm" is disabled/);
+    expect((r.structuredContent as any).resolved.disabledProfiles).toEqual(["glm"]);
+    r = await call("polpo_engines_show", {});
+    expect(r.structuredContent.profiles.find((p: any) => p.id === "glm")).toMatchObject({ disabled: true });
+    expect(r.content[0].text).toMatch(/glm: OpenCode via cf .*— disabled \(new runs paused\)/);
+    r = await call("polpo_engines_list", { history_of: "glm" });
+    expect(r.content[0].text).toMatch(/v2 disable .*\(enabled\)/);
+    r = await call("polpo_engine_profile_enable", { id: "glm", enabled: true });
+    expect(r.content[0].text).toBe("Enabled profile glm.");
+    r = await call("polpo_engine_profile_enable", { id: "glm", enabled: true });
+    expect(r.content[0].text).toMatch(/already enabled/);
+    r = await call("polpo_engine_profile_enable", { id: "claude-code", enabled: false, confirm: true });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/adopt it first/);
+  });
+
   it("a gateway whose key is not in the vault yet returns the setup link (never a key in chat)", async () => {
     const r = await call("polpo_engine_gateway_save", { gateway: { ...cf, id: "cf2", credentialRef: { owner: "polpo-infra", service: "missing" } }, create: true });
     expect(r.isError).toBeFalsy();
@@ -156,7 +188,7 @@ describe("MCP engine tools over /engines", () => {
       gateways: [], profiles: [{ id: "glm", harness: "opencode", gateway: "cf", origin: "settings", problem: "unknown gateway", usage: { agents: ["nina"], missions: [], tasks: [], default: true } }],
       warnings: [], key: { createdAt: 1, seq: 1 },
     });
-    expect(engineCardText(card)).toMatch(/glm: OpenCode via cf — cannot run: unknown gateway · agents nina/);
+    expect(engineCardText(card)).toMatch(/glm: OpenCode via cf — unhealthy: unknown gateway · agents nina/);
   });
 });
 
@@ -171,8 +203,8 @@ describe("task profile arguments (MCP and Polpo's chat)", () => {
     const { ALL_ORCHESTRATOR_TOOLS } = await import("../llm/orchestrator-tools.js");
     const { POLPO_TOOL_GROUPS } = await import("@polpo-ai/core/progressive-tools");
     const names = new Set(ALL_ORCHESTRATOR_TOOLS.map((t) => t.name));
-    for (const n of ["engines_list", "engine_gateway_save", "engine_profile_save", "engine_delete", "engine_assign", "engine_resolve", "engine_migrate"]) expect(names.has(n), n).toBe(true);
-    expect(POLPO_TOOL_GROUPS.find((g) => g.id === "engines")?.names).toContain("engine_assign");
+    for (const n of ["engines_list", "engine_gateway_save", "engine_profile_save", "engine_profile_enable", "engine_delete", "engine_assign", "engine_resolve", "engine_migrate"]) expect(names.has(n), n).toBe(true);
+    expect(POLPO_TOOL_GROUPS.find((g) => g.id === "engines")?.names).toEqual(expect.arrayContaining(["engine_assign", "engine_profile_enable"]));
     const params = (n: string) => Object.keys(((ALL_ORCHESTRATOR_TOOLS.find((t) => t.name === n)!.parameters as any).properties ?? {}));
     for (const n of ["create_task", "update_task"]) expect(params(n)).toEqual(expect.arrayContaining(["profile", "nextRunProfile"]));
   });

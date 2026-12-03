@@ -184,6 +184,42 @@ describe("resolveEngine: the cascade", () => {
   });
 });
 
+describe("resolveEngine: the safety switch (enabled: false)", () => {
+  const off = { ...profiles.find((p) => p.id === "claude")!, enabled: false };
+  const sw = { ...ctx, profiles: profiles.map((p) => (p.id === "claude" ? off : p)) };
+  const LEVELS = ["instance", "agent", "mission", "mission-agent", "task", "run"] as const;
+
+  it.each(LEVELS)("a disabled profile named at the %s level is a problem, with no fallback", (level) => {
+    const r = resolveEngine([{ level, selection: { profile: "claude" } }], sw);
+    expect(r.problem).toBe(`${level}: profile "claude" is disabled`);
+    expect(r.disabledProfiles).toEqual(["claude"]);
+    // it is still the engine resolved (nothing else is picked in its place)
+    expect(r).toMatchObject({ harness: "claude-code", profile: "claude", gateway: "anthropic" });
+  });
+
+  it("a later level naming an enabled profile does not reroute around it: still a problem", () => {
+    const r = resolveEngine([{ level: "agent", selection: { profile: "claude" } }, { level: "task", selection: { profile: "glm" } }], sw);
+    expect(r.problem).toBe(`agent: profile "claude" is disabled`);
+    expect(r.disabledProfiles).toEqual(["claude"]);
+    // health problems are reported too
+    const both = resolveEngine([{ level: "agent", selection: { profile: "claude", gateway: "cf-chat" } }], sw);
+    expect(both.problem).toMatch(/agent: profile "claude" is disabled; gateway "cf-chat" does not offer model/);
+  });
+
+  it("enabled (absent or true) is no problem; ignoreDisabled leaves it out (choosing it is allowed)", () => {
+    expect(resolveEngine([{ level: "agent", selection: { profile: "claude" } }], ctx).problem).toBeUndefined();
+    const r = resolveEngine([{ level: "agent", selection: { profile: "claude" } }], { ...sw, ignoreDisabled: true });
+    expect(r.problem).toBeUndefined();
+    expect(r.disabledProfiles).toBeUndefined();
+  });
+
+  it("parses enabled: false is kept, true is the default (dropped), anything else refused", () => {
+    expect(parseEngineProfile({ id: "x", harness: "polpo", enabled: false })).toEqual({ id: "x", harness: "polpo", enabled: false });
+    expect(parseEngineProfile({ id: "x", harness: "polpo", enabled: true })).toEqual({ id: "x", harness: "polpo" });
+    expect(() => parseEngineProfile({ id: "x", harness: "polpo", enabled: "no" })).toThrow(/enabled must be true or false/);
+  });
+});
+
 describe("parsing profiles and selections", () => {
   it("parses and refuses", () => {
     expect(parseEngineProfile({ id: "glm", harness: "opencode", gateway: "cf-chat", model: "glm-5.3", params: { effort: "low" } })).toEqual({ id: "glm", harness: "opencode", gateway: "cf-chat", model: "glm-5.3", params: { effort: "low" } });
