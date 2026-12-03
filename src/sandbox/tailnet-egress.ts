@@ -36,7 +36,7 @@ import { dirname } from "node:path";
 import type { VaultStore } from "@polpo-ai/core";
 import { TAILSCALE_AUTH_KEY_NAMES, type EgressMode, type TailnetEgressRef } from "@polpo-ai/core/sandbox";
 import {
-  EGRESS_IP_URL, EGRESS_NET_USER, EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
+  EGRESS_FETCH_FN, EGRESS_IP_URL, EGRESS_NET_USER, EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
   EGRESS_TUNNEL_TABLE, EGRESS_VERIFY_TTL_MS, desiredTunnel, egressTunnelCommand, observedTunnelState, parseEgressProbe, parseExitIps,
   parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelNeedsTailnetRestart, tunnelPresent,
   type EgressTunnelStatus, type TunnelInspection,
@@ -140,15 +140,22 @@ export const TAILNET_INSPECT_COMMAND = TAILNET_FIND_BINARIES
   + `echo ---status---; `
   + `if [ -n "$TS" ] && [ -S "$SOCK" ]; then $TSC --socket="$SOCK" status --json 2>/dev/null; fi; true`;
 
-/** Download the pinned release into TAILNET_DIR/bin, checking its SHA-256. */
+/**
+ * Download the pinned release into TAILNET_DIR/bin, checking its SHA-256. On a machine the full
+ * tunnel blocks (a fail-closed start: blocked before anything was downloaded) the download goes
+ * through the exemption (EGRESS_FETCH_FN: as the network user, or from the direct cgroup), never by
+ * unblocking. TAILNET_DIR/bin and the binaries are 0755: with the uid exemption tailscaled runs as
+ * the network user (TAILNET_DIR is group-accessible for it), the CLI as root.
+ */
 export const TAILNET_INSTALL_COMMAND =
-  `set -e; D=${TAILNET_DIR}; mkdir -p "$D/bin"; [ -f "$D/netuser" ] || chmod 700 "$D"; `
+  `set -e; D=${TAILNET_DIR}; mkdir -p "$D/bin"; chmod 755 "$D/bin" 2>/dev/null || true; [ -f "$D/netuser" ] || chmod 700 "$D"; `
+  + EGRESS_FETCH_FN
   + `case "$(uname -m)" in x86_64|amd64) A=amd64; SUM=${TAILSCALE_SHA256.amd64};; aarch64|arm64) A=arm64; SUM=${TAILSCALE_SHA256.arm64};; `
   + `*) echo "Tailscale: unsupported architecture $(uname -m)" >&2; exit 2;; esac; `
   + `F=tailscale_${TAILSCALE_VERSION}_$A; `
-  + `curl -fsSL --retry 2 -o "$D/ts.tgz" "https://pkgs.tailscale.com/stable/$F.tgz"; `
+  + `if ! pfetch "https://pkgs.tailscale.com/stable/$F.tgz" >"$D/ts.tgz"; then rm -f "$D/ts.tgz"; echo "Tailscale ${TAILSCALE_VERSION} could not be downloaded" >&2; exit 4; fi; `
   + `if ! echo "$SUM  $D/ts.tgz" | sha256sum -c - >/dev/null 2>&1; then rm -f "$D/ts.tgz"; echo "Tailscale download: checksum mismatch" >&2; exit 3; fi; `
-  + `tar xzf "$D/ts.tgz" -C "$D"; mv "$D/$F/tailscale" "$D/$F/tailscaled" "$D/bin/"; rm -rf "$D/$F" "$D/ts.tgz"; "$D/bin/tailscale" version | head -1`;
+  + `tar xzf "$D/ts.tgz" -C "$D"; mv "$D/$F/tailscale" "$D/$F/tailscaled" "$D/bin/"; chmod 755 "$D/bin/tailscale" "$D/bin/tailscaled"; rm -rf "$D/$F" "$D/ts.tgz"; "$D/bin/tailscale" version | head -1`;
 
 /**
  * tailscaled's environment knob that makes it treat the network as up whatever its interfaces look
@@ -473,6 +480,19 @@ export function tailnetStaleReason(status: TailscaleStatusJson | undefined): str
   return reasons.length ? reasons.join("; ") : undefined;
 }
 
+/**
+ * A check other processes (and ensure()) may trust for a while instead of looking again: the proxy
+ * answers and, with the full tunnel or a block / pause policy, the egress is active without an
+ * error. A status read (inspect) of a machine still blocked while the proxy answers (the tunnel
+ * comes up on the next check) once counted: a status page polled more often than
+ * TAILNET_SHARED_TTL_MS kept the health check from ever bringing the tunnel up (seen live).
+ */
+function settled(ref: TailnetEgressRef, status: TailnetStatus): boolean {
+  if (!status.proxyReachable) return false;
+  if (ref.mode !== "full" && !ref.failurePolicy) return true;
+  return status.tunnel?.state === "active" && !status.tunnel.error;
+}
+
 /** The proxy answered end to end (through the forwarder, and through the tunnel when that was probed). */
 const answers = (ins: Inspection) => ins.probe === true && ins.tunnel !== false;
 
@@ -599,6 +619,23 @@ export class TailnetEgress {
   private readonly failClosedInflight = new Map<string, Promise<{ state: "blocked" | "tunnel" | "direct" | "skipped" | "off"; error?: string }>>();
   /** Computers the full tunnel was set up on (when there is no shared state file). */
   private readonly tunnelUsedHere = new Set<string>();
+  /**
+   * The last failed download of each computer's binaries (Tailscale, the tunnel's tun2socks), until
+   * one succeeds: the status says it, instead of only "blocked".
+   */
+  private readonly installFailed = new Map<string, Partial<Record<"tailscale" | "tunnel", string>>>();
+
+  private setInstallError(computerId: string, what: "tailscale" | "tunnel", error?: string): void {
+    const cur = { ...this.installFailed.get(computerId) };
+    if (error) cur[what] = error; else delete cur[what];
+    if (cur.tailscale || cur.tunnel) this.installFailed.set(computerId, cur); else this.installFailed.delete(computerId);
+  }
+
+  /** The last failed download of a computer's binaries (undefined: none since the last success). */
+  installError(computerId: string): string | undefined {
+    const f = this.installFailed.get(computerId);
+    return f ? [f.tailscale, f.tunnel].filter(Boolean).join("; ") || undefined : undefined;
+  }
 
   constructor(private readonly opts: TailnetEgressOptions = {}) {}
 
@@ -611,13 +648,15 @@ export class TailnetEgress {
   /**
    * A healthy check of the computer another process (or this one) recorded in the shared state
    * file: fresh (TAILNET_SHARED_TTL_MS), for the same proxy, and newer than any start or resume
-   * seen since (by any process). Undefined otherwise: the computer is looked at.
+   * seen since (by any process). Undefined otherwise: the computer is looked at. With the full
+   * tunnel (or a block / pause policy) only a check that found it active counts.
    */
-  private sharedHealthy(computerId: string, target: string): TailnetStatus | undefined {
+  private sharedHealthy(ref: TailnetEgressRef, target: string): TailnetStatus | undefined {
+    const computerId = ref.computerId;
     const file = this.stateFile();
     if (!file) return undefined;
     const entry = readSharedState(file).computers[computerId];
-    if (!entry?.healthyAt || !entry.status?.proxyReachable || entry.target !== target) return undefined;
+    if (!entry?.healthyAt || !entry.status || !settled(ref, entry.status) || entry.target !== target) return undefined;
     const now = this.now();
     if (now - entry.healthyAt >= TAILNET_SHARED_TTL_MS || entry.healthyAt > now + 5_000) return undefined;
     if (entry.restoredAt && entry.restoredAt >= entry.healthyAt) return undefined;
@@ -627,12 +666,13 @@ export class TailnetEgress {
   }
 
   /** Record a check in the shared state file: healthy (trusted by other processes for a while) or not. */
-  private share(computerId: string, target: string, status: TailnetStatus): void {
+  private share(ref: TailnetEgressRef, target: string, status: TailnetStatus): void {
+    const computerId = ref.computerId;
     const file = this.stateFile();
     if (!file) return;
     updateSharedState(file, (state) => {
       const cur = state.computers[computerId];
-      if (status.proxyReachable) state.computers[computerId] = { ...cur, target, healthyAt: this.now(), status };
+      if (settled(ref, status)) state.computers[computerId] = { ...cur, target, healthyAt: this.now(), status };
       else if (cur) { delete cur.healthyAt; delete cur.status; cur.target = target; }
     });
   }
@@ -656,6 +696,7 @@ export class TailnetEgress {
       this.applied.delete(computerId);
       const at = this.now();
       this.failClosedDone.delete(computerId);
+      this.installFailed.delete(computerId);
       if (o.restored) this.restored.set(computerId, at);
       // every process forgets its healthy check too (the VM went, or came back from a snapshot)
       const file = this.stateFile();
@@ -677,6 +718,7 @@ export class TailnetEgress {
   forget(computerId: string): void {
     this.cache.delete(computerId);
     this.restored.delete(computerId);
+    this.installFailed.delete(computerId);
     const file = this.stateFile();
     if (file) updateSharedState(file, (state) => { delete state.computers[computerId]; });
   }
@@ -695,7 +737,7 @@ export class TailnetEgress {
     // a restored computer is always looked at again (never the cached steady state)
     if (!o.force && !this.restored.has(ref.computerId) && hit && !hit.observed && hit.target === target && this.now() - hit.at < TAILNET_STATUS_TTL_MS) return Promise.resolve(hit.status);
     // a fresh healthy check by another process (the server, an earlier run), newer than any resume
-    const shared = o.force ? undefined : this.sharedHealthy(ref.computerId, target);
+    const shared = o.force ? undefined : this.sharedHealthy(ref, target);
     if (shared) {
       this.restored.delete(ref.computerId);
       this.cache.set(ref.computerId, { status: shared, at: this.now(), target });
@@ -703,7 +745,7 @@ export class TailnetEgress {
     }
     const run = this.ensureNow(host, ref).then((status) => this.withTunnel(host, ref, status)).then((status) => {
       this.cache.set(ref.computerId, { status, at: this.now(), target });
-      this.share(ref.computerId, target, status);
+      this.share(ref, target, status);
       return status;
     }).finally(() => {
       this.inflight.delete(ref.computerId);
@@ -731,7 +773,12 @@ export class TailnetEgress {
         proxyReachable: desc.tailnet === "up" && ins.forwarder && targetOk && answers(ins),
         checkedAt,
       };
-      if (!ins.bin) status.error = "Tailscale is not installed in the VM yet (it is installed on the browser's first use)";
+      if (!ins.bin) {
+        status.error = this.installFailed.get(ref.computerId)?.tailscale
+          ?? (ref.mode === "full"
+            ? `Tailscale is not installed in the VM yet: it is downloaded on the next check${ins.fullmode ? " (through the tailnet's exemption: the machine stays blocked meanwhile)" : ""}`
+            : "Tailscale is not installed in the VM yet (it is installed on the browser's first use)");
+      }
       else if (!ins.daemon) status.error = "tailscaled is not running (it starts on the browser's next use)";
       const stale = ins.daemon && !status.proxyReachable ? tailnetStaleReason(ins.status) : undefined;
       if (stale) {
@@ -745,10 +792,15 @@ export class TailnetEgress {
       // the full tunnel (or a block / pause policy): only looked at, never changed from here
       if (ref.mode === "full" || ref.failurePolicy) {
         const tunnel = await this.observeTunnel(host, ref, status, ins).catch(() => undefined);
+        // blocked (or paused) and nothing else to say: why (binaries missing, a download that failed, the tailnet down)
+        if (tunnel && !tunnel.error && tunnel.state !== "active" && tunnel.state !== "off") {
+          const why = this.installError(ref.computerId) ?? status.error;
+          if (why) tunnel.error = why;
+        }
         if (tunnel) status.tunnel = tunnel;
       }
       this.cache.set(ref.computerId, { status, at: this.now(), target: checkKey(ref), observed: true });
-      if (status.proxyReachable) this.share(ref.computerId, checkKey(ref), status);
+      if (status.proxyReachable) this.share(ref, checkKey(ref), status);
       return status;
     } catch (err) {
       return { computerId: ref.computerId, tailnet: "down", proxyReachable: false, checkedAt, error: (err as Error).message ?? String(err) };
@@ -834,11 +886,19 @@ export class TailnetEgress {
     const done = (tunnel: EgressTunnelStatus) => ({ status, tunnel: { ...tunnel, ...(t.method ? { exemption: t.method } : {}) } });
     if (!t.root) return done({ ...base, state: "off", error: "The full tunnel needs root in the VM (its commands run as another user, and sudo -n is not allowed)" });
     let want = desiredTunnel(mode, policy, status.tailnet === "up" && status.proxyReachable);
+    let installError: string | undefined;
     if (want.action !== "down" && !(want.action === "up" ? t.tools : t.blockTools)) {
       this.opts.onProgress?.(`Installing the egress tunnel of computer "${id}" (${t.missing.join(", ")})…`);
       const r = await run(EGRESS_TUNNEL_INSTALL_COMMAND, 300_000);
-      if (r.exitCode !== 0) return done({ ...base, state: "off", error: `The full tunnel could not be installed: ${why(r)}` });
-      t = await look();
+      if (r.exitCode !== 0) {
+        installError = `The full tunnel could not be installed (${t.missing.join(", ")} missing): ${why(r)}`;
+        this.setInstallError(id, "tunnel", installError);
+        // what block needs is there (only tun2socks is missing): the machine stays blocked
+        if (!t.blockTools) return done({ ...base, state: "off", error: installError });
+      } else {
+        this.setInstallError(id, "tunnel");
+        t = await look();
+      }
     }
     // the uid exemption (no net_cls here): a tailscaled that does not run as the network user is
     // restarted as that user, and the proxy looked at again (at most once per check)
@@ -904,7 +964,9 @@ export class TailnetEgress {
       }
       return done({ ...base, state, ...keep, ...(error ? { error } : {}) });
     };
-    if (want.action !== "up") return failed();
+    // blocked: why (a binary download that failed, Tailscale missing, the tailnet or the proxy down)
+    if (want.action !== "up") return failed(this.installError(id) ?? status.error);
+    if (installError) return failed(`${installError}. The tunnel comes up once it is installed (tried again on the next check)`);
     // the proxy answers: all traffic through it
     let changed = false;
     if (!tunnelHealthy(t, "full")) {
@@ -1104,8 +1166,18 @@ export class TailnetEgress {
       }
       if (!ins.bin) {
         this.opts.onProgress?.(`Installing Tailscale ${TAILSCALE_VERSION} in computer "${ref.computerId}"…`);
+        // blocked by the full tunnel: the download goes through its exemption (tunnel.sh fetch), so the script must be current
+        if (ins.tunv === false) {
+          await host.writeFile(EGRESS_TUNNEL_SCRIPT_FILE, enc(EGRESS_TUNNEL_SCRIPT));
+          this.tunnelSeen.set(ref.computerId, { fullmode: !!ins.fullmode, tunv: true });
+        }
         const r = await run(TAILNET_INSTALL_COMMAND, 240_000);
-        if (r.exitCode !== 0) return down(`Tailscale could not be installed in the VM: ${why(r)}`);
+        if (r.exitCode !== 0) {
+          const error = `Tailscale is not installed in the VM and its download failed${ins.fullmode ? " (through the tailnet's exemption: the machine stays blocked)" : ""}: ${why(r)}. It is tried again on the next check`;
+          this.setInstallError(ref.computerId, "tailscale", error);
+          return down(error);
+        }
+        this.setInstallError(ref.computerId, "tailscale");
       }
       let restarts = 0;
       const restart = async (reason: string) => {

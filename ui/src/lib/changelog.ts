@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-egress-full-tunnel-cold-start",
+    date: "2026-12-03",
+    kind: "fixed",
+    title: "Uscita da tutto il computer: un computer appena creato non resta più bloccato",
+    summary: "Un computer E2B appena creato con uscita «tutto il computer» restava Bloccato per sempre. Ora scarica Tailscale anche mentre è bloccato e diventa attivo.",
+    body: [
+      "- **Download durante il blocco**: all'avvio il computer viene bloccato subito, prima che ci siano Tailscale e tun2socks. Ora i programmi si scaricano attraverso l'unica strada lasciata aperta per Tailscale, senza mai sbloccare il computer, e il controllo dell'integrità resta.",
+      "- **Daytona**: lo stesso vale per le macchine Daytona create da immagini senza tun2socks.",
+      "- **Pagina dello stato aperta**: guardare spesso lo stato del computer non rimanda più l'attivazione del tunnel.",
+      "- **Errori chiari**: se il download non riesce, lo stato dice cosa manca e perché, invece di mostrare solo «Bloccato», e il computer resta bloccato fino al controllo successivo, che riprova.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-02-egress-full-tunnel-e2b",
     date: "2026-12-02",
     kind: "fixed",
