@@ -209,6 +209,7 @@ export { parseCron, matchesCron, nextCronOccurrence, isCronExpression, scheduleE
 export { TaskManager } from "./task-manager.js";
 export type { ReopenedMission, ResumedTask } from "./task-manager.js";
 export { resumeMessage, CancelledMissionError } from "./task-manager.js";
+export { waitingDependents, type DependentTaskLike } from "./task-dependents.js";
 export { AgentManager } from "./agent-manager.js";
 export { ApprovalManager } from "./approval-manager.js";
 export { EscalationManager } from "./escalation-manager.js";
@@ -256,6 +257,7 @@ export type {
   TaskDirectionMode,
   TaskDirectionStatus,
 } from "./task-control-store.js";
+export { continuationSwitch, runEngineKey } from "./task-control-store.js";
 
 // ── Assessment (pure — no Node.js deps) ─────────────────────────────────
 export { assessTask, runCheck, runMetric, type AssessmentDeps, type CheckProgressEvent as AssessorCheckProgressEvent } from "./assessor.js";

@@ -82,7 +82,14 @@ function fakeInstance() {
       if (!action && method === "PATCH") { Object.assign(t, body, { updatedAt: now() }); return okData(t); }
       if (!action && method === "DELETE") { tasks.delete(t.id); return okData({ removed: true }); }
       if (action === "/retry") { t.status = "pending"; return okData({ retried: true }); }
-      if (action === "/kill") { t.status = "failed"; return okData({ killed: true }); }
+      if (action === "/kill") {
+        t.status = "cancelled";
+        const keep = (body as { cascade?: boolean } | undefined)?.cascade === false;
+        const deps = [...tasks.values()].filter((x) => x.status === "pending" && ((x as { dependsOn?: string[] }).dependsOn ?? []).includes(t.id));
+        if (!keep) for (const d of deps) d.status = "cancelled";
+        const refs = deps.map((d) => ({ id: d.id, title: d.title }));
+        return okData({ killed: true, cascade: !keep, cascaded: keep ? [] : refs, waiting: keep ? refs : [] });
+      }
       if (action === "/pause") {
         const pause = { at: now(), from: t.status, by: "anna@acme.com", ...((body as { reason?: string })?.reason ? { reason: (body as { reason: string }).reason } : {}), ...(t.status === "in_progress" ? { runId: "r1" } : {}) };
         Object.assign(t, { status: "paused", pause });
@@ -316,8 +323,27 @@ describe("tasks", () => {
     const unconfirmed = await call(deps(f), "polpo_task_kill", { id: "t2" });
     expect(unconfirmed).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/confirm: true/) }] });
     expect(f.calls.some((c) => c.path.endsWith("/kill"))).toBe(false);
-    expect((await call(deps(f), "polpo_task_kill", { id: "t2", confirm: true })).structuredContent).toEqual({ id: "t2", killed: true, status: "cancelled", previous_status: "in_progress" });
+    expect((await call(deps(f), "polpo_task_kill", { id: "t2", confirm: true })).structuredContent).toEqual({ id: "t2", killed: true, status: "cancelled", previous_status: "in_progress", cascade: true, cascaded: [], waiting: [] });
     expect(await call(deps(f), "polpo_task_kill", { id: "t1", confirm: true })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/already done/) }] });
+  });
+
+  it("kill: the refusal lists the dependents it would cancel; the answer says what went with it, or stayed pending with cascade false", async () => {
+    const f = fakeInstance();
+    const a = (await call(deps(f), "polpo_task_create", { title: "Draft copy", description: "d", assignTo: "writer" })).structuredContent.task;
+    const b = (await call(deps(f), "polpo_task_create", { title: "Review copy", description: "r", assignTo: "writer", dependsOn: [a.id] })).structuredContent.task;
+    const ask = await call(deps(f), "polpo_task_kill", { id: a.id });
+    expect(ask).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(new RegExp(`also cancels the 1 task that depend on it: "Review copy" \\(${b.id}\\) \\(cascade: false keeps them pending\\)`)) }] });
+    const keepAsk = await call(deps(f), "polpo_task_kill", { id: a.id, cascade: false });
+    expect(keepAsk.content[0].text).toMatch(/Its dependents stay pending \(cascade false\): "Review copy"/);
+    const kept = await call(deps(f), "polpo_task_kill", { id: a.id, cascade: false, confirm: true });
+    expect(f.calls.at(-1)!.body).toEqual({ cascade: false });
+    expect(kept.structuredContent).toMatchObject({ cascade: false, cascaded: [], waiting: [{ id: b.id, title: "Review copy" }] });
+    expect(kept.content[0].text).toMatch(/Left pending .*"Review copy"/);
+    const c = (await call(deps(f), "polpo_task_create", { title: "Draft two", description: "d", assignTo: "writer" })).structuredContent.task;
+    const d = (await call(deps(f), "polpo_task_create", { title: "Review two", description: "r", assignTo: "writer", dependsOn: [c.id] })).structuredContent.task;
+    const gone = await call(deps(f), "polpo_task_kill", { id: c.id, confirm: true });
+    expect(gone.structuredContent).toMatchObject({ cascade: true, cascaded: [{ id: d.id, title: "Review two" }] });
+    expect(gone.content[0].text).toMatch(/Cancelled with it: "Review two"/);
   });
 
   it("pauses and resumes a task, recording why and continuing its stopped run", async () => {

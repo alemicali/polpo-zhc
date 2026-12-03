@@ -733,7 +733,7 @@ describe("TaskManager", () => {
 
       const result = await mgr.killTask(task.id);
 
-      expect(result).toBe(true);
+      expect(result).toMatchObject({ killed: true, cascade: true, cascaded: [] });
       expect((await ctx.registry.getTask(task.id))!.status).toBe("cancelled");
     });
 
@@ -748,7 +748,7 @@ describe("TaskManager", () => {
 
       const result = await mgr.killTask(task.id);
 
-      expect(result).toBe(true);
+      expect(result).toMatchObject({ killed: true, cascade: true, cascaded: [] });
       expect((await ctx.registry.getTask(task.id))!.status).toBe("cancelled");
     });
 
@@ -769,7 +769,7 @@ describe("TaskManager", () => {
 
       const result = await mgr.killTask(task.id);
 
-      expect(result).toBe(true);
+      expect(result).toMatchObject({ killed: true, cascade: true, cascaded: [] });
       expect((await ctx.registry.getTask(task.id))!.status).toBe("done");
     });
   });

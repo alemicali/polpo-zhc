@@ -251,7 +251,8 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
 
       // ── the conversation to continue, if any ──
       const prior = store.get(key);
-      const resume = ctx.continuation && prior?.runtimeSessionId && prior.cli === engine.cli && prior.account === account.id ? prior.runtimeSessionId : undefined;
+      // not across an engine or computer change since the task's previous run (the runner says why)
+      const resume = ctx.continuation && !ctx.continuation.fresh && prior?.runtimeSessionId && prior.cli === engine.cli && prior.account === account.id ? prior.runtimeSessionId : undefined;
       if (!ctx.continuation && prior) await store.update(key, () => null).catch(() => undefined);
 
       // ── where it runs ──

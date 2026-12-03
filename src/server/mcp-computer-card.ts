@@ -70,6 +70,8 @@ export interface ComputerCard {
   disk?: ComputerCardDisk;
   /** Its egress proxy: mode (browser / full), failure policy, last state seen (active, blocked, direct-fallback, paused, off), exit address. */
   egress?: ComputerCardEgress;
+  /** Its machine cannot start any more: why, since when; Recreate from image (polpo_computer_control recover, confirmed in the card). */
+  broken?: { at: string; reason: string; snapshotName?: string };
   appearance?: CardAppearance;
 }
 
@@ -90,7 +92,7 @@ export interface ComputerCardConcurrency {
 }
 
 export interface ComputerCardInput {
-  computer: { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> }; egressStatus?: ComputerCardEgress };
+  computer: { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> }; egressStatus?: ComputerCardEgress; broken?: { at: string; reason: string; snapshotName?: string } };
   desktop: { state: string; startedAt?: string; note?: string; error?: string };
   control: { holder: "agent" | "person"; person?: string; since?: string; lastNote?: string; requests?: ComputerCardRequest[] };
   key: { createdAt: number; seq: number };
@@ -135,12 +137,15 @@ export function buildComputerCard(i: ComputerCardInput): ComputerCard {
     ...(i.link ? { link: i.link } : {}),
     ...(i.disk ? { disk: i.disk } : {}),
     ...(i.computer.egressStatus ? { egress: { ...i.computer.egressStatus } } : {}),
+    ...(i.computer.broken ? { broken: { at: i.computer.broken.at, reason: i.computer.broken.reason, ...(i.computer.broken.snapshotName ? { snapshotName: i.computer.broken.snapshotName } : {}) } } : {}),
   };
 }
 
 export function computerCardText(c: ComputerCard): string {
   const lines = [
     `Computer ${c.computer.name} [${c.computer.id}] (${c.computer.kind}): ${c.computer.status}.`,
+    ...(c.broken ? [`Broken since ${c.broken.at}: ${c.broken.reason}. Its tasks are paused until it is recovered: polpo_computer_control action recover `
+      + "(with the person's go-ahead: its machine is recreated from its image, the broken snapshot discarded; its local disk and memory state are lost, its volumes kept)."] : []),
     ...(c.concurrency ? [`Parallel runs: ${c.concurrency.max ? `${c.concurrency.running}/${c.concurrency.max}${c.concurrency.running >= c.concurrency.max ? " (full: new tasks wait)" : ""}` : `${c.concurrency.running} (no cap)`}`
       + `${c.concurrency.agents.length ? ` [${c.concurrency.agents.map((a) => `${a.name} ${a.running}`).join(", ")}]` : ""}.`] : []),
     `Live view: ${c.desktop.state === "running" ? `running${c.desktop.startedAt ? ` since ${c.desktop.startedAt}` : ""}` : c.desktop.state === "machine-off" ? "off (its machine is not running)" : c.desktop.state}.`,

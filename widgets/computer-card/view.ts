@@ -31,6 +31,9 @@ export const STRINGS = {
     egressPolicy: { block: "block", direct: "direct", pause: "pause tasks" } as Record<string, string>,
     egressState: { active: "Active", blocked: "Blocked", "direct-fallback": "Direct (fallback)", paused: "Paused", off: "Off" } as Record<string, string>,
     exit: (ip: string) => `exit ${ip}`, ifDown: "if it does not answer",
+    broken: "Broken: its machine cannot start", brokenSince: (t: string) => `since ${t} · its tasks are paused until it is recovered`,
+    recover: "Recreate from image",
+    recoverConfirm: "Recreate its machine from its image? The broken snapshot is discarded: its local disk (files, tools, saved sign-ins) and its memory state are lost. Its volumes and settings are kept, and its paused tasks resume.",
   },
   it: {
     open: "Apri", refresh: "Aggiorna", ask: "Chiedi", openLive: "Apri la vista dal vivo", take: "Prendi il controllo", give: "Restituisci",
@@ -54,6 +57,9 @@ export const STRINGS = {
     egressPolicy: { block: "blocca", direct: "diretta", pause: "metti in pausa i task" } as Record<string, string>,
     egressState: { active: "Attiva", blocked: "Bloccata", "direct-fallback": "Diretta (ripiego)", paused: "In pausa", off: "Spenta" } as Record<string, string>,
     exit: (ip: string) => `esce da ${ip}`, ifDown: "se non risponde",
+    broken: "Guasto: la macchina non riparte", brokenSince: (t: string) => `dalle ${t} · i suoi task sono in pausa finché non viene ripristinato`,
+    recover: "Ricrea dall'immagine",
+    recoverConfirm: "Ricreare la macchina dalla sua immagine? Lo snapshot guasto viene scartato: si perdono il disco locale (file, strumenti, accessi salvati) e lo stato in memoria. Volumi e impostazioni restano, e i task in pausa ripartono.",
   },
 };
 export type Strings = typeof STRINGS.en;
@@ -79,6 +85,11 @@ export interface ViewEnv {
   onClean?: () => void;
   onCleanConfirm?: () => void;
   onCleanCancel?: () => void;
+  /** Recreate from image asks first: the person confirms in the card. */
+  confirmRecover?: boolean;
+  onRecover?: () => void;
+  onRecoverConfirm?: () => void;
+  onRecoverCancel?: () => void;
 }
 
 let env: ViewEnv = { full: false, canFullscreen: false, busy: false, superseded: false };
@@ -128,6 +139,22 @@ export function diskView(d: NonNullable<ComputerCard["disk"]>, str: Strings): HT
       : h("p", { class: "muted small" }, str.nothingToClean));
 }
 
+/** A broken computer: why, since when, and Recreate from image (confirmed in the card). */
+export function brokenView(b: NonNullable<ComputerCard["broken"]>, str: Strings): HTMLElement {
+  const disabled = env.superseded || env.busy;
+  return h("section", { "data-broken": "true" },
+    h("div", { class: "section-title danger-text" }, str.broken),
+    h("p", { class: "small req-reason" }, b.reason),
+    h("p", { class: "muted small" }, str.brokenSince(when(b.at, env.locale))),
+    env.confirmRecover
+      ? h("div", { class: "disk-confirm" },
+        h("p", { class: "small" }, str.recoverConfirm),
+        h("div", { class: "actions" },
+          h("button", { class: "btn btn-primary", "data-action": "recover-confirm", disabled, onclick: () => env.onRecoverConfirm?.() }, str.confirm),
+          h("button", { class: "btn", disabled, onclick: () => env.onRecoverCancel?.() }, str.cancel)))
+      : h("div", { class: "actions" }, h("button", { class: "btn", "data-action": "recover", disabled, onclick: () => env.onRecover?.() }, str.recover)));
+}
+
 /** Runs on the computer now against its cap, per agent. */
 export function concurrencyView(k: NonNullable<ComputerCard["concurrency"]>, str: Strings): HTMLElement {
   const full = !!k.max && k.running >= k.max;
@@ -169,6 +196,7 @@ export function computerView(c: ComputerCard, str: Strings): HTMLElement {
     h("div", { class: "head" },
       h("div", { class: "who" }, h("div", { class: "name" }, c.computer.name), h("div", { class: "role" }, `${c.computer.kind} · ${c.computer.status}`)),
       h("span", { class: `chip ${c.desktop.state === "running" ? "chip-success" : ""}`, "data-live": c.desktop.state }, str.live[c.desktop.state] ?? c.desktop.state)),
+    c.broken ? brokenView(c.broken, str) : null,
     c.concurrency ? concurrencyView(c.concurrency, str) : null,
     c.egress ? egressView(c.egress, str) : null,
     h("p", { class: person ? "prose" : "muted small", "data-holder": c.control.holder },

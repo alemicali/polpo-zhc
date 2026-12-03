@@ -184,7 +184,8 @@ const retryTaskRoute = createRoute({
   tags: ["Tasks"],
   summary: "Retry task",
   description: "Run a failed or cancelled task again: back to pending. A cancelled task is not counted as a retry "
-    + "(it did not fail); a cancelled task of an aborted mission reopens the mission.",
+    + "(it did not fail); a cancelled task of an aborted mission reopens the mission. A paused task is not retried: "
+    + "resume it (409 INVALID_STATE); any other status is refused the same way.",
   request: {
     params: z.object({ taskId: z.string() }),
   },
@@ -193,6 +194,8 @@ const retryTaskRoute = createRoute({
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.object({ retried: z.boolean() }) }) } },
       description: "Task retried",
     },
+    404: { content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } }, description: "Task not found" },
+    409: { content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } }, description: "The task cannot be retried in its status (paused: resume it; pending, running, review, done)" },
   },
 });
 
@@ -202,15 +205,39 @@ const killTaskRoute = createRoute({
   tags: ["Tasks"],
   summary: "Kill task",
   description: "Stop a task for good: its run is stopped and the task is `cancelled` (not `failed`: it was stopped on purpose). "
-    + "Who cancelled it, when and the optional reason are recorded on the task (`cancellation`); tasks that depend on it are "
-    + "cancelled too. Retry runs it again.",
+    + "Who cancelled it, when and the optional reason are recorded on the task (`cancellation`). Retry runs it again.\n\n"
+    + "Its waiting dependents (pending or awaiting approval, down the dependency chain) are cancelled with it (cause `dependency`): "
+    + "the answer lists them in `cascaded`. With `cascade: false` they are not cancelled: they stay pending (`waiting`) and run "
+    + "once the task is retried and done, or once their `dependsOn` is pointed at another task (replacing one step of a chain).",
   request: {
     params: z.object({ taskId: z.string() }),
-    body: { required: false, content: { "application/json": { schema: z.object({ reason: z.string().trim().max(2_000).optional() }) } } },
+    body: {
+      required: false,
+      content: {
+        "application/json": {
+          schema: z.object({
+            reason: z.string().trim().max(2_000).optional(),
+            cascade: z.boolean().optional().describe("false: leave the dependents pending instead of cancelling them (default true)"),
+          }),
+        },
+      },
+    },
   },
   responses: {
     200: {
-      content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.object({ killed: z.boolean() }) }) } },
+      content: {
+        "application/json": {
+          schema: z.object({
+            ok: z.boolean(),
+            data: z.object({
+              killed: z.boolean(),
+              cascade: z.boolean().describe("Whether the dependents were cancelled with it"),
+              cascaded: z.array(z.object({ id: z.string(), title: z.string() })).describe("Tasks cancelled with it (cause dependency)"),
+              waiting: z.array(z.object({ id: z.string(), title: z.string() })).describe("cascade false: the dependents left pending"),
+            }),
+          }),
+        },
+      },
       description: "Task killed",
     },
     404: {
@@ -515,7 +542,8 @@ export function taskRoutes(getDeps: () => {
   addTask: (opts: any) => Promise<any>;
   deleteTask: (taskId: string) => Promise<any>;
   retryTask: (taskId: string) => Promise<any>;
-  killTask: (taskId: string, opts?: { reason?: string }) => Promise<any>;
+  /** false: no such task; else what the kill cancelled with it (cascaded) or left waiting. */
+  killTask: (taskId: string, opts?: { reason?: string; cascade?: boolean }) => Promise<false | boolean | { cascade?: boolean; cascaded?: Array<{ id: string; title: string }>; waiting?: Array<{ id: string; title: string }> }>;
   /** Pause a task (absent on runtimes without it: 400 NOT_SUPPORTED). */
   pauseTask?: (taskId: string, opts: { reason?: string }) => Promise<any>;
   /** Resume a paused task. */
@@ -921,22 +949,30 @@ export function taskRoutes(getDeps: () => {
   app.openapi(retryTaskRoute, async (c) => {
     const deps = getDeps();
     const { taskId } = c.req.valid("param");
-    await deps.retryTask(taskId);
+    try {
+      await deps.retryTask(taskId);
+    } catch (error) {
+      // a refused retry (paused, pending, running, done) is the client's to fix, not a server error
+      return pauseError(c, error);
+    }
     deps.wakeSupervisor?.();
-    return c.json({ ok: true, data: { retried: true } });
+    return c.json({ ok: true, data: { retried: true } }, 200);
   });
 
   // POST /tasks/:taskId/kill — kill running task
   app.openapi(killTaskRoute, async (c) => {
     const deps = getDeps();
     const { taskId } = c.req.valid("param");
-    const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown; cascade?: unknown };
     const reason = typeof body?.reason === "string" ? body.reason.trim().slice(0, 2_000) : undefined;
-    const killed = await deps.killTask(taskId, reason ? { reason } : undefined);
+    const keep = body?.cascade === false || c.req.query("cascade") === "false";
+    const opts = { ...(reason ? { reason } : {}), ...(keep ? { cascade: false } : {}) };
+    const killed = await deps.killTask(taskId, Object.keys(opts).length ? opts : undefined);
     if (!killed) {
       return c.json({ ok: false, error: "Task not found", code: "NOT_FOUND" }, 404);
     }
-    return c.json({ ok: true, data: { killed: true } }, 200);
+    const r = typeof killed === "object" ? killed : {};
+    return c.json({ ok: true, data: { killed: true, cascade: r.cascade ?? !keep, cascaded: r.cascaded ?? [], waiting: r.waiting ?? [] } }, 200);
   });
 
   // POST /tasks/:taskId/pause — pause (a running one's run is stopped, continued on resume)

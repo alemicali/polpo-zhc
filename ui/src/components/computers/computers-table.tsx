@@ -11,7 +11,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ACTION_META, actionLabel } from "@/components/computers/computer-actions";
+import { ACTION_META, PRIMARY_ACTIONS, actionLabel } from "@/components/computers/computer-actions";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { BrandIcon } from "@/components/shared/brand-icon";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
@@ -148,7 +148,7 @@ export function ComputersTable({ computers, busy, agentEngines, sessions, onOpen
                       const Icon = ACTION_META[primary].icon;
                       const label = actionLabel(c, primary);
                       return (
-                        <Button size="sm" variant={primary === "start" || primary === "recreate" ? "default" : "outline"}
+                        <Button size="sm" variant={PRIMARY_ACTIONS.has(primary) ? "default" : "outline"}
                           className="hidden h-7 px-2.5 text-xs sm:inline-flex" disabled={isBusy}
                           onClick={() => onAction(c, primary)} aria-label={`${label} ${c.name}`}>
                           <Icon className="h-3.5 w-3.5" /> {label}

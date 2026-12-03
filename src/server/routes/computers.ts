@@ -24,6 +24,11 @@
  *                                     background (computer:changed), a failure lands in its activity and lastError
  *   POST   /computers/:id/restart     { force? }: refused while busy like stop (waits for the stop and start)
  *   POST   /computers/:id/reset       { confirm: true }: delete the machine (and its snapshots) and create a new one (its disk is lost)
+ *   POST   /computers/:id/recover     { confirm: true }: a broken computer (`broken`: its machine cannot start any more, e.g. a
+ *                                     Daytona v2 snapshot that failed its integrity check) gets a new machine from its image; the
+ *                                     broken snapshot is discarded. Lost: its local disk and memory state; kept: its volumes,
+ *                                     settings and other snapshots. Tasks paused because it broke are resumed. 409 NOT_BROKEN
+ *                                     when it is not broken (reset wipes a healthy one), 400 CONFIRM_REQUIRED without confirm
  *   GET    /computers/:id/egress      a remote computer's egress through Tailscale: tailnet up/down, node, path (direct/DERP),
  *                                     proxy reachable, where its browser goes out now, egress mode / failure policy / tunnel state and exit address
  *                                     (looks inside only a running machine). egressMode "full" + egressFailurePolicy: remote computers with egress only
@@ -57,7 +62,7 @@ import {
 } from "@polpo-ai/core";
 import { computerDesktopSize, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
 import type { HarnessSessionView } from "../../harness/control.js";
-import { ComputerDeletedError, ComputerResetIncompleteError, computerEgressStatus, computerEgressSummary, driverHost, type ComputerEgressSummary, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
+import { ComputerBrokenError, ComputerDeletedError, ComputerNotBrokenError, ComputerResetIncompleteError, RECOVER_EFFECT, computerEgressStatus, computerEgressSummary, driverHost, type ComputerEgressSummary, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
 import { computerChangeNote, computerNetworkProblem } from "../../sandbox/manager.js";
 import { guardComputerEgress, tailnetEgress } from "../../sandbox/tailnet-egress.js";
 import { SandboxNetworkConfigError } from "../../sandbox/remote-adapters.js";
@@ -104,6 +109,8 @@ export interface ComputerRouteDeps {
   isAdmin?: (c: Context) => boolean;
   /** Who calls, for the computer's activity (a member's email, an MCP key's name). */
   actor?: (c: Context) => string | undefined;
+  /** After a recovery: resume the tasks Polpo paused because this computer broke (their ids). */
+  resumePausedFor?: (computerId: string) => Promise<string[]>;
 }
 
 /** GET /computers/:id/desktop: the live view, who holds it, and (viewer=1) this viewer's access. */
@@ -264,6 +271,8 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     // a rule the provider refuses is the computer's settings, not a server failure
     if (err instanceof SandboxNetworkConfigError) return fail(c, 400, `${message}. Fix the computer's network rule`, "VALIDATION_ERROR");
     if (err instanceof ComputerDeletedError) return fail(c, 409, message, "DELETED");
+    if (err instanceof ComputerNotBrokenError) return fail(c, 409, err.message, "NOT_BROKEN");
+    if (err instanceof ComputerBrokenError) return fail(c, 409, message, "COMPUTER_BROKEN");
     return fail(c, 502, message, "PROVIDER_ERROR");
   };
 
@@ -446,7 +455,7 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     return c.json({ ok: false, error: computerBusyMessage(computer.id, busy, op), code: "COMPUTER_BUSY", details: { busy } }, 409);
   };
 
-  const control = (op: "start" | "stop" | "restart" | "reset") => async (c: Context) => {
+  const control = (op: "start" | "stop" | "restart" | "reset" | "recover") => async (c: Context) => {
     const id = c.req.param("id")!;
     const computer = find(id);
     if (!computer) return fail(c, 404, `There is no computer "${id}"`, "NOT_FOUND");
@@ -456,6 +465,21 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
       if (body.confirm !== true && c.req.query("confirm") !== "true") {
         return fail(c, 400, `Resetting computer "${id}" deletes its machine and everything on its disk, then creates a new one: send { "confirm": true }`, "CONFIRM_REQUIRED");
       }
+    }
+    if (op === "recover") {
+      if (!deps.manager().live(id).broken) return fail(c, 409, new ComputerNotBrokenError(id).message, "NOT_BROKEN");
+      if (body.confirm !== true && c.req.query("confirm") !== "true") {
+        return fail(c, 400, `Recovering computer "${id}": ${RECOVER_EFFECT}. Send { "confirm": true }`, "CONFIRM_REQUIRED");
+      }
+      const s = sandbox(c, computer);
+      if (s instanceof Response) return s;
+      try {
+        await deps.manager().recover(computer, s);
+      } catch (err) {
+        return operationError(c, `Recovery of computer "${id}"`, err);
+      }
+      const resumed = await deps.resumePausedFor?.(id).catch(() => [] as string[]) ?? [];
+      return c.json({ ok: true, data: { ...(await view(computer, false)), recovered: true, effect: RECOVER_EFFECT, resumedTasks: resumed } });
     }
     // a stop or restart interrupts the work on it: refused while busy, unless forced
     if ((op === "stop" || op === "restart") && body.force !== true && c.req.query("force") !== "true") {
@@ -489,6 +513,7 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
   app.post("/:id/stop", control("stop"));
   app.post("/:id/restart", control("restart"));
   app.post("/:id/reset", control("reset"));
+  app.post("/:id/recover", control("recover"));
 
   // ── Live view and take control ────────────────────────────────────
 

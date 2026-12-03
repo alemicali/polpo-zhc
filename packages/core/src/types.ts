@@ -39,6 +39,28 @@ export interface TaskCancellation {
   from: TaskStatus;
   /** cause "dependency": the cancelled task it depended on. */
   dependencyId?: string;
+  /**
+   * A kill with `cascade: false`: the tasks that depend on it were not cancelled with it. They stay
+   * pending and wait until it is retried and done, or their dependsOn is pointed at another task.
+   */
+  keepDependents?: boolean;
+}
+
+/** A task's dependent left out of (or caught by) a kill: id and title. */
+export interface TaskRef {
+  id: string;
+  title: string;
+}
+
+/** What a kill did: the task itself, and its dependents (cancelled with it, or left waiting). */
+export interface TaskKillResult {
+  killed: true;
+  /** Whether the dependents were cancelled with it (the default) or left pending (`cascade: false`). */
+  cascade: boolean;
+  /** Tasks cancelled with it, down the dependency chain (cause "dependency"). */
+  cascaded: TaskRef[];
+  /** `cascade: false`: the waiting tasks that depend on it, left pending. */
+  waiting: TaskRef[];
 }
 
 /**
@@ -58,6 +80,12 @@ export interface TaskPause {
   runId?: string;
   /** Set when a blocking (hard) computer takeover request paused it: completing the takeover resumes it. */
   takeover?: { requestId: string; computerId: string };
+  /**
+   * Set when Polpo paused it because its computer is broken (its machine cannot start any more:
+   * e.g. a Daytona v2 snapshot that failed its integrity check). No retry was spent on it;
+   * recovering the computer (Recreate from image) resumes it.
+   */
+  computer?: { id: string; reason: string };
   /** When it was resumed, and by whom (absent while paused). */
   resumedAt?: string;
   resumedBy?: string;

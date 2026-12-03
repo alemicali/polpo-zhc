@@ -747,8 +747,12 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       const machineChange = prior && (prior.ephemeral || opened.ephemeral || prior.computerId !== opened.computerId)
         ? (prior.ephemeral ? `the ephemeral machine ${prior.computerId} of the previous run was deleted` : opened.ephemeral ? `this run has an ephemeral machine of its own (${opened.computerId})` : `the previous run was on ${prior.computerId}, this one on ${opened.computerId}`)
         : undefined;
-      const wantResume = (chat ? true : !!ctx.continuation) && !!prior?.sessionId && !!prior?.resumable
+      // the runner found the engine or computer changed since the task's previous run: a new session
+      const wantResume = (chat ? true : !!ctx.continuation && !ctx.continuation.fresh) && !!prior?.sessionId && !!prior?.resumable
         && (!prior.harness || prior.harness === engine.harness) && !machineChange;
+      if (!chat && ctx.continuation?.fresh && prior?.sessionId) {
+        transcript({ type: "log", message: `${name}: a new session, not a resumed one (${ctx.continuation.fresh})` });
+      }
       if (machineChange && (chat || ctx.continuation) && prior?.sessionId) {
         transcript({ type: "log", message: `${name}: a new session on a new machine (${machineChange}), not a resumed one` });
       }

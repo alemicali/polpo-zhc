@@ -17,10 +17,36 @@ export interface TaskDirection {
 export interface AgentConversationCheckpoint {
   taskId: string;
   runId: string;
-  /** Last fully-consistent pi-agent-core message history. */
+  /** Last fully-consistent pi-agent-core message history (empty for a run on a harness or CLI engine). */
   messages: unknown[];
   savedAt: string;
   turnCount: number;
+  /**
+   * The engine of the run that wrote it (runEngineKey: "polpo", "harness:codex", "cli:claude"…) and
+   * the computer it ran on. A continuation resumes a session only on the same engine and computer;
+   * absent on checkpoints written before they were recorded (then nothing is compared).
+   */
+  engine?: string;
+  computerId?: string;
+}
+
+/** The engine a run uses, as checkpoints record it: "polpo", "harness:<harness>" or "cli:<cli>". */
+export function runEngineKey(kinds: { cli?: string; harness?: string }): string {
+  if (kinds.cli) return `cli:${kinds.cli}`;
+  if (kinds.harness) return `harness:${kinds.harness}`;
+  return "polpo";
+}
+
+/**
+ * Why a continuation cannot resume the previous run's session: the engine or the computer changed
+ * since that run (one harness can't resume another's conversation, and another computer has none
+ * of the old one's state). Undefined: it may resume (or the checkpoint predates the record).
+ */
+export function continuationSwitch(previous: Pick<AgentConversationCheckpoint, "engine" | "computerId"> | undefined, current: { engine: string; computerId: string }): string | undefined {
+  if (!previous?.engine) return undefined;
+  if (previous.engine !== current.engine) return `the previous run was on ${previous.engine}, this one on ${current.engine}`;
+  if ((previous.computerId ?? "host") !== current.computerId) return `the previous run was on computer ${previous.computerId ?? "host"}, this one on ${current.computerId}`;
+  return undefined;
 }
 
 export type BackgroundWaitState = "waiting" | "ready" | "running" | "completed" | "failed" | "cancelled";

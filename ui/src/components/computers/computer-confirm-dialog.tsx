@@ -1,5 +1,5 @@
 /**
- * Confirmation for the destructive computer actions (Reset, Recreate, Delete / Remove from Polpo),
+ * Confirmation for the destructive computer actions (Reset, Recreate, Recreate from image, Delete / Remove from Polpo),
  * and for Stop / Restart of a busy computer: what runs on it, and "anyway".
  */
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,14 @@ function copy(pending: PendingComputerAction | null): { title: string; descripti
         title: `Reset ${name}?`,
         description: "Its machine is deleted and a new one is created: everything on its disk (files, installed tools, browser sign-ins) is lost.",
         confirm: "Reset",
+      };
+    case "recover":
+      return {
+        title: `Recreate ${name} from its image?`,
+        description: "Its machine cannot start any more: its saved snapshot is broken. A new machine is made from its image and the broken snapshot is discarded. "
+          + "Lost: its local disk (files, installed tools, sign-ins saved on it) and its memory state (programs that were running). "
+          + "Kept: its volumes, its settings and its other snapshots. The tasks paused because it broke resume on their own.",
+        confirm: "Recreate from image",
       };
     case "recreate":
       return {

@@ -34,6 +34,19 @@ export interface TaskCancellation {
   /** The status it was cancelled from. */
   from: TaskStatus;
   dependencyId?: string;
+  /** Killed with `cascade: false`: its dependents were left pending (they wait for its retry, or for dependsOn to change). */
+  keepDependents?: boolean;
+}
+
+/** POST /tasks/:id/kill: what the kill cancelled with the task, or left waiting (`cascade: false`). */
+export interface TaskKillResult {
+  killed: boolean;
+  /** Whether its dependents were cancelled with it (the default). */
+  cascade: boolean;
+  /** Tasks cancelled with it, down the dependency chain. */
+  cascaded: Array<{ id: string; title: string }>;
+  /** cascade false: the waiting dependents left pending. */
+  waiting: Array<{ id: string; title: string }>;
 }
 
 /** Why and by whom a task is (status "paused") or was last paused (with resumedAt). */
@@ -48,6 +61,8 @@ export interface TaskPause {
   runId?: string;
   /** A blocking (hard) computer takeover nobody took paused it: completing the takeover resumes it. */
   takeover?: { requestId: string; computerId: string };
+  /** Polpo paused it because its computer is broken (no retry spent): recovering the computer resumes it. */
+  computer?: { id: string; reason: string };
   resumedAt?: string;
   resumedBy?: string;
 }

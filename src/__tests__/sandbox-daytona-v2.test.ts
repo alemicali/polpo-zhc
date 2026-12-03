@@ -17,6 +17,8 @@ interface FakeSb {
   id: string; state: string; sandboxClass?: string; labels: Record<string, string>;
   lifecyclePolicy?: { timeoutSeconds?: number; timeoutAt?: string };
   network?: { blockAll: boolean; allowDomains?: string[]; allowCidrs?: string[] } | undefined;
+  /** wait({ until: "started" }) fails with this (a VM that reached the terminal state error). */
+  waitError?: string;
 }
 
 const v2 = vi.hoisted(() => ({
@@ -41,6 +43,10 @@ const v2 = vi.hoisted(() => ({
   snapCreateError: undefined as any,
   restores: [] as Array<{ snapshot: string; opts: any }>,
   restoreError: undefined as any,
+  /** A VM made from a snapshot never starts: its wait fails with this (seen live: integrity check). */
+  restoreWaitError: undefined as string | undefined,
+  /** Its network rule cannot be applied to a VM made from a snapshot. */
+  restoreNetworkError: undefined as any,
   sn: 0,
   clock: Date.parse("2026-11-21T10:00:00Z"),
   // as seen live: the label search still lists a VM deleted seconds ago as started, and a read by
@@ -61,7 +67,7 @@ function fakeSandbox(s: FakeSb) {
     get rawSandboxClass() { return s.sandboxClass; },
     get labels() { return s.labels; },
     get lifecyclePolicy() { return s.lifecyclePolicy; },
-    wait: async () => { s.state = "started"; return sb; },
+    wait: async () => { if (s.waitError) { s.state = "error"; throw new Error(s.waitError); } s.state = "started"; return sb; },
     start: async () => { v2.calls.push(`start ${s.id} from ${s.state}`); s.state = "started"; },
     // live: a Linux v2 sandbox is not persistent
     stop: async () => { v2.calls.push(`stop ${s.id}`); throw notPersistent(); },
@@ -100,7 +106,7 @@ function fakeSandbox(s: FakeSb) {
       readBytes: async (path: string) => new TextEncoder().encode(`content of ${path}`),
       writeBytes: async (path: string, data: Uint8Array) => { v2.calls.push(`write ${path} ${data.byteLength}`); },
     },
-    getNetworkPolicy: async () => ({ etag: `"etag-${s.id}"`, desiredRevision: 1, desired: s.network ? { version: 1, allowCidrs: [], ...s.network } : undefined }),
+    getNetworkPolicy: async () => { if (v2.restoreNetworkError && v2.restores.length) throw v2.restoreNetworkError; return ({ etag: `"etag-${s.id}"`, desiredRevision: 1, desired: s.network ? { version: 1, allowCidrs: [], ...s.network } : undefined }); },
     updateNetworkPolicy: async (policy: any, o: { ifMatch: string }) => { v2.networkUpdates.push({ policy, ifMatch: o.ifMatch }); s.network = { blockAll: !!policy.blockAll, allowDomains: policy.allowDomains, allowCidrs: policy.allowCidrs }; return {}; },
     resetNetworkPolicy: async (o: { ifMatch: string }) => { v2.networkResets.push(o.ifMatch); s.network = undefined; return {}; },
   };
@@ -177,7 +183,8 @@ vi.mock("@daytona/sdk-v2", () => ({
           v2.restores.push({ snapshot, opts });
           const id = `sbx_${++v2.n}`;
           const timeoutAt = new Date(v2.clock + opts.lifecyclePolicy.timeoutSeconds * 1000).toISOString();
-          const s = addSandbox({ id, labels: { ...opts.labels, ...(opts.name ? { name: opts.name } : {}) }, lifecyclePolicy: { timeoutSeconds: opts.lifecyclePolicy.timeoutSeconds, timeoutAt } });
+          const s = addSandbox({ id, labels: { ...opts.labels, ...(opts.name ? { name: opts.name } : {}) }, lifecyclePolicy: { timeoutSeconds: opts.lifecyclePolicy.timeoutSeconds, timeoutAt },
+            ...(v2.restoreWaitError ? { state: "starting", waitError: v2.restoreWaitError } : {}) });
           return v2.sandboxes.get(s.id).sb;
         },
         snapshots: {
@@ -240,7 +247,8 @@ vi.mock("../sandbox/tailnet-egress.js", async (importOriginal) => ({
 
 const { remoteAdapter, resetRemoteAdapters, SandboxNetworkConfigError } = await import("../sandbox/remote-adapters.js");
 const { daytonaV2NetworkPolicy, daytonaV2Resources, daytonaV2Lifecycle, DAYTONA_V2_COMPUTER_TIMEOUT_SECONDS, resetDaytonaV2ImageFallback } = await import("../sandbox/daytona-v2.js");
-const { ComputerManager, computerMachineName, computerSnapshotName, isComputerSnapshotName } = await import("../sandbox/computers.js");
+const { ComputerManager, ComputerBrokenError, ComputerNotBrokenError, brokenReason, computerMachineName, computerSnapshotName, isComputerSnapshotName } = await import("../sandbox/computers.js");
+const { SnapshotRestoreError } = await import("../sandbox/remote-adapters.js");
 const { onComputerStarted } = await import("../sandbox/tailnet-egress.js");
 const { poolKey } = await import("../sandbox/pool.js");
 
@@ -256,7 +264,7 @@ beforeEach(() => {
   Object.assign(v2, {
     ctor: [], creates: [], calls: [], execs: [], execResult: undefined, createError: undefined, searchError: undefined,
     createClass: "linux", createdState: "started", networkUpdates: [], networkResets: [], lifecycleUpdates: [], n: 0,
-    snapReadyAfter: 2, snapFail: undefined, snapCreateError: undefined, restores: [], restoreError: undefined, sn: 0,
+    snapReadyAfter: 2, snapFail: undefined, snapCreateError: undefined, restores: [], restoreError: undefined, restoreWaitError: undefined, restoreNetworkError: undefined, sn: 0,
     clock: Date.parse("2026-11-21T10:00:00Z"), staleSearch: false, destroyedVisible: false, createFailures: 0, processStarts: [],
   });
   v2.sandboxes.clear();
@@ -1273,6 +1281,101 @@ describe("agent harnesses on Daytona v2", () => {
 });
 
 // ── deleted at the provider (outside Polpo) ──────────────────────────────
+
+describe("Daytona v2 computers whose snapshot cannot be restored (broken)", () => {
+  const INTEGRITY = "sandbox sbx_2 reached terminal state error: the saved sandbox state failed its integrity check and cannot be restored";
+  const nina: ComputerConfig = { id: "nina", name: "Nina", kind: "daytona", lifecycle: { idleStopMinutes: 15 }, network: allow("example.com") };
+  const sb = (c: ComputerConfig = nina) => sandbox({ network: c.network ?? { mode: "open" }, computer: c });
+  const setup = () => {
+    const dir = mkdtempSync(join(tmpdir(), "polpo-daytona-v2-broken-"));
+    dirs.push(dir);
+    const m = new ComputerManager(dir, { now: () => v2.clock, sleep: async (ms) => { v2.clock += ms; } });
+    const notices: string[] = [];
+    const broken: any[] = [];
+    const recovered: string[] = [];
+    m.onNotice = (_id, _level, message) => notices.push(message);
+    m.onBroken = (id, b) => broken.push({ id, ...b });
+    m.onRecovered = (id) => recovered.push(id);
+    return { m, notices, broken, recovered };
+  };
+  const hibernated = async (m: InstanceType<typeof ComputerManager>) => { await m.ensure(nina, sb()); await m.stop(nina); expect(m.live("nina").status).toBe("hibernated"); };
+
+  test("the adapter: a VM that never started from its snapshot is a SnapshotRestoreError (unrestorable for an integrity failure), not a network-rule error", async () => {
+    const { m } = setup();
+    await hibernated(m);
+    const h = await remoteAdapter("daytona").hibernation!();
+    v2.restoreWaitError = INTEGRITY;
+    const err = await h.restore("snap_1", { name: "n", labels: {}, network: allow("example.com") }).catch((e) => e);
+    expect(err).toBeInstanceOf(SnapshotRestoreError);
+    expect(err.unrestorable).toBe(true);
+    expect(err.message).toMatch(/The VM made from snapshot snap_1 did not start \(deleted again\): .*integrity check/);
+    expect(err.message).not.toMatch(/network rule/);
+    expect(v2.sandboxes.get("sbx_2")!.s.state).toBe("destroyed"); // never left behind
+    // another terminal error (not an integrity one) is not unrestorable: a later use may try again
+    v2.restoreWaitError = "sandbox reached terminal state error: out of capacity";
+    const other = await h.restore("snap_1", { name: "n", labels: {}, network: allow("example.com") }).catch((e) => e);
+    expect(other).toBeInstanceOf(SnapshotRestoreError);
+    expect(other.unrestorable).toBe(false);
+    // the network rule step failing keeps its own message
+    v2.restoreWaitError = undefined;
+    v2.restoreNetworkError = new Error("etag mismatch");
+    const net = await h.restore("snap_1", { name: "n", labels: {}, network: allow("example.com") }).catch((e) => e);
+    expect(net).not.toBeInstanceOf(SnapshotRestoreError);
+    expect(net.message).toMatch(/could not start with the computer's network rule \(deleted again\): etag mismatch/);
+  });
+
+  test("a wake from a snapshot that fails its integrity check marks the computer broken: status error, the reason, a notice, onBroken; later uses fail at once without the provider", async () => {
+    const { m, notices, broken } = setup();
+    await hibernated(m);
+    v2.restoreWaitError = INTEGRITY;
+    const first = await m.ensure(nina, sb()).catch((e) => e);
+    expect(first).toBeInstanceOf(ComputerBrokenError);
+    expect(first.message).toMatch(/^Computer "nina" is broken: the saved sandbox state failed its integrity check and cannot be restored\. Recover it by recreating its machine from its image/);
+    const live = m.live("nina");
+    expect(live.status).toBe("error");
+    expect(live.broken).toMatchObject({ reason: "the saved sandbox state failed its integrity check and cannot be restored", snapshotId: "snap_1" });
+    expect(live.broken!.snapshotName).toMatch(/^polpo-computer-/);
+    expect(live.lastError).toMatch(/is broken/);
+    expect(broken).toEqual([expect.objectContaining({ id: "nina", snapshotId: "snap_1" })]);
+    await vi.waitFor(() => expect(notices.some((n) => /^Broken: .*integrity check.*Recreate from image/.test(n))).toBe(true));
+    // no retry against the provider: the next uses fail at once
+    const restoresBefore = v2.calls.filter((c) => c.startsWith("restore ")).length;
+    for (let i = 0; i < 3; i++) await expect(m.ensure(nina, sb())).rejects.toBeInstanceOf(ComputerBrokenError);
+    expect(v2.calls.filter((c) => c.startsWith("restore ")).length).toBe(restoresBefore);
+    expect(broken).toHaveLength(1);
+    // a refresh never turns it back into "hibernated" (the snapshot is still listed as ready)
+    expect((await m.refresh(nina, undefined, { force: true })).status).toBe("error");
+    expect(m.live("nina").broken).toBeDefined();
+  });
+
+  test("recover: the broken snapshot is deleted, a new machine from the image, broken cleared; lost and kept said; refused when not broken", async () => {
+    const { m, recovered, notices } = setup();
+    await expect(m.recover(nina, sb())).rejects.toBeInstanceOf(ComputerNotBrokenError);
+    await hibernated(m);
+    v2.restoreWaitError = INTEGRITY;
+    await expect(m.ensure(nina, sb())).rejects.toBeInstanceOf(ComputerBrokenError);
+    v2.restoreWaitError = undefined;
+    const createsBefore = v2.creates.length;
+    const live = await m.recover(nina, sb());
+    expect(v2.calls).toContain("delete-snapshot snap_1");
+    expect(v2.snapshots.has("snap_1")).toBe(false);
+    expect(v2.creates.length).toBe(createsBefore + 1); // from the image, not from a snapshot
+    expect(live).toMatchObject({ status: "running" });
+    expect(live.broken).toBeUndefined();
+    expect(live.lastError).toBeUndefined();
+    expect(live.notice).toMatch(/Recovered: a new machine from its image .* local disk and memory state were lost, its volumes kept/);
+    expect(recovered).toEqual(["nina"]);
+    expect(m.read().nina.snapshots ?? []).toEqual([]);
+    await vi.waitFor(() => expect(notices.some((n) => n.startsWith("Recovered:"))).toBe(true));
+    // usable again
+    expect((await m.ensure(nina, sb())).remoteId).toBe(live.remoteId);
+  });
+
+  test("brokenReason keeps the provider's words", () => {
+    expect(brokenReason(`The VM made from snapshot snap_1 did not start (deleted again): ${INTEGRITY}`)).toBe("the saved sandbox state failed its integrity check and cannot be restored");
+    expect(brokenReason("snapshot is corrupt")).toBe("snapshot is corrupt");
+  });
+});
 
 describe("Daytona v2 computers deleted at the provider", () => {
   const nina: ComputerConfig = { id: "nina", name: "Nina", kind: "daytona", lifecycle: { idleStopMinutes: 15 } };

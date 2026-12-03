@@ -139,6 +139,7 @@ function installFetch() {
     if ((action === "stop" || action === "restart") && server.busy?.[id!] && body?.force !== true) {
       return Promise.resolve(new Response(JSON.stringify({ ok: false, error: `Computer "${id}" is busy`, code: "COMPUTER_BUSY", details: { busy: server.busy[id!] } }), { status: 409 }));
     }
+    if (action === "recover") return ok({ ...save({ ...current, status: "running", broken: undefined, lastError: undefined }), recovered: true, resumedTasks: ["t1", "t2"] });
     if (action === "start" || action === "restart" || action === "reset") return ok(save({ ...current, status: "running", notice: undefined }));
     if (action === "stop") return ok(save({ ...current, status: current.providerApi === "v2" ? "hibernated" : "stopped" }));
     if (action === "disk" && method === "GET") {
@@ -230,6 +231,8 @@ test("actions by status, labels, sort and search, form validation and body", () 
   expect(availableActions({ status: "missing", kind: "e2b" })).toEqual(["start"]);
   expect(availableActions({ status: "creating", kind: "e2b" })).toEqual([]);
   expect(availableActions({ status: "deleted", kind: "daytona" })).toEqual(["recreate"]);
+  // broken (its snapshot cannot be restored): Recreate from image first, Reset also wipes its snapshots
+  expect(availableActions({ status: "error", kind: "daytona", broken: { at: "2026-12-02T10:00:00Z", reason: "x" } })).toEqual(["recover", "reset"]);
   expect(availableActions({ status: "running", kind: "host", builtin: true })).toEqual([]);
   expect(kindLabel({ kind: "daytona", providerApi: "v2" })).toBe("Daytona v2");
   expect(kindLabel({ kind: "daytona", providerApi: "v0" })).toBe("Daytona");
@@ -607,6 +610,23 @@ test("a computer deleted at the provider: its page says so, offers Recreate and 
   await click(inDialog("Recreate"));
   await flush();
   expect(server.calls.find((c) => c.path === "/computers/nina/reset")!.body).toEqual({ confirm: true });
+});
+
+test("a broken computer: its page says why and that its tasks are paused; Recreate from image asks first (what is lost and kept), then recovers it", async () => {
+  installFetch();
+  server.computers = [HOST, nina({ status: "error", providerApi: "v2", lastError: 'Computer "nina" is broken: …', broken: { at: ago(5), reason: "the saved sandbox state failed its integrity check and cannot be restored", snapshotName: "polpo-computer-x-nina-1" } })];
+  await render("/computers/nina");
+  expect($('[data-testid="computer-broken"]')!.textContent).toMatch(/cannot start any more \(since 5 min ago\): the saved sandbox state failed its integrity check.*Tasks that run on it are paused.*\(polpo-computer-x-nina-1\).*volumes are kept/);
+  expect(button("Start Nina")).toBeNull();
+  await click(button("Recreate from image Nina"));
+  const dialog = document.querySelector('[role="dialog"]')!.textContent!;
+  expect(dialog).toMatch(/Recreate Nina from its image\?/);
+  expect(dialog).toMatch(/Lost: its local disk .* and its memory state .*Kept: its volumes, its settings and its other snapshots/);
+  expect(server.calls.some((c) => c.path === "/computers/nina/recover")).toBe(false);
+  await click(inDialog("Recreate from image"));
+  await flush();
+  expect(server.calls.find((c) => c.path === "/computers/nina/recover")!.body).toEqual({ confirm: true });
+  expect($('[data-testid="computer-broken"]')).toBeNull();
 });
 
 test("the computer's live view: start it, view-only while the agent holds it, take control (full access, same connection), give back with a note", async () => {

@@ -56,6 +56,7 @@ import type {
   WorkOrigin,
   ApprovalRequest,
   ApprovalStatus,
+  TaskKillResult,
 } from "./types.js";
 
 // ── Port Interfaces ──────────────────────────────────────────────────────
@@ -450,8 +451,13 @@ export class OrchestratorEngine {
     // Don't consider it a deadlock if tasks are awaiting approval, blocked by checkpoints, or waiting on delays
     const hasActiveCheckpoints = this.missionExec.getActiveCheckpoints().length > 0;
     const hasActiveDelays = this.missionExec.getActiveDelays().length > 0 || !!this.missionExec.hasPendingDecisions?.() || !!this.missionExec.hasPendingImages?.();
-    // A paused task is not a deadlock either: its dependents wait until it is resumed.
-    if (ready.length === 0 && inProgress.length === 0 && pending.length > 0 && awaitingApproval.length === 0 && paused.length === 0 && !hasActiveCheckpoints && !hasActiveDelays && !waitingOnPausedMission && rateLimitCooldowns.size === 0) {
+    // A paused task is not a deadlock either: its dependents wait until it is resumed. Nor is a task
+    // killed with cascade false: its dependents wait for its retry, or for dependsOn to be re-pointed.
+    const waitingOnKeptCancel = pending.some((t) => t.dependsOn.some((id) => {
+      const dep = tasks.find((x) => x.id === id);
+      return dep?.status === "cancelled" && !!dep.cancellation?.keepDependents;
+    }));
+    if (ready.length === 0 && inProgress.length === 0 && pending.length > 0 && awaitingApproval.length === 0 && paused.length === 0 && !waitingOnKeptCancel && !hasActiveCheckpoints && !hasActiveDelays && !waitingOnPausedMission && rateLimitCooldowns.size === 0) {
       if (this.deadlockResolver) {
         // Async resolution already in progress — wait for next tick
         if (this.deadlockResolver.isResolving()) return false;
@@ -685,8 +691,13 @@ export class OrchestratorEngine {
     }
     const open = task.dependsOn.filter((depId) => tasks.find((t) => t.id === depId)?.status !== "done");
     if (open.length) {
-      const names = open.map((id) => tasks.find((t) => t.id === id)?.title ?? id);
-      return `${open.length === 1 ? "its dependency" : "its dependencies"} ${names.map((n) => `"${n}"`).join(", ")}`;
+      const names = open.map((id) => {
+        const dep = tasks.find((t) => t.id === id);
+        // killed with cascade false: it waits for that task's retry, or for dependsOn to change
+        const kept = dep?.status === "cancelled" && dep.cancellation?.keepDependents ? " (cancelled without its dependents: retry it, or point dependsOn at another task)" : "";
+        return `"${dep?.title ?? id}"${kept}`;
+      });
+      return `${open.length === 1 ? "its dependency" : "its dependencies"} ${names.join(", ")}`;
     }
     return undefined;
   }
@@ -784,7 +795,7 @@ export class OrchestratorEngine {
   ) { return this.taskMgr.sendDirection(taskId, message, opts); }
   async listDirections(taskId: string) { return this.taskMgr.listDirections(taskId); }
   reassessTask(taskId: string): Promise<void> { return this.taskMgr.reassessTask(taskId); }
-  async killTask(taskId: string, opts?: { by?: string; reason?: string }): Promise<boolean> { return this.taskMgr.killTask(taskId, opts); }
+  async killTask(taskId: string, opts?: { by?: string; reason?: string; cascade?: boolean }): Promise<TaskKillResult | false> { return this.taskMgr.killTask(taskId, opts); }
   async pauseTask(taskId: string, opts?: Parameters<TaskManager["pauseTask"]>[1]): Promise<Task> { return this.taskMgr.pauseTask(taskId, opts); }
   async resumeTask(taskId: string, opts?: Parameters<TaskManager["resumeTask"]>[1]): Promise<ResumedTask> { return this.taskMgr.resumeTask(taskId, opts); }
   async deleteTask(taskId: string): Promise<boolean> { return this.ctx.registry.removeTask(taskId); }

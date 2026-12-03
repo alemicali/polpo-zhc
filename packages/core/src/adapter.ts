@@ -71,8 +71,12 @@ export interface SpawnContext {
   compaction?: import("./context-compactor.js").CompactionSettings;
   /** Consistent conversation messages restored for a manual continuation. */
   resumeMessages?: unknown[];
-  /** Human direction that triggered this continuation run. */
-  continuation?: { directionIds: string[]; message: string };
+  /**
+   * Human direction that triggered this continuation run. `fresh`: the engine or computer changed
+   * since the previous run (why, in a line): the direction is delivered in a new session, never by
+   * resuming the other engine's (or machine's) conversation.
+   */
+  continuation?: { directionIds: string[]; message: string; fresh?: string };
   /** Encrypted vault store — runtime-specific, provided by the shell layer. */
   vaultStore?: unknown;
   /** WhatsApp message store — runtime-specific, provided by the shell layer. */

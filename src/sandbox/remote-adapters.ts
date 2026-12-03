@@ -223,6 +223,18 @@ export class SandboxNetworkConfigError extends Error {
   constructor(message: string) { super(message); this.name = "SandboxNetworkConfigError"; }
 }
 
+/**
+ * A machine made from a snapshot that never started (the provider could not restore its saved
+ * state). `unrestorable`: the provider says that state can never be restored (e.g. it failed its
+ * integrity check), so trying the same snapshot again cannot help.
+ */
+export class SnapshotRestoreError extends Error {
+  constructor(readonly snapshotId: string, message: string, readonly unrestorable: boolean) {
+    super(message);
+    this.name = "SnapshotRestoreError";
+  }
+}
+
 /** Daytona API limits (https://www.daytona.io/docs/en/network-limits). */
 export const DAYTONA_NETWORK_LIMITS = { cidrs: 10, domains: 100 } as const;
 

@@ -1612,7 +1612,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     addTask: (opts: any) => o.addTask(opts),
     deleteTask: (id: string) => o.deleteTask(id),
     retryTask: (id: string) => o.retryTask(id),
-    killTask: (id: string, opts?: { reason?: string }) => o.killTask(id, opts),
+    killTask: (id: string, opts?: { reason?: string; cascade?: boolean }) => o.killTask(id, opts),
     pauseTask: (id: string, pauseOpts: { reason?: string }) => o.pauseTask(id, pauseOpts),
     resumeTask: (id: string, resumeOpts: { message?: string }) => o.resumeTask(id, resumeOpts),
     startDraftTask: (id: string) => o.startDraftTask(id),
@@ -2312,6 +2312,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     // POST /computers/:id/exec is for admins (an agent never is); who ran it goes to the computer's activity
     isAdmin: (c) => requestIsAdmin(c),
     actor: (c) => requestAuthor(c),
+    // a recovered computer: the tasks paused because it broke run again
+    resumePausedFor: async (computerId) => {
+      const ids = await o.resumeTasksPausedForComputer(computerId);
+      if (ids.length) opts?.wakeSupervisor?.();
+      return ids;
+    },
     // its registry image: the version it resolves to on its provider (Daytona v2 / v0, E2B), the build there, a newer version
     imageInfo: (computer) => computer.imageRef
       ? computerImageInfo(o.getPolpoDir(), computer.imageRef, computerImageTarget(computer.kind, o.getConfig()?.settings?.sandbox?.providers?.daytona?.api as string | undefined))

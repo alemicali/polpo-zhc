@@ -19,7 +19,7 @@ import { FileTaskControlStore } from "../stores/file-task-control-store.js";
 import { spawnEngine } from "../adapters/engine.js";
 import { spawnHarnessEngine } from "../adapters/harness-engine.js";
 import { spawnCliEngine } from "../adapters/cli-engine.js";
-import { agentCliEngine, agentHarness } from "@polpo-ai/core";
+import { agentCliEngine, agentHarness, continuationSwitch, runEngineKey } from "@polpo-ai/core";
 import { scopedAgentForRun } from "./task-tool-scope.js";
 import type { RunStore, RunRecord } from "./run-store.js";
 import type { LogStore } from "./log-store.js";
@@ -348,15 +348,35 @@ async function main(): Promise<void> {
 
     initialDirections = await taskControlStore.claimDirections(config.taskId, config.runId);
     const continuationDirections = initialDirections.filter((item) => item.mode === "continue");
-    const checkpoint = continuationDirections.length > 0
-      ? await taskControlStore.getCheckpoint(config.taskId)
-      : undefined;
+    // The task's tool scope narrows the agent's tools for this run: Polpo's engine, progressive
+    // tools_search / tools_load and harness host tools all resolve from this config
+    const runAgent = scopedAgentForRun(config);
+    const cliEngine = agentCliEngine(runAgent);
+    const harnessEngine = cliEngine ? undefined : agentHarness(runAgent);
+    // the engine and computer of this run, recorded with the checkpoint: a continuation resumes a
+    // session only on the same ones (an engine override removed, the agent moved to another harness
+    // or computer: the direction goes to a new session, never into another engine's conversation)
+    const runEngine = runEngineKey({ ...(cliEngine ? { cli: cliEngine.cli } : {}), ...(harnessEngine ? { harness: harnessEngine.harness } : {}) });
+    const runComputer = config.sandbox?.computer?.id ?? (runAgent.defaultComputer || "host");
+    const lastCheckpoint = await taskControlStore.getCheckpoint(config.taskId).catch(() => undefined);
+    const switched = continuationDirections.length > 0 ? continuationSwitch(lastCheckpoint, { engine: runEngine, computerId: runComputer }) : undefined;
+    const checkpoint = continuationDirections.length > 0 && !switched ? lastCheckpoint : undefined;
     const continuation = continuationDirections.length > 0
       ? {
           directionIds: continuationDirections.map((item) => item.id),
           message: continuationDirections.map((item) => item.message).join("\n\n"),
+          ...(switched ? { fresh: switched } : {}),
         }
       : undefined;
+    if (switched) actLog.logEvent("continuation:fresh", { reason: switched });
+    // this run's engine and computer, from its start: a run that is not a resumed Polpo-engine
+    // conversation leaves no messages a later continuation could wrongly pick up
+    if (!continuation || switched || runEngine !== "polpo") {
+      await taskControlStore.saveCheckpoint({
+        taskId: config.taskId, runId: config.runId, messages: [], savedAt: new Date().toISOString(), turnCount: 0,
+        engine: runEngine, computerId: runComputer,
+      }).catch(() => undefined);
+    }
 
     const spawnCtx = {
       polpoDir: config.polpoDir,
@@ -410,12 +430,9 @@ async function main(): Promise<void> {
       continuation,
     };
     // an agent on an official harness (Claude Code, Codex, OpenCode) runs it in its computer; others on Polpo's engine
-    // The task's tool scope narrows the agent's tools for this run: Polpo's engine, progressive
-    // tools_search / tools_load and harness host tools all resolve from this config
-    const runAgent = scopedAgentForRun(config);
-    handle = agentCliEngine(runAgent)
+    handle = cliEngine
       ? spawnCliEngine(runAgent, config.task, config.cwd, spawnCtx)
-      : agentHarness(runAgent)
+      : harnessEngine
       ? spawnHarnessEngine(runAgent, config.task, config.cwd, spawnCtx)
       : spawnEngine(runAgent, config.task, config.cwd, spawnCtx);
     // Wire transcript persistence — every agent message gets written to the run log
@@ -440,6 +457,8 @@ async function main(): Promise<void> {
           messages,
           savedAt: new Date().toISOString(),
           turnCount,
+          engine: runEngine,
+          computerId: runComputer,
         });
         actLog.logEvent("checkpoint", { turnCount, messageCount: messages.length });
       });

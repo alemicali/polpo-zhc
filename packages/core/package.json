@@ -42,6 +42,10 @@
       "types": "./dist/approval-context.d.ts",
       "import": "./dist/approval-context.js"
     },
+    "./task-dependents": {
+      "types": "./dist/task-dependents.d.ts",
+      "import": "./dist/task-dependents.js"
+    },
     "./task-skip": {
       "types": "./dist/task-skip.d.ts",
       "import": "./dist/task-skip.js"

@@ -12617,7 +12617,7 @@
           "Tasks"
         ],
         "summary": "Retry task",
-        "description": "Run a failed or cancelled task again: back to pending. A cancelled task is not counted as a retry (it did not fail); a cancelled task of an aborted mission reopens the mission.",
+        "description": "Run a failed or cancelled task again: back to pending. A cancelled task is not counted as a retry (it did not fail); a cancelled task of an aborted mission reopens the mission. A paused task is not retried: resume it (409 INVALID_STATE); any other status is refused the same way.",
         "parameters": [
           {
             "schema": {
@@ -12658,6 +12658,58 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The task cannot be retried in its status (paused: resume it; pending, running, review, done)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -12668,7 +12720,7 @@
           "Tasks"
         ],
         "summary": "Kill task",
-        "description": "Stop a task for good: its run is stopped and the task is `cancelled` (not `failed`: it was stopped on purpose). Who cancelled it, when and the optional reason are recorded on the task (`cancellation`); tasks that depend on it are cancelled too. Retry runs it again.",
+        "description": "Stop a task for good: its run is stopped and the task is `cancelled` (not `failed`: it was stopped on purpose). Who cancelled it, when and the optional reason are recorded on the task (`cancellation`). Retry runs it again.\n\nIts waiting dependents (pending or awaiting approval, down the dependency chain) are cancelled with it (cause `dependency`): the answer lists them in `cascaded`. With `cascade: false` they are not cancelled: they stay pending (`waiting`) and run once the task is retried and done, or once their `dependsOn` is pointed at another task (replacing one step of a chain).",
         "parameters": [
           {
             "schema": {
@@ -12689,6 +12741,10 @@
                   "reason": {
                     "type": "string",
                     "maxLength": 2000
+                  },
+                  "cascade": {
+                    "type": "boolean",
+                    "description": "false: leave the dependents pending instead of cancelling them (default true)"
                   }
                 }
               }
@@ -12711,10 +12767,55 @@
                       "properties": {
                         "killed": {
                           "type": "boolean"
+                        },
+                        "cascade": {
+                          "type": "boolean",
+                          "description": "Whether the dependents were cancelled with it"
+                        },
+                        "cascaded": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title"
+                            ]
+                          },
+                          "description": "Tasks cancelled with it (cause dependency)"
+                        },
+                        "waiting": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title"
+                            ]
+                          },
+                          "description": "cascade false: the dependents left pending"
                         }
                       },
                       "required": [
-                        "killed"
+                        "killed",
+                        "cascade",
+                        "cascaded",
+                        "waiting"
                       ]
                     }
                   },

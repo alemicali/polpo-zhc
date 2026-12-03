@@ -137,6 +137,7 @@ export type {
   TaskEngineEffort,
   TaskPause,
   TaskCancellation,
+  TaskKillResult,
   TaskRateLimit,
   TaskQueueReason,
   TaskQueueFullComputer,
@@ -414,7 +415,7 @@ export type {
 export type {
   ComputerControlHolder, ComputerTakeoverStatus,
   ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
-  ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
+  ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult, ComputerBroken,
   ComputerDiskCleanTarget, ComputerDiskFilesystem, ComputerDiskReport, ComputerDiskCleanResult, ComputerExecResult,
   ComputerConcurrency, ComputerSummary, ComputerUpdate, ComputerEgressMode, ComputerEgressFailurePolicy, ComputerEgressState, ComputerEgressSummary, ComputerEgressStatus,
 } from "./client/computer-types.js";

@@ -1,5 +1,5 @@
 /**
- * Start / Stop / Restart / Reset / Recreate / Delete on computers, for the Computers page and the
+ * Start / Stop / Restart / Reset / Recreate / Recreate from image (recover) / Delete on computers, for the Computers page and the
  * agent's Computer tab: one computer busy at a time, Reset, Recreate and Delete wait for a
  * confirmation (`pending`, shown by ComputerConfirmDialog), errors become toasts. Stop and Restart
  * of a computer with tasks or sessions running on it are refused by the server (COMPUTER_BUSY): the
@@ -11,7 +11,7 @@ import { computerBusyOf, computersApi, type Computer, type ComputerAction, type 
 import type { UseComputersReturn } from "@/hooks/use-computers";
 
 export type PendingComputerAction =
-  | { computer: Computer; what: "reset" | "recreate" | "delete" }
+  | { computer: Computer; what: "reset" | "recreate" | "recover" | "delete" }
   /** Refused because it is busy: confirming does it anyway (force). */
   | { computer: Computer; what: "stop" | "restart"; busy: ComputerBusy };
 
@@ -33,7 +33,7 @@ export function useComputerActions({ upsert, drop, refresh }: Pick<UseComputersR
   }, [refresh]);
 
   const run = useCallback(async (computer: Computer, action: ComputerAction) => {
-    if (action === "reset" || action === "recreate") { setPending({ computer, what: action }); return; }
+    if (action === "reset" || action === "recreate" || action === "recover") { setPending({ computer, what: action }); return; }
     await guard(computer.id, async () => {
       try {
         upsert(await computersApi.control(computer.id, action));
@@ -52,6 +52,11 @@ export function useComputerActions({ upsert, drop, refresh }: Pick<UseComputersR
     await guard(computer.id, async () => {
       if (what === "stop" || what === "restart") {
         upsert(await computersApi.control(computer.id, what, { force: true }));
+      } else if (what === "recover") {
+        const c = await computersApi.control(computer.id, "recover");
+        upsert(c);
+        const resumed = c.resumedTasks?.length ?? 0;
+        toast.success(`${computer.name} has a new machine from its image${resumed ? `: ${resumed} paused task${resumed === 1 ? "" : "s"} resumed` : ""}`);
       } else if (what === "reset" || what === "recreate") {
         const c = await computersApi.control(computer.id, what);
         upsert(c);

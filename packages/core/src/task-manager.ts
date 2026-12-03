@@ -3,7 +3,7 @@ import { isProductionRef, isSemver, parseAgentRef } from "./agent-versions.js";
 import { normalizeTaskToolScope, type TaskToolScope } from "./task-tool-scope.js";
 import type { TaskStore } from "./task-store.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
-import type { Mission, MissionStatus, Task, TaskCancellation, TaskExpectation, TaskPause, ExpectedOutcome, RetryPolicy, ReviewContext, ScopedNotificationRules, WorkOrigin } from "./types.js";
+import type { Mission, MissionStatus, Task, TaskCancellation, TaskKillResult, TaskRef, TaskExpectation, TaskPause, ExpectedOutcome, RetryPolicy, ReviewContext, ScopedNotificationRules, WorkOrigin } from "./types.js";
 import { PAUSABLE_STATUSES, RETRYABLE_STATUSES, isTerminalTaskStatus } from "./state-machine.js";
 import { setAssessment } from "./types.js";
 import { sanitizeExpectations } from "./schemas.js";
@@ -15,6 +15,7 @@ import type { TaskEngineOverride } from "./task-engine-override.js";
 import { requireTaskEngineOverride } from "./task-engine-override-check.js";
 import { normalizeTaskEngineOverride } from "./task-engine-override.js";
 import { closeExternalClaim } from "./external-agents.js";
+import { waitingDependents } from "./task-dependents.js";
 
 /**
  * Task CRUD: add, update, retry, reassess, kill, abort, clear.
@@ -332,6 +333,7 @@ export class TaskManager {
   async retryTask(taskId: string): Promise<void> {
     const task = await this.ctx.registry.getTask(taskId);
     if (!task) throw new Error("Task not found");
+    if (task.status === "paused") throw new Error(`Cannot retry task in "paused" state: it did not fail, it is paused${task.pause?.reason ? ` (${task.pause.reason})` : ""}. Resume it instead`);
     if (!RETRYABLE_STATUSES.includes(task.status)) throw new Error(`Cannot retry task in "${task.status}" state`);
     await this.reopeningMissionOf(task, await this.missionOfTask(task), async () => {
       // a person's retry starts the count of rate limits in a row afresh
@@ -650,8 +652,13 @@ export class TaskManager {
   /**
    * Stop a task for good on request (a person's kill, Polpo's or the MCP's): its run is stopped and
    * the task is cancelled, not failed (it did not fail: someone stopped it). Retry runs it again.
+   *
+   * Its waiting dependents (pending or awaiting approval, down the chain) are cancelled with it and
+   * listed in the answer (`cascaded`). `cascade: false` leaves them pending instead (`waiting`): they
+   * wait until the task is retried and done, or their dependsOn is pointed elsewhere (replacing a
+   * single step of a chain). False when there is no such task.
    */
-  async killTask(taskId: string, opts: { by?: string; reason?: string; cause?: "kill" | "mission_abort" } = {}): Promise<boolean> {
+  async killTask(taskId: string, opts: { by?: string; reason?: string; cause?: "kill" | "mission_abort"; cascade?: boolean } = {}): Promise<TaskKillResult | false> {
     const run = await this.ctx.runStore.getRunByTaskId(taskId);
     const running = !!run && run.status === "running" && run.pid > 0;
     const task = await this.ctx.registry.getTask(taskId);
@@ -661,17 +668,31 @@ export class TaskManager {
       }
       return false;
     }
+    const cascade = opts.cascade !== false;
     const active = !isTerminalTaskStatus(task.status);
     if (running || active) {
       this.ctx.emitter.emit("task:killed", { taskId, title: task.title, ...(running ? { runId: run.id, pid: run.pid } : {}) });
     }
     // the status first, then the run: a run that ends meanwhile finds the task cancelled (no
     // review, no retry, not a failure)
-    if (active) await this.cancelTask(taskId, { ...opts, cause: opts.cause ?? "kill" });
+    const { cascade: _cascade, ...cancelOpts } = opts;
+    if (active) await this.cancelTask(taskId, { ...cancelOpts, cause: opts.cause ?? "kill", ...(cascade ? {} : { keepDependents: true }) });
     if (running && this.ctx.killProcess) {
       try { this.ctx.killProcess(run.pid, "SIGTERM"); } catch { /* already dead */ }
     }
-    return true;
+    const refs = (list: Task[]): TaskRef[] => list.map((t) => ({ id: t.id, title: t.title }));
+    // a mission's abort cancels every task of it itself (cause mission_abort); the tick cascades the rest
+    if (opts.cause === "mission_abort") return { killed: true, cascade, cascaded: [], waiting: [] };
+    // killed before with cascade false, now with it: its dependents go too (and later ones will)
+    if (cascade && !active && task.status === "cancelled" && task.cancellation?.keepDependents) {
+      const { keepDependents: _keep, ...cancellation } = task.cancellation;
+      await this.ctx.registry.updateTask(taskId, { cancellation });
+    }
+    // its dependents now (not at the next tick): the answer says which ones went with it
+    const all = await this.ctx.registry.getAllTasks();
+    if (!cascade) return { killed: true, cascade, cascaded: [], waiting: refs(waitingDependents(all, taskId)) };
+    const cascaded = await this.cancelDependents(all, new Set([taskId]));
+    return { killed: true, cascade, cascaded: refs(cascaded), waiting: [] };
   }
 
   /**
@@ -680,7 +701,7 @@ export class TaskManager {
    */
   async cancelTask(
     taskId: string,
-    opts: { cause: TaskCancellation["cause"]; by?: string; reason?: string; dependencyId?: string },
+    opts: { cause: TaskCancellation["cause"]; by?: string; reason?: string; dependencyId?: string; keepDependents?: boolean },
   ): Promise<Task | undefined> {
     const task = await this.ctx.registry.getTask(taskId);
     if (!task || isTerminalTaskStatus(task.status)) return undefined;
@@ -695,6 +716,7 @@ export class TaskManager {
       ...(opts.by ? { by: opts.by } : {}),
       ...(reason ? { reason } : {}),
       ...(opts.dependencyId ? { dependencyId: opts.dependencyId } : {}),
+      ...(opts.keepDependents ? { keepDependents: true } : {}),
     };
     // an outside worker's claim ends with the cancel: its run is closed, its completion refused
     // (no open claim: 409). A retry makes the task claimable again.
@@ -718,17 +740,30 @@ export class TaskManager {
 
   /**
    * Cancel the waiting tasks that depend on a cancelled one (directly or down the chain): they
-   * would never run. Returns how many were cancelled.
+   * would never run. A task killed with `cascade: false` (cancellation.keepDependents) keeps its
+   * dependents waiting. Returns how many were cancelled.
    */
   async cancelDependentsOfCancelled(tasks: Task[]): Promise<number> {
+    return (await this.cancelDependents(tasks)).length;
+  }
+
+  /**
+   * The cancellation cascade: waiting tasks (pending, awaiting approval) whose dependency is
+   * cancelled are cancelled too, down the chain. `roots`: only the chains below these tasks.
+   * Returns the tasks it cancelled.
+   */
+  private async cancelDependents(tasks: Task[], roots?: Set<string>): Promise<Task[]> {
     const byId = new Map(tasks.map((t) => [t.id, t]));
-    let count = 0;
+    // with roots, a cancelled task counts only when it is a root or was cancelled by this cascade
+    const reach = roots ? new Set(roots) : undefined;
+    const out: Task[] = [];
     let changed = true;
     while (changed) {
       changed = false;
       for (const t of byId.values()) {
         if (t.status !== "pending" && t.status !== "awaiting_approval") continue;
-        const dep = t.dependsOn.map((id) => byId.get(id)).find((d) => d?.status === "cancelled");
+        const dep = t.dependsOn.map((id) => byId.get(id))
+          .find((d) => d?.status === "cancelled" && !d.cancellation?.keepDependents && (!reach || reach.has(d.id)));
         if (!dep) continue;
         const done = await this.cancelTask(t.id, {
           cause: "dependency",
@@ -737,11 +772,12 @@ export class TaskManager {
           ...(dep.cancellation?.by ? { by: dep.cancellation.by } : {}),
         });
         byId.set(t.id, { ...t, status: "cancelled" });
-        if (done) count++;
+        reach?.add(t.id);
+        if (done) out.push(t);
         changed = true;
       }
     }
-    return count;
+    return out;
   }
 
   /**

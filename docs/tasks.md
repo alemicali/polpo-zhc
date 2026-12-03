@@ -151,8 +151,19 @@ errors (the run failed, the review did not pass, the retries ran out, a deadlock
   was cancelled`). The record stays after a retry; `status === "cancelled"` says it is cancelled now.
 - **A stopped run is no failure**: the task is cancelled first, then its run gets SIGTERM; when the
   run ends there is no review, no automatic retry, and `retries` does not change.
-- **Dependents** of a cancelled task are cancelled at the next tick (never failed, never handed to
-  the deadlock resolver). A failed task's dependents are handled as before.
+- **Dependents** of a killed task (its waiting tasks, pending or awaiting approval, down the whole
+  chain) are cancelled with it, at once, and the kill's answer lists them:
+  `{ killed, cascade, cascaded: [{ id, title }], waiting: [] }`. Those of a task cancelled any other
+  way are cancelled at the next tick. Never failed, never handed to the deadlock resolver. A failed
+  task's dependents are handled as before.
+- **`cascade: false`** (`POST /tasks/:id/kill { "cascade": false }`) cancels only that task, to
+  replace one step of a chain: its dependents stay `pending` (`waiting` in the answer;
+  `cancellation.keepDependents` on the task) and run once it is retried and done, or once their
+  `dependsOn` points at another task. They are not a deadlock; their waiting reason says so. The
+  dashboard's Kill asks first, lists the dependents and has "Also cancel the tasks that depend on
+  it" (on by default); the MCP's `polpo_task_kill` lists them in its refusal before `confirm`.
+- **A paused task is not retried**: `POST /tasks/:id/retry` on it answers 409 `INVALID_STATE`
+  ("resume it instead"), as for any status that is not failed or cancelled (it used to be a 500).
 - **Missions**: aborting cancels the mission first, then its tasks. A mission whose tasks finish
   with some cancelled and none failed closes as `cancelled` (with one failed: `failed`).
 - **Retry** runs a cancelled task again: back to `pending`, not counted as a retry (it did not
@@ -179,11 +190,11 @@ its own token, `statusCancelled` (`--status-cancelled`, muted by default: see
 
 | Surface | |
 |---|---|
-| REST | `POST /tasks/:id/kill` `{ reason? }`, `POST /missions/:id/abort` `{ reason? }`, `POST /tasks/:id/retry` (failed or cancelled); `GET /tasks?status=cancelled` (slim rows carry `cancellation`) |
-| MCP | `polpo_task_kill` `{ id, reason?, confirm }` (→ `status: "cancelled"`), `polpo_mission_abort` `{ id, reason?, confirm }`, `polpo_task_retry` (failed or cancelled), `polpo_tasks_list { status: "cancelled" }`, `polpo_task_wait` (cancelled is settled); the task card shows who cancelled it and why |
-| Polpo's chat | `kill_task` / `abort_mission` with `reason`; `retry_task` on a cancelled task; `list_tasks status="cancelled"`; `get_task` says it was cancelled, never failed |
-| SDK | `client.killTask(id, { reason })`, `client.abortMission(id, { reason })`; types `TaskStatus` (`"cancelled"`), `TaskCancellation`, `Task.cancellation`, `TaskSlim.cancellation`, `PolpoStats.cancelled` |
-| React | `useTask(id).killTask(reason?)`, `useMission(id).abortMission(reason?)`, `useMissions().abortMission(id, reason?)` |
+| REST | `POST /tasks/:id/kill` `{ reason?, cascade? }` (→ `cascaded` / `waiting`), `POST /missions/:id/abort` `{ reason? }`, `POST /tasks/:id/retry` (failed or cancelled); `GET /tasks?status=cancelled` (slim rows carry `cancellation`) |
+| MCP | `polpo_task_kill` `{ id, reason?, cascade?, confirm }` (→ `status: "cancelled"`, `cascaded`, `waiting`), `polpo_mission_abort` `{ id, reason?, confirm }`, `polpo_task_retry` (failed or cancelled), `polpo_tasks_list { status: "cancelled" }`, `polpo_task_wait` (cancelled is settled); the task card shows who cancelled it and why |
+| Polpo's chat | `kill_task` (with `reason`, `cascade`; it says which tasks went with it) / `abort_mission` with `reason`; `retry_task` on a cancelled task; `list_tasks status="cancelled"`; `get_task` says it was cancelled, never failed |
+| SDK | `client.killTask(id, { reason, cascade })` (→ `TaskKillResult`), `client.abortMission(id, { reason })`; types `TaskStatus` (`"cancelled"`), `TaskCancellation`, `Task.cancellation`, `TaskSlim.cancellation`, `PolpoStats.cancelled` |
+| React | `useTask(id).killTask(reason?, { cascade? })`, `useMission(id).abortMission(reason?)`, `useMissions().abortMission(id, reason?)` |
 | Dashboard | task page: cancelled banner and Retry; Tasks page: Cancelled tab, column and badge; dashboard numbers as above |
 | CLI | `polpo task kill` cancels; `⊘ CANCELLED` in the task lists |
 

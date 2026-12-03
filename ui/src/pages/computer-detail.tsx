@@ -28,7 +28,7 @@ import { Activity, ArrowLeft, FolderOpen, HardDrive, Loader2, Monitor, Pencil, R
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ACTION_META, actionLabel } from "@/components/computers/computer-actions";
+import { ACTION_META, PRIMARY_ACTIONS, actionLabel } from "@/components/computers/computer-actions";
 import { ComputerConfirmDialog } from "@/components/computers/computer-confirm-dialog";
 import { ComputerDialog } from "@/components/computers/computer-dialog";
 import { EgressBadge } from "@/components/computers/egress-badge";
@@ -305,7 +305,8 @@ export function ComputerDetailPage() {
   if (tab === "terminal" && !terminalVisited) setTerminalVisited(true);
 
   const { busy, pending, setPending, run, confirm } = useComputerActions({
-    upsert: (c) => setComputer((cur) => (cur ? { ...cur, ...c } : cur)),
+    // live fields an answer leaves out are gone (a recovered computer is no longer broken)
+    upsert: (c) => setComputer((cur) => (cur ? { ...cur, ...c, broken: c.broken } : cur)),
     drop: () => navigate("/computers"),
     refresh: async (live?: boolean) => { await load(live); },
   });
@@ -363,7 +364,7 @@ export function ComputerDetailPage() {
             const Icon = ACTION_META[action].icon;
             const label = actionLabel(c, action);
             return (
-              <Button key={action} size="sm" variant={action === "start" || action === "recreate" ? "default" : "outline"} disabled={isBusy}
+              <Button key={action} size="sm" variant={PRIMARY_ACTIONS.has(action) ? "default" : "outline"} disabled={isBusy}
                 onClick={() => void run(c, action)} aria-label={`${label} ${c.name}`}>
                 {isBusy && action === actions[0] ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />} {label}
               </Button>
@@ -388,7 +389,15 @@ export function ComputerDetailPage() {
           <p className="text-muted-foreground">Recreate makes a new machine from its image (what the old one had is lost); or remove it from Polpo.</p>
         </div>
       )}
-      {c.lastError && c.status === "error" && <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{c.lastError}</p>}
+      {c.broken ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm" role="alert" data-testid="computer-broken">
+          <p className="font-medium text-destructive">Its machine cannot start any more (since {formatLastUsed(c.broken.at)}): {c.broken.reason}</p>
+          <p className="text-muted-foreground">
+            Tasks that run on it are paused, without spending retries. Recreate from image makes a new machine and discards the broken snapshot{c.broken.snapshotName ? ` (${c.broken.snapshotName})` : ""}:
+            its local disk and memory state are lost, its volumes are kept, and the paused tasks resume.
+          </p>
+        </div>
+      ) : c.lastError && c.status === "error" && <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{c.lastError}</p>}
       {c.notice && c.status !== "deleted" && <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-warning" data-testid="computer-notice">{c.notice}</p>}
       {c.snapshotState && c.snapshotState !== "active" && (
         <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-warning">

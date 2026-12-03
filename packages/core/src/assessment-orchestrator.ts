@@ -12,6 +12,8 @@ import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { TaskStore } from "./task-store.js";
 import type { Task, TaskResult, AssessmentResult, TaskExpectation, ReviewContext, ModelConfig } from "./types.js";
 import { setAssessment } from "./types.js";
+// via sandbox.js (which re-exports computers.js): loading computers.js first breaks that re-export
+import { computerBrokenOf } from "./sandbox.js";
 import { buildFixPrompt, buildRetryPrompt, buildSideEffectFixPrompt, buildSideEffectRetryPrompt, buildJudgePrompt, type JudgeVerdict, type JudgeCorrection } from "./assessment-prompts.js";
 import { looksLikeQuestion, classifyAsQuestion } from "./question-detector.js";
 import {
@@ -169,6 +171,14 @@ export class AssessmentOrchestrator {
     // Skip if already terminal
     if (isTerminalTaskStatus(task.status)) return;
 
+    // Its computer is broken (its machine cannot start any more): another run fails the same way
+    // at once, so no review and no retry spent. The task is paused until the computer is recovered.
+    const broken = result.exitCode !== 0 ? computerBrokenOf(`${result.stderr}\n${result.stdout}`) : undefined;
+    if (broken && (task.status === "in_progress" || task.status === "assigned" || task.status === "pending")) {
+      await this.pauseForBrokenComputer(taskId, task, result, broken);
+      return;
+    }
+
     this.ctx.emitter.emit("agent:finished", {
       taskId,
       agentName: task.assignTo,
@@ -197,6 +207,28 @@ export class AssessmentOrchestrator {
     }
 
     this.proceedToAssessment(taskId, task, result);
+  }
+
+  /**
+   * Pause a task whose run failed because its computer is broken: the record says why (shown on
+   * the task, `pause.computer`), the run's result is kept, no retry is counted. The computer's
+   * failure is announced (computer:changed, action "broken") for its page and notifications.
+   */
+  private async pauseForBrokenComputer(taskId: string, task: Task, result: TaskResult, broken: { id: string; reason: string }): Promise<void> {
+    const from = task.status;
+    const reason = `Computer "${broken.id}" is broken (${broken.reason}): no retry spent. Recover it (Computers → ${broken.id} → Recreate from image) and this task resumes`;
+    await this.ctx.registry.updateTask(taskId, {
+      result,
+      pause: { at: new Date().toISOString(), from, by: "Polpo", reason: reason.slice(0, 2_000), computer: broken },
+    });
+    try {
+      await this.ctx.registry.transition(taskId, "paused");
+    } catch {
+      await this.ctx.registry.unsafeSetStatus(taskId, "paused", "broken computer pause fallback");
+    }
+    this.ctx.emitter.emit("log", { level: "warn", message: `[${taskId}] Paused: ${reason}` });
+    this.ctx.emitter.emit("task:paused", { taskId, title: task.title, from, reason, pausedBy: "Polpo" });
+    this.ctx.emitter.emit("computer:changed", { id: broken.id, action: "broken", status: "error", error: broken.reason });
   }
 
   /**

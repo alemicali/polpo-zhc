@@ -212,6 +212,15 @@ describe("runner: Claude Code (fake CLI)", () => {
     expect(resumed.argv).toEqual(expect.arrayContaining(["--resume", "11111111-2222-3333-4444-555555555555"]));
   });
 
+  it("a continuation after an engine or computer change (fresh, from the runner) starts a new conversation with the task's prompt, never --resume", async () => {
+    const s = setup();
+    expect((await s.spawn().done).exitCode).toBe(0);
+    const h2 = s.spawn(s.task(), { continuation: { message: "continue please", directionIds: [], fresh: "the previous run was on harness:opencode, this one on cli:claude" } });
+    expect((await h2.done).exitCode).toBe(0);
+    const call = s.calls().filter((c) => c.argv?.[0] === "-p").pop();
+    expect(call.argv).not.toContain("--resume");
+  });
+
   it("steers the running turn through the input stream", async () => {
     const s = setup();
     const h = s.spawn(s.task("STEER me"));
