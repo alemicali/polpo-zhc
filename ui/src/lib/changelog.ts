@@ -32,6 +32,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-engines-connector-style",
+    date: "2026-12-03",
+    kind: "improved",
+    title: "Motori come i connettori, con i loghi ufficiali",
+    summary: "Impostazioni → Motori ora somiglia ai connettori: schede con i loghi ufficiali di harness, gateway e modello, uno stato chiaro e sotto-schede. Un profilo si legge al volo: «Codex sul piano ChatGPT con GPT-6.2 Sol».",
+    body: [
+      "- **Loghi ufficiali**: Anthropic, Claude, Claude Code, OpenAI (Codex), OpenCode, AWS e Amazon Bedrock, Vercel, Cloudflare e Workers AI, Google e Gemini, Moonshot AI e Kimi, DeepSeek, Z.ai (GLM), Mistral AI, Meta, xAI. Per Thinking Machines Lab, che non ha un logo vettoriale pubblico, le sue iniziali; per un fornitore sconosciuto un'icona generica.",
+      "- **Impostazioni → Motori a schede**: «Profili», «Gateway» e «Harness», ognuna con il suo numero, come nella pagina Connettori. Ogni profilo è una scheda con i loghi di harness, gateway e produttore del modello, la frase che li legge («OpenCode su Cloudflare Workers AI con GLM-5.3»), uno stato (Predefinito, Pronto, Chiave mancante, Budget raggiunto, Non può girare) e i pulsanti Modifica / Adotta. Anche i gateway hanno logo e stato (Collegato, Chiave mancante). Nella scheda Harness, Polpo, Claude Code, Codex, OpenCode e CLI con quanti profili li usano e «Nuovo profilo» già impostato.",
+      "- **Pagina dell'agente → Profili del motore**: «Usati da questo agente» e «Disponibili» sono sotto-schede con il numero, la prima aperta per prima; le schede dei profili hanno i loghi e la frase. «Gira ora» mostra i loghi di harness, gateway e modello e il nome del profilo solo se il motore è davvero quel profilo: altrimenti dice «Motore personalizzato» (quello dell'agente).",
+      "- **Ovunque**: i badge dei profili sui task, nelle missioni, nell'esecuzione e nelle liste agenti mostrano i loghi; i selettori del profilo (scheda Motore dell'agente, task, missione) e il compositore del profilo pure.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri Motori", to: "/config?section=engines" },
+  },
+  {
     id: "2026-12-03-agent-performance-profiles",
     date: "2026-12-03",
     kind: "improved",

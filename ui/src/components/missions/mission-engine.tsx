@@ -12,6 +12,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { HARNESS_LABELS, missionEngineSelections } from "@/lib/engines";
 import type { TaskEngineProfileOption } from "@/lib/task-engine";
 import { cn } from "@/lib/utils";
+import { profileLogos } from "@/lib/engine-logos";
+import { ProfileLogos } from "@/components/shared/engine-logo";
 
 const selectClass = "h-8 w-full min-w-0 rounded-md border bg-transparent px-2 text-xs";
 
@@ -40,6 +42,7 @@ export function MissionEngineButton({
   const [perAgent, setPerAgent] = useState<Record<string, string>>(saved.agentEngineProfiles);
   const [saving, setSaving] = useState(false);
   const allAgents = [...new Set([...agents, ...Object.keys(saved.agentEngineProfiles)])].sort();
+  const missionProfile = saved.engineProfile ? profiles.find((p) => p.id === saved.engineProfile) : undefined;
   const set = Object.keys(saved.agentEngineProfiles).length + (saved.engineProfile ? 1 : 0);
 
   const reset = () => { setMission(saved.engineProfile ?? ""); setPerAgent(saved.agentEngineProfiles); };
@@ -71,7 +74,7 @@ export function MissionEngineButton({
         <button type="button" aria-label="Mission engine"
           className={cn("flex items-center gap-1.5 rounded-control border border-border bg-card px-2.5 py-1 text-left text-small hover:bg-accent/30", className)}
           data-testid="mission-engine">
-          <Route className="h-3.5 w-3.5 text-muted-foreground" />
+          {missionProfile ? <ProfileLogos logos={profileLogos(missionProfile)} inline /> : <Route className="h-3.5 w-3.5 text-muted-foreground" />}
           <span className={cn("max-w-40 truncate", !saved.engineProfile && "text-muted-foreground")}>{saved.engineProfile ?? "Engine"}</span>
           {Object.keys(saved.agentEngineProfiles).length > 0 && <span className="text-caption text-muted-foreground">+{Object.keys(saved.agentEngineProfiles).length}</span>}
         </button>

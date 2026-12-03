@@ -251,29 +251,39 @@ way tasks do.
 
 ## Dashboard
 
-- **Settings → Engines** is profile-centric. One list of profiles, the default first: each card reads
-  as its composition, harness → gateway → model → params (effort, budget per run, loop guard,
-  provider options), then who uses it (agents, missions, open tasks, with links), its preferred
-  computers, its gateway's budget this month (levels, "new runs held") and the tasks waiting out a
-  rate limit (429) on it, and why it cannot run. "Make default" on a card changes the default
-  profile. **New profile** / **Edit** open a stepped composer: 1 harness, 2 gateway (an existing one,
-  or a new one created inline with only the key's vault reference), 3 model (the gateway's catalog,
-  or typed), 4 params and preferred computers; each step is checked with the server's rules
+- **Settings → Engines** is profile-centric and looks like the Connectors page: three tabs with
+  their counts, **Profiles** (the default), **Gateways** and **Harnesses**, and cards with the
+  official marks. A profile card shows the marks of its harness, its gateway and its model's maker
+  (from the model id: `deepseek/…`, `zai/…`, `moonshotai/…`, `gpt-…`, `claude-…`, `anthropic.…`,
+  `@cf/<maker>/…`), the sentence that reads them ("Codex on the ChatGPT plan with GPT-6.2 Sol"), a
+  status pill (Default, Ready, Key missing, Budget reached, Can't run) and its composition,
+  harness → gateway → model → params (effort, budget per run, loop guard, provider options), then
+  who uses it (agents, missions, open tasks, with links), its preferred computers, its gateway's
+  budget this month (levels, "new runs held") and the tasks waiting out a rate limit (429) on it,
+  and why it cannot run. The default comes first; "Make default" on a card changes it. **New
+  profile** / **Edit** open a stepped composer: 1 harness, 2 gateway (an existing one, or a new one
+  created inline with only the key's vault reference), 3 model (the gateway's catalog, or typed),
+  4 params and preferred computers; each step is checked with the server's rules
   (`engineCompatibilityProblem`: the harness × gateway matrix and the gateway's models), and editing
-  shows the profile's version and change history. **Gateways** sit below, collapsible (a summary of
-  missing keys and held gateways when closed): kind, endpoint, the key's vault entry and its status
-  with a link to add it (keys are never typed here), models, billing (metered / subscription),
-  budget levels and spend, and "Used by N profiles", which filters the profile list. Derived
-  gateways are labelled (env, OAuth, legacy custom provider). Then the change history and the
-  migrations (a dry run shows the plan, then Apply after a confirmation). Derived entries are
+  shows the profile's version and change history. The **Gateways** tab (a summary of missing keys
+  and held gateways): each gateway's mark and status, kind, endpoint, the key's vault entry and its
+  status with a link to add it (keys are never typed here), models, billing (metered /
+  subscription), budget levels and spend, and "Used by N profiles", which opens the Profiles tab
+  filtered to it. Derived gateways are labelled (env, OAuth, legacy custom provider). The
+  **Harnesses** tab: Polpo, Claude Code, Codex, OpenCode and the CLI, how many profiles run on each,
+  a new profile on it and a link to Settings → Harnesses. Below the tabs, the change history and
+  the migrations (a dry run shows the plan, then Apply after a confirmation). Derived entries are
   read-only; Adopt creates a settings copy. On phones: one column, a card shows its name and
   composition, the rest on tap.
+- **Agent → Engine profiles**: what it runs on now (marks, harness, gateway, model, effort, the
+  trace), named after its profile only when the resolution has one, else "Custom engine"; then
+  "Used by this agent" and "Also available" as sub-tabs with their counts.
 - **Agent → Computer → Engine**: a profile picker ("own engine" or a profile); with a profile the
   agent's own engine fields are shown as not in use. Disabled agents carry a badge.
 - **Task engine control** (task page, mission task cards, playbooks): a profile next to effort and
   model, and a profile for the next run only.
 - **Mission → Engine**: the mission's default profile and a profile per agent.
-- **Profile badge** wherever an agent appears with its engine: task rows and cards, the task page,
+- **Profile badge** (with the marks of its harness, gateway and model maker) wherever an agent appears with its engine: task rows and cards, the task page,
   mission task nodes, agent lists and the org chart, the agent page; the run card shows the profile
   (with its version), the gateway and the selection trace level by level.
 - **Costs**: tabs by profile and by gateway; gateway budgets under Budgets.

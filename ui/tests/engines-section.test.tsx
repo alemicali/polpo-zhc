@@ -110,6 +110,11 @@ afterEach(async () => {
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); });
 const q = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel);
 const click = async (el: Element | null | undefined) => { await act(async () => { (el as HTMLElement).click(); }); await flush(); };
+/** Radix tabs switch on mousedown (as on the Connectors page tests). */
+const openTab = async (tab: string) => {
+  await act(async () => { q(`[data-testid="engine-tab-${tab}"]`)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); });
+  await flush();
+};
 const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === text);
 async function render() {
   await act(async () => root.render(<MemoryRouter><EnginesSection /></MemoryRouter>));
@@ -167,11 +172,45 @@ describe("Settings → Engines", () => {
     expect(q('[data-testid="engine-profile-polpo"] [data-testid="engine-rate-limits"]')).toBeNull();
   });
 
-  test("gateways: collapsed with a summary; open: kind, billing, models, key status with a link to the owner's vault entry when missing, budget levels, held runs, derived labelled", async () => {
+  test("tabs like the connectors': Profiles (default), Gateways and Harnesses, with their counts", async () => {
     await render();
-    expect(q('[data-testid="engine-gateway-chatgpt-nina"]')).toBeNull();
+    expect(q('[data-testid="engine-tab-profiles"]')!.textContent).toBe("Profiles (3)");
+    expect(q('[data-testid="engine-tab-profiles"]')!.getAttribute("aria-selected")).toBe("true");
+    expect(q('[data-testid="engine-tab-gateways"]')!.textContent).toBe(" Gateways (3)");
+    expect(q('[data-testid="engine-tab-harnesses"]')!.textContent).toBe("Harnesses (5)");
+    expect(q('[data-testid="engine-gateways"]')!.getAttribute("data-state")).toBe("inactive");
+    await openTab("harnesses");
+    expect(q('[data-testid="engine-harnesses"]')!.getAttribute("data-state")).toBe("active");
+    const codex = q('[data-testid="engine-harness-codex"]')!;
+    expect(codex.querySelector('[data-testid="engine-logo-tile"]')!.getAttribute("data-logo")).toBe("openai");
+    expect(codex.textContent).toContain("1 profile");
+    expect(q('[data-testid="engine-harness-claude-code"]')!.textContent).toContain("No profile");
+    await click(q('[data-testid="engine-harness-new-opencode"]'));
+    expect(q('button[aria-label="Harness OpenCode"]')!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  test("profile cards read at a glance: the marks of harness, gateway and model maker, the sentence, a status pill", async () => {
+    await render();
+    const sol = q('[data-testid="engine-profile-nina-sol"]')!;
+    const marks = sol.querySelector('[data-testid="profile-logos"]')!;
+    expect(marks.getAttribute("aria-label")).toBe("Codex on the ChatGPT plan with GPT-6.2 Sol");
+    expect(sol.querySelector('[data-testid="engine-profile-sentence"]')!.textContent).toBe("Codex on the ChatGPT plan with GPT-6.2 Sol");
+    expect([...marks.querySelectorAll('[data-testid="engine-logo-tile"]')].map((t) => t.getAttribute("data-logo"))).toEqual(["openai", "openai"]);
+    expect(sol.querySelector('[data-slot="status-pill"]')!.textContent).toBe("Ready");
+    expect(q('[data-testid="engine-profile-cf-ink"] [data-slot="status-pill"]')!.textContent).toBe("Can't run");
+    expect(q('[data-testid="engine-profile-polpo"] [data-slot="status-pill"]')!.textContent).toBe("Default");
+    expect(q('[data-testid="engine-profile-polpo"] [data-testid="engine-profile-sentence"]')!.textContent).toBe("Polpo with its default model");
+    // the gateways' cards carry their marks too
+    expect(q('[data-testid="engine-gateway-anthropic-api"] [data-testid="engine-logo-tile"]')!.getAttribute("data-logo")).toBe("anthropic");
+    expect(q('[data-testid="engine-gateway-anthropic-api"] [data-slot="status-pill"]')!.textContent).toBe("Key missing");
+    expect(q('[data-testid="engine-gateway-chatgpt-nina"] [data-slot="status-pill"]')!.textContent).toBe("Connected");
+  });
+
+  test("gateways: a tab with a summary: kind, billing, models, key status with a link to the owner's vault entry when missing, budget levels, held runs, derived labelled", async () => {
+    await render();
     expect(q('[data-testid="engine-gateways-summary"]')!.textContent).toBe("31 key missing1 holding new runs");
-    await click(q('[data-testid="engine-gateways-toggle"]'));
+    await openTab("gateways");
+    expect(q('[data-testid="engine-gateways"]')!.getAttribute("data-state")).toBe("active");
     expect(q('[data-testid="engine-gateway-chatgpt-nina"] [data-testid="engine-gateway-billing"]')!.textContent).toBe("subscription");
     expect(q('[data-testid="engine-gateway-chatgpt-nina"] [data-testid="engine-gateway-models"]')!.textContent).toContain("gpt-6.2");
     expect(q('[data-testid="engine-gateway-anthropic-api"] [data-testid="engine-gateway-billing"]')!.textContent).toBe("metered");
@@ -241,12 +280,13 @@ describe("Settings → Engines", () => {
     expect(state.calls.some((c) => c.fn === "migrateCloneAgents" && (c.args[0] as { dryRun: boolean }).dryRun === false)).toBe(false);
   });
 
-  test("gateway filter: 'used by N profiles' narrows the profile list; Show all clears it", async () => {
+  test("gateway filter: 'used by N profiles' opens the Profiles tab narrowed to it; Show all clears it", async () => {
     await render();
-    await click(q('[data-testid="engine-gateways-toggle"]'));
+    await openTab("gateways");
     expect(q('[data-testid="engine-gateway-filter-chatgpt-nina"]')!.textContent).toBe("Used by 1 profile");
     expect(q<HTMLButtonElement>('[data-testid="engine-gateway-filter-anthropic-api"]')!.disabled).toBe(true);
     await click(q('[data-testid="engine-gateway-filter-chatgpt-nina"]'));
+    expect(q('[data-testid="engine-tab-profiles"]')!.getAttribute("aria-selected")).toBe("true");
     expect(q('[data-testid="engine-profile-filter"]')!.textContent).toContain("Profiles on gateway ChatGPT (Nina)(1 of 3)");
     expect(q('[data-testid="engine-profile-nina-sol"]')).not.toBeNull();
     expect(q('[data-testid="engine-profile-polpo"]')).toBeNull();

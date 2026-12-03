@@ -25,6 +25,8 @@ import {
   ENGINE_EFFORTS, ENGINE_HARNESSES, GATEWAY_KIND_LABELS, HARNESS_HINTS, HARNESS_LABELS, compositionProblem, derivedGatewayLabel, gatewayBilling, gatewayFormFrom,
   gatewayFromForm, gatewayModelCatalog, harnessTakes, profileFormFrom, profileFromForm, suggestProfileId, type ComposerParam, type GatewayForm, type ProfileForm,
 } from "@/lib/engines";
+import { gatewayLogo, harnessLogo, profileLogos } from "@/lib/engine-logos";
+import { EngineLogoGlyph, ProfileLogos } from "@/components/shared/engine-logo";
 import { effortLabel } from "@/lib/task-engine";
 import { cn } from "@/lib/utils";
 import { GatewayFields } from "./engine-gateway-dialog";
@@ -188,6 +190,7 @@ export function EngineProfileComposer({
         </ol>
 
         <p className="flex flex-wrap items-center gap-1 rounded-md bg-muted/50 px-2 py-1.5 text-xs" data-testid="composer-summary">
+          <ProfileLogos inline logos={profileLogos({ harness: form.harness, ...(form.model.trim() ? { model: form.model.trim() } : {}) }, gateway)} className="mr-1" />
           <span className="font-medium">{HARNESS_LABELS[form.harness]}</span>
           <ArrowRight className="h-3 w-3 text-muted-foreground" />
           <span className={cn(!gatewayId && "text-muted-foreground")}>{gatewayId ? (gateway?.label ?? gatewayId) : newGateway ? "new gateway" : form.harness === "polpo" ? "by the model's provider" : "no gateway"}</span>
@@ -201,7 +204,7 @@ export function EngineProfileComposer({
             <div className="grid gap-2 sm:grid-cols-2" data-testid="composer-harnesses">
               {ENGINE_HARNESSES.map((h) => (
                 <OptionCard key={h} selected={form.harness === h} onClick={() => set({ harness: h })} label={`Harness ${HARNESS_LABELS[h]}`}>
-                  <span className="font-medium">{HARNESS_LABELS[h]}</span>
+                  <span className="flex items-center gap-1.5 font-medium"><EngineLogoGlyph logo={harnessLogo(h)} size="md" decorative />{HARNESS_LABELS[h]}</span>
                   <span className="block text-muted-foreground">{HARNESS_HINTS[h]}</span>
                 </OptionCard>
               ))}
@@ -226,6 +229,7 @@ export function EngineProfileComposer({
                   return (
                     <OptionCard key={g.id} selected={form.gateway === g.id} disabled={!!why} onClick={() => set({ gateway: g.id })} label={`Gateway ${g.id}`} testId={`composer-gateway-${g.id}`}>
                       <span className="flex flex-wrap items-center gap-1.5">
+                        <EngineLogoGlyph logo={gatewayLogo(g)} size="md" decorative />
                         <span className="font-medium">{g.label ?? g.id}</span>
                         <Badge variant="outline" className="text-micro font-normal">{GATEWAY_KIND_LABELS[g.kind] ?? g.kind}</Badge>
                         <Badge variant="outline" className="text-micro font-normal text-muted-foreground">{gatewayBilling(g)}</Badge>
