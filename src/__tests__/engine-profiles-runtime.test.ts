@@ -129,6 +129,22 @@ describe("cascade at run time", () => {
     const r = resolveRunEngine({ catalog: c, agent: nina, mission: { engineProfile: "nina-sol" }, task: { engineOverride: { effort: "low" } } });
     expect(r.agent.engine).toEqual({ harness: "codex", effort: "low" });
     expect(r.resolved.trace.map((t) => t.level)).toEqual(["instance", "agent", "mission", "task"]);
+    // only the effort changed: still the mission's profile, in the resolution and the snapshot
+    expect(r.resolved.profile).toBe("nina-sol");
+    expect(r.snapshot).toMatchObject({ profile: "nina-sol", profileInfo: { id: "nina-sol" } });
+  });
+
+  it("an agent engine with no profile over the instance's profile: no stale profile in the resolution or the snapshot", () => {
+    // the instance level names "polpo"; the agent picks OpenCode, a gateway and a model without a profile
+    const kimi = { name: "kimi", role: "Coder", engineProfile: { harness: "opencode", gateway: "cf-workers-ai", model: "@cf/zai-org/glm-5.3", params: { effort: "high" } } } as AgentConfig;
+    const r = resolveRunEngine({ catalog: c, agent: kimi });
+    expect(r.profileDriven).toBe(true);
+    expect(r.resolved.trace[0]).toMatchObject({ level: "instance", profile: "polpo" });
+    expect(r.resolved).toMatchObject({ harness: "opencode", gateway: "cf-workers-ai", model: "@cf/zai-org/glm-5.3" });
+    expect(r.resolved.profile).toBeUndefined();
+    expect(r.snapshot.profile).toBeUndefined();
+    expect(r.snapshot.profileInfo).toBeUndefined();
+    expect(r.agent.engine).toMatchObject({ harness: "opencode" });
   });
 
   it("mission per-agent wins over the mission default; a task profile resets both", () => {
@@ -262,6 +278,19 @@ describe("spawnForTask with profiles", () => {
     expect(t.engineOverride).toEqual({ profile: "deepseek-flash" });
     // the preferred computer
     expect(r.spawned[0].sandbox.computer?.id).toBe("studio");
+  });
+
+  it("a custom agent engine records no profile on the run (no stale instance profile)", async () => {
+    const kimi = { name: "kimi", role: "Coder", engineProfile: { harness: "opencode", gateway: "cf-workers-ai", model: "@cf/zai-org/glm-5.3" } } as AgentConfig;
+    const t = task({ assignTo: "kimi" });
+    const r = runner(t, kimi);
+    await r.runner.spawnForTask(t);
+    expect(r.spawned[0].agent.engine).toMatchObject({ harness: "opencode" });
+    expect(t.runs[0]).toMatchObject({ engine: "opencode", gateway: { id: "cf-workers-ai" } });
+    expect(t.runs[0].profile).toBeUndefined();
+    expect(t.runs[0].engineSnapshot.profile).toBeUndefined();
+    expect(t.runs[0].engineSnapshot.profileInfo).toBeUndefined();
+    expect(t.runs[0].selectionTrace[0]).toMatchObject({ level: "instance", profile: "polpo" });
   });
 
   it("a mission's per-agent profile reaches the run", async () => {

@@ -111,6 +111,14 @@ describe("MCP engine tools over /engines", () => {
     expect(r.content[0].text).toMatch(/v1 create/);
     r = await call("polpo_engine_resolve", { agent: "nina" });
     expect(r.structuredContent).toMatchObject({ profileDriven: true, resolved: { harness: "opencode", profile: "glm", gateway: "cf" } });
+    // the next run with another model: a custom engine, not glm any more (the trace still names it)
+    r = await call("polpo_engine_resolve", { agent: "nina", run: { model: "@cf/moonshot/kimi-k3" } });
+    expect((r.structuredContent as any).resolved.profile).toBeUndefined();
+    expect(r.content[0].text).toMatch(/custom engine, no profile/);
+    expect(r.content[0].text).toMatch(/- agent: profile glm/);
+    // only the effort: still glm
+    r = await call("polpo_engine_resolve", { agent: "nina", run: { params: { effort: "low" } } });
+    expect(r.structuredContent).toMatchObject({ resolved: { profile: "glm" } });
     r = await call("polpo_engine_delete", { kind: "profile", id: "glm" });
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toMatch(/confirm: true/);

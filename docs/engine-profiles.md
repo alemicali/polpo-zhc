@@ -98,6 +98,15 @@ resets everything chosen above it** to that profile, then applies its own overri
 fields merge over what is there — the common case being the same profile with another effort
 (`params` merge shallowly; `providerOptions` and `args` are replaced, never merged).
 
+The **resolved profile** (`resolved.profile`, the run's `profile` and `engineSnapshot.profile`) is
+the last profile named, as long as no later level that names no profile changes the harness, the
+gateway or the model to a different value. Such a level makes a custom engine: the resolved profile
+is absent (no badge, `(no profile)` in costs by profile) and the trace still shows the profile it
+started from. Overrides that keep the harness, gateway and model (effort, other params, computers)
+keep the profile. Example: the instance names `polpo` and an agent's `engineProfile` is
+`{ harness: "opencode", gateway: "ai-gateway-vercel-sh", model: "zai/glm-5.3" }` — that agent
+resolves to no profile, not `polpo`.
+
 Behaviour is preserved: a run whose cascade names no profile (no `agent.engineProfile`, no mission
 selection, no task / run profile, no default for a bare agent) runs its agent configuration exactly
 as before, including a task's `effort` / `model` override. A golden test checks that a live-shaped

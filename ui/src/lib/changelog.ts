@@ -46,6 +46,19 @@ export const CHANGELOG: ChangelogEntry[] = [
     cta: { label: "Apri gli agenti", to: "/agents" },
   },
   {
+    id: "2026-12-03-engine-stale-profile",
+    date: "2026-12-03",
+    kind: "fixed",
+    title: "Motori: niente più profilo sbagliato quando un livello cambia il motore",
+    summary: "Se un agente sceglie un suo motore (harness, gateway o modello diversi) senza nominare un profilo, non risulta più con il profilo dell'istanza: badge, esecuzioni e costi per profilo mostrano il motore vero.",
+    body: [
+      "- **Il caso visto**: l'istanza usa il profilo «polpo», l'agente kimi gira su OpenCode con un suo gateway e un suo modello senza profilo. Prima risultava «polpo» ovunque (risoluzione del motore, esecuzioni, badge dei task, costi per profilo) anche se girava su OpenCode. Ora non ha profilo: è un motore personalizzato.",
+      "- **Stesso profilo, effort diverso**: se un livello cambia solo l'effort o altri parametri (o i computer preferiti), il profilo resta quello. Un livello che nomina un profilo continua a ripartire da quel profilo.",
+      "- **La traccia non cambia**: il dettaglio livello per livello mostra ancora da quale profilo si era partiti.",
+      "- **Pagina del task**: il badge del profilo non mostra più quello del task o dell'agente se l'ultima esecuzione è girata su un motore personalizzato.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-03-broken-computers-kill-cascade",
     date: "2026-12-03",
     kind: "fixed",
