@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 import { PolpoProvider } from "@polpo-ai/react";
+import { EngineIndexProvider } from "@/components/shared/engine-index";
 import { AppLayout } from "@/components/layout/app-layout";
 import { Loader2 } from "lucide-react";
 import { config } from "@/lib/config";
@@ -178,9 +179,11 @@ function AuthenticatedApp() {
       baseUrl={config.baseUrl}
       apiKey={config.apiKey}
     >
-      <ChatProvider>
-        <AppLayout />
-      </ChatProvider>
+      <EngineIndexProvider>
+        <ChatProvider>
+          <AppLayout />
+        </ChatProvider>
+      </EngineIndexProvider>
     </PolpoProvider>
   );
 }

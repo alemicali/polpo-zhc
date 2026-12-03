@@ -22,16 +22,19 @@ const ENGINES = vi.hoisted(() => ({
   warnings: [],
 }));
 
+/** The agent runs profile kimi-sol, named at the agent level (the step that set the harness). */
+const PROFILE_RESOLUTION = {
+  profileDriven: true,
+  resolved: {
+    harness: "opencode", profile: "kimi-sol", gateway: "gw-kimi", model: "kimi-sol", params: { effort: "high" }, warnings: [],
+    trace: [{ level: "agent", profile: "kimi-sol", fields: ["profile", "harness", "gateway", "model", "params.effort"] }],
+  },
+  snapshot: {},
+};
+const RESOLUTION = vi.hoisted(() => ({ value: undefined as unknown }));
 vi.mock("@polpo-ai/react", () => ({
   useEngines: () => ({ engines: ENGINES, isLoading: false, error: null, refetch: async () => undefined }),
-  useEngineResolution: () => ({
-    resolution: {
-      profileDriven: true,
-      resolved: { harness: "opencode", profile: "kimi-sol", gateway: "gw-kimi", model: "kimi-sol", params: { effort: "high" }, trace: [{ level: "agent", profile: "kimi-sol", fields: ["profile"] }], warnings: [] },
-      snapshot: {},
-    },
-    isLoading: false, error: null, refetch: async () => undefined,
-  }),
+  useEngineResolution: () => ({ resolution: RESOLUTION.value, isLoading: false, error: null, refetch: async () => undefined }),
   usePolpo: () => ({ client: { resolveEngine } }),
 }));
 vi.mock("../src/lib/harnesses-api", () => ({ harnessesApi: { setEngineProfile } }));
@@ -41,6 +44,7 @@ vi.mock("../src/components/agents/agent-detail-context", () => ({ useAgentDetail
 
 import { AgentPerformanceView, AgentPerformanceSummary } from "../src/components/agents/agent-performance";
 import { AgentProfilesTab, agentProfileRows } from "../src/components/agents/agent-profiles-tab";
+import { effectiveProfile } from "../src/lib/engines";
 import { outcomeCounts, outcomeSlices, weeklyTrend, taskAverages, formatTaskDuration } from "../src/lib/agent-performance";
 
 const now = new Date();
@@ -68,6 +72,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  RESOLUTION.value = PROFILE_RESOLUTION;
   resolveEngine.mockReset();
   resolveEngine.mockImplementation(async ({ run }: { run: { profile: string } }) => (
     run.profile === "kimi-broken"
@@ -176,5 +181,61 @@ describe("agent engine profiles", () => {
     await flush();
     expect(setEngineProfile).toHaveBeenCalledWith("kimi", "kimi-k3");
     expect(container.querySelector('a[href="/config?section=engines"]')).not.toBeNull();
+  });
+
+  test("used / available are sub-tabs with their counts, the used one first; cards carry the profile's marks", async () => {
+    ctx.value = { state: { agent, sortedTasks: TASKS }, actions: { refetch: async () => undefined }, meta: { agentName: "kimi" } };
+    await render(<AgentProfilesTab />);
+    const used = q('[data-testid="agent-profiles-tab-related"]')!;
+    const others = q('[data-testid="agent-profiles-tab-others"]')!;
+    expect(used.textContent).toBe("Used by this agent (2)");
+    expect(others.textContent).toBe("Also available (2)");
+    expect(used.getAttribute("aria-selected")).toBe("true");
+    expect(q('[data-testid="agent-profiles-others"]')!.closest('[role="tabpanel"]')!.getAttribute("data-state")).toBe("inactive");
+    await act(async () => { others.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); });
+    await flush();
+    expect(others.getAttribute("aria-selected")).toBe("true");
+    expect(q('[data-testid="agent-profiles-others"]')!.closest('[role="tabpanel"]')!.getAttribute("data-state")).toBe("active");
+    // OpenCode through the Vercel AI Gateway with a Kimi model
+    const marks = q('[data-testid="agent-profile-kimi-sol"] [data-testid="profile-logos"]')!;
+    expect([...marks.querySelectorAll('[data-testid="engine-logo-tile"]')].map((t) => t.getAttribute("data-logo"))).toEqual(["opencode", "vercel", "kimi"]);
+    expect(q('[data-testid="agent-profile-sentence-kimi-sol"]')!.textContent).toBe("OpenCode on Vercel AI Gateway with Kimi Sol");
+    expect(q('[data-testid="agent-current-name"]')!.textContent).toBe("kimi-sol");
+  });
+
+  test("runs now: a profile named only above the level that set the harness is not shown as in use", async () => {
+    // the instance default "polpo" is the last profile NAMED, but the agent level replaced harness, gateway and model
+    RESOLUTION.value = {
+      profileDriven: true,
+      resolved: {
+        harness: "opencode", profile: "polpo", gateway: "gw-kimi", model: "moonshotai/kimi-k3.1", params: {}, warnings: [],
+        trace: [
+          { level: "instance", profile: "polpo", fields: ["profile", "harness"] },
+          { level: "agent", fields: ["harness", "gateway", "model"] },
+        ],
+      },
+      snapshot: {},
+    };
+    ctx.value = { state: { agent: { name: "kimi" }, sortedTasks: [] }, actions: { refetch: async () => undefined }, meta: { agentName: "kimi" } };
+    await render(<AgentProfilesTab />);
+    expect(q('[data-testid="agent-current-name"]')!.textContent).toBe("Custom engine");
+    expect(q('[data-testid="agent-current-source"]')!.textContent).toContain("Custom: the agent's own engine");
+    expect(q('[data-testid="agent-current-source"]')!.textContent).not.toContain("polpo");
+    expect(q('[data-testid="agent-current-harness"]')!.textContent).toBe("OpenCode");
+    expect(q('[data-testid="agent-current-gateway"]')!.textContent).toBe("AI Gateway");
+    expect(q('[data-testid="agent-current-sentence"]')!.textContent).toBe("OpenCode on Vercel AI Gateway with Kimi K3.1");
+    const marks = q('[data-testid="agent-current-engine"] [data-testid="profile-logos"]')!;
+    expect([...marks.querySelectorAll('[data-testid="engine-logo-tile"]')].map((t) => t.getAttribute("data-logo"))).toEqual(["opencode", "vercel", "moonshot"]);
+    // and no profile card says "In use now"
+    expect(container.textContent).not.toContain("In use now");
+  });
+
+  test("effectiveProfile: the profile counts only if the step that set the harness named it", () => {
+    expect(effectiveProfile({ profile: "polpo", trace: [{ level: "instance", profile: "polpo", fields: ["profile", "harness"] }, { level: "agent", fields: ["harness", "model"] }] }))
+      .toEqual({ profile: null, overrides: [] });
+    expect(effectiveProfile({ profile: "nina-sol", trace: [{ level: "agent", profile: "nina-sol", fields: ["profile", "harness", "model"] }, { level: "task", fields: ["params.effort"] }] }))
+      .toEqual({ profile: "nina-sol", overrides: ["task"] });
+    expect(effectiveProfile({ profile: "x", trace: [] })).toEqual({ profile: null, overrides: [] });
+    expect(effectiveProfile(undefined)).toEqual({ profile: null, overrides: [] });
   });
 });

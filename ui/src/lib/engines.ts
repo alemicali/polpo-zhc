@@ -7,6 +7,7 @@
  */
 import { formatDistanceToNow } from "date-fns";
 import { ENGINE_PARAMS_FOR, engineCompatibilityProblem } from "@polpo-ai/core/engine-profiles";
+import { profileLogos, type ProfileLogos } from "@/lib/engine-logos";
 import type {
   EngineEffort, EngineHarness, EngineProfile, EngineSelection, GatewayBudgetLevel, GatewayView, ModelGateway, ModelGatewayKind, ProfileView,
 } from "@polpo-ai/react";
@@ -345,17 +346,22 @@ export interface ProfileBadgeInfo {
   /** The gateway's label (else its id). */
   gatewayLabel?: string;
   model?: string;
+  /** Its marks (harness, gateway, model maker) and the sentence that reads them. */
+  logos?: ProfileLogos;
 }
 
-/** The badge info of a profile from the engines view (its gateway's label when known). */
+type BadgeGateway = { id: string; label?: string; kind?: string; provider?: string; baseUrl?: string; cli?: { cli?: string } | null };
+
+/** The badge info of a profile from the engines view (its gateway's label and marks when known). */
 export function profileBadgeInfo(
   id: string | undefined,
-  engines: { profiles: ReadonlyArray<{ id: string; label?: string; harness: string; gateway?: string; model?: string }>; gateways: ReadonlyArray<{ id: string; label?: string }> } | undefined,
+  engines: { profiles: ReadonlyArray<{ id: string; label?: string; harness: string; gateway?: string; model?: string }>; gateways: ReadonlyArray<BadgeGateway> } | null | undefined,
 ): ProfileBadgeInfo | undefined {
   const p = id ? engines?.profiles.find((x) => x.id === id) : undefined;
   if (!p) return undefined;
   const gw = p.gateway ? engines?.gateways.find((g) => g.id === p.gateway) : undefined;
-  return { ...(p.label ? { label: p.label } : {}), harness: p.harness, ...(p.gateway ? { gateway: p.gateway } : {}), ...(gw?.label ? { gatewayLabel: gw.label } : {}), ...(p.model ? { model: p.model } : {}) };
+  const logos = profileLogos(p, gw?.kind ? { ...gw, kind: gw.kind } : undefined);
+  return { ...(p.label ? { label: p.label } : {}), harness: p.harness, ...(p.gateway ? { gateway: p.gateway } : {}), ...(gw?.label ? { gatewayLabel: gw.label } : {}), ...(p.model ? { model: p.model } : {}), logos };
 }
 
 // ── Composition (Settings → Engines: harness → gateway → model → params) ──
@@ -451,4 +457,27 @@ export function rateLimitWaitsByProfile(tasks: ReadonlyArray<{
     out.set(profile, list);
   }
   return out;
+}
+
+// ── What a resolved engine comes from ──
+
+/**
+ * The profile a resolved engine really runs (null: a custom engine — the agent's own, or levels that
+ * set harness / gateway / model without naming a profile). `resolved.profile` alone is the last
+ * profile NAMED in the cascade (e.g. the instance's "polpo"), even when a later level replaced its
+ * harness: so the profile counts only if the step that set the harness named it. `overrides`: the
+ * later levels that changed something on top of that profile.
+ */
+export function effectiveProfile(resolved: {
+  profile?: string;
+  trace?: ReadonlyArray<{ level: string; profile?: string; fields: string[] }>;
+} | null | undefined): { profile: string | null; overrides: string[] } {
+  const trace = resolved?.trace ?? [];
+  let at = -1;
+  // a step naming a profile resets the harness to the profile's (every profile has one)
+  for (let i = trace.length - 1; i >= 0; i--) if (trace[i]!.fields.includes("harness") || trace[i]!.profile) { at = i; break; }
+  const step = at >= 0 ? trace[at] : undefined;
+  if (!step?.profile) return { profile: null, overrides: [] };
+  const overrides = trace.slice(at + 1).filter((s) => !s.profile && s.fields.length).map((s) => TRACE_LEVEL_LABELS[s.level] ?? s.level);
+  return { profile: step.profile, overrides: [...new Set(overrides)] };
 }

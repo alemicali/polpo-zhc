@@ -40,7 +40,8 @@ import {
 import { CliSignInDialog } from "@/components/config/cli-accounts-section";
 import { EngineFields } from "./engine-fields";
 import { useAgentDetail } from "./agent-detail-context";
-import { agentProfileId, profileSummary } from "@/lib/engines";
+import { agentProfileId, profileBadgeInfo, profileSummary } from "@/lib/engines";
+import { ProfileLogos } from "@/components/shared/engine-logo";
 import { cn } from "@/lib/utils";
 
 const selectClass = "h-8 min-w-0 rounded-md border bg-transparent px-2 text-xs";
@@ -74,6 +75,8 @@ export function AgentEngineCard() {
 
   // always something to choose: Polpo's engine or an external worker (plus the harnesses, CLIs and profiles set up)
   const profiles = engines?.profiles ?? [];
+  // the chosen profile's marks (harness, gateway, model maker) next to the picker
+  const draftLogos = profileBadgeInfo(profileDraft, engines)?.logos;
   if (!overview) return null;
   const disabled = !!(agent as { disabled?: boolean }).disabled;
   const selection = (agent as { engineProfile?: unknown }).engineProfile;
@@ -127,7 +130,7 @@ export function AgentEngineCard() {
         {(profiles.length > 0 || profileId) && (
           <div className="space-y-1" data-testid="agent-engine-profile">
             <div className="flex flex-wrap items-center gap-2">
-              <Route className="h-3.5 w-3.5 text-muted-foreground" />
+              {draftLogos ? <ProfileLogos logos={draftLogos} inline /> : <Route className="h-3.5 w-3.5 text-muted-foreground" />}
               <select className={cn(selectClass, "max-w-full")} value={profileDraft} onChange={(e) => setProfileDraft(e.target.value)} aria-label="Engine profile">
                 <option value="">Own engine (no profile)</option>
                 {profileId && !profiles.some((p) => p.id === profileId) && <option value={profileId}>{profileId}</option>}

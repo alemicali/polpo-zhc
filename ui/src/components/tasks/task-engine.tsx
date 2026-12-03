@@ -26,6 +26,8 @@ import {
   taskEngineKind, withEngineField, withRunProfile, type TaskEngineAgent, type TaskEngineOverrideValue, type TaskEngineProfileOption,
 } from "@/lib/task-engine";
 import { HARNESS_LABELS } from "@/lib/engines";
+import { profileLogos } from "@/lib/engine-logos";
+import { ProfileLogos } from "@/components/shared/engine-logo";
 
 const profileOptionText = (p: TaskEngineProfileOption) =>
   `${p.label ?? p.id} · ${[HARNESS_LABELS[p.harness as keyof typeof HARNESS_LABELS] ?? p.harness, p.gateway, p.model].filter(Boolean).join(" · ")}`;
@@ -128,7 +130,7 @@ export function TaskEngineControl({
           <SelectContent>
             <SelectItem value={AS_AGENT}>Profile: inherit</SelectItem>
             {o?.profile && !profiles?.some((p) => p.id === o.profile) && <SelectItem value={o.profile}>{`Profile: ${o.profile}`}</SelectItem>}
-            {(profiles ?? []).map((p) => <SelectItem key={p.id} value={p.id}>{`Profile: ${profileOptionText(p)}`}</SelectItem>)}
+            {(profiles ?? []).map((p) => <SelectItem key={p.id} value={p.id}><ProfileLogos logos={profileLogos(p)} inline size="sm" className="mr-1 align-middle" />{`Profile: ${profileOptionText(p)}`}</SelectItem>)}
           </SelectContent>
         </Select>
       ) : null}
@@ -141,7 +143,7 @@ export function TaskEngineControl({
           <SelectContent>
             <SelectItem value={AS_AGENT}>Next run: as the others</SelectItem>
             {o?.run?.profile && !profiles?.some((p) => p.id === o.run?.profile) && <SelectItem value={o.run.profile}>{`Next run only: ${o.run.profile}`}</SelectItem>}
-            {(profiles ?? []).map((p) => <SelectItem key={p.id} value={p.id}>{`Next run only: ${p.label ?? p.id}`}</SelectItem>)}
+            {(profiles ?? []).map((p) => <SelectItem key={p.id} value={p.id}><ProfileLogos logos={profileLogos(p)} inline size="sm" className="mr-1 align-middle" />{`Next run only: ${p.label ?? p.id}`}</SelectItem>)}
           </SelectContent>
         </Select>
       ) : null}
