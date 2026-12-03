@@ -32,6 +32,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-tailscaled-stray-port",
+    date: "2026-12-03",
+    kind: "fixed",
+    title: "Tailnet dei computer: torna su anche se un vecchio Tailscale è rimasto acceso",
+    summary: "Un Tailscale rimasto acceso da prima (ripresa da uno snapshot, una versione precedente, un avvio a mano) bloccava ogni riavvio dell'uscita via tailnet. Ora viene fermato e il nuovo parte.",
+    body: [
+      "- **Il problema**: un Tailscale sopravvissuto al riavvio teneva occupata la porta del suo proxy interno, così ogni nuovo avvio falliva con «indirizzo già in uso» e l'uscita del computer attraverso la tailnet non tornava più.",
+      "- **Ora**: prima di avviare Tailscale, Polpo ferma il processo rimasto che occupa la porta o il socket di controllo, e solo quello: mai il Tailscale che sta già gestendo, e mai per nome.",
+      "- **Uscita «tutto il computer» su E2B**: funziona anche quando il processo rimasto appartiene a un altro utente della macchina; la cartella di stato di Tailscale torna all'utente giusto.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-03-egress-full-tunnel-cold-start",
     date: "2026-12-03",
     kind: "fixed",
