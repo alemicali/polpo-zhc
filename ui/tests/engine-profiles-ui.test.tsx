@@ -147,36 +147,42 @@ describe("agent Engine card: profile picker", () => {
     }));
   });
 
-  test("own engine by default; choosing a profile saves engineProfile on the agent", async () => {
+  const select = async (label: string, value: string) => {
+    const el = q<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  const save = async () => { await act(async () => { q<HTMLButtonElement>('[data-testid="agent-engine-profile-save"]')!.click(); }); await flush(); };
+
+  test("profile-first: empty is the instance default; choosing a profile saves engineProfile on the agent", async () => {
     agentState.agent = { name: "nina", disabled: true };
     await render(<AgentEngineCard />);
     expect(q('[data-testid="agent-disabled-badge"]')!.textContent).toBe("Disabled");
-    const select = q<HTMLSelectElement>('select[aria-label="Engine profile"]')!;
-    expect(select.value).toBe("");
-    expect([...select.options].map((o) => o.textContent)).toEqual(["Own engine (no profile)", "GPT-6.2 Sol · Codex · ChatGPT (Nina) · gpt-6.2-sol", "nina-ink · OpenCode · cf · inkling"]);
-    expect(q('[data-testid="agent-own-engine-unused"]')).toBeNull();
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "nina-sol");
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await act(async () => { q<HTMLButtonElement>('[data-testid="agent-engine-profile-save"]')!.click(); });
-    await flush();
+    const el = q<HTMLSelectElement>('select[aria-label="Engine profile"]')!;
+    expect(el.value).toBe("");
+    expect([...el.options].map((o) => o.textContent)).toEqual([
+      "Use the instance default (none set)", "GPT-6.2 Sol · Codex · ChatGPT (Nina) · gpt-6.2-sol", "nina-ink · OpenCode · cf · inkling", "External worker (Polpo never runs its tasks)",
+    ]);
+    // no free harness / model fields any more
+    expect(q('select[aria-label="Engine"]')).toBeNull();
+    await select("Engine profile", "nina-sol");
+    await save();
     expect(calls.find((c) => c.method === "PATCH")).toEqual({ method: "PATCH", path: "/agents/nina", body: { engineProfile: "nina-sol", publish: false } });
   });
 
-  test("with a profile: the own engine fields are marked not in use; Own engine clears it (null)", async () => {
+  test("with a profile: back to the instance default clears it (null); legacy fields are not in use and can be removed", async () => {
     agentState.agent = { name: "nina", engineProfile: "nina-sol", engine: { harness: "claude-code", model: "claude-sonnet-4-6" } };
     await render(<AgentEngineCard />);
-    expect(q('[data-testid="agent-engine-profile-note"]')!.textContent).toContain("Runs on profile nina-sol");
-    expect(q('[data-testid="agent-own-engine-unused"]')!.textContent).toBe("Own engine: not in use");
-    const select = q<HTMLSelectElement>('select[aria-label="Engine profile"]')!;
-    expect(select.value).toBe("nina-sol");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "");
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await act(async () => { q<HTMLButtonElement>('[data-testid="agent-engine-profile-save"]')!.click(); });
-    await flush();
+    expect(q('[data-testid="agent-legacy-engine-text"]')!.textContent).toBe("Claude Code · claude-sonnet-4-6");
+    expect(q('[data-testid="agent-legacy-engine"]')!.textContent).toContain("Not in use");
+    expect(q<HTMLSelectElement>('select[aria-label="Engine profile"]')!.value).toBe("nina-sol");
+    await select("Engine profile", "");
+    await save();
     expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ engineProfile: null, publish: false });
+    await act(async () => { q<HTMLButtonElement>('[data-testid="agent-legacy-drop"]')!.click(); });
+    await flush();
+    expect(calls.filter((c) => c.method === "PATCH").at(-1)!.body).toEqual({ engine: null, model: "", publish: false });
   });
 });

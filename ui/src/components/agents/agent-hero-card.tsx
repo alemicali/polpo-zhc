@@ -16,29 +16,21 @@ import {
   Building2,
   Mail,
   MapPin,
-  Brain,
   Cake,
   RefreshCw,
-  Cpu,
 } from "lucide-react";
 import { AgentColorPicker } from "./agent-color-picker";
 import { Link } from "react-router-dom";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { cn } from "@/lib/utils";
 import { useAgentDetail } from "./agent-detail-context";
-import { reasoningMeta, formatAgentAge } from "@/lib/agent-meta";
+import { formatAgentAge } from "@/lib/agent-meta";
 import { getTeamColor } from "./agents-team-colors";
-import { EngineMark } from "@/components/shared/model-with-engine";
-import { agentEngineInfo } from "@/lib/engine-mark";
 
 export function AgentHeroCard() {
   const { state: { agent, process, teamColorIndex, isRefreshing }, actions: { refetch } } = useAgentDetail();
   const identity = agent.identity;
   const tc = getTeamColor(teamColorIndex);
-  const { engine, model } = agentEngineInfo(agent);
-  // a harness runs with its own effort setting; Polpo's engine with the agent's reasoning
-  const harnessEffort = (agent as { engine?: { effort?: unknown } }).engine?.effort;
-  const reasoning = typeof harnessEffort === "string" ? harnessEffort : agent.reasoning;
 
   return (
     <Card className="gap-0 overflow-hidden py-0">
@@ -60,7 +52,7 @@ export function AgentHeroCard() {
                 <div className="h-2 w-2 rounded-pill bg-primary animate-pulse" />
               )}
             </div>
-            {/* @handle · version (opens the Versions tab); the model is in the Model row below */}
+            {/* @handle · version (opens the Versions tab); the engine is in the Engine card below */}
             <p className="flex min-w-0 items-center gap-1.5 text-micro font-mono text-muted-foreground" data-testid="agent-hero-handle">
               {identity?.displayName && identity.displayName !== agent.name && (
                 <span className="min-w-0 truncate" title={`@${agent.name}`}>@{agent.name}</span>
@@ -135,27 +127,6 @@ export function AgentHeroCard() {
             <MapPin className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
             <span className="text-muted-foreground shrink-0">Timezone</span>
             <span title={identity?.timezone || undefined} className={cn("ml-auto min-w-0 truncate", identity?.timezone ? "text-foreground" : "text-muted-foreground/60 italic")}>{identity?.timezone || "not set"}</span>
-          </div>
-          <div className="flex items-center gap-2 py-1.5">
-            <Cpu className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <span className="text-muted-foreground shrink-0">Harness</span>
-            <EngineMark engine={engine} model={model} size={13} className="ml-auto text-foreground" />
-          </div>
-          <div className="flex items-center gap-2 py-1.5" data-testid="agent-hero-model-row" data-engine={engine.id}>
-            <Zap className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <span className="text-muted-foreground shrink-0">Model</span>
-            <span title={model || undefined} className={cn("ml-auto min-w-0 truncate font-mono", model ? "text-foreground" : "text-muted-foreground/60 italic")} data-testid="model-name">{model || "default"}</span>
-          </div>
-          <div className="flex items-center gap-2 py-1.5">
-            <Brain className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <span className="text-muted-foreground shrink-0">Reasoning</span>
-            {reasoning && reasoning !== "off" ? (
-              <Badge variant="outline" className={cn("text-micro ml-auto", reasoningMeta[reasoning]?.color ?? reasoningMeta.xhigh.color)}>
-                {reasoningMeta[reasoning]?.label ?? reasoning}
-              </Badge>
-            ) : (
-              <span className="ml-auto text-muted-foreground/60 italic">off</span>
-            )}
           </div>
           {agent.createdAt && (
             <div className="flex items-center gap-2 py-1.5">

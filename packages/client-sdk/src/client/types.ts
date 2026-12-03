@@ -2008,6 +2008,8 @@ export interface AddAgentRequest {
   name: string;
   role?: string;
   model?: string;
+  /** Its engine profile (Settings → Engines): a profile id, or { profile, params } with small overrides. Unset: the instance default. */
+  engineProfile?: import("./engine-types.js").EngineSelection;
   allowedTools?: string[];
   systemPrompt?: string;
   skills?: string[];
@@ -2041,6 +2043,8 @@ export interface AddAgentRequest {
 export interface UpdateAgentRequest {
   role?: string;
   model?: string;
+  /** Its engine profile (a profile id, or { profile, params } with small overrides); null clears it (the instance default). */
+  engineProfile?: import("./engine-types.js").EngineSelection | null;
   allowedTools?: string[];
   allowedPaths?: string[];
   systemPrompt?: string;

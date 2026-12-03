@@ -134,24 +134,11 @@ describe("resolution and tooltip", () => {
 });
 
 describe("spot checks", () => {
-  test("the agent hero card: the harness and the model on two rows (not repeated in the header)", () => {
+  test("the agent hero card: no engine rows (the Engine card below it shows the engine)", () => {
     heroAgent.agent = { name: "dev", model: "anthropic:claude-opus-4-5", engine: { harness: "opencode", model: "kimi-k3.1" }, identity: {} };
     wrap(<AgentHeroCard />);
-    expect(screen.queryByTestId("agent-hero-model")).toBeNull();
-    const row = screen.getByTestId("agent-hero-model-row");
-    expect(row.textContent).toContain("kimi-k3.1");
-    expect(row.getAttribute("data-engine")).toBe("opencode");
-    expect(row.querySelector('[data-testid="engine-mark"]')).toBeNull();
-    const marks = screen.getAllByTestId("engine-mark");
-    expect(marks.map((m) => m.textContent)).toContain("OpenCode Harness");
-  });
-
-  test("the agent hero card on Polpo's engine: its model, and Polpo as the harness", () => {
-    heroAgent.agent = { name: "dev", model: "openai:gpt-6", identity: {} };
-    wrap(<AgentHeroCard />);
-    expect(screen.getByTestId("agent-hero-model-row").textContent).toContain("openai:gpt-6");
-    const marks = screen.getAllByTestId("engine-mark");
-    expect(marks.some((m) => m.getAttribute("data-engine") === "polpo" && (m.textContent ?? "").includes("Polpo"))).toBe(true);
+    expect(screen.queryByTestId("agent-hero-model-row")).toBeNull();
+    expect(screen.queryAllByTestId("engine-mark")).toHaveLength(0);
   });
 
   test("the chat header: the agent's model with its engine's mark", () => {

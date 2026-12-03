@@ -128,6 +128,17 @@ const agentFields = {
   ]).optional().describe("Its engine: \"polpo\" (Polpo's own, the default), \"external\" (an outside worker does its tasks through the API), an official harness (Claude Code, Codex, OpenCode) running inside its computer "
     + "(a Daytona v2 computer, set with defaultComputer; credentials from polpo_harnesses_update, never from here), or { type: \"cli\" }: the official Claude Code / Codex "
     + "program signed in with a person's own plan (a CLI account: polpo_harnesses_get). A personal sign-in runs only work its owner starts (Anthropic's and OpenAI's terms)."),
+  engineProfile: z.union([
+    z.string().min(1).describe("An engine profile id (polpo_engines_list), used as it is"),
+    z.object({
+      profile: z.string().min(1).describe("An engine profile id (polpo_engines_list)"),
+      params: z.object({
+        effort: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).optional().describe("Reasoning effort instead of the profile's"),
+        maxBudgetUsd: z.number().positive().max(10000).optional().describe("Budget per run (USD) instead of the profile's (harness engines only)"),
+      }).optional(),
+    }).describe("A profile with small overrides, e.g. { profile: \"codex-sol\", params: { effort: \"medium\" } }"),
+  ]).nullable().optional().describe("Its engine profile (Settings → Engines: harness, gateway, model, params): the preferred way to give an agent its engine. "
+    + "Set, it replaces engine and model at run time. Unset, the agent runs on the instance default profile (when it has no engine and no model of its own). null clears it (update)."),
 };
 
 /** An error when browserEgress names a proxy the settings do not have, else null. */
@@ -249,7 +260,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
 
   tool("team", "polpo_agent_create", {
     title: "Create an agent",
-    description: "Add an agent to the team: a name, what it does and, optionally, its model, instructions, tools, skills and identity. "
+    description: "Add an agent to the team: a name, what it does and, optionally, its engine profile (engineProfile), instructions, tools, skills and identity. "
       + "It can take tasks right away. Ask the person before adding agents they did not ask for.",
     inputSchema: {
       name: z.string().min(1).max(60).regex(/^[a-z0-9][a-z0-9_-]*$/i, "letters, digits, - and _").describe("A short unique name, e.g. growth-analyst"),
@@ -275,7 +286,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
 
   tool("team", "polpo_agent_update", {
     title: "Update an agent",
-    description: "Change an agent's role, model, instructions, tools (and which tools of each connector: connector_tools), the notification channels it may post to (notifyChannels, with send_notification in allowedTools), skills, identity, manager, communication lines (talksTo), browser egress proxy, computer (defaultComputer) or engine (polpo, or a Claude Code / Codex / OpenCode harness). Only the fields given change "
+    description: "Change an agent's role, model, instructions, tools (and which tools of each connector: connector_tools), the notification channels it may post to (notifyChannels, with send_notification in allowedTools), skills, identity, manager, communication lines (talksTo), browser egress proxy, computer (defaultComputer), engine profile (engineProfile, with effort / budget overrides) or engine (polpo, or a Claude Code / Codex / OpenCode harness). Only the fields given change "
       + "(a list given replaces the old one); the result lists what changed. Agents are versioned: the change goes to its draft; publish: false keeps it there "
       + "(publish later with polpo_agent_publish), publish: true makes a new version, deploy: true also deploys it to production. Without either flag the instance setting "
       + "decides (by default: published and deployed, so it applies to its next runs).",
@@ -302,7 +313,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
     const before = await loadAgent(deps, name);
     if (!before.ok) return before.status === 404 ? fail(`There is no agent "${name}". Find the name with polpo_agents_list.`) : apiError(before, `Reading agent ${name}`);
     const body = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one field (role, model, systemPrompt, allowedTools, connector_tools, notifyChannels, notifyRateLimit, skills, identity, reportsTo, talksTo, maxTurns, browserEgress, browserHeaded, defaultComputer, engine).");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one field (role, model, systemPrompt, allowedTools, connector_tools, notifyChannels, notifyRateLimit, skills, identity, reportsTo, talksTo, maxTurns, browserEgress, browserHeaded, defaultComputer, engine, engineProfile).");
     const egress = await unknownEgress(deps, patch.browserEgress as string | undefined);
     if (egress) return fail(egress);
     const r = await apiSend(deps, "PATCH", `/agents/${enc(name)}`, { ...body, ...flags });

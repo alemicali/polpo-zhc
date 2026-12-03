@@ -5,7 +5,8 @@
  * eliminating prop drilling.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { EnginesView } from "@polpo-ai/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -20,7 +21,9 @@ import {
 import { Loader2, Plus, FolderPlus, Trash2 } from "lucide-react";
 import { useAsyncAction } from "@/hooks/use-polpo";
 import { useAgentsPage } from "./agents-page-context";
-import { ModelField } from "@/components/shared/model-field";
+import { harnessesApi } from "@/lib/harnesses-api";
+import { engineSelectionFromForm, type EngineEditorForm } from "@/lib/agent-engine-summary";
+import { EngineProfileFields } from "./engine-profile-fields";
 import { cn } from "@/lib/utils";
 
 // ─── Add Agent Dialog ────────────────────────────────────
@@ -32,18 +35,25 @@ export function AddAgentDialog() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
-  const [model, setModel] = useState("");
+  const [engine, setEngine] = useState<EngineEditorForm>({ profile: "", effort: "", maxBudgetUsd: "" });
+  const [engines, setEngines] = useState<EnginesView | null>(null);
   const [selectedTeam, setSelectedTeam] = useState(teams[0]?.name ?? "");
+  // the profiles (and the instance default) for the engine picker, when the dialog opens
+  useEffect(() => {
+    if (open) void harnessesApi.engines().then(setEngines).catch(() => setEngines(null));
+  }, [open]);
+  const built = engineSelectionFromForm(engine, engines?.profiles.find((p) => p.id === engine.profile));
 
   const [handleSubmit, isSubmitting] = useAsyncAction(async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || built.error) return;
+    // profile-first: a profile (with its overrides) or nothing (the instance default); never a free model
     await actions.addAgent(
-      { name: name.trim(), role: role.trim() || undefined, model: model.trim() || undefined },
+      { name: name.trim(), role: role.trim() || undefined, ...(built.selection ? { engineProfile: built.selection } : {}) },
       selectedTeam || undefined,
     );
     setName("");
     setRole("");
-    setModel("");
+    setEngine({ profile: "", effort: "", maxBudgetUsd: "" });
     setOpen(false);
   });
 
@@ -95,15 +105,18 @@ export function AddAgentDialog() {
             <Input placeholder="e.g. Frontend developer specializing in React" value={role} onChange={(e) => setRole(e.target.value)} />
             <p className="text-caption text-muted-foreground">Helps the orchestrator assign the right tasks.</p>
           </div>
-          <div className="space-y-2">
-            <span className="text-sm font-medium">Model</span>
-            {/* a new agent runs on Polpo's engine; a harness or a CLI is chosen on its page */}
-            <ModelField value={model || undefined} onChange={(spec) => setModel(spec ?? "")} engine="polpo" testId="new-agent-model" />
-            <p className="text-caption text-muted-foreground">Leave empty to use the project default.</p>
+          <div className="space-y-2" data-testid="new-agent-engine">
+            <span className="text-sm font-medium">Engine</span>
+            {engines ? (
+              <EngineProfileFields engines={engines} form={engine} onChange={setEngine} />
+            ) : (
+              <p className="text-caption text-muted-foreground">It runs on the instance default profile; profiles load from Settings → Engines.</p>
+            )}
+            {built.error && <p className="text-caption text-destructive">{built.error}</p>}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={isSubmitting}>Cancel</Button>
-            <Button type="submit" disabled={!name.trim() || isSubmitting}>
+            <Button type="submit" disabled={!name.trim() || isSubmitting || !!built.error}>
               {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Add Agent"}
             </Button>
           </DialogFooter>

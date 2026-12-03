@@ -92,22 +92,13 @@ test("CLI accounts: adding one posts the CLI and computer, never a secret", asyn
   expect(calls.find((c) => c.method === "POST" && c.path === "/harnesses/cli/accounts")?.body).toEqual({ cli: "codex", computer: "host", label: "My Plus" });
 });
 
-test("agent engine: picks Claude Code (CLI) with an account and saves { type: cli }", async () => {
+test("agent engine: a legacy CLI engine is read-only, with «convert to profile» (no more free engine fields)", async () => {
+  agentState.agent = { name: "dev", engine: { type: "cli", cli: "claude", account: "ada-claude", model: "opus" }, defaultComputer: undefined };
   await act(async () => root.render(<MemoryRouter><AgentEngineCard /></MemoryRouter>));
   await flush();
-  const engine = q<HTMLSelectElement>('select[aria-label="Engine"]');
-  expect([...engine.options].map((o) => o.value)).toEqual(["polpo", "cli:claude", "cli:codex", "external"]);
-  await act(async () => change(engine, "cli:claude"));
-  await act(async () => change(q<HTMLSelectElement>('select[aria-label="CLI account"]'), "ada-claude"));
-  expect(q<HTMLElement>('[data-testid="agent-engine-card"]').textContent).toContain("not signed in");
-  expect(q<HTMLElement>('[data-testid="agent-cli-note"]').textContent).toContain("only the work of its account's owner");
-  await act(async () => change(q<HTMLInputElement>('input[aria-label="CLI model"]'), "opus"));
-  const save = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Save engine"))!;
-  await act(async () => save.click());
-  await flush();
-  expect(calls.find((c) => c.method === "PATCH" && c.path === "/agents/dev")?.body).toEqual({ engine: { type: "cli", cli: "claude", account: "ada-claude", model: "opus" }, publish: false });
-  // no model-connection test for a CLI (its account's status says if it can run)
-  expect(calls.some((c) => c.path === "/harnesses/test")).toBe(false);
+  expect(document.querySelector('select[aria-label="Engine"]')).toBeNull();
+  expect(q<HTMLElement>('[data-testid="agent-legacy-engine-text"]').textContent).toBe("CLI · opus · account ada-claude");
+  expect(q<HTMLElement>('[data-testid="agent-legacy-convert"]').textContent).toContain("Convert to profile");
 });
 
 test("run labels and marks for CLI runs", () => {

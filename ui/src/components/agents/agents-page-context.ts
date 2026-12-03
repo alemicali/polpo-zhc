@@ -3,6 +3,7 @@
  * Kept separate from the provider component so Fast Refresh works.
  */
 
+import type { EngineSelection } from "@polpo-ai/react";
 import { createContext, use } from "react";
 import type { AgentConfig, AgentProcess, Team } from "@polpo-ai/react";
 
@@ -25,7 +26,7 @@ export interface AgentsPageState {
 export interface AgentsPageActions {
   setSearch: (q: string) => void;
   setView: (v: ViewMode) => void;
-  addAgent: (req: { name: string; role?: string; model?: string }, teamName?: string) => Promise<void>;
+  addAgent: (req: { name: string; role?: string; model?: string; engineProfile?: EngineSelection }, teamName?: string) => Promise<void>;
   removeAgent: (name: string) => Promise<void>;
   addTeam: (req: { name: string; description?: string }) => Promise<void>;
   removeTeam: (name: string) => Promise<void>;

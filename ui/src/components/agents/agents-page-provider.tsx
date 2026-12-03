@@ -7,6 +7,7 @@
  * the data.
  */
 
+import type { EngineSelection } from "@polpo-ai/react";
 import { useState, useMemo, useCallback } from "react";
 import { useAgents, useProcesses } from "@polpo-ai/react";
 import { useAsyncAction } from "@/hooks/use-polpo";
@@ -37,7 +38,7 @@ export function AgentsPageProvider({ children }: { children: React.ReactNode }) 
   });
 
   const handleAddAgent = useCallback(
-    async (req: { name: string; role?: string; model?: string }, teamName?: string) => {
+    async (req: { name: string; role?: string; model?: string; engineProfile?: EngineSelection }, teamName?: string) => {
       await addAgent(req, teamName);
     },
     [addAgent],

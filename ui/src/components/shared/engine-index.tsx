@@ -20,7 +20,7 @@ export function EngineIndexProvider({ children }: { children: React.ReactNode })
     inFlight.current = true;
     last.current = Date.now();
     client.getEngines().then(
-      (v) => setEngines({ profiles: v.profiles, gateways: v.gateways }),
+      (v) => setEngines({ profiles: v.profiles, gateways: v.gateways, ...(v.defaultProfile ? { defaultProfile: v.defaultProfile } : {}) }),
       () => { /* badges keep the id only */ },
     ).finally(() => { inFlight.current = false; });
   }, [client]);

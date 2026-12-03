@@ -11,7 +11,7 @@
  * - Explicit variant components for each tab
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -30,9 +30,7 @@ import {
   Route,
 } from "lucide-react";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
-import { AgentModelWithEngine } from "@/components/shared/model-with-engine";
-import { ProfileBadge } from "@/components/shared/profile-badge";
-import { agentProfileId } from "@/lib/engines";
+import { AgentEngineLabel } from "@/components/shared/agent-engine-label";
 // Provider + context hook
 import { AgentDetailProvider } from "@/components/agents/agent-detail-provider";
 import { useAgentDetail } from "@/components/agents/agent-detail-context";
@@ -42,6 +40,8 @@ import { cn } from "@/lib/utils";
 import { AgentHeroCard } from "@/components/agents/agent-hero-card";
 import { AgentSocialsCard } from "@/components/agents/agent-socials-card";
 import { AgentHierarchyCard } from "@/components/agents/agent-hierarchy-card";
+import { AgentEngineSummaryCard } from "@/components/agents/agent-engine-summary-card";
+import { AgentCapabilitiesCard } from "@/components/agents/agent-capabilities-card";
 import { AgentPerformanceCard, AgentPerformanceTab } from "@/components/agents/agent-performance";
 
 // Content area
@@ -85,15 +85,18 @@ function AgentBreadcrumb() {
 
 function AgentDetailSidebar() {
   return (
-    // Scrolls on its own, vertically only (long values are truncated, never scrolled sideways), and
-    // keeps room at the bottom so the last card is reachable on short viewports.
+    // Scrolls on its own, vertically only (long values are truncated, never scrolled sideways, long
+    // lists fold behind «+N more»), and keeps room at the bottom so the last card is reachable on
+    // short viewports. A bit narrower on small desktops so the main column keeps its room.
     <div
-      className="w-80 shrink-0 hidden lg:flex min-h-0 flex-col gap-4 overflow-y-auto overflow-x-hidden pb-4 pr-1"
+      className="w-72 xl:w-80 min-w-0 shrink-0 hidden lg:flex min-h-0 flex-col gap-4 overflow-y-auto overflow-x-hidden pb-4 pr-1"
       data-testid="agent-detail-sidebar"
     >
       <AgentHeroCard />
+      <AgentEngineSummaryCard />
       <AgentSocialsCard />
       <AgentHierarchyCard />
+      <AgentCapabilitiesCard />
       <AgentPerformanceCard />
     </div>
   );
@@ -118,7 +121,7 @@ function MobileIdentitySummary() {
           </div>
           {identity?.title && <p className="text-xs text-muted-foreground">{identity.title}</p>}
           <AgentVersionBadges agent={agent} className="mt-1" />
-          <p className="mt-0.5 flex min-w-0 items-center gap-1 text-micro text-muted-foreground"><AgentModelWithEngine agent={agent} mono size={12} testId="agent-mobile-model" /><ProfileBadge id={agentProfileId(agent)} /></p>
+          <p className="mt-0.5 flex min-w-0 items-center gap-1 text-micro text-muted-foreground"><AgentEngineLabel agent={agent} testId="agent-mobile-engine" /></p>
         </div>
         <Button
           variant="outline"
@@ -131,7 +134,29 @@ function MobileIdentitySummary() {
           <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
         </Button>
       </div>
+      {/* the left column's cards (engine, team, computers and skills), folded on small screens */}
+      <MobileSidebarCards />
     </div>
+  );
+}
+
+/** The left column's cards on small screens: mounted only once opened (no fetches while folded). */
+function MobileSidebarCards() {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="group rounded-card border border-border/40 bg-card/60" data-testid="agent-mobile-details" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary className="flex cursor-pointer items-center gap-1.5 px-3 py-2 text-caption font-medium text-muted-foreground">
+        <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" aria-hidden />
+        Engine, team, computers and skills
+      </summary>
+      {open && (
+        <div className="space-y-3 px-1 pb-1">
+          <AgentEngineSummaryCard />
+          <AgentHierarchyCard />
+          <AgentCapabilitiesCard />
+        </div>
+      )}
+    </details>
   );
 }
 
