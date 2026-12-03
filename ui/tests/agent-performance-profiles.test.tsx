@@ -43,7 +43,8 @@ const ctx = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../src/components/agents/agent-detail-context", () => ({ useAgentDetail: () => ctx.value }));
 
 import { AgentPerformanceView, AgentPerformanceSummary } from "../src/components/agents/agent-performance";
-import { AgentProfilesTab, agentProfileRows } from "../src/components/agents/agent-profiles-tab";
+import { AgentProfilesTab } from "../src/components/agents/agent-profiles-tab";
+import { agentProfileRows } from "../src/lib/agent-profiles";
 import { effectiveProfile } from "../src/lib/engines";
 import { outcomeCounts, outcomeSlices, weeklyTrend, taskAverages, formatTaskDuration } from "../src/lib/agent-performance";
 
@@ -83,10 +84,16 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  document.body.innerHTML = "";
   vi.unstubAllGlobals();
 });
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); await new Promise((r) => setTimeout(r, 0)); });
 const q = (sel: string) => container.querySelector<HTMLElement>(sel);
+/** In the whole document: a detail sheet is portalled to the body. */
+const qd = (sel: string) => document.querySelector<HTMLElement>(sel);
+const click = async (el: HTMLElement | null) => { await act(async () => { el!.click(); }); await flush(); };
+/** Close the open detail sheet (its × button). */
+const closeSheet = async () => click([...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === "Close") ?? null);
 async function render(node: React.ReactNode) {
   await act(async () => root.render(<MemoryRouter>{node}</MemoryRouter>));
   await flush();
@@ -155,20 +162,35 @@ describe("agent engine profiles", () => {
   test("lists the current engine and every profile, marking the ones that cannot run", async () => {
     ctx.value = { state: { agent, sortedTasks: TASKS }, actions: { refetch: async () => undefined }, meta: { agentName: "kimi" } };
     await render(<AgentProfilesTab />);
-    expect(q('[data-testid="agent-current-harness"]')!.textContent).toBe("OpenCode");
-    expect(q('[data-testid="agent-current-model"]')!.textContent).toBe("kimi-sol");
-    expect(q('[data-testid="agent-current-source"]')!.textContent).toContain("From profile kimi-sol");
-    expect(q('[data-testid="agent-current-trace"]')!.textContent).toContain("profile kimi-sol");
+    // "Runs on now" is a compact row; its detail opens on click
+    expect(q('[data-testid="agent-current-row"]')!.textContent).toContain("kimi-sol");
+    expect(qd('[data-testid="agent-current-harness"]')).toBeNull();
+    await click(q('[data-testid="agent-current-open"]'));
+    const current = qd('[data-testid="agent-current-detail"]')!;
+    expect(current.querySelector('[data-testid="agent-current-harness"]')!.textContent).toBe("OpenCode");
+    expect(current.querySelector('[data-testid="agent-current-model"]')!.textContent).toBe("kimi-sol");
+    expect(current.querySelector('[data-testid="agent-current-source"]')!.textContent).toContain("From profile kimi-sol");
+    expect(current.querySelector('[data-testid="agent-current-trace"]')!.textContent).toContain("profile kimi-sol");
+    await closeSheet();
+    expect(qd('[data-testid="agent-current-detail"]')).toBeNull();
 
     const related = q('[data-testid="agent-profiles-related"]')!;
     expect([...related.querySelectorAll("li")].map((li) => li.dataset.testid)).toEqual(["agent-profile-kimi-sol", "agent-profile-kimi-k3"]);
     const others = q('[data-testid="agent-profiles-others"]')!;
     expect([...others.querySelectorAll("li")].map((li) => li.dataset.testid)).toEqual(["agent-profile-kimi-broken", "agent-profile-nina-ds"]);
 
-    expect(q('[data-testid="agent-profile-engine-kimi-sol"]')!.textContent).toBe("OpenCode · AI Gateway · kimi-sol · effort high");
-    expect(q('[data-testid="agent-profile-open-kimi-k3"]')!.textContent).toContain("1 open task of this agent");
-    expect(q('[data-testid="agent-profile-kimi-sol"]')!.textContent).toContain("this agent has kimi-box");
-    expect(q('[data-testid="agent-profile-nina-ds"]')!.textContent).toContain("none is this agent's");
+    // the details of a profile are in its sheet, not on the row
+    expect(q('[data-testid="agent-profile-kimi-sol"]')!.textContent).not.toContain("this agent has kimi-box");
+    await click(q('[data-testid="agent-profile-open-kimi-sol"]'));
+    expect(qd('[data-testid="agent-profile-engine-kimi-sol"]')!.textContent).toBe("OpenCode · AI Gateway · kimi-sol · effort high");
+    expect(qd('[data-testid="agent-profile-details-kimi-sol"]')!.textContent).toContain("this agent has kimi-box");
+    await closeSheet();
+    await click(q('[data-testid="agent-profile-open-kimi-k3"]'));
+    expect(qd('[data-testid="agent-profile-open-tasks-kimi-k3"]')!.textContent).toContain("1 open task of this agent");
+    await closeSheet();
+    await click(q('[data-testid="agent-profile-open-nina-ds"]'));
+    expect(qd('[data-testid="agent-profile-details-nina-ds"]')!.textContent).toContain("none is this agent's");
+    await closeSheet();
 
     expect(resolveEngine).toHaveBeenCalledWith({ agent: "kimi", run: { profile: "kimi-broken" } });
     expect(q('[data-testid="agent-profile-kimi-broken"]')!.dataset.usable).toBe("false");
@@ -183,7 +205,7 @@ describe("agent engine profiles", () => {
     expect(container.querySelector('a[href="/config?section=engines"]')).not.toBeNull();
   });
 
-  test("used / available are sub-tabs with their counts, the used one first; cards carry the profile's marks", async () => {
+  test("used / available are sub-tabs with their counts, the used one first; compact rows carry the profile's marks", async () => {
     ctx.value = { state: { agent, sortedTasks: TASKS }, actions: { refetch: async () => undefined }, meta: { agentName: "kimi" } };
     await render(<AgentProfilesTab />);
     const used = q('[data-testid="agent-profiles-tab-related"]')!;
@@ -201,6 +223,11 @@ describe("agent engine profiles", () => {
     expect([...marks.querySelectorAll('[data-testid="engine-logo-tile"]')].map((t) => t.getAttribute("data-logo"))).toEqual(["opencode", "vercel", "kimi"]);
     expect(q('[data-testid="agent-profile-sentence-kimi-sol"]')!.textContent).toBe("OpenCode on Vercel AI Gateway with Kimi Sol");
     expect(q('[data-testid="agent-current-name"]')!.textContent).toBe("kimi-sol");
+    // compact rows like the agent's connectors: small marks, no detail on the row
+    const row = q('[data-testid="agent-profile-kimi-sol"] [data-slot="engine-row"]')!;
+    expect(row.querySelector('[data-testid="engine-logo-tile"]')!.className).toContain("h-7");
+    expect(row.querySelector('[data-testid="agent-profile-engine-kimi-sol"]')).toBeNull();
+    expect(q('[data-testid="agent-profile-kimi-sol"]')!.textContent).toContain("In use now");
   });
 
   test("runs now: a custom engine (no profile resolved) shows its harness, gateway and model with their marks, never a stale profile", async () => {
@@ -219,11 +246,12 @@ describe("agent engine profiles", () => {
     ctx.value = { state: { agent: { name: "kimi" }, sortedTasks: [] }, actions: { refetch: async () => undefined }, meta: { agentName: "kimi" } };
     await render(<AgentProfilesTab />);
     expect(q('[data-testid="agent-current-name"]')!.textContent).toBe("Custom engine");
-    expect(q('[data-testid="agent-current-source"]')!.textContent).toContain("Custom: the agent's own engine");
-    expect(q('[data-testid="agent-current-source"]')!.textContent).not.toContain("polpo");
-    expect(q('[data-testid="agent-current-harness"]')!.textContent).toBe("OpenCode");
-    expect(q('[data-testid="agent-current-gateway"]')!.textContent).toBe("AI Gateway");
     expect(q('[data-testid="agent-current-sentence"]')!.textContent).toBe("OpenCode on Vercel AI Gateway with Kimi K3.1");
+    await click(q('[data-testid="agent-current-open"]'));
+    expect(qd('[data-testid="agent-current-source"]')!.textContent).toContain("Custom: the agent's own engine");
+    expect(qd('[data-testid="agent-current-source"]')!.textContent).not.toContain("polpo");
+    expect(qd('[data-testid="agent-current-harness"]')!.textContent).toBe("OpenCode");
+    expect(qd('[data-testid="agent-current-gateway"]')!.textContent).toBe("AI Gateway");
     const marks = q('[data-testid="agent-current-engine"] [data-testid="profile-logos"]')!;
     expect([...marks.querySelectorAll('[data-testid="engine-logo-tile"]')].map((t) => t.getAttribute("data-logo"))).toEqual(["opencode", "vercel", "moonshot"]);
     // and no profile card says "In use now"
