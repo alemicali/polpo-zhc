@@ -288,7 +288,7 @@ export function AgentProfilesTab() {
   const others = rows.filter((r) => !r.related);
   const gatewayOf = (id?: string) => (id ? engines.gateways.find((g) => g.id === id) : undefined);
   const list = (items: AgentProfileRow[], testId: string) => (
-    <ul className="grid grid-cols-1 gap-1.5 xl:grid-cols-2" data-testid={testId}>
+    <ul className="space-y-1.5" data-testid={testId}>
       {items.map((r) => (
         <ProfileRow key={r.profile.id} row={r} check={checks[r.profile.id]} gateway={gatewayOf(r.profile.gateway)}
           onOpen={() => setOpenId(r.profile.id)} onSetDefault={(id) => void setDefault(id)} busy={busy} />
