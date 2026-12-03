@@ -3,9 +3,8 @@
  *
  * - the engine it runs on now: the resolved one (POST /engines/resolve { agent }) with the marks of
  *   its harness, gateway and model maker, then harness, gateway, model, effort and the selection
- *   trace. It is named after a profile only when the level that set the harness named that profile
- *   (lib/engines.ts effectiveProfile): `resolved.profile` alone is the last profile named anywhere
- *   in the cascade (e.g. the instance default), so otherwise it is a custom engine (the agent's own);
+ *   trace. Named after its profile when `resolved.profile` is set; unset (a level replaced harness,
+ *   gateway or model without naming a profile) it is a custom engine — the agent's own;
  * - the profiles it can use: a profile can be the agent's default (agent.engineProfile) or picked
  *   per task (task.engineOverride.profile), so every profile is listed, in two sub-tabs with their
  *   counts — "Used by this agent" (the default tab: its default, its open tasks', the ones its tasks
@@ -231,7 +230,7 @@ export function AgentProfilesTab() {
   const [tab, setTab] = useState<ProfilesTab>("related");
   const agentLike = agent as typeof agent & { engineProfile?: unknown; computers?: string[]; defaultComputer?: string };
   const agentComputers = agentComputersOf(agentLike);
-  // what it really runs: a profile only when the level that set the harness named it
+  // what it runs: a profile only when the server says so (unset: a custom engine)
   const current = effectiveProfile(resolution?.resolved).profile ?? undefined;
   const rows = useMemo(() => agentProfileRows(engines.profiles, agentLike, sortedTasks, current), [engines.profiles, agentLike, sortedTasks, current]);
   const ids = engines.profiles.map((p) => p.id).join(",");

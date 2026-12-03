@@ -203,12 +203,12 @@ describe("agent engine profiles", () => {
     expect(q('[data-testid="agent-current-name"]')!.textContent).toBe("kimi-sol");
   });
 
-  test("runs now: a profile named only above the level that set the harness is not shown as in use", async () => {
-    // the instance default "polpo" is the last profile NAMED, but the agent level replaced harness, gateway and model
+  test("runs now: a custom engine (no profile resolved) shows its harness, gateway and model with their marks, never a stale profile", async () => {
+    // the instance default "polpo" was named, but the agent level replaced harness, gateway and model: no profile (PR #439)
     RESOLUTION.value = {
       profileDriven: true,
       resolved: {
-        harness: "opencode", profile: "polpo", gateway: "gw-kimi", model: "moonshotai/kimi-k3.1", params: {}, warnings: [],
+        harness: "opencode", gateway: "gw-kimi", model: "moonshotai/kimi-k3.1", params: {}, warnings: [],
         trace: [
           { level: "instance", profile: "polpo", fields: ["profile", "harness"] },
           { level: "agent", fields: ["harness", "gateway", "model"] },
@@ -230,12 +230,12 @@ describe("agent engine profiles", () => {
     expect(container.textContent).not.toContain("In use now");
   });
 
-  test("effectiveProfile: the profile counts only if the step that set the harness named it", () => {
-    expect(effectiveProfile({ profile: "polpo", trace: [{ level: "instance", profile: "polpo", fields: ["profile", "harness"] }, { level: "agent", fields: ["harness", "model"] }] }))
+  test("effectiveProfile: the resolved profile (unset: custom), with the levels that changed params on top", () => {
+    expect(effectiveProfile({ trace: [{ level: "instance", profile: "polpo", fields: ["profile", "harness"] }, { level: "agent", fields: ["harness", "model"] }] }))
       .toEqual({ profile: null, overrides: [] });
     expect(effectiveProfile({ profile: "nina-sol", trace: [{ level: "agent", profile: "nina-sol", fields: ["profile", "harness", "model"] }, { level: "task", fields: ["params.effort"] }] }))
       .toEqual({ profile: "nina-sol", overrides: ["task"] });
-    expect(effectiveProfile({ profile: "x", trace: [] })).toEqual({ profile: null, overrides: [] });
+    expect(effectiveProfile({ profile: "x", trace: [] })).toEqual({ profile: "x", overrides: [] });
     expect(effectiveProfile(undefined)).toEqual({ profile: null, overrides: [] });
   });
 });
