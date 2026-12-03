@@ -5,6 +5,7 @@
  * A remote computer's live view and who holds its desktop, its agents' requests for a person,
  * Take control / Give back (polpo_computer_takeover / polpo_computer_release) and a link to the live
  * view in the dashboard; with disk: true its disk and Clean temporary files (polpo_computer_disk_clean,
+ * confirmed in the card). A broken computer: why, and Recreate from image (polpo_computer_control recover,
  * confirmed in the card). Several cards of the same computer: the newest stays live.
  *
  * Built by widgets/build.mjs into one HTML file (src/server/mcp-widgets.generated.ts).
@@ -31,6 +32,7 @@ let error: string | undefined;
 let busy = false;
 let superseded = false;
 let confirmClean = false;
+let confirmRecover = false;
 
 const fullscreen = () => ctx.displayMode === "fullscreen";
 const canFullscreen = () => (ctx.availableDisplayModes ?? []).includes("fullscreen");
@@ -46,6 +48,10 @@ function render(): void {
     onClean: () => { confirmClean = true; render(); },
     onCleanCancel: () => { confirmClean = false; render(); },
     onCleanConfirm: () => { confirmClean = false; void act("polpo_computer_disk_clean", { confirm: true }); },
+    confirmRecover,
+    onRecover: () => { confirmRecover = true; render(); },
+    onRecoverCancel: () => { confirmRecover = false; render(); },
+    onRecoverConfirm: () => { confirmRecover = false; void act("polpo_computer_control", { action: "recover", confirm: true }); },
   });
 }
 
@@ -88,7 +94,7 @@ async function load(): Promise<void> {
 }
 
 /** Take control / give it back, then show the new state. */
-async function act(tool: "polpo_computer_takeover" | "polpo_computer_release" | "polpo_computer_disk_clean", extra: Record<string, unknown>): Promise<void> {
+async function act(tool: "polpo_computer_takeover" | "polpo_computer_release" | "polpo_computer_disk_clean" | "polpo_computer_control", extra: Record<string, unknown>): Promise<void> {
   if (busy || !id || superseded) return;
   busy = true;
   render();

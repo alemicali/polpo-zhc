@@ -6,7 +6,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Monitor } from "lucide-react";
-import { ACTION_META, actionLabel } from "@/components/computers/computer-actions";
+import { ACTION_META, PRIMARY_ACTIONS, actionLabel } from "@/components/computers/computer-actions";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { BrandIcon } from "@/components/shared/brand-icon";
@@ -134,7 +134,7 @@ export function ComputerCard({
             const { icon: Icon } = ACTION_META[action];
             const label = actionLabel(computer, action);
             return (
-              <Button key={action} size="sm" variant={action === "start" || action === "recreate" ? "default" : "outline"} className="h-7 px-2.5 text-xs" disabled={busy}
+              <Button key={action} size="sm" variant={PRIMARY_ACTIONS.has(action) ? "default" : "outline"} className="h-7 px-2.5 text-xs" disabled={busy}
                 onClick={() => onAction(action)} aria-label={`${label} ${computer.name}`}>
                 <Icon className="h-3.5 w-3.5" /> {label}
               </Button>

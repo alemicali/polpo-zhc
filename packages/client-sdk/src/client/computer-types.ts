@@ -114,7 +114,18 @@ export interface ComputerBusy {
   sessions: Array<{ key: string; sessionId?: string; agent: string; harness: string; scope: "task" | "chat"; state: string; taskId?: string; chatSessionId?: string }>;
 }
 
-/** POST /computers/:id/{start,stop,restart,reset}: the computer (stop: 202 at once, status "stopping"). */
+/**
+ * A computer whose machine cannot start any more (e.g. a Daytona v2 snapshot that failed its
+ * integrity check): status "error" until it is recovered (POST /computers/:id/recover) or reset.
+ */
+export interface ComputerBroken {
+  at: string;
+  reason: string;
+  snapshotId?: string;
+  snapshotName?: string;
+}
+
+/** POST /computers/:id/{start,stop,restart,reset,recover}: the computer (stop: 202 at once, status "stopping"). */
 export interface ComputerControlResult {
   id: string;
   name?: string;
@@ -124,6 +135,12 @@ export interface ComputerControlResult {
   notice?: string;
   /** reset: the wipe is done, the new machine comes on its next use. */
   note?: string;
+  /** Its machine cannot start any more: recover it. */
+  broken?: ComputerBroken;
+  /** recover: done, what it lost and kept, and the tasks paused because it broke that were resumed. */
+  recovered?: boolean;
+  effect?: string;
+  resumedTasks?: string[];
   [key: string]: unknown;
 }
 
@@ -216,6 +233,8 @@ export interface ComputerSummary {
   lastUsedAt?: string;
   uptimeMinutes?: number;
   lastError?: string;
+  /** Its machine cannot start any more (status "error"): recover it (recoverComputer) or reset it. */
+  broken?: ComputerBroken;
   /** Egress proxy name (settings.egressProxies). */
   egress?: string;
   /** Remote computers with an egress: "browser" (default) or "full" (all its traffic through the proxy). */

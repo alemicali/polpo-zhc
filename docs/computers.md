@@ -95,6 +95,8 @@ A v2 computer is kept as **memory and disk snapshots** of its VM:
   restored from the last snapshot on its next use, with a notice in `computer:changed`.
 - Commands that arrive while it hibernates or rotates wait for the new VM. Hibernation waits for
   the commands of the server process to finish (up to a minute).
+- A snapshot the provider cannot restore (integrity check) makes the computer **broken** instead of
+  retried on every use: see [Broken computers](#broken-computers-a-snapshot-that-cannot-be-restored).
 - **Reset** deletes its VM and **all its snapshots**, then makes a fresh VM from the image;
   **Delete** the same, and the computer. Only snapshots named for this instance and computer, and
   VMs labelled for it, are ever touched.
@@ -321,6 +323,35 @@ A machine can be deleted outside Polpo: in the provider's dashboard or API, by i
   of failing; the computer's notice and the run's warning say that its files are lost. A command (or
   a harness process or port) that fails because its machine vanished mid-run is retried once on the
   new machine; an error of a machine that still runs stands.
+
+### Broken computers (a snapshot that cannot be restored)
+
+A Daytona v2 computer wakes by making a VM from its newest snapshot. The provider may refuse that
+for good: the VM reaches the terminal state `error` with "the saved sandbox state failed its
+integrity check and cannot be restored" (seen live). Retrying cannot help, so Polpo stops retrying:
+
+- The adapter tells a VM that never started from its snapshot (`SnapshotRestoreError`,
+  `unrestorable` when the provider says the state can never be restored) from a network-rule
+  failure. The network rule (egress) is applied only after the VM started: it is not involved.
+- The computer becomes **broken**: status `error`, `broken { at, reason, snapshotId, snapshotName }`
+  on the computer, `lastError` with the reason and how to recover, a notice in its activity and the
+  logs, `computer:changed` with action `broken`, and a notification on the instance's channels
+  (once per computer until recovered; not when the instance has its own rules on
+  `computer:changed`, which then dispatch the event themselves).
+- Every later use fails at once, without calling the provider (`Computer "<id>" is broken: …`).
+  A status refresh or reconcile never turns it back into "hibernated".
+- **Its tasks are paused, not retried**: a run that fails because its computer is broken pauses its
+  task (`pause.computer { id, reason }`, `by: "Polpo"`, the reason on the task): no review, no retry
+  counted. Moving it to another of the agent's computers was left out on purpose: another computer
+  has none of this one's files, tools or sign-ins, and a task's computer is the person's choice.
+- **Recover** (Computers → the computer → **Recreate from image**, confirmed):
+  `POST /computers/:id/recover { "confirm": true }` deletes its VMs and the broken snapshot and makes
+  a new machine from its image. **Lost**: its local disk (files, installed tools, sign-ins saved on
+  it) and its memory state (running programs). **Kept**: its volumes (they live outside the
+  machine), its settings and its other snapshots. The tasks paused because it broke are resumed
+  (`resumedTasks` in the answer). 409 `NOT_BROKEN` for a computer that is not broken (Reset wipes a
+  healthy one), 400 `CONFIRM_REQUIRED` without confirm. **Reset** also works (it deletes every
+  snapshot).
 
 ### Inactive Daytona snapshots (v0)
 
@@ -633,14 +664,14 @@ egress check and the runs use), never with this server's environment or secrets.
   tokens), `cost { runsUsd, chatSessionsUsd, totalUsd }` (task runs plus chat harness sessions; a
   task's harness session is counted in its runs), `idleStopAt`, `timeoutAt`, `runningSince`,
   `hibernate` (Daytona v2 settings), `machine { image?, snapshot?, template?, region?, resources? }`
-  (what a new machine is made from)), `POST /api/v1/computers/:id/{start,stop,restart,reset}` (reset with
+  (what a new machine is made from)), `POST /api/v1/computers/:id/{start,stop,restart,reset,recover}` (reset and recover with
   `{ "confirm": true }`; stop and restart refused with `409 COMPUTER_BUSY` while busy unless
   `{ "force": true }`; stop answers `202` at once with status `stopping`: see [Safe stop](#safe-stop)). Agents: `defaultComputer` and `computers` on `POST /agents` and
   `PATCH /agents/:name` (`""` clears the default). `GET /api/v1/computers/:id/egress`: a remote
   computer's egress through Tailscale (tailnet up/down, node, direct or DERP path, proxy reachable,
   where its browser goes out now; it looks inside a running machine only).
 - Polpo: `computers_list`, `computer_get`, `computer_save` (create or change: lifecycle, network, egress…), `computer_control`
-  (start, stop, restart, reset), `computer_delete` (the MCP server's tools, run in process), `computer_create`,
+  (start, stop, restart, reset, recover), `computer_delete` (the MCP server's tools, run in process), `computer_create`,
   `computer_assign`, `computer_start`, `computer_stop`; `add_agent` / `update_agent` take `computers` and
   `defaultComputer`; `egress_status` (proxies, and remote computers' tailnet egress).
 - MCP (`computers` toolset): `polpo_computers_list`, `polpo_computer_get` (one computer in full: the

@@ -111,8 +111,12 @@ export interface SpawnContext {
   reasoning?: ReasoningLevel;
   /** Consistent conversation messages restored for a manual continuation. */
   resumeMessages?: unknown[];
-  /** Human direction that triggered this continuation run. */
-  continuation?: { directionIds: string[]; message: string };
+  /**
+   * Human direction that triggered this continuation run. `fresh`: the engine or computer changed
+   * since the previous run (why, in a line): the direction is delivered in a new session, never by
+   * resuming the other engine's (or machine's) conversation.
+   */
+  continuation?: { directionIds: string[]; message: string; fresh?: string };
   /** Vault store — for resolving agent credentials at runtime. */
   vaultStore?: VaultStore;
   /** WhatsApp message store — for whatsapp_* agent tools. */

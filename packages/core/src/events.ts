@@ -311,8 +311,13 @@ export interface PolpoEventMap {
    */
   "computer:changed": {
     id: string;
-    /** "egress": its egress tunnel changed state (egressMode "full", or a block / pause failure policy). */
-    action: "created" | "updated" | "deleted" | "status" | "egress";
+    /**
+     * "egress": its egress tunnel changed state (egressMode "full", or a block / pause failure policy).
+     * "broken": its machine cannot start any more (e.g. a Daytona v2 snapshot that failed its
+     * integrity check): status "error", `error` says why; runs on it pause their tasks until it is
+     * recovered (POST /computers/:id/recover). "recovered": its machine was recreated from its image.
+     */
+    action: "created" | "updated" | "deleted" | "status" | "egress" | "broken" | "recovered";
     status?: import("./computers.js").ComputerStatus;
     remoteId?: string;
     error?: string;

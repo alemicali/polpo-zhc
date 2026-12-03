@@ -51,7 +51,7 @@ function makeApp(opts: { computers?: ComputerConfig[]; agents?: any[]; withoutKe
   dirs.push(polpoDir);
   const provider = new FakeProvider("daytona");
   const manager = new ComputerManager(polpoDir, { adapter: () => provider });
-  const state = { computers: [...(opts.computers ?? [])], agents: opts.agents ?? [], events: [] as any[], tasks: opts.tasks ?? [] as any[], sessions: opts.sessions ?? [] as any[], loads: opts.loads ?? new Map() };
+  const state = { computers: [...(opts.computers ?? [])], agents: opts.agents ?? [], events: [] as any[], tasks: opts.tasks ?? [] as any[], sessions: opts.sessions ?? [] as any[], loads: opts.loads ?? new Map(), resumedFor: [] as string[] };
   manager.onChange = (id, live) => state.events.push({ id, action: "status", status: live.status });
   const deps: ComputerRouteDeps = {
     computers: () => state.computers,
@@ -66,6 +66,7 @@ function makeApp(opts: { computers?: ComputerConfig[]; agents?: any[]; withoutKe
     tasks: async () => state.tasks,
     harnessSessions: (id) => state.sessions.filter((s) => s.computerId === id),
     loads: async () => state.loads,
+    resumePausedFor: async (id) => { state.resumedFor.push(id); return ["t-paused"]; },
   };
   const app = computerRoutes(deps);
   const egress = egressRoutes({ ...deps, reachable: async () => true });
@@ -217,6 +218,36 @@ describe("/computers", () => {
     expect(detail.activity.some((a: any) => a.kind === "notice" && /Could not stop it: provider says no/.test(a.message))).toBe(true);
   });
 
+  it("recover: only a broken computer (409 NOT_BROKEN), confirm required (says what is lost and kept), then a new machine from its image and its paused tasks resumed; a broken one refuses start (409)", async () => {
+    const t = makeApp({ computers: [{ id: "nina", name: "Nina", kind: "daytona" }] });
+    const nina = t.state.computers[0]!;
+    const notBroken = await t.app.request("/nina/recover", json({ confirm: true }));
+    expect(notBroken.status).toBe(409);
+    expect((await notBroken.json()).code).toBe("NOT_BROKEN");
+    // broken (as a wake from a snapshot that failed its integrity check leaves it)
+    await (t.manager as any).markBroken(nina, { at: "2026-12-02T10:00:00.000Z", reason: "the saved sandbox state failed its integrity check and cannot be restored", snapshotId: "snap_9", snapshotName: "polpo-computer-x-nina-1" });
+    const listed = (await (await t.app.request("/nina?live=0")).json()).data;
+    expect(listed).toMatchObject({ status: "error", broken: { reason: expect.stringMatching(/integrity check/), snapshotId: "snap_9" } });
+    expect(t.state.events).toContainEqual(expect.objectContaining({ id: "nina", status: "error" }));
+    const start = await t.app.request("/nina/start", { method: "POST" });
+    expect(start.status).toBe(409);
+    expect((await start.json()).code).toBe("COMPUTER_BROKEN");
+    expect(t.provider.created).toHaveLength(0);
+
+    const noConfirm = await t.app.request("/nina/recover", { method: "POST" });
+    expect(noConfirm.status).toBe(400);
+    const refusal = await noConfirm.json();
+    expect(refusal.code).toBe("CONFIRM_REQUIRED");
+    expect(refusal.error).toMatch(/local disk .* and its memory state .* are lost; its volumes, its settings and its other snapshots are kept/);
+    const ok = await t.app.request("/nina/recover", json({ confirm: true }));
+    expect(ok.status).toBe(200);
+    const data = (await ok.json()).data;
+    expect(data).toMatchObject({ status: "running", recovered: true, resumedTasks: ["t-paused"] });
+    expect(data.broken).toBeUndefined();
+    expect(t.provider.created).toHaveLength(1);
+    expect(t.state.resumedFor).toEqual(["nina"]);
+  });
+
   it("reset and delete need confirm; delete refuses a computer that is an agent's default", async () => {
     const t = makeApp({ computers: [{ id: "nina", name: "Nina", kind: "daytona" }], agents: [{ name: "sitoinchat", defaultComputer: "nina" }] });
     await t.app.request("/nina/start", { method: "POST" });
@@ -350,6 +381,23 @@ describe("MCP computer tools", () => {
     };
     return { t, rpc, call };
   }
+
+  it("polpo_computer_control recover: asks for confirm (lost and kept), refuses a computer that is not broken, recovers a broken one; the card shows it broken with Recreate from image", async () => {
+    const { t, call } = await mcp();
+    await call("polpo_computer_save", { id: "nina", name: "Nina", kind: "daytona" });
+    const ask = await call("polpo_computer_control", { id: "nina", action: "recover" });
+    expect(ask.isError).toBe(true);
+    expect(ask.content[0].text).toMatch(/local disk .* and its memory state are lost; its volumes, settings and other snapshots are kept, and its paused tasks resume/);
+    const notBroken = await call("polpo_computer_control", { id: "nina", action: "recover", confirm: true });
+    expect(notBroken.isError).toBe(true);
+    expect(notBroken.content[0].text).toMatch(/is not broken/);
+    await (t.manager as any).markBroken(t.state.computers[0], { at: "2026-12-02T10:00:00.000Z", reason: "the saved sandbox state failed its integrity check and cannot be restored", snapshotId: "snap_9" });
+    expect((await call("polpo_computer_get", { id: "nina" })).content[0].text).toMatch(/BROKEN since 2026-12-02T10:00:00.000Z \(the saved sandbox state failed its integrity check/);
+    const done = await call("polpo_computer_control", { id: "nina", action: "recover", confirm: true });
+    expect(done.isError).toBeFalsy();
+    expect(done.content[0].text).toMatch(/^Recover: .*running[\s\S]*volumes are kept\. Resumed tasks: t-paused\./);
+    expect(t.manager.live("nina").broken).toBeUndefined();
+  });
 
   it("save creates then changes; control starts and stops; reset and delete need confirm", async () => {
     const { t, call } = await mcp();

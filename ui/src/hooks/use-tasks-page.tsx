@@ -7,7 +7,7 @@
  * KanbanColumn → GroupBlock → TaskCard.
  */
 
-import { useState, useMemo, useCallback, createContext, use } from "react";
+import { useState, useMemo, useCallback, useRef, createContext, use } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTasksInfinite, usePolpo, useProcesses, useMissions, useAgents } from "@polpo-ai/react";
 import type { Task, TaskFacets } from "@polpo-ai/react";
@@ -29,6 +29,7 @@ import { useAsyncAction } from "@/hooks/use-polpo";
 import { tasksPageSize } from "@/lib/tasks-page-size";
 import { toast } from "sonner";
 import { Target, Users } from "lucide-react";
+import { killResultMessage, type KillChoice, type KillTarget } from "@/components/tasks/kill-task-dialog";
 
 // ── Re-export types used by the page ──
 
@@ -427,15 +428,27 @@ export function useTasksPageState() {
     }
   }, [retryTask]);
 
+  // Kill asks first (KillTaskDialog): the tasks that depend on it go with it unless kept pending
+  const [killTarget, setKillTarget] = useState<KillTarget | null>(null);
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
   const handleKill = useCallback(async (id: string) => {
+    const t = tasksRef.current.find((x) => x.id === id);
+    setKillTarget({ id, title: t?.title ?? id, status: t?.status ?? "" });
+  }, []);
+  const confirmKill = useCallback(async (choice: KillChoice) => {
+    const target = killTarget;
+    setKillTarget(null);
+    if (!target) return;
     try {
-      await client.killTask(id);
-      toast.success("Task stopped: cancelled, not failed");
+      const r = await client.killTask(target.id, { ...(choice.reason ? { reason: choice.reason } : {}), ...(choice.cascade ? {} : { cascade: false }) });
+      toast.success(killResultMessage(r));
       refetch();
     } catch (e) {
       toast.error((e as Error).message);
     }
-  }, [client, refetch]);
+  }, [client, refetch, killTarget]);
+  const cancelKill = useCallback(() => setKillTarget(null), []);
 
   const handlePause = useCallback(async (id: string) => {
     try {
@@ -556,6 +569,7 @@ export function useTasksPageState() {
 
     // Actions
     taskActions,
+    killTarget, confirmKill, cancelKill,
     handleRefresh,
     isRefreshing,
 

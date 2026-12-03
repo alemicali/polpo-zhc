@@ -58,6 +58,7 @@ import type {
   GenerateVaultLoginRequest,
   GenerateVaultLoginResult,
   Task,
+  TaskKillResult,
   ExternalTask,
   ExternalAgentSummary,
   ExternalClaim,
@@ -718,13 +719,18 @@ export class PolpoClient {
     return this.del<{ removed: boolean }>(`/tasks/${taskId}`);
   }
 
+  /** Run a failed or cancelled task again. A paused one is refused (PolpoApiError 409 INVALID_STATE): resume it. */
   retryTask(taskId: string): Promise<{ retried: boolean }> {
     return this.post<{ retried: boolean }>(`/tasks/${taskId}/retry`);
   }
 
-  /** Stop a task for good: its run stops and it is cancelled (not failed); `reason` is recorded. */
-  killTask(taskId: string, req: { reason?: string } = {}): Promise<{ killed: boolean }> {
-    return this.post<{ killed: boolean }>(`/tasks/${taskId}/kill`, req);
+  /**
+   * Stop a task for good: its run stops and it is cancelled (not failed); `reason` is recorded. Its
+   * waiting dependents are cancelled with it (`cascaded`) unless `cascade: false`: then they stay
+   * pending (`waiting`) until it is retried and done, or their dependsOn points at another task.
+   */
+  killTask(taskId: string, req: { reason?: string; cascade?: boolean } = {}): Promise<TaskKillResult> {
+    return this.post<TaskKillResult>(`/tasks/${taskId}/kill`, req);
   }
 
   /** Pause a pending, assigned or running task (a running one's run stops; resuming continues it). */
@@ -1303,17 +1309,24 @@ export class PolpoClient {
     return this.get(`${this.computerAt(id)}/egress`);
   }
 
-  // ── Computers: start, stop, restart, reset ──
+  // ── Computers: start, stop, restart, reset, recover ──
 
   /**
-   * Start, stop, restart or reset a remote computer. stop and restart are refused while it is busy
-   * (PolpoApiError code COMPUTER_BUSY, details.busy: ComputerBusy) unless force; stop answers at once
-   * with status "stopping" (the stop goes on in the background, computer:changed events follow);
-   * reset needs confirm (its disk is lost).
+   * Start, stop, restart, reset or recover a remote computer. stop and restart are refused while it
+   * is busy (PolpoApiError code COMPUTER_BUSY, details.busy: ComputerBusy) unless force; stop answers
+   * at once with status "stopping" (the stop goes on in the background, computer:changed events
+   * follow); reset needs confirm (its disk is lost). recover: only a broken computer (`broken`; else
+   * NOT_BROKEN), with confirm: a new machine from its image, the broken snapshot discarded (local
+   * disk and memory state lost, volumes kept); its paused tasks resume (`resumedTasks`).
    */
-  controlComputer(id: string, action: "start" | "stop" | "restart" | "reset", o: { force?: boolean; confirm?: boolean } = {}): Promise<ComputerControlResult> {
+  controlComputer(id: string, action: "start" | "stop" | "restart" | "reset" | "recover", o: { force?: boolean; confirm?: boolean } = {}): Promise<ComputerControlResult> {
     const body = { ...(o.force ? { force: true } : {}), ...(o.confirm ? { confirm: true } : {}) };
     return this.post(`/computers/${encodeURIComponent(id)}/${action}`, body);
+  }
+
+  /** Recover a broken computer (confirm required): a new machine from its image; local disk and memory state lost, volumes kept. */
+  recoverComputer(id: string, o: { confirm: true }): Promise<ComputerControlResult> {
+    return this.controlComputer(id, "recover", o);
   }
 
   /** Stop (or hibernate) a computer: refused while busy (COMPUTER_BUSY) unless force; answers at once with status "stopping". */

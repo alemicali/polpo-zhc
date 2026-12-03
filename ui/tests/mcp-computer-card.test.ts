@@ -63,6 +63,30 @@ describe("the computer card (MCP App)", () => {
     expect(root.querySelector('[data-request="tko_h"] [data-level]')!.textContent).toBe("Bloccante");
   });
 
+  it("a broken computer: why and since when, Recreate from image asks first in the card; the text says how to recover", () => {
+    const card = buildComputerCard({
+      computer: { id: "ms-nina-01", name: "Nina", kind: "daytona", status: "error", broken: { at: "2026-12-02T10:00:00Z", reason: "the saved sandbox state failed its integrity check and cannot be restored", snapshotName: "polpo-computer-x" } },
+      desktop: { state: "machine-off" }, control: { holder: "agent", requests: [] }, key,
+    });
+    expect(card.broken).toEqual({ at: "2026-12-02T10:00:00Z", reason: "the saved sandbox state failed its integrity check and cannot be restored", snapshotName: "polpo-computer-x" });
+    const root = document.createElement("div");
+    const onRecover = vi.fn();
+    renderView(root, env(card, { onRecover }));
+    const section = root.querySelector('[data-broken="true"]')!;
+    expect(section.textContent).toMatch(/Broken: its machine cannot start.*integrity check.*its tasks are paused until it is recovered/);
+    (section.querySelector('[data-action="recover"]') as HTMLButtonElement).click();
+    expect(onRecover).toHaveBeenCalled();
+    const onRecoverConfirm = vi.fn();
+    renderView(root, env(card, { confirmRecover: true, onRecoverConfirm }));
+    expect(root.querySelector('[data-broken="true"]')!.textContent).toMatch(/local disk .* and its memory state are lost\. Its volumes and settings are kept/);
+    (root.querySelector('[data-action="recover-confirm"]') as HTMLButtonElement).click();
+    expect(onRecoverConfirm).toHaveBeenCalled();
+    expect(computerCardText(card)).toMatch(/Broken since 2026-12-02T10:00:00Z: the saved sandbox state failed its integrity check.*polpo_computer_control action recover/);
+    // Italian
+    renderView(root, env(card, { locale: "it" }));
+    expect(root.querySelector('[data-action="recover"]')!.textContent).toBe("Ricrea dall'immagine");
+  });
+
   it("a person holding it: Give back with a note; Italian strings", () => {
     const card = buildComputerCard({
       computer: { id: "nina", name: "Nina", kind: "daytona", status: "running" }, desktop: { state: "running" },

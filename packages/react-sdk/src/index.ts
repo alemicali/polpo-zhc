@@ -32,6 +32,8 @@ export type { UseComputerDesktopReturn, UseComputerTakeoversReturn } from "./hoo
 export { useComputerFiles, useComputerSsh, useComputerControl } from "./hooks/use-computer-operator.js";
 export type { UseComputerFilesReturn, UseComputerSshReturn, UseComputerControlReturn } from "./hooks/use-computer-operator.js";
 export { useComputerDisk, useComputerExec } from "./hooks/use-computer-disk.js";
+export { useComputerLifecycle } from "./hooks/use-computer-lifecycle.js";
+export type { UseComputerLifecycleReturn, ComputerLifecycleAction } from "./hooks/use-computer-lifecycle.js";
 export type { UseComputerDiskReturn, UseComputerExecReturn } from "./hooks/use-computer-disk.js";
 export { useEngines, useEngineHistory, useEngineResolution } from "./hooks/use-engines.js";
 export type { UseEnginesReturn, UseEngineHistoryReturn, UseEngineResolutionReturn } from "./hooks/use-engines.js";

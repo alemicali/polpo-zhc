@@ -532,10 +532,14 @@ const sendTaskDirectionTool: Tool = {
 
 const killTaskTool: Tool = {
   name: "kill_task",
-  description: "Stop a task for good: its agent's run is stopped and the task is cancelled (status cancelled, not failed: it was stopped on purpose; tasks depending on it are cancelled too). Who stopped it, when and the reason are recorded. retry_task runs it again.",
+  description: "Stop a task for good: its agent's run is stopped and the task is cancelled (status cancelled, not failed: it was stopped on purpose). "
+    + "Its waiting dependents (down the chain) are cancelled with it and listed in the answer: tell the person which ones. "
+    + "cascade: false cancels only this task: its dependents stay pending until it is retried and done or their dependsOn is pointed at "
+    + "another task (to replace one step of a chain). Who stopped it, when and the reason are recorded. retry_task runs it again.",
   parameters: Type.Object({
     taskId: Type.String({ description: "Task ID to kill" }),
     reason: Type.Optional(Type.String({ description: "Why it is stopped (recorded on the task)" })),
+    cascade: Type.Optional(Type.Boolean({ description: "false: do not cancel the tasks that depend on it (they stay pending). Default true" })),
   }),
 };
 
@@ -4389,8 +4393,13 @@ async function execSendTaskDirection(polpo: Orchestrator, args: Record<string, u
 
 async function execKillTask(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
   const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim() : undefined;
-  const killed = await polpo.killTask(args.taskId as string, { ...(reason ? { reason } : {}) });
-  return killed ? `Task ${args.taskId} stopped: it is cancelled (not failed). retry_task runs it again.` : `Task ${args.taskId} not found.`;
+  const killed = await polpo.killTask(args.taskId as string, { ...(reason ? { reason } : {}), ...(args.cascade === false ? { cascade: false } : {}) });
+  if (!killed) return `Task ${args.taskId} not found.`;
+  const list = (refs: Array<{ id: string; title: string }>) => refs.map((r) => `"${r.title}" (${r.id})`).join(", ");
+  const chain = killed.cascaded.length
+    ? ` Cancelled with it (they depended on it): ${list(killed.cascaded)}.`
+    : killed.waiting.length ? ` Its dependents stay pending (not cancelled): ${list(killed.waiting)}; they run once it is retried and done, or once their dependsOn points at another task.` : "";
+  return `Task ${args.taskId} stopped: it is cancelled (not failed). retry_task runs it again.${chain}`;
 }
 
 async function execPauseTask(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {

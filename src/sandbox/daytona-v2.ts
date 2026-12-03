@@ -26,12 +26,12 @@
  */
 import type { NetworkPolicyInput, LifecyclePolicyOptions, Resources, Sandbox, SandboxState, Snapshot as SdkSnapshot } from "@daytona/sdk-v2/v2";
 import type { DaytonaV2Client } from "@daytona/sdk-v2";
-import { COMPUTER_LABEL, DAYTONA_V2_MAX_TIMEOUT_SECONDS, DAYTONA_V2_PREVIOUS_RUNNER_IMAGE, DAYTONA_V2_RUNNER_IMAGE, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings, type EffectiveSandbox, type SandboxNetwork } from "@polpo-ai/core/sandbox";
+import { COMPUTER_LABEL, isUnrestorableSnapshotError, DAYTONA_V2_MAX_TIMEOUT_SECONDS, DAYTONA_V2_PREVIOUS_RUNNER_IMAGE, DAYTONA_V2_RUNNER_IMAGE, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings, type EffectiveSandbox, type SandboxNetwork } from "@polpo-ai/core/sandbox";
 import { remoteProviderCredentials } from "./remote-providers.js";
 import {
   classifyAllowEntries, SandboxNetworkConfigError,
   type CreateSpec, type Hibernation, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteExecResult, type RemoteVmSummary, type RestoreSpec,
-  type RemoteProcess, type RemotePortEndpoint,
+  type RemoteProcess, type RemotePortEndpoint, SnapshotRestoreError,
 } from "./remote-adapters.js";
 
 /** Size of a v2 sandbox when nothing is asked: the v0 runner snapshot's (2 vCPU, 4 GiB, 10 GiB). */
@@ -348,6 +348,10 @@ export class DaytonaV2Adapter implements RemoteAdapter {
    * A computer's VM from its snapshot: started, with the computer's lifecycle (the same as at
    * create), then its network rule applied (a snapshot create takes none). When the rule cannot
    * be applied the VM is deleted again: it never runs with a wider network than asked.
+   *
+   * The two steps fail apart: a VM that never started (the provider could not restore the saved
+   * state: SnapshotRestoreError, `unrestorable` when it says the state can never be restored, e.g.
+   * "failed its integrity check") is not a network problem, and says so.
    */
   private async restore(client: DaytonaV2Client, snapshotId: string, spec: RestoreSpec, maxTimeoutSeconds: number): Promise<RemoteDriver> {
     daytonaV2NetworkPolicy(spec.network); // a rule the provider cannot enforce: refused before anything is created
@@ -360,6 +364,12 @@ export class DaytonaV2Adapter implements RemoteAdapter {
     });
     try {
       if (sandbox.state !== "started") await sandbox.wait({ until: "started", timeoutSeconds: WAIT_SECONDS });
+    } catch (err) {
+      await this.remove(sandbox.id).catch(() => undefined);
+      const message = errorCode(err).message;
+      throw new SnapshotRestoreError(snapshotId, `The VM made from snapshot ${snapshotId} did not start (deleted again): ${message}`, isUnrestorableSnapshotError(message));
+    }
+    try {
       await this.updateNetwork(sandbox.id, spec.network);
     } catch (err) {
       await this.remove(sandbox.id).catch(() => undefined);

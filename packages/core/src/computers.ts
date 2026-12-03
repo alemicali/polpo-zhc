@@ -39,6 +39,42 @@ export const COMPUTER_KINDS: readonly ComputerKind[] = ["host", "daytona", "e2b"
 export type ComputerStatus =
   | "running" | "stopped" | "paused" | "hibernated" | "archived" | "creating" | "starting" | "stopping" | "error" | "missing" | "deleted" | "unknown";
 
+/**
+ * A computer whose machine cannot start any more (e.g. a Daytona v2 snapshot that failed its
+ * integrity check): status "error" with this record until it is recovered (recreated from its
+ * image) or reset. Its runs fail at once with computerBrokenMessage, and their tasks are paused
+ * (no retry spent) until it is recovered.
+ */
+export interface ComputerBroken {
+  /** When it broke (ISO). */
+  at: string;
+  /** What the provider said, in a line. */
+  reason: string;
+  /** Daytona v2: the snapshot that cannot be restored (discarded by the recovery). */
+  snapshotId?: string;
+  snapshotName?: string;
+}
+
+/** What a run on a broken computer fails with (and what computerBrokenOf reads back). */
+export function computerBrokenMessage(id: string, reason: string): string {
+  return `Computer "${id}" is broken: ${reason.replace(/\.\s*$/, "")}. Recover it by recreating its machine from its image `
+    + `(Computers → ${id} → Recreate from image, or POST /computers/${id}/recover with confirm: true): its local disk and memory state are lost, its volumes are kept`;
+}
+
+/** The broken computer a failed run's output names (computerBrokenMessage), if any. */
+export function computerBrokenOf(text: string | undefined): { id: string; reason: string } | undefined {
+  const m = /Computer "([^"]+)" is broken: ([\s\S]*?)\. Recover it by recreating/.exec(text ?? "");
+  return m ? { id: m[1]!, reason: m[2]!.trim() } : undefined;
+}
+
+/**
+ * Whether a provider's error says a saved machine state can never be restored (Daytona v2: "the
+ * saved sandbox state failed its integrity check and cannot be restored"): retrying cannot help.
+ */
+export function isUnrestorableSnapshotError(message: string | undefined): boolean {
+  return /integrity check|cannot be restored|could not be restored|snapshot[^.]*corrupt/i.test(message ?? "");
+}
+
 export interface ComputerLifecycle {
   /** Stop (Daytona v0 container), pause (E2B, Daytona v0 VM) or hibernate (Daytona v2: snapshot, VM deleted) after this many minutes without use. Default 15. */
   idleStopMinutes?: number;

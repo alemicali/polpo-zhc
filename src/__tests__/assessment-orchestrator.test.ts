@@ -279,6 +279,48 @@ describe("AssessmentOrchestrator", () => {
     });
   });
 
+  // ── a run on a broken computer ───────────────────
+
+  describe("a run that failed because its computer is broken", () => {
+    const brokenStderr = 'Harness failed: Computer "ms-nina-01" is broken: the saved sandbox state failed its integrity check and cannot be restored. '
+      + "Recover it by recreating its machine from its image (Computers → ms-nina-01 → Recreate from image, or POST /computers/ms-nina-01/recover with confirm: true): its local disk and memory state are lost, its volumes are kept";
+
+    it("pauses the task with the reason: no review, no retry counted; computer:changed broken is announced", async () => {
+      const h = createHarness();
+      const task = await addReviewTask(h);
+      const retries: unknown[] = [];
+      const finished: unknown[] = [];
+      const paused: any[] = [];
+      const computers: any[] = [];
+      h.emitter.on("task:retry", (e) => retries.push(e));
+      h.emitter.on("agent:finished", (e) => finished.push(e));
+      h.emitter.on("task:paused", (e) => paused.push(e));
+      h.emitter.on("computer:changed", (e) => computers.push(e));
+
+      await h.ao.handleResult(task.id, createFailResult({ stderr: brokenStderr }));
+
+      const after = (await h.store.getTask(task.id))!;
+      expect(after.status).toBe("paused");
+      expect(after.retries).toBe(0);
+      expect(after.pause).toMatchObject({ by: "Polpo", from: "in_progress", computer: { id: "ms-nina-01", reason: "the saved sandbox state failed its integrity check and cannot be restored" } });
+      expect(after.pause!.reason).toMatch(/Computer "ms-nina-01" is broken .*no retry spent.*Recreate from image/);
+      expect(after.result?.stderr).toBe(brokenStderr);
+      expect(retries).toEqual([]);
+      expect(finished).toEqual([]);
+      expect(h.assessFn).not.toHaveBeenCalled();
+      expect(paused).toEqual([expect.objectContaining({ taskId: task.id, from: "in_progress", pausedBy: "Polpo" })]);
+      expect(computers).toEqual([{ id: "ms-nina-01", action: "broken", status: "error", error: "the saved sandbox state failed its integrity check and cannot be restored" }]);
+    });
+
+    it("any other failure is retried as before", async () => {
+      const h = createHarness();
+      const task = await addReviewTask(h);
+      await h.ao.handleResult(task.id, createFailResult({ stderr: 'Computer "x" could not start' }));
+      await vi.waitFor(async () => expect((await h.store.getTask(task.id))!.status).toBe("pending"));
+      expect((await h.store.getTask(task.id))!.retries).toBe(1);
+    });
+  });
+
   // ── proceedToAssessment: no expectations ─────────
 
   describe("proceedToAssessment — no expectations/metrics", () => {

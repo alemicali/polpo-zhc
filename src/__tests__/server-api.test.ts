@@ -496,6 +496,35 @@ describe("Tasks API", () => {
     expect(body.data.killed).toBe(true);
   });
 
+  test("POST /tasks/:id/kill reports the dependents it cancelled; cascade: false leaves them pending", async () => {
+    const make = async (title: string, dependsOn?: string[]) => (await (await app.request(api("/tasks"), jsonReq("POST", { title, description: title, assignTo: "agent-1", ...(dependsOn ? { dependsOn } : {}) }))).json()).data.id as string;
+    const a = await make("Chain A");
+    const b = await make("Chain B", [a]);
+    const killed = await (await app.request(api(`/tasks/${a}/kill`), jsonReq("POST", { reason: "wrong brief" }))).json();
+    expect(killed.data).toEqual({ killed: true, cascade: true, cascaded: [{ id: b, title: "Chain B" }], waiting: [] });
+    expect((await (await app.request(api(`/tasks/${b}`))).json()).data.status).toBe("cancelled");
+
+    const c = await make("Chain C");
+    const d = await make("Chain D", [c]);
+    const kept = await (await app.request(api(`/tasks/${c}/kill`), jsonReq("POST", { cascade: false }))).json();
+    expect(kept.data).toEqual({ killed: true, cascade: false, cascaded: [], waiting: [{ id: d, title: "Chain D" }] });
+    expect((await (await app.request(api(`/tasks/${d}`))).json()).data.status).toBe("pending");
+  });
+
+  test("POST /tasks/:id/retry on a paused task: 409 with a clear message (resume it), not 500; a pending one too", async () => {
+    const id = (await (await app.request(api("/tasks"), jsonReq("POST", { title: "Paused retry", description: "p", assignTo: "agent-1" }))).json()).data.id as string;
+    const pending = await app.request(api(`/tasks/${id}/retry`), { method: "POST" });
+    expect(pending.status).toBe(409);
+    expect((await pending.json()).code).toBe("INVALID_STATE");
+    await app.request(api(`/tasks/${id}/pause`), jsonReq("POST", { reason: "waiting" }));
+    const res = await app.request(api(`/tasks/${id}/retry`), { method: "POST" });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: false, code: "INVALID_STATE" });
+    expect(body.error).toMatch(/paused \(waiting\)\. Resume it instead/);
+    expect((await app.request(api("/tasks/nope/retry"), { method: "POST" })).status).toBe(404);
+  });
+
   test("POST /tasks/:id/directions queues a real continuation and exposes its status", async () => {
     const createRes = await app.request(
       api("/tasks"),

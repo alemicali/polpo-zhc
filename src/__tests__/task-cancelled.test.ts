@@ -189,7 +189,12 @@ describe("cancelled tasks (not failed)", () => {
     await orchestrator.tick();
     expect(spawned.map((s) => s.taskId)).toEqual([write.id]);
 
-    expect(await orchestrator.killTask(write.id, { by: "bob@acme.com", reason: "wrong brief" })).toBe(true);
+    // the chain goes with it at once, and the answer says which tasks
+    expect(await orchestrator.killTask(write.id, { by: "bob@acme.com", reason: "wrong brief" })).toEqual({
+      killed: true, cascade: true, waiting: [],
+      cascaded: [{ id: review.id, title: "Review" }, { id: publish.id, title: "Publish" }],
+    });
+    expect(await statusOf(publish.id)).toBe("cancelled");
     expect(await exited(children[0]!)).toBe("SIGTERM");
     expect((await store.getTask(write.id))!.cancellation).toMatchObject({ cause: "kill", by: "bob@acme.com", reason: "wrong brief", from: "in_progress" });
 
@@ -223,10 +228,58 @@ describe("cancelled tasks (not failed)", () => {
     await store.transition(t.id, "assigned");
     await store.transition(t.id, "in_progress");
     await store.transition(t.id, "failed");
-    expect(await orchestrator.killTask(t.id)).toBe(true);
+    expect(await orchestrator.killTask(t.id)).toMatchObject({ killed: true, cascaded: [] });
     expect(await statusOf(t.id)).toBe("failed");
     expect((await store.getTask(t.id))!.cancellation).toBeUndefined();
     expect(await orchestrator.killTask("nope")).toBe(false);
+  });
+
+  it("cascade false: only that task is cancelled; its dependents stay pending (no deadlock), and run once it is retried and done or re-pointed", async () => {
+    const draft = await orchestrator.addTask({ title: "Draft", description: "d", assignTo: "agent-1" });
+    const edit = await orchestrator.addTask({ title: "Edit", description: "e", assignTo: "agent-1", dependsOn: [draft.id] });
+    const ship = await orchestrator.addTask({ title: "Ship", description: "s", assignTo: "agent-1", dependsOn: [edit.id] });
+    const deadlocks: unknown[] = [];
+    orchestrator.on("deadlock:detected", (e) => deadlocks.push(e));
+    const r = await orchestrator.killTask(draft.id, { cascade: false, reason: "replacing it" });
+    expect(r).toEqual({ killed: true, cascade: false, cascaded: [], waiting: [{ id: edit.id, title: "Edit" }, { id: ship.id, title: "Ship" }] });
+    expect((await store.getTask(draft.id))!.cancellation).toMatchObject({ cause: "kill", keepDependents: true, reason: "replacing it" });
+    for (let i = 0; i < 3; i++) await orchestrator.tick();
+    expect(await statusOf(edit.id)).toBe("pending");
+    expect(await statusOf(ship.id)).toBe("pending");
+    expect(deadlocks).toEqual([]);
+    expect(spawned).toEqual([]);
+    expect(await orchestrator.taskWaitingFor((await store.getTask(edit.id))!)).toMatch(/"Draft" \(cancelled without its dependents: retry it, or point dependsOn at another task\)/);
+    // re-pointed at a replacement that is done: it runs
+    const replacement = await orchestrator.addTask({ title: "Draft v2", description: "d2", assignTo: "agent-1" });
+    await store.transition(replacement.id, "assigned");
+    await store.transition(replacement.id, "in_progress");
+    await store.transition(replacement.id, "review");
+    await store.transition(replacement.id, "done");
+    await store.updateTask(edit.id, { dependsOn: [replacement.id] });
+    await orchestrator.tick();
+    expect(spawned.map((s) => s.taskId)).toEqual([edit.id]);
+    // a later kill of the same task with the default cascade does take what still waits on it
+    const other = await orchestrator.addTask({ title: "Other", description: "o", assignTo: "agent-1", dependsOn: [draft.id] });
+    expect(await orchestrator.killTask(draft.id)).toMatchObject({ cascaded: [{ id: other.id, title: "Other" }] });
+  });
+
+  it("retry on a paused task is refused with a clear message (resume it), not retried", async () => {
+    const t = await orchestrator.addTask({ title: "Held", description: "h", assignTo: "agent-1" });
+    await orchestrator.pauseTask(t.id, { reason: "waiting for the client" });
+    await expect(orchestrator.retryTask(t.id)).rejects.toThrow(/Cannot retry task in "paused" state: it did not fail, it is paused \(waiting for the client\)\. Resume it instead/);
+    expect(await statusOf(t.id)).toBe("paused");
+  });
+
+  it("Polpo's kill_task says which dependents went with it, or stayed pending with cascade false", async () => {
+    const a = await orchestrator.addTask({ title: "Step A", description: "a", assignTo: "agent-1" });
+    await orchestrator.addTask({ title: "Step B", description: "b", assignTo: "agent-1", dependsOn: [a.id] });
+    const out = await executeOrchestratorTool("kill_task", { taskId: a.id }, orchestrator);
+    expect(out).toMatch(/Cancelled with it \(they depended on it\): "Step B"/);
+    const c = await orchestrator.addTask({ title: "Step C", description: "c", assignTo: "agent-1" });
+    const d = await orchestrator.addTask({ title: "Step D", description: "d", assignTo: "agent-1", dependsOn: [c.id] });
+    const kept = await executeOrchestratorTool("kill_task", { taskId: c.id, cascade: false }, orchestrator);
+    expect(kept).toMatch(/Its dependents stay pending \(not cancelled\): "Step D"/);
+    expect(await statusOf(d.id)).toBe("pending");
   });
 
   it("retry runs a cancelled task again: pending, not counted as a retry", async () => {

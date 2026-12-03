@@ -107,6 +107,7 @@ import { cn } from "@/lib/utils";
 import { taskStatusStyles, taskPhaseStyles, tones, scoreTone } from "@/lib/status-tokens";
 import { confidenceText, notReachedOf, notReachedTooltip, taskDisplayStyle } from "@/lib/task-not-reached";
 import { PageFill } from "@/components/layout/page-scroll";
+import { KillTaskDialog, killResultMessage, type KillChoice } from "@/components/tasks/kill-task-dialog";
 
 // ── Heavy-content helpers ──
 //
@@ -865,6 +866,21 @@ export function TaskDetailPage() {
   const identity = agentConfig?.identity;
 
   const [actionPending, setActionPending] = useState<string | null>(null);
+  // Kill asks first: the tasks that depend on it go with it unless kept pending (KillTaskDialog)
+  const [killOpen, setKillOpen] = useState(false);
+  const confirmKill = async (choice: KillChoice) => {
+    setKillOpen(false);
+    if (actionPending) return;
+    setActionPending("Killed");
+    try {
+      const r = await killTask(choice.reason, { cascade: choice.cascade });
+      toast.success(killResultMessage(r));
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setActionPending(null);
+    }
+  };
   const handleAction = async (action: () => Promise<unknown>, label: string) => {
     if (actionPending) return;
     setActionPending(label);
@@ -945,6 +961,8 @@ export function TaskDetailPage() {
 
   return (
     <PageFill className="gap-4">
+      <KillTaskDialog target={killOpen ? { id: task.id, title: task.title, status: task.status } : null} tasks={allTasks}
+        onCancel={() => setKillOpen(false)} onConfirm={(choice) => void confirmKill(choice)} />
       {/* Slim header: back, title, status, the actions. Everything else is in Details. */}
       <div className="flex items-start justify-between gap-2 shrink-0" data-testid="task-header">
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
@@ -998,7 +1016,7 @@ export function TaskDetailPage() {
             </DropdownMenuContent>
           </DropdownMenu>
           {(task.status === "in_progress" || task.status === "assigned") && (
-            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={!!actionPending} onClick={() => handleAction(killTask, "Killed")}>
+            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={!!actionPending} onClick={() => setKillOpen(true)}>
               {actionPending === "Killed" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5 mr-1.5" />} Kill
             </Button>
           )}

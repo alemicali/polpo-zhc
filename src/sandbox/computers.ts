@@ -27,12 +27,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  COMPUTER_LABEL, computerEgressMode, computerEgressProblem, computerIdleStopMinutes, effectiveEgressFailurePolicy, isRemoteComputer, tailnetEgressFor,
-  type ComputerConfig, type ComputerStatus, type EffectiveSandbox, type EgressFailurePolicy, type EgressMode, type RemoteSandboxProvider,
+  COMPUTER_LABEL, computerBrokenMessage, computerEgressMode, computerEgressProblem, computerIdleStopMinutes, effectiveEgressFailurePolicy, isRemoteComputer, isUnrestorableSnapshotError, tailnetEgressFor,
+  type ComputerBroken, type ComputerConfig, type ComputerStatus, type EffectiveSandbox, type EgressFailurePolicy, type EgressMode, type RemoteSandboxProvider,
 } from "@polpo-ai/core/sandbox";
 import { acquireFileLock } from "./file-lock.js";
 import { instanceLabel } from "./pool.js";
-import { remoteAdapter, snapshotFailed, type Hibernation, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteVmSummary } from "./remote-adapters.js";
+import { SnapshotRestoreError, remoteAdapter, snapshotFailed, type Hibernation, type MachineSnapshot, type RemoteAdapter, type RemoteDriver, type RemoteVmSummary } from "./remote-adapters.js";
 import { guardComputerEgress, onComputerStarted, tailnetEgress, type TailnetHost, type TailnetStatus } from "./tailnet-egress.js";
 import { describeTunnel, type EgressTunnelStatus } from "./egress-tunnel.js";
 import { onComputerSshStarted } from "./computer-ssh.js";
@@ -82,6 +82,11 @@ export interface ComputerRuntime {
    * the provider, outside Polpo (status "deleted"). Cleared when it gets a machine again.
    */
   deletedAtProvider?: string;
+  /**
+   * Its machine cannot start any more (a Daytona v2 snapshot that failed its integrity check):
+   * status "error" until recover() (a new machine from its image) or reset(). No use retries it.
+   */
+  broken?: ComputerBroken;
   /** What happened to it lately, oldest first (status changes and notices; the last ACTIVITY_KEEP). */
   activity?: ComputerActivityEntry[];
   updatedAt: string;
@@ -134,6 +139,8 @@ export interface ComputerLive {
   notice?: string;
   /** Status "deleted": when Polpo found its machine deleted at the provider. */
   deletedAtProvider?: string;
+  /** Its machine cannot start any more (status "error"): recover it (POST /computers/:id/recover) or reset it. */
+  broken?: ComputerBroken;
 }
 
 /** Between two checks that the machine still runs (a long chat may outlive the idle stop). */
@@ -224,6 +231,13 @@ export interface ComputerManagerOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** The provider's words for a broken snapshot, in a line ("…: sandbox X reached terminal state error: <this>"). */
+export function brokenReason(message: string): string {
+  const line = message.split("\n")[0]!.trim();
+  const tail = /reached terminal state error:\s*(.+)$/i.exec(line)?.[1] ?? /\(deleted again\):\s*(.+)$/.exec(line)?.[1] ?? line;
+  return tail.slice(0, 400);
+}
+
 /** How often a building snapshot is checked. */
 const SNAPSHOT_POLL_MS = 1_000;
 /** How long a hibernation waits for the commands of this process to finish (a forced rotation: then it goes on). */
@@ -249,6 +263,30 @@ export class ComputerResetIncompleteError extends Error {
   }
 }
 
+/**
+ * A computer whose machine cannot start any more (ComputerRuntime.broken): every use fails at once
+ * with this (computerBrokenMessage, which a failed run's task is paused on) until it is recovered.
+ */
+export class ComputerBrokenError extends Error {
+  constructor(readonly computerId: string, readonly reason: string) {
+    super(computerBrokenMessage(computerId, reason));
+    this.name = "ComputerBrokenError";
+  }
+}
+
+/** recover() of a computer that is not broken (reset wipes a healthy one). */
+export class ComputerNotBrokenError extends Error {
+  constructor(readonly computerId: string) {
+    super(`Computer "${computerId}" is not broken: there is nothing to recover (a reset makes it a new machine from its image, deleting its disk and snapshots)`);
+    this.name = "ComputerNotBrokenError";
+  }
+}
+
+/** What a recovery loses and keeps, for the API, tools and the confirmation dialog. */
+export const RECOVER_EFFECT = "its machine is recreated from its image and the broken snapshot is discarded: "
+  + "its local disk (files, installed tools, sign-ins saved on it) and its memory state (running programs) are lost; "
+  + "its volumes, its settings and its other snapshots are kept";
+
 /** A computer that was deleted (or is being deleted): no machine is made for it. */
 export class ComputerDeletedError extends Error {
   constructor(readonly computerId: string) {
@@ -262,6 +300,10 @@ export class ComputerManager {
   onChange?: (id: string, live: ComputerLive) => void;
   /** Hibernation news for the logs (rotations, failed snapshots, restored VMs). */
   onNotice?: (id: string, level: "info" | "warn", message: string) => void;
+  /** Its machine cannot start any more (the server announces computer:changed "broken" and notifies). */
+  onBroken?: (id: string, broken: ComputerBroken) => void;
+  /** It was recovered (a new machine from its image after it broke). */
+  onRecovered?: (id: string) => void;
   private readonly file: string;
   private readonly instance: string;
   private readonly chains = new Map<string, Promise<unknown>>();
@@ -425,6 +467,7 @@ export class ComputerManager {
       ...(rt?.snapshots?.some((x) => x.status === "ready") ? { snapshotCount: rt.snapshots.filter((x) => x.status === "ready").length } : {}),
       ...(rt?.notice ? { notice: rt.notice } : {}),
       ...(rt?.status === "deleted" && rt.deletedAtProvider ? { deletedAtProvider: rt.deletedAtProvider } : {}),
+      ...(rt?.broken ? { broken: rt.broken } : {}),
     };
   }
 
@@ -510,6 +553,9 @@ export class ComputerManager {
     const idle = computerIdleStopMinutes(c);
     // under the computer's lock: a delete that ran before this (or a config without it) wins
     this.assertWanted(c);
+    // broken (its snapshot cannot be restored): no provider call, no new attempt until it is recovered
+    const broken = this.read()[c.id]?.broken;
+    if (broken) throw new ComputerBrokenError(c.id, broken.reason);
     try {
       const h = await this.hibernation(c);
       if (h) return await this.ensureHibernating(c, sandbox, h, onWarning, onProgress);
@@ -540,7 +586,7 @@ export class ComputerManager {
       await this.started(c, driver);
       return driver;
     } catch (err) {
-      if (!(err instanceof ComputerDeletedError)) await this.setStatus(c, "error", { lastError: (err as Error).message ?? String(err) }).catch(() => undefined);
+      if (!(err instanceof ComputerDeletedError) && !(err instanceof ComputerBrokenError)) await this.setStatus(c, "error", { lastError: (err as Error).message ?? String(err) }).catch(() => undefined);
       throw err;
     }
   }
@@ -665,7 +711,19 @@ export class ComputerManager {
       }
       await this.setStatus(c, "starting", { remoteId: undefined, timeoutAt: undefined });
       o.onProgress?.(`Waking the computer from its snapshot of ${cand.at}`);
-      const driver = await h.restore(cand.id, { name, labels: this.labels(c.id), network: sandbox.network, idempotencyKey: `${name}:wake:${cand.id}:${this.now()}` });
+      let driver: RemoteDriver;
+      try {
+        driver = await h.restore(cand.id, { name, labels: this.labels(c.id), network: sandbox.network, idempotencyKey: `${name}:wake:${cand.id}:${this.now()}` });
+      } catch (err) {
+        // the provider says this saved state can never be restored: the computer is broken (no
+        // retry, no silent fallback to an older snapshot) until a person recovers it
+        const message = (err as Error)?.message ?? String(err);
+        if (err instanceof SnapshotRestoreError ? err.unrestorable : isUnrestorableSnapshotError(message)) {
+          await this.markBroken(c, { at: this.iso(), reason: brokenReason(message), snapshotId: cand.id, snapshotName: cand.name });
+          throw new ComputerBrokenError(c.id, brokenReason(message));
+        }
+        throw err;
+      }
       const timeoutAt = (await h.machine(driver.remoteId).catch(() => undefined))?.timeoutAt;
       const notice = o.vanished
         ? `Its VM was gone (wall clock or provider): restored from the snapshot of ${cand.at}; changes made after it are lost`
@@ -695,6 +753,62 @@ export class ComputerManager {
     else if (notice) this.notify(c, "warn", notice);
     await this.started(c, driver);
     return driver;
+  }
+
+  /**
+   * Its machine cannot start any more: status "error" with the reason (lastError) and the record
+   * (broken), a notice in its activity and the logs, and onBroken (computer:changed "broken", a
+   * notification). Every use fails at once from now on (ComputerBrokenError) until recover().
+   */
+  private async markBroken(c: ComputerConfig, broken: ComputerBroken): Promise<void> {
+    await this.setStatus(c, "error", { remoteId: undefined, timeoutAt: undefined, broken, lastError: computerBrokenMessage(c.id, broken.reason) });
+    this.bump(c.id);
+    this.notify(c, "warn", `Broken: ${broken.reason}${broken.snapshotName ? ` (snapshot ${broken.snapshotName})` : ""}. Its runs pause their tasks until it is recovered: Recreate from image (${RECOVER_EFFECT})`);
+    try { this.onBroken?.(c.id, broken); } catch { /* listeners never change the operation */ }
+  }
+
+  /**
+   * Recover a broken computer: its machines go, the snapshot that cannot be restored is deleted,
+   * and a new machine is made from its image (its local disk and memory state are lost; volumes,
+   * settings and its other snapshots are kept). Refused (ComputerNotBrokenError) when it is not
+   * broken: reset() is the wipe of a healthy one.
+   */
+  async recover(c: ComputerConfig, sandbox: EffectiveSandbox): Promise<ComputerLive> {
+    if (!isRemoteComputer(c)) throw new Error(`Computer "${c.id}" is this server: it cannot be recovered`);
+    this.sandboxes.set(c.id, sandbox);
+    this.assertWanted(c);
+    return this.exclusive(c.id, async () => {
+      const broken = this.read()[c.id]?.broken;
+      if (!broken) throw new ComputerNotBrokenError(c.id);
+      const provider = c.kind as RemoteSandboxProvider;
+      // its processes are lost: agent harnesses on it stop (their next turn starts a new bridge)
+      await liveHarnessSessions.beforeVmGoes(c.id, "disk", "recover").catch(() => undefined);
+      const h = await this.hibernation(c);
+      for (const m of await this.machines(c, h).catch(() => [] as RemoteVmSummary[])) await this.adapter(provider).remove(m.remoteId).catch(() => undefined);
+      const discarded = broken.snapshotId;
+      if (h && discarded) {
+        await h.deleteSnapshot(discarded);
+        await this.forgetSnapshot(c, discarded);
+      }
+      await this.setStatus(c, "creating", { remoteId: undefined, timeoutAt: undefined, restoredFrom: undefined, broken: undefined, lastError: undefined, vanished: undefined });
+      let driver: RemoteDriver;
+      try {
+        driver = await this.createMachine(c, sandbox);
+      } catch (err) {
+        // the broken snapshot is gone already: the next use or start makes the machine from the image
+        await this.setStatus(c, "error", { lastError: `Recovered (the broken snapshot is discarded), but its new machine could not be created yet: ${(err as Error).message}. Its next use or start tries again` }).catch(() => undefined);
+        throw err;
+      }
+      const timeoutAt = h ? (await h.machine(driver.remoteId).catch(() => undefined))?.timeoutAt : undefined;
+      const now = this.iso();
+      const notice = `Recovered: a new machine from its image after its snapshot could not be restored (${broken.reason}); its local disk and memory state were lost, its volumes kept`;
+      await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: now, createdAt: now, ...(timeoutAt ? { timeoutAt } : {}), notice, retryAt: undefined });
+      this.bump(c.id);
+      this.notify(c, "info", notice);
+      try { this.onRecovered?.(c.id); } catch { /* listeners never change the operation */ }
+      await this.started(c, driver);
+      return this.live(c.id);
+    });
   }
 
   /** A new machine replaced one deleted at the provider: the logs and the run that asked hear it. */
@@ -1271,6 +1385,8 @@ export class ComputerManager {
     const cur = this.read()[c.id];
     let status: ComputerStatus = m ? computerStatusOf(provider, m.state) : "missing";
     let notice: string | undefined;
+    // broken: it stays "error" (with its reason) until it is recovered or reset, whatever is listed
+    if (cur?.broken) return this.live(c.id);
     if (!m && snap) {
       status = "hibernated";
       if (cur?.remoteId && cur.status === "running") {
@@ -1624,7 +1740,7 @@ export function computerManager(polpoDir: string): ComputerManager {
  */
 export function computerManagerWithEvents(
   polpoDir: string,
-  emit: (payload: { id: string; action: "status"; status: ComputerStatus; remoteId?: string; error?: string; notice?: string }) => void,
+  emit: (payload: { id: string; action: "status" | "broken" | "recovered"; status: ComputerStatus; remoteId?: string; error?: string; notice?: string }) => void,
   log?: (level: "info" | "warn", message: string) => void,
   /** The configured computers: one that is not among them never gets a machine (a deleted one). */
   configured?: () => readonly ComputerConfig[],
@@ -1636,6 +1752,8 @@ export function computerManagerWithEvents(
     ...(live.remoteId ? { remoteId: live.remoteId } : {}), ...(live.lastError ? { error: live.lastError } : {}), ...(live.notice ? { notice: live.notice } : {}),
   });
   if (log) m.onNotice ??= (id, level, message) => log(level, `Computer "${id}": ${message}`);
+  m.onBroken ??= (id, broken) => emit({ id, action: "broken", status: "error", error: broken.reason });
+  m.onRecovered ??= (id) => emit({ id, action: "recovered", status: m.live(id).status });
   return m;
 }
 

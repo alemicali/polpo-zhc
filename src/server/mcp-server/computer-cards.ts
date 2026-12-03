@@ -24,7 +24,7 @@ export async function loadComputerCard(deps: McpDeps, args: { id: string; disk?:
   if (!c.ok) return { ok: false, error: c.status === 404 ? `There is no computer "${args.id}" (polpo_computers_list).` : c.error };
   const d = unwrap(await deps.api("GET", `/api/v1/computers/${enc(args.id)}/desktop`));
   if (!d.ok) return { ok: false, error: d.error };
-  const computer = c.data as { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> }; egressStatus?: ComputerCardInput["computer"]["egressStatus"] };
+  const computer = c.data as { id: string; name?: string; kind: string; status: string; concurrency?: { running?: number; max?: number; agents?: Array<{ name: string; running: number }> }; egressStatus?: ComputerCardInput["computer"]["egressStatus"]; broken?: ComputerCardInput["computer"]["broken"] };
   const view = d.data as { desktop: ComputerCard["desktop"]; control: ComputerCard["control"] & { requests?: ComputerCardRequest[] } };
   let disk: ComputerCardDisk | undefined;
   if (args.disk) {
@@ -48,6 +48,7 @@ const output = z.object({
   requests: z.array(looseObject).optional().describe("agents' takeover requests, open first"),
   link: z.string().optional().describe("the computer's live view in the dashboard"),
   disk: looseObject.optional().describe("disk: true — usage of /, the biggest directories, what a clean of temporary files frees"),
+  broken: looseObject.optional().describe("its machine cannot start any more: at, reason, snapshotName; recover it with polpo_computer_control action recover"),
 }).passthrough();
 
 export function registerComputerCards(app: AppRegister, deps: McpDeps): void {
@@ -70,7 +71,8 @@ export function registerComputerCards(app: AppRegister, deps: McpDeps): void {
       + "requests for a person (a login, 2FA, a CAPTCHA: reason, page, what to do, until when the agent waits) with Take control / Give back, and a link "
       + "to the live view in the dashboard, where the person does it. Use it when an agent is waiting for a person, or the person asks what an agent's computer is doing. "
       + "disk: true adds its disk (usage of /, the biggest directories, what cleaning temporary files frees, with a Clean button: polpo_computer_disk_clean); "
-      + "a stopped computer is not started for it.",
+      + "a stopped computer is not started for it. A broken computer (its machine cannot start any more) shows why, with Recreate from image "
+      + "(polpo_computer_control action recover, confirmed in the card).",
     inputSchema: {
       id: z.string().min(1).describe("The computer's id (polpo_computers_list)"),
       disk: z.boolean().optional().describe("Also show its disk (when a task failed with a full disk)"),

@@ -162,7 +162,8 @@ import {
 } from "../llm/skills.js";
 import { listSkillVersions, migrateSkillVersions, onSkillLifecycle, skillVersionLabel, withSkillVersion } from "../llm/skill-versions.js";
 import { installComputerImageResolver, onComputerImageChange } from "../sandbox/computer-images.js";
-import type { ApprovalRequest, ApprovalStatus, ChannelReplyTarget, NotificationAction } from "./types.js";
+import type { ApprovalRequest, ApprovalStatus, ChannelReplyTarget, NotificationAction, TaskKillResult } from "./types.js";
+import { ComputerBrokenNotifier } from "./computer-broken-notify.js";
 import { EncryptedVaultStore } from "../vault/encrypted-store.js";
 import type { VaultStore } from "./vault-store.js";
 import type { PlaybookStore } from "./playbook-store.js";
@@ -266,6 +267,7 @@ export class Orchestrator extends TypedEmitter {
   private hookRegistry = new HookRegistry();
   private approvalMgr?: ApprovalManager;
   private notificationRouter?: NotificationRouter;
+  private computerBrokenNotifier?: ComputerBrokenNotifier;
   private escalationMgr?: EscalationManager;
   private slaMonitor?: SLAMonitor;
   private qualityController?: QualityController;
@@ -1375,6 +1377,16 @@ export class Orchestrator extends TypedEmitter {
     });
     this.unregisterComputerTakeover?.();
     this.unregisterComputerTakeover = registerComputerTakeover(this.polpoDir, this.computerTakeover);
+    // a broken computer (its machine cannot start any more) reaches a person once, until recovered
+    if (!this.computerBrokenNotifier) {
+      const notifier = new ComputerBrokenNotifier({
+        router: () => this.notificationRouter,
+        pageUrl: (id) => (process.env.POLPO_PUBLIC_URL ? `${process.env.POLPO_PUBLIC_URL.replace(/\/+$/, "")}/computers/${encodeURIComponent(id)}` : undefined),
+        log: (level, message) => this.emit("log", { level, message: `[computers] ${message}` }),
+      });
+      this.computerBrokenNotifier = notifier;
+      this.on("computer:changed", (e) => { void notifier.handle(e).catch(() => undefined); });
+    }
 
     // Approvals: always on. Configured gates register their hooks; requests asked by the system
     // itself (hosted MCP server calls, card payments from browser_autofill) need it without any gate.
@@ -2029,14 +2041,16 @@ export class Orchestrator extends TypedEmitter {
   taskWaitingFor(task: Task): Promise<string | undefined> { return this.engine.taskWaitingFor(task); }
   /**
    * Stop a task for good: its run is stopped and it is cancelled (not failed), recorded with who
-   * (the person acting, or Polpo) and the optional reason. Retry runs it again.
+   * (the person acting, or Polpo) and the optional reason. Retry runs it again. Its waiting
+   * dependents are cancelled with it (listed in `cascaded`) unless `cascade: false`: then they stay
+   * pending (`waiting`) until it is retried and done, or their dependsOn is pointed elsewhere.
    */
-  async killTask(taskId: string, opts: { by?: string; reason?: string } = {}): Promise<boolean> {
+  async killTask(taskId: string, opts: { by?: string; reason?: string; cascade?: boolean } = {}): Promise<TaskKillResult | false> {
     const before = await this.registry.getTask(taskId).catch(() => undefined);
     // read now: stores may hand out live objects the kill changes
     const takeover = before?.status === "paused" ? before.pause?.takeover : undefined;
     const by = opts.by ?? actingAs();
-    const killed = await this.engine.killTask(taskId, { ...(by ? { by } : {}), ...(opts.reason ? { reason: opts.reason } : {}) });
+    const killed = await this.engine.killTask(taskId, { ...(by ? { by } : {}), ...(opts.reason ? { reason: opts.reason } : {}), ...(opts.cascade === false ? { cascade: false } : {}) });
     // a task paused for a blocking takeover: nobody waits for that request any more
     if (takeover) await this.closeParkedTakeover(takeover.requestId);
     return killed;
@@ -2079,6 +2093,24 @@ export class Orchestrator extends TypedEmitter {
     const resumed = await this.engine.resumeTask(taskId, { ...(message ? { message } : {}), ...(by ? { by } : {}) });
     if (stillOpen) await this.closeParkedTakeover(request!.id);
     return resumed;
+  }
+  /**
+   * After a broken computer was recovered: the tasks Polpo paused because it broke (pause.computer)
+   * are resumed (a fresh run each: nothing of theirs ran). Returns their ids.
+   */
+  async resumeTasksPausedForComputer(computerId: string): Promise<string[]> {
+    const tasks = await this.registry.getAllTasks();
+    const out: string[] = [];
+    for (const t of tasks) {
+      if (t.status !== "paused" || t.pause?.computer?.id !== computerId) continue;
+      try {
+        await this.resumeTask(t.id, { by: "Polpo", message: `Computer "${computerId}" was recovered (a new machine from its image): its local disk and memory state from before are gone, its volumes are kept.` });
+        out.push(t.id);
+      } catch (err) {
+        this.emit("log", { level: "warn", message: `[computers] task ${t.id} could not be resumed after "${computerId}" was recovered: ${(err as Error).message}` });
+      }
+    }
+    return out;
   }
   async deleteTask(taskId: string): Promise<boolean> { return this.engine.deleteTask(taskId); }
   /** Abort a mission group: its unfinished tasks are cancelled (not failed), its mission cancelled. */

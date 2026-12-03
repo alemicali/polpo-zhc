@@ -70,6 +70,11 @@ export interface Computer {
   snapshotCount?: number;
   /** Status "deleted": when Polpo found its machine deleted at the provider. */
   deletedAtProvider?: string;
+  /**
+   * Its machine cannot start any more (status "error"; e.g. a Daytona v2 snapshot that failed its
+   * integrity check): its tasks are paused until it is recovered (Recreate from image).
+   */
+  broken?: { at: string; reason: string; snapshotId?: string; snapshotName?: string };
   /** Daytona: the service its machines run on ("v2": Linux VMs that hibernate). */
   providerApi?: "v0" | "v2";
   /** Something worth knowing that is not an error (e.g. its VM vanished and was restored from the snapshot). */
@@ -197,8 +202,11 @@ export interface ComputerEgress {
 
 export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "egressMode" | "egressFailurePolicy" | "desktop" | "maxConcurrentRuns">> & { start?: boolean };
 
-/** "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image). */
-export type ComputerAction = "start" | "stop" | "restart" | "reset" | "recreate";
+/**
+ * "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image).
+ * "recover": a broken computer gets a new machine from its image (the broken snapshot discarded, volumes kept).
+ */
+export type ComputerAction = "start" | "stop" | "restart" | "reset" | "recreate" | "recover";
 
 export class ComputerRequestError extends Error {
   readonly code?: string;
@@ -266,8 +274,8 @@ export const computersApi = {
   control: (id: string, action: ComputerAction, o: { force?: boolean } = {}) => {
     // Recreate is a reset: its machine (and snapshots) are gone already, a new one comes from the image
     const op = action === "recreate" ? "reset" : action;
-    const body = op === "reset" ? { confirm: true } : o.force && (op === "stop" || op === "restart") ? { force: true } : undefined;
-    return request<Computer>(`${at(id)}/${op}`, json("POST", body));
+    const body = op === "reset" || op === "recover" ? { confirm: true } : o.force && (op === "stop" || op === "restart") ? { force: true } : undefined;
+    return request<Computer & { resumedTasks?: string[] }>(`${at(id)}/${op}`, json("POST", body));
   },
   /** An agent's default computer ("host" or "" for this server) and the computers it may use. */
   assign: (agent: string, defaultComputer: string, computers?: string[]) =>
@@ -314,8 +322,10 @@ export function statusTone(status: ComputerStatus): StatusTone {
 }
 
 /** Which buttons make sense for a status (host has none). */
-export function availableActions(c: Pick<Computer, "status" | "builtin" | "kind">): ComputerAction[] {
+export function availableActions(c: Pick<Computer, "status" | "builtin" | "kind" | "broken">): ComputerAction[] {
   if (c.builtin || c.kind === "host") return [];
+  // its machine cannot start any more: a new one from its image (Reset also wipes its snapshots)
+  if (c.broken) return ["recover", "reset"];
   switch (c.status) {
     case "running": return ["stop", "restart", "reset"];
     case "creating": case "starting": case "stopping": return [];

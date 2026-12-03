@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-03-broken-computers-kill-cascade",
+    date: "2026-12-03",
+    kind: "fixed",
+    title: "Computer guasti: i task vanno in pausa invece di riprovare all'infinito, e si ripristinano con un clic",
+    summary: "Un computer che non riparte più viene segnato come guasto, i suoi task vanno in pausa senza consumare tentativi e «Ricrea dall'immagine» lo rimette in piedi. Kill dice quali task dipendenti annulla e può lasciarli in attesa.",
+    body: [
+      "- **Computer guasto**: se Daytona v2 non riesce a ripristinare lo snapshot di un computer («failed its integrity check and cannot be restored»), il computer passa in errore con il motivo, compare nella sua attività e arriva una notifica. Non si riprova più a ogni esecuzione: prima un task faceva una ventina di tentativi in mezz'ora.",
+      "- **Task in pausa, nessun tentativo consumato**: i task che girano su un computer guasto vanno in pausa con il motivo scritto sul task, invece di fallire e ripartire.",
+      "- **Ricrea dall'immagine**: sulla pagina del computer (e da MCP, chat di Polpo, API e SDK) ricrea la macchina dalla sua immagine e scarta lo snapshot guasto. Si perdono il disco locale e lo stato in memoria; restano i volumi, le impostazioni e gli altri snapshot. Chiede conferma e, a fine ripristino, i task in pausa ripartono da soli.",
+      "- **Messaggio più preciso**: l'errore non dà più la colpa alla regola di rete quando è la macchina a non partire dallo snapshot.",
+      "- **Kill dei task**: la conferma elenca i task che dipendono da quello che fermi e che verranno annullati con lui. Togliendo la spunta annulli solo quel task: i dipendenti restano in attesa finché non lo riprovi o non li colleghi a un altro task. Anche la risposta dell'API, gli strumenti MCP e la chat dicono quali task sono stati annullati.",
+      "- **Riprova su un task in pausa**: ora risponde con un errore chiaro (409, «riprendilo invece di riprovarlo») invece di un errore del server.",
+      "- **Continuazione dopo un cambio di motore**: se il motore o il computer di un task cambiano, la direzione «continua» parte in una sessione nuova invece di provare a riprendere la conversazione dell'altro motore.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-03-tailscaled-stray-port",
     date: "2026-12-03",
     kind: "fixed",

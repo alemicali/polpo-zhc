@@ -91,6 +91,7 @@ import type {
 import { TimeRangeFilter } from "@/components/shared/time-range-filter";
 import { getTimeRangeLabel } from "@/lib/time-filter";
 import { PageFill } from "@/components/layout/page-scroll";
+import { KillTaskDialog } from "@/components/tasks/kill-task-dialog";
 
 // ── Slim rows ──
 // The list loads the slim projection (counts instead of the arrays); a task updated by a live
@@ -1414,6 +1415,7 @@ export function TasksPage() {
     taskActions, handleRefresh, isRefreshing,
     hasMore, fetchNextPage, isLoadingMore,
     agentTeamMap, agentConfigMap,
+    killTarget, confirmKill, cancelKill,
   } = state;
 
   const cardSettingsCtx = useMemo<CardSettingsCtx>(
@@ -1435,6 +1437,7 @@ export function TasksPage() {
 
   return (
     <TaskActionsProvider actions={taskActions}>
+      <KillTaskDialog target={killTarget} tasks={tasks} onCancel={cancelKill} onConfirm={(choice) => void confirmKill(choice)} />
       <CardSettingsContext value={cardSettingsCtx}>
       <PageFill className="gap-2">
         {/* ── Row 1: Search + data filters + active chips ── */}

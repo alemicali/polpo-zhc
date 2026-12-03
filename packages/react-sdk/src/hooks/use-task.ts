@@ -1,7 +1,7 @@
 import { useSyncExternalStore, useCallback, useEffect, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { selectTask } from "@polpo-ai/sdk";
-import type { Task, TaskEngineOverride, UpdateTaskRequest } from "@polpo-ai/sdk";
+import type { Task, TaskEngineOverride, TaskKillResult, UpdateTaskRequest } from "@polpo-ai/sdk";
 
 export interface UseTaskReturn {
   task: Task | undefined;
@@ -11,8 +11,8 @@ export interface UseTaskReturn {
   /** Set (effort and/or model over the agent's) or clear (null) the task's engine override. */
   setEngineOverride: (engineOverride: TaskEngineOverride | null) => Promise<Task>;
   deleteTask: () => Promise<void>;
-  /** Stop it for good: cancelled (not failed), with the optional reason. */
-  killTask: (reason?: string) => Promise<void>;
+  /** Stop it for good: cancelled (not failed), with the optional reason; its waiting dependents go with it (cascaded) unless cascade: false (waiting). */
+  killTask: (reason?: string, o?: { cascade?: boolean }) => Promise<TaskKillResult>;
   /** Pause it (pending, assigned or running): a running one's run stops and continues on resume. */
   pauseTask: (reason?: string) => Promise<void>;
   /** Resume it (paused), with an optional message for its agent. */
@@ -80,9 +80,10 @@ export function useTask(taskId: string): UseTaskReturn {
     await client.deleteTask(taskId);
   }, [client, taskId]);
 
-  // the task is cancelled (not failed); the optional reason is recorded on it
-  const killTask = useCallback(async (reason?: string) => {
-    await client.killTask(taskId, reason?.trim() ? { reason: reason.trim() } : {});
+  // the task is cancelled (not failed); the optional reason is recorded on it. Its waiting
+  // dependents are cancelled with it (cascaded) unless cascade: false (they stay pending: waiting)
+  const killTask = useCallback(async (reason?: string, o: { cascade?: boolean } = {}) => {
+    return client.killTask(taskId, { ...(reason?.trim() ? { reason: reason.trim() } : {}), ...(o.cascade === false ? { cascade: false } : {}) });
   }, [client, taskId]);
 
   const pauseTask = useCallback(async (reason?: string) => {

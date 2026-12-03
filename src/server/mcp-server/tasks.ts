@@ -8,6 +8,7 @@ import { computeTaskCost, describeTaskCost, summarizeTaskCost, usdText, type Tas
 import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-tool-scope";
 import { describeTaskEngineOverride, TASK_ENGINE_EFFORTS, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
 import { taskSkip, taskSkipLabel, type TaskSkip } from "@polpo-ai/core/task-skip";
+import { waitingDependents } from "@polpo-ai/core/task-dependents";
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { type TaskFacets } from "@polpo-ai/core/task-facets";
 import { engineTypeText, modelWithEngineText } from "@polpo-ai/core/engine-label";
@@ -594,23 +595,44 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
   tool("tasks", "polpo_task_kill", {
     title: "Stop a task",
     description: "Stop a running or waiting task for good: its agent's run is ended and the task is cancelled (status cancelled, not failed: "
-      + "it was stopped on purpose; tasks that depend on it are cancelled too). Who stopped it, when and the reason are recorded. "
-      + "polpo_task_retry starts it over. Needs confirm: true after the person agreed.",
+      + "it was stopped on purpose). Its waiting dependents (down the chain) are cancelled with it: the refusal without confirm lists "
+      + "them, tell the person before confirming. cascade: false cancels only this task: its dependents stay pending until it is retried "
+      + "and done, or their dependsOn points at another task (to replace one step of a chain). Who stopped it, when and the reason are "
+      + "recorded. polpo_task_retry starts it over. Needs confirm: true after the person agreed.",
     inputSchema: {
       id: z.string().min(1).describe("The task's id"),
       reason: z.string().max(2000).optional().describe("Why it is stopped (recorded on the task)"),
+      cascade: z.boolean().optional().describe("false: leave the tasks that depend on it pending instead of cancelling them (default true)"),
       confirm: confirmParam("stop the task"),
     },
-    outputSchema: { id: z.string(), killed: z.boolean(), status: z.string().optional(), previous_status: z.string() },
+    outputSchema: {
+      id: z.string(), killed: z.boolean(), status: z.string().optional(), previous_status: z.string(),
+      cascade: z.boolean().optional(),
+      cascaded: z.array(z.object({ id: z.string(), title: z.string() })).optional().describe("Tasks cancelled with it"),
+      waiting: z.array(z.object({ id: z.string(), title: z.string() })).optional().describe("cascade false: dependents left pending"),
+    },
     annotations: DESTRUCTIVE,
-  }, async ({ id, reason, confirm }) => {
+  }, async ({ id, reason, cascade, confirm }) => {
     const t = await loadTask(deps, id);
     if (!t.ok) return t.status === 404 ? notFound(id) : apiError(t, `Reading task ${id}`);
     if (t.task.status === "done" || t.task.status === "failed" || t.task.status === "cancelled") return fail(`Task ${id} is already ${t.task.status}: there is nothing to stop.`);
-    if (confirm !== true) return fail(`Stopping "${t.task.title}" (${t.task.status}, ${t.task.assignTo}) ends its run and cancels it: ask the person, then call again with confirm: true.`);
-    const r = await apiSend(deps, "POST", `/tasks/${enc(id)}/kill`, { ...(reason?.trim() ? { reason: reason.trim() } : {}) });
+    const refsText = (refs: Array<{ id: string; title: string }>) => refs.map((x) => `"${x.title}" (${x.id})`).join(", ");
+    if (confirm !== true) {
+      // the chain it takes with it: the person decides knowing it
+      const all = await apiGet(deps, "/tasks?slim=true");
+      const dependents = all.ok && Array.isArray(all.data) ? waitingDependents(all.data as TaskRow[], id) : [];
+      const chain = !dependents.length ? "" : cascade === false
+        ? ` Its dependents stay pending (cascade false): ${refsText(dependents)}.`
+        : ` It also cancels the ${dependents.length} task${dependents.length === 1 ? "" : "s"} that depend on it: ${refsText(dependents)} (cascade: false keeps them pending).`;
+      return fail(`Stopping "${t.task.title}" (${t.task.status}, ${t.task.assignTo}) ends its run and cancels it.${chain} Ask the person, then call again with confirm: true.`);
+    }
+    const r = await apiSend(deps, "POST", `/tasks/${enc(id)}/kill`, { ...(reason?.trim() ? { reason: reason.trim() } : {}), ...(cascade === false ? { cascade: false } : {}) });
     if (!r.ok) return apiError(r, `Stopping ${id}`);
-    return ok(`Stopped task ${id} (was ${t.task.status}): it is cancelled, not failed.`, { id, killed: true, status: "cancelled", previous_status: t.task.status });
+    const k = (r.data ?? {}) as { cascade?: boolean; cascaded?: Array<{ id: string; title: string }>; waiting?: Array<{ id: string; title: string }> };
+    const cascaded = k.cascaded ?? [];
+    const waiting = k.waiting ?? [];
+    const chain = cascaded.length ? ` Cancelled with it: ${refsText(cascaded)}.` : waiting.length ? ` Left pending (they wait for its retry, or for dependsOn to change): ${refsText(waiting)}.` : "";
+    return ok(`Stopped task ${id} (was ${t.task.status}): it is cancelled, not failed.${chain}`, { id, killed: true, status: "cancelled", previous_status: t.task.status, cascade: k.cascade ?? cascade !== false, cascaded, waiting });
   });
 
   tool("tasks", "polpo_task_pause", {
