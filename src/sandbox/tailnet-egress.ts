@@ -30,7 +30,7 @@
  * not, its failure policy: blocked ("block", "pause") or direct ("direct"). The status's `tunnel`
  * says which. A tailscaled (re)started while the tunnel is there joins its direct cgroup at once.
  */
-import { FREE_PORT_FN } from "./port-strays.js";
+import { FREE_DAEMON_FN, FREE_PORT_FN } from "./port-strays.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { VaultStore } from "@polpo-ai/core";
@@ -168,15 +168,38 @@ export const TAILNET_INSTALL_COMMAND =
 export const TAILNET_ASSUME_NETWORK_UP_ENV = "TS_ASSUME_NETWORK_UP_FOR_TEST=1";
 
 /**
+ * Strays of tailscaled, run (inside TAILNET_DAEMON_COMMAND, after TAILNET_FIND_BINARIES) only when
+ * the pid file's process is not alive. FREE_DAEMON_FN stops whatever listens on 1055 or on the
+ * socket path that is not the pid file's process, by pid only. It runs as root where it can (as
+ * root, or with `sudo -n` when that works without a password): with the uid exemption the stray
+ * may run as the network user or as root, and another user's /proc entries are not readable
+ * otherwise. When it stopped something, what the stray left is cleared before the start: its
+ * socket and log (possibly another user's files: the log redirect would fail), and with the uid
+ * exemption the state directory TAILNET_DIR/net goes back to the network user (700). The pids it
+ * stopped are reported on stdout (and in TAILNET_DIR/strays.log).
+ */
+export const TAILNET_FREE_STRAYS =
+  `R=""; [ "$(id -u)" = 0 ] || ! sudo -n true 2>/dev/null || R="sudo -n"; `
+  + `ST=$($R env D="$D" SOCK="$SOCK" sh -c ${q(FREE_DAEMON_FN + `freedaemon ${TAILNET_SOCKS_PORT} "$SOCK" "$D/tailscaled.pid"`)} 2>/dev/null || true); `
+  + `if [ -n "$ST" ]; then $R rm -f "$SOCK" "$D/tailscaled.log" 2>/dev/null; `
+  + `if [ -n "$NU" ] && [ -d "$D/net" ]; then $R chown -R "$NU" "$D/net" 2>/dev/null; $R chmod 700 "$D/net" 2>/dev/null; fi; `
+  + `echo "tailscaled: stopped a stray holding port ${TAILNET_SOCKS_PORT} or its socket (pid(s)$ST)"; fi; `;
+
+/**
  * tailscaled in userspace networking, SOCKS5 on 127.0.0.1:1055, state in memory (once), with
  * TAILNET_ASSUME_NETWORK_UP_ENV. With the uid exemption it runs as the network user (TAILNET_DIR
  * is group-writable for it: its pid file, written by itself before the exec, its socket; its HOME
  * is TAILNET_DIR/net).
+ *
+ * Before a start, TAILNET_FREE_STRAYS stops a tailscaled that outlived its pid file (a Daytona v2
+ * memory-snapshot wake, an older Polpo, a manual run): it holds 1055 and the socket, and every
+ * start died with "address already in use".
  */
 export const TAILNET_DAEMON_COMMAND = TAILNET_FIND_BINARIES
   + `mkdir -p "$D"; [ -n "$NU" ] || chmod 700 "$D"; `
   + `[ -n "$TSD" ] || { echo "tailscaled is not installed" >&2; exit 2; }; `
-  + `if ! alive "$D/tailscaled.pid"; then rm -f "$SOCK" "$D/tailscaled.pid"; S=$(command -v setsid 2>/dev/null || true); `
+  + `if ! alive "$D/tailscaled.pid"; then ` + TAILNET_FREE_STRAYS
+  + `rm -f "$SOCK" "$D/tailscaled.pid"; S=$(command -v setsid 2>/dev/null || true); `
   + `if [ -n "$NU" ]; then `
   + `$S nohup $ASNU env HOME="$D/net" STATE_DIRECTORY="$D/net" ${TAILNET_ASSUME_NETWORK_UP_ENV} sh -c 'echo $$ > "$1"; exec "$2" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$3"' tailscaled "$D/tailscaled.pid" "$TSD" "$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & `
   + `i=0; while [ $i -lt 25 ] && ! [ -s "$D/tailscaled.pid" ]; do sleep 0.2; i=$((i+1)); done; `
