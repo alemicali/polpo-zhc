@@ -87,9 +87,10 @@ function AgentDetailSidebar() {
   return (
     // Scrolls on its own, vertically only (long values are truncated, never scrolled sideways, long
     // lists fold behind «+N more»), and keeps room at the bottom so the last card is reachable on
-    // short viewports. A bit narrower on small desktops so the main column keeps its room.
+    // short viewports. A bit narrower on small desktops so the main column keeps its room. Cards never
+    // shrink: in a scrolling flex column they would be squeezed (the hero was cut in half) instead of scrolling.
     <div
-      className="w-72 xl:w-80 min-w-0 shrink-0 hidden lg:flex min-h-0 flex-col gap-4 overflow-y-auto overflow-x-hidden pb-4 pr-1"
+      className="w-72 xl:w-80 min-w-0 shrink-0 hidden lg:flex min-h-0 flex-col gap-4 overflow-y-auto overflow-x-hidden pb-4 pr-1 [&>*]:shrink-0"
       data-testid="agent-detail-sidebar"
     >
       <AgentHeroCard />
