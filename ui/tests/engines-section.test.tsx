@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
   clonesPlan: undefined as unknown as CloneMigrationResult,
   historyQueries: [] as Array<{ kind?: string; id?: string }>,
   tasks: [] as unknown[],
-  usageAccounts: [] as unknown[] as Array<Record<string, any>>,
+  usageAccounts: [] as unknown[] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@polpo-ai/react", () => {
