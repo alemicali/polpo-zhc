@@ -122,7 +122,7 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
   },
   {
     id: "engines", label: "Gateways and engine profiles: one agent runs with several engines (harness + gateway + model + params) picked by the agent, a mission, a task or a single run instead of clone agents; list, create or change gateways (keys via the setup link, never in chat) and profiles, enable or disable a profile (the safety switch: new runs on a disabled one are paused), delete, assign a profile, preview which engine a run uses, gateway budgets, the migrations (env / OAuth secrets into the vault, clone agents into profiles, dry run first), and subscription usage: how much of each Claude Code / ChatGPT plan account is used (5 hours, week), read it again, its rules (notify, pause new tasks, switch profile, pause running tasks, resume at the reset) and a paused task's automatic resume",
-    names: ["engines_list", "engine_gateway_save", "engine_profile_save", "engine_profile_enable", "engine_delete", "engine_assign", "engine_resolve", "engine_migrate", "usage_list", "usage_refresh", "usage_rules_set", "task_auto_resume"],
+    names: ["engines_list", "engine_gateway_save", "engine_profile_save", "engine_profile_enable", "engine_delete", "engine_assign", "engine_resolve", "engine_migrate", "usage_list", "usage_refresh", "usage_rules_set", "usage_reset_credit_use", "task_auto_resume"],
   },
   {
     id: "connectors", label: "Connectors: catalog search, settings (name, on/off, tool policy allow/ask/off, access), test, sign out",
