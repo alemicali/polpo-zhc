@@ -4,7 +4,7 @@ import type { AgentConfig, Task, TaskResult, RunnerConfig } from "./types.js";
 import { agentMemoryScope } from "./memory-store.js";
 import { reachableAgents, resolveAgentLines } from "./agent-lines.js";
 import { remoteEgressProblem, tailnetEgressFor } from "./tailnet.js";
-import { agentEgressName, computerContext, ephemeralMachineId, isEphemeralRemoteSandbox, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type EffectiveSandbox, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
+import { agentEgressName, computerBrokenOf, computerContext, ephemeralMachineId, isEphemeralRemoteSandbox, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type EffectiveSandbox, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
 import type { RunRecord } from "./run-store.js";
 import { buildRunContext, finishRunContext, mergeRunContext, upsertTaskRun } from "./run-context.js";
 import { applyTaskEngineOverride, describeTaskEngineOverride, normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
@@ -249,7 +249,13 @@ export class TaskRunner {
         await this.finishPausedRun(run, task);
         continue;
       }
-      const queuedContinuation = (task?.status === "pending" || recoveredContinuation) && this.ctx.taskControlStore
+      // A run that failed because its computer is broken never applied its continuation (it is
+      // queued again above): it is still the task's result, so the task is paused on the computer
+      // (assessment) and the continuation runs once it is recovered. Superseding it instead started
+      // the same continuation on the same broken computer again, in a loop.
+      const brokenComputer = !!run.result && run.result.exitCode !== 0
+        && !!computerBrokenOf(`${run.result.stderr}\n${run.result.stdout}`);
+      const queuedContinuation = !brokenComputer && (task?.status === "pending" || recoveredContinuation) && this.ctx.taskControlStore
         ? (await this.ctx.taskControlStore.listDirections(run.taskId)).some(
             (direction) => direction.mode === "continue" && direction.status === "queued",
           )
