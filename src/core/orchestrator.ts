@@ -1415,6 +1415,8 @@ export class Orchestrator extends TypedEmitter {
       });
       this.usageNotifier = notifier;
       this.on("usage:threshold", (e) => { void notifier.handle(e).catch(() => undefined); });
+      this.on("usage:reset-credit", (e) => { void notifier.handleResetCredit(e).catch(() => undefined); });
+      this.on("usage:reset-credit-expiring", (e) => { void notifier.handleExpiring(e).catch(() => undefined); });
     }
     // paused tasks that resume by themselves at their natural deadline (pause.autoResume): one timer
     if (!this.autoResume) {

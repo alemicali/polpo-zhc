@@ -8,17 +8,22 @@
  *   read's error, the agents and profiles on it, and Read again (the official program: no tokens; a
  *   stopped computer is not woken up).
  * - Its rules: threshold → window → action (notify, continue, pause new tasks, switch profile, pause
- *   running tasks) with "resume at the reset" for the pause actions. Nothing is automatic by default:
- *   without rules an account only notifies at 85% and 100%.
+ *   running tasks, use a reset credit) with "resume at the reset" for the pause actions. Nothing is
+ *   automatic by default: without rules an account only notifies at 85% and 100%.
+ * - Codex plans: their free reset credits (how many, when each expires, the last attempt), "Use a
+ *   reset credit" behind a confirmation (it cannot be undone), and how many days before an unused
+ *   one expires it is announced.
  *
  * UsagePercentChip and AccountUsageLine are used by profile rows and the agent page.
  */
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { AlertTriangle, Gauge, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, Gauge, Loader2, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useSubscriptionUsage } from "@polpo-ai/react";
-import type { ProfileView, UsageAccount, UsageRule, UsageRuleAction, UsageWindow } from "@polpo-ai/react";
+import type { ProfileView, ResetCreditUseResult, UsageAccount, UsageRule, UsageRuleAction, UsageWindow } from "@polpo-ai/react";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { RESET_OUTCOME_TEXT, USAGE_ACTION_LABELS, usageTone } from "@/lib/subscription-usage";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,20 +32,6 @@ import { Switch } from "@/components/connectors/connector-bits";
 import { cn } from "@/lib/utils";
 
 const selectClass = "h-8 rounded-md border bg-transparent px-2 text-xs";
-
-export const USAGE_ACTION_LABELS: Record<UsageRuleAction, string> = {
-  notify: "Notify",
-  continue: "Continue (nothing)",
-  "pause-new": "Pause new tasks",
-  "switch-profile": "Switch profile",
-  "pause-running": "Pause running tasks too",
-};
-
-/** The tone of a used percent: only near the limit is it coloured. */
-export function usageTone(p: number | undefined): "danger" | "warning" | undefined {
-  if (p === undefined) return undefined;
-  return p >= 100 ? "danger" : p >= 85 ? "warning" : undefined;
-}
 
 const resetText = (iso?: string) => {
   if (!iso) return "";
@@ -90,6 +81,81 @@ export function AccountUsageLine({ account }: { account?: UsageAccount }) {
   );
 }
 
+const daysLeft = (iso?: string) => {
+  if (!iso) return undefined;
+  const ms = Date.parse(iso) - Date.now();
+  return Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 86_400_000)) : undefined;
+};
+
+/** A Codex plan's free reset credits: how many, when each expires, the last attempt, and spending one (confirmed). */
+function ResetCreditsSection({ a, onUse, onNoticeDays }: { a: UsageAccount; onUse: (creditId?: string) => Promise<ResetCreditUseResult>; onNoticeDays: (days: number | null) => Promise<void> }) {
+  const c = a.resetCredits!;
+  const [confirm, setConfirm] = useState<{ creditId?: string; expiresAt?: string } | null>(null);
+  const [spending, setSpending] = useState(false);
+  const [days, setDays] = useState(String(c.expiryNoticeDays));
+  const available = c.credits.filter((x) => x.status === "available");
+  const use = async () => {
+    setSpending(true);
+    try {
+      const r = await onUse(confirm?.creditId);
+      if (r.outcome === "reset" || r.outcome === "alreadyRedeemed") toast.success(RESET_OUTCOME_TEXT[r.outcome]);
+      else toast.warning(RESET_OUTCOME_TEXT[r.outcome] ?? r.outcome);
+      setConfirm(null);
+    } catch (err) { toast.error((err as Error).message); } finally { setSpending(false); }
+  };
+  const saveDays = async () => {
+    const n = days.trim() === "" ? null : Number(days);
+    if (n !== null && (!Number.isInteger(n) || n < 0 || n > 30)) { toast.error("Whole days from 0 (never) to 30"); return; }
+    try { await onNoticeDays(n); toast.success("Saved"); } catch (err) { toast.error((err as Error).message); }
+  };
+  return (
+    <div className="space-y-2 rounded-md border p-2" data-testid={`usage-credits-${a.account}`}>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-medium" data-testid="usage-credits-count">{c.available ? `${c.available} free reset credit${c.available === 1 ? "" : "s"}` : "No free reset credits"}</span>
+        <span className="text-muted-foreground">checked with each read</span>
+        <Button size="sm" variant="outline" className="ml-auto h-7 text-xs" disabled={spending} onClick={() => setConfirm({ ...(available[0]?.id ? { creditId: available[0].id } : {}), ...(available[0]?.expiresAt ? { expiresAt: available[0].expiresAt } : {}) })}
+          data-testid={`usage-credit-use-${a.account}`}>
+          <RotateCcw className="h-3.5 w-3.5" /> Use a reset credit
+        </Button>
+      </div>
+      {available.length > 0 && (
+        <ul className="space-y-0.5 text-xs" data-testid="usage-credits-list">
+          {available.map((x) => {
+            const d = daysLeft(x.expiresAt);
+            return (
+              <li key={x.id} className="flex flex-wrap gap-x-2">
+                <span>{x.title ?? "Reset credit"}</span>
+                <span className={cn("text-muted-foreground", d !== undefined && d <= c.expiryNoticeDays && "text-warning")}>
+                  {x.expiresAt ? `expires ${resetText(x.expiresAt)}${d !== undefined ? ` (${d === 0 ? "today" : d === 1 ? "in 1 day" : `in ${d} days`})` : ""}` : "no expiry"}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {c.pending && <p className="text-xs text-warning">An attempt since {resetText(c.pending.startedAt)} has no answer yet: using a credit again retries it (never spends two).</p>}
+      {c.lastAttempt && (
+        <p className="text-xs text-muted-foreground" data-testid="usage-credit-last">
+          Last: {RESET_OUTCOME_TEXT[c.lastAttempt.outcome] ?? c.lastAttempt.outcome} · {formatDistanceToNow(new Date(c.lastAttempt.at), { addSuffix: true })} · by {c.lastAttempt.by === "rule" ? "a rule" : c.lastAttempt.by}
+          {c.lastAttempt.error ? ` · ${c.lastAttempt.error}` : ""}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-muted-foreground">Announce an unused credit</span>
+        <Input type="number" min={0} max={30} value={days} onChange={(e) => setDays(e.target.value)} className="h-7 w-14 text-xs" aria-label="Days before expiry" />
+        <span className="text-muted-foreground">days before it expires (0: never)</span>
+        <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => void saveDays()} data-testid="usage-credit-days-save">Save</Button>
+      </div>
+      <ConfirmDialog open={!!confirm} onOpenChange={(o) => { if (!o) setConfirm(null); }} destructive loading={spending}
+        title="Use a reset credit?"
+        description={<>This resets the limit windows of <strong>{a.label}</strong> now and the credit is gone: it cannot be undone.
+          {confirm?.expiresAt ? ` It spends the credit that expires first (${resetText(confirm.expiresAt)}).` : ""}
+          {" "}If no window needs a reset, Codex spends nothing.</>}
+        confirmLabel="Use it" onConfirm={() => void use()} />
+    </div>
+  );
+}
+
 function RulesEditor({ a, profiles, onSave }: { a: UsageAccount; profiles: ProfileView[]; onSave: (rules: UsageRule[] | null) => Promise<void> }) {
   const [rules, setRules] = useState<UsageRule[]>(a.defaultRules ? [] : a.rules.map((r) => ({ ...r })));
   const [saving, setSaving] = useState(false);
@@ -113,7 +179,7 @@ function RulesEditor({ a, profiles, onSave }: { a: UsageAccount; profiles: Profi
           <span className="text-muted-foreground">→</span>
           <select className={selectClass} value={r.action} aria-label="Action"
             onChange={(e) => { const action = e.target.value as UsageRuleAction; set(i, { action, ...(action === "switch-profile" ? { profileId: r.profileId ?? profiles[0]?.id } : { profileId: undefined }), ...(action === "pause-new" || action === "pause-running" ? {} : { autoResume: undefined }) }); }}>
-            {(Object.keys(USAGE_ACTION_LABELS) as UsageRuleAction[]).map((k) => <option key={k} value={k}>{USAGE_ACTION_LABELS[k]}</option>)}
+            {(Object.keys(USAGE_ACTION_LABELS) as UsageRuleAction[]).filter((k) => k !== "use-reset-credit" || a.cli === "codex" || r.action === k).map((k) => <option key={k} value={k}>{USAGE_ACTION_LABELS[k]}</option>)}
           </select>
           {r.action === "switch-profile" && (
             <select className={selectClass} value={r.profileId ?? ""} onChange={(e) => set(i, { profileId: e.target.value })} aria-label="Profile">
@@ -138,7 +204,10 @@ function RulesEditor({ a, profiles, onSave }: { a: UsageAccount; profiles: Profi
   );
 }
 
-function AccountCard({ a, profiles, onRefresh, onSaveRules }: { a: UsageAccount; profiles: ProfileView[]; onRefresh: () => Promise<void>; onSaveRules: (rules: UsageRule[] | null) => Promise<void> }) {
+function AccountCard({ a, profiles, onRefresh, onSaveRules, onUseCredit, onNoticeDays }: {
+  a: UsageAccount; profiles: ProfileView[]; onRefresh: () => Promise<void>; onSaveRules: (rules: UsageRule[] | null) => Promise<void>;
+  onUseCredit: (creditId?: string) => Promise<ResetCreditUseResult>; onNoticeDays: (days: number | null) => Promise<void>;
+}) {
   const [reading, setReading] = useState(false);
   const [editing, setEditing] = useState(false);
   const u = a.usage;
@@ -167,11 +236,12 @@ function AccountCard({ a, profiles, onRefresh, onSaveRules }: { a: UsageAccount;
       {u?.windows.length ? <div className="grid gap-2 sm:grid-cols-2">{u.windows.map((w) => <UsageWindowBar key={w.id} w={w} />)}</div> : null}
       {u?.error && <p className="flex items-start gap-1 text-xs text-warning" data-testid="usage-error"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />{u.error}</p>}
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        {u?.resetCredits ? <span>{u.resetCredits} free reset{u.resetCredits === 1 ? "" : "s"}</span> : null}
+        {!a.resetCredits && u?.resetCredits ? <span>{u.resetCredits} free reset{u.resetCredits === 1 ? "" : "s"}</span> : null}
         {u?.loginExpiresAt ? <span>Sign-in expires {resetText(u.loginExpiresAt)}</span> : null}
         {a.agents.length ? <span>Agents: {a.agents.join(", ")}</span> : <span>No agent on it</span>}
         {a.profiles.length ? <span>Profiles: {a.profiles.join(", ")}</span> : null}
       </div>
+      {a.resetCredits && <ResetCreditsSection a={a} onUse={onUseCredit} onNoticeDays={onNoticeDays} />}
       <div className="space-y-1">
         <div className="flex items-center gap-2 text-xs">
           <span className="font-medium">Rules</span>
@@ -186,7 +256,7 @@ function AccountCard({ a, profiles, onRefresh, onSaveRules }: { a: UsageAccount;
 
 /** The Usage tab of Settings → Engines. */
 export function SubscriptionUsagePanel({ profiles }: { profiles: ProfileView[] }) {
-  const { accounts, isLoading, error, refresh, setRules } = useSubscriptionUsage();
+  const { accounts, isLoading, error, refresh, setRules, spendResetCredit } = useSubscriptionUsage();
   if (isLoading) return <p className="text-caption text-muted-foreground">Loading…</p>;
   if (error) return <p className="text-caption text-destructive">{error.message}</p>;
   return (
@@ -200,7 +270,9 @@ export function SubscriptionUsagePanel({ profiles }: { profiles: ProfileView[] }
         : accounts.map((a) => (
           <AccountCard key={a.account} a={a} profiles={profiles}
             onRefresh={async () => { await refresh(a.account); }}
-            onSaveRules={async (r) => { await setRules(a.account, r); }} />
+            onSaveRules={async (r) => { await setRules(a.account, r); }}
+            onUseCredit={(creditId) => spendResetCredit(a.account, creditId ? { creditId } : {})}
+            onNoticeDays={async (days) => { await setRules(a.account, undefined, { creditExpiryNoticeDays: days }); }} />
         ))}
     </div>
   );

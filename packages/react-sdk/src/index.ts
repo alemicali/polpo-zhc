@@ -481,6 +481,7 @@ export type {
   EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, ProfileSwitchResult, SecretMigrationItem, SecretMigrationResult,
   CloneMigrationStep, CloneMigrationResult, EngineChangedEvent,
   UsageWindow, SubscriptionUsage, UsageRuleAction, UsageRule, UsageAccount, UsageUpdatedEvent, UsageThresholdEvent,
+  UsageResetCredit, UsageResetCreditsInfo, ResetCreditOutcome, ResetCreditUseResult, UsageResetCreditEvent, UsageResetCreditExpiringEvent,
   ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
   ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,
   ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,

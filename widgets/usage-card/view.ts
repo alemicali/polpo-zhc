@@ -3,7 +3,8 @@
  * wiring, so it can be tested in a DOM. main.ts connects it to the MCP host.
  *
  * Each account: its windows as bars (warning from 85%, danger at 100%), when each resets, when it
- * was read, its plan, its rules (or the defaults) and the agents on it.
+ * was read, its plan, its rules (or the defaults) and the agents on it. Codex plans: their free
+ * reset credits and when each expires (spending one is a confirmed action: the dashboard or a tool).
  */
 import type { UsageCard, UsageCardAccount, UsageCardRule } from "../../src/server/mcp-usage-card.js";
 
@@ -13,7 +14,11 @@ export const STRINGS = {
     resets: (t: string) => `resets ${t}`, read: (t: string) => `read ${t}`, fromRun: (t: string) => `reported by a run ${t}`, never: "not read yet",
     limited: "Limited", failed: "Last read failed", rules: "Rules", defaults: "Defaults: notify at 85% and 100%", agents: "Agents",
     credits: (n: number) => `${n} free resets`, loginExpires: (t: string) => `sign-in expires ${t}`,
-    actions: { notify: "notify", continue: "continue", "pause-new": "pause new tasks", "switch-profile": "switch profile", "pause-running": "pause running tasks" } as Record<string, string>,
+    resetCredits: (n: number) => (n === 1 ? "1 free reset credit" : `${n} free reset credits`), noCredits: "No free reset credits",
+    creditExpires: (t: string) => `expires ${t}`, creditPending: "a reset attempt has no answer yet",
+    lastReset: (outcome: string, t: string) => `last reset: ${outcome} ${t}`,
+    outcomes: { reset: "used", nothingToReset: "nothing to reset", noCredit: "no credit left", alreadyRedeemed: "already done", failed: "no answer" } as Record<string, string>,
+    actions: { notify: "notify", continue: "continue", "pause-new": "pause new tasks", "switch-profile": "switch profile", "pause-running": "pause running tasks", "use-reset-credit": "use a reset credit" } as Record<string, string>,
     anyWindow: "any window", autoResume: "resumes at reset", none: "No subscription accounts on this instance.",
     error: "Could not load the card", superseded: "There is a newer card for this below",
     askText: "How much of our Claude and ChatGPT plans have we used, and when do they reset?",
@@ -23,7 +28,11 @@ export const STRINGS = {
     resets: (t: string) => `si azzera ${t}`, read: (t: string) => `letto ${t}`, fromRun: (t: string) => `segnalato da un'esecuzione ${t}`, never: "non ancora letto",
     limited: "Al limite", failed: "Ultima lettura fallita", rules: "Regole", defaults: "Predefinite: avviso all'85% e al 100%", agents: "Agenti",
     credits: (n: number) => `${n} reset gratuiti`, loginExpires: (t: string) => `il login scade ${t}`,
-    actions: { notify: "avvisa", continue: "continua", "pause-new": "pausa nuovi task", "switch-profile": "cambia profilo", "pause-running": "pausa anche quelli in corso" } as Record<string, string>,
+    resetCredits: (n: number) => (n === 1 ? "1 reset gratuito" : `${n} reset gratuiti`), noCredits: "Nessun reset gratuito",
+    creditExpires: (t: string) => `scade ${t}`, creditPending: "un tentativo di reset non ha ancora risposto",
+    lastReset: (outcome: string, t: string) => `ultimo reset: ${outcome} ${t}`,
+    outcomes: { reset: "usato", nothingToReset: "niente da azzerare", noCredit: "nessun credito", alreadyRedeemed: "già fatto", failed: "nessuna risposta" } as Record<string, string>,
+    actions: { notify: "avvisa", continue: "continua", "pause-new": "pausa nuovi task", "switch-profile": "cambia profilo", "pause-running": "pausa anche quelli in corso", "use-reset-credit": "usa un reset" } as Record<string, string>,
     anyWindow: "qualsiasi finestra", autoResume: "riprende al reset", none: "Nessun account in abbonamento su questa istanza.",
     error: "Non riesco a caricare la scheda", superseded: "C'è una scheda più recente più sotto",
     askText: "Quanto abbiamo usato dei piani Claude e ChatGPT, e quando si azzerano?",
@@ -85,13 +94,24 @@ function accountView(a: UsageCardAccount, str: Strings): HTMLElement {
         h("div", { class: "bar" }, h("div", { class: `bar-fill ${fillClass(w.usedPercent)}`, style: `width: ${Math.min(100, Math.max(0, w.usedPercent))}%` })),
         w.resetsAt ? h("div", { class: "muted small" }, str.resets(when(w.resetsAt))) : null)),
       h("div", { class: "muted small" }, a.readAt ? (a.source === "run" ? str.fromRun(when(a.readAt)) : str.read(when(a.readAt))) : str.never,
-        a.resetCredits ? ` · ${str.credits(a.resetCredits)}` : "", a.loginExpiresAt ? ` · ${str.loginExpires(when(a.loginExpiresAt))}` : ""),
+        !a.credits && a.resetCredits ? ` · ${str.credits(a.resetCredits)}` : "", a.loginExpiresAt ? ` · ${str.loginExpires(when(a.loginExpiresAt))}` : ""),
+      a.credits ? creditsView(a, str) : null,
       a.error ? h("div", { class: "small danger-text" }, `${str.failed}: ${a.error}`) : null,
       h("div", { class: "small" }, `${str.rules}: `, a.defaultRules ? str.defaults : a.rules.map((r) => ruleText(r, str)).join("; ")),
       a.agents.length ? h("div", { class: "small" }, `${str.agents}: ${a.agents.join(", ")}`) : null),
     h("span", { class: "chips" },
       a.status === "limited" ? h("span", { class: "chip chip-sm chip-danger", "data-chip": "limited" }, str.limited) : null,
       a.highest !== undefined ? h("span", { class: `chip chip-sm ${a.highest >= 100 ? "chip-danger" : a.highest >= 85 ? "chip-warning" : ""}` }, `${Math.round(a.highest)}%`) : null));
+}
+
+function creditsView(a: UsageCardAccount, str: Strings): HTMLElement {
+  const c = a.credits!;
+  const available = c.credits.filter((x) => x.status === "available");
+  return h("div", { class: "small", "data-credits": String(c.available) },
+    h("strong", {}, c.available ? str.resetCredits(c.available) : str.noCredits),
+    available.length ? ` · ${available.map((x) => (x.expiresAt ? str.creditExpires(when(x.expiresAt)) : x.id)).join(", ")}` : "",
+    c.pending ? ` · ${str.creditPending}` : "",
+    c.lastAttempt ? h("div", { class: "muted small" }, str.lastReset(str.outcomes[c.lastAttempt.outcome] ?? c.lastAttempt.outcome, when(c.lastAttempt.at))) : null);
 }
 
 export function usageView(c: UsageCard, str: Strings): HTMLElement {

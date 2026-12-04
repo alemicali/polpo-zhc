@@ -12,6 +12,10 @@
  * - Rules (settings.subscriptionUsage.accounts[key].rules): { threshold %, window, action,
  *   autoResume }. Nothing is automatic by default: without rules an account only notifies at 85%
  *   and 100% (DEFAULT_USAGE_RULES).
+ * - Reset credits (Codex / ChatGPT plans only): free full resets of the limits the plan grants.
+ *   Each read lists them (id, expiry); `account/rateLimitResetCredit/consume` spends one, only
+ *   when a person asks (confirmed) or an opt-in "use-reset-credit" rule says so. An unused credit
+ *   is announced creditExpiryNoticeDays (default 3) before it expires.
  *
  * Pure: parsing, validation and rule evaluation. The server reads, stores and acts (src/usage/).
  */
@@ -41,6 +45,27 @@ export interface UsageWindow {
 
 export type UsageStatus = "allowed" | "limited";
 
+/** A free full reset of a Codex / ChatGPT plan's limits (account/rateLimits/read → rateLimitResetCredits.credits). */
+export interface UsageResetCredit {
+  /** Opaque id (what consume takes). */
+  id: string;
+  /** "available", or what the backend says otherwise. */
+  status: string;
+  /** "codexRateLimits". */
+  resetType?: string;
+  grantedAt?: string;
+  /** When it expires unused (ISO). */
+  expiresAt?: string;
+  title?: string;
+}
+
+/** What spending a reset credit did (Codex's account/rateLimitResetCredit/consume). */
+export type ResetCreditOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
+export const RESET_CREDIT_OUTCOMES: readonly ResetCreditOutcome[] = ["reset", "nothingToReset", "noCredit", "alreadyRedeemed"];
+
+/** Days before an unused reset credit expires that it is announced (settings: creditExpiryNoticeDays; 0: never). */
+export const DEFAULT_CREDIT_EXPIRY_NOTICE_DAYS = 3;
+
 /** An account's usage as last read or reported. */
 export interface SubscriptionUsage {
   account: UsageAccountKey;
@@ -52,6 +77,8 @@ export interface SubscriptionUsage {
   status: UsageStatus;
   /** Codex: free full resets of the limits still available. */
   resetCredits?: number;
+  /** Codex: the reset credits one by one (available first, the soonest to expire first). */
+  resetCreditList?: UsageResetCredit[];
   /** When the program's sign-in expires (Claude: credential_expires_at). */
   loginExpiresAt?: string;
   /** When it was read / reported (ISO). */
@@ -254,7 +281,7 @@ function codexWindows(s: CodexSnapshotRaw, out: UsageWindow[]): void {
  */
 export function parseCodexRateLimits(result: unknown, account: UsageAccountKey, o: { source?: "read" | "run"; now?: Date } = {}): SubscriptionUsage | undefined {
   if (!result || typeof result !== "object") return undefined;
-  const r = result as { rateLimits?: CodexSnapshotRaw; rateLimitsByLimitId?: Record<string, CodexSnapshotRaw>; rateLimitResetCredits?: { availableCount?: unknown } } & CodexSnapshotRaw;
+  const r = result as { rateLimits?: CodexSnapshotRaw; rateLimitsByLimitId?: Record<string, CodexSnapshotRaw>; rateLimitResetCredits?: { availableCount?: unknown; credits?: unknown } } & CodexSnapshotRaw;
   const main: CodexSnapshotRaw | undefined = r.rateLimits ?? (r.primary !== undefined || r.secondary !== undefined ? r : undefined);
   if (!main) return undefined;
   const windows: UsageWindow[] = [];
@@ -262,13 +289,63 @@ export function parseCodexRateLimits(result: unknown, account: UsageAccountKey, 
   for (const s of Object.values(r.rateLimitsByLimitId ?? {})) if (s && typeof s === "object") codexWindows(s, windows);
   const plan = typeof main.planType === "string" && main.planType ? main.planType : undefined;
   const limited = (typeof main.rateLimitReachedType === "string" && !!main.rateLimitReachedType) || windows.some((w) => w.usedPercent >= 100);
-  const credits = r.rateLimitResetCredits?.availableCount;
+  const list = parseCodexResetCredits(r.rateLimitResetCredits?.credits);
+  const counted = r.rateLimitResetCredits?.availableCount;
+  const credits = typeof counted === "number" ? counted : list ? list.filter((c) => c.status === "available").length : undefined;
   return {
     account, cli: "codex", windows, status: limited ? "limited" : "allowed",
     ...(plan ? { plan } : {}),
     ...(typeof credits === "number" ? { resetCredits: credits } : {}),
+    ...(list ? { resetCreditList: list } : {}),
     readAt: (o.now ?? new Date()).toISOString(), source: o.source ?? "read",
   };
+}
+
+/** rateLimitResetCredits.credits: [{ id, status, resetType, grantedAt, expiresAt (epoch s), title }] (descriptions are dropped). */
+export function parseCodexResetCredits(raw: unknown): UsageResetCredit[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: UsageResetCredit[] = [];
+  for (const c of raw) {
+    if (!c || typeof c !== "object") continue;
+    const x = c as Record<string, unknown>;
+    if (typeof x.id !== "string" || !x.id) continue;
+    const grantedAt = iso(x.grantedAt);
+    const expiresAt = iso(x.expiresAt);
+    out.push({
+      id: x.id.slice(0, 200), status: typeof x.status === "string" && x.status ? x.status : "available",
+      ...(typeof x.resetType === "string" ? { resetType: x.resetType } : {}),
+      ...(grantedAt ? { grantedAt } : {}), ...(expiresAt ? { expiresAt } : {}),
+      ...(typeof x.title === "string" && x.title ? { title: x.title.slice(0, 120) } : {}),
+    });
+  }
+  return sortResetCredits(out);
+}
+
+/** Available first, then the soonest to expire first. */
+export function sortResetCredits(list: UsageResetCredit[]): UsageResetCredit[] {
+  return [...list].sort((a, b) => {
+    const av = a.status === "available" ? 0 : 1;
+    const bv = b.status === "available" ? 0 : 1;
+    if (av !== bv) return av - bv;
+    return (a.expiresAt ?? "9999").localeCompare(b.expiresAt ?? "9999");
+  });
+}
+
+/** The available reset credits of an account, the soonest to expire first (none known: []). */
+export function availableResetCredits(u: Pick<SubscriptionUsage, "resetCreditList"> | undefined, now = Date.now()): UsageResetCredit[] {
+  return (u?.resetCreditList ?? []).filter((c) => c.status === "available" && (!c.expiresAt || Date.parse(c.expiresAt) > now));
+}
+
+/** How many reset credits an account has, as far as is known (undefined: never read, or not a Codex plan). */
+export function resetCreditCount(u: Pick<SubscriptionUsage, "resetCredits" | "resetCreditList"> | undefined, now = Date.now()): number | undefined {
+  if (u?.resetCreditList) return availableResetCredits(u, now).length;
+  return u?.resetCredits;
+}
+
+/** Codex's consume answer: { outcome }. */
+export function parseResetCreditOutcome(raw: unknown): ResetCreditOutcome | undefined {
+  const o = (raw as { outcome?: unknown } | undefined)?.outcome;
+  return typeof o === "string" && (RESET_CREDIT_OUTCOMES as readonly string[]).includes(o) ? o as ResetCreditOutcome : undefined;
 }
 
 /**
@@ -285,6 +362,7 @@ export function mergeUsage(prev: SubscriptionUsage | undefined, next: Subscripti
     ...prev, ...next, windows, status,
     ...(prev.plan && !next.plan ? { plan: prev.plan } : {}),
     ...(prev.resetCredits !== undefined && next.resetCredits === undefined ? { resetCredits: prev.resetCredits } : {}),
+    ...(prev.resetCreditList && !next.resetCreditList ? { resetCreditList: prev.resetCreditList } : {}),
     ...(prev.loginExpiresAt && !next.loginExpiresAt ? { loginExpiresAt: prev.loginExpiresAt } : {}),
     error: undefined, raw: undefined,
   };
@@ -292,11 +370,15 @@ export function mergeUsage(prev: SubscriptionUsage | undefined, next: Subscripti
 
 // ── Rules ───────────────────────────────────────────────────────────────
 
-export type UsageRuleAction = "notify" | "continue" | "pause-new" | "switch-profile" | "pause-running";
-export const USAGE_RULE_ACTIONS: readonly UsageRuleAction[] = ["notify", "continue", "pause-new", "switch-profile", "pause-running"];
+export type UsageRuleAction = "notify" | "continue" | "pause-new" | "switch-profile" | "pause-running" | "use-reset-credit";
+export const USAGE_RULE_ACTIONS: readonly UsageRuleAction[] = ["notify", "continue", "pause-new", "switch-profile", "pause-running", "use-reset-credit"];
 
-/** How severe an action is (ties at the same threshold: the most severe wins). */
-const SEVERITY: Record<UsageRuleAction, number> = { continue: 0, notify: 1, "switch-profile": 2, "pause-new": 3, "pause-running": 4 };
+/**
+ * How severe an action is (ties at the same threshold: the most severe wins). "use-reset-credit"
+ * (Codex plans only, opt-in) is not a gate decision: it spends a credit first, then the rules are
+ * evaluated again on what Codex reports; without a credit the other rules decide.
+ */
+const SEVERITY: Record<UsageRuleAction, number> = { continue: 0, notify: 1, "use-reset-credit": 2, "switch-profile": 3, "pause-new": 4, "pause-running": 5 };
 
 export interface UsageRule {
   /** Used percent (1–100) at which the rule applies. */
@@ -312,6 +394,8 @@ export interface UsageRule {
 
 export interface SubscriptionUsageAccountSettings {
   rules?: UsageRule[];
+  /** Codex plans: days before an unused reset credit expires that it is announced (default 3; 0: never). */
+  creditExpiryNoticeDays?: number;
 }
 
 /** settings.subscriptionUsage */
@@ -371,9 +455,21 @@ export function parseSubscriptionUsageSettings(raw: unknown, where = "settings.s
   for (const [key, v] of Object.entries(accountsRaw as Record<string, unknown>)) {
     if (!parseUsageAccountKey(key)) throw new UsageRuleError(`${where}.accounts: "${key}" is not an account ("cli:<id>" or "gateway:<id>")`);
     const rules = parseUsageRules((v as { rules?: unknown } | null)?.rules, `${where}.accounts["${key}"].rules`);
-    accounts[key] = { rules };
+    const days = parseCreditExpiryNoticeDays((v as { creditExpiryNoticeDays?: unknown } | null)?.creditExpiryNoticeDays, `${where}.accounts["${key}"].creditExpiryNoticeDays`);
+    accounts[key] = { rules, ...(days !== undefined ? { creditExpiryNoticeDays: days } : {}) };
   }
   return { accounts };
+}
+
+export function parseCreditExpiryNoticeDays(raw: unknown, where = "creditExpiryNoticeDays"): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > 30) throw new UsageRuleError(`${where}: whole days from 0 (never) to 30`);
+  return raw;
+}
+
+/** Days before an unused reset credit of the account expires that it is announced (0: never). */
+export function creditExpiryNoticeDaysFor(settings: SubscriptionUsageSettings | undefined, account: UsageAccountKey): number {
+  return settings?.accounts?.[account]?.creditExpiryNoticeDays ?? DEFAULT_CREDIT_EXPIRY_NOTICE_DAYS;
 }
 
 /** The rules of an account (its own, else DEFAULT_USAGE_RULES) and whether they are the defaults. */
@@ -399,9 +495,10 @@ export function usageRuleKey(r: UsageRule): string {
   return `${r.threshold}:${r.window}:${r.action}${r.profileId ? `:${r.profileId}` : ""}`;
 }
 
-export function evaluateUsageRules(usage: Pick<SubscriptionUsage, "windows"> | undefined, rules: readonly UsageRule[]): UsageDecision | undefined {
+export function evaluateUsageRules(usage: Pick<SubscriptionUsage, "windows"> | undefined, rules: readonly UsageRule[], o: { skip?: (rule: UsageRule) => boolean } = {}): UsageDecision | undefined {
   let best: UsageDecision | undefined;
   for (const rule of rules) {
+    if (o.skip?.(rule)) continue;
     for (const w of usage?.windows ?? []) {
       if (!windowMatches(rule, w) || w.usedPercent < rule.threshold) continue;
       const better = !best

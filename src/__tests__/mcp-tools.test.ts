@@ -221,7 +221,7 @@ describe("the tools offered", () => {
     // a computer's disk without SSH (3: computer_disk, computer_disk_clean, computer_exec)
     // computer operator control (6: computer_files, computer_file_manage, computer_screenshot, computer_input, computer_ssh, computer_terminals)
     // external agents' work (6: external_tasks, external_task_get, external_claim, external_heartbeat, external_complete, external_release)
-    expect(tools.length).toBeLessThanOrEqual(322);
+    expect(tools.length).toBeLessThanOrEqual(323);
   });
 
   it("config and team changes need the admin scope; reads do not", async () => {

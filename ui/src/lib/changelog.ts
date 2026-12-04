@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-04-usage-reset-credits",
+    date: "2026-12-04",
+    kind: "new",
+    title: "Reset gratuiti dei piani ChatGPT: quanti ne hai, quando scadono, usarli",
+    summary: "Per i piani ChatGPT usati da Codex vedi i reset gratuiti disponibili e quando scadono. Puoi usarne uno quando serve, dopo una conferma, e ricevi un avviso prima che uno scada inutilizzato.",
+    body: [
+      "- **Controllo**: in Impostazioni → Motori → Uso, ogni piano ChatGPT mostra quanti reset gratuiti ha e la scadenza di ognuno. Si aggiornano a ogni lettura, anche con «Rileggi».",
+      "- **Usa un reset**: azzera subito le finestre del piano. Non si può annullare, quindi chiede conferma; usa quello che scade prima. Se nessuna finestra va azzerata non consuma niente, e un tentativo senza risposta, ripetuto, non ne consuma mai due.",
+      "- **Regola «usa un reset»** (solo piani ChatGPT, da attivare tu): al limite usa un reset prima del task; se non ne restano, decidono le altre regole.",
+      "- **Avviso prima della scadenza**: un reset non usato viene segnalato 3 giorni prima che scada (giorni modificabili, 0 per mai).",
+      "- Anche da MCP (con la scheda), dalla chat di Polpo e dall'SDK.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i motori", to: "/config?section=engines" },
+  },
+  {
     id: "2026-12-04-subscription-usage",
     date: "2026-12-04",
     kind: "new",

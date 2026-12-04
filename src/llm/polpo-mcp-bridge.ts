@@ -107,6 +107,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_usage_list", name: "usage_list", group: "engines" },
   { mcp: "polpo_usage_refresh", name: "usage_refresh", group: "engines" },
   { mcp: "polpo_usage_rules_set", name: "usage_rules_set", group: "engines" },
+  { mcp: "polpo_usage_reset_credit_use", name: "usage_reset_credit_use", group: "engines" },
   { mcp: "polpo_task_auto_resume", name: "task_auto_resume", group: "engines" },
   // Computers
   { mcp: "polpo_computer_get", name: "computer_get", group: "computers" },
