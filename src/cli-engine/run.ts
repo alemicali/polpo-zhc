@@ -4,7 +4,8 @@
  * the protocol session (Claude stream-json, Codex app-server) new or resumed. Shared by the task
  * adapter (src/adapters/cli-engine.ts) and agent chats (src/cli-engine/chat.ts).
  */
-import { CLI_BINARIES, type AgentCliEngine, type CliAccount } from "@polpo-ai/core";
+import { CLI_BINARIES, cliUsageAccount, parseClaudeRateLimitEvent, parseCodexRateLimits, type AgentCliEngine, type CliAccount } from "@polpo-ai/core";
+import { reportRunUsage } from "../usage/sink.js";
 import type { AgentConfig } from "../core/types.js";
 import type { HarnessMachine } from "../harness/sandbox-session.js";
 import type { HarnessHostTool } from "../harness/types.js";
@@ -108,9 +109,14 @@ export async function openCliConversation(o: CliConversationOptions): Promise<Cl
     const proc = await launch({ cli: engine.cli, args, cwd: o.cwd, env: { ...cliHostEnv(engine.cli, account), ...extraEnv } });
     let session: CliSession;
     try {
+      // the plan's usage the program reports during the run: free, kept for the account (subscription usage)
+      const usageKey = cliUsageAccount(account.id);
       session = engine.cli === "claude"
-        ? claudeSession(proc)
-        : await codexSession(proc, { cwd: o.cwd, model: engine.model, permissionMode: engine.permissionMode, instructions, ...(o.resume ? { resumeThreadId: o.resume } : {}), ...(o.codexApproval ? { onApproval: o.codexApproval } : {}) });
+        ? claudeSession(proc, { onRateLimit: (e) => reportRunUsage(usageKey, parseClaudeRateLimitEvent(e, usageKey)) })
+        : await codexSession(proc, {
+          cwd: o.cwd, model: engine.model, permissionMode: engine.permissionMode, instructions, ...(o.resume ? { resumeThreadId: o.resume } : {}), ...(o.codexApproval ? { onApproval: o.codexApproval } : {}),
+          onRateLimits: (params) => reportRunUsage(usageKey, parseCodexRateLimits(params, usageKey, { source: "run" })),
+        });
     } catch (err) {
       await proc.kill().catch(() => undefined);
       throw err;

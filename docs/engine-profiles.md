@@ -182,6 +182,13 @@ through the gateway (the cost service).
   `costs:gateway-hold` event per task — until the budget is raised, the month turns or the task gets
   another profile. **Running runs are never stopped** (a `stop` action is refused).
 
+## Subscription usage
+
+A profile on a plan (a ChatGPT subscription gateway, a CLI plan) runs on an account whose limits are
+the account's: how much of each window is used, and the rules that pause new tasks, switch them to
+another profile or pause the running ones (nothing by default: a notification at 85% and 100%), are
+in [subscription-usage.md](subscription-usage.md). The profile row shows the account's highest window.
+
 ## Costs by profile and gateway
 
 `GET /costs/breakdown?by=profile` and `?by=gateway` group the period's spend by the profile each run

@@ -92,6 +92,18 @@ export interface TaskPause {
    * again resumes it.
    */
   engineProfile?: { id: string };
+  /**
+   * Set when a subscription usage rule paused it (settings.subscriptionUsage): the account, the
+   * window and its used percent when it was paused, the rule's threshold, the window's reset.
+   */
+  usage?: { account: string; window: string; usedPercent: number; threshold: number; resetsAt?: string };
+  /**
+   * Resume it by itself at `at` (ISO), the natural deadline (e.g. a usage window's reset): one timer,
+   * no polling. With `check`, the condition is verified first (the account's usage read again: under
+   * the threshold → resumed; else moved to the next reset). Without: resumed at `at`. Skipped when
+   * the task is no longer paused by this pause (resumed by hand, another pause).
+   */
+  autoResume?: { at: string; check?: { kind: "usage"; account: string; window: string; threshold: number }; setBy?: string; attempts?: number };
   /** When it was resumed, and by whom (absent while paused). */
   resumedAt?: string;
   resumedBy?: string;
@@ -1314,6 +1326,12 @@ export interface PolpoSettings {
   engineProfiles?: import("./engine-profiles.js").EngineProfile[];
   /** The instance level of the engine cascade: the profile of agents with no engine and no model of their own. */
   defaultEngineProfile?: string;
+  /**
+   * Subscription usage rules per account (subscription-usage.ts): "cli:<account>" or "gateway:<id>"
+   * → { rules: [{ threshold, window, action, profileId?, autoResume? }] }. Without rules an account
+   * only notifies at 85% and 100%.
+   */
+  subscriptionUsage?: import("./subscription-usage.js").SubscriptionUsageSettings;
   /** Connectors (MCP servers): network policy and defaults. */
   connectors?: {
     /** Allow remote connectors on private / local network addresses (and http:// on localhost). Default false. */

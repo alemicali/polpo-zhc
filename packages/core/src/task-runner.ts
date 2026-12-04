@@ -14,6 +14,7 @@ import {
   type EngineCatalog, type EngineMissionInput, type GatewayBudgetStatus, type RunEngineResolution,
 } from "./engine-runtime.js";
 import type { ModelGateway } from "./model-gateways.js";
+import type { SubscriptionGateDecision } from "./subscription-usage.js";
 import { engineCatalogOf } from "./engine-context.js";
 import { activeExternalRun } from "./external-agents.js";
 import {
@@ -117,6 +118,31 @@ export class TaskRunner {
     }
     this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] Paused: ${reason}` });
     this.ctx.emitter.emit("task:paused", { taskId: task.id, title: task.title, from, reason, pausedBy: "Polpo" });
+  }
+
+  /**
+   * Pause a task before its run because a usage rule of its subscription account says so: the
+   * record says why (`pause.usage`) and, when the rule asks, when it resumes by itself
+   * (`pause.autoResume`: the window's reset, the usage checked again first). No retry is spent.
+   */
+  private async pauseForUsage(task: Task, d: Extract<SubscriptionGateDecision, { action: "pause" }>): Promise<void> {
+    const from = task.status;
+    const now = Date.now();
+    const at = d.resetsAt && Date.parse(d.resetsAt) > now ? d.resetsAt : new Date(now + 30 * 60_000).toISOString();
+    await this.ctx.registry.updateTask(task.id, {
+      pause: {
+        at: new Date(now).toISOString(), from, by: "Polpo", reason: d.reason,
+        usage: { account: d.account, window: d.window, usedPercent: d.usedPercent, threshold: d.threshold, ...(d.resetsAt ? { resetsAt: d.resetsAt } : {}) },
+        ...(d.autoResume ? { autoResume: { at, check: { kind: "usage" as const, account: d.account, window: d.window, threshold: d.threshold }, setBy: "rule" } } : {}),
+      },
+    });
+    try {
+      await this.ctx.registry.transition(task.id, "paused");
+    } catch {
+      await this.ctx.registry.unsafeSetStatus(task.id, "paused", "subscription usage pause fallback");
+    }
+    this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] Paused: ${d.reason}` });
+    this.ctx.emitter.emit("task:paused", { taskId: task.id, title: task.title, from, reason: d.reason, pausedBy: "Polpo" });
   }
 
   /** The run's communication lines: who the agent may reach (and its manager), for its talk tools. */
@@ -736,6 +762,7 @@ export class TaskRunner {
     // identity, skills, vault, grants and computers stay); otherwise the agent's own configuration
     // runs exactly as before and the resolution is only recorded (its snapshot, profile, gateway).
     const missionDoc = await this.missionDocOf(task);
+    const baseAgent = agent;
     let engineRun: RunEngineResolution<AgentConfig> | undefined;
     let catalog: EngineCatalog | undefined;
     try {
@@ -779,6 +806,34 @@ export class TaskRunner {
         return;
       }
       this.heldAnnounced.delete(task.id);
+    }
+
+    // Subscription usage (settings.subscriptionUsage): the rules of the account this run would use
+    // (a CLI plan, a ChatGPT plan) may pause the task or run it on another profile. Nothing happens
+    // without rules that say so (the default rules only notify).
+    if (this.ctx.subscriptionGate) {
+      let d: SubscriptionGateDecision | undefined;
+      try { d = await this.ctx.subscriptionGate({ task, agent, ...(gateway ? { gateway } : {}) }); } catch (err) {
+        this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] subscription usage not checked: ${err instanceof Error ? err.message : String(err)}` });
+      }
+      if (d?.action === "pause") {
+        await this.pauseForUsage(task, d);
+        return;
+      }
+      if (d?.action === "switch-profile" && catalog) {
+        const switched = resolveRunEngine({
+          catalog, agent: baseAgent, mission: missionDoc, at: new Date().toISOString(),
+          task: { ...task, engineOverride: { ...(task.engineOverride ?? {}), run: { ...(task.engineOverride?.run ?? {}), profile: d.profileId } } },
+        });
+        const disabled = switched.resolved.disabledProfiles?.[0];
+        if (switched.problem || disabled || !switched.profileDriven) {
+          this.ctx.emitter.emit("log", { level: "warn", message: `[${task.id}] ${d.reason}, but profile "${d.profileId}" cannot run: ${disabled ? `profile "${disabled}" is disabled` : switched.problem ?? "not a profile"} — it runs as resolved` });
+        } else {
+          this.ctx.emitter.emit("log", { level: "info", message: `[${task.id}] ${d.reason}: this run uses profile "${d.profileId}"` });
+          engineRun = switched;
+          agent = switched.agent;
+        }
+      }
     }
 
     // The task's engine override (effort / model) on top of the resolved config (production or the

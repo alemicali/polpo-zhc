@@ -295,6 +295,7 @@ export * from "./model-gateways.js";
 export * from "./engine-profiles.js";
 export * from "./engine-legacy.js";
 export * from "./engine-runtime.js";
+export * from "./subscription-usage.js";
 export * from "./engine-context.js";
 export { computerSelection } from "./sandbox.js";
 // open Polpo's sandbox ports and runtime policy (copied as is from lumea-labs/polpo)

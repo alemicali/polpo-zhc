@@ -3146,6 +3146,46 @@
           }
         }
       },
+      "SubscriptionUsageRule": {
+        "type": "object",
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Used percent at which the rule applies",
+            "example": 95
+          },
+          "window": {
+            "type": "string",
+            "default": "any",
+            "description": "\"any\", \"five_hour\", \"week\", \"week:<model>\"",
+            "example": "week"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "notify",
+              "continue",
+              "pause-new",
+              "switch-profile",
+              "pause-running"
+            ]
+          },
+          "profileId": {
+            "type": "string",
+            "description": "switch-profile: the engine profile new tasks run on instead"
+          },
+          "autoResume": {
+            "type": "boolean",
+            "description": "Pause actions: the paused tasks resume by themselves at the window's reset, once the usage is checked again"
+          }
+        },
+        "required": [
+          "threshold",
+          "action"
+        ]
+      },
       "ModelGatewayInput": {
         "type": "object",
         "properties": {
@@ -13084,6 +13124,119 @@
           },
           "409": {
             "description": "The task is not paused, or its run is still stopping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{taskId}/auto-resume": {
+      "put": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Set or clear a paused task's automatic resume",
+        "description": "A paused task resumes by itself at `at` (ISO): one timer, no polling. A pause made by a subscription usage rule keeps its check (the account's usage is read again first: still over the threshold → moved to the next reset). `at: null` clears it.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "taskId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "at"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task with its pause",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The task is not paused, or the time is not valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -31422,6 +31575,437 @@
                       "items": {
                         "type": "string"
                       }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subscription-usage": {
+      "get": {
+        "tags": [
+          "Subscription usage"
+        ],
+        "summary": "Subscription accounts and their usage",
+        "description": "Every plan account (CLI accounts and ChatGPT subscription gateways): its last known usage per window, the highest window, its rules (or the defaults: notify at 85% and 100%), and the agents and profiles that run on it.",
+        "responses": {
+          "200": {
+            "description": "The accounts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subscription-usage/refresh-busy": {
+      "post": {
+        "tags": [
+          "Subscription usage"
+        ],
+        "summary": "Read again the busy accounts",
+        "description": "Reads the usage of the accounts with running or queued tasks (idle accounts are never read on a schedule).",
+        "responses": {
+          "200": {
+            "description": "The accounts read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subscription-usage/{account}": {
+      "get": {
+        "tags": [
+          "Subscription usage"
+        ],
+        "summary": "One subscription account",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "cli:claude-max-01",
+              "description": "\"cli:<CLI account id>\" or \"gateway:<ChatGPT subscription gateway id>\""
+            },
+            "required": true,
+            "description": "\"cli:<CLI account id>\" or \"gateway:<ChatGPT subscription gateway id>\"",
+            "name": "account",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subscription-usage/{account}/refresh": {
+      "post": {
+        "tags": [
+          "Subscription usage"
+        ],
+        "summary": "Read an account's usage now",
+        "description": "With the official program where the sign-in lives: `claude -p /usage` (no tokens) or Codex's app server account/rateLimits/read (no model call). A computer that is not running is not woken up (409; the last usage is kept).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "cli:claude-max-01",
+              "description": "\"cli:<CLI account id>\" or \"gateway:<ChatGPT subscription gateway id>\""
+            },
+            "required": true,
+            "description": "\"cli:<CLI account id>\" or \"gateway:<ChatGPT subscription gateway id>\"",
+            "name": "account",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account, read now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot be read now (computer not running, not signed in…)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subscription-usage/{account}/rules": {
+      "put": {
+        "tags": [
+          "Subscription usage"
+        ],
+        "summary": "Set an account's usage rules",
+        "description": "Each rule: threshold (percent), window, action (notify, continue, pause-new, switch-profile, pause-running), profileId (switch-profile), autoResume (pause actions). The matching rule with the highest threshold decides before each run. null or [] goes back to the defaults (notify at 85% and 100%).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "cli:claude-max-01",
+              "description": "\"cli:<CLI account id>\" or \"gateway:<ChatGPT subscription gateway id>\""
+            },
+            "required": true,
+            "description": "\"cli:<CLI account id>\" or \"gateway:<ChatGPT subscription gateway id>\"",
+            "name": "account",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rules": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "$ref": "#/components/schemas/SubscriptionUsageRule"
+                    }
+                  }
+                },
+                "required": [
+                  "rules"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The account with its rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot be read now (computer not running, not signed in…)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
                     }
                   },
                   "required": [

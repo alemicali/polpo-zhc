@@ -12,6 +12,7 @@ import type {
   CloneMigrationResult, EngineConfigChange, EngineProfile, EngineResolution, EngineSelection, EnginesView, GatewayBudgetStatus, GatewayView, ModelGateway,
   ProfileSwitchResult, ProfileView, SaveGatewayResult, SaveProfileResult, SecretMigrationResult,
 } from "./engine-types.js";
+import type { UsageAccount, UsageRule } from "./usage-types.js";
 import type { DataTransactionRequest, DataTransactionResult } from "./data-types.js";
 import type {
   AgentDeployGate, AgentSuite, AgentSuiteInput, CaseGenerationRequest, GeneratedCaseProposal, SuiteBaselineComparison, SuiteCase, SuiteCassette, SuiteCassetteEdit,
@@ -741,6 +742,33 @@ export class PolpoClient {
   /** Resume a paused task, with an optional message for its agent. */
   resumeTask(taskId: string, req: { message?: string } = {}): Promise<ResumeTaskResult> {
     return this.post<ResumeTaskResult>(`/tasks/${taskId}/resume`, req);
+  }
+
+  /** A paused task resumes by itself at `at` (ISO); null clears it. A usage pause keeps its check. */
+  setTaskAutoResume(taskId: string, at: string | null): Promise<Task> {
+    return this.put<Task>(`/tasks/${encodeURIComponent(taskId)}/auto-resume`, { at });
+  }
+
+  // ── Subscription usage (Claude Code / ChatGPT plans) ──
+
+  /** Every plan account: its usage per window, rules, agents and profiles on it. */
+  getSubscriptionUsage(): Promise<UsageAccount[]> {
+    return this.get<{ accounts: UsageAccount[] }>("/subscription-usage").then((d) => d.accounts);
+  }
+
+  /** One account ("cli:<id>" or "gateway:<id>"). */
+  getSubscriptionUsageAccount(account: string): Promise<UsageAccount> {
+    return this.get<UsageAccount>(`/subscription-usage/${encodeURIComponent(account)}`);
+  }
+
+  /** Read an account's usage now with the official program (no tokens; a stopped computer is not woken). */
+  refreshSubscriptionUsage(account: string): Promise<UsageAccount> {
+    return this.post<UsageAccount>(`/subscription-usage/${encodeURIComponent(account)}/refresh`, {});
+  }
+
+  /** An account's rules (null or []: the defaults, notify at 85% and 100%). */
+  setSubscriptionUsageRules(account: string, rules: UsageRule[] | null): Promise<UsageAccount> {
+    return this.put<UsageAccount>(`/subscription-usage/${encodeURIComponent(account)}/rules`, { rules });
   }
 
   // ── External agents: the outside worker's API (/external) ──

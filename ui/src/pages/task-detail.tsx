@@ -91,6 +91,7 @@ import { TaskToolScopeCard } from "@/components/tasks/task-tool-scope";
 import { TaskComputerSelect } from "@/components/tasks/task-computer";
 import { TaskEngineControl } from "@/components/tasks/task-engine";
 import { TaskPauseControl, TaskPausedBanner } from "@/components/tasks/task-pause";
+import { harnessesApi } from "@/lib/harnesses-api";
 import { TaskRateLimitBanner } from "@/components/tasks/task-rate-limit";
 import { TaskQueueBanner } from "@/components/tasks/task-queue";
 import { TaskExternalBanner } from "@/components/tasks/task-external-claim";
@@ -1030,7 +1031,7 @@ export function TaskDetailPage() {
       </div>
 
       {/* Paused: why, who, when (and what resumes it) */}
-      <TaskPausedBanner task={task} className="shrink-0" />
+      <TaskPausedBanner task={task} className="shrink-0" onAutoResume={(at) => harnessesApi.taskAutoResume(task.id, at)} />
       <TaskRateLimitBanner task={task} className="shrink-0" />
       <TaskQueueBanner task={task} className="shrink-0" />
       {/* an external agent's task: waiting for an outside worker, or who claimed it and when */}

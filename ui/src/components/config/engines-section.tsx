@@ -23,6 +23,8 @@
  *   labelled and read-only.
  * - Harnesses: Polpo, Claude Code, Codex, OpenCode and the CLI, with how many profiles run on each,
  *   a new profile on it and their settings (Settings → Harnesses).
+ * - Usage: how much of each subscription plan account is used, its rules (subscription-usage.tsx);
+ *   a profile on a plan shows its account's highest window as a chip.
  * - History: the latest gateway / profile changes. Migrations: dry run first, then Apply.
  */
 import { useEffect, useMemo, useState } from "react";
@@ -33,8 +35,8 @@ import {
   Server, Settings2, Star, Trash2, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useEngineHistory, useEngines, useTasks } from "@polpo-ai/react";
-import type { EngineHarness, EngineProfile, GatewayView, ModelGateway, ProfileView } from "@polpo-ai/react";
+import { useEngineHistory, useEngines, useSubscriptionUsage, useTasks } from "@polpo-ai/react";
+import type { EngineHarness, EngineProfile, GatewayView, ModelGateway, ProfileView, UsageAccount } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -58,6 +60,7 @@ import { EngineProfileComposer } from "./engine-profile-composer";
 import { EngineGatewayDialog } from "./engine-gateway-dialog";
 import { EngineMigrations } from "./engine-migrations";
 import { InstanceDefaultProfile } from "./instance-default-profile";
+import { SubscriptionUsagePanel, UsagePercentChip } from "./subscription-usage";
 
 /** The rows' grid: one column, two on wide screens (the agent page's connector rows). */
 const listClass = "space-y-1.5";
@@ -67,7 +70,7 @@ type Editing<T> = { mode: "create" | "edit"; initial?: Partial<T> } | null;
 type Deleting = { kind: "profile" | "gateway"; id: string; force?: string } | null;
 /** A profile about to be disabled whose users are asked about first. */
 type Disabling = { id: string; users: string[] } | null;
-type EnginesTab = "profiles" | "gateways" | "harnesses";
+type EnginesTab = "profiles" | "gateways" | "harnesses" | "usage";
 
 function OriginBadge({ origin }: { origin: "settings" | "derived" }) {
   return origin === "derived"
@@ -206,8 +209,8 @@ function ProfileSwitch({ p, busy, onToggle }: { p: ProfileView; busy: boolean; o
 const iconButton = "h-7 w-7";
 
 /** A profile as a compact row: marks, name, sentence and who uses it, status, its switch; Make default, Edit / Adopt. */
-function ProfileRow({ p, gw, waits, busy, onOpen, onEdit, onAdopt, onMakeDefault, onToggle }: {
-  p: ProfileView; gw?: GatewayView; waits: RateLimitWait[]; busy: boolean;
+function ProfileRow({ p, gw, waits, busy, usage, onOpen, onEdit, onAdopt, onMakeDefault, onToggle }: {
+  p: ProfileView; gw?: GatewayView; waits: RateLimitWait[]; busy: boolean; usage?: UsageAccount;
   onOpen: () => void; onEdit: () => void; onAdopt: () => void; onMakeDefault: () => void; onToggle: (enabled: boolean) => void;
 }) {
   const logos = profileLogos(p, gw);
@@ -225,6 +228,7 @@ function ProfileRow({ p, gw, waits, busy, onOpen, onEdit, onAdopt, onMakeDefault
       chips={<>
         {off && <EngineChip testId="engine-profile-disabled-chip" title="New runs naming it are paused">disabled</EngineChip>}
         {p.origin === "derived" && <EngineChip title="From today's configuration: read-only (adopt it to edit a settings copy)">derived</EngineChip>}
+        <UsagePercentChip account={usage} />
       </>}
       line={off
         ? <span data-testid="engine-profile-paused-line">New runs paused{p.pausedTasks ? ` · ${p.pausedTasks} task${p.pausedTasks === 1 ? "" : "s"} paused` : ""} · <span data-testid="engine-profile-usage">{usageText(p.usage)}</span></span>
@@ -483,6 +487,8 @@ function EngineHistory() {
 export function EnginesSection() {
   const { engines, isLoading, error, refetch, saveProfile, deleteProfile, saveGateway, deleteGateway, setDefaultProfile, setProfileEnabled } = useEngines();
   const { tasks } = useTasks();
+  const { accounts: usageAccounts } = useSubscriptionUsage();
+  const usageOfProfile = (id: string) => usageAccounts.find((a) => a.profiles.includes(id));
   const [computers, setComputers] = useState<string[]>([]);
   const [editProfile, setEditProfile] = useState<Editing<ProfileView>>(null);
   const [editGateway, setEditGateway] = useState<Editing<ModelGateway>>(null);
@@ -582,6 +588,7 @@ export function EnginesSection() {
             <TabsTrigger value="profiles" data-testid="engine-tab-profiles">Profiles ({engines.profiles.length})</TabsTrigger>
             <TabsTrigger value="gateways" data-testid="engine-tab-gateways"><Server className="h-3.5 w-3.5" /> Gateways ({engines.gateways.length})</TabsTrigger>
             <TabsTrigger value="harnesses" data-testid="engine-tab-harnesses">Harnesses ({ENGINE_HARNESSES.length})</TabsTrigger>
+            <TabsTrigger value="usage" data-testid="engine-tab-usage">Usage ({usageAccounts.length})</TabsTrigger>
           </TabsList>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <Button size="sm" variant={tab === "gateways" ? "default" : "outline"} className="h-8 text-xs" onClick={() => setEditGateway({ mode: "create" })} data-testid="engine-gateway-new"><Plus className="h-3.5 w-3.5" /> New gateway</Button>
@@ -602,7 +609,7 @@ export function EnginesSection() {
           {profiles.length === 0 ? <p className="text-caption text-muted-foreground">{gatewayFilter ? "No profile uses this gateway." : "No profiles yet."}</p> : (
             <div className={listClass}>
               {profiles.map((p) => (
-                <ProfileRow key={p.id} p={p} gw={gatewayOf(p.gateway)} waits={waits.get(p.id) ?? []} busy={switching}
+                <ProfileRow key={p.id} p={p} gw={gatewayOf(p.gateway)} waits={waits.get(p.id) ?? []} busy={switching} usage={usageOfProfile(p.id)}
                   onToggle={(on) => toggle(p, on)}
                   onOpen={() => setOpenItem({ kind: "profile", id: p.id })}
                   onEdit={() => setEditProfile({ mode: "edit", initial: p })}
@@ -630,6 +637,10 @@ export function EnginesSection() {
               ))}
             </div>
           )}
+        </TabsContent>
+
+        <TabsContent value="usage" className="space-y-3" data-testid="engine-usage">
+          <SubscriptionUsagePanel profiles={engines.profiles} />
         </TabsContent>
 
         <TabsContent value="harnesses" forceMount className="space-y-3 data-[state=inactive]:hidden" data-testid="engine-harnesses">

@@ -4,15 +4,19 @@
  * Pause asks for an optional reason (recorded on the task and told to the agent when it resumes):
  * POST /tasks/:id/pause. A running task's run stops but is not failed; Resume (with an optional
  * message for the agent) puts it back to pending and continues the stopped run: POST /tasks/:id/resume.
+ * A paused task can resume by itself at a time (PUT /tasks/:id/auto-resume): a pause made by a
+ * subscription usage rule shows the account and window, and resumes at the window's reset once the
+ * usage is read again (when its rule says so, or when set here).
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
-import { Loader2, Monitor, Pause, Play } from "lucide-react";
+import { Clock, Gauge, Loader2, Monitor, Pause, Play } from "lucide-react";
 import type { Task } from "@polpo-ai/react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { canPauseTask, canResumeTask } from "@/lib/task-pause";
 
@@ -93,8 +97,41 @@ export function TaskPauseControl({
   );
 }
 
+const localInput = (iso: string) => {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+/** Set or clear when a paused task resumes by itself (one timer at that time; a usage pause checks the usage first). */
+function AutoResumeControl({ pause, onAutoResume }: { pause: NonNullable<Task["pause"]>; onAutoResume: (at: string | null) => Promise<unknown> }) {
+  const ar = pause.autoResume;
+  const suggested = ar?.at ?? pause.usage?.resetsAt ?? new Date(Date.now() + 3_600_000).toISOString();
+  const [value, setValue] = useState(localInput(suggested));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (at: string | null) => {
+    setBusy(true);
+    setError(null);
+    try { await onAutoResume(at); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-muted-foreground" data-testid="task-auto-resume">
+      <Clock className="h-3 w-3 shrink-0" />
+      {ar
+        ? <span>Resumes by itself {new Date(ar.at).toLocaleString()}{ar.check ? " (after reading the account's usage again)" : ""}.</span>
+        : <span>Resume by itself at</span>}
+      {!ar && <Input type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} className="h-7 w-auto text-xs" aria-label="Resume at" />}
+      {ar
+        ? <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={busy} onClick={() => void run(null)} data-testid="task-auto-resume-clear">Don't resume by itself</Button>
+        : <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !value} onClick={() => void run(new Date(value).toISOString())} data-testid="task-auto-resume-set">Set</Button>}
+      {error && <span className="text-destructive" role="alert">{error}</span>}
+    </div>
+  );
+}
+
 /** Why the task is paused, who paused it and when (and, for a blocking takeover, what resumes it). */
-export function TaskPausedBanner({ task, className }: { task: Pick<Task, "status" | "pause">; className?: string }) {
+export function TaskPausedBanner({ task, className, onAutoResume }: { task: Pick<Task, "status" | "pause">; className?: string; onAutoResume?: (at: string | null) => Promise<unknown> }) {
   if (task.status !== "paused") return null;
   const p = task.pause;
   const when = p?.at ? formatDistanceToNow(new Date(p.at), { addSuffix: true }) : undefined;
@@ -115,7 +152,17 @@ export function TaskPausedBanner({ task, className }: { task: Pick<Task, "status
           </span>
         </p>
       )}
+      {p?.usage && (
+        <p className="flex items-center gap-1.5 text-muted-foreground" data-testid="task-paused-usage">
+          <Gauge className="h-3 w-3 shrink-0" />
+          <span>
+            Subscription account <span className="font-mono">{p.usage.account}</span>: {p.usage.window} at {Math.round(p.usage.usedPercent)}% (rule {p.usage.threshold}%)
+            {p.usage.resetsAt ? `, resets ${new Date(p.usage.resetsAt).toLocaleString()}` : ""}.
+          </span>
+        </p>
+      )}
       {p?.runId && !p.takeover && <p className="text-muted-foreground">Its run was stopped: resuming continues it where it was.</p>}
+      {p && onAutoResume && <AutoResumeControl pause={p} onAutoResume={onAutoResume} />}
     </div>
   );
 }

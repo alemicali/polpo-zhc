@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   clonesPlan: undefined as unknown as CloneMigrationResult,
   historyQueries: [] as Array<{ kind?: string; id?: string }>,
   tasks: [] as unknown[],
+  usageAccounts: [] as unknown[] as Array<Record<string, any>>,
 }));
 
 vi.mock("@polpo-ai/react", () => {
@@ -33,6 +34,12 @@ vi.mock("@polpo-ai/react", () => {
   };
   return {
     usePolpo: () => ({ client }),
+    useSubscriptionUsage: () => ({
+      accounts: state.usageAccounts ?? [], isLoading: false, error: null, refetch: async () => {},
+      refresh: async (...args: unknown[]) => { state.calls.push({ fn: "refreshUsage", args }); return state.usageAccounts?.[0]; },
+      setRules: async (...args: unknown[]) => { state.calls.push({ fn: "setUsageRules", args }); return state.usageAccounts?.[0]; },
+      byKey: () => undefined,
+    }),
     useEngines: () => ({
       engines: state.engines, isLoading: false, error: null, refetch: async () => {},
       saveProfile: async (...args: unknown[]) => { state.calls.push({ fn: "saveProfile", args }); return { warnings: [] }; },
@@ -95,6 +102,7 @@ beforeEach(() => {
   state.calls = [];
   state.deleteFails = true;
   state.historyQueries = [];
+  state.usageAccounts = [];
   state.tasks = [{ id: "t1", title: "Logo", status: "pending", lastRun: { profile: "nina-sol" }, rateLimit: { retries: 2, retryAt: new Date(Date.now() + 240_000).toISOString(), provider: "OpenAI", at: new Date().toISOString() } }, { id: "t9", title: "Other", status: "pending" }];
   state.secretsPlan = { dryRun: true, moved: 0, items: [{ kind: "env", id: "env-anthropic", provider: "anthropic", envVar: "ANTHROPIC_API_KEY", target: { owner: "$gateways", service: "env-anthropic" }, status: "would-move" }] };
   state.clonesPlan = { dryRun: true, steps: [{
@@ -361,6 +369,40 @@ describe("Settings → Engines", () => {
     await click(q('[data-testid="engine-profile-filter-clear"]'));
     expect(q('[data-testid="engine-profile-polpo"]')).not.toBeNull();
     expect(q('[data-testid="engine-profile-filter"]')).toBeNull();
+  });
+});
+
+describe("subscription usage", () => {
+  const NINA_PLAN = {
+    account: "gateway:chatgpt-nina", kind: "gateway", id: "chatgpt-nina", label: "ChatGPT (Nina)", cli: "codex",
+    usage: { account: "gateway:chatgpt-nina", cli: "codex", plan: "pro", status: "allowed", source: "read", readAt: new Date().toISOString(), resetCredits: 2,
+      windows: [{ id: "week", label: "Week", usedPercent: 97, resetsAt: "2026-12-10T09:00:29.000Z" }] },
+    highest: { id: "week", label: "Week", usedPercent: 97, resetsAt: "2026-12-10T09:00:29.000Z" },
+    rules: [{ threshold: 85, window: "any", action: "notify" }, { threshold: 100, window: "any", action: "notify" }], defaultRules: true,
+    agents: ["nina"], profiles: ["nina-sol"],
+  };
+
+  test("a profile on a plan shows its account's highest window; the Usage tab has the bars, Read again and the rules", async () => {
+    state.usageAccounts = [NINA_PLAN];
+    await render();
+    const chip = q('[data-testid="engine-profile-nina-sol"] [data-testid="usage-chip-gateway:chatgpt-nina"]')!;
+    expect(chip.textContent).toContain("97%");
+    expect(chip.className).toContain("text-warning");
+    expect(q('[data-testid="engine-tab-usage"]')!.textContent).toBe("Usage (1)");
+    await openTab("usage");
+    const card = q('[data-testid="usage-account-gateway:chatgpt-nina"]')!;
+    expect(card.textContent).toContain("ChatGPT (Nina)");
+    expect(card.textContent).toContain("pro");
+    expect(card.textContent).toContain("2 free resets");
+    expect(card.textContent).toContain("default: notify at 85% and 100%");
+    expect(card.querySelector('[data-testid="usage-window-week"]')!.textContent).toContain("97%");
+    await click(q('[data-testid="usage-refresh-gateway:chatgpt-nina"]'));
+    expect(state.calls).toContainEqual({ fn: "refreshUsage", args: ["gateway:chatgpt-nina"] });
+    // a rule: pause new tasks at 95%, resume at the reset
+    await click(q('[data-testid="usage-rules-edit-gateway:chatgpt-nina"]'));
+    await click(q('[data-testid="usage-rule-add"]'));
+    await click(q('[data-testid="usage-rules-save"]'));
+    expect(state.calls).toContainEqual({ fn: "setUsageRules", args: ["gateway:chatgpt-nina", [{ threshold: 95, window: "any", action: "pause-new" }]] });
   });
 });
 

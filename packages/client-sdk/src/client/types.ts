@@ -65,6 +65,10 @@ export interface TaskPause {
   computer?: { id: string; reason: string };
   /** Set when Polpo paused it because its engine cascade names a disabled profile: enabling the profile resumes it. */
   engineProfile?: { id: string };
+  /** Set when a subscription usage rule paused it: the account, the window, its used percent, the rule's threshold, the reset. */
+  usage?: { account: string; window: string; usedPercent: number; threshold: number; resetsAt?: string };
+  /** It resumes by itself at `at` (with `check`: after the account's usage is read again and is under the threshold). */
+  autoResume?: { at: string; check?: { kind: "usage"; account: string; window: string; threshold: number }; setBy?: string; attempts?: number };
   resumedAt?: string;
   resumedBy?: string;
 }

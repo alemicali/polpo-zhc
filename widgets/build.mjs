@@ -32,6 +32,7 @@ const WIDGETS = {
   "costs-card": { constant: "COSTS_CARD_HTML", css: ["agent-card/style.css", "costs-card/style.css"] },
   "engine-card": { constant: "ENGINE_CARD_HTML", css: ["agent-card/style.css", "engine-card/style.css"] },
   "vault-card": { constant: "VAULT_CARD_HTML", css: ["agent-card/style.css", "vault-card/style.css"] },
+  "usage-card": { constant: "USAGE_CARD_HTML", css: ["agent-card/style.css", "usage-card/style.css"] },
 };
 
 async function widgetHtml(name, sheets) {
