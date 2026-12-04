@@ -536,6 +536,32 @@ export interface PolpoEventMap {
     /** The month, YYYY-MM. */
     period: string;
   };
+  /** A subscription account's usage was read or reported by a run (settings → Engines → account). */
+  "usage:updated": {
+    account: string;
+    label?: string;
+    status: "allowed" | "limited";
+    /** The highest used percent of its windows. */
+    usedPercent: number;
+    window?: string;
+    resetsAt?: string;
+    source: "read" | "run";
+    error?: string;
+  };
+  /** A subscription usage rule was reached (each rule fires once per window cycle). */
+  "usage:threshold": {
+    account: string;
+    label?: string;
+    window: string;
+    windowLabel: string;
+    usedPercent: number;
+    threshold: number;
+    action: "notify" | "continue" | "pause-new" | "switch-profile" | "pause-running";
+    profileId?: string;
+    resetsAt?: string;
+    /** Whether these are the default rules (no rules of its own: notify at 85% and 100%). */
+    defaults: boolean;
+  };
   /** A task did not start: its run would go through a gateway whose budget holds new runs (it stays pending). */
   "costs:gateway-hold": {
     taskId: string;

@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-04-subscription-usage",
+    date: "2026-12-04",
+    kind: "new",
+    title: "Quanto resta degli abbonamenti Claude e ChatGPT, e cosa fare al limite",
+    summary: "Per ogni account in abbonamento vedi quanto hai usato (5 ore, settimana) e quando si azzera. Puoi decidere tu cosa succede oltre una soglia, e i task in pausa possono ripartire da soli al reset.",
+    body: [
+      "- **Uso per account**: in Impostazioni → Motori → Uso, ogni account Claude Code e ogni piano ChatGPT usato da Codex con le sue finestre (5 ore, settimana, settimana per modello), quando si azzerano, il piano e i reset gratuiti. «Rileggi» lo legge subito con il programma ufficiale, senza consumare token.",
+      "- **Sempre aggiornato**: le esecuzioni lo segnalano da sole; gli account con task in corso si rileggono ogni 15 minuti, quelli fermi solo quando lo chiedi.",
+      "- **Regole tue, nessun automatismo di base**: per ogni account scegli una soglia e cosa fare — avvisare, continuare, mettere in pausa i nuovi task, passare a un altro profilo, fermare anche quelli in corso. Senza regole arriva solo un avviso all'85% e al 100%.",
+      "- **Ripresa alla scadenza**: un task in pausa può ripartire da solo all'ora del reset, dopo aver ricontrollato l'uso. Si imposta o si toglie dalla pagina del task.",
+      "- Il profilo mostra la percentuale del suo account, la scheda Motore dell'agente la riga dell'account. Anche da MCP (con la scheda), dalla chat di Polpo e dall'SDK.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i motori", to: "/config?section=engines" },
+  },
+  {
     id: "2026-12-03-agent-engine-at-a-glance",
     date: "2026-12-03",
     kind: "improved",

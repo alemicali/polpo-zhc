@@ -296,7 +296,7 @@ describe("MCP polpo_computer_webhooks", () => {
     const reg = await call({ action: "register", provider: "e2b" });
     expect(reg.structuredContent.providers.find((p: any) => p.provider === "e2b")).toMatchObject({ registered: true, state: "configured" });
     expect((await call({ action: "register", provider: "daytona" })).isError).toBe(true);
-  });
+  }, 30_000); // the first import of the MCP server (every tool and card) is slow on a loaded machine
 });
 
 describe("stale errors", () => {

@@ -69,3 +69,20 @@ test("Pause asks for a reason, Resume for a message; nothing for a finished task
   act(() => root.render(<TaskPauseControl task={{ status: "done" }} onPause={onPause} onResume={onResume} />));
   expect(host.querySelector("button")).toBeNull();
 });
+
+test("a usage pause says which account and window; the automatic resume is shown, set and cleared", async () => {
+  const onAutoResume = vi.fn(async () => undefined);
+  const usagePause = { at: new Date().toISOString(), from: "pending" as const, by: "Polpo", reason: "Subscription account claude-max-01: Week at 97%",
+    usage: { account: "cli:claude-max-01", window: "week", usedPercent: 97, threshold: 95, resetsAt: "2026-12-05T15:00:00.000Z" },
+    autoResume: { at: "2026-12-05T15:00:00.000Z", check: { kind: "usage" as const, account: "cli:claude-max-01", window: "week", threshold: 95 }, setBy: "rule" } };
+  act(() => root.render(<MemoryRouter><TaskPausedBanner task={paused(usagePause)} onAutoResume={onAutoResume} /></MemoryRouter>));
+  expect(host.querySelector("[data-testid=task-paused-usage]")!.textContent).toContain("cli:claude-max-01");
+  expect(host.querySelector("[data-testid=task-paused-usage]")!.textContent).toContain("97%");
+  expect(host.querySelector("[data-testid=task-auto-resume]")!.textContent).toContain("after reading the account's usage again");
+  await act(async () => (host.querySelector("[data-testid=task-auto-resume-clear]") as HTMLButtonElement).click());
+  expect(onAutoResume).toHaveBeenCalledWith(null);
+  const { autoResume: _drop, ...withoutAuto } = usagePause;
+  act(() => root.render(<MemoryRouter><TaskPausedBanner task={paused(withoutAuto)} onAutoResume={onAutoResume} /></MemoryRouter>));
+  await act(async () => (host.querySelector("[data-testid=task-auto-resume-set]") as HTMLButtonElement).click());
+  expect(onAutoResume).toHaveBeenLastCalledWith(expect.stringMatching(/^2026-12-05T/));
+});

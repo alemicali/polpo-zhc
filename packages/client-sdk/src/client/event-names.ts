@@ -34,7 +34,7 @@ export const POLPO_EVENT_NAMES = [
   "sandbox:suspended",
   "sandbox:volume",
   "sandbox:resumed", "sandbox:override-denied", "sandbox:network-denied",
-  "sandbox:failed", "sandbox:destroyed", "engine:changed", "storage:changed", "connector:changed", "mcp-server:changed", "computer:changed", "computer:takeover", "card-payment:changed", "computer:webhook", "computer-image:changed", "trigger:changed", "trigger:delivery", "trigger:actions", "decision:made", "decision:node", "media:generated", "costs:budget-threshold", "costs:gateway-budget", "costs:gateway-hold", "costs:reported", "media:node", "coding:chat", "channel:message-status", "channel:wabiz-event", "channel:webhook", "log",
+  "sandbox:failed", "sandbox:destroyed", "engine:changed", "storage:changed", "connector:changed", "mcp-server:changed", "computer:changed", "computer:takeover", "card-payment:changed", "computer:webhook", "computer-image:changed", "trigger:changed", "trigger:delivery", "trigger:actions", "decision:made", "decision:node", "media:generated", "costs:budget-threshold", "costs:gateway-budget", "costs:gateway-hold", "costs:reported", "usage:updated", "usage:threshold", "media:node", "coding:chat", "channel:message-status", "channel:wabiz-event", "channel:webhook", "log",
 ] as const;
 
 export type PolpoEventName = typeof POLPO_EVENT_NAMES[number];

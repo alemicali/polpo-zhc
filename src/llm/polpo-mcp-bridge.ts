@@ -16,6 +16,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { ApiResponse, McpDeps, Register, ToolExtra, ToolSpec } from "../server/mcp-server/kit.js";
 import { registerHarnessTools } from "../server/mcp-server/harnesses.js";
 import { registerEngineTools } from "../server/mcp-server/engines.js";
+import { registerUsageTools } from "../server/mcp-server/usage.js";
 import { registerSetupTools } from "../server/mcp-server/setup.js";
 import { registerComputerTools } from "../server/mcp-server/computers.js";
 import { registerComputerOperatorTools } from "../server/mcp-server/computer-operator.js";
@@ -102,6 +103,11 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_engine_assign", name: "engine_assign", group: "engines" },
   { mcp: "polpo_engine_resolve", name: "engine_resolve", group: "engines" },
   { mcp: "polpo_engine_migrate", name: "engine_migrate", group: "engines" },
+  // Subscription usage (Claude Code / ChatGPT plans): per account, its rules, a paused task's automatic resume
+  { mcp: "polpo_usage_list", name: "usage_list", group: "engines" },
+  { mcp: "polpo_usage_refresh", name: "usage_refresh", group: "engines" },
+  { mcp: "polpo_usage_rules_set", name: "usage_rules_set", group: "engines" },
+  { mcp: "polpo_task_auto_resume", name: "task_auto_resume", group: "engines" },
   // Computers
   { mcp: "polpo_computer_get", name: "computer_get", group: "computers" },
   { mcp: "polpo_computer_webhooks", name: "computer_webhooks", group: "computers" },
@@ -371,6 +377,8 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_image_show: "media_log",
   // the engines card (an MCP App): engines_list has the same (profiles, gateways, budgets)
   polpo_engines_show: "engines_list",
+  // the subscription usage card (an MCP App): usage_list answers with the same (windows, resets, rules)
+  polpo_usage_show: "usage_list",
   // the costs card (an MCP App): costs_summary answers with the same (totals, trend, top rows, budget)
   polpo_costs_show: "costs_summary",
   // the coding chat card (an MCP App): coding_chat_get has the same transcript as text
@@ -530,7 +538,7 @@ function capture(): Map<string, Captured> {
     if (wanted.has(name)) out.set(name, { spec: spec as unknown as ToolSpec<z.ZodRawShape>, handler: handler as unknown as Captured["handler"] });
   };
   for (const register of [
-    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerComputerTools, registerComputerOperatorTools, registerComputerImageTools, registerConfigTools,
+    registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerUsageTools, registerComputerTools, registerComputerOperatorTools, registerComputerImageTools, registerConfigTools,
     registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools, registerCostTools, registerExternalWorkTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,

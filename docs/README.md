@@ -26,6 +26,8 @@ Media — image generation and editing as a primitive (`generateImage` / `editIm
 
 Costs — where the money goes: totals per period with a daily trend, breakdowns by agent, mission, mission group (cost per lead / site), playbook, phase, engine, model and computer, subscriptions (estimated list price, not billed) and compute estimates apart, external costs agents report (`report_cost`), monthly and mission budgets with threshold alerts — are documented in [costs.md](costs.md).
 
+Subscription usage — how much of each Claude Code / ChatGPT plan account is used (5 hours, week, week per model, read with the official programs and reported by runs), the rules per account (notify, pause new tasks, switch profile, pause running tasks; nothing by default but alerts at 85% and 100%) and the automatic resume of paused tasks at their natural deadline — is documented in [subscription-usage.md](subscription-usage.md).
+
 Triggers — public endpoints (`POST /hooks/{id}`) that receive form submissions and webhooks: secret / HMAC / IP authentication, a versioned contract, filter, dedupe, rate limit, mapping, the delivery log and test tools, and the Tailscale Funnel path — are documented in [triggers.md](triggers.md). Actions on deliveries arrive later with the action engine.
 
 The official WhatsApp Business channel (Meta Cloud API: setup, the 24-hour window, templates, approvals, the Funnel command, retention) is documented in [whatsapp-business.md](whatsapp-business.md).

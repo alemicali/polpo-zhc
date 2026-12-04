@@ -447,7 +447,7 @@ export class TaskManager {
    * transcript and conversation checkpoint stay, and resuming continues it. Its mission stays
    * active and does not complete meanwhile; dependents wait.
    */
-  async pauseTask(taskId: string, opts: { reason?: string; by?: string; takeover?: TaskPause["takeover"] } = {}): Promise<Task> {
+  async pauseTask(taskId: string, opts: { reason?: string; by?: string; takeover?: TaskPause["takeover"]; usage?: TaskPause["usage"]; autoResume?: TaskPause["autoResume"] } = {}): Promise<Task> {
     const task = await this.ctx.registry.getTask(taskId);
     if (!task) throw new Error("Task not found");
     if (task.status === "paused") throw new Error("Task is already paused");
@@ -467,6 +467,8 @@ export class TaskManager {
       ...(reason ? { reason } : {}),
       ...(active ? { runId: active.id } : {}),
       ...(opts.takeover ? { takeover: opts.takeover } : {}),
+      ...(opts.usage ? { usage: opts.usage } : {}),
+      ...(opts.autoResume ? { autoResume: opts.autoResume } : {}),
     };
     // the record first (task:transition carries it), then the status: the tick no longer starts,
     // assesses or retries it; then the run is stopped. An outside worker's claim ends (resuming

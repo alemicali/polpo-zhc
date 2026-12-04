@@ -292,6 +292,24 @@ const resumeTaskRoute = createRoute({
   },
 });
 
+const autoResumeTaskRoute = createRoute({
+  method: "put",
+  path: "/{taskId}/auto-resume",
+  tags: ["Tasks"],
+  summary: "Set or clear a paused task's automatic resume",
+  description: "A paused task resumes by itself at `at` (ISO): one timer, no polling. A pause made by a subscription usage rule keeps "
+    + "its check (the account's usage is read again first: still over the threshold → moved to the next reset). `at: null` clears it.",
+  request: {
+    params: z.object({ taskId: z.string() }),
+    body: { required: true, content: { "application/json": { schema: z.object({ at: z.string().nullable() }) } } },
+  },
+  responses: {
+    200: { content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } }, description: "The task with its pause" },
+    404: { content: { "application/json": { schema: ErrorSchema } }, description: "Task not found" },
+    409: { content: { "application/json": { schema: ErrorSchema } }, description: "The task is not paused, or the time is not valid" },
+  },
+});
+
 const TaskDirectionBodySchema = z.object({
   message: z.string().trim().min(1).max(8_000),
   mode: z.enum(["auto", "steer", "follow_up", "continue"]).default("auto"),
@@ -548,6 +566,8 @@ export function taskRoutes(getDeps: () => {
   pauseTask?: (taskId: string, opts: { reason?: string }) => Promise<any>;
   /** Resume a paused task. */
   resumeTask?: (taskId: string, opts: { message?: string }) => Promise<{ task: any; continued: boolean; direction?: any }>;
+  /** Set (ISO) or clear (null) a paused task's automatic resume. */
+  setTaskAutoResume?: (taskId: string, at: string | null) => Promise<any>;
   /** Start a draft (pending), reopening its finished mission; absent: a plain status change. */
   startDraftTask?: (taskId: string) => Promise<any>;
   sendDirection: (taskId: string, message: string, opts?: any) => Promise<any>;
@@ -1003,6 +1023,23 @@ export function taskRoutes(getDeps: () => {
       return c.json({ ok: true, data: { resumed: true, continued: r.continued, task: r.task, ...(r.direction ? { direction: r.direction } : {}) } }, 200);
     } catch (error) {
       return pauseError(c, error);
+    }
+  });
+
+  // PUT /tasks/:taskId/auto-resume — a paused task resumes by itself at a time (or not)
+  app.openapi(autoResumeTaskRoute, async (c) => {
+    const deps = getDeps();
+    const { taskId } = c.req.valid("param");
+    if (!deps.setTaskAutoResume) return c.json({ ok: false, error: "Automatic resume is not available on this server", code: "NOT_SUPPORTED" }, 409);
+    const body = (await c.req.json().catch(() => ({}))) as { at?: unknown };
+    const at = body.at === null ? null : typeof body.at === "string" ? body.at : undefined;
+    if (at === undefined) return c.json({ ok: false, error: "at: an ISO date and time, or null to clear it", code: "VALIDATION_ERROR" }, 409);
+    try {
+      return c.json({ ok: true, data: await deps.setTaskAutoResume(taskId, at) }, 200);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/not found/i.test(message)) return c.json({ ok: false, error: message, code: "NOT_FOUND" }, 404);
+      return c.json({ ok: false, error: message, code: "INVALID_STATE" }, 409);
     }
   });
 

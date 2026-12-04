@@ -1,0 +1,10 @@
+/* The subscription usage card: on top of the cards' common look (agent-card/style.css); tokens only. */
+.danger-text { color: var(--w-danger); }
+.requests { display: flex; flex-direction: column; }
+.mono { font-family: var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.chips .chip-sm { margin-inline-start: 6px; }
+.section-title { font-size: var(--t-xs); font-weight: var(--w-medium); color: var(--fg2); margin-bottom: 4px; }
+.window { margin-top: 6px; }
+.window-head { display: flex; justify-content: space-between; gap: 8px; }
+.fill-warning { background: var(--w-warning); }
+.fill-danger { background: var(--w-danger); }

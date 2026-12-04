@@ -99,6 +99,10 @@ export function defaultTitle(ctx: TemplateContext): string {
       return `${emoji} Gateway ${str(data, "label") || str(data, "gateway")} at ${numFixed(data, "percent", 0)}% of its budget${str(data, "action") === "hold-new" ? ": new runs wait" : ""}`;
     case "costs:gateway-hold":
       return `${emoji} Task held: gateway ${str(data, "label") || str(data, "gateway")} over budget`;
+    case "usage:threshold":
+      return `${emoji} ${str(data, "label") || str(data, "account")}: ${str(data, "windowLabel")} at ${numFixed(data, "usedPercent", 0)}%`;
+    case "usage:updated":
+      return `${emoji} ${str(data, "label") || str(data, "account")}: usage ${numFixed(data, "usedPercent", 0)}%`;
 
     case "approval:requested":
       return `${emoji} Approval Required: ${str(data, "gateName")}`;
@@ -186,6 +190,16 @@ export function defaultBody(ctx: TemplateContext): string {
       lines.push(str(data, "action") === "hold-new"
         ? "New runs through it wait; running runs finish. Raise its budget or pick another profile (Settings → Engines)."
         : "Alert only: runs go on.");
+      break;
+    case "usage:threshold": {
+      const act = str(data, "action");
+      lines.push(`Subscription account **${str(data, "label") || str(data, "account")}**: ${str(data, "windowLabel")} at ${numFixed(data, "usedPercent", 0)}% (rule ${numFixed(data, "threshold", 0)}%).`);
+      if (str(data, "resetsAt")) lines.push(`Resets ${str(data, "resetsAt")}.`);
+      lines.push(act === "pause-new" ? "New tasks on this account are paused." : act === "pause-running" ? "Its tasks are paused, running ones too." : act === "switch-profile" ? `New tasks run on profile ${str(data, "profileId")}.` : "Alert only: tasks go on.");
+      break;
+    }
+    case "usage:updated":
+      lines.push(`Subscription account **${str(data, "label") || str(data, "account")}** is at ${numFixed(data, "usedPercent", 0)}%.`);
       break;
     case "costs:gateway-hold":
       lines.push(`Task **${str(data, "title")}** (${str(data, "agentName")}) waits: gateway **${str(data, "label") || str(data, "gateway")}** is at ${numFixed(data, "percent", 0)}% of its monthly budget.`);

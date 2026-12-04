@@ -146,7 +146,11 @@ export function parseClaudeLine(line: string):
  * turn goes in at once (Claude reads it after its current tool calls, or as the next turn): the
  * turn is over at a result once every message sent has been read.
  */
-export function claudeSession(proc: CliProcess, o: { closeGraceMs?: number } = {}): CliSession {
+export function claudeSession(proc: CliProcess, o: {
+  closeGraceMs?: number;
+  /** The plan's usage the program reports during the run (stream-json `rate_limit_event`), raw. */
+  onRateLimit?: (event: Record<string, unknown>) => void;
+} = {}): CliSession {
   let sessionId: string | undefined;
   let model: string | undefined;
   let unread = 0;
@@ -155,6 +159,10 @@ export function claudeSession(proc: CliProcess, o: { closeGraceMs?: number } = {
 
   const pump = (async () => {
     for await (const line of proc.lines()) {
+      if (o.onRateLimit && line.includes('"rate_limit_event"')) {
+        try { o.onRateLimit(JSON.parse(line.trim()) as Record<string, unknown>); } catch { /* not JSON */ }
+        continue;
+      }
       const p = parseClaudeLine(line);
       if (p.kind === "ignore") continue;
       if (p.kind === "replay") {

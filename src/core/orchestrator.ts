@@ -76,6 +76,7 @@ import type {
   AgentConfig,
   AgentUpdate,
   Task,
+  TaskPause,
   TaskStatus,
   TaskResult,
   TaskExpectation,
@@ -164,6 +165,8 @@ import { listSkillVersions, migrateSkillVersions, onSkillLifecycle, skillVersion
 import { installComputerImageResolver, onComputerImageChange } from "../sandbox/computer-images.js";
 import type { ApprovalRequest, ApprovalStatus, ChannelReplyTarget, NotificationAction, TaskKillResult } from "./types.js";
 import { ComputerBrokenNotifier } from "./computer-broken-notify.js";
+import { AutoResumeScheduler, type AutoResumeVerdict } from "./auto-resume.js";
+import { UsageThresholdNotifier } from "./usage-notify.js";
 import { EngineProfileSwitchNotifier } from "./engine-profile-notify.js";
 import { EncryptedVaultStore } from "../vault/encrypted-store.js";
 import type { VaultStore } from "./vault-store.js";
@@ -269,6 +272,9 @@ export class Orchestrator extends TypedEmitter {
   private approvalMgr?: ApprovalManager;
   private notificationRouter?: NotificationRouter;
   private computerBrokenNotifier?: ComputerBrokenNotifier;
+  private usageNotifier?: UsageThresholdNotifier;
+  private autoResume?: AutoResumeScheduler;
+  private autoResumeCheck: ((check: NonNullable<NonNullable<TaskPause["autoResume"]>["check"]>, task: Task) => Promise<AutoResumeVerdict>) | undefined;
   private engineSwitchNotifier?: EngineProfileSwitchNotifier;
   private escalationMgr?: EscalationManager;
   private slaMonitor?: SLAMonitor;
@@ -1191,6 +1197,7 @@ export class Orchestrator extends TypedEmitter {
         if (this.gatewayBudgetSource) return this.gatewayBudgetSource(g);
         return gatewayBudgetStatus(g, gatewaySpendFromRuns(await this.registry.getAllTasks(), budgetMonthStart())[g.id] ?? 0);
       },
+      subscriptionGate: async (x) => (this.subscriptionGateSource ? this.subscriptionGateSource(x) : undefined),
       readRunLog: (runId) => {
         const logPath = join(this.polpoDir, "logs", `run-${runId}.jsonl`);
         if (!existsSync(logPath)) return null;
@@ -1398,6 +1405,31 @@ export class Orchestrator extends TypedEmitter {
       });
       this.engineSwitchNotifier = notifier;
       this.on("engine:changed", (e) => { void notifier.handle(e).catch(() => undefined); });
+    }
+    // a subscription usage rule reached (settings.subscriptionUsage) reaches a person
+    if (!this.usageNotifier) {
+      const notifier = new UsageThresholdNotifier({
+        router: () => this.notificationRouter,
+        pageUrl: () => (process.env.POLPO_PUBLIC_URL ? `${process.env.POLPO_PUBLIC_URL.replace(/\/+$/, "")}/config?section=engines` : undefined),
+        log: (level, message) => this.emit("log", { level, message: `[usage] ${message}` }),
+      });
+      this.usageNotifier = notifier;
+      this.on("usage:threshold", (e) => { void notifier.handle(e).catch(() => undefined); });
+    }
+    // paused tasks that resume by themselves at their natural deadline (pause.autoResume): one timer
+    if (!this.autoResume) {
+      const scheduler = new AutoResumeScheduler({
+        tasks: () => this.registry.getAllTasks(),
+        resume: (taskId, message) => withEventOrigin({ source: "api", by: "Polpo" }, () => this.resumeTask(taskId, { by: "Polpo", message })),
+        savePause: (taskId, pause) => this.registry.updateTask(taskId, { pause }),
+        check: (check, task) => (this.autoResumeCheck ? this.autoResumeCheck(check, task) : Promise.resolve({ resume: true } as AutoResumeVerdict)),
+        log: (level, message) => this.emit("log", { level, message: `[auto-resume] ${message}` }),
+      });
+      this.autoResume = scheduler;
+      const kick = () => { void scheduler.refresh().catch(() => undefined); };
+      this.on("task:paused", kick);
+      this.on("task:resumed", kick);
+      kick();
     }
 
     // Approvals: always on. Configured gates register their hooks; requests asked by the system
@@ -1890,6 +1922,49 @@ export class Orchestrator extends TypedEmitter {
     this.gatewayBudgetSource = fn;
   }
 
+  private subscriptionGateSource: NonNullable<OrchestratorContext["subscriptionGate"]> | undefined;
+
+  /** How a paused task's autoResume check is verified (the server's usage service); absent: it resumes at its time. */
+  setAutoResumeCheck(fn: ((check: NonNullable<NonNullable<TaskPause["autoResume"]>["check"]>, task: Task) => Promise<AutoResumeVerdict>) | undefined): void {
+    this.autoResumeCheck = fn;
+  }
+
+  /** When the next paused task resumes by itself (ISO), if one does. */
+  nextAutoResumeAt(): string | undefined {
+    const at = this.autoResume?.nextDueAt;
+    return at === undefined ? undefined : new Date(at).toISOString();
+  }
+
+  /**
+   * Set (an ISO time) or clear (null) a paused task's automatic resume. A pause with a usage check
+   * keeps it (only its time moves); without one, the task resumes at that time.
+   */
+  async setTaskAutoResume(taskId: string, at: string | null, by?: string): Promise<Task> {
+    const task = await this.registry.getTask(taskId);
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    if (task.status !== "paused" || !task.pause) throw new Error(`Task ${taskId} is not paused (status: ${task.status})`);
+    let pause: TaskPause;
+    if (at === null) {
+      const { autoResume: _drop, ...rest } = task.pause;
+      pause = rest as TaskPause;
+    } else {
+      const ms = Date.parse(at);
+      if (!Number.isFinite(ms)) throw new Error(`"${at}" is not a date and time (ISO)`);
+      if (ms > Date.now() + 366 * 86_400_000) throw new Error("An automatic resume is at most a year away");
+      const who = by ?? actingAs();
+      const check = task.pause.autoResume?.check ?? (task.pause.usage ? { kind: "usage" as const, account: task.pause.usage.account, window: task.pause.usage.window, threshold: task.pause.usage.threshold } : undefined);
+      pause = { ...task.pause, autoResume: { at: new Date(ms).toISOString(), ...(check ? { check } : {}), ...(who ? { setBy: who } : {}) } };
+    }
+    await this.registry.updateTask(taskId, { pause });
+    await this.autoResume?.refresh();
+    return (await this.registry.getTask(taskId))!;
+  }
+
+  /** The subscription usage gate (the server's usage service): before a task's run on a subscription account. */
+  setSubscriptionGate(fn: NonNullable<OrchestratorContext["subscriptionGate"]> | undefined): void {
+    this.subscriptionGateSource = fn;
+  }
+
   private detectedCache: { at: number; list: DetectedProviderInput[] } | undefined;
 
   /** The providers this server detects (env keys, OAuth sign-ins), cached briefly: the engine catalog's derived gateways. */
@@ -2080,7 +2155,7 @@ export class Orchestrator extends TypedEmitter {
    * run stops and is continued on resume. `by` defaults to who is acting (the request's member,
    * or Polpo for its own tools).
    */
-  async pauseTask(taskId: string, opts: { reason?: string; by?: string; takeover?: { requestId: string; computerId: string } } = {}): Promise<Task> {
+  async pauseTask(taskId: string, opts: { reason?: string; by?: string; takeover?: { requestId: string; computerId: string }; usage?: TaskPause["usage"]; autoResume?: TaskPause["autoResume"] } = {}): Promise<Task> {
     return this.engine.pauseTask(taskId, { ...opts, ...(opts.by ?? actingAs() ? { by: opts.by ?? actingAs() } : {}) });
   }
   /**
@@ -3015,6 +3090,8 @@ export class Orchestrator extends TypedEmitter {
   /** Stop the supervisor loop (non-graceful — use gracefulStop for clean shutdown) */
   stop(): void {
     this.stopped = true;
+    this.autoResume?.stop();
+    this.autoResume = undefined;
     this.skillLifecycleOff?.();
     this.skillLifecycleOff = undefined;
     this.computerImagesOff?.();

@@ -37,6 +37,8 @@ export type { UseComputerLifecycleReturn, ComputerLifecycleAction } from "./hook
 export type { UseComputerDiskReturn, UseComputerExecReturn } from "./hooks/use-computer-disk.js";
 export { useEngines, useEngineHistory, useEngineResolution } from "./hooks/use-engines.js";
 export type { UseEnginesReturn, UseEngineHistoryReturn, UseEngineResolutionReturn } from "./hooks/use-engines.js";
+export { useSubscriptionUsage, useTaskAutoResume } from "./hooks/use-subscription-usage.js";
+export type { UseSubscriptionUsageReturn } from "./hooks/use-subscription-usage.js";
 export { useComputerImages, useComputerImage } from "./hooks/use-computer-images.js";
 export type { UseComputerImagesReturn, UseComputerImageReturn } from "./hooks/use-computer-images.js";
 export { useDecide, useDecisions, useDecisionNodes } from "./hooks/use-decisions.js";
@@ -478,6 +480,7 @@ export type {
   GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
   EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, ProfileSwitchResult, SecretMigrationItem, SecretMigrationResult,
   CloneMigrationStep, CloneMigrationResult, EngineChangedEvent,
+  UsageWindow, SubscriptionUsage, UsageRuleAction, UsageRule, UsageAccount, UsageUpdatedEvent, UsageThresholdEvent,
   ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
   ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,
   ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,

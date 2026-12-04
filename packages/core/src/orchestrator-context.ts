@@ -106,6 +106,12 @@ export interface OrchestratorContext {
   readonly gatewayBudget?: (gateway: import("./model-gateways.js").ModelGateway) => Promise<import("./engine-runtime.js").GatewayBudgetStatus | undefined>;
 
   /**
+   * Subscription usage (subscription-usage.ts): before a task's run, what the rules of the account it
+   * would run on say (run, pause, switch profile). Absent: no gate.
+   */
+  readonly subscriptionGate?: (o: { task: import("./types.js").Task; agent: import("./types.js").AgentConfig; gateway?: import("./model-gateways.js").ModelGateway }) => Promise<import("./subscription-usage.js").SubscriptionGateDecision | undefined>;
+
+  /**
    * The live agent harness sessions of this server, by computer (chats and task sessions): they
    * count against a computer's maxConcurrentRuns with its task runs (computer-capacity.ts).
    */

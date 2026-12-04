@@ -16,7 +16,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, Cpu, PenLine } from "lucide-react";
-import type { EngineResolution, EnginesView } from "@polpo-ai/react";
+import type { EngineResolution, EnginesView, UsageAccount } from "@polpo-ai/react";
+import { AccountUsageLine } from "@/components/config/subscription-usage";
 import { Card, CardContent } from "@/components/ui/card";
 import { SectionHeader } from "@/components/shared/section-header";
 import { EngineLogoGlyph, ProfileLogos } from "@/components/shared/engine-logo";
@@ -109,6 +110,13 @@ export function AgentEngineSummaryCard() {
   // an external worker has no engine to resolve; otherwise the server's answer wins
   const summary = agentEngineSummary(a, engines, a.engine === "external" ? undefined : resolution?.resolved);
   const problem = resolution?.problem ?? summary.problem;
+  // a plan account (Claude Code CLI account, ChatGPT plan): its usage, the account's limits
+  const [usageAccount, setUsageAccount] = useState<UsageAccount | undefined>();
+  useEffect(() => {
+    let cancelled = false;
+    void harnessesApi.subscriptionUsage().then((l) => { if (!cancelled) setUsageAccount((Array.isArray(l) ? l : []).find((x) => x.agents?.includes(agentName))); }, () => undefined);
+    return () => { cancelled = true; };
+  }, [agentName, key]);
 
   return (
     <Card className="gap-0 py-0" data-testid="agent-engine-summary">
@@ -118,6 +126,7 @@ export function AgentEngineSummaryCard() {
         <SourceLine s={summary} />
         {summary.logos && <p className="truncate text-caption text-muted-foreground" title={summary.logos.sentence}>{summary.logos.sentence}</p>}
         <EngineSummaryRows summary={summary} />
+        <AccountUsageLine account={usageAccount} />
         {(summary.source === "custom" || summary.source === "legacy") && (
           <p className="text-caption text-muted-foreground" data-testid="engine-summary-convert">
             {summary.legacy && <span className="block truncate" title={legacyEngineText(summary.legacy)}>Legacy fields: {legacyEngineText(summary.legacy)}</span>}

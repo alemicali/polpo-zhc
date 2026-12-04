@@ -7,7 +7,7 @@
  */
 import { apiUrl, config } from "@/lib/config";
 import type { VaultRef } from "@/lib/vault-ref";
-import type { EngineProfile, EngineResolution, EngineSelection, EnginesView } from "@polpo-ai/react";
+import type { EngineProfile, EngineResolution, EngineSelection, EnginesView, Task, UsageAccount } from "@polpo-ai/react";
 
 export type HarnessId = "claude-code" | "codex" | "opencode";
 export const HARNESS_IDS: readonly HarnessId[] = ["claude-code", "codex", "opencode"];
@@ -264,6 +264,10 @@ const json = (method: string, body?: unknown): RequestInit => ({ method, ...(bod
 
 export const harnessesApi = {
   overview: () => request<HarnessesOverview>("/harnesses"),
+  /** Subscription plan accounts (CLI accounts, ChatGPT plans) and their usage. */
+  subscriptionUsage: () => request<{ accounts: UsageAccount[] }>("/subscription-usage").then((d) => d.accounts),
+  /** A paused task resumes by itself at `at` (ISO); null clears it. */
+  taskAutoResume: (taskId: string, at: string | null) => request<Task>(`/tasks/${encodeURIComponent(taskId)}/auto-resume`, json("PUT", { at })),
   sessions: (filter: { agent?: string; computer?: string } = {}) => {
     const q = new URLSearchParams(Object.entries(filter).filter(([, v]) => !!v) as Array<[string, string]>);
     return request<{ sessions: HarnessSession[] }>(`/harnesses/sessions${q.size ? `?${q}` : ""}`).then((d) => d.sessions);

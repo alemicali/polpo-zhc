@@ -428,6 +428,7 @@ export type {
   EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, ProfileSwitchResult, SecretMigrationItem, SecretMigrationResult,
   CloneMigrationStep, CloneMigrationResult, EngineChangedEvent,
 } from "./client/engine-types.js";
+export type { UsageWindow, SubscriptionUsage, UsageRuleAction, UsageRule, UsageAccount, UsageUpdatedEvent, UsageThresholdEvent } from "./client/usage-types.js";
 export type {
   ComputerImageTarget, ComputerImageBump, ComputerImageBuildStatus, ComputerImageLayer, ComputerImagePackage, ComputerImageStep, ComputerImageSpec,
   ComputerImageSpecInput, ComputerImageVersion, ComputerImageDraftMeta, ComputerImageState, ComputerImageEvent, ComputerImageBuild, ComputerImageTargetInfo,

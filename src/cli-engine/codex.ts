@@ -207,12 +207,18 @@ export interface CodexSessionOptions {
    * workspace) and each request is answered by this. Without it: "never", nothing is asked.
    */
   onApproval?: (method: string, params: Record<string, unknown>) => Promise<"accept" | "decline">;
+  /** The plan's usage the app server reports during the run (`account/rateLimits/updated` params), raw. */
+  onRateLimits?: (params: Record<string, unknown>) => void;
 }
 
 /** Start the app server's conversation: initialize, then a new or resumed thread. */
 export async function codexSession(proc: CliProcess, o: CodexSessionOptions): Promise<CliSession> {
   const rpc = new CodexRpc(proc);
   if (o.onApproval) rpc.approvals = o.onApproval;
+  if (o.onRateLimits) {
+    const cb = o.onRateLimits;
+    rpc.on((method, params) => { if (method === "account/rateLimits/updated") { try { cb(params); } catch { /* never changes the run */ } } });
+  }
   await rpc.request("initialize", { clientInfo: { name: "polpo", title: "Polpo", version: o.clientVersion ?? "0" } });
   await rpc.notify("initialized");
   let threadId: string;

@@ -95,6 +95,8 @@ import { harnessSessionViews } from "../harness/control.js";
 import { forwardToRelay, HARNESS_RELAY_PATH } from "../harness/relay.js";
 import { computerManagerWithEvents, driverHost } from "../sandbox/computers.js";
 import { cliAccountRoutes } from "./routes/cli-accounts.js";
+import { subscriptionUsageRoutes } from "./routes/subscription-usage.js";
+import { attachUsageService, configureUsageHost, usageServiceFor } from "./usage-host.js";
 import { cliChatRunner } from "../cli-engine/chat.js";
 import { harnessAnswerRunner } from "../harness/answer-turn.js";
 import { computerWebhooksFor } from "../sandbox/computer-webhooks.js";
@@ -1618,6 +1620,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     killTask: (id: string, opts?: { reason?: string; cascade?: boolean }) => o.killTask(id, opts),
     pauseTask: (id: string, pauseOpts: { reason?: string }) => o.pauseTask(id, pauseOpts),
     resumeTask: (id: string, resumeOpts: { message?: string }) => o.resumeTask(id, resumeOpts),
+    setTaskAutoResume: (id: string, at: string | null) => o.setTaskAutoResume(id, at),
     startDraftTask: (id: string) => o.startDraftTask(id),
     sendDirection: (id: string, message: string, directionOpts?: any) => o.sendDirection(id, message, directionOpts),
     listDirections: (id: string) => o.listDirections(id),
@@ -1956,6 +1959,42 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   }));
   // gateway budgets for the task runner's hold-new check: the cost service's monthly spend per gateway
   o.setGatewayBudgetSource((g) => costServiceFor(o).gatewayBudget(g));
+  // subscription usage (Claude Code / Codex plans): read where each sign-in lives, rules before each run,
+  // automatic resume checks, the runs' free reports
+  configureUsageHost(o, {
+    onComputer: async (id, command, timeoutMs) => {
+      const computer = (o.getConfig()?.settings?.computers ?? []).find((x) => x.id === id);
+      if (!computer) return undefined;
+      return computerDeps.manager().whenRunning(computer, (d) => driverHost(d).exec(command, { timeoutMs }));
+    },
+    // Codex's app server may refresh a ChatGPT sign-in while it reads: keep the fresher one in the vault
+    afterCodexRead: async ({ agent, computer }) => {
+      const vault = o.getVaultStore();
+      if (!vault) return;
+      const { codexChatgptTarget, codexChatgptHome, captureCodexAuth } = await import("../harness/codex-chatgpt.js");
+      const t = codexChatgptTarget({ settings: o.getConfig()?.settings, agents: await o.getAgents(), agent, polpoDir: o.getPolpoDir() });
+      if (!t.ok || t.computer !== computer) return;
+      const home = codexChatgptHome(t.hostHome ?? "$HOME", t.agent);
+      const c = (o.getConfig()?.settings?.computers ?? []).find((x) => x.id === computer);
+      await captureCodexAuth({
+        read: async () => {
+          if (t.hostHome) {
+            const { readFile } = await import("node:fs/promises");
+            return readFile(`${home}/auth.json`, "utf8").catch(() => undefined);
+          }
+          if (!c) return undefined;
+          const text = await computerDeps.manager().whenRunning(c, async (d) => {
+            const r = await driverHost(d).exec(`cat "${home}/auth.json" 2>/dev/null`, { timeoutMs: 15_000 });
+            return r.exitCode === 0 && r.stdout.trim() ? r.stdout : undefined;
+          });
+          return text ?? undefined;
+        },
+        vault, ref: t.ref,
+      });
+    },
+  });
+  attachUsageService(o);
+  authed.route("/subscription-usage", subscriptionUsageRoutes({ service: () => (o.isInitialized ? usageServiceFor(o) : undefined) }));
   // Gateways and engine profiles (docs/engine-profiles.md): CRUD, change log, budgets, resolution preview, migrations
   authed.route("/engines", engineRoutes({
     service: () => (o.isInitialized ? engineConfigFor(o) : undefined),
