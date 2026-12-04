@@ -323,7 +323,7 @@ describe("toolsets and scopes", () => {
     // a computer's disk without SSH (3: computer_disk, computer_disk_clean, computer_exec)
     // computer operator control (6: computer_files, computer_file_manage, computer_screenshot, computer_input, computer_ssh, computer_terminals)
     // external agents' work (6: external_tasks, external_task_get, external_claim, external_heartbeat, external_complete, external_release)
-    expect(def.length).toBeLessThanOrEqual(322); // + subscription usage (5: usage_list, _refresh, _rules_set, task_auto_resume, usage_show); + task pause / resume, skill publish / rollback / draft; per-identity connector accounts (7: accounts, account_add, _update, _connect, _disconnect, _remove, _import)
+    expect(def.length).toBeLessThanOrEqual(323); // + usage_reset_credit_use; + subscription usage (5: usage_list, _refresh, _rules_set, task_auto_resume, usage_show); + task pause / resume, skill publish / rollback / draft; per-identity connector accounts (7: accounts, account_add, _update, _connect, _disconnect, _remove, _import)
     const all = await names(deps(f));
     for (const t of all) if (t.name !== "polpo_file_read") expect(t.outputSchema, t.name).toBeTruthy();
     const a = Object.fromEntries(all.map((t) => [t.name, t.annotations]));

@@ -3169,8 +3169,10 @@
               "continue",
               "pause-new",
               "switch-profile",
-              "pause-running"
-            ]
+              "pause-running",
+              "use-reset-credit"
+            ],
+            "description": "use-reset-credit: Codex / ChatGPT plans only, spends a free reset credit (once per window cycle); without one the other rules decide"
           },
           "profileId": {
             "type": "string",
@@ -31871,7 +31873,7 @@
           "Subscription usage"
         ],
         "summary": "Set an account's usage rules",
-        "description": "Each rule: threshold (percent), window, action (notify, continue, pause-new, switch-profile, pause-running), profileId (switch-profile), autoResume (pause actions). The matching rule with the highest threshold decides before each run. null or [] goes back to the defaults (notify at 85% and 100%).",
+        "description": "Each rule: threshold (percent), window, action (notify, continue, pause-new, switch-profile, pause-running, use-reset-credit), profileId (switch-profile), autoResume (pause actions). The matching rule with the highest threshold decides before each run; a reached use-reset-credit rule (Codex plans) spends a reset credit first. rules null or [] goes back to the defaults (notify at 85% and 100%); omitted keeps them. creditExpiryNoticeDays (Codex plans, 0–30, null: default 3): days before an unused reset credit expires that it is announced.",
         "parameters": [
           {
             "schema": {
@@ -31898,11 +31900,14 @@
                     "items": {
                       "$ref": "#/components/schemas/SubscriptionUsageRule"
                     }
+                  },
+                  "creditExpiryNoticeDays": {
+                    "type": "integer",
+                    "nullable": true,
+                    "minimum": 0,
+                    "maximum": 30
                   }
-                },
-                "required": [
-                  "rules"
-                ]
+                }
               }
             }
           }
@@ -31910,6 +31915,162 @@
         "responses": {
           "200": {
             "description": "The account with its rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot be read now (computer not running, not signed in…)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subscription-usage/{account}/reset-credit": {
+      "post": {
+        "tags": [
+          "Subscription usage"
+        ],
+        "summary": "Spend a reset credit",
+        "description": "Codex / ChatGPT plans: spends one of the plan's free reset credits (account/rateLimitResetCredit/consume) where the sign-in lives, then reads the limits again. It cannot be undone: confirm: true is required. creditId picks one (default: the soonest to expire). An attempt that did not answer is retried with the same idempotency key, so a retry never spends a second credit. Outcome: reset, nothingToReset (no window to reset: nothing spent), noCredit, alreadyRedeemed.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "cli:claude-max-01",
+              "description": "\"cli:<CLI account id>\" or \"gateway:<ChatGPT subscription gateway id>\""
+            },
+            "required": true,
+            "description": "\"cli:<CLI account id>\" or \"gateway:<ChatGPT subscription gateway id>\"",
+            "name": "account",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "creditId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ outcome, creditId?, retried, account }",
             "content": {
               "application/json": {
                 "schema": {

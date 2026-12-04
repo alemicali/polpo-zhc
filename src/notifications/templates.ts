@@ -103,6 +103,10 @@ export function defaultTitle(ctx: TemplateContext): string {
       return `${emoji} ${str(data, "label") || str(data, "account")}: ${str(data, "windowLabel")} at ${numFixed(data, "usedPercent", 0)}%`;
     case "usage:updated":
       return `${emoji} ${str(data, "label") || str(data, "account")}: usage ${numFixed(data, "usedPercent", 0)}%`;
+    case "usage:reset-credit":
+      return `${emoji} ${str(data, "label") || str(data, "account")}: reset credit ${str(data, "outcome") === "reset" ? "used" : str(data, "outcome")}`;
+    case "usage:reset-credit-expiring":
+      return `${emoji} ${str(data, "label") || str(data, "account")}: a reset credit expires in ${numFixed(data, "days", 0)} days`;
 
     case "approval:requested":
       return `${emoji} Approval Required: ${str(data, "gateName")}`;
@@ -200,6 +204,16 @@ export function defaultBody(ctx: TemplateContext): string {
     }
     case "usage:updated":
       lines.push(`Subscription account **${str(data, "label") || str(data, "account")}** is at ${numFixed(data, "usedPercent", 0)}%.`);
+      break;
+    case "usage:reset-credit": {
+      const outcome = str(data, "outcome");
+      lines.push(`Subscription account **${str(data, "label") || str(data, "account")}**: ${outcome === "reset" ? "a reset credit was used, the limits are reset" : outcome === "noCredit" ? "no reset credit left" : outcome === "nothingToReset" ? "nothing to reset, no credit spent" : outcome === "alreadyRedeemed" ? "this reset was already done" : "Codex could not be reached, nothing known to be spent"}.`);
+      if (str(data, "error")) lines.push(`Error: ${str(data, "error")}`);
+      if (str(data, "remaining") !== "") lines.push(`Reset credits left: ${numFixed(data, "remaining", 0)}.`);
+      break;
+    }
+    case "usage:reset-credit-expiring":
+      lines.push(`An unused reset credit of **${str(data, "label") || str(data, "account")}** expires ${str(data, "expiresAt")} (${numFixed(data, "days", 0)} days). Available: ${numFixed(data, "available", 0)}.`);
       break;
     case "costs:gateway-hold":
       lines.push(`Task **${str(data, "title")}** (${str(data, "agentName")}) waits: gateway **${str(data, "label") || str(data, "gateway")}** is at ${numFixed(data, "percent", 0)}% of its monthly budget.`);

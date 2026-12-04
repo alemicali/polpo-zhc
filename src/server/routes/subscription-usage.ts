@@ -6,7 +6,8 @@
  *   GET  /                          every account: usage, highest window, rules, agents / profiles on it
  *   GET  /{account}                 one account
  *   POST /{account}/refresh         read it now with the official program (Claude's /usage, Codex's rate limits)
- *   PUT  /{account}/rules           { rules: [{ threshold, window, action, profileId?, autoResume? }] | null }
+ *   PUT  /{account}/rules           { rules?: [{ threshold, window, action, profileId?, autoResume? }] | null, creditExpiryNoticeDays?: number | null }
+ *   POST /{account}/reset-credit    { confirm: true, creditId? }: spend one of a Codex plan's free reset credits
  *   POST /refresh-busy              read again the accounts with running or queued tasks
  *
  * A paused task's automatic resume is set on the task: PUT /tasks/{id}/auto-resume.
@@ -14,6 +15,10 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { UsageAccountError, type SubscriptionUsageService } from "../../usage/service.js";
+import { currentEventOrigin } from "../../core/events.js";
+
+/** Who asked: the request's member (or source), else "api". */
+const who = (): string => { const o = currentEventOrigin(); return o?.by ?? (o?.source === "polpo" ? "Polpo" : "api"); };
 
 export interface SubscriptionUsageRouteDeps {
   service: () => SubscriptionUsageService | undefined;
@@ -29,7 +34,7 @@ const accountParam = z.object({ account: z.string().openapi({ param: { name: "ac
 export const usageRuleSchema = z.object({
   threshold: z.number().min(1).max(100).openapi({ description: "Used percent at which the rule applies", example: 95 }),
   window: z.string().default("any").openapi({ description: "\"any\", \"five_hour\", \"week\", \"week:<model>\"", example: "week" }),
-  action: z.enum(["notify", "continue", "pause-new", "switch-profile", "pause-running"]),
+  action: z.enum(["notify", "continue", "pause-new", "switch-profile", "pause-running", "use-reset-credit"]).openapi({ description: "use-reset-credit: Codex / ChatGPT plans only, spends a free reset credit (once per window cycle); without one the other rules decide" }),
   profileId: z.string().optional().openapi({ description: "switch-profile: the engine profile new tasks run on instead" }),
   autoResume: z.boolean().optional().openapi({ description: "Pause actions: the paused tasks resume by themselves at the window's reset, once the usage is checked again" }),
 }).openapi("SubscriptionUsageRule");
@@ -64,10 +69,18 @@ export function subscriptionUsageRoutes(deps: SubscriptionUsageRouteDeps): OpenA
       await svc().refresh(key);
       return c.json({ ok: true as const, data: await svc().get(key) }, 200);
     }) as never);
-  app.openapi(createRoute({ method: "put", path: "/{account}/rules", tags: TAGS, summary: "Set an account's usage rules", description: "Each rule: threshold (percent), window, action (notify, continue, pause-new, switch-profile, pause-running), profileId (switch-profile), autoResume (pause actions). The matching rule with the highest threshold decides before each run. null or [] goes back to the defaults (notify at 85% and 100%).", request: { params: accountParam, body: { content: { "application/json": { schema: z.object({ rules: z.array(usageRuleSchema).nullable() }) } }, required: true } }, responses: { 200: json(okAny, "The account with its rules"), ...errors } }),
+  app.openapi(createRoute({ method: "put", path: "/{account}/rules", tags: TAGS, summary: "Set an account's usage rules", description: "Each rule: threshold (percent), window, action (notify, continue, pause-new, switch-profile, pause-running, use-reset-credit), profileId (switch-profile), autoResume (pause actions). The matching rule with the highest threshold decides before each run; a reached use-reset-credit rule (Codex plans) spends a reset credit first. rules null or [] goes back to the defaults (notify at 85% and 100%); omitted keeps them. creditExpiryNoticeDays (Codex plans, 0–30, null: default 3): days before an unused reset credit expires that it is announced.", request: { params: accountParam, body: { content: { "application/json": { schema: z.object({ rules: z.array(usageRuleSchema).nullable().optional(), creditExpiryNoticeDays: z.number().int().min(0).max(30).nullable().optional() }) } }, required: true } }, responses: { 200: json(okAny, "The account with its rules"), ...errors } }),
     (c) => guard(c, async () => {
-      const b = await c.req.json().catch(() => ({})) as { rules?: unknown };
-      return c.json({ ok: true as const, data: await svc().setRules(account(c), b.rules ?? null) }, 200);
+      const b = await c.req.json().catch(() => ({})) as { rules?: unknown; creditExpiryNoticeDays?: unknown };
+      return c.json({ ok: true as const, data: await svc().setRules(account(c), "rules" in b ? b.rules ?? null : undefined, { creditExpiryNoticeDays: b.creditExpiryNoticeDays }) }, 200);
+    }) as never);
+  app.openapi(createRoute({ method: "post", path: "/{account}/reset-credit", tags: TAGS, summary: "Spend a reset credit", description: "Codex / ChatGPT plans: spends one of the plan's free reset credits (account/rateLimitResetCredit/consume) where the sign-in lives, then reads the limits again. It cannot be undone: confirm: true is required. creditId picks one (default: the soonest to expire). An attempt that did not answer is retried with the same idempotency key, so a retry never spends a second credit. Outcome: reset, nothingToReset (no window to reset: nothing spent), noCredit, alreadyRedeemed.", request: { params: accountParam, body: { content: { "application/json": { schema: z.object({ confirm: z.literal(true), creditId: z.string().optional() }) } }, required: true } }, responses: { 200: json(okAny, "{ outcome, creditId?, retried, account }"), ...errors } }),
+    (c) => guard(c, async () => {
+      const b = await c.req.json().catch(() => ({})) as { confirm?: unknown; creditId?: unknown };
+      if (b.confirm !== true) return c.json({ ok: false as const, error: "Spending a reset credit cannot be undone: send confirm: true", code: "CONFIRM_REQUIRED" }, 400);
+      if (b.creditId !== undefined && typeof b.creditId !== "string") return c.json({ ok: false as const, error: "creditId: a reset credit's id", code: "VALIDATION_ERROR" }, 400);
+      const r = await svc().useResetCredit(account(c), { ...(b.creditId ? { creditId: b.creditId as string } : {}), by: who() });
+      return c.json({ ok: true as const, data: r }, 200);
     }) as never);
   return app;
 }

@@ -38,6 +38,7 @@ vi.mock("@polpo-ai/react", () => {
       accounts: state.usageAccounts ?? [], isLoading: false, error: null, refetch: async () => {},
       refresh: async (...args: unknown[]) => { state.calls.push({ fn: "refreshUsage", args }); return state.usageAccounts?.[0]; },
       setRules: async (...args: unknown[]) => { state.calls.push({ fn: "setUsageRules", args }); return state.usageAccounts?.[0]; },
+      spendResetCredit: async (...args: unknown[]) => { state.calls.push({ fn: "spendResetCredit", args }); return { outcome: "reset", retried: false, account: state.usageAccounts?.[0] }; },
       byKey: () => undefined,
     }),
     useEngines: () => ({
@@ -403,6 +404,36 @@ describe("subscription usage", () => {
     await click(q('[data-testid="usage-rule-add"]'));
     await click(q('[data-testid="usage-rules-save"]'));
     expect(state.calls).toContainEqual({ fn: "setUsageRules", args: ["gateway:chatgpt-nina", [{ threshold: 95, window: "any", action: "pause-new" }]] });
+  });
+
+  test("a Codex plan shows its reset credits with their expiry; using one asks first; the notice days are saved", async () => {
+    state.usageAccounts = [{
+      ...NINA_PLAN,
+      resetCredits: {
+        available: 2, expiryNoticeDays: 3,
+        credits: [
+          { id: "c-soon", status: "available", expiresAt: "2099-12-12T22:26:23.000Z", title: "Full reset" },
+          { id: "c-late", status: "available", expiresAt: "2099-12-26T05:58:21.000Z", title: "Full reset" },
+        ],
+        lastAttempt: { at: new Date().toISOString(), outcome: "nothingToReset", by: "rule" },
+      },
+    }];
+    await render();
+    await openTab("usage");
+    const section = q('[data-testid="usage-credits-gateway:chatgpt-nina"]')!;
+    expect(q('[data-testid="usage-credits-count"]')!.textContent).toBe("2 free reset credits");
+    expect(section.querySelectorAll('[data-testid="usage-credits-list"] li')).toHaveLength(2);
+    expect(q('[data-testid="usage-credit-last"]')!.textContent).toContain("Nothing to reset");
+    await click(q('[data-testid="usage-credit-use-gateway:chatgpt-nina"]'));
+    expect(state.calls.some((c) => c.fn === "spendResetCredit")).toBe(false);
+    await click(dialogButton("Use it"));
+    expect(state.calls).toContainEqual({ fn: "spendResetCredit", args: ["gateway:chatgpt-nina", { creditId: "c-soon" }] });
+    await click(q('[data-testid="usage-credit-days-save"]'));
+    expect(state.calls).toContainEqual({ fn: "setUsageRules", args: ["gateway:chatgpt-nina", undefined, { creditExpiryNoticeDays: 3 }] });
+    // the rule editor offers the reset action on a Codex plan
+    await click(q('[data-testid="usage-rules-edit-gateway:chatgpt-nina"]'));
+    await click(q('[data-testid="usage-rule-add"]'));
+    expect([...document.querySelectorAll('[aria-label="Action"] option')].map((o) => o.getAttribute("value"))).toContain("use-reset-credit");
   });
 });
 

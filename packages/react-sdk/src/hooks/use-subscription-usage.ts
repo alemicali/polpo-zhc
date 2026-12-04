@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { useEvents } from "./use-events.js";
-import type { Task, UsageAccount, UsageRule } from "@polpo-ai/sdk";
+import type { ResetCreditUseResult, Task, UsageAccount, UsageRule } from "@polpo-ai/sdk";
 
-/** Live: an account's usage was read or reported by a run, or a rule was reached. */
-const USAGE_EVENTS = ["usage:updated", "usage:threshold"];
+/** Live: an account's usage was read or reported by a run, a rule was reached, a reset credit was spent or is about to expire. */
+const USAGE_EVENTS = ["usage:updated", "usage:threshold", "usage:reset-credit", "usage:reset-credit-expiring"];
 
 export interface UseSubscriptionUsageReturn {
   /** Every plan account (Claude Code CLI accounts, ChatGPT plans): usage per window, rules, agents on it. */
@@ -14,8 +14,10 @@ export interface UseSubscriptionUsageReturn {
   refetch: () => Promise<void>;
   /** Read an account now with the official program (no tokens; a stopped computer is not woken). */
   refresh: (account: string) => Promise<UsageAccount>;
-  /** An account's rules (null or []: the defaults, notify at 85% and 100%). */
-  setRules: (account: string, rules: UsageRule[] | null) => Promise<UsageAccount>;
+  /** An account's rules (null or []: the defaults, notify at 85% and 100%; undefined: kept) and, for Codex plans, creditExpiryNoticeDays. */
+  setRules: (account: string, rules: UsageRule[] | null | undefined, opts?: { creditExpiryNoticeDays?: number | null }) => Promise<UsageAccount>;
+  /** Spend one of a Codex plan's free reset credits (cannot be undone: confirm with the person first). */
+  spendResetCredit: (account: string, opts?: { creditId?: string }) => Promise<ResetCreditUseResult>;
   /** The account a key names ("cli:<id>" or "gateway:<id>"), if any. */
   byKey: (account: string | undefined) => UsageAccount | undefined;
 }
@@ -53,13 +55,20 @@ export function useSubscriptionUsage(): UseSubscriptionUsageReturn {
       await refetch();
     }
   }, [client, refetch]);
-  const setRules = useCallback(async (account: string, rules: UsageRule[] | null) => {
-    const r = await client.setSubscriptionUsageRules(account, rules);
+  const setRules = useCallback(async (account: string, rules: UsageRule[] | null | undefined, opts: { creditExpiryNoticeDays?: number | null } = {}) => {
+    const r = await client.setSubscriptionUsageRules(account, rules, opts);
     await refetch();
     return r;
   }, [client, refetch]);
+  const spendResetCredit = useCallback(async (account: string, opts: { creditId?: string } = {}) => {
+    try {
+      return await client.spendSubscriptionResetCredit(account, opts);
+    } finally {
+      await refetch();
+    }
+  }, [client, refetch]);
   const byKey = useCallback((account: string | undefined) => (account ? accounts.find((a) => a.account === account) : undefined), [accounts]);
-  return { accounts, isLoading, error, refetch, refresh, setRules, byKey };
+  return { accounts, isLoading, error, refetch, refresh, setRules, spendResetCredit, byKey };
 }
 
 /** Set or clear a paused task's automatic resume. */

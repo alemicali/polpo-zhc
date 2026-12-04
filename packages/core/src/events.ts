@@ -556,11 +556,40 @@ export interface PolpoEventMap {
     windowLabel: string;
     usedPercent: number;
     threshold: number;
-    action: "notify" | "continue" | "pause-new" | "switch-profile" | "pause-running";
+    action: "notify" | "continue" | "pause-new" | "switch-profile" | "pause-running" | "use-reset-credit";
     profileId?: string;
     resetsAt?: string;
     /** Whether these are the default rules (no rules of its own: notify at 85% and 100%). */
     defaults: boolean;
+  };
+  /**
+   * A reset credit of a Codex / ChatGPT plan was spent, or the attempt ended without one (Codex's
+   * outcome: reset, nothingToReset, noCredit, alreadyRedeemed; "failed": Codex could not be reached).
+   */
+  "usage:reset-credit": {
+    account: string;
+    label?: string;
+    outcome: "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed" | "failed";
+    creditId?: string;
+    /** Who asked: a member, "Polpo", "mcp", or "rule" (a use-reset-credit rule). */
+    by: string;
+    /** Reset credits still available after it, when known. */
+    remaining?: number;
+    /** The highest used percent after it, when read again. */
+    usedPercent?: number;
+    error?: string;
+  };
+  /** An unused reset credit of a Codex / ChatGPT plan expires soon (creditExpiryNoticeDays before; once per credit). */
+  "usage:reset-credit-expiring": {
+    account: string;
+    label?: string;
+    creditId: string;
+    expiresAt: string;
+    title?: string;
+    /** Whole days left. */
+    days: number;
+    /** Reset credits available on the account. */
+    available: number;
   };
   /** A task did not start: its run would go through a gateway whose budget holds new runs (it stays pending). */
   "costs:gateway-hold": {

@@ -58,7 +58,12 @@ Stored in `.polpo/subscription-usage.json` (percents, reset times, plan names; n
   - `pause-new`: new tasks on the account are paused before their run (running ones finish);
   - `switch-profile` (+ `profileId`): new tasks run on that engine profile instead;
   - `pause-running`: the account's running tasks are paused too (their run is stopped and continued
-    on resume, as a person's pause does).
+    on resume, as a person's pause does);
+  - `use-reset-credit` (Codex / ChatGPT plans only, opt-in): spend one of the plan's free reset
+    credits (see below), once per window cycle and at most once an hour; before a run it is done
+    first and the other rules then decide on what Codex reports after it. Without a credit left
+    (`noCredit`) nothing is spent and the other rules decide (e.g. a `pause-new` at a lower threshold,
+    or just the notification).
 - `autoResume` (pause actions): the paused tasks resume by themselves at the window's reset, once the
   usage is read again and is under the threshold.
 
@@ -66,8 +71,30 @@ Stored in `.polpo/subscription-usage.json` (percents, reset times, plan names; n
 100%. Before each run the matching rule with the **highest threshold** decides (at the same threshold,
 the most severe action). Each rule fires (event and notification) **once per window cycle**.
 
-Events: `usage:updated` (read or reported) and `usage:threshold` (a rule reached). Without
-notification rules of its own on `usage:threshold`, the instance's channels get a notification.
+Events: `usage:updated` (read or reported), `usage:threshold` (a rule reached),
+`usage:reset-credit` (a reset credit spent, or the attempt's outcome) and
+`usage:reset-credit-expiring`. Without notification rules of their own on each event, the instance's
+channels get a notification.
+
+## Reset credits (Codex / ChatGPT plans)
+
+ChatGPT plans grant free **reset credits**: each one resets the plan's limit windows at once. Claude
+Code plans have none.
+
+- **Check**: every read (`account/rateLimits/read`) lists them — id, status, when each was granted and
+  when it **expires** unused — and the account shows how many are available (Usage tab, MCP card,
+  `GET /subscription-usage`). "Read again" refreshes them.
+- **Use**: Codex's `account/rateLimitResetCredit/consume { creditId?, idempotencyKey }`, run where the
+  sign-in lives (as the read: the agent's computer for a ChatGPT gateway, never woken up; a CLI
+  account's computer), then the limits are read again. Only when a person asks — it cannot be undone,
+  so REST / MCP / chat need `confirm: true` and the dashboard asks first — or when an opt-in
+  `use-reset-credit` rule is reached. Default credit: the soonest to expire. Outcomes: `reset`,
+  `nothingToReset` (no window needed it: nothing spent), `noCredit`, `alreadyRedeemed`.
+- **Never two credits for one attempt**: the idempotency key is kept until Codex answers; an attempt
+  with no answer (network, computer gone) is retried with the same key (`retried: true`).
+- **Expiry notice**: an unused credit is announced `creditExpiryNoticeDays` before it expires
+  (`settings.subscriptionUsage.accounts["<key>"].creditExpiryNoticeDays`, default 3, 0 never), once
+  per credit, checked with the 15-minute busy refresh on what is known (no extra read).
 
 ## Automatic resume (core)
 
@@ -86,13 +113,19 @@ A resumed task continues the paused run (or its next phase), as a person's resum
 
 - **REST**: `GET /subscription-usage`, `GET /subscription-usage/{account}`,
   `POST /subscription-usage/{account}/refresh`, `PUT /subscription-usage/{account}/rules`
-  `{ rules | null }`, `POST /subscription-usage/refresh-busy`; `PUT /tasks/{id}/auto-resume { at | null }`.
-- **MCP**: `polpo_usage_list`, `polpo_usage_refresh`, `polpo_usage_rules_set`, `polpo_task_auto_resume`,
-  and the card `polpo_usage_show` (bars per window, resets, rules; Read again).
-- **Polpo's chat**: `usage_list`, `usage_refresh`, `usage_rules_set`, `task_auto_resume` (group "engines").
+  `{ rules?: [...] | null, creditExpiryNoticeDays?: number | null }`,
+  `POST /subscription-usage/{account}/reset-credit { confirm: true, creditId? }`,
+  `POST /subscription-usage/refresh-busy`; `PUT /tasks/{id}/auto-resume { at | null }`.
+- **MCP**: `polpo_usage_list`, `polpo_usage_refresh`, `polpo_usage_rules_set`, `polpo_usage_reset_credit_use`
+  (confirm: true), `polpo_task_auto_resume`, and the card `polpo_usage_show` (bars per window, resets,
+  reset credits and their expiry, rules; Read again).
+- **Polpo's chat**: `usage_list`, `usage_refresh`, `usage_rules_set`, `usage_reset_credit_use`,
+  `task_auto_resume` (group "engines").
 - **SDK**: `getSubscriptionUsage`, `getSubscriptionUsageAccount`, `refreshSubscriptionUsage`,
-  `setSubscriptionUsageRules`, `setTaskAutoResume`; React `useSubscriptionUsage()`, `useTaskAutoResume()`.
-- **Dashboard**: Settings → Engines → **Usage** (bars, "read X ago", Read again, rules editor); a
+  `setSubscriptionUsageRules`, `spendSubscriptionResetCredit`, `setTaskAutoResume`; React
+  `useSubscriptionUsage()` (with `spendResetCredit`), `useTaskAutoResume()`.
+- **Dashboard**: Settings → Engines → **Usage** (bars, "read X ago", Read again, rules editor; Codex
+  plans: reset credits with their expiry, "Use a reset credit" behind a confirmation, the notice days); a
   profile on a plan shows its account's highest window as a chip (coloured only from 85%); the
   agent's Engine card has the account's line; a paused task shows the account, the window and its
   automatic resume (set or clear).

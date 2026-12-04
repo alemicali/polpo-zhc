@@ -12,7 +12,7 @@ import type {
   CloneMigrationResult, EngineConfigChange, EngineProfile, EngineResolution, EngineSelection, EnginesView, GatewayBudgetStatus, GatewayView, ModelGateway,
   ProfileSwitchResult, ProfileView, SaveGatewayResult, SaveProfileResult, SecretMigrationResult,
 } from "./engine-types.js";
-import type { UsageAccount, UsageRule } from "./usage-types.js";
+import type { ResetCreditUseResult, UsageAccount, UsageRule } from "./usage-types.js";
 import type { DataTransactionRequest, DataTransactionResult } from "./data-types.js";
 import type {
   AgentDeployGate, AgentSuite, AgentSuiteInput, CaseGenerationRequest, GeneratedCaseProposal, SuiteBaselineComparison, SuiteCase, SuiteCassette, SuiteCassetteEdit,
@@ -766,9 +766,25 @@ export class PolpoClient {
     return this.post<UsageAccount>(`/subscription-usage/${encodeURIComponent(account)}/refresh`, {});
   }
 
-  /** An account's rules (null or []: the defaults, notify at 85% and 100%). */
-  setSubscriptionUsageRules(account: string, rules: UsageRule[] | null): Promise<UsageAccount> {
-    return this.put<UsageAccount>(`/subscription-usage/${encodeURIComponent(account)}/rules`, { rules });
+  /**
+   * An account's rules (null or []: the defaults, notify at 85% and 100%; undefined: kept) and, for
+   * Codex plans, creditExpiryNoticeDays (days before an unused reset credit expires that it is
+   * announced; 0 never, null the default 3).
+   */
+  setSubscriptionUsageRules(account: string, rules: UsageRule[] | null | undefined, opts: { creditExpiryNoticeDays?: number | null } = {}): Promise<UsageAccount> {
+    return this.put<UsageAccount>(`/subscription-usage/${encodeURIComponent(account)}/rules`, {
+      ...(rules !== undefined ? { rules } : {}),
+      ...(opts.creditExpiryNoticeDays !== undefined ? { creditExpiryNoticeDays: opts.creditExpiryNoticeDays } : {}),
+    });
+  }
+
+  /**
+   * Spend one of a Codex plan's free reset credits (it cannot be undone: ask the person first).
+   * creditId picks one (default: the soonest to expire). A retry of an attempt with no answer
+   * reuses its idempotency key, so it never spends two.
+   */
+  spendSubscriptionResetCredit(account: string, opts: { creditId?: string } = {}): Promise<ResetCreditUseResult> {
+    return this.post<ResetCreditUseResult>(`/subscription-usage/${encodeURIComponent(account)}/reset-credit`, { confirm: true, ...(opts.creditId ? { creditId: opts.creditId } : {}) });
   }
 
   // ── External agents: the outside worker's API (/external) ──

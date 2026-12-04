@@ -8,11 +8,19 @@ import type { CardAppearance } from "./mcp-server/card-appearance.js";
 
 export interface UsageCardWindow { id: string; label: string; usedPercent: number; resetsAt?: string }
 export interface UsageCardRule { threshold: number; window: string; action: string; profileId?: string; autoResume?: boolean }
+export interface UsageCardCredit { id: string; status: string; expiresAt?: string; title?: string }
+export interface UsageCardCredits {
+  available: number; credits: UsageCardCredit[]; expiryNoticeDays: number;
+  lastAttempt?: { at: string; outcome: string; by: string; error?: string };
+  pending?: { startedAt: string };
+}
 export interface UsageCardAccount {
   account: string; kind: "cli" | "gateway"; id: string; label: string; cli: string; computer?: string;
   plan?: string; status?: "allowed" | "limited"; windows: UsageCardWindow[]; highest?: number;
   readAt?: string; source?: "read" | "run"; error?: string; resetCredits?: number; loginExpiresAt?: string;
   rules: UsageCardRule[]; defaultRules: boolean; agents: string[]; profiles: string[];
+  /** Codex plans: their free reset credits. */
+  credits?: UsageCardCredits;
 }
 export interface UsageCard {
   kind: "usage";
@@ -29,6 +37,7 @@ export interface UsageCardInput {
     usage?: { windows: UsageCardWindow[]; plan?: string; status: "allowed" | "limited"; readAt: string; source: "read" | "run"; error?: string; resetCredits?: number; loginExpiresAt?: string };
     highest?: { usedPercent: number };
     rules: UsageCardRule[]; defaultRules: boolean; agents: string[]; profiles: string[];
+    resetCredits?: UsageCardCredits;
   }>;
 }
 
@@ -42,11 +51,32 @@ export function buildUsageCard(input: UsageCardInput & { key: UsageCard["key"]; 
       ...(a.usage?.error ? { error: a.usage.error } : {}), ...(a.usage?.resetCredits !== undefined ? { resetCredits: a.usage.resetCredits } : {}),
       ...(a.usage?.loginExpiresAt ? { loginExpiresAt: a.usage.loginExpiresAt } : {}),
       rules: a.rules, defaultRules: a.defaultRules, agents: a.agents, profiles: a.profiles,
+      ...(a.resetCredits ? {
+        credits: {
+          available: a.resetCredits.available, expiryNoticeDays: a.resetCredits.expiryNoticeDays,
+          credits: a.resetCredits.credits.map((c) => ({ id: c.id, status: c.status, ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}), ...(c.title ? { title: c.title } : {}) })),
+          ...(a.resetCredits.lastAttempt ? { lastAttempt: { at: a.resetCredits.lastAttempt.at, outcome: a.resetCredits.lastAttempt.outcome, by: a.resetCredits.lastAttempt.by, ...(a.resetCredits.lastAttempt.error ? { error: a.resetCredits.lastAttempt.error } : {}) } } : {}),
+          ...(a.resetCredits.pending ? { pending: { startedAt: a.resetCredits.pending.startedAt } } : {}),
+        },
+      } : {}),
     }));
   return { kind: "usage", key: input.key, generatedAt: new Date().toISOString(), accounts, ...(input.link ? { link: input.link } : {}) };
 }
 
-const ACTION: Record<string, string> = { notify: "notify", continue: "continue", "pause-new": "pause new tasks", "switch-profile": "switch profile", "pause-running": "pause running tasks" };
+const ACTION: Record<string, string> = { notify: "notify", continue: "continue", "pause-new": "pause new tasks", "switch-profile": "switch profile", "pause-running": "pause running tasks", "use-reset-credit": "use a reset credit" };
+
+/** "2 reset credits (next expires 2026-12-12T22:26:23.000Z)". */
+export function usageCreditsText(c: UsageCardCredits | undefined, resetCredits?: number): string {
+  if (!c) return resetCredits ? `${resetCredits} free resets` : "";
+  const available = c.credits.filter((x) => x.status === "available");
+  const next = available.find((x) => x.expiresAt);
+  const expiries = available.filter((x) => x.expiresAt).map((x) => `${x.id} expires ${x.expiresAt}`).join(", ");
+  return [
+    c.available ? `${c.available} reset credit${c.available === 1 ? "" : "s"}${next ? ` (next expires ${next.expiresAt})` : ""}${expiries ? ` [${expiries}]` : ""}` : "no reset credits",
+    c.pending ? `an attempt since ${c.pending.startedAt} has no answer yet` : "",
+    c.lastAttempt ? `last reset ${c.lastAttempt.outcome} ${c.lastAttempt.at} by ${c.lastAttempt.by}` : "",
+  ].filter(Boolean).join(", ");
+}
 
 export function usageRuleText(r: UsageCardRule): string {
   return `${r.threshold}% ${r.window === "any" ? "any window" : r.window} → ${ACTION[r.action] ?? r.action}${r.profileId ? ` ${r.profileId}` : ""}${r.autoResume ? " (resume at reset)" : ""}`;
@@ -59,7 +89,7 @@ export function usageAccountLine(a: UsageCardAccount): string {
     windows || "no usage read yet",
     a.readAt ? `read ${a.readAt} (${a.source === "run" ? "from a run" : "read"})` : "",
     a.error ? `last read failed: ${a.error}` : "",
-    a.resetCredits ? `${a.resetCredits} free resets` : "",
+    usageCreditsText(a.credits, a.resetCredits),
     `rules: ${a.defaultRules ? "default (notify at 85% and 100%)" : a.rules.map(usageRuleText).join("; ")}`,
     a.agents.length ? `agents ${a.agents.join(", ")}` : "",
   ].filter(Boolean).join(" · ");

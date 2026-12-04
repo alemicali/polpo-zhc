@@ -8,17 +8,26 @@
  * - every BUSY_REFRESH_MS, only for accounts with running or queued tasks;
  * - at a paused task's automatic resume (its usage check);
  * - and for free whenever a run reports it (Claude's rate_limit_event, Codex's rateLimits/updated).
+ *
+ * Reset credits (Codex / ChatGPT plans): every read lists them; one is spent only when a person
+ * asks (confirmed) or an opt-in "use-reset-credit" rule is reached, where the sign-in lives, with an
+ * idempotency key kept until Codex answers (a retry never spends a second credit). Unused credits
+ * are announced creditExpiryNoticeDays before they expire (checked with the busy refresh).
  */
+import { randomUUID } from "node:crypto";
 import {
-  HOST_COMPUTER_ID, agentCliEngine, cliUsageAccount, evaluateUsageRules, gatewayUsageAccount, mergeUsage, parseCliSettings,
-  parseSubscriptionUsageSettings, parseUsageAccountKey, parseUsageRules, reachedUsageRules, resolveCliAccount, resolveRunEngine,
-  usageAtOrOver, usageHighest, usageResetAt, usageRulesFor, usageWindowLabel,
-  type AgentConfig, type CliAccount, type CliSettings, type EngineCatalog, type ModelGateway, type PolpoSettings, type SubscriptionGateDecision,
-  type SubscriptionUsage, type SubscriptionUsageSettings, type Task, type TaskPause, type UsageAccountKey, type UsageRule, type UsageWindow,
+  HOST_COMPUTER_ID, agentCliEngine, availableResetCredits, cliUsageAccount, creditExpiryNoticeDaysFor, evaluateUsageRules, gatewayUsageAccount, mergeUsage,
+  parseCliSettings, parseCreditExpiryNoticeDays, parseSubscriptionUsageSettings, parseUsageAccountKey, parseUsageRules, reachedUsageRules, resetCreditCount,
+  resolveCliAccount, resolveRunEngine, usageAtOrOver, usageHighest, usageResetAt, usageRulesFor, usageWindowLabel,
+  type AgentConfig, type CliAccount, type CliSettings, type EngineCatalog, type ModelGateway, type PolpoSettings, type ResetCreditOutcome, type SubscriptionGateDecision,
+  type SubscriptionUsage, type SubscriptionUsageSettings, type Task, type TaskPause, type UsageAccountKey, type UsageDecision, type UsageResetCredit, type UsageRule, type UsageWindow,
 } from "@polpo-ai/core";
 import { codexChatgptHome, hostHarnessHome } from "../harness/codex-chatgpt.js";
-import { FileSubscriptionUsageStore } from "./store.js";
-import { CLAUDE_USAGE_COMMAND, HARNESS_CODEX_JS, codexRateLimitsCommand, readClaudeUsage, readCodexUsage, type CommandResult, type UsageCommandRunner } from "./readers.js";
+import { FileSubscriptionUsageStore, type ResetCreditResult } from "./store.js";
+import {
+  CLAUDE_USAGE_COMMAND, HARNESS_CODEX_JS, codexRateLimitsCommand, consumeCodexResetCredit, readClaudeUsage, readCodexUsage,
+  type CodexConsumeParams, type CommandResult, type UsageCommandRunner,
+} from "./readers.js";
 
 /** Older than this, a run's gate reads the account again first. */
 export const STALE_MS = 10 * 60_000;
@@ -26,6 +35,31 @@ export const STALE_MS = 10 * 60_000;
 export const BUSY_REFRESH_MS = 15 * 60_000;
 /** A gate waits at most this long for a read (then it decides on what is known). */
 const GATE_READ_TIMEOUT_MS = 25_000;
+/** A gate waits at most this long for a use-reset-credit rule's attempt. */
+const GATE_RESET_TIMEOUT_MS = 100_000;
+/** An attempt not answered for this long is a new attempt (a new idempotency key). */
+const ATTEMPT_REUSE_MS = 24 * 3_600_000;
+
+/** A Codex plan's reset credits, as known (with the last attempt and whether one is unanswered). */
+export interface UsageResetCreditsInfo {
+  /** Available now (unexpired), as far as is known. */
+  available: number;
+  credits: UsageResetCredit[];
+  /** Days before an unused one expires that it is announced (0: never). */
+  expiryNoticeDays: number;
+  lastAttempt?: ResetCreditResult;
+  /** An attempt that has not answered yet (retrying reuses its idempotency key). */
+  pending?: { startedAt: string; creditId?: string; by: string };
+}
+
+/** What spending a reset credit did. */
+export interface ResetCreditUseResult {
+  outcome: ResetCreditOutcome;
+  creditId?: string;
+  /** Whether a retry reused an earlier attempt's idempotency key. */
+  retried: boolean;
+  account: UsageAccountInfo;
+}
 
 export interface UsageAccountInfo {
   account: UsageAccountKey;
@@ -46,6 +80,8 @@ export interface UsageAccountInfo {
   agents: string[];
   /** Engine profiles whose gateway is this account. */
   profiles: string[];
+  /** Codex plans: their free reset credits (absent for Claude Code accounts). */
+  resetCredits?: UsageResetCreditsInfo;
 }
 
 export interface SubscriptionUsageDeps {
@@ -64,7 +100,7 @@ export interface SubscriptionUsageDeps {
   remotePrefix: (account: CliAccount) => string;
   /** Write settings.subscriptionUsage (undefined: remove it) and reload. */
   saveSettings: (value: SubscriptionUsageSettings | undefined) => Promise<void>;
-  emit: (event: "usage:updated" | "usage:threshold", payload: Record<string, unknown>) => void;
+  emit: (event: "usage:updated" | "usage:threshold" | "usage:reset-credit" | "usage:reset-credit-expiring", payload: Record<string, unknown>) => void;
   /** Pause a running task (pause-running rules). */
   pauseTask: (taskId: string, opts: { reason: string; by: string; usage: TaskPause["usage"]; autoResume?: TaskPause["autoResume"] }) => Promise<unknown>;
   /** After Codex's app server ran with an agent's ChatGPT sign-in: keep a refreshed login (write it back to the vault). */
@@ -82,6 +118,9 @@ const OPEN_STATUSES = new Set(["pending", "assigned", "in_progress", "review", "
 export class SubscriptionUsageService {
   readonly store: FileSubscriptionUsageStore;
   private inflight = new Map<UsageAccountKey, Promise<SubscriptionUsage>>();
+  private resets = new Map<UsageAccountKey, Promise<ResetCreditUseResult>>();
+  /** Rules being applied after a read (a gate waits for them: a use-reset-credit rule may be spending a credit). */
+  private firing = new Map<UsageAccountKey, Promise<unknown>>();
   private agentMap: { at: number; map: Map<string, UsageAccountKey> } | undefined;
   private timer: NodeJS.Timeout | undefined;
 
@@ -151,11 +190,23 @@ export class SubscriptionUsageService {
       return false;
     }).map((p) => p.id);
     const out: UsageAccountInfo[] = [];
-    const info = (o: Omit<UsageAccountInfo, "usage" | "highest" | "rules" | "defaultRules" | "agents" | "profiles">): UsageAccountInfo => {
+    const state = this.store.read();
+    const info = (o: Omit<UsageAccountInfo, "usage" | "highest" | "rules" | "defaultRules" | "agents" | "profiles" | "resetCredits">): UsageAccountInfo => {
       const usage = this.store.get(o.account);
       const r = usageRulesFor(settings, o.account);
       const highest = usageHighest(usage);
-      return { ...o, ...(usage ? { usage } : {}), ...(highest ? { highest } : {}), rules: [...r.rules], defaultRules: r.defaults, agents: byAccount(o.account), profiles: profilesOf(o.account) };
+      let resetCredits: UsageResetCreditsInfo | undefined;
+      if (o.cli === "codex") {
+        const attempt = state.attempts[o.account];
+        const last = state.lastReset[o.account];
+        resetCredits = {
+          available: resetCreditCount(usage, this.now()) ?? 0, credits: usage?.resetCreditList ?? [],
+          expiryNoticeDays: creditExpiryNoticeDaysFor(settings, o.account),
+          ...(last ? { lastAttempt: last } : {}),
+          ...(attempt ? { pending: { startedAt: attempt.startedAt, ...(attempt.creditId ? { creditId: attempt.creditId } : {}), by: attempt.by } } : {}),
+        };
+      }
+      return { ...o, ...(usage ? { usage } : {}), ...(highest ? { highest } : {}), rules: [...r.rules], defaultRules: r.defaults, agents: byAccount(o.account), profiles: profilesOf(o.account), ...(resetCredits ? { resetCredits } : {}) };
     };
     for (const a of this.cliSettings().accounts) {
       out.push(info({ account: cliUsageAccount(a.id), kind: "cli", id: a.id, label: a.label ?? a.id, cli: a.cli, computer: a.computer, owner: a.owner }));
@@ -202,6 +253,13 @@ export class SubscriptionUsageService {
   }
 
   private async readCli(key: UsageAccountKey, id: string): Promise<SubscriptionUsage> {
+    const { account, run, prefix } = this.cliRunner(id);
+    if (account.cli === "claude") return readClaudeUsage(run, key, `${prefix}${CLAUDE_USAGE_COMMAND}`);
+    return readCodexUsage(run, key, `${prefix}${codexRateLimitsCommand(undefined)}`);
+  }
+
+  /** Where a CLI account's commands run (this server with its environment, or its computer with a prefix). */
+  private cliRunner(id: string): { account: CliAccount; run: UsageCommandRunner; prefix: string } {
     const account = this.cliSettings().accounts.find((a) => a.id === id);
     if (!account) throw new UsageAccountError(`There is no CLI account "${id}"`);
     let run: UsageCommandRunner;
@@ -218,12 +276,20 @@ export class SubscriptionUsageService {
         return r;
       };
     }
-    if (account.cli === "claude") return readClaudeUsage(run, key, `${prefix}${CLAUDE_USAGE_COMMAND}`);
-    return readCodexUsage(run, key, `${prefix}${codexRateLimitsCommand(undefined)}`);
+    return { account, run, prefix };
   }
 
   /** A ChatGPT plan: read with an agent's Codex sign-in, on a computer where it already lives (its latest runs through the gateway). */
   private async readGateway(key: UsageAccountKey, id: string): Promise<SubscriptionUsage> {
+    return this.withGatewaySignIn(key, id, undefined, (r) => readCodexUsage(async () => r, key, ""), "read");
+  }
+
+  /**
+   * Run Codex's script with an agent's ChatGPT sign-in of this gateway, on a computer where it
+   * already lives (the latest runs through it first; a stopped computer is skipped, never woken),
+   * then keep a refreshed login (afterCodexRead). The first candidate that answers wins.
+   */
+  private async withGatewaySignIn<T>(key: UsageAccountKey, id: string, consume: CodexConsumeParams | undefined, handle: (r: CommandResult) => Promise<T>, what: string): Promise<T> {
     const gateway = (await this.subscriptionGateways()).find((g) => g.id === id);
     if (!gateway) throw new UsageAccountError(`There is no ChatGPT subscription gateway "${id}"`);
     const candidates: Array<{ agent: string; computer: string }> = [];
@@ -247,20 +313,111 @@ export class SubscriptionUsageService {
         if (c.computer === HOST_COMPUTER_ID) {
           if (!this.deps.hostRun) continue;
           const home = codexChatgptHome(hostHarnessHome(this.deps.polpoDir(), c.agent), c.agent);
-          r = await this.deps.hostRun(codexRateLimitsCommand(home), {}, 60_000);
+          r = await this.deps.hostRun(codexRateLimitsCommand(home, [], consume), {}, 90_000);
         } else {
-          r = await this.deps.onComputer(c.computer, codexRateLimitsCommand(codexChatgptHome("$HOME", c.agent), [HARNESS_CODEX_JS]), 60_000);
+          r = await this.deps.onComputer(c.computer, codexRateLimitsCommand(codexChatgptHome("$HOME", c.agent), [HARNESS_CODEX_JS], consume), 90_000);
         }
         if (!r) { tried.push(`${c.computer} (not running)`); continue; }
-        const result = r;
-        const usage = await readCodexUsage(async () => result, key, "");
-        await this.deps.afterCodexRead?.({ agent: c.agent, computer: c.computer, gateway }).catch((err) => this.deps.log?.("warn", `[usage] ${key}: keeping the Codex sign-in after the read failed: ${(err as Error).message}`));
-        return usage;
+        const out = await handle(r);
+        await this.deps.afterCodexRead?.({ agent: c.agent, computer: c.computer, gateway }).catch((err) => this.deps.log?.("warn", `[usage] ${key}: keeping the Codex sign-in after the ${what} failed: ${(err as Error).message}`));
+        return out;
       } catch (err) {
         tried.push(`${c.computer}: ${(err as Error).message}`);
       }
     }
-    throw new UsageAccountError(`Could not read "${id}" (${tried.join("; ") || "no computer"}): the last usage known is kept`, "UNAVAILABLE");
+    throw new UsageAccountError(`Could not ${what === "read" ? "read" : "reach Codex for"} "${id}" (${tried.join("; ") || "no computer"})${what === "read" ? ": the last usage known is kept" : ""}`, "UNAVAILABLE");
+  }
+
+  // ── Reset credits (Codex / ChatGPT plans) ───────────────────────────
+
+  /**
+   * Spend one of a Codex plan's free reset credits (the soonest to expire unless creditId says
+   * which), where its sign-in lives, then read the limits again. One attempt at a time per
+   * account; an attempt that did not answer is retried with the same idempotency key, so Codex
+   * never spends two credits for it. The caller has confirmed it (REST/MCP/chat ask confirm: true).
+   */
+  async useResetCredit(key: UsageAccountKey, o: { creditId?: string; by: string }): Promise<ResetCreditUseResult> {
+    const running = this.resets.get(key);
+    if (running) return running;
+    const p = this.useResetCreditNow(key, o).finally(() => this.resets.delete(key));
+    this.resets.set(key, p);
+    return p;
+  }
+
+  private async useResetCreditNow(key: UsageAccountKey, o: { creditId?: string; by: string }): Promise<ResetCreditUseResult> {
+    const parsed = parseUsageAccountKey(key);
+    if (!parsed) throw new UsageAccountError(`"${key}" is not an account ("cli:<id>" or "gateway:<id>")`, "VALIDATION_ERROR");
+    const info = await this.get(key);
+    if (info.cli !== "codex") throw new UsageAccountError(`${info.label} is a Claude Code plan: only Codex / ChatGPT plans have reset credits`, "VALIDATION_ERROR");
+    if (o.creditId !== undefined && !/^[A-Za-z0-9_.:-]{1,200}$/.test(o.creditId)) throw new UsageAccountError("creditId: a reset credit's id (polpo_usage_list shows them)", "VALIDATION_ERROR");
+    const prev = this.store.read().attempts[key];
+    const fresh = prev && this.now() - Date.parse(prev.startedAt) < ATTEMPT_REUSE_MS && (o.creditId === undefined || o.creditId === prev.creditId);
+    const creditId = fresh ? prev.creditId : o.creditId ?? availableResetCredits(this.store.get(key), this.now())[0]?.id;
+    const attempt = fresh ? prev : { idempotencyKey: randomUUID(), ...(creditId ? { creditId } : {}), startedAt: new Date(this.now()).toISOString(), by: o.by };
+    this.store.update((s) => { s.attempts[key] = attempt; });
+    const consume: CodexConsumeParams = { idempotencyKey: attempt.idempotencyKey, ...(attempt.creditId ? { creditId: attempt.creditId } : {}) };
+    const label = info.label;
+    let result: Awaited<ReturnType<typeof consumeCodexResetCredit>>;
+    try {
+      if (parsed.kind === "cli") {
+        const { run, prefix } = this.cliRunner(parsed.id);
+        result = await consumeCodexResetCredit(run, key, `${prefix}${codexRateLimitsCommand(undefined, [], consume)}`);
+      } else {
+        result = await this.withGatewaySignIn(key, parsed.id, consume, (r) => consumeCodexResetCredit(async () => r, key, ""), "reset");
+      }
+    } catch (err) {
+      // no answer: the attempt (and its idempotency key) is kept for the retry
+      const error = (err as Error).message;
+      this.store.update((s) => { s.lastReset[key] = { at: new Date(this.now()).toISOString(), outcome: "failed", ...(attempt.creditId ? { creditId: attempt.creditId } : {}), by: o.by, error }; });
+      this.deps.emit("usage:reset-credit", { account: key, label, outcome: "failed", ...(attempt.creditId ? { creditId: attempt.creditId } : {}), by: o.by, error });
+      throw err instanceof UsageAccountError ? err : new UsageAccountError(error, "UNAVAILABLE");
+    }
+    this.store.update((s) => {
+      delete s.attempts[key];
+      s.lastReset[key] = { at: new Date(this.now()).toISOString(), outcome: result.outcome, ...(attempt.creditId ? { creditId: attempt.creditId } : {}), by: o.by };
+    });
+    let usage: SubscriptionUsage | undefined = result.usage ? this.accept(result.usage) : undefined;
+    if (!usage) usage = await this.refresh(key).catch(() => this.store.get(key));
+    const highest = usageHighest(usage);
+    const remaining = resetCreditCount(usage, this.now());
+    this.deps.emit("usage:reset-credit", {
+      account: key, label, outcome: result.outcome, ...(attempt.creditId ? { creditId: attempt.creditId } : {}), by: o.by,
+      ...(remaining !== undefined ? { remaining } : {}), ...(highest ? { usedPercent: highest.usedPercent } : {}),
+    });
+    return { outcome: result.outcome, ...(attempt.creditId ? { creditId: attempt.creditId } : {}), retried: !!fresh, account: await this.get(key) };
+  }
+
+  /** Announce the unused reset credits that expire within their account's notice days (once per credit). */
+  async checkCreditExpiry(): Promise<number> {
+    const settings = this.usageSettings();
+    const state = this.store.read();
+    const now = this.now();
+    const due: Array<{ key: UsageAccountKey; credit: UsageResetCredit; days: number; available: number }> = [];
+    for (const [key, usage] of Object.entries(state.accounts)) {
+      const notice = creditExpiryNoticeDaysFor(settings, key);
+      if (notice <= 0) continue;
+      const available = availableResetCredits(usage, now);
+      for (const c of available) {
+        if (!c.expiresAt) continue;
+        const left = Date.parse(c.expiresAt) - now;
+        if (left > notice * 86_400_000) continue;
+        if (state.expiryNotified[key]?.[c.id] === c.expiresAt) continue;
+        due.push({ key, credit: c, days: Math.max(0, Math.floor(left / 86_400_000)), available: available.length });
+      }
+    }
+    if (!due.length) return 0;
+    this.store.update((s) => {
+      for (const d of due) (s.expiryNotified[d.key] ??= {})[d.credit.id] = d.credit.expiresAt!;
+    });
+    const labels = new Map((await this.list().catch(() => [])).map((a) => [a.account, a.label]));
+    for (const d of due) {
+      const label = labels.get(d.key);
+      this.deps.emit("usage:reset-credit-expiring", {
+        account: d.key, ...(label ? { label } : {}), creditId: d.credit.id, expiresAt: d.credit.expiresAt,
+        ...(d.credit.title ? { title: d.credit.title } : {}), days: d.days, available: d.available,
+      });
+    }
+    return due.length;
   }
 
   /** A run reported the account's usage (free): merged with what is known. */
@@ -281,25 +438,39 @@ export class SubscriptionUsageService {
       ...(highest ? { window: highest.id, ...(highest.resetsAt ? { resetsAt: highest.resetsAt } : {}) } : {}),
       ...(merged.error ? { error: merged.error } : {}),
     });
-    void this.fireRules(key, merged).catch((err) => this.deps.log?.("warn", `[usage] ${key}: rules not applied: ${(err as Error).message}`));
+    const firing = this.fireRules(key, merged).catch((err) => this.deps.log?.("warn", `[usage] ${key}: rules not applied: ${(err as Error).message}`));
+    this.firing.set(key, firing);
+    void firing.finally(() => { if (this.firing.get(key) === firing) this.firing.delete(key); });
     return merged;
   }
 
   // ── Rules ───────────────────────────────────────────────────────────
 
-  async setRules(key: UsageAccountKey, rules: unknown): Promise<UsageAccountInfo> {
+  /**
+   * An account's rules (undefined: kept as they are; null or []: the defaults) and, for Codex plans,
+   * creditExpiryNoticeDays (undefined: kept; null: the default, 3).
+   */
+  async setRules(key: UsageAccountKey, rules: unknown, o: { creditExpiryNoticeDays?: unknown } = {}): Promise<UsageAccountInfo> {
     if (!parseUsageAccountKey(key)) throw new UsageAccountError(`"${key}" is not an account ("cli:<id>" or "gateway:<id>")`, "VALIDATION_ERROR");
-    await this.get(key);
+    const info = await this.get(key);
+    const current = this.usageSettings();
+    const own = current.accounts?.[key];
     let parsed: UsageRule[];
-    try { parsed = rules === null ? [] : parseUsageRules(rules); } catch (err) { throw new UsageAccountError((err as Error).message, "VALIDATION_ERROR"); }
+    let days: number | undefined;
+    try {
+      parsed = rules === undefined ? [...(own?.rules ?? [])] : rules === null ? [] : parseUsageRules(rules);
+      days = o.creditExpiryNoticeDays === undefined ? own?.creditExpiryNoticeDays : parseCreditExpiryNoticeDays(o.creditExpiryNoticeDays);
+    } catch (err) { throw new UsageAccountError((err as Error).message, "VALIDATION_ERROR"); }
     for (const r of parsed) {
+      if (r.action === "use-reset-credit" && info.cli !== "codex") throw new UsageAccountError(`${info.label} is a Claude Code plan: "use-reset-credit" is only for Codex / ChatGPT plans (they have reset credits)`, "VALIDATION_ERROR");
       if (r.action !== "switch-profile") continue;
       const catalog = await this.deps.catalog().catch(() => undefined);
       if (catalog && !catalog.profiles.some((p) => p.id === r.profileId)) throw new UsageAccountError(`Unknown engine profile "${r.profileId}"`, "VALIDATION_ERROR");
     }
-    const current = this.usageSettings();
+    if (days !== undefined && info.cli !== "codex") throw new UsageAccountError(`${info.label} is a Claude Code plan: creditExpiryNoticeDays is only for Codex / ChatGPT plans`, "VALIDATION_ERROR");
     const accounts = { ...(current.accounts ?? {}) };
-    if (parsed.length) accounts[key] = { rules: parsed }; else delete accounts[key];
+    if (parsed.length || days !== undefined) accounts[key] = { ...(parsed.length ? { rules: parsed } : {}), ...(days !== undefined ? { creditExpiryNoticeDays: days } : {}) };
+    else delete accounts[key];
     await this.deps.saveSettings(Object.keys(accounts).length ? { accounts } : undefined);
     const usage = this.store.get(key);
     if (usage) await this.fireRules(key, usage);
@@ -312,7 +483,7 @@ export class SubscriptionUsageService {
     const reached = reachedUsageRules(usage, rules);
     if (!reached.length) return;
     const today = new Date(this.now()).toISOString().slice(0, 10);
-    const label = (await this.list().catch(() => [])).find((a) => a.account === key)?.label;
+    // marked fired before anything is awaited: two reports at once never fire a rule twice
     const fresh = reached.filter((d) => {
       const cycle = d.window.resetsAt ?? today;
       return this.store.read().fired[key]?.[d.ruleKey] !== cycle;
@@ -322,6 +493,7 @@ export class SubscriptionUsageService {
       const f = (s.fired[key] ??= {});
       for (const d of fresh) f[d.ruleKey] = d.window.resetsAt ?? today;
     });
+    const label = (await this.list().catch(() => [])).find((a) => a.account === key)?.label;
     for (const d of fresh) {
       this.deps.emit("usage:threshold", {
         account: key, ...(label ? { label } : {}), window: d.window.id, windowLabel: d.window.label || usageWindowLabel(d.window.id),
@@ -329,7 +501,25 @@ export class SubscriptionUsageService {
         ...(d.rule.profileId ? { profileId: d.rule.profileId } : {}), ...(d.window.resetsAt ? { resetsAt: d.window.resetsAt } : {}),
       });
       if (d.rule.action === "pause-running") await this.pauseRunning(key, d.rule, d.window, label);
+      if (d.rule.action === "use-reset-credit") await this.ruleResetCredit(key, d);
     }
+  }
+
+  /** A use-reset-credit rule was reached: spend a credit if one is known (else the other rules decide; the threshold notice says so). */
+  private async ruleResetCredit(key: UsageAccountKey, d: UsageDecision): Promise<void> {
+    const usage = this.store.get(key);
+    const count = resetCreditCount(usage, this.now());
+    if (usage?.cli !== "codex" && !key.startsWith("gateway:")) return;
+    // a rule spends at most one credit per hour, whatever the windows report right after it
+    const last = this.store.read().lastReset[key];
+    if (last?.by === "rule" && last.outcome === "reset" && this.now() - Date.parse(last.at) < 3_600_000) return;
+    if (count === 0) {
+      const label = (await this.list().catch(() => [])).find((a) => a.account === key)?.label;
+      this.store.update((s) => { s.lastReset[key] = { at: new Date(this.now()).toISOString(), outcome: "noCredit", by: "rule" }; });
+      this.deps.emit("usage:reset-credit", { account: key, ...(label ? { label } : {}), outcome: "noCredit", by: "rule" });
+      return;
+    }
+    await this.useResetCredit(key, { by: "rule" }).catch((err) => this.deps.log?.("warn", `[usage] ${key}: the reset credit of rule ${d.ruleKey} was not spent: ${(err as Error).message}`));
   }
 
   private async pauseRunning(key: UsageAccountKey, rule: UsageRule, w: UsageWindow, label?: string): Promise<void> {
@@ -352,12 +542,18 @@ export class SubscriptionUsageService {
     if (!key) return { action: "run" };
     const { rules } = usageRulesFor(this.usageSettings(), key);
     // only rules that act need a fresh read (notify / continue never stop a run)
-    const acts = rules.some((r) => r.action === "pause-new" || r.action === "pause-running" || r.action === "switch-profile");
+    const acts = rules.some((r) => r.action === "pause-new" || r.action === "pause-running" || r.action === "switch-profile" || r.action === "use-reset-credit");
     let usage = this.store.get(key);
     if (acts && (!usage || this.now() - Date.parse(usage.readAt) > STALE_MS)) {
       usage = await withTimeout(this.refresh(key), GATE_READ_TIMEOUT_MS).catch(() => usage);
     }
-    const d = evaluateUsageRules(usage, rules);
+    // a use-reset-credit rule reached: its credit is spent first (once per window cycle), then the
+    // other rules decide on what Codex reports after it (without a credit: as if it were not there)
+    if (usage && reachedUsageRules(usage, rules).some((x) => x.rule.action === "use-reset-credit")) {
+      await withTimeout(Promise.all([this.firing.get(key), this.fireRules(key, usage)]).then(() => this.resets.get(key)), GATE_RESET_TIMEOUT_MS).catch(() => undefined);
+      usage = this.store.get(key) ?? usage;
+    }
+    const d = evaluateUsageRules(usage, rules, { skip: (r) => r.action === "use-reset-credit" });
     if (!d) return { action: "run", account: key };
     const label = (await this.list().catch(() => [])).find((a) => a.account === key)?.label;
     if (d.rule.action === "pause-new" || d.rule.action === "pause-running") {
@@ -392,8 +588,10 @@ export class SubscriptionUsageService {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => { void this.refreshBusy(); }, BUSY_REFRESH_MS);
+    this.timer = setInterval(() => { void this.refreshBusy().finally(() => this.checkCreditExpiry().catch(() => undefined)); }, BUSY_REFRESH_MS);
     this.timer.unref?.();
+    const first = setTimeout(() => { void this.checkCreditExpiry().catch(() => undefined); }, 30_000);
+    first.unref?.();
   }
 
   stop(): void {
