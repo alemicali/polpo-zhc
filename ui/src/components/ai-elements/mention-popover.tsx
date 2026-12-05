@@ -95,7 +95,7 @@ export interface MentionPopoverHandle {
 export interface MentionPopoverProps {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   agents: AgentConfig[];
-  tasks: Task[];
+  tasks: ReadonlyArray<Pick<Task, "id" | "title" | "status">>;
   missions: Mission[];
   skills?: SkillWithAssignment[];
   templates?: PlaybookInfo[];

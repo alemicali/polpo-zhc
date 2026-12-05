@@ -29,6 +29,7 @@ vi.mock("@polpo-ai/react", () => ({
   useProcesses: () => ({ processes: [] }),
   useMissions: () => ({ missions: [], isLoading: false, refetch: async () => {}, executeMission: async () => {}, resumeMission: async () => {}, abortMission: async () => {} }),
   useTasks: () => ({ tasks: [], isLoading: false }),
+  useTaskFacets: () => ({ counts: null, total: null, isLoading: false, error: null, refresh: async () => {} }),
   useAgents: () => ({ agents: [], teams: [], isLoading: false }),
   useEvents: () => {},
   useSessions: () => ({}),

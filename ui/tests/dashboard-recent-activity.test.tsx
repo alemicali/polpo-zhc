@@ -10,6 +10,9 @@ import type { Task } from "@polpo-ai/react";
 
 vi.mock("@polpo-ai/react", () => ({
   useTasks: () => ({ tasks: [], isLoading: false }),
+  useTasksInfinite: () => ({ tasks: [], isLoading: false }),
+  useTaskFacets: () => ({ counts: null, isLoading: false }),
+  useTasksByIds: () => ({ tasks: new Map(), isLoading: false }),
   useMissions: () => ({ missions: [] }),
   useProcesses: () => ({ processes: [] }),
   useAgents: () => ({ agents: [] }),

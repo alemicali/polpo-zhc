@@ -108,6 +108,14 @@ export function createMockStore(initialState?: Partial<StoreState>): PolpoStore 
       state = { ...state, tasks: new Map(tasks.map((t) => [t.id, t])) };
       listeners.forEach((l) => l());
     },
+    mergeTasks: (tasks: Task[], opts: { prune?: (task: Task) => boolean } = {}) => {
+      const next = new Map(state.tasks);
+      const incoming = new Set(tasks.map((t) => t.id));
+      if (opts.prune) for (const t of state.tasks.values()) if (!incoming.has(t.id) && opts.prune(t)) next.delete(t.id);
+      for (const t of tasks) next.set(t.id, t);
+      state = { ...state, tasks: next };
+      listeners.forEach((l) => l());
+    },
     setMissions: (missions: Mission[]) => {
       state = { ...state, missions: new Map(missions.map((m) => [m.id, m])), missionsStale: false };
       listeners.forEach((l) => l());
@@ -181,6 +189,7 @@ export function createMockClient(overrides: Record<string, unknown> = {}): Polpo
   const client = {
     // Tasks
     getTasks: vi.fn().mockResolvedValue([]),
+    getTasksPage: vi.fn().mockResolvedValue({ tasks: [], nextCursor: null, hasMore: false }),
     getTask: vi.fn().mockResolvedValue(fakeTask()),
     createTask: vi.fn().mockResolvedValue(fakeTask()),
     updateTask: vi.fn().mockResolvedValue(fakeTask()),

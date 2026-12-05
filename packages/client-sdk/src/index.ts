@@ -14,6 +14,7 @@ export { PolpoStore } from "./store/polpo-store.js";
 export { reduceEvent } from "./store/event-reducer.js";
 export {
   selectTasks,
+  taskMatchesFilter,
   selectTask,
   selectMissions,
   selectMission,

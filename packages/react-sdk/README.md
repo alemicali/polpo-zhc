@@ -97,20 +97,29 @@ await client.createTask({ title: '...', description: '...', assignTo: 'backend-d
 await client.createMission({ data: '...', name: 'my-mission' });
 ```
 
-#### useTasks(filter?)
+#### useTasks(filter?, options?)
 
-Get all tasks with optional filtering.
+Tasks from the live store, filtered. The hook fetches the most recently updated page matching the
+filter (`limit`, default 100, server cap 500) and merges it into the store; it never requests the
+whole task list. `fetchMore()` loads the next page.
 
 ```tsx
-// All tasks
+// The 100 most recently updated tasks
 const { tasks } = useTasks();
 
-// Filtered tasks
+// Filtered (server side), bigger page, a time window
 const { tasks: pendingTasks } = useTasks({ status: 'pending' });
-const { tasks: agentTasks } = useTasks({ assignTo: 'backend-dev' });
+const { tasks: missionTasks, hasMore, fetchMore } = useTasks({ group: 'release-1' }, { limit: 500 });
+const { tasks: today } = useTasks(undefined, { updatedSince: '24h' });
+
+// No request: what the store already holds for the filter (kept live by SSE)
+const { tasks: running } = useTasks({ status: ['in_progress', 'review'] }, { enabled: false });
 ```
 
-**Returns**: `UseTasksReturn` (includes `tasks: Task[]`, `isLoading`, `error`, `createTask`, `deleteTask`, `retryTask`, `refetch`)
+**Returns**: `UseTasksReturn` (includes `tasks: Task[]`, `isLoading`, `error`, `hasMore`, `fetchMore`, `createTask`, `deleteTask`, `retryTask`, `refetch`)
+
+For counts use `useTaskFacets(filters)` (server aggregates: per status, group, agent), for a few
+known ids `useTasksByIds(ids)`, and for a scrolling list `useTasksInfinite` (slim rows, cursor pages).
 
 ```typescript
 interface Task {

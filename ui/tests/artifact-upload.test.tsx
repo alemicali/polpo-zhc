@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("@polpo-ai/react", () => ({
   useEvents: () => ({ events: [] }),
-  useTasks: () => ({ tasks: [] }),
+  useTasksByIds: () => ({ tasks: new Map(), isLoading: false }),
   useMissions: () => ({ missions: [] }),
 }));
 vi.mock("@/hooks/use-polpo", () => ({ useProjectInfo: () => ({ info: { project: "Polpo" } }) }));

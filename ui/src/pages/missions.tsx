@@ -39,7 +39,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useMissions, useTasks, useAgents } from "@polpo-ai/react";
+import { useMissions, useTaskFacets, useAgents } from "@polpo-ai/react";
+import { taskStatsByGroup } from "@/lib/task-facets";
 import { MissionCostBadge } from "@/components/missions/mission-cost";
 import type { Mission, MissionStatus } from "@polpo-ai/react";
 import { useAsyncAction } from "@/hooks/use-polpo";
@@ -49,7 +50,6 @@ import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import { cronToHuman } from "@/lib/cron";
 import { missionStatusStyles, missionStatusFilterOptions } from "@/lib/status-tokens";
-import { countTaskOutcomes } from "@/lib/task-not-reached";
 import {
   TimeRangeFilter,
 } from "@/components/shared/time-range-filter";
@@ -461,7 +461,8 @@ export function MissionsPage() {
     abortMission,
   } = useMissions();
 
-  const { tasks } = useTasks();
+  // per-mission progress from the server's aggregates (one SQL GROUP BY), not from loading every task
+  const { counts: taskFacets } = useTaskFacets();
   const { teams } = useAgents();
   const [search, setSearch] = useState("");
   // The status and the time window live in the URL (?status=active&period=7d&from=…, see
@@ -535,22 +536,21 @@ export function MissionsPage() {
 
   // Compute task stats per mission group
   const missionStats = useMemo(() => {
+    const byGroup = taskStatsByGroup(taskFacets);
     const map: Record<string, MissionStats> = {};
     for (const mission of missions) {
-      const group = mission.name;
-      const groupTasks = tasks.filter(t => t.group === group);
-      const outcome = countTaskOutcomes(groupTasks);
+      const stats = byGroup.get(mission.name);
       map[mission.id] = {
-        done: outcome.done,
-        notReached: outcome.notReached,
-        failed: outcome.failed,
-        cancelled: outcome.cancelled,
-        running: groupTasks.filter(t => t.status === "in_progress" || t.status === "review").length,
-        total: groupTasks.length || (() => { try { return JSON.parse(mission.data)?.tasks?.length ?? 0; } catch { return 0; } })(),
+        done: stats?.done ?? 0,
+        notReached: stats?.notReached ?? 0,
+        failed: stats?.failed ?? 0,
+        cancelled: stats?.cancelled ?? 0,
+        running: stats?.running ?? 0,
+        total: stats?.total || (() => { try { return JSON.parse(mission.data)?.tasks?.length ?? 0; } catch { return 0; } })(),
       };
     }
     return map;
-  }, [missions, tasks]);
+  }, [missions, taskFacets]);
 
   // Filter missions by search + status + team + schedule type
   const filtered = useMemo(() => {

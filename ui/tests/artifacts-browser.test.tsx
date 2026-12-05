@@ -5,7 +5,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("@polpo-ai/react", () => ({
   useEvents: () => ({ events: [] }),
-  useTasks: () => ({ tasks: [{ id: "task-1", title: "Write the Q4 report", missionId: "m-1" }] }),
+  // the page asks only for the tasks its artifacts were made in, by id
+  useTasksByIds: (ids: readonly (string | undefined)[]) => ({
+    tasks: new Map(ids.includes("task-1") ? [["task-1", { id: "task-1", title: "Write the Q4 report", missionId: "m-1" }]] : []),
+    isLoading: false,
+  }),
   useMissions: () => ({ missions: [{ id: "m-1", name: "Quarter close" }] }),
 }));
 vi.mock("@/hooks/use-polpo", () => ({ useProjectInfo: () => ({ info: { project: "Polpo" } }) }));

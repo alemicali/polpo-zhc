@@ -97,6 +97,9 @@ export async function openCliConversation(o: CliConversationOptions): Promise<Cl
     const extraEnv: Record<string, string> = {
       ...(toolServer && engine.cli === "codex" ? { [CLI_TOOL_TOKEN_ENV]: toolServer.token } : {}),
       ...(engine.cli === "claude" ? { ENABLE_TOOL_SEARCH: claudeCodeToolSearch(toolNames.length) } : {}),
+      // a remote computer runs as root: Claude Code refuses bypassPermissions there unless it is told
+      // it is in a sandbox (as the claude-code harness does, src/harness/credentials.ts)
+      ...(engine.cli === "claude" && o.machine ? { IS_SANDBOX: "1" } : {}),
       ...(o.env ?? {}),
     };
     const launch: CliLauncher = o.launch ?? (async (l) => {

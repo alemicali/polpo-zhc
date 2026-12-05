@@ -76,7 +76,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useTask, useTasks, useProcesses, useTaskActivity, useTaskDirections, useAssessmentProgress, useAgents, useMissions, useEngines } from "@polpo-ai/react";
+import { useTask, useTasks, useTasksByIds, useProcesses, useTaskActivity, useTaskDirections, useAssessmentProgress, useAgents, useMissions, useEngines } from "@polpo-ai/react";
 import type { TaskStatus, DimensionScore, CheckResult, ReviewerResult, EvalDimension, AssessmentResult, AssessmentTrigger, AgentConfig, AgentProcess, RunActivityEntry, Task, TaskDirection, UseTaskDirectionsReturn } from "@polpo-ai/react";
 import { useAsyncAction, useConfig } from "@/hooks/use-polpo";
 import { AppliedRulesPanel } from "@/components/shared/applied-rules-panel";
@@ -849,7 +849,15 @@ export function TaskDetailPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { task, isLoading, error, updateTask, setEngineOverride, retryTask, killTask, pauseTask, resumeTask, reassessTask, queueTask } = useTask(taskId ?? "");
-  const { tasks: allTasks } = useTasks();
+  // The task's mission siblings (its dependents for the Kill dialog, most dependencies): a
+  // server-filtered page, never the whole list. A task without a mission sees what the store holds.
+  const { tasks: siblingTasks } = useTasks(task?.group ? { group: task.group } : undefined, { enabled: !!task?.group, limit: 500 });
+  // dependencies not among them (another mission's, or none's): fetched by id
+  const { tasks: depTasks } = useTasksByIds(task?.dependsOn ?? []);
+  const allTasks = useMemo(() => {
+    const extra = [...depTasks.values()].filter((d) => !siblingTasks.some((t) => t.id === d.id));
+    return extra.length > 0 ? [...siblingTasks, ...extra] : siblingTasks;
+  }, [siblingTasks, depTasks]);
   const { processes } = useProcesses();
   const { agents } = useAgents();
   const { engines } = useEngines();

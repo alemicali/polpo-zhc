@@ -24,6 +24,26 @@ interface Entry {
 
 const DAY = 86_400_000;
 
+/**
+ * A document's distinct words per field, kept as long as the document object lives: sources that
+ * hand back the same object for an unchanged document (tasks, missions) are not tokenized again
+ * at each refresh, which with thousands of documents was most of the cost of rebuilding the index.
+ */
+const tokenCache = new WeakMap<object, { title: string[]; sub: string[]; body: string[] }>();
+
+function tokensOf(d: { title: string; subtitle?: string; keywords?: string; body?: string }): { title: string[]; sub: string[]; body: string[] } {
+  let t = tokenCache.get(d);
+  if (!t) {
+    t = {
+      title: [...new Set(words(d.title))],
+      sub: [...new Set(words(`${d.subtitle ?? ""} ${d.keywords ?? ""}`))],
+      body: d.body ? [...new Set(words(d.body))] : [],
+    };
+    tokenCache.set(d, t);
+  }
+  return t;
+}
+
 export class DocIndex<D extends { title: string; subtitle?: string; keywords?: string; body?: string; updatedAt?: string }> {
   private readonly titles: string[];
   private readonly updated: number[];
@@ -33,14 +53,15 @@ export class DocIndex<D extends { title: string; subtitle?: string; keywords?: s
     this.titles = docs.map((d) => fold(d.title).replace(/\s+/g, " ").trim());
     this.updated = docs.map((d) => (d.updatedAt ? Date.parse(d.updatedAt) || 0 : 0));
     docs.forEach((d, i) => {
-      this.add(words(d.title), i, "title");
-      this.add(words(`${d.subtitle ?? ""} ${d.keywords ?? ""}`), i, "sub");
-      if (d.body) this.add(words(d.body), i, "body");
+      const t = tokensOf(d);
+      this.add(t.title, i, "title");
+      this.add(t.sub, i, "sub");
+      this.add(t.body, i, "body");
     });
   }
 
-  private add(list: string[], i: number, field: "title" | "sub" | "body"): void {
-    for (const w of new Set(list)) {
+  private add(list: readonly string[], i: number, field: "title" | "sub" | "body"): void {
+    for (const w of list) {
       let e = this.vocab.get(w);
       if (!e) this.vocab.set(w, (e = { stem: stem(w), title: [], sub: [], body: [] }));
       e[field].push(i);

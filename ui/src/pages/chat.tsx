@@ -138,7 +138,7 @@ import { useBackgroundWaits } from "@/hooks/use-background-waits";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelWithEngine, EngineMark } from "@/components/shared/model-with-engine";
 import { useAgents, useEvents, useSkills, usePolpo } from "@polpo-ai/react";
-import type { AgentConfig, Mission, PlaybookInfo, SkillWithAssignment, Task } from "@polpo-ai/react";
+import type { AgentConfig, Mission, PlaybookInfo, SkillWithAssignment, TaskSlim } from "@polpo-ai/react";
 import { cn } from "@/lib/utils";
 import { config } from "@/lib/config";
 import { useOrchestratorName } from "@/lib/orchestrator-name";
@@ -1935,8 +1935,11 @@ type AgentStarterSuggestion = string | {
   description?: string;
 };
 
+/** Tasks offered to @-mention: the most recently updated ones. */
+const MENTION_TASKS_LIMIT = 200;
+
 interface LazyMentionData {
-  tasks: Task[];
+  tasks: TaskSlim[];
   missions: Mission[];
   skills: SkillWithAssignment[];
   playbooks: PlaybookInfo[];
@@ -3040,7 +3043,8 @@ function ChatInput({ embedded = false }: { embedded?: boolean } = {}) {
       if (trigger === "@") {
         const base = config.baseUrl || "";
         const [tasks, missions, filesJson] = await Promise.all([
-          client.getTasks(),
+          // the most recently updated tasks (slim), never the whole list
+          client.getTasksPage({ limit: MENTION_TASKS_LIMIT, slim: true }).then((page) => page.tasks as TaskSlim[]),
           client.getMissions(),
           fetch(`${base}/api/v1/files/search?limit=200`)
             .then((r) => r.json())

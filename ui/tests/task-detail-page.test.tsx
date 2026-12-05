@@ -30,6 +30,7 @@ vi.mock("@polpo-ai/react", async (importOriginal) => {
       return { task: store.task, isLoading: false, error: null, updateTask: noop, retryTask: noop, killTask: noop, reassessTask: noop, queueTask: noop };
     },
     useTasks: () => ({ tasks: [{ id: "dep1", title: "Set up the repo", status: "done" }] }),
+    useTasksByIds: () => ({ tasks: new Map(), isLoading: false }),
     useProcesses: () => { useVersion(); return { processes: store.process ? [store.process] : [] }; },
     useAgents: () => ({ agents: [{ name: "coder", identity: { displayName: "Cody" } }] }),
     useAssessmentProgress: () => ({ progress: [], isAssessing: false, checks: [] }),
