@@ -15,6 +15,7 @@ import {
   useProcesses,
   useSkills,
   useTasks,
+  useTaskFacets,
   useVaultEntries,
 } from "@polpo-ai/react";
 import type {
@@ -26,11 +27,15 @@ import type {
 import { taskStatusOrder } from "@/lib/agent-meta";
 import { categoryEnabled, toolCategories } from "@/lib/agent-meta";
 import { isNotReached } from "@/lib/task-not-reached";
+import { ranByStatus } from "@/lib/task-facets";
 import { useAsyncAction } from "@/hooks/use-polpo";
 import { AgentDetailContext } from "./agent-detail-context";
 import type { AgentDetailContextValue, TaskStats } from "./agent-detail-context";
 
 // ── Provider ──
+
+/** The agent's newest tasks loaded (lists, performance, profiles): the server's page cap. */
+const AGENT_TASKS_LIMIT = 500;
 
 export function AgentDetailProvider({ children }: { children: React.ReactNode }) {
   const { name } = useParams<{ name: string }>();
@@ -42,7 +47,9 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
   const { processes, refetch: refetchProcesses } = useProcesses();
   const { skills: allSkills, refetch: refetchSkills } = useSkills();
   const { entries: vaultEntries, refetch: refetchVault } = useVaultEntries(agentName);
-  const { tasks: agentTasks, isLoading: tasksLoading, refetch: refetchTasks } = useTasks({ assignTo: agentName });
+  // the agent's newest tasks (a bounded page, live), and its counts from the server's aggregates
+  const { tasks: agentTasks, isLoading: tasksLoading, refetch: refetchTasks } = useTasks({ assignTo: agentName }, { limit: AGENT_TASKS_LIMIT });
+  const { counts: agentCounts, refresh: refreshCounts } = useTaskFacets({ assignTo: agentName });
 
   const [refetch, isRefreshing] = useAsyncAction(async () => {
     await Promise.all([
@@ -52,6 +59,7 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
       refetchSkills(),
       refetchVault(),
       refetchTasks(),
+      refreshCounts(),
     ]);
   });
 
@@ -79,14 +87,18 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
 
   // Task stats
   const taskStats = useMemo<TaskStats>(() => {
+    // every task of the agent, counted by the server (the loaded page is only the newest ones)
+    const byStatus: Record<string, number> = agentCounts ? ranByStatus(agentCounts) : {};
+    if (!agentCounts) for (const t of agentTasks) if (!isNotReached(t)) byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
+    const n = (...statuses: string[]) => statuses.reduce((sum, st) => sum + (byStatus[st] ?? 0), 0);
     // a task a decision left out (done without running) is not work the agent did
-    const done = agentTasks.filter((t: Task) => t.status === "done" && !isNotReached(t)).length;
-    const failed = agentTasks.filter((t: Task) => t.status === "failed").length;
+    const done = n("done");
+    const failed = n("failed");
     // stopped on purpose: neither a success nor a failure (left out of the success rate)
-    const cancelled = agentTasks.filter((t: Task) => t.status === "cancelled").length;
-    const active = agentTasks.filter((t: Task) => t.status === "in_progress" || t.status === "review" || t.status === "assigned").length;
-    const pending = agentTasks.filter((t: Task) => t.status === "pending" || t.status === "awaiting_approval" || t.status === "draft").length;
-    const total = agentTasks.length;
+    const cancelled = n("cancelled");
+    const active = n("in_progress", "review", "assigned");
+    const pending = n("pending", "awaiting_approval", "draft");
+    const total = agentCounts?.total ?? agentTasks.length;
     const successRate = done + failed > 0 ? Math.round((done / (done + failed)) * 100) : null;
     const avgScoreAcc = agentTasks
       .filter((t: Task) => t.result?.assessment?.globalScore != null)
@@ -104,7 +116,7 @@ export function AgentDetailProvider({ children }: { children: React.ReactNode })
       successRate,
       avgScore: avgScoreAcc.count > 0 ? avgScoreAcc.sum / avgScoreAcc.count : null,
     };
-  }, [agentTasks]);
+  }, [agentTasks, agentCounts]);
 
   // Sorted tasks
   const sortedTasks = useMemo(() =>

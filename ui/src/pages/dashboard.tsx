@@ -35,8 +35,9 @@ import {
   Binary,
   CalendarDays,
 } from "lucide-react";
-import { useTasks, useMissions, useProcesses, useAgents } from "@polpo-ai/react";
-import type { Task, AgentProcess, PolpoStats } from "@polpo-ai/react";
+import { useTasks, useTaskFacets, useTasksInfinite, useTasksByIds, useMissions, useProcesses, useAgents } from "@polpo-ai/react";
+import type { Task, TaskSlim, TaskStatus, AgentProcess, PolpoStats } from "@polpo-ai/react";
+import { ranByStatus } from "@/lib/task-facets";
 import { cn } from "@/lib/utils";
 import { taskStatusStyles, taskPhaseStyles } from "@/lib/status-tokens";
 import { isNotReached } from "@/lib/task-not-reached";
@@ -320,7 +321,15 @@ const PROGRESS_GROUPS = ["done", "failed", "cancelled", "running", "waiting"] as
 /** The donut's segments and legend, as the dashboard's status groups (its "Queued" is the Tasks page's). */
 const PROGRESS_GROUP_OF = { done: "done", failed: "failed", cancelled: "cancelled", running: "running", queued: "waiting" } as const satisfies Record<keyof typeof STATUS_COLORS, DashboardStatusGroup>;
 
-const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, cutoff }: { tasks: Task[]; range: TokenUsageRange; now: number; cutoff: number }) {
+const TaskProgress = memo(function TaskProgress({ byStatus, tasks: allTasks, range, now, cutoff }: {
+  /** Tasks per status in the window, the ones a decision left out not counted (ranByStatus). */
+  byStatus: Record<string, number>;
+  /** The window's tasks loaded for the throughput strip (the newest ones: a bounded sample). */
+  tasks: Task[];
+  range: TokenUsageRange;
+  now: number;
+  cutoff: number;
+}) {
   const navigate = useNavigate();
   const hrefOf = useCallback(
     (key: keyof typeof PROGRESS_GROUP_OF) => dashboardTasksHref(DASHBOARD_STATUS_GROUPS[PROGRESS_GROUP_OF[key]], range, cutoff),
@@ -328,17 +337,16 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, c
   );
   // tasks a decision left out (done without running) are neither done nor work to do
   const tasks = useMemo(() => allTasks.filter((t) => !isNotReached(t)), [allTasks]);
-  const total = tasks.length;
-  // Single-pass count reduction instead of 4 separate .filter() calls
+  const total = useMemo(() => Object.values(byStatus).reduce((a, b) => a + b, 0), [byStatus]);
   const counts = useMemo(() => {
     const c = { done: 0, failed: 0, cancelled: 0, running: 0, queued: 0 };
-    for (const t of tasks) {
-      const group = dashboardGroupOf(t.status, PROGRESS_GROUPS);
-      if (group === "waiting") c.queued++;
-      else if (group) c[group]++;
+    for (const [status, n] of Object.entries(byStatus)) {
+      const group = dashboardGroupOf(status as TaskStatus, PROGRESS_GROUPS);
+      if (group === "waiting") c.queued += n;
+      else if (group) c[group] += n;
     }
     return c;
-  }, [tasks]);
+  }, [byStatus]);
   // cancelled tasks were stopped on purpose: not work left to do, and not failures (success rate)
   const toComplete = total - counts.cancelled;
   const completionRate = toComplete > 0 ? Math.round((counts.done / toComplete) * 100) : 0;
@@ -460,7 +468,7 @@ const TaskProgress = memo(function TaskProgress({ tasks: allTasks, range, now, c
         </div>
 
         {/* ── Vital signs strip ── */}
-        <VitalSignsStrip tasks={tasks} range={range} now={now} doneHref={hrefOf("done")} />
+        <VitalSignsStrip tasks={tasks} completed={counts.done} range={range} now={now} doneHref={hrefOf("done")} />
       </CardContent>
     </Card>
   );
@@ -498,7 +506,14 @@ function Sparkline({ data, height = 30 }: { data: number[]; height?: number }) {
   );
 }
 
-const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, range, now, doneHref }: { tasks: Task[]; range: TokenUsageRange; now: number; doneHref: string }) {
+const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, completed: completedTotal, range, now, doneHref }: {
+  tasks: Task[];
+  /** Every task completed in the window (the server's count): `tasks` may be only the newest ones. */
+  completed?: number;
+  range: TokenUsageRange;
+  now: number;
+  doneHref: string;
+}) {
   const stats = useMemo(() => {
     const start = range === "all"
       ? Math.min(...tasks.map((task) => Date.parse(task.updatedAt)).filter(Number.isFinite), now)
@@ -541,12 +556,12 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, range, now, doneH
 
     return {
       buckets,
-      completed,
+      completed: completedTotal ?? completed,
       averageScore: scores.length > 0 ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null,
       firstPassRate: doneOrFailed > 0 ? (firstPass / doneOrFailed) * 100 : null,
       medianDuration,
     };
-  }, [now, range, tasks]);
+  }, [now, range, tasks, completedTotal]);
 
   const period = dashboardRangeLabel(range).toLocaleLowerCase();
 
@@ -843,7 +858,7 @@ export const RecentTasks = memo(function RecentTasks({ tasks, agents = [] }: { t
                     )}
                     {task.retries > 0 && (
                       <span className="text-micro text-muted-foreground">
-                        retry {task.retries}/{task.maxRetries}
+                        retry {task.retries}{task.maxRetries != null ? `/${task.maxRetries}` : ""}
                       </span>
                     )}
                   </div>
@@ -859,8 +874,19 @@ export const RecentTasks = memo(function RecentTasks({ tasks, agents = [] }: { t
 
 // ── Main ──
 
+/** The newest tasks of the window loaded in full (Recent Activity shows the first ones). */
+const DASHBOARD_RECENT_LIMIT = 20;
+/** The window's tasks loaded (slim) for the throughput strip: the newest ones, bounded. */
+const DASHBOARD_SAMPLE_LIMIT = 500;
+
+/** The same from loaded tasks (while the aggregates are not there). */
+function ranByStatusOfTasks(tasks: readonly Task[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of tasks) if (!isNotReached(t)) out[t.status] = (out[t.status] ?? 0) + 1;
+  return out;
+}
+
 export function DashboardPage() {
-  const { tasks, isLoading: tasksLoading } = useTasks();
   const { missions } = useMissions();
   const { processes } = useProcesses();
   const { agents } = useAgents();
@@ -869,10 +895,28 @@ export function DashboardPage() {
   // The window every number is computed on: updated at or after the cutoff. The links carry the
   // same cutoff (lib/dashboard-links), so the Tasks and Missions pages count the same.
   const cutoff = useMemo(() => dashboardRangeStart(range, new Date(rangeNow)), [range, rangeNow]);
-  const filteredTasks = useMemo(
-    () => tasks.filter((task) => range === "all" || Date.parse(task.updatedAt) >= cutoff),
-    [range, cutoff, tasks],
-  );
+  const since = range === "all" ? undefined : new Date(cutoff).toISOString();
+  // Never the whole task list (thousands of ~10 KB tasks): the numbers are the server's aggregates
+  // of the window, the rows its newest tasks — full ones from the live store (SSE adds new ones),
+  // slim ones for the throughput strip — and the running agents' tasks by id.
+  const { counts: taskCounts, isLoading: countsLoading } = useTaskFacets({ updatedSince: since });
+  const { tasks: recentTasks, isLoading: recentLoading } = useTasks(undefined, { updatedSince: since, limit: DASHBOARD_RECENT_LIMIT });
+  const { tasks: sampleTasks } = useTasksInfinite<TaskSlim>({ updatedSince: since, slim: true, limit: DASHBOARD_SAMPLE_LIMIT, counts: false });
+  const { tasks: processTasks } = useTasksByIds(useMemo(() => processes.map((p) => p.taskId), [processes]));
+  const filteredTasks = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Task[] = [];
+    // the store's (full, live) copy first, then the slim rows it does not hold
+    for (const t of [...recentTasks, ...(sampleTasks as unknown as Task[])]) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      if (range === "all" || Date.parse(t.updatedAt) >= cutoff) out.push(t);
+    }
+    return out;
+  }, [recentTasks, sampleTasks, range, cutoff]);
+  const activeTasks = useMemo(() => [...processTasks.values(), ...filteredTasks], [processTasks, filteredTasks]);
+  const byStatus = useMemo(() => (taskCounts ? ranByStatus(taskCounts) : ranByStatusOfTasks(filteredTasks)), [taskCounts, filteredTasks]);
+  const taskTotal = taskCounts?.total ?? filteredTasks.length;
   const filteredMissions = useMemo(
     () => missions.filter((mission) => range === "all" || Date.parse(mission.updatedAt) >= cutoff),
     [missions, range, cutoff],
@@ -882,17 +926,18 @@ export function DashboardPage() {
     let active = 0, done = 0, failed = 0, cancelled = 0;
     const nextStats: DashboardStats = { pending: 0, queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 };
     for (const mission of filteredMissions) if (mission.status === "active") active++;
-    for (const task of filteredTasks) {
-      if (isNotReached(task)) continue; // a decision left it out: not done, not to do
-      const group = dashboardGroupOf(task.status, TICKER_GROUPS) ?? "pending";
-      nextStats[group]++;
-      if (group === "done") done++;
-      else if (group === "failed") failed++;
-      else if (group === "cancelled") cancelled++;
+    // the ones a decision left out are not in byStatus: not done, not to do
+    for (const [status, n] of Object.entries(byStatus)) {
+      const group = dashboardGroupOf(status as TaskStatus, TICKER_GROUPS) ?? "pending";
+      nextStats[group] += n;
+      if (group === "done") done += n;
+      else if (group === "failed") failed += n;
+      else if (group === "cancelled") cancelled += n;
     }
     return { activeMissions: active, doneCount: done, failedCount: failed, cancelledCount: cancelled, stats: nextStats };
-  }, [filteredMissions, filteredTasks]);
+  }, [filteredMissions, byStatus]);
 
+  const tasksLoading = !taskCounts && filteredTasks.length === 0 && (countsLoading || recentLoading);
   if (tasksLoading) {
     return (
       <div className="flex items-center justify-center h-full">
@@ -912,10 +957,10 @@ export function DashboardPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 lg:gap-4">
         <StatCard
           title="Tasks"
-          value={filteredTasks.length}
+          value={taskTotal}
           icon={ListChecks}
           description={`${doneCount} completed, ${failedCount} failed${cancelledCount > 0 ? `, ${cancelledCount} cancelled` : ""} · ${dashboardRangeLabel(range).toLocaleLowerCase()}`}
-          link={{ to: dashboardTasksHref("all", range, cutoff), label: dashboardTasksLabel(filteredTasks.length, "all", range), testId: "stat-tasks" }}
+          link={{ to: dashboardTasksHref("all", range, cutoff), label: dashboardTasksLabel(taskTotal, "all", range), testId: "stat-tasks" }}
         />
         <StatCard
           title="Active Missions"
@@ -960,11 +1005,11 @@ export function DashboardPage() {
           12-col grid lets us narrow TaskProgress a touch (7/12 ≈ 58%) so
           Recent Activity gets a more comfortable column. */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <TaskProgress tasks={filteredTasks} range={range} now={rangeNow} cutoff={cutoff} />
+        <TaskProgress byStatus={byStatus} tasks={filteredTasks} range={range} now={rangeNow} cutoff={cutoff} />
         <RecentTasks tasks={filteredTasks} agents={agents} />
       </div>
 
-      <ActiveAgents processes={processes} agents={agents} tasks={tasks} />
+      <ActiveAgents processes={processes} agents={agents} tasks={activeTasks} />
     </PageScroll>
   );
 }

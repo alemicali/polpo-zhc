@@ -14,14 +14,33 @@ const data = vi.hoisted(() => ({
   tasks: [] as unknown[],
   missions: [] as unknown[],
   processes: [] as unknown[],
+  facetQueries: [] as (string | undefined)[],
 }));
 
-vi.mock("@polpo-ai/react", () => ({
-  useTasks: () => ({ tasks: data.tasks, isLoading: false }),
-  useMissions: () => ({ missions: data.missions }),
-  useProcesses: () => ({ processes: data.processes }),
-  useAgents: () => ({ agents: [] }),
-}));
+// The dashboard never loads every task: its numbers are the server's aggregates of the window
+// (useTaskFacets, mocked here as the server computes them), its rows the window's newest tasks.
+vi.mock("@polpo-ai/react", () => {
+  type T = { status: string; updatedAt: string; result?: { skipped?: unknown } };
+  const inWindow = (since?: string) => (data.tasks as T[]).filter((t) => !since || Date.parse(t.updatedAt) >= Date.parse(since));
+  const facetsOf = (tasks: T[]) => {
+    const byStatus: Record<string, number> = {};
+    for (const t of tasks) byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
+    const notReached = tasks.filter((t) => t.status === "done" && t.result?.skipped).length;
+    return { total: tasks.length, byStatus, notReached, byGroup: {}, byAssignTo: {}, buckets: [] };
+  };
+  return {
+    useTasks: (_filter?: unknown, opts?: { updatedSince?: string }) => ({ tasks: inWindow(opts?.updatedSince), isLoading: false }),
+    useTasksInfinite: (opts?: { updatedSince?: string }) => ({ tasks: inWindow(opts?.updatedSince), isLoading: false }),
+    useTaskFacets: (opts?: { updatedSince?: string }) => {
+      data.facetQueries.push(opts?.updatedSince);
+      return { counts: facetsOf(inWindow(opts?.updatedSince)), isLoading: false };
+    },
+    useTasksByIds: () => ({ tasks: new Map(), isLoading: false }),
+    useMissions: () => ({ missions: data.missions }),
+    useProcesses: () => ({ processes: data.processes }),
+    useAgents: () => ({ agents: [] }),
+  };
+});
 vi.mock("@/hooks/use-token-usage", () => ({ useTokenUsage: () => ({ usage: null, loading: false }) }));
 
 import { DashboardPage } from "../src/pages/dashboard";
@@ -88,6 +107,7 @@ afterEach(() => {
   data.tasks = [];
   data.missions = [];
   data.processes = [];
+  data.facetQueries = [];
 });
 
 describe("dashboard link helpers", () => {
@@ -227,6 +247,15 @@ describe("DashboardPage numbers", () => {
     expect(hrefOf("progress-legend-queued").searchParams.get("status")).toBe("pending,assigned");
     expect(screen.getByTestId("progress-legend-queued").textContent).toContain("2");
     expect(hrefOf("throughput-link").searchParams.get("status")).toBe("done");
+  });
+
+  test("the numbers are the server's aggregates of the window (no full task list)", () => {
+    renderDashboard();
+    const midnight = new Date(NOW);
+    midnight.setHours(0, 0, 0, 0);
+    expect(data.facetQueries.at(-1)).toBe(midnight.toISOString());
+    fireEvent.click(screen.getByRole("radio", { name: /7d/i }));
+    expect(data.facetQueries.at(-1)).toBe(new Date(NOW.getTime() - 7 * 86_400_000).toISOString());
   });
 
   test("a different period moves every link's window", () => {

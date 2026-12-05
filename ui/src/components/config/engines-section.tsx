@@ -35,8 +35,8 @@ import {
   Server, Settings2, Star, Trash2, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useEngineHistory, useEngines, useSubscriptionUsage, useTasks } from "@polpo-ai/react";
-import type { EngineHarness, EngineProfile, GatewayView, ModelGateway, ProfileView, UsageAccount } from "@polpo-ai/react";
+import { useEngineHistory, useEngines, useSubscriptionUsage, useTasks, useTasksInfinite } from "@polpo-ai/react";
+import type { TaskSlim, EngineHarness, EngineProfile, GatewayView, ModelGateway, ProfileView, UsageAccount } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -486,7 +486,14 @@ function EngineHistory() {
 
 export function EnginesSection() {
   const { engines, isLoading, error, refetch, saveProfile, deleteProfile, saveGateway, deleteGateway, setDefaultProfile, setProfileEnabled } = useEngines();
-  const { tasks } = useTasks();
+  // Rate-limit waits are on pending tasks only: their slim rows (bounded page), plus the live
+  // store's pending ones (SSE moves a task back to pending when it hits a limit). Never every task.
+  const { tasks: pendingRows } = useTasksInfinite<TaskSlim>({ status: "pending", slim: true, limit: 500, counts: false });
+  const { tasks: livePending } = useTasks({ status: "pending" }, { enabled: false });
+  const tasks = useMemo(() => {
+    const live = new Set(livePending.map((t) => t.id));
+    return [...livePending, ...pendingRows.filter((t) => !live.has(t.id))];
+  }, [livePending, pendingRows]);
   const { accounts: usageAccounts } = useSubscriptionUsage();
   const usageOfProfile = (id: string) => usageAccounts.find((a) => a.profiles.includes(id));
   const [computers, setComputers] = useState<string[]>([]);

@@ -171,6 +171,9 @@ function eventSummary(data: unknown): { text: string; url: string; agent?: strin
 const NOISY_EVENT = /(delta|stream|progress|heartbeat|token|typing|presence|log$|:output|activity)/i;
 
 export function buildSearchSources(deps: SearchSourceDeps): SearchSource[] {
+  // documents of unchanged tasks / missions are reused between refreshes (the index keeps their words)
+  const taskDocs = new Map<string, { key: unknown[]; doc: SearchDoc }>();
+  const missionDocs = new Map<string, { key: unknown[]; doc: SearchDoc }>();
   // the chats' list, shared by the title source and the message query
   let sessionList: { at: number; sessions: Session[] } | undefined;
   const sessionsNow = async (): Promise<Session[]> => {
@@ -271,7 +274,7 @@ export function buildSearchSources(deps: SearchSourceDeps): SearchSource[] {
     {
       type: "task",
       ttlMs: 10_000,
-      docs: async () => (await deps.tasks()).map((t) => ({
+      docs: async () => reuseDocs(taskDocs, await deps.tasks(), (t) => [t.title, t.description, t.status, t.assignTo, t.group, t.missionId, t.updatedAt, t.createdAt], (t) => ({
         type: "task" as const, id: t.id, title: t.title || t.id, subtitle: [t.assignTo, t.group].filter(Boolean).join(" · ") || undefined,
         keywords: t.id, body: clip(t.description, 3000) || undefined, url: `/tasks/${enc(t.id)}`, updatedAt: t.updatedAt ?? t.createdAt,
         meta: { status: t.status, agent: t.assignTo ?? null, ...(t.missionId ? { missionId: t.missionId } : {}), ...(t.group ? { group: t.group } : {}) },
@@ -280,7 +283,7 @@ export function buildSearchSources(deps: SearchSourceDeps): SearchSource[] {
     {
       type: "mission",
       ttlMs: 10_000,
-      docs: async () => (await deps.missions()).map((m) => ({
+      docs: async () => reuseDocs(missionDocs, await deps.missions(), (m) => [m.name, m.prompt, m.data, m.status, m.updatedAt, m.createdAt], (m) => ({
         type: "mission" as const, id: m.id, title: m.name || m.id, keywords: m.id,
         body: clip(`${m.prompt ?? ""} ${plainText(clip(m.data, 6000))}`, 4000).trim() || undefined,
         url: `/missions/${enc(m.id)}`, updatedAt: m.updatedAt ?? m.createdAt, meta: { status: m.status },
@@ -485,4 +488,24 @@ export function buildSearchSources(deps: SearchSourceDeps): SearchSource[] {
     },
   ];
   return sources;
+}
+
+/**
+ * Documents for `items`, reusing the previous document of an item whose fields (`key`) are all
+ * the same (===) as last time; entries of items that are gone are dropped. Same documents as
+ * building them all again, without rebuilding (and re-indexing) the unchanged ones.
+ */
+function reuseDocs<T extends { id: string }>(cache: Map<string, { key: unknown[]; doc: SearchDoc }>, items: readonly T[], key: (item: T) => unknown[], build: (item: T) => SearchDoc): SearchDoc[] {
+  const seen = new Set<string>();
+  const docs = items.map((item) => {
+    seen.add(item.id);
+    const k = key(item);
+    const hit = cache.get(item.id);
+    if (hit && hit.key.length === k.length && hit.key.every((v, i) => v === k[i])) return hit.doc;
+    const doc = build(item);
+    cache.set(item.id, { key: k, doc });
+    return doc;
+  });
+  if (cache.size > seen.size) for (const id of cache.keys()) if (!seen.has(id)) cache.delete(id);
+  return docs;
 }

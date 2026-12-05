@@ -3,6 +3,7 @@ export type { StoreState, PolpoStats, AssessmentProgressEntry, AssessmentCheckSt
 export { reduceEvent } from "./event-reducer.js";
 export {
   selectTasks,
+  taskMatchesFilter,
   selectTask,
   selectMissions,
   selectMission,

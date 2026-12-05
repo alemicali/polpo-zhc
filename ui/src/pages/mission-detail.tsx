@@ -2514,11 +2514,15 @@ function MissionAppliedRules({ mission }: { mission: Mission }) {
  * Standalone page wrapper — fetches mission state via API and renders
  * the shared MissionDetailView with full action handlers.
  */
+/** A mission's tasks fetched at once: the server's page cap (a mission rarely has more). */
+const MISSION_TASKS_LIMIT = 500;
+
 export function MissionDetailPage() {
   const { missionId } = useParams<{ missionId: string }>();
   const navigate = useNavigate();
   const { mission, report, isLoading, error, executeMission, resumeMission, abortMission, updateTask: updateMissionTask } = useMission(missionId ?? "");
-  const { tasks: allTasks } = useTasks();
+  // this mission's tasks only (a server-filtered page, kept live by SSE), never the whole list
+  const { tasks: allTasks } = useTasks(mission ? { group: mission.name } : undefined, { enabled: !!mission, limit: MISSION_TASKS_LIMIT });
   const { schedules } = useSchedules();
   const { activeDelays: liveDelays } = useActiveDelays();
   const { engines } = useEngines();

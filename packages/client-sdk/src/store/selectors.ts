@@ -22,6 +22,19 @@ const taskCacheByFilter = new Map<string, TaskCacheEntry>();
 // Limit cache size to prevent unbounded growth
 const MAX_TASK_CACHE_ENTRIES = 8;
 
+/** Does a task match a store filter (every field set must match)? */
+export function taskMatchesFilter(t: Task, filter: TaskFilter | undefined): boolean {
+  if (!filter) return true;
+  if (filter.status) {
+    const statuses = Array.isArray(filter.status) ? filter.status : [filter.status];
+    if (!statuses.includes(t.status)) return false;
+  }
+  if (filter.group && t.group !== filter.group) return false;
+  if (filter.missionId && t.missionId !== filter.missionId) return false;
+  if (filter.assignTo && t.assignTo !== filter.assignTo) return false;
+  return true;
+}
+
 export function selectTasks(state: StoreState, filter?: TaskFilter): Task[] {
   const filterKey = JSON.stringify(filter ?? {});
   const cached = taskCacheByFilter.get(filterKey);
@@ -32,20 +45,7 @@ export function selectTasks(state: StoreState, filter?: TaskFilter): Task[] {
   }
 
   let tasks = Array.from(state.tasks.values());
-
-  if (filter?.status) {
-    const statuses = Array.isArray(filter.status) ? filter.status : [filter.status];
-    tasks = tasks.filter((t) => statuses.includes(t.status));
-  }
-  if (filter?.group) {
-    tasks = tasks.filter((t) => t.group === filter.group);
-  }
-  if (filter?.missionId) {
-    tasks = tasks.filter((t) => t.missionId === filter.missionId);
-  }
-  if (filter?.assignTo) {
-    tasks = tasks.filter((t) => t.assignTo === filter.assignTo);
-  }
+  if (filter) tasks = tasks.filter((t) => taskMatchesFilter(t, filter));
 
   // Default sort: most recently updated first
   tasks.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());

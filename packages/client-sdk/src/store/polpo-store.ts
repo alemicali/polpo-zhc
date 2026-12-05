@@ -77,6 +77,30 @@ export class PolpoStore {
     this.notify();
   }
 
+  /**
+   * Upsert tasks (a page, a catch-up after a reconnect) without dropping the others: the store
+   * holds tasks of several filtered views at once, so a filtered fetch must not empty it.
+   * `prune`: also remove the held tasks it matches that are not in `tasks` (the page was the
+   * complete set for that filter, so the others were deleted or moved out of it).
+   */
+  mergeTasks(tasks: Task[], opts: { prune?: (task: Task) => boolean } = {}): void {
+    const prev = this.state.tasks;
+    const incoming = new Set<string>();
+    let changed = false;
+    for (const t of tasks) {
+      incoming.add(t.id);
+      if (prev.get(t.id) !== t) changed = true;
+    }
+    const prune = opts.prune;
+    const stale = prune ? [...prev.values()].filter((t) => !incoming.has(t.id) && prune(t)) : [];
+    if (!changed && stale.length === 0) return;
+    const next = new Map(prev);
+    for (const t of tasks) next.set(t.id, t);
+    for (const t of stale) next.delete(t.id);
+    this.state = { ...this.state, tasks: next };
+    this.notify();
+  }
+
   setMissions(missions: Mission[]): void {
     const prev = this.state.missions;
     if (prev.size === missions.length && missions.every((m) => prev.get(m.id) === m)) {

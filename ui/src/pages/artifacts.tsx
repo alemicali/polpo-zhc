@@ -11,7 +11,7 @@ import {
   LayoutGrid, List, ListFilter, PanelRight, Search, Sparkles, X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useEvents, useMissions, useTasks } from "@polpo-ai/react";
+import { useEvents, useMissions, useTasksByIds } from "@polpo-ai/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -98,7 +98,8 @@ function ArtifactGallery() {
   const [sort, setSort] = useState<ArtifactSort>(DEFAULT_ARTIFACT_SORT);
   const [active, setActive] = useState(-1);
   const { events: [lastEvent] } = useEvents(["artifact:changed", "data-view:changed"], 1);
-  const { tasks } = useTasks();
+  // only the tasks the listed artifacts were made in, by id (titles for their origin)
+  const { tasks } = useTasksByIds(useMemo(() => (items ?? []).map((a) => a.taskId), [items]));
   const { missions } = useMissions();
 
   const load = useCallback(() => {
@@ -132,7 +133,7 @@ function ArtifactGallery() {
   };
 
   const info = useMemo(() => {
-    const taskTitle = new Map((tasks ?? []).map((t) => [t.id, t.title]));
+    const taskTitle = new Map([...tasks.values()].map((t) => [t.id, t.title]));
     const missionName = new Map((missions ?? []).map((m) => [m.id, m.name]));
     const rows = new Map<string, ArtifactRowInfo>((items ?? []).map((a) => [a.id, {
       author: artifactAuthor(a.createdBy, product),

@@ -333,7 +333,7 @@ export class DrizzleTaskStore implements TaskStore {
         }
       }
       if (partial.tasks !== undefined) {
-        this.cache.clear();
+        this.writeGen++; this.cache.clear();
         await db.delete(tasks);
         for (const t of partial.tasks) {
           await db.insert(tasks).values(this.taskToValues(t));
@@ -360,7 +360,9 @@ export class DrizzleTaskStore implements TaskStore {
       createdAt: now,
       updatedAt: now,
     };
+    this.writeGen++;
     await this.db.insert(this.schema.tasks).values(this.taskToValues(task));
+    this.writeGen++;
     return task;
   }
 
@@ -375,24 +377,48 @@ export class DrizzleTaskStore implements TaskStore {
     return sql`${this.schema.tasks.version} + 1`;
   }
 
+  /** The refresh of the cache in flight: concurrent callers share one heads query and one load. */
+  private refreshing: { gen: number; heads: Promise<Array<{ id: string; updatedAt: string; version: number }>> } | null = null;
+  /** Bumped by every write through this store: a refresh started before a write is not shared after it. */
+  private writeGen = 0;
+
+  /**
+   * Every task. Rows are cached by stamp (version + updatedAt) and only the changed ones are read
+   * again; concurrent calls share one refresh (a write made meanwhile starts a new one). Callers
+   * still get copies they may change freely, but the nested values (runs, outcomes, result, …) are
+   * copied only when a caller reads them: most callers read status, title or group, and copying
+   * every task in full per call held hundreds of MB per caller with thousands of tasks.
+   */
   async getAllTasks(): Promise<Task[]> {
+    if (!this.refreshing || this.refreshing.gen !== this.writeGen) {
+      const run = { gen: this.writeGen, heads: this.refreshCache() };
+      this.refreshing = run;
+      run.heads.finally(() => { if (this.refreshing === run) this.refreshing = null; }).catch(() => {});
+    }
+    const heads = await this.refreshing.heads;
+    return heads.flatMap((h) => {
+      const entry = this.cache.get(h.id);
+      // the stamp (version + updatedAt) lets the list routes validate without hashing the content
+      return entry ? [withTaskStamp(lazyCopy(entry.task), entry.stamp)] : [];
+    });
+  }
+
+  private async refreshCache(): Promise<Array<{ id: string; updatedAt: string; version: number }>> {
     const t = this.schema.tasks;
     const heads: Array<{ id: string; updatedAt: string; version: number }> = await this.db
       .select({ id: t.id, updatedAt: t.updatedAt, version: t.version }).from(t).orderBy(asc(t.createdAt));
     const stale = heads.filter((h) => this.cache.get(h.id)?.stamp !== stampOf(h)).map((h) => h.id);
     for (let i = 0; i < stale.length; i += 500) {
       const rows: any[] = await this.db.select().from(t).where(inArray(t.id, stale.slice(i, i + 500)));
-      for (const row of rows) this.cache.set(row.id, { stamp: stampOf(row), task: this.rowToTask(row) });
+      for (const row of rows) {
+        this.cache.set(row.id, { stamp: stampOf(row), task: this.rowToTask(row) });
+      }
     }
     if (this.cache.size > heads.length) {
       const present = new Set(heads.map((h) => h.id));
       for (const id of this.cache.keys()) if (!present.has(id)) this.cache.delete(id);
     }
-    return heads.flatMap((h) => {
-      const entry = this.cache.get(h.id);
-      // the stamp (version + updatedAt) lets the list routes validate without hashing the content
-      return entry ? [withTaskStamp(copyJson(entry.task), entry.stamp)] : [];
-    });
+    return heads;
   }
 
   /**
@@ -693,16 +719,18 @@ export class DrizzleTaskStore implements TaskStore {
     const merged = { ...existing, ...updates, updatedAt: now };
     const values = this.taskToValues(merged);
     delete values.id;
-    this.cache.delete(taskId);
+    this.writeGen++; this.cache.delete(taskId);
     await this.db.update(this.schema.tasks).set({ ...values, version: this.nextVersion() })
       .where(eq(this.schema.tasks.id, taskId));
+    this.writeGen++;
     return merged;
   }
 
   async removeTask(taskId: string): Promise<boolean> {
-    this.cache.delete(taskId);
+    this.writeGen++; this.cache.delete(taskId);
     const result = await this.db.delete(this.schema.tasks)
       .where(eq(this.schema.tasks.id, taskId));
+    this.writeGen++;
     return affectedRows(result) > 0;
   }
 
@@ -711,9 +739,10 @@ export class DrizzleTaskStore implements TaskStore {
     const toRemove = all.filter(filter);
     if (toRemove.length === 0) return 0;
     for (const t of toRemove) {
-      this.cache.delete(t.id);
+      this.writeGen++; this.cache.delete(t.id);
       await this.db.delete(this.schema.tasks)
         .where(eq(this.schema.tasks.id, t.id));
+      this.writeGen++;
     }
     return toRemove.length;
   }
@@ -734,9 +763,10 @@ export class DrizzleTaskStore implements TaskStore {
       updates.retries = task.retries + 1;
     }
 
-    this.cache.delete(taskId);
+    this.writeGen++; this.cache.delete(taskId);
     await this.db.update(this.schema.tasks).set({ ...updates, version: this.nextVersion() })
       .where(eq(this.schema.tasks.id, taskId));
+    this.writeGen++;
 
     return { ...task, status: newStatus, updatedAt: now, retries: (updates.retries as number) ?? task.retries };
   }
@@ -746,10 +776,11 @@ export class DrizzleTaskStore implements TaskStore {
     if (!task) throw new Error(`Task "${taskId}" not found`);
 
     const now = new Date().toISOString();
-    this.cache.delete(taskId);
+    this.writeGen++; this.cache.delete(taskId);
     await this.db.update(this.schema.tasks)
       .set({ status: newStatus, updatedAt: now, version: this.nextVersion() })
       .where(eq(this.schema.tasks.id, taskId));
+    this.writeGen++;
 
     return { ...task, status: newStatus, updatedAt: now };
   }
@@ -866,6 +897,28 @@ function copyJson<T>(value: T): T {
     return out as T;
   }
   return value;
+}
+
+/**
+ * A copy of a cached task whose object / array fields are copied on first read (or replaced on
+ * first write): the same result as copyJson(task) for any caller, without paying for the fields
+ * it never touches. Each such field is an enumerable accessor until then, so spreading,
+ * Object.keys and JSON.stringify see the same fields and values.
+ */
+function lazyCopy<T extends object>(source: T): T {
+  const out = {} as Record<string, unknown>;
+  for (const key of Object.keys(source)) {
+    const value = (source as Record<string, unknown>)[key];
+    if (!value || typeof value !== "object") { out[key] = value; continue; }
+    const settle = (v: unknown) => { Object.defineProperty(out, key, { value: v, writable: true, enumerable: true, configurable: true }); return v; };
+    Object.defineProperty(out, key, {
+      enumerable: true,
+      configurable: true,
+      get: () => settle(copyJson(value)),
+      set: (v: unknown) => { settle(v); },
+    });
+  }
+  return out as T;
 }
 
 /** Cache key of a task row. */

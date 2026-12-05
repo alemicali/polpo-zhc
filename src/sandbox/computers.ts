@@ -24,7 +24,7 @@
  * - Runtime state (status, remote id, last use, uptime as a rough cost signal) lives in
  *   .polpo/computers-state.json; the provider is the truth, the file a cache for the dashboard.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   COMPUTER_LABEL, computerBrokenMessage, computerEgressMode, computerEgressProblem, computerIdleStopMinutes, effectiveEgressFailurePolicy, isRemoteComputer, isUnrestorableSnapshotError, tailnetEgressFor,
@@ -358,12 +358,32 @@ export class ComputerManager {
 
   // ── State file ─────────────────────────────────────────────────────
 
+  /** The parsed state file, kept while the file is unchanged (inode, size, mtime). */
+  private readCache: { key: string; computers: Record<string, ComputerRuntime> } | undefined;
+
+  /**
+   * Every computer's runtime. The file is parsed again only when it changed: listing the computers
+   * reads it once per computer, and re-parsing it each time (hundreds of KB with snapshots and
+   * activity) cost tens of MB per list. The map is a fresh copy; the runtimes in it are shared
+   * and read-only (changes go through update(), which writes a new file).
+   */
   read(): Record<string, ComputerRuntime> {
-    if (!existsSync(this.file)) return {};
+    let key: string;
+    try {
+      const st = statSync(this.file);
+      key = `${st.ino}:${st.size}:${st.mtimeMs}`;
+    } catch {
+      this.readCache = undefined;
+      return {};
+    }
+    if (this.readCache?.key === key) return { ...this.readCache.computers };
     try {
       const data = JSON.parse(readFileSync(this.file, "utf8")) as StateFile;
-      return data?.computers && typeof data.computers === "object" ? data.computers : {};
+      const computers = data?.computers && typeof data.computers === "object" ? data.computers : {};
+      this.readCache = { key, computers };
+      return { ...computers };
     } catch {
+      this.readCache = undefined;
       return {};
     }
   }

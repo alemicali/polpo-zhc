@@ -5,6 +5,7 @@ import { EventSourceManager } from "@polpo-ai/sdk";
 import type { SSEEvent } from "@polpo-ai/sdk";
 import { PolpoStore } from "@polpo-ai/sdk";
 import { PolpoContext } from "./polpo-context.js";
+import { catchUpSince, catchUpTasks } from "./task-catch-up.js";
 
 export interface PolpoProviderProps {
   baseUrl: string;
@@ -45,6 +46,11 @@ export function PolpoProvider({
     let pendingEvents: SSEEvent[] = [];
     let batchScheduled = false;
     let hasConnected = false;
+    /** When the latest event was received: a reconnect catches up on tasks from there. */
+    let lastEventAt: string | undefined;
+    /** Client time the stream was last known up (fallback when no event carried a timestamp). */
+    let connectedUntil = Date.now();
+    let connected = false;
 
     const flushBatch = () => {
       if (pendingEvents.length > 0) {
@@ -58,6 +64,7 @@ export function PolpoProvider({
       // URL + auth headers (an API key goes in a header, never in the URL) + the client's fetch
       ...client.getEventsConnection(stableEventFilter),
       onEvent: (event) => {
+        if (event.timestamp && (!lastEventAt || event.timestamp > lastEventAt)) lastEventAt = event.timestamp;
         pendingEvents.push(event);
         if (!batchScheduled) {
           batchScheduled = true;
@@ -66,13 +73,17 @@ export function PolpoProvider({
       },
       onStatusChange: (status) => {
         store.setConnectionStatus(status);
+        if (connected && status !== "connected") connectedUntil = Date.now();
+        connected = status === "connected";
         if (status === "connected") {
           if (hasConnected) {
             // Re-fetch after reconnect to fill SSE gaps. On the first
             // connection the resource hooks already issue these requests;
             // repeating all four here doubled cold-start network traffic.
+            // Tasks: only those updated while the stream was down, merged into
+            // the store (the whole list is thousands of ~10 KB tasks).
             Promise.all([
-              client.getTasks().then((t) => store.setTasks(t)),
+              catchUpTasks(client, store, catchUpSince(lastEventAt, connectedUntil)),
               client.getMissions().then((m) => store.setMissions(m)),
               client.getAgents().then((a) => store.setAgents(a)),
               client.getProcesses().then((p) => store.setProcesses(p)),

@@ -204,6 +204,33 @@ describe.each(DIALECTS)("%s", (dialect) => {
       expect(all[1].title).toBe("B");
     });
 
+    it("getAllTasks: concurrent calls share one refresh, a write is always seen, callers get independent copies", async () => {
+      const task = await stores.taskStore.addTask({
+        title: "Shared", description: "d", assignTo: "claude", dependsOn: [], maxRetries: 2, expectations: [], metrics: [],
+        runs: [{ id: "r1" }] as any,
+      });
+      const [a, b] = await Promise.all([stores.taskStore.getAllTasks(), stores.taskStore.getAllTasks()]);
+      const ta = a.find((t) => t.id === task.id)!, tb = b.find((t) => t.id === task.id)!;
+      // each caller gets its own task object: top-level changes stay local
+      expect(ta).not.toBe(tb);
+      ta.title = "changed by a caller";
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.title).toBe("Shared");
+      // nested values are copied when read: a caller's change stays its own
+      expect(ta.runs).not.toBe(tb.runs);
+      (ta.runs as any[]).push({ id: "r2" });
+      expect(tb.runs).toEqual([{ id: "r1" }]);
+      expect({ ...tb }.runs).toEqual([{ id: "r1" }]);
+      expect(JSON.parse(JSON.stringify(tb)).runs).toEqual([{ id: "r1" }]);
+      tb.runs = [] as any;
+      expect(tb.runs).toEqual([]);
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.runs).toEqual([{ id: "r1" }]);
+      // a write made while a refresh is in flight is seen by the next call
+      const pending = stores.taskStore.getAllTasks();
+      await stores.taskStore.updateTask(task.id, { title: "After write" });
+      await pending;
+      expect((await stores.taskStore.getAllTasks()).find((t) => t.id === task.id)!.title).toBe("After write");
+    });
+
     it("updateTask merges fields", async () => {
       const task = await stores.taskStore.addTask({
         title: "Original", description: "desc", assignTo: "claude", dependsOn: [], maxRetries: 2, expectations: [], metrics: [],

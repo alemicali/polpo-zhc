@@ -63,7 +63,9 @@ vi.mock("@polpo-ai/react", () => {
         isLoading: false, error: null, refetch: async () => {},
       };
     },
-    useTasks: () => ({ tasks: state.tasks }),
+    // pending tasks only: slim rows from a bounded page, plus the live store's
+    useTasksInfinite: (opts: { status?: string }) => ({ tasks: opts.status === "pending" ? state.tasks : [] }),
+    useTasks: () => ({ tasks: [] }),
   };
 });
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
