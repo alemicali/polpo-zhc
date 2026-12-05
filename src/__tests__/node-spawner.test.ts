@@ -55,6 +55,24 @@ describe("NodeSpawner", () => {
     expect(args.slice(-2)).toEqual(["--config", configPath]);
   });
 
+  it("starts the runner with memory-lean V8 flags, replaceable through POLPO_RUNNER_NODE_FLAGS", async () => {
+    const { RUNNER_NODE_FLAGS } = await import("../adapters/node-spawner.js");
+    const spawner = new NodeSpawner({ polpoDir: dir, cwd: dir });
+    await spawner.spawn(config());
+    let args = (spawnMock.mock.calls[0] as unknown as [string, string[]])[1];
+    expect(args.slice(0, RUNNER_NODE_FLAGS.length)).toEqual(RUNNER_NODE_FLAGS);
+
+    vi.stubEnv("POLPO_RUNNER_NODE_FLAGS", "");
+    try {
+      spawnMock.mockClear();
+      await spawner.spawn(config());
+      args = (spawnMock.mock.calls[0] as unknown as [string, string[]])[1];
+      expect(args.some((a) => a.startsWith("--optimize") || a.startsWith("--max-semi"))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("starts itself with the runner command when there is no runner script (compiled binary)", async () => {
     runnerMissing.value = true;
     const spawner = new NodeSpawner({ polpoDir: dir, cwd: dir });

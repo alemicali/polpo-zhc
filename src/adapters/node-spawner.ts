@@ -15,6 +15,20 @@ import type { RunnerConfig } from "../core/types.js";
 import { RUNNER_COMMAND } from "../core/runner-command.js";
 import { killProcessTree } from "../sandbox/local-shell.js";
 
+/**
+ * V8 flags of a runner process (node runner.js, not a compiled binary). A runner mostly waits on the
+ * engine (often on a remote computer), so it trades a little speed for memory: with the defaults
+ * each one reserved ~40 MB of heap it never used (young generation and heap growth), and with one
+ * runner per running task that, not the work, filled the server. POLPO_RUNNER_NODE_FLAGS replaces
+ * them ("" for Node's defaults).
+ */
+export const RUNNER_NODE_FLAGS = ["--optimize-for-size", "--max-semi-space-size=1"];
+
+function runnerNodeFlags(env: NodeJS.ProcessEnv = process.env): string[] {
+  const own = env.POLPO_RUNNER_NODE_FLAGS;
+  return own === undefined ? RUNNER_NODE_FLAGS : own.split(/\s+/).filter(Boolean);
+}
+
 export class NodeSpawner implements Spawner {
   private polpoDir: string;
   private cwd: string;
@@ -55,10 +69,10 @@ export class NodeSpawner implements Spawner {
     } else if (useTs) {
       const tsxCli = join(baseDir, "../../node_modules/tsx/dist/cli.mjs");
       spawnArgs = existsSync(tsxCli)
-        ? [process.execPath, tsxCli, runnerPath, "--config", configPath]
-        : [process.execPath, runnerPath, "--config", configPath];
+        ? [process.execPath, ...runnerNodeFlags(), tsxCli, runnerPath, "--config", configPath]
+        : [process.execPath, ...runnerNodeFlags(), runnerPath, "--config", configPath];
     } else {
-      spawnArgs = [process.execPath, runnerPath, "--config", configPath];
+      spawnArgs = [process.execPath, ...runnerNodeFlags(), runnerPath, "--config", configPath];
     }
 
     // The runner's stderr goes to a file (crash reasons, library warnings); stdout is not used.
