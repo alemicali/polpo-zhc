@@ -84,9 +84,23 @@ function parseTaskTokenEvents(content: string): TaskTokenEvent[] {
   return events;
 }
 
+/** How many run logs are read at once (a project has thousands: all at once ran the server out of heap). */
+const LOG_READ_CONCURRENCY = 4;
+
+/** One scan per logs directory at a time: concurrent requests share it instead of each reading every log. */
+const inFlight = new Map<string, Promise<TaskTokenEvent[]>>();
+
 /** Read cumulative task activity logs as timestamped token deltas. */
-export async function readTaskTokenEvents(polpoDir: string): Promise<TaskTokenEvent[]> {
+export function readTaskTokenEvents(polpoDir: string): Promise<TaskTokenEvent[]> {
   const logsDir = join(polpoDir, "logs");
+  const running = inFlight.get(logsDir);
+  if (running) return running;
+  const scan = scanTaskTokenEvents(logsDir).finally(() => inFlight.delete(logsDir));
+  inFlight.set(logsDir, scan);
+  return scan;
+}
+
+async function scanTaskTokenEvents(logsDir: string): Promise<TaskTokenEvent[]> {
   let files: string[];
   try {
     files = (await readdir(logsDir)).filter((file) => file.startsWith("run-") && file.endsWith(".jsonl"));
@@ -101,15 +115,21 @@ export async function readTaskTokenEvents(polpoDir: string): Promise<TaskTokenEv
     if (!present.has(cachedFile)) cache.delete(cachedFile);
   }
 
-  await Promise.all(files.map(async (file) => {
-    const path = join(logsDir, file);
-    const metadata = await stat(path).catch(() => null);
-    if (!metadata) return;
-    const fingerprint = `${metadata.size}:${metadata.mtimeMs}`;
-    if (cache.get(file)?.fingerprint === fingerprint) return;
-    const content = await readFile(path, "utf8").catch(() => "");
-    cache.set(file, { fingerprint, events: parseTaskTokenEvents(content) });
-  }));
+  // a bounded pool: only a few logs' contents are in memory at a time
+  let next = 0;
+  const worker = async () => {
+    while (next < files.length) {
+      const file = files[next++]!;
+      const path = join(logsDir, file);
+      const metadata = await stat(path).catch(() => null);
+      if (!metadata) continue;
+      const fingerprint = `${metadata.size}:${metadata.mtimeMs}`;
+      if (cache.get(file)?.fingerprint === fingerprint) continue;
+      const content = await readFile(path, "utf8").catch(() => "");
+      cache.set(file, { fingerprint, events: parseTaskTokenEvents(content) });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LOG_READ_CONCURRENCY, files.length) }, worker));
 
   return [...cache.values()].flatMap((entry) => entry.events);
 }

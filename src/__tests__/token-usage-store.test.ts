@@ -26,6 +26,22 @@ describe("task token usage history", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  test("many logs and concurrent callers: one shared scan reads every log, a few at a time", async () => {
+    const root = await mkdtemp(join(tmpdir(), "polpo-token-history-"));
+    const logs = join(root, "logs");
+    await mkdir(logs, { recursive: true });
+    for (let i = 0; i < 40; i++) {
+      await writeFile(join(logs, `run-${i}.jsonl`), JSON.stringify({ ts: `2026-07-01T10:00:${String(i).padStart(2, "0")}.000Z`, event: "activity", data: { totalTokens: 10 } }) + "\n");
+    }
+    try {
+      const first = readTaskTokenEvents(root);
+      expect(readTaskTokenEvents(root)).toBe(first);
+      expect((await first).length).toBe(40);
+      expect((await readTaskTokenEvents(root)).length).toBe(40);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("GET /token-usage: range and taskId", () => {
