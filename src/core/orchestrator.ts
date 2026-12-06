@@ -19,7 +19,7 @@ import { FileRoomStore } from "../stores/file-room-store.js";
 import { FileConversationCheckStore } from "../stores/file-conversation-check-store.js";
 import { FileLeaseStore, FileScheduleStore, FileTaskWatcherStore } from "../stores/file-scheduling-store.js";
 import { botOrder, buildChatDirectory, chatTarget, resolveChat, type ChatBot, type ReachableChat } from "./chat-directory.js";
-import type { ConversationCheckTarget, OutputStorageChoice } from "@polpo-ai/core";
+import type { ConversationCheckTarget, OutputStorageChoice, TaskUpdateOptions } from "@polpo-ai/core";
 import type { SessionStore } from "./session-store.js";
 import { FileCodingSessionStore } from "../stores/file-coding-session-store.js";
 import type { CodingSessionStore } from "./coding-session-store.js";
@@ -833,8 +833,8 @@ export class Orchestrator extends TypedEmitter {
 
         // Field changes: one event per write, naming the fields (status goes through transition).
         if (prop === "updateTask") {
-          return async (taskId: string, updates: Partial<Task>) => {
-            const updated = await target.updateTask(taskId, updates);
+          return async (taskId: string, updates: Partial<Task>, opts?: TaskUpdateOptions) => {
+            const updated = await target.updateTask(taskId, updates, opts);
             orchestrator.emit("task:updated", { taskId, task: updated, fields: Object.keys(updates) });
             return updated;
           };

@@ -280,6 +280,17 @@ describe("REST, missions, playbooks, retries", () => {
     expect((await res.json()).data.engineOverride).toBeUndefined();
   });
 
+  test("the orchestrator's store forwards keepUpdatedAt (bookkeeping never marks a task as just updated)", async () => {
+    const res = await app.request(api("/tasks"), jsonReq("POST", { title: "Keep my date", description: "x", assignTo: "writer", draft: true }));
+    const id = (await res.json()).data.id;
+    const before = (await orchestrator.getStore().getTask(id))!.updatedAt;
+    await new Promise((r) => setTimeout(r, 20));
+    await orchestrator.getStore().updateTask(id, { outcomes: [] }, { keepUpdatedAt: true });
+    expect((await orchestrator.getStore().getTask(id))!.updatedAt).toBe(before);
+    await orchestrator.getStore().updateTask(id, { outcomes: [] });
+    expect((await orchestrator.getStore().getTask(id))!.updatedAt > before).toBe(true);
+  });
+
   test("a retry keeps the override", async () => {
     const res = await app.request(api("/tasks"), jsonReq("POST", { title: "Retry me", description: "x", assignTo: "writer", draft: true, engineOverride: { effort: "high" } }));
     const id = (await res.json()).data.id;
