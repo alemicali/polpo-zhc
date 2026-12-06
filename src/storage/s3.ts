@@ -79,7 +79,7 @@ export class S3Client {
   }
 
   /** Object metadata, or null when the object does not exist. */
-  async head(key: string): Promise<{ size: number; contentType?: string; lastModified?: string } | null> {
+  async head(key: string): Promise<{ size: number; contentType?: string; lastModified?: string; etag?: string } | null> {
     const response = await this.send("HEAD", key, {});
     response.body.resume();
     if (response.status === 404) return null;
@@ -88,6 +88,7 @@ export class S3Client {
       size: Number(response.headers["content-length"] ?? 0),
       contentType: header(response.headers["content-type"]),
       lastModified: header(response.headers["last-modified"]),
+      etag: header(response.headers.etag)?.replace(/"/g, ""),
     };
   }
 
@@ -109,8 +110,8 @@ export class S3Client {
     };
   }
 
-  /** Upload a buffer, or a stream of known length (single PUT: up to 5 GB). */
-  async put(key: string, body: Buffer | { stream: Readable; length: number }, contentType = "application/octet-stream"): Promise<void> {
+  /** Upload a buffer, or a stream of known length (single PUT: up to 5 GB). Resolves with the object's ETag. */
+  async put(key: string, body: Buffer | { stream: Readable; length: number }, contentType = "application/octet-stream"): Promise<{ etag?: string }> {
     const response = Buffer.isBuffer(body)
       ? await this.send("PUT", key, {
         headers: { "content-type": contentType, "content-length": String(body.length) },
@@ -124,6 +125,7 @@ export class S3Client {
       });
     if (response.status >= 300) throw await errorFrom(response, `PUT ${key}`);
     response.body.resume();
+    return { etag: header(response.headers.etag)?.replace(/"/g, "") };
   }
 
   async delete(key: string): Promise<void> {

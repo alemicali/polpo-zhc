@@ -106,6 +106,7 @@ import { HarnessesSection } from "@/components/config/harnesses-section";
 import { EnginesSection } from "@/components/config/engines-section";
 import { DecisionsSection } from "@/components/config/decisions-section";
 import { MediaSection } from "@/components/config/media-section";
+import { OutputsSection } from "@/components/config/outputs-section";
 import { ComputerWebhooksSection } from "@/components/config/computer-webhooks-section";
 import { SectionHeader } from "@/components/shared/section-header";
 import { ChannelsSection } from "@/components/channels/channels-section";
@@ -1761,6 +1762,7 @@ export function ConfigPage() {
         {activeSection === "engines" && <EnginesSection />}
         {activeSection === "decisions" && <DecisionsSection />}
         {activeSection === "media" && <MediaSection />}
+        {activeSection === "outputs" && <OutputsSection />}
         {activeSection === "computers" && <ComputerWebhooksSection />}
 
         {/* ═══ MCP ACCESS ═══ */}

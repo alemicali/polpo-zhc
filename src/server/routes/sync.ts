@@ -8,6 +8,7 @@ import { z } from "zod";
 import { publicSyncConfig, readSyncConfig, writeSyncConfig, type R2Config } from "../sync-config-store.js";
 import { appendHistoryEntry, readHistory } from "../sync-history-store.js";
 import type { SyncScheduler } from "../sync-scheduler.js";
+import { outputsSyncExcludes } from "../../outputs/sync-excludes.js";
 
 /** Module-level handle to the in-flight rclone process. Only one sync is
  * allowed at a time (the UI already enforces that), so a single ref is
@@ -71,7 +72,7 @@ export function syncRoutes(getDeps: () => {
       data: {
         ...cfg,
         nextRunAt: getDeps().scheduler?.nextRunAt() ?? null,
-        internalExcludes: INTERNAL_EXCLUDES,
+        internalExcludes: [...INTERNAL_EXCLUDES, ...outputsSyncExcludes(getDeps().polpoDir, getDeps().workDir)],
       },
     });
   });
@@ -124,7 +125,7 @@ export function syncRoutes(getDeps: () => {
     if (!cfg.r2) return c.json({ ok: false, error: "Configure R2 in Settings first." }, 400);
     const { mode, dryRun } = await readSyncFlags(c);
     const remote = `r2:${joinRemote(cfg.r2.bucket, cfg.r2.prefix)}`;
-    const args = baseArgs(mode, workDir, remote, { dryRun, excludes: cfg.excludes });
+    const args = baseArgs(mode, workDir, remote, { dryRun, excludes: [...outputsSyncExcludes(polpoDir, workDir), ...(cfg.excludes ?? [])] });
     return streamRclone(c, cfg.r2, args, {
       direction: "push",
       mode,
@@ -140,7 +141,7 @@ export function syncRoutes(getDeps: () => {
     if (!cfg.r2) return c.json({ ok: false, error: "Configure R2 in Settings first." }, 400);
     const { mode, dryRun } = await readSyncFlags(c);
     const remote = `r2:${joinRemote(cfg.r2.bucket, cfg.r2.prefix)}`;
-    const args = baseArgs(mode, remote, workDir, { dryRun, excludes: cfg.excludes });
+    const args = baseArgs(mode, remote, workDir, { dryRun, excludes: [...outputsSyncExcludes(polpoDir, workDir), ...(cfg.excludes ?? [])] });
     return streamRclone(c, cfg.r2, args, {
       direction: "pull",
       mode,

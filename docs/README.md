@@ -12,6 +12,8 @@ Hosted MCP servers — MCP servers Polpo builds (from an API, a description or a
 
 Storage volumes in Files — buckets mounted on this server or browsed directly with rclone remote commands when it cannot mount (NoNewPrivileges, no `/dev/fuse`), the Browse setting, caches, limits and errors — are documented in [storage.md](storage.md).
 
+Task outputs on a bucket — `settings.outputs` (off by default): finished tasks' output files moved to a bucket of the storage registry (streamed, verified, indexed, then deleted locally; failures kept on disk and retried), read through the same paths (`/files/read` streams them or redirects to a signed URL), the explicit migration of existing outputs (dry run, progress, resumable) and how Cloud Sync relates — is documented in [outputs-storage.md](outputs-storage.md).
+
 Computers (a persistent machine per agent) are documented in [computers.md](computers.md); computer images (ready-made, versioned machine images built on Daytona v2, Daytona v0 and E2B, so agents do not reinstall the same tools) in [computer-images.md](computer-images.md); running sandboxes and computers on Daytona's new service (Linux VMs) in [daytona-v2.md](daytona-v2.md); watching a computer's desktop live, the headed browser (`browserHeaded`), taking control for a login / 2FA / CAPTCHA (`request_computer_takeover`) and `CDP_URL` in [computer-live-view.md](computer-live-view.md).
 
 The dashboard's look (instance default, per-browser customization, design tokens, the no-flash boot) is documented in [appearance.md](appearance.md); the MCP connector and its tools, every Configuration section included, in [mcp.md](mcp.md).

@@ -327,6 +327,17 @@ export const UpdateSettingsSchema = z.object({
     perTaskChars: z.number().int().min(240).max(200_000).optional(),
     totalChars: z.number().int().min(480).max(1_000_000).optional(),
   }).strict().nullable().optional(),
+  /**
+   * Where task outputs live (null removes it: "local", this server's disk). "bucket": finished
+   * tasks' outputs move to a bucket of the storage registry (docs/outputs-storage.md).
+   */
+  outputs: z.object({
+    storage: z.enum(["local", "bucket"]),
+    bucket: z.string().min(1).optional().openapi({ description: "Storage entry id or slug (an S3/R2 bucket); required for \"bucket\"" }),
+    prefix: z.string().optional().openapi({ description: "Key prefix (default \"polpo-outputs\")" }),
+    instance: z.string().optional().openapi({ description: "Instance segment of the keys (default: the project name)" }),
+    keepLocalMinutes: z.number().min(0).optional().openapi({ description: "Minutes a finished task's outputs stay on disk before they move (default 30)" }),
+  }).strict().nullable().optional(),
   /** Agent configuration management: versioning (null removes it: defaults). */
   agents: z.object({
     versioning: z.object({

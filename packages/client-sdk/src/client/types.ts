@@ -190,6 +190,8 @@ export interface TaskOutcome {
   producedBy?: string;
   producedAt: string;
   tags?: string[];
+  /** file/media moved to a bucket (settings.outputs): `path` stays readable through the files API. */
+  storage?: import("./outputs-types.js").OutcomeStorageLocation;
 }
 
 export interface ExpectedOutcome {
@@ -1677,6 +1679,8 @@ export interface PolpoSettings {
   defaultQualityThreshold?: number;
   emailAllowedDomains?: string[];
   mcpToolAllowlist?: Record<string, string[]>;
+  /** Where task outputs live: this server's disk (default) or a bucket of the storage registry. */
+  outputs?: import("./outputs-types.js").OutputsSettings;
 }
 
 export type ProviderApi = "openai-completions" | "openai-responses" | "anthropic-messages" | "azure-openai-responses";
@@ -2295,6 +2299,8 @@ export interface UpdateSettingsRequest {
   branding?: BrandingConfig;
   /** The dashboard's default look; null removes it. */
   appearance?: AppearanceConfig | null;
+  /** Where task outputs live; null removes it (back to this server's disk). */
+  outputs?: import("./outputs-types.js").OutputsSettings | null;
 }
 
 // === SSE ===

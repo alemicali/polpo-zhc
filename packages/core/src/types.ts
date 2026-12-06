@@ -195,6 +195,11 @@ export interface TaskOutcome {
   producedAt: string;
   /** User-defined tags for filtering and categorization. */
   tags?: string[];
+  /**
+   * file/media: where the file lives once it left this server's disk (settings.outputs bucket
+   * mode). `path` stays the original path: the files API answers it from the bucket.
+   */
+  storage?: import("./outputs-storage.js").OutcomeStorageLocation;
 }
 
 /**
@@ -1261,6 +1266,8 @@ export interface PolpoSettings {
   tools?: import("./progressive-tools.js").ToolsSettings;
   /** How much of their dependencies' results tasks receive in their prompt (characters per dependency, in total). */
   dependencyResults?: import("./dependency-results.js").DependencyResultsSettings;
+  /** Where task outputs live: this server's disk (default) or a bucket of the storage registry. */
+  outputs?: import("./outputs-storage.js").OutputsSettings;
   /** Agent configuration management. */
   agents?: {
     versioning?: {

@@ -3508,6 +3508,284 @@
           "nullable": true
         }
       },
+      "OutputsStatus": {
+        "type": "object",
+        "properties": {
+          "storage": {
+            "type": "string",
+            "enum": [
+              "local",
+              "bucket"
+            ]
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "storage": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "bucket"
+                ]
+              },
+              "bucket": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "instance": {
+                "type": "string"
+              },
+              "keepLocalMinutes": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "storage"
+            ]
+          },
+          "bucket": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "top": {
+                  "type": "string",
+                  "description": "The output folder (task id)"
+                },
+                "enqueuedAt": {
+                  "type": "string"
+                },
+                "readyAt": {
+                  "type": "string"
+                },
+                "attempts": {
+                  "type": "number"
+                },
+                "lastError": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "top",
+                "enqueuedAt",
+                "readyAt",
+                "attempts"
+              ]
+            },
+            "description": "Finished tasks whose outputs are waiting to move (attempts > 0: failed, retried with a backoff; the files stay on this server)"
+          },
+          "migration": {
+            "$ref": "#/components/schemas/OutputsMigration"
+          }
+        },
+        "required": [
+          "storage",
+          "queue"
+        ]
+      },
+      "OutputsMigration": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "bucket": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": "string"
+          },
+          "totalFiles": {
+            "type": "number"
+          },
+          "totalBytes": {
+            "type": "number"
+          },
+          "movedFiles": {
+            "type": "number"
+          },
+          "movedBytes": {
+            "type": "number"
+          },
+          "skippedFiles": {
+            "type": "number"
+          },
+          "failedFiles": {
+            "type": "number"
+          },
+          "current": {
+            "type": "string",
+            "description": "The output folder (task id) being moved"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "error"
+              ]
+            }
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "bucket",
+          "startedAt",
+          "totalFiles",
+          "totalBytes",
+          "movedFiles",
+          "movedBytes",
+          "skippedFiles",
+          "failedFiles",
+          "errors"
+        ]
+      },
+      "OutputsScan": {
+        "type": "object",
+        "properties": {
+          "storage": {
+            "type": "string",
+            "enum": [
+              "local",
+              "bucket"
+            ]
+          },
+          "bucket": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "local": {
+            "type": "object",
+            "properties": {
+              "dirs": {
+                "type": "number"
+              },
+              "files": {
+                "type": "number"
+              },
+              "bytes": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "dirs",
+              "files",
+              "bytes"
+            ],
+            "description": "On disk, movable now (folders of finished or unknown tasks)"
+          },
+          "inUse": {
+            "type": "object",
+            "properties": {
+              "dirs": {
+                "type": "number"
+              },
+              "files": {
+                "type": "number"
+              },
+              "bytes": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "dirs",
+              "files",
+              "bytes"
+            ],
+            "description": "On disk, in folders of tasks still running: not moved"
+          },
+          "inBucket": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "number"
+              },
+              "bytes": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "files",
+              "bytes"
+            ],
+            "description": "Already moved (index)"
+          }
+        },
+        "required": [
+          "storage",
+          "local",
+          "inUse",
+          "inBucket"
+        ]
+      },
       "SearchAskResult": {
         "type": "object",
         "properties": {
@@ -11787,6 +12065,26 @@
           },
           {
             "schema": {
+              "type": "string",
+              "description": "Only tasks created strictly before this time (a closed window's end): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise."
+            },
+            "required": false,
+            "description": "Only tasks created strictly before this time (a closed window's end): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise.",
+            "name": "createdBefore",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Only tasks updated strictly before this time (a closed window's end, e.g. yesterday: `updatedSince` = yesterday's midnight, `updatedBefore` = today's): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise."
+            },
+            "required": false,
+            "description": "Only tasks updated strictly before this time (a closed window's end, e.g. yesterday: `updatedSince` = yesterday's midnight, `updatedBefore` = today's): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise.",
+            "name": "updatedBefore",
+            "in": "query"
+          },
+          {
+            "schema": {
               "anyOf": [
                 {
                   "type": "string",
@@ -11921,7 +12219,7 @@
             "description": "Not modified — client has the current list per ETag"
           },
           "400": {
-            "description": "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
+            "description": "`updatedSince` / `createdSince` / `updatedBefore` / `createdBefore` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
             "content": {
               "application/json": {
                 "schema": {
@@ -34630,6 +34928,415 @@
         }
       }
     },
+    "/api/v1/outputs/storage": {
+      "get": {
+        "tags": [
+          "Outputs"
+        ],
+        "summary": "Outputs storage status",
+        "description": "Where task outputs live (settings.outputs: this server's disk, or a bucket of the storage registry), the moves waiting or retried after a failure, and the latest migration.",
+        "responses": {
+          "200": {
+            "description": "The status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OutputsStatus"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not initialized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/outputs/retry": {
+      "post": {
+        "tags": [
+          "Outputs"
+        ],
+        "summary": "Retry queued moves",
+        "description": "Retry now the moves of finished tasks' outputs that are waiting after a failure (bucket unreachable, keys wrong…). Files are never deleted before their object is verified.",
+        "responses": {
+          "200": {
+            "description": "The status after the retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OutputsStatus"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not in bucket mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not initialized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/outputs/migrate": {
+      "post": {
+        "tags": [
+          "Outputs"
+        ],
+        "summary": "Migrate existing outputs",
+        "description": "Move the outputs already on this server to the bucket of settings.outputs. `dryRun` (the default) only counts files and bytes. Otherwise the move starts in the background (poll GET /outputs/migrate): each file is streamed, verified (size and MD5), indexed, and only then deleted locally. Idempotent and resumable: run it again to move what is left. Folders of running tasks are skipped.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dryRun": {
+                    "type": "boolean",
+                    "description": "Default true: only count"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dry run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OutputsScan"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The migration started (or the one already running)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OutputsMigration"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not in bucket mode, or the bucket cannot be used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not initialized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Outputs"
+        ],
+        "summary": "Migration progress",
+        "description": "The running or latest migration of existing outputs (null when none ran).",
+        "responses": {
+          "200": {
+            "description": "The migration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/OutputsMigration"
+                        },
+                        {
+                          "nullable": true
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not initialized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/outputs/migrate/cancel": {
+      "post": {
+        "tags": [
+          "Outputs"
+        ],
+        "summary": "Cancel the migration",
+        "description": "Stop the running migration after the file being moved (what moved stays moved; run it again to resume).",
+        "responses": {
+          "200": {
+            "description": "Whether a migration was running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "cancelled": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "cancelled"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not initialized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/benchmarks": {
       "get": {
         "tags": [
@@ -45452,6 +46159,41 @@
                         "maximum": 1000000
                       }
                     },
+                    "additionalProperties": false
+                  },
+                  "outputs": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "storage": {
+                        "type": "string",
+                        "enum": [
+                          "local",
+                          "bucket"
+                        ]
+                      },
+                      "bucket": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Storage entry id or slug (an S3/R2 bucket); required for \"bucket\""
+                      },
+                      "prefix": {
+                        "type": "string",
+                        "description": "Key prefix (default \"polpo-outputs\")"
+                      },
+                      "instance": {
+                        "type": "string",
+                        "description": "Instance segment of the keys (default: the project name)"
+                      },
+                      "keepLocalMinutes": {
+                        "type": "number",
+                        "minimum": 0,
+                        "description": "Minutes a finished task's outputs stay on disk before they move (default 30)"
+                      }
+                    },
+                    "required": [
+                      "storage"
+                    ],
                     "additionalProperties": false
                   },
                   "agents": {

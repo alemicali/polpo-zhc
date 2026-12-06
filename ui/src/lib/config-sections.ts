@@ -8,6 +8,7 @@ import {
   Bot,
   Box as SandboxIcon,
   Cloud as CloudIcon,
+  HardDrive,
   Hash,
   Key,
   Monitor,
@@ -42,6 +43,7 @@ export const baseSections = [
   { id: "mcp", label: "MCP access", icon: Plug },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
   { id: "sync", label: "Cloud sync", icon: CloudIcon },
+  { id: "outputs", label: "Outputs", icon: HardDrive },
 ] as const;
 
 export type ConfigSectionId = (typeof baseSections)[number]["id"];

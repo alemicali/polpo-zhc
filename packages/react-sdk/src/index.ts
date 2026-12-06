@@ -55,6 +55,8 @@ export { useExternalTasks, useExternalAgents } from "./hooks/use-external-work.j
 export type { UseExternalTasksReturn, UseExternalAgentsReturn } from "./hooks/use-external-work.js";
 export { useGenerateImage, useMediaLog } from "./hooks/use-media.js";
 export type { UseGenerateImageReturn, UseMediaLogReturn } from "./hooks/use-media.js";
+export { useOutputsStorage } from "./hooks/use-outputs-storage.js";
+export type { UseOutputsStorageReturn } from "./hooks/use-outputs-storage.js";
 export { useCodingChats, useCodingChat } from "./hooks/use-coding-chats.js";
 export type { UseCodingChatsReturn, UseCodingChatReturn } from "./hooks/use-coding-chats.js";
 export type {
@@ -494,6 +496,7 @@ export type {
   ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
+  OutputsSettings, OutcomeStorageLocation, OutputsQueueItem, OutputsMigration, OutputsStatus, OutputsScan,
   CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,
   CostRowBilling, CostProviderTotals, CostProviderBreakdown,
   ExternalCost, ExternalCostReport, ExternalCostList, ExternalCostQuery, MissionBudget, CostBudget, ComputeRate, CostSettings, CostSettingsView,

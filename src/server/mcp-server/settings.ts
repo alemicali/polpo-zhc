@@ -77,6 +77,7 @@ export function registerSettingsTools(tool: Register, deps: McpDeps): void {
   registerMemberTools(tool, deps);
   registerMcpAccessTools(tool, deps);
   registerSyncTools(tool, deps);
+  registerOutputsTools(tool, deps);
   registerProviderTools(tool, deps);
   registerChannelConfigTools(tool, deps);
 }
@@ -589,6 +590,80 @@ function registerSyncTools(tool: Register, deps: McpDeps): void {
     try { result = JSON.parse(lines.at(-1) ?? "null"); } catch { /* text */ }
     return ok(`The ${direction} finished (${m}${dry_run ? ", dry run" : ""}): ${short(JSON.stringify(result), 400)}`, { started: true, finished: true, direction, mode: m, dry_run: !!dry_run, result });
   });
+}
+
+// ── Task outputs storage (settings.outputs) ──────────────────────────
+
+const gb = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`);
+
+function registerOutputsTools(tool: Register, deps: McpDeps): void {
+  const outputSchema = { action: z.string(), status: looseObject.optional(), scan: looseObject.optional(), migration: looseObject.nullable().optional(), cancelled: z.boolean().optional(), setup_url: z.string() };
+  tool("settings", "polpo_outputs_status", {
+    title: "Task outputs storage",
+    description: "Where task outputs live (settings.outputs: this server's disk, or a bucket of the storage registry; change it with polpo_config_update outputs). "
+      + "action: status (default) — mode, bucket, moves waiting or retried after a failure, the latest migration; dry_run — how many files and bytes "
+      + "on disk the migration would move (nothing changes); progress — the running or latest migration. Moved files keep their path: polpo_file_read still reads them. "
+      + "Moving existing outputs: polpo_outputs_migrate.",
+    inputSchema: { action: z.enum(["status", "dry_run", "progress"]).optional().describe("What to read (default status)") },
+    outputSchema,
+    annotations: READ,
+  }, async ({ action }) => handleOutputs(action ?? "status"));
+
+  tool("settings", "polpo_outputs_migrate", {
+    title: "Move task outputs to the bucket",
+    description: "The explicit migration of the outputs already on this server's disk to the bucket of settings.outputs (show the person polpo_outputs_status dry_run first). "
+      + "action: migrate (default; needs confirm: true) — start it in the background: each file is streamed, verified, indexed, then deleted locally; folders of "
+      + "running tasks are skipped; idempotent and resumable; cancel — stop it after the current file; retry — retry now the moves of finished tasks that failed "
+      + "(their files stayed on disk). Follow it with polpo_outputs_status progress.",
+    inputSchema: {
+      action: z.enum(["migrate", "cancel", "retry"]).optional().describe("What to do (default migrate)"),
+      confirm: confirmParam("start the migration (after the person agreed to the dry run)"),
+    },
+    outputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, async ({ action, confirm }) => handleOutputs(action ?? "migrate", confirm));
+
+  async function handleOutputs(act: "status" | "dry_run" | "progress" | "migrate" | "cancel" | "retry", confirm?: boolean) {
+    const setup_url = dashboardLink(deps, "/config?section=outputs");
+    if (act === "status" || act === "retry") {
+      const r = act === "retry" ? await apiSend(deps, "POST", "/outputs/retry") : await apiGet(deps, "/outputs/storage");
+      if (!r.ok) return apiError(r, act === "retry" ? "Retrying the moves" : "Reading the outputs storage");
+      const s = r.data as { storage: string; bucket?: { name: string; error?: string }; queue?: Array<{ top: string; attempts: number; lastError?: string }>; migration?: Record<string, unknown> };
+      const failed = (s.queue ?? []).filter((q) => q.attempts > 0);
+      return ok([
+        `outputs: ${s.storage === "bucket" ? `bucket ${s.bucket?.name ?? "?"}${s.bucket?.error ? ` (problem: ${s.bucket.error})` : ""}` : "this server's disk (default)"}`,
+        `waiting to move: ${(s.queue ?? []).length}${failed.length ? ` · failed, retried later: ${failed.length} (${short(failed[0]!.lastError ?? "", 160)})` : ""}`,
+        ...(s.migration ? [`latest migration: ${s.migration.state} · ${s.migration.movedFiles}/${s.migration.totalFiles} files`] : []),
+      ].join("\n"), { action: act, status: s as Record<string, unknown>, setup_url });
+    }
+    if (act === "dry_run") {
+      const r = await apiSend(deps, "POST", "/outputs/migrate", { dryRun: true });
+      if (!r.ok) return apiError(r, "Counting the outputs");
+      const s = r.data as { storage: string; bucket?: { name: string }; local: { dirs: number; files: number; bytes: number }; inUse: { files: number; bytes: number }; inBucket: { files: number; bytes: number } };
+      return ok(`On disk, movable: ${s.local.files} files in ${s.local.dirs} folders (${gb(s.local.bytes)}). Running tasks (not moved): ${s.inUse.files} files (${gb(s.inUse.bytes)}). `
+        + `Already in the bucket: ${s.inBucket.files} files (${gb(s.inBucket.bytes)}).`
+        + (s.storage === "bucket" ? ` Target: ${s.bucket?.name ?? "?"}. Move them with polpo_outputs_migrate (confirm: true).` : ` Bucket mode is off: set outputs with polpo_config_update first.`),
+      { action: act, scan: s as unknown as Record<string, unknown>, setup_url });
+    }
+    if (act === "migrate") {
+      if (confirm !== true) return fail("Migrating moves the outputs on disk to the bucket (each is deleted locally only after its copy is verified): show the person the dry run (polpo_outputs_status dry_run), then call again with confirm: true.");
+      const r = await apiSend(deps, "POST", "/outputs/migrate", { dryRun: false });
+      if (!r.ok) return apiError(r, "Starting the migration");
+      const m = r.data as Record<string, unknown>;
+      return ok(`The migration started: ${m.totalFiles} files (${gb(Number(m.totalBytes ?? 0))}) to ${(m.bucket as { name?: string })?.name ?? "the bucket"}. Follow it with polpo_outputs_status progress.`, { action: act, migration: m, setup_url });
+    }
+    if (act === "cancel") {
+      const r = await apiSend(deps, "POST", "/outputs/migrate/cancel");
+      if (!r.ok) return apiError(r, "Cancelling the migration");
+      const cancelled = !!(r.data as { cancelled?: boolean })?.cancelled;
+      return ok(cancelled ? "The migration stops after the current file (what moved stays moved; migrate again to resume)." : "No migration is running.", { action: act, cancelled, setup_url });
+    }
+    const r = await apiGet(deps, "/outputs/migrate");
+    if (!r.ok) return apiError(r, "Reading the migration");
+    const m = (r.data ?? null) as Record<string, unknown> | null;
+    return ok(m ? `Migration ${m.state}: ${m.movedFiles}/${m.totalFiles} files, ${gb(Number(m.movedBytes ?? 0))} of ${gb(Number(m.totalBytes ?? 0))} moved`
+      + `${Number(m.failedFiles) ? `, ${m.failedFiles} failed (kept on disk)` : ""}${m.current ? ` · now ${m.current}` : ""}.` : "No migration has run.", { action: act, migration: m, setup_url });
+  }
 }
 
 // ── LLM providers ────────────────────────────────────────────────────
