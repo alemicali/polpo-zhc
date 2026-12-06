@@ -7,7 +7,7 @@ import { normalizeOrchestratorName, ORCHESTRATOR_NAME_MAX_LENGTH } from "./orche
 import { normalizeVaultRef } from "@polpo-ai/core/vault-ref";
 import { parseStoredProvider } from "@polpo-ai/core/provider-config";
 import { setArtifactLimits } from "@polpo-ai/core/artifacts";
-import { sanitizeAppearanceSettings, isEmptyAppearance, parseEgressProxies, parseComputers, parseTailscaleSettings, EGRESS_FAILURE_POLICIES, isEgressFailurePolicy, computerEgressProblem, isRemoteComputer, COMPUTER_ID_PATTERN, HOST_COMPUTER_ID, parseHarnessesSettings, parseAgentEngineSetting, connectorToolsProblems, normalizeConnectorTools, agentNotifyChannelsProblems, normalizeAgentNotifyChannels, normalizeDependencyResultsSettings, normalizeDecisionSettings, normalizeMediaSettings, normalizeCostSettings, talksToProblem, normalizeTalksTo } from "@polpo-ai/core";
+import { sanitizeAppearanceSettings, isEmptyAppearance, parseEgressProxies, parseComputers, parseTailscaleSettings, EGRESS_FAILURE_POLICIES, isEgressFailurePolicy, computerEgressProblem, isRemoteComputer, COMPUTER_ID_PATTERN, HOST_COMPUTER_ID, parseHarnessesSettings, parseAgentEngineSetting, connectorToolsProblems, normalizeConnectorTools, agentNotifyChannelsProblems, normalizeAgentNotifyChannels, normalizeDependencyResultsSettings, normalizeOutputsSettings, normalizeDecisionSettings, normalizeMediaSettings, normalizeCostSettings, talksToProblem, normalizeTalksTo } from "@polpo-ai/core";
 
 const DEFAULT_SETTINGS: PolpoSettings = {
   maxRetries: 3,
@@ -483,6 +483,8 @@ function parseSettings(raw: any): PolpoSettings {
   if (tools) settings.tools = tools;
   const dependencyResults = normalizeDependencyResultsSettings(raw?.dependencyResults);
   if (dependencyResults) settings.dependencyResults = dependencyResults;
+  const outputs = normalizeOutputsSettings(raw?.outputs);
+  if (outputs) settings.outputs = outputs;
   // Daytona's API version and its options (v2 takes no API URL): refused with a clear message
   const daytonaErrors = daytonaProviderErrors(raw?.sandbox?.providers?.daytona);
   if (daytonaErrors.length) throw new Error(daytonaErrors.join("; "));

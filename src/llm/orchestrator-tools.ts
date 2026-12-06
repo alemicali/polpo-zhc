@@ -52,7 +52,7 @@ import { describeTaskFailure, taskFailure } from "@polpo-ai/core/task-failure";
 import { RATE_LIMIT_MAX_RETRIES, rateLimitWaiting } from "@polpo-ai/core/rate-limit";
 import { countTaskOutcomes, taskSkip, taskSkipLabel } from "@polpo-ai/core/task-skip";
 import { parseSince } from "@polpo-ai/core/iso-duration";
-import { resolveDependencies } from "@polpo-ai/core";
+import { resolveDependencies, resolveOutputStorage } from "@polpo-ai/core";
 import { createCliStores } from "../cli/stores.js";
 import { detectProviders } from "../setup/providers.js";
 import { listModels, resolveModelSpec } from "./pi-client.js";
@@ -426,6 +426,16 @@ function machineFromToolArgs(args: Record<string, unknown>): Record<string, unkn
   };
 }
 
+/** A level of the outputs cascade (task, mission, agent): where its tasks' output files go once they finish. */
+const outputStorageParam = Type.Union([Type.Literal("bucket"), Type.Literal("local"), Type.Literal("inherit")], {
+  description: "Where its output files go once it finishes (the outputs cascade instance → agent → mission → task, the most specific wins): bucket (the instance's bucket, settings.outputs.bucket), local (this server's disk), inherit (drop this level). Files already moved stay in the bucket.",
+});
+
+/** The stored value of an outputStorage tool argument (null: inherit; undefined: not given). */
+function outputStorageArg(v: unknown): "bucket" | "local" | null | undefined {
+  return v === "bucket" || v === "local" ? v : v === "inherit" || v === null ? null : undefined;
+}
+
 const createTaskTool: Tool = {
   name: "create_task",
   description: "Create a new task and assign it to an agent. Task titles MUST be unique among active tasks.",
@@ -451,6 +461,7 @@ const createTaskTool: Tool = {
     nextRunProfile: Type.Optional(nextRunProfileParam),
     effort: Type.Optional(effortParam),
     model: Type.Optional(modelOverrideParam),
+    outputStorage: Type.Optional(outputStorageParam),
   }),
 };
 
@@ -460,6 +471,7 @@ const updateTaskTool: Tool = {
   parameters: Type.Object({
     taskId: Type.String({ description: "Task ID to update" }),
     start: Type.Optional(Type.Boolean({ description: "True to start a draft task (it becomes pending and runs)" })),
+    outputStorage: Type.Optional(outputStorageParam),
     description: Type.Optional(Type.String({ description: "New description" })),
     assignTo: Type.Optional(Type.String({ description: "New agent assignment" })),
     expectations: Type.Optional(Type.Array(Type.Object({
@@ -649,6 +661,7 @@ const createMissionTool: Tool = {
     data: MissionDataSchema,
     prompt: Type.Optional(Type.String({ description: "Original user request that generated this mission" })),
     budgetUsd: Type.Optional(Type.Number({ exclusiveMinimum: 0, description: "Spending limit in USD for the whole mission (all its tasks' runs, retries included): when reached, no new task starts and the mission pauses until it is raised or cleared" })),
+    outputStorage: Type.Optional(outputStorageParam),
   }),
 };
 
@@ -661,6 +674,7 @@ const updateMissionTool: Tool = {
     data: Type.Optional(Type.String({ description: "New JSON mission content" })),
     status: Type.Optional(Type.String({ description: "New status: draft, scheduled, recurring, active, paused, completed, failed, cancelled" })),
     budgetUsd: Type.Optional(Type.Union([Type.Number({ exclusiveMinimum: 0 }), Type.Null()], { description: "Spending limit in USD for the whole mission; null clears it" })),
+    outputStorage: Type.Optional(outputStorageParam),
   }),
 };
 
@@ -1214,6 +1228,7 @@ const updateAgentTool: Tool = {
     + "By default (instance setting) the change is published as a new version and deployed to production right away; publish: false keeps it in the draft. Do not reload config. Only provided fields are changed; omitted fields keep their current value. Use empty string for reportsTo to remove hierarchy.",
   parameters: Type.Object({
     name: Type.String({ description: "Agent name to update" }),
+    outputStorage: Type.Optional(outputStorageParam),
     role: Type.Optional(Type.String({ description: "New role description" })),
     model: Type.Optional(Type.String({ description: "New LLM model" })),
     systemPrompt: Type.Optional(Type.String({ description: "New system prompt" })),
@@ -4107,6 +4122,13 @@ async function execGetTask(polpo: Orchestrator, args: Record<string, unknown>): 
   summary.push(task.engineOverride
     ? `Engine override (this task only): ${describeTaskEngineOverride(task.engineOverride)}; the rest as the agent`
     : "Engine: effort and model as the agent (no override)");
+  {
+    // where its output files go: the outputs cascade (instance → agent → mission → task)
+    const agent = (await polpo.getAgents()).find((a) => a.name === task!.assignTo);
+    const mission = task.missionId ? await polpo.getMission(task.missionId).catch(() => undefined) : undefined;
+    const out = resolveOutputStorage({ instance: polpo.getConfig()?.settings?.outputs, agent: agent?.outputStorage, mission: mission?.outputStorage, task: task.outputStorage });
+    summary.push(`Outputs: ${out.storage === "bucket" ? "moved to the bucket when it finishes" : "kept on this server"} (from ${out.source}${task.outputStorage ? ", set on the task" : ""})${out.problem ? ` — ${out.problem}` : ""}`);
+  }
   if (task.runs?.length) {
     summary.push(describeTaskCost(computeTaskCost(task), { perRun: true }));
     summary.push("Runs (where and with what, newest last):", ...task.runs.map((r) => `- ${describeTaskRun(r)}`));
@@ -4283,6 +4305,7 @@ async function execCreateTask(polpo: Orchestrator, args: Record<string, unknown>
       ? { sandbox: { ...(typeof args.computer === "string" && args.computer ? { computer: args.computer } : {}), ...machineFromToolArgs(args) } }
       : {}),
     ...(engineOverrideFromToolArgs(args) ? { engineOverride: engineOverrideFromToolArgs(args) } : {}),
+    ...(outputStorageArg(args.outputStorage) ? { outputStorage: outputStorageArg(args.outputStorage) } : {}),
   }).catch((err: unknown) => err instanceof TaskToolScopeError || err instanceof TaskComputerError || err instanceof TaskEngineOverrideError ? err : Promise.reject(err));
   if (task instanceof TaskEngineOverrideError) return `Error: ${task.message} ${ENGINE_OVERRIDE_FIX} The task was NOT created.`;
   if (task instanceof TaskComputerError) return `Error: ${task.message} The task was NOT created: ask the person which computer to use (or add it to the agent with update_agent first).`;
@@ -4366,6 +4389,11 @@ async function execUpdateTask(polpo: Orchestrator, args: Record<string, unknown>
       if (err instanceof TaskEngineOverrideError) return `Error: ${err.message} ${ENGINE_OVERRIDE_FIX} The engine override was NOT changed.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
       throw err;
     }
+  }
+  const outputStorage = outputStorageArg(args.outputStorage);
+  if (outputStorage !== undefined) {
+    await polpo.getStore().updateTask(taskId, { outputStorage: outputStorage ?? undefined });
+    changes.push(`outputs → ${outputStorage ?? "inherit"} (files already moved stay in the bucket)`);
   }
   if (args.start === true) {
     if (task.status !== "draft") return `Error: Task ${taskId} is ${task.status}, not a draft: only drafts can be started.${changes.length ? ` (Already changed: ${changes.join(", ")}.)` : ""}`;
@@ -4491,6 +4519,7 @@ async function execCreateMission(polpo: Orchestrator, args: Record<string, unkno
     prompt: args.prompt as string | undefined,
     status: "draft",
     ...(budget !== undefined ? { budgetUsd: budget } : {}),
+    ...(outputStorageArg(args.outputStorage) ? { outputStorage: outputStorageArg(args.outputStorage)! } : {}),
   }).catch((err: unknown) => err instanceof TaskToolScopeError ? err : Promise.reject(err));
   if (mission instanceof TaskToolScopeError) return `Error: ${mission.message}. ${toolScopeFix(mission)} The mission was NOT created.`;
   return `Mission created: [${mission.id}] "${mission.name}" (draft)${mission.budgetUsd !== undefined ? `, budget $${mission.budgetUsd}` : ""}`;
@@ -4508,6 +4537,7 @@ async function execUpdateMission(polpo: Orchestrator, args: Record<string, unkno
     if (args.budgetUsd !== null && !isValidBudgetUsd(args.budgetUsd)) return "Error: budgetUsd must be a positive number of USD (null clears it).";
     updates.budgetUsd = args.budgetUsd ?? undefined;
   }
+  if (outputStorageArg(args.outputStorage) !== undefined) updates.outputStorage = outputStorageArg(args.outputStorage) ?? undefined;
   const updated = await polpo.updateMission(missionId, updates as any);
   const budgetNote = "budgetUsd" in updates
     ? ` Budget ${updated.budgetUsd !== undefined ? `$${updated.budgetUsd}` : "cleared"}${mission.pauseReason === "budget" ? ": if it is now under its budget, it goes on by itself within seconds" : ""}.`
@@ -4868,6 +4898,8 @@ async function execUpdateAgent(polpo: Orchestrator, args: Record<string, unknown
   if (args.suggestions !== undefined) updates.suggestions = args.suggestions as Array<string | { title: string; prompt?: string; description?: string }>;
   if (args.allowedPaths !== undefined) updates.allowedPaths = args.allowedPaths as string[];
   if (args.allowedTools !== undefined) updates.allowedTools = args.allowedTools as string[];
+  // the agent level of the outputs cascade (inherit: dropped)
+  if (outputStorageArg(args.outputStorage) !== undefined) updates.outputStorage = outputStorageArg(args.outputStorage) ?? undefined;
   if (args.reportsTo !== undefined) updates.reportsTo = reportsTo;
   if (args.talksTo !== undefined) {
     const problem = talksToProblem(args.talksTo);

@@ -1,5 +1,6 @@
 import { cardSpendingFor } from "../vault/card-payments.js";
 import { readFile, unlink } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { basename, join as joinPath } from "node:path";
 import { interpretChannelCompletion } from "./channel-chat-result.js";
 import { getPolpoDir } from "../core/constants.js";
@@ -89,7 +90,7 @@ import { engineConfigFor, engineSelectionProblemFor, materializeAgentEngine } fr
 import { migrateCloneAgents } from "./engine-migrations.js";
 import { migrateProviderSecrets } from "../vault/application-secrets.js";
 import { computerImageInfo } from "../sandbox/computer-images.js";
-import { computerImageTarget } from "@polpo-ai/core";
+import { computerImageTarget, isTerminalTaskStatus, outputsInstanceSegment, type Task, type TaskOutcome } from "@polpo-ai/core";
 import { harnessRoutes } from "./routes/harnesses.js";
 import { harnessSessionViews } from "../harness/control.js";
 import { forwardToRelay, HARNESS_RELAY_PATH } from "../harness/relay.js";
@@ -144,6 +145,8 @@ import { decideRoutes, decisionRoutes } from "./routes/decisions.js";
 import { MediaService, mediaServiceFor, registerMediaService } from "../media/service.js";
 import { resolveVisionModel, visionModelDeps } from "../media/vision-model.js";
 import { mediaRoutes } from "./routes/media.js";
+import { outputsRoutes } from "./routes/outputs.js";
+import { outputsStorageFor } from "../outputs/outputs-storage.js";
 import { costRoutes } from "./routes/costs.js";
 import { externalWorkRoutes } from "./routes/external-work.js";
 import { costServiceFor } from "./costs-host.js";
@@ -228,6 +231,8 @@ function waBusinessTurnPrompt(): string {
 
 /** Orchestrators whose deleted missions / hosted servers already drop their suites (createApp may run more than once). */
 const suiteCleanupWired = new WeakSet<Orchestrator>();
+/** Orchestrators whose finished tasks feed the outputs mover (settings.outputs). */
+const outputsWired = new WeakSet<Orchestrator>();
 
 export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts?: AppOptions): OpenAPIHono {
   const app = new OpenAPIHono();
@@ -248,6 +253,27 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   const activeStorage = () => getStorageRuntime(activePolpoDir(), orchestrator?.getVaultStore?.(), (payload) => {
     orchestrator.emit("storage:changed", payload);
   });
+  /** Task outputs storage (settings.outputs): the mover, its index and queue, the migration. */
+  const outputs = () => {
+    const polpoDir = activePolpoDir();
+    return outputsStorageFor(polpoDir, () => ({
+      polpoDir: () => activePolpoDir(),
+      settings: () => orchestrator.getConfig()?.settings?.outputs,
+      instance: () => outputsInstanceSegment(orchestrator.getConfig()?.project ?? basename(activeWorkDir() ?? opts?.workDir ?? process.cwd())),
+      bucket: async (idOrSlug: string) => {
+        const { entry, client, root } = await activeStorage().systemBucket(idOrSlug);
+        return { id: entry.id, name: entry.name, client, root };
+      },
+      tasks: {
+        get: (id: string) => orchestrator.getStore().getTask(id),
+        all: () => orchestrator.getStore().getAllTasks(),
+        updateOutcomes: (id: string, outcomes: TaskOutcome[]) => orchestrator.getStore().updateTask(id, { outcomes }),
+      },
+      missions: { get: (id: string) => orchestrator.getMission(id) },
+      agents: { get: async (name: string) => (await orchestrator.getAgents()).find((a) => a.name === name) },
+      log: (level, message) => orchestrator.emit("log", { level, message }),
+    }));
+  };
   const activeCompanyBrain = () => getCompanyBrainRuntime(activePolpoDir(), activeDataRegistry(), (event) => {
     orchestrator.emit("brain:changed", event);
   });
@@ -1632,6 +1658,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     updateTaskExpectations: (id: string, exp: any) => o.updateTaskExpectations(id, exp),
     updateTaskToolScope: (id: string, scope: unknown) => o.updateTaskToolScope(id, scope),
     updateTaskSandbox: (id: string, sandbox: unknown) => o.updateTaskSandbox(id, sandbox),
+    effectiveOutputStorage: (task: Task) => outputs().effectiveFor(task),
     updateTaskEngineOverride: (id: string, engineOverride: unknown) => o.updateTaskEngineOverride(id, engineOverride),
     taskToolScopeStale: (task: any) => o.taskToolScopeStale(task),
     getTaskHarnessUsage: async (id: string) => (await harnessUsageOf([id]))[id],
@@ -2031,6 +2058,27 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     budgetTimer.unref?.();
     o.on("agent:finished", () => { costServiceFor(o).invalidate(); checkBudgets(); });
   }
+  // Task outputs on a bucket (settings.outputs, docs/outputs-storage.md): off by default — then
+  // nothing is queued, nothing moves and the files API reads only the disk, as before
+  authed.route("/outputs", outputsRoutes({ service: () => (o.isInitialized ? outputs() : undefined) }));
+  if (!outputsWired.has(o)) {
+    outputsWired.add(o);
+    // a task finished: queued when its effective storage (instance → agent → mission → task) is "bucket"
+    o.on("task:transition", ({ taskId, to }) => {
+      if (!o.isInitialized || !isTerminalTaskStatus(to) || !o.getConfig()?.settings?.outputs?.bucket) return;
+      void outputs().enqueue(taskId).catch((err) => o.emit("log", { level: "warn", message: `[outputs] could not queue task ${taskId}: ${err instanceof Error ? err.message : String(err)}` }));
+    });
+    // before every run: the task's inputs back on disk when they are in the bucket (whatever the setting now)
+    o.setRunPreparer(async (config) => {
+      if (!config.taskId || !existsSync(joinPath(o.getPolpoDir(), "output-index"))) return;
+      await outputs().restoreForRun(config.taskId);
+    });
+    // the run ended: what was restored for it goes back to the queue (unchanged files are not uploaded again)
+    o.on("agent:finished", ({ taskId }) => {
+      void outputs().releaseRun(taskId).catch(() => undefined);
+    });
+    outputs().start();
+  }
   // phase 5 (docs/agent-suites.md): benchmarks (suites × variants × repetitions, compared) and the Playground
   const benchmarks = () => agentBenchmarksFor({
     orchestrator: o, completions: (req) => completionApp.request(req),
@@ -2166,6 +2214,14 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     },
     getNotificationRouter: () => o.getNotificationRouter(),
     getVaultStore: () => o.getVaultStore(),
+    // settings.outputs.bucket: an S3/R2 entry of the storage registry with its main keys set
+    checkOutputsBucket: async (idOrSlug: string) => {
+      const entry = await activeStorage().get(idOrSlug).catch(() => null);
+      if (!entry) return `no storage entry "${idOrSlug}" (add the bucket on the Storage page first)`;
+      if (entry.provider === "local") return `"${entry.name}" is a folder on this server, not a bucket`;
+      if (entry.keys.credentials !== "set") return `the keys of "${entry.name}" are not set (its vault entry)`;
+      return undefined;
+    },
   })));
   authed.route("/config", brandingConfigRoutes(() => ({
     getConfig: () => o.getConfig(),
@@ -2296,6 +2352,9 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         browsing: entry.browsing, ...(entry.mount.reason ? { reason: entry.mount.reason } : {}),
       })),
     directVolume: (absPath: string) => activeStorage().directVolume(absPath),
+    // task outputs moved to a bucket (settings.outputs): answered from it once gone from disk; with
+    // the mode off and nothing ever moved, the files API reads only the disk, as before
+    ...(o.getConfig()?.settings?.outputs?.bucket || existsSync(joinPath(o.getPolpoDir(), "output-index")) ? { outputs: outputs() } : {}),
   })));
 
   authed.route("/audio", audioRoutes());

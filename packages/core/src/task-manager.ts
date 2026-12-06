@@ -149,6 +149,8 @@ export class TaskManager {
     sandbox?: SandboxSettings | null;
     /** Reasoning effort and/or model for its runs (validated against the agent's engine); absent: the agent's. */
     engineOverride?: TaskEngineOverride | null;
+    /** The task level of the outputs cascade ("bucket" | "local"); absent: inherit. */
+    outputStorage?: import("./outputs-storage.js").OutputStorageChoice | null;
     /** Internal: a mission run creating its tasks (it activates the mission itself afterwards). */
     missionRun?: boolean;
   }): Promise<Task> {
@@ -248,6 +250,7 @@ export class TaskManager {
         ...(opts.origin ? { origin: opts.origin } : {}),
         ...(sandbox ? { sandbox } : {}),
         ...(engineOverride ? { engineOverride } : {}),
+        ...(opts.outputStorage === "bucket" || opts.outputStorage === "local" ? { outputStorage: opts.outputStorage } : {}),
         status: hookData.draft ? "draft" : undefined,
       });
       created.id = created.task.id;

@@ -116,7 +116,7 @@ type Settings = Record<string, unknown> & {
 
 /** The settings people choose, without secrets or internals. */
 function publicSettings(s: Settings): Record<string, unknown> {
-  const keys = ["orchestratorName", "orchestratorModel", "imageModel", "visionModel", "reasoning", ...GENERAL_KEYS, "storage", "compaction", "dependencyResults", "agents", "mcp", "connectors", "egressProxies", "egressFailurePolicy", "tailscale",
+  const keys = ["orchestratorName", "orchestratorModel", "imageModel", "visionModel", "reasoning", ...GENERAL_KEYS, "storage", "compaction", "dependencyResults", "outputs", "agents", "mcp", "connectors", "egressProxies", "egressFailurePolicy", "tailscale",
     "escalationPolicy", "sla", "appearance"];
   return Object.fromEntries(keys.filter((k) => s[k] !== undefined).map((k) => [k, k === "egressProxies" ? maskProxies(s[k]) : s[k]]));
 }
@@ -394,7 +394,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
     title: "Update settings",
     description: "Change the instance's settings: the orchestrator's display name (orchestrator_name), Polpo's own model (and fallbacks), the image model, the reasoning level, the egress proxies agents' "
       + "browsers can use (agent.browserEgress picks one), the general settings (retries, concurrency, timeouts, log level, scheduler, quality, "
-      + "voice replies…), compaction, how much of their dependencies' results tasks receive in their prompt (dependency_results), Tailscale in remote computers, Polpo's MCP server (toolsets, named keys) and connectors' network policy. "
+      + "voice replies…), compaction, how much of their dependencies' results tasks receive in their prompt (dependency_results), where task outputs live (outputs: this server's disk or a bucket of the storage registry; its status is polpo_outputs_status, the migration of existing outputs polpo_outputs_migrate), Tailscale in remote computers, Polpo's MCP server (toolsets, named keys) and connectors' network policy. "
       + "Secrets are only vault references ({ owner, service }). Only the fields given change; models are checked against the catalog "
       + "(polpo_models_list). The result lists what changed. Needs the admin scope.",
     inputSchema: {
@@ -427,6 +427,14 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
         totalChars: z.number().int().min(480).max(1_000_000).optional().describe("Characters at most for the whole section; default 20000"),
       }).strict().nullable().optional()
         .describe("How much of the results of the tasks it depends on a task receives in its prompt (the rest is one task_result call away): replaces it; null: the defaults"),
+      outputs: z.object({
+        storage: z.enum(["local", "bucket"]).describe("The instance level of the outputs cascade (agents, missions and tasks override it with output_storage): local (default): outputs stay on this server's disk; bucket: finished tasks' outputs move to the bucket (streamed, verified, then deleted locally)"),
+        bucket: z.string().min(1).optional().describe("The storage entry (id or slug) of an S3/R2 bucket with its keys set (Storage page); required for bucket, and needed for any agent, mission or task that says bucket"),
+        prefix: z.string().optional().describe("Key prefix, default polpo-outputs (keys: <prefix>/<instance>/<taskId>/<file>)"),
+        instance: z.string().optional().describe("Instance segment of the keys (default: the project name)"),
+        keepLocalMinutes: z.number().min(0).optional().describe("Optional delay in minutes before a finished task's outputs move (default 0)"),
+      }).strict().nullable().optional()
+        .describe("Where task outputs live: replaces it; null: back to local. Existing outputs move only with polpo_outputs_migrate"),
       tailscale: z.object({
         auth_key: vaultRefInput.describe("The vault entry holding the Tailscale auth key"),
         tags: z.array(z.string().min(1)).optional(), hostname_prefix: z.string().min(1).optional(),
@@ -448,7 +456,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
     },
     outputSchema: { changed: z.array(z.string()), settings: settingsView },
     annotations: UPDATE,
-  }, async ({ orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, allow_unlisted, general, compaction, dependency_results, tailscale, mcp, connectors, auto_deploy_agent_updates, auto_publish_skill_updates }) => {
+  }, async ({ orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, allow_unlisted, general, compaction, dependency_results, outputs, tailscale, mcp, connectors, auto_deploy_agent_updates, auto_publish_skill_updates }) => {
     const body: Record<string, unknown> = {};
     if (auto_deploy_agent_updates !== undefined) body.agents = { versioning: { autoDeployApiUpdates: auto_deploy_agent_updates } };
     if (auto_publish_skill_updates !== undefined) body.skills = { versioning: { autoPublishApiUpdates: auto_publish_skill_updates } };
@@ -463,6 +471,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
     for (const [k, v] of Object.entries(general ?? {})) if (v !== undefined) body[k] = v;
     if (compaction !== undefined) body.compaction = compaction;
     if (dependency_results !== undefined) body.dependencyResults = dependency_results;
+    if (outputs !== undefined) body.outputs = outputs;
     if (connectors !== undefined) body.connectors = connectors;
     const refs: Array<{ owner: string; service: string }> = [];
     if (tailscale !== undefined) {
@@ -486,7 +495,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       };
     }
     if (Object.keys(body).length === 0) {
-      return fail("Nothing to change: give orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, general, compaction, dependency_results, tailscale, mcp, connectors, auto_deploy_agent_updates or auto_publish_skill_updates.");
+      return fail("Nothing to change: give orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, general, compaction, dependency_results, outputs, tailscale, mcp, connectors, auto_deploy_agent_updates or auto_publish_skill_updates.");
     }
     const missing = await missingVaultRefs(deps, refs);
     if (missing.length) {

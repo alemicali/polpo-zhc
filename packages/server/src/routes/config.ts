@@ -3,7 +3,7 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { redactPolpoConfig, redactSecrets, restoreRedactedSecrets } from "../security.js";
 import { UnrestorableSecretError } from "@polpo-ai/core/secret-redaction";
 import { validateWaBusinessChannel } from "@polpo-ai/core/whatsapp-business";
-import { gatewaysWith, parseDecisionModel, parseImageModel } from "@polpo-ai/core";
+import { gatewaysWith, normalizeOutputsSettings, outputsSettingsProblem, parseDecisionModel, parseImageModel } from "@polpo-ai/core";
 import { computerEgressProblem, isEmptyAppearance, parseAppearanceSettings, parseComputers, parseEgressProxies, parseTailscaleSettings, type AppearanceSettings, type TailscaleSettings } from "@polpo-ai/core";
 import { agentHarness, HARNESS_NAMES, harnessesVaultProblems, parseHarnessesSettings, type HarnessesSettings } from "@polpo-ai/core/harnesses";
 import {
@@ -289,6 +289,11 @@ export function configRoutes(getDeps: () => {
   getNotificationRouter: () => any;
   /** The vault, to check the vault references of harness gateway headers (optional). */
   getVaultStore?: () => { get(owner: string, service: string): Promise<{ credentials?: Record<string, string> } | undefined> } | undefined;
+  /**
+   * Can this bucket hold task outputs (settings.outputs.bucket)? A problem message, or undefined.
+   * Absent: only the shape is checked.
+   */
+  checkOutputsBucket?: (idOrSlug: string) => Promise<string | undefined>;
 }): OpenAPIHono {
   const app = new OpenAPIHono();
 
@@ -336,6 +341,15 @@ export function configRoutes(getDeps: () => {
   app.openapi(updateSettingsRoute, async (c) => {
     const deps = getDeps();
     const body = c.req.valid("json");
+    // where task outputs live: the shape, then the bucket (an S3/R2 entry of the storage registry)
+    if (body.outputs) {
+      const problem = outputsSettingsProblem(body.outputs);
+      if (problem) return c.json({ ok: false, error: problem }, 400);
+      if (body.outputs.bucket && deps.checkOutputsBucket) {
+        const bucketProblem = await deps.checkOutputsBucket(body.outputs.bucket);
+        if (bucketProblem) return c.json({ ok: false, error: `outputs.bucket: ${bucketProblem}` }, 400);
+      }
+    }
     // Daytona API version and options (v2: no API URL): refused before anything is saved
     if (body.sandbox && typeof body.sandbox === "object") {
       const errors = daytonaProviderErrors((body.sandbox as { providers?: { daytona?: unknown } }).providers?.daytona);
@@ -451,6 +465,8 @@ export function configRoutes(getDeps: () => {
       if (body.dependencyResults !== undefined) {
         settings.dependencyResults = body.dependencyResults === null || Object.keys(body.dependencyResults).length === 0 ? undefined : body.dependencyResults;
       }
+      // null removes it: back to the default (outputs on this server's disk)
+      if (body.outputs !== undefined) settings.outputs = body.outputs === null ? undefined : normalizeOutputsSettings(body.outputs);
       // agent configuration management: merged (versioning flags)
       if (body.agents === null) delete settings.agents;
       else if (body.agents !== undefined) {

@@ -89,6 +89,7 @@ import { agentProfileId, profileBadgeInfo, taskProfileOf } from "@/lib/engines";
 import { taskCostOf } from "@/lib/task-cost";
 import { TaskToolScopeCard } from "@/components/tasks/task-tool-scope";
 import { TaskComputerSelect } from "@/components/tasks/task-computer";
+import { OutputStorageSelect } from "@/components/shared/output-storage-select";
 import { TaskEngineControl } from "@/components/tasks/task-engine";
 import { TaskPauseControl, TaskPausedBanner } from "@/components/tasks/task-pause";
 import { harnessesApi } from "@/lib/harnesses-api";
@@ -1811,6 +1812,14 @@ export function TaskDetailPage() {
                 computers={computers}
                 disabled={task.status === "done"}
                 onSave={(sandbox) => updateTask({ sandbox })}
+              />
+
+              {/* Where its output files go once it finishes: inherit (default), the bucket, or this server */}
+              <OutputStorageSelect
+                level="task"
+                value={task.outputStorage}
+                effective={task.outputStorageEffective}
+                onSave={(outputStorage) => updateTask({ outputStorage })}
               />
 
               {/* The reasoning effort and model its runs use: as the agent (default) or for this task only */}

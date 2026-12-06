@@ -22,6 +22,7 @@ import type {
 } from "./agent-suite-types.js";
 import type { DecideRequest, DecideResult, DecisionListQuery, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
 import type { EditImageRequest, GenerateImageRequest, ImageNodeState, MediaCallerKind, MediaLogEntry, MediaLogPage, MediaResult, MediaStatus } from "./media-types.js";
+import type { OutputsMigration, OutputsScan, OutputsStatus } from "./outputs-types.js";
 import type {
   ComputerCostEstimate, CostBreakdown, CostBudget, CostDimension, CostProviderBreakdown, CostRangeQuery, CostSettingsUpdate, CostSettingsView, CostSummary,
   ExternalCost, ExternalCostList, ExternalCostQuery, ExternalCostReport,
@@ -1709,6 +1710,38 @@ export class PolpoClient {
   /** The image model, its gateway, the fallback and where the key comes from (never the key). */
   getMediaStatus(): Promise<MediaStatus> {
     return this.get("/media/status");
+  }
+
+  // ── Task outputs storage (settings.outputs) ──
+
+  /** Where task outputs live, the moves waiting or retried, the latest migration. */
+  getOutputsStorage(): Promise<OutputsStatus> {
+    return this.get("/outputs/storage");
+  }
+
+  /** The migration's dry run: files and bytes on disk that would move (nothing changes). */
+  scanOutputs(opts: { all?: boolean } = {}): Promise<OutputsScan> {
+    return this.post("/outputs/migrate", { dryRun: true, ...(opts.all ? { all: true } : {}) });
+  }
+
+  /** Start moving the outputs on disk to the bucket (background; idempotent, resumable). */
+  migrateOutputs(opts: { all?: boolean } = {}): Promise<OutputsMigration> {
+    return this.post("/outputs/migrate", { dryRun: false, ...(opts.all ? { all: true } : {}) });
+  }
+
+  /** The running or latest migration (null when none ran). */
+  getOutputsMigration(): Promise<OutputsMigration | null> {
+    return this.get("/outputs/migrate");
+  }
+
+  /** Stop the running migration after the current file. */
+  cancelOutputsMigration(): Promise<{ cancelled: boolean }> {
+    return this.post("/outputs/migrate/cancel", {});
+  }
+
+  /** Retry now the moves that failed (their files stayed on disk). */
+  retryOutputs(): Promise<OutputsStatus> {
+    return this.post("/outputs/retry", {});
   }
 
   /** Missions' image nodes: generating, done or failed. */

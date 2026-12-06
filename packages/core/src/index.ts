@@ -39,6 +39,7 @@ export * from "./costs.js";
 export * from "./task-cost.js";
 export * from "./error-action.js";
 export * from "./dependency-results.js";
+export * from "./outputs-storage.js";
 export * from "./task-failure.js";
 export * from "./rate-limit.js";
 export * from "./external-agents.js";

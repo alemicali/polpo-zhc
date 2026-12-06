@@ -195,6 +195,11 @@ export interface TaskOutcome {
   producedAt: string;
   /** User-defined tags for filtering and categorization. */
   tags?: string[];
+  /**
+   * file/media: where the file lives once it left this server's disk (settings.outputs bucket
+   * mode). `path` stays the original path: the files API answers it from the bucket.
+   */
+  storage?: import("./outputs-storage.js").OutcomeStorageLocation;
 }
 
 /**
@@ -294,6 +299,12 @@ export interface Task {
   engineOverride?: import("./task-engine-override.js").TaskEngineOverride;
   /** What started it, when it was not a person: a trigger's delivery (open the delivery from the task). */
   origin?: WorkOrigin;
+  /**
+   * Where this task's output files go once it finishes (the outputs cascade: instance
+   * settings.outputs → agent → mission → task, the most specific wins): "bucket" (the instance's
+   * bucket), "local" (this server's disk), absent = inherit. See outputs-storage.ts.
+   */
+  outputStorage?: import("./outputs-storage.js").OutputStorageChoice;
   /** The current pause (status "paused") or the last one (with resumedAt). See TaskPause. */
   pause?: TaskPause;
   /**
@@ -644,6 +655,12 @@ export interface AgentConfig {
    */
   engine?: import("./harnesses.js").AgentEngine;
   /**
+   * Where each of this agent's tasks' output files go once it finishes (the outputs cascade: instance
+   * settings.outputs → agent → mission → task, the most specific wins): "bucket" (the instance's
+   * bucket), "local" (this server's disk), absent = inherit. See outputs-storage.ts.
+   */
+  outputStorage?: import("./outputs-storage.js").OutputStorageChoice;
+  /**
    * Engine profile this agent runs on (settings.engineProfiles, engine-profiles.ts): a profile id, or
    * { profile?, harness?, gateway?, model?, params?, computers? }. Set: the agent's engine is the
    * profile's (engine above is ignored at run time); its identity, skills, vault, grants, computers
@@ -967,6 +984,12 @@ export interface Mission {
   owner?: string;
   /** What started it, when it was not a person: a trigger's delivery (its tasks carry it too). */
   origin?: WorkOrigin;
+  /**
+   * Where each of this mission's tasks' output files go once it finishes (the outputs cascade: instance
+   * settings.outputs → agent → mission → task, the most specific wins): "bucket" (the instance's
+   * bucket), "local" (this server's disk), absent = inherit. See outputs-storage.ts.
+   */
+  outputStorage?: import("./outputs-storage.js").OutputStorageChoice;
   createdAt: string;
   updatedAt: string;
 }
@@ -1261,6 +1284,8 @@ export interface PolpoSettings {
   tools?: import("./progressive-tools.js").ToolsSettings;
   /** How much of their dependencies' results tasks receive in their prompt (characters per dependency, in total). */
   dependencyResults?: import("./dependency-results.js").DependencyResultsSettings;
+  /** Where task outputs live: this server's disk (default) or a bucket of the storage registry. */
+  outputs?: import("./outputs-storage.js").OutputsSettings;
   /** Agent configuration management. */
   agents?: {
     versioning?: {

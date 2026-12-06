@@ -35,6 +35,7 @@ export const CONFIG_SECTION_TOOLS: Record<string, { read: string[]; write: strin
   appearance: { read: ["polpo_branding_get"], write: ["polpo_branding_update"] },
   sync: { read: ["polpo_sync_status"], write: ["polpo_sync_update", "polpo_sync_run", "polpo_sync_test", "polpo_sync_disconnect"] },
   harnesses: { read: ["polpo_harnesses_get", "polpo_harness_sessions_list"], write: ["polpo_harnesses_update"] },
+  outputs: { read: ["polpo_outputs_status", "polpo_config_get"], write: ["polpo_config_update", "polpo_outputs_migrate"] },
 };
 
 beforeAll(async () => {

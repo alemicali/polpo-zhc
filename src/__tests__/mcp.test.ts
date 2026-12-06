@@ -138,7 +138,7 @@ describe("Polpo MCP server", () => {
       "polpo_sandbox_get", "polpo_sandbox_update", "polpo_sandbox_provider_test", "polpo_policies_get", "polpo_policies_update",
       "polpo_approval_gate_save", "polpo_approval_gate_delete", "polpo_members_list", "polpo_members_invite", "polpo_members_remove",
       "polpo_mcp_access_list", "polpo_mcp_grant_revoke", "polpo_sync_status", "polpo_sync_update", "polpo_sync_disconnect", "polpo_sync_test",
-      "polpo_sync_run", "polpo_custom_providers_list", "polpo_custom_provider_save", "polpo_custom_provider_remove", "polpo_provider_disconnect",
+      "polpo_sync_run", "polpo_outputs_status", "polpo_outputs_migrate", "polpo_custom_providers_list", "polpo_custom_provider_save", "polpo_custom_provider_remove", "polpo_provider_disconnect",
       "polpo_channel_save", "polpo_channel_remove",
       "polpo_channel_routes_list", "polpo_channel_route_set", "polpo_telegram_verify", "polpo_channel_invite",
       "polpo_channel_peers", "polpo_channel_allowlist", "polpo_channel_pairing", "polpo_channel_access_set", "polpo_peer_presence", "polpo_peer_link", "polpo_slack_status", "polpo_whatsapp_login", "polpo_whatsapp_login_wait", "polpo_whatsapp_logout",

@@ -589,6 +589,8 @@ export function taskRoutes(getDeps: () => {
   taskToolScopeStale?: (task: any) => Promise<string[]>;
   /** Set (validated: one of the agent's computers) or clear (null) a task's sandbox. */
   updateTaskSandbox?: (taskId: string, sandbox: unknown) => Promise<any>;
+  /** Where the task's outputs go through the outputs cascade (instance → agent → mission → task) and which level decided. */
+  effectiveOutputStorage?: (task: any) => Promise<{ storage: "bucket" | "local"; source: string; bucket?: string; problem?: string }>;
   /** Set (validated against the agent's engine) or clear (null) a task's engine override. */
   updateTaskEngineOverride?: (taskId: string, engineOverride: unknown) => Promise<any>;
   /** The task's harness cost from the token-usage records (not capped): fills in runs dropped past the latest 20. */
@@ -837,7 +839,9 @@ export function taskRoutes(getDeps: () => {
     const approvals = deps.getTaskApprovals ? await deps.getTaskApprovals(taskId).catch(() => []) : [];
     // a pending task waiting for a free slot: why (its agent's, its computer's or the instance's cap)
     const queue = queueOf(deps, task);
-    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), ...withExternalClaim(task), cost, ...(approvals.length ? { approvals } : {}), ...(queue ? { queue } : {}) } }, 200);
+    // where its output files go (the outputs cascade) and which level decided
+    const outputStorageEffective = deps.effectiveOutputStorage ? await deps.effectiveOutputStorage(task).catch(() => undefined) : undefined;
+    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), ...withExternalClaim(task), cost, ...(approvals.length ? { approvals } : {}), ...(queue ? { queue } : {}), ...(outputStorageEffective ? { outputStorageEffective } : {}) } }, 200);
   });
 
   // POST /tasks — create task
@@ -877,6 +881,7 @@ export function taskRoutes(getDeps: () => {
       ...(body.agentVersion ? { agentVersion: body.agentVersion } : {}),
       ...(body.sandbox ? { sandbox: body.sandbox } : {}),
       ...(body.engineOverride ? { engineOverride: body.engineOverride } : {}),
+      ...(body.outputStorage ? { outputStorage: body.outputStorage } : {}),
     });
     } catch (err) {
       const invalid = toolScopeError(err) ?? computerError(err) ?? engineOverrideError(err);
@@ -970,6 +975,11 @@ export function taskRoutes(getDeps: () => {
         if (invalid) return c.json(invalid, 400);
         throw err;
       }
+    }
+
+    // the task level of the outputs cascade; null: inherit again (files already moved stay in the bucket)
+    if (body.outputStorage !== undefined) {
+      await deps.taskStore.updateTask(taskId, { outputStorage: body.outputStorage ?? undefined });
     }
 
     const updated = await deps.taskStore.getTask(taskId);

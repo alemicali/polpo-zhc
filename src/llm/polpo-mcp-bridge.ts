@@ -172,6 +172,9 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_sync_disconnect", name: "sync_disconnect", group: "sync" },
   { mcp: "polpo_sync_test", name: "sync_test", group: "sync" },
   { mcp: "polpo_sync_run", name: "sync_run", group: "sync" },
+  // Task outputs storage (settings.outputs): status, dry run, migration, retries
+  { mcp: "polpo_outputs_status", name: "outputs_status", group: "outputs" },
+  { mcp: "polpo_outputs_migrate", name: "outputs_migrate", group: "outputs" },
   // Channels end to end
   { mcp: "polpo_channels_list", name: "channels_list", group: "channels" },
   { mcp: "polpo_channel_save", name: "channel_save", group: "channels" },

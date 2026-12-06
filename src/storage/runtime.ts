@@ -628,6 +628,16 @@ export class StorageRuntime implements StorageMountProvider {
     return this.store.get(idOrSlug);
   }
 
+  /**
+   * The server's own access to a bucket (no agent grant: task outputs, settings.outputs): its
+   * client with the host keys and the entry's key prefix. Throws for an unknown entry, a local
+   * folder or missing keys. Whether the entry is mounted here ("Browse in Files") does not matter.
+   */
+  async systemBucket(idOrSlug: string): Promise<{ entry: StorageEntry; client: S3Client; root: string }> {
+    const entry = await this.require(idOrSlug);
+    return { entry, client: await this.client(entry), root: normalizeStoragePrefix(entry.prefix) };
+  }
+
   // ── Internals ──────────────────────────────────────────────────────
 
   private async require(idOrSlug: string): Promise<StorageEntry> {

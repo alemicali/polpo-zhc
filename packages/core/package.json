@@ -394,6 +394,10 @@
       "types": "./dist/vault-ref.d.ts",
       "import": "./dist/vault-ref.js"
     },
+    "./outputs-storage": {
+      "types": "./dist/outputs-storage.d.ts",
+      "import": "./dist/outputs-storage.js"
+    },
     "./storage-registry": {
       "types": "./dist/storage-registry.d.ts",
       "import": "./dist/storage-registry.js"

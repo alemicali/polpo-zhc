@@ -551,6 +551,7 @@ export function missionRoutes(getDeps: () => {
         status: body.status,
         notifications: body.notifications,
         ...(body.budgetUsd !== undefined ? { budgetUsd: body.budgetUsd } : {}),
+        ...(body.outputStorage ? { outputStorage: body.outputStorage } : {}),
       });
     } catch (err) {
       if (isToolScopeError(err)) return c.json({ ok: false, error: err.message, code: "INVALID_TOOL_SCOPE" }, 400);
@@ -566,13 +567,15 @@ export function missionRoutes(getDeps: () => {
   app.openapi(updateMissionRoute, async (c) => {
     const deps = getDeps();
     const { missionId } = c.req.valid("param");
-    const { endDate, budgetUsd, ...rest } = c.req.valid("json");
+    const { endDate, budgetUsd, outputStorage, ...rest } = c.req.valid("json");
     // Convert null endDate / budgetUsd (clear) to undefined for the Mission interface: the key
     // present with undefined clears the field
     const updates: Partial<Omit<import("@polpo-ai/core/types").Mission, "id">> = {
       ...rest,
       ...(endDate !== undefined ? { endDate: endDate ?? undefined } : {}),
       ...(budgetUsd !== undefined ? { budgetUsd: budgetUsd ?? undefined } : {}),
+      // null: inherit again (files already moved stay in the bucket)
+      ...(outputStorage !== undefined ? { outputStorage: outputStorage ?? undefined } : {}),
     };
     let mission: any;
     try {

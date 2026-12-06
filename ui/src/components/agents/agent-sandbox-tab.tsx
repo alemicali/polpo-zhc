@@ -14,6 +14,7 @@ import { compactSandbox, describeSandbox, sandboxApi, PLACEMENT_INFO, toolPlacem
 import { cn } from "@/lib/utils";
 import { useComputers } from "@/hooks/use-computers";
 import { useAgentDetail } from "./agent-detail-context";
+import { AgentOutputStorage } from "@/components/shared/output-storage-select";
 
 /** Same list as the server (EXTERNAL_CONTENT_TOOLS in @polpo-ai/core/sandbox). */
 const EXTERNAL_CONTENT_TOOLS = ["browser_*", "http_fetch", "http_download", "search_*", "email_*", "whatsapp_*", "wabiz_*", "web_*"];
@@ -57,6 +58,16 @@ export function AgentSandboxTab() {
     <div>
       <div className="pr-4 pb-bottom-nav lg:pb-4 space-y-4">
         <AgentComputerPointer defaultComputer={(agent as { defaultComputer?: string }).defaultComputer} />
+        {/* where its tasks' output files go (the outputs cascade; missions and tasks can override it) */}
+        <Card className="py-0 gap-0">
+          <CardContent className="py-3 px-4 space-y-1.5">
+            <AgentOutputStorage key={agentName} agentName={agentName} value={(agent as { outputStorage?: "bucket" | "local" }).outputStorage} />
+            <p className="text-micro text-muted-foreground">
+              Where this agent&apos;s task outputs go once a task finishes; missions and tasks can override it. The bucket is chosen in{" "}
+              <Link to="/config?section=outputs" className="underline">Settings → Outputs</Link>.
+            </p>
+          </CardContent>
+        </Card>
         <Card className="py-0 gap-0">
           <CardContent className="py-3 px-4 space-y-1.5 text-xs">
             <div className="text-label text-muted-foreground">Effective sandbox</div>

@@ -81,6 +81,8 @@ export const AGENT_FIELD_CLASSIFICATION: Record<keyof Required<AgentConfig>, Age
   volatile: "excluded",
   // operational state (the clone-to-profile migration disables former clones), not configuration
   disabled: "excluded",
+  // where its tasks' outputs go (the outputs cascade): operational, applies at once like disabled
+  outputStorage: "excluded",
   missionGroup: "excluded",
 };
 

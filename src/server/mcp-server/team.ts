@@ -7,6 +7,7 @@ import { z } from "zod";
 import { agentEffectiveModel, agentEngineIdOf, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import { AGENT_NOTIFY_TOOL, agentNotifyPerMinute, allowedToolsInclude, describeAgentNotifyAllowlist, type AgentNotifyChannels } from "@polpo-ai/core";
 import { MAX_LOGO_BYTES, fetchPublicImage, sniffImage } from "./config.js";
+import { outputStorageInput, outputStorageValue } from "./tasks.js";
 import {
   DESTRUCTIVE, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, dashboardLink, enc, fail, hasScope, looseObject, ok, qs, short,
   type McpDeps, type Register,
@@ -299,6 +300,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
         .describe(`${CONNECTOR_TOOLS_HELP} Replaces the whole selection; null clears it (every tool of every granted connector).`),
       notifyChannels: notifyChannelsParam.nullable().optional().describe(`${NOTIFY_CHANNELS_HELP} Replaces the whole list; null or [] removes it (no send_notification).`),
       notifyRateLimit: z.number().int().min(1).max(60).nullable().optional().describe("send_notification messages per minute (default 5); null resets it"),
+      output_storage: outputStorageInput,
       publish: z.boolean().optional().describe("false: only the draft changes; true: publish the draft as a new version (default: the instance setting, normally publish and deploy)"),
       deploy: z.boolean().optional().describe("true: publish and deploy the new version to production now"),
       bump: z.enum(["major", "minor", "patch"]).optional().describe("The published version's bump (default: suggested from the change)"),
@@ -307,13 +309,13 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
     },
     outputSchema: { agent: looseObject, changed: z.array(z.string()), versioning: looseObject.optional() },
     annotations: UPDATE,
-  }, async ({ name, connector_tools, publish, deploy, bump, version, note, ...fields }) => {
-    const patch: Record<string, unknown> = { ...fields, ...(connector_tools !== undefined ? { connectorTools: connector_tools } : {}) };
+  }, async ({ name, connector_tools, output_storage, publish, deploy, bump, version, note, ...fields }) => {
+    const patch: Record<string, unknown> = { ...fields, ...(connector_tools !== undefined ? { connectorTools: connector_tools } : {}), ...(output_storage !== undefined ? { outputStorage: outputStorageValue(output_storage) } : {}) };
     const flags = Object.fromEntries(Object.entries({ publish, deploy, bump, version, note }).filter(([, v]) => v !== undefined));
     const before = await loadAgent(deps, name);
     if (!before.ok) return before.status === 404 ? fail(`There is no agent "${name}". Find the name with polpo_agents_list.`) : apiError(before, `Reading agent ${name}`);
     const body = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one field (role, model, systemPrompt, allowedTools, connector_tools, notifyChannels, notifyRateLimit, skills, identity, reportsTo, talksTo, maxTurns, browserEgress, browserHeaded, defaultComputer, engine, engineProfile).");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one field (role, model, systemPrompt, allowedTools, connector_tools, notifyChannels, notifyRateLimit, skills, identity, reportsTo, talksTo, maxTurns, browserEgress, browserHeaded, defaultComputer, engine, engineProfile, output_storage).");
     const egress = await unknownEgress(deps, patch.browserEgress as string | undefined);
     if (egress) return fail(egress);
     const r = await apiSend(deps, "PATCH", `/agents/${enc(name)}`, { ...body, ...flags });
