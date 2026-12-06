@@ -4,12 +4,24 @@
  * Default implementation for self-hosted mode. Reads/writes to the real filesystem.
  * Drop-in replacement pattern: swap with AgentFS, SandboxProxyFS, etc.
  */
-import { readFile, writeFile, mkdir, rm, stat, readdir, rename, access } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rm, stat, readdir, rename, access, open } from "node:fs/promises";
 import type { FileSystem, FileStat } from "@polpo-ai/core/filesystem";
 
 export class NodeFileSystem implements FileSystem {
   async readFile(path: string): Promise<string> {
     return readFile(path, "utf-8");
+  }
+
+  /** The first `maxBytes` bytes as UTF-8, without reading the rest of the file. */
+  async readFileHead(path: string, maxBytes: number): Promise<string> {
+    const handle = await open(path, "r");
+    try {
+      const buffer = Buffer.alloc(Math.max(0, maxBytes));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      return buffer.subarray(0, bytesRead).toString("utf-8");
+    } finally {
+      await handle.close();
+    }
   }
 
   /** Read file as raw binary buffer (for images, PDFs, etc.) */
