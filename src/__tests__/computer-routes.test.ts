@@ -388,6 +388,7 @@ describe("MCP computer tools", () => {
     const ask = await call("polpo_computer_control", { id: "nina", action: "recover" });
     expect(ask.isError).toBe(true);
     expect(ask.content[0].text).toMatch(/local disk .* and its memory state are lost; its volumes, settings and other snapshots are kept, and its paused tasks resume/);
+    expect(ask.content[0].text).toMatch(/sign-ins come back from the copy Polpo keeps \(polpo_computer_logins/);
     const notBroken = await call("polpo_computer_control", { id: "nina", action: "recover", confirm: true });
     expect(notBroken.isError).toBe(true);
     expect(notBroken.content[0].text).toMatch(/is not broken/);
@@ -466,7 +467,7 @@ describe("MCP computer tools", () => {
     expect(names).toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_disk", "polpo_egress_status", ...IMAGE_READS]);
     const admin = await mcp(["polpo:admin"]);
     expect(((await admin.rpc("tools/list")).tools as Array<{ name: string }>).map((x) => x.name))
-      .toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_webhooks", "polpo_computer_save", "polpo_computer_control", "polpo_computer_disk", "polpo_computer_disk_clean", "polpo_computer_exec", "polpo_egress_status", "polpo_computer_desktop", "polpo_computer_takeover", "polpo_computer_release", "polpo_computer_delete", "polpo_computer_files", "polpo_computer_file_manage", "polpo_computer_screenshot", "polpo_computer_input", "polpo_computer_ssh", "polpo_computer_terminals",
+      .toEqual(["polpo_computer_show", "polpo_computers_list", "polpo_computer_get", "polpo_computer_webhooks", "polpo_computer_save", "polpo_computer_control", "polpo_computer_logins", "polpo_computer_disk", "polpo_computer_disk_clean", "polpo_computer_exec", "polpo_egress_status", "polpo_computer_desktop", "polpo_computer_takeover", "polpo_computer_release", "polpo_computer_delete", "polpo_computer_files", "polpo_computer_file_manage", "polpo_computer_screenshot", "polpo_computer_input", "polpo_computer_ssh", "polpo_computer_terminals",
         "polpo_computer_images_list", "polpo_computer_image_get", "polpo_computer_image_save", "polpo_computer_image_publish", "polpo_computer_image_versions", "polpo_computer_image_diff",
         "polpo_computer_image_rollback", "polpo_computer_image_build", "polpo_computer_image_builds", "polpo_computer_image_delete", "polpo_computer_image_show"]);
   });

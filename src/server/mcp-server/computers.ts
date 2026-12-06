@@ -417,8 +417,8 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     if (action === "reset" && confirm !== true) return fail(`Resetting ${id} deletes its machine and everything on its disk: ask the person, then call again with confirm: true.`);
     if (action === "recover" && confirm !== true) {
       return fail(`Recovering ${id} recreates its machine from its image and discards the broken snapshot: its local disk (files, installed tools) `
-        + "and its memory state are lost; its volumes, settings and other snapshots are kept, its CLI accounts' and browser profiles' sign-ins come back from the copy Polpo keeps "
-        + "(polpo_computer_logins; unless persistLogins is false), and its paused tasks resume. Ask the person, then call again with confirm: true.");
+        + "and its memory state are lost; its volumes, settings and other snapshots are kept, and its paused tasks resume. Its CLI accounts' and browser profiles' "
+        + "sign-ins come back from the copy Polpo keeps (polpo_computer_logins; unless persistLogins is false). Ask the person, then call again with confirm: true.");
     }
     const body = action === "reset" || action === "recover" ? { confirm: true } : force === true && (action === "stop" || action === "restart") ? { force: true } : undefined;
     const r = await apiSend(deps, "POST", `/computers/${enc(id)}/${action}`, body);
