@@ -401,7 +401,7 @@ describe("MCP computer tools", () => {
   });
 
   it("polpo_computer_save takes egressDirect (full mode), polpo_computer_get shows it; [] clears it", async () => {
-    const { t, call } = await mcp(["polpo"], { tailscale: { authKey: { owner: "ops", service: "tailscale" } }, egressProxies: { home: "socks5://100.1.2.3:1080" } });
+    const { t, call } = await mcp(["polpo"], { tailscale: { authKey: { owner: "ops", service: "tailscale" } }, egressProxies: { home: "socks5://100.101.55.7:1080" } });
     const created = await call("polpo_computer_save", { id: "nina", name: "Nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: ["sitoinchat.it", "*.sitoinchat.it"] });
     expect(created.isError).toBeFalsy();
     expect(created.structuredContent.computer.egressDirect).toEqual(["sitoinchat.it", "*.sitoinchat.it"]);
@@ -531,7 +531,7 @@ describe("egress mode and failure policy (REST)", () => {
     expect(bad.status).toBe(400);
   });
   it("egressDirect: accepted, normalised and returned on create and PATCH; validated; null clears it", async () => {
-    const t = makeApp({ settings: { tailscale: { authKey: { owner: "ops", service: "tailscale" } }, egressProxies: { home: "socks5://100.1.2.3:1080" } } });
+    const t = makeApp({ settings: { tailscale: { authKey: { owner: "ops", service: "tailscale" } }, egressProxies: { home: "socks5://100.101.55.7:1080" } } });
     const created = await post(t.app, { id: "nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: ["SitoInChat.it", "*.sitoinchat.it"] });
     expect(created.status).toBe(201);
     expect((await created.json()).data.egressDirect).toEqual(["sitoinchat.it", "*.sitoinchat.it"]);
