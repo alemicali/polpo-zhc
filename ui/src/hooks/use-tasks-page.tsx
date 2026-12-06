@@ -235,6 +235,8 @@ export function useTasksPageState() {
   // the status tabs belong to the list view; the board shows every status in its columns
   const tabFilter = viewMode !== "list" ? {} : customStatuses ? customStatusFilter(customStatuses) : statusTabFilter(statusTab);
   const timeSince = timeFilter ? new Date(timeFilter.after).toISOString() : undefined;
+  // a closed window (yesterday) also has an end
+  const timeBefore = timeFilter?.before !== undefined ? new Date(timeFilter.before).toISOString() : undefined;
 
   // Cursor pagination + FTS5 search. A desktop asks for TASKS_PAGE_SIZE.desktop
   // (500) tasks per page, a phone 50 (see lib/tasks-page-size); Virtuoso fires
@@ -260,7 +262,9 @@ export function useTasksPageState() {
     assignTo: teamAgents,
     status: tabFilter.status,
     notReached: tabFilter.notReached,
-    ...(timeFilter?.field === "createdAt" ? { createdSince: timeSince } : { updatedSince: timeSince }),
+    ...(timeFilter?.field === "createdAt"
+      ? { createdSince: timeSince, createdBefore: timeBefore }
+      : { updatedSince: timeSince, updatedBefore: timeBefore }),
     counts: true,
   }) as {
     tasks: Task[];

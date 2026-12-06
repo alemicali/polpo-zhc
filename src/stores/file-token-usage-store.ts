@@ -1,10 +1,12 @@
 import { appendFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  tokenUsageRangeStart,
+  inTokenUsageWindow,
+  tokenUsageWindow,
   type TokenUsageRange,
   type TokenUsageRecord,
   type TokenUsageStore,
+  type TokenUsageWindow,
 } from "@polpo-ai/core/token-usage";
 
 export type { TokenUsageRange } from "@polpo-ai/core/token-usage";
@@ -36,8 +38,8 @@ export class FileTokenUsageStore implements TokenUsageStore {
     await appendFile(join(this.usageDir, `${day}.jsonl`), `${JSON.stringify(record)}\n`, "utf8");
   }
 
-  async list(range: TokenUsageRange): Promise<TokenUsageRecord[]> {
-    const cutoff = tokenUsageRangeStart(range);
+  async list(range: TokenUsageRange | TokenUsageWindow): Promise<TokenUsageRecord[]> {
+    const window = tokenUsageWindow(range);
     let files: string[];
     try {
       files = (await readdir(this.usageDir)).filter((file) => file.endsWith(".jsonl"));
@@ -52,7 +54,7 @@ export class FileTokenUsageStore implements TokenUsageStore {
         if (!line.trim()) continue;
         try {
           const record = JSON.parse(line) as TokenUsageRecord;
-          if (Date.parse(record.timestamp) >= cutoff) records.push(record);
+          if (inTokenUsageWindow(Date.parse(record.timestamp), window)) records.push(record);
         } catch {
           // A partial final line must not hide valid metrics from other records.
         }

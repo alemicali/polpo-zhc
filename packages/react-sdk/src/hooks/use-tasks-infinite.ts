@@ -22,6 +22,10 @@ export interface UseTasksInfiniteOpts {
   updatedSince?: string;
   /** Created at or after: an ISO date/time or a duration (`24h`, `7d`). */
   createdSince?: string;
+  /** Updated strictly before (a closed window's end): an ISO date/time or a duration. */
+  updatedBefore?: string;
+  /** Created strictly before: an ISO date/time or a duration. */
+  createdBefore?: string;
   /** Request the slim projection (smaller payload — recommended for lists). */
   slim?: boolean;
   /**
@@ -69,10 +73,11 @@ const COUNTS_MIN_INTERVAL_MS = 3000;
 export function countsMayMove(
   prev: ReadonlyMap<string, Task>,
   next: ReadonlyMap<string, Task>,
-  opts: { q?: string; updatedSince?: string },
+  opts: { q?: string; updatedSince?: string; updatedBefore?: string },
 ): boolean {
   if (prev.size !== next.size) return true;
   const since = opts.updatedSince !== undefined ? Date.parse(opts.updatedSince) : NaN;
+  const before = opts.updatedBefore !== undefined ? Date.parse(opts.updatedBefore) : NaN;
   for (const [id, t] of next) {
     const p = prev.get(id);
     if (!p) return true;
@@ -80,6 +85,8 @@ export function countsMayMove(
     if (p.status !== t.status || p.group !== t.group || p.assignTo !== t.assignTo) return true;
     // a duration ("24h") is not resolved here: any change may cross it
     if (opts.updatedSince !== undefined && (Number.isNaN(since) || !(Date.parse(p.updatedAt) >= since))) return true;
+    // a closed window (updatedBefore): a task in it that changes leaves it
+    if (opts.updatedBefore !== undefined && (Number.isNaN(before) || Date.parse(p.updatedAt) < before)) return true;
     if (opts.q && (p.title !== t.title || p.description !== t.description)) return true;
   }
   return false;
@@ -117,6 +124,8 @@ export function useTasksInfinite<T = Task | TaskSlim>(
     assignTo: listKey(opts?.assignTo),
     updatedSince: opts?.updatedSince,
     createdSince: opts?.createdSince,
+    updatedBefore: opts?.updatedBefore,
+    createdBefore: opts?.createdBefore,
     slim: opts?.slim,
     counts: opts?.counts ?? true,
   });
@@ -156,6 +165,8 @@ export function useTasksInfinite<T = Task | TaskSlim>(
       assignTo: stableOpts.assignTo || undefined,
       updatedSince: stableOpts.updatedSince,
       createdSince: stableOpts.createdSince,
+      updatedBefore: stableOpts.updatedBefore,
+      createdBefore: stableOpts.createdBefore,
       slim: stableOpts.slim,
     }),
     [stableOpts, debouncedQ],

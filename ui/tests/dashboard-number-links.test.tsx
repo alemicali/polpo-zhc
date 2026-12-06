@@ -15,13 +15,16 @@ const data = vi.hoisted(() => ({
   missions: [] as unknown[],
   processes: [] as unknown[],
   facetQueries: [] as (string | undefined)[],
+  facetEnds: [] as (string | undefined)[],
 }));
 
 // The dashboard never loads every task: its numbers are the server's aggregates of the window
 // (useTaskFacets, mocked here as the server computes them), its rows the window's newest tasks.
 vi.mock("@polpo-ai/react", () => {
   type T = { status: string; updatedAt: string; result?: { skipped?: unknown } };
-  const inWindow = (since?: string) => (data.tasks as T[]).filter((t) => !since || Date.parse(t.updatedAt) >= Date.parse(since));
+  type W = { updatedSince?: string; updatedBefore?: string };
+  const inWindow = (w?: W) => (data.tasks as T[]).filter((t) => (!w?.updatedSince || Date.parse(t.updatedAt) >= Date.parse(w.updatedSince))
+    && (!w?.updatedBefore || Date.parse(t.updatedAt) < Date.parse(w.updatedBefore)));
   const facetsOf = (tasks: T[]) => {
     const byStatus: Record<string, number> = {};
     for (const t of tasks) byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
@@ -29,11 +32,12 @@ vi.mock("@polpo-ai/react", () => {
     return { total: tasks.length, byStatus, notReached, byGroup: {}, byAssignTo: {}, buckets: [] };
   };
   return {
-    useTasks: (_filter?: unknown, opts?: { updatedSince?: string }) => ({ tasks: inWindow(opts?.updatedSince), isLoading: false }),
-    useTasksInfinite: (opts?: { updatedSince?: string }) => ({ tasks: inWindow(opts?.updatedSince), isLoading: false }),
-    useTaskFacets: (opts?: { updatedSince?: string }) => {
+    useTasks: (_filter?: unknown, opts?: W) => ({ tasks: inWindow(opts), isLoading: false }),
+    useTasksInfinite: (opts?: W) => ({ tasks: inWindow(opts), isLoading: false }),
+    useTaskFacets: (opts?: W) => {
       data.facetQueries.push(opts?.updatedSince);
-      return { counts: facetsOf(inWindow(opts?.updatedSince)), isLoading: false };
+      data.facetEnds.push(opts?.updatedBefore);
+      return { counts: facetsOf(inWindow(opts)), isLoading: false };
     },
     useTasksByIds: () => ({ tasks: new Map(), isLoading: false }),
     useMissions: () => ({ missions: data.missions }),
@@ -49,8 +53,11 @@ import {
   dashboardAgentsLabel,
   dashboardMissionsHref,
   dashboardMissionsLabel,
+  dashboardRangeEnd,
+  dashboardRangeStart,
   dashboardTasksHref,
   dashboardTasksLabel,
+  dashboardTimeFilter,
 } from "../src/lib/dashboard-links";
 import {
   missionStatusesFromParam,
@@ -59,7 +66,7 @@ import {
   timeFilterFromParams,
   writeTimeFilterParams,
 } from "../src/lib/url-filters";
-import { getTimeRangeAfter } from "../src/lib/time-filter";
+import { getTimeRangeAfter, getTimeRangeBefore, inTimeFilter, timeFilterForRange } from "../src/lib/time-filter";
 
 const NOW = new Date("2026-12-01T15:00:00.000Z");
 const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
@@ -108,6 +115,7 @@ afterEach(() => {
   data.missions = [];
   data.processes = [];
   data.facetQueries = [];
+  data.facetEnds = [];
 });
 
 describe("dashboard link helpers", () => {
@@ -138,6 +146,28 @@ describe("dashboard link helpers", () => {
     expect(url.searchParams.get("status")).toBe("active");
     expect(url.searchParams.get("period")).toBe("30d");
     expect(url.searchParams.get("from")).not.toBeNull();
+  });
+
+  test("yesterday: the previous local day, a closed window; its links open the same window", () => {
+    const today = new Date(NOW); today.setHours(0, 0, 0, 0);
+    const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+    const start = dashboardRangeStart("yesterday", NOW);
+    expect(start).toBe(yesterday.getTime());
+    expect(dashboardRangeEnd("yesterday", start)).toBe(today.getTime());
+    // the other periods run to now
+    expect(dashboardRangeEnd("today", dashboardRangeStart("today", NOW))).toBeUndefined();
+    expect(dashboardRangeEnd("7d", dashboardRangeStart("7d", NOW))).toBeUndefined();
+    expect(dashboardTimeFilter("yesterday", start)).toEqual({ field: "updatedAt", range: "yesterday", after: yesterday.getTime(), before: today.getTime() });
+    // the window is the Tasks page's Yesterday preset: no instants in the URL
+    const url = new URL(dashboardTasksHref(DASHBOARD_STATUS_GROUPS.done, "yesterday", start, NOW), "http://x");
+    expect(url.searchParams.get("period")).toBe("yesterday");
+    expect(url.searchParams.has("from")).toBe(false);
+    expect(url.searchParams.has("to")).toBe(false);
+    expect(timeFilterFromParams(url.searchParams, NOW)).toEqual({ field: "updatedAt", range: "yesterday", after: yesterday.getTime(), before: today.getTime() });
+    const missions = new URL(dashboardMissionsHref("yesterday", start, NOW), "http://x");
+    expect(missions.searchParams.get("period")).toBe("yesterday");
+    expect(dashboardTasksLabel(2, "failed", "yesterday")).toBe("Vedi i 2 task falliti nel periodo: ieri");
+    expect(dashboardMissionsLabel(1, "yesterday")).toBe("Vedi 1 missione attiva nel periodo: ieri");
   });
 
   test("accessible names say the count, the statuses and the period", () => {
@@ -179,6 +209,37 @@ describe("URL filters", () => {
     expect(timeFilterFromParams(new URLSearchParams("period=30d"), NOW)).toEqual({
       field: "updatedAt", range: "30d", after: getTimeRangeAfter("30d", NOW),
     });
+  });
+
+  test("a closed window's end round-trips: the preset's own end needs no `to`, another one does", () => {
+    const today = new Date(NOW); today.setHours(0, 0, 0, 0);
+    expect(getTimeRangeBefore("yesterday", NOW)).toBe(today.getTime());
+    expect(getTimeRangeBefore("today", NOW)).toBeUndefined();
+    expect(timeFilterForRange("yesterday", "createdAt", NOW)).toEqual({
+      field: "createdAt", range: "yesterday", after: getTimeRangeAfter("yesterday", NOW), before: today.getTime(),
+    });
+    const params = new URLSearchParams();
+    const before = today.getTime() - 3_600_000;
+    writeTimeFilterParams(params, { field: "updatedAt", range: "yesterday", after: getTimeRangeAfter("yesterday", NOW), before }, NOW);
+    expect(params.get("to")).toBe(new Date(before).toISOString());
+    expect(timeFilterFromParams(params, NOW)?.before).toBe(before);
+    // switching to an open preset drops the end
+    writeTimeFilterParams(params, timeFilterForRange("7d", "updatedAt", NOW), NOW);
+    expect(params.has("to")).toBe(false);
+    expect(timeFilterFromParams(params, NOW)?.before).toBeUndefined();
+    expect(inTimeFilter(before - 1, { field: "updatedAt", range: "yesterday", after: 0, before })).toBe(true);
+    expect(inTimeFilter(before, { field: "updatedAt", range: "yesterday", after: 0, before })).toBe(false);
+  });
+
+  test("the token usage query carries the viewer's bounds when given", async () => {
+    const { tokenUsageQuery } = await vi.importActual<typeof import("../src/hooks/use-token-usage")>("../src/hooks/use-token-usage");
+    expect(tokenUsageQuery("today")).toBe("range=today");
+    const since = new Date("2026-11-30T23:00:00.000Z").getTime();
+    const until = new Date("2026-12-01T23:00:00.000Z").getTime();
+    const q = new URLSearchParams(tokenUsageQuery("yesterday", { since, until }));
+    expect(q.get("range")).toBe("yesterday");
+    expect(q.get("since")).toBe("2026-11-30T23:00:00.000Z");
+    expect(q.get("until")).toBe("2026-12-01T23:00:00.000Z");
   });
 
   test("mission statuses drop unknown values", () => {
@@ -265,6 +326,34 @@ describe("DashboardPage numbers", () => {
     expect(url.searchParams.get("period")).toBe("7d");
     expect(url.searchParams.get("from")).toBe(new Date(NOW.getTime() - 7 * 86_400_000).toISOString());
     expect(screen.getByTestId("ticker-failed").getAttribute("aria-label")).toBe("Vedi i 2 task falliti nel periodo: ultimi 7 giorni");
+  });
+
+  test("Yesterday: right after Today; every number counts only yesterday, 00:00 to 24:00", () => {
+    const today = new Date(NOW); today.setHours(0, 0, 0, 0);
+    const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+    const at = (base: Date, ms: number) => new Date(base.getTime() + ms).toISOString();
+    data.tasks = [
+      task("y-first", "failed", at(yesterday, 0)),
+      task("y-last", "done", at(today, -1)),
+      task("today", "failed", at(today, 0)),
+      task("before", "failed", at(yesterday, -1)),
+    ];
+    data.missions = [mission("m-y", "active", at(yesterday, 3_600_000)), mission("m-today", "active", at(today, 60_000))];
+    renderDashboard();
+    const radios = screen.getAllByRole("radio").map((r) => r.textContent);
+    expect(radios.slice(0, 2)).toEqual(["Today", "Yesterday"]);
+    fireEvent.click(screen.getByRole("radio", { name: /yesterday/i }));
+    expect(data.facetQueries.at(-1)).toBe(yesterday.toISOString());
+    expect(data.facetEnds.at(-1)).toBe(today.toISOString());
+    expect(screen.getByTestId("ticker-failed").textContent).toContain("1");
+    expect(screen.getByTestId("ticker-done").textContent).toContain("1");
+    expect(screen.getByTestId("stat-tasks").getAttribute("aria-label")).toBe("Vedi i 2 task nel periodo: ieri");
+    expect(screen.getByTestId("stat-missions").getAttribute("aria-label")).toBe("Vedi 1 missione attiva nel periodo: ieri");
+    expect(hrefOf("ticker-failed").searchParams.get("period")).toBe("yesterday");
+    expect(hrefOf("throughput-link").searchParams.get("period")).toBe("yesterday");
+    // the open periods ask for no end
+    fireEvent.click(screen.getByRole("radio", { name: /7d/i }));
+    expect(data.facetEnds.at(-1)).toBeUndefined();
   });
 
   test("no cancelled tasks: no Cancelled number (the ticker and legend stay as they were)", () => {

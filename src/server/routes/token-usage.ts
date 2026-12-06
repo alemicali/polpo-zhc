@@ -1,5 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { TOKEN_USAGE_RANGES, tokenUsageRangeStart } from "@polpo-ai/core/token-usage";
+import { TOKEN_USAGE_RANGES, inTokenUsageWindow, tokenUsageWindow, type TokenUsageWindow } from "@polpo-ai/core/token-usage";
 import type { RunStore } from "../../core/run-store.js";
 import {
   FileTokenUsageStore,
@@ -11,8 +11,13 @@ import { databaseStoresFor } from "../../core/storage.js";
 const VALID_RANGES = new Set<string>(TOKEN_USAGE_RANGES);
 
 /**
- * GET /token-usage?range=&taskId=
- * - range: 1h, today, 24h, 7d (default), 30d or all; anything else is a 400 (never a silent 7d).
+ * GET /token-usage?range=&since=&until=&taskId=
+ * - range: 1h, today, yesterday, 24h, 7d (default), 30d or all; anything else is a 400 (never a silent 7d).
+ *   "today" and "yesterday" are calendar days in the server's time zone; "yesterday" is a closed
+ *   window (its local midnight to today's), the others run to now.
+ * - since / until (ISO date/times, optional): the window's exact start (inclusive) and end
+ *   (exclusive), overriding the range's own. A client in another time zone passes its calendar
+ *   day this way (the web dashboard's "Yesterday": its own local midnights). Unparsable: 400.
  * - taskId: only that task: its runs' tokens (activity logs, else the run records) and its harness
  *   cost (agent_harness records carry the task id as their session). Chat usage belongs to no task.
  * - inputTokens / outputTokens / cacheReadTokens / cacheWriteTokens: chats plus agent harness runs
@@ -27,12 +32,29 @@ export function tokenUsageRoutes(getPolpoDir: () => string, getRunStore: () => R
       return c.json({ ok: false, error: `range must be one of ${TOKEN_USAGE_RANGES.join(", ")}` }, 400);
     }
     const range = (requested as TokenUsageRange | undefined) ?? "7d";
+    const bound = (name: "since" | "until"): number | null | undefined => {
+      const raw = c.req.query(name)?.trim();
+      if (!raw) return undefined;
+      const at = Date.parse(raw);
+      return Number.isFinite(at) ? at : null;
+    };
+    const since = bound("since");
+    const until = bound("until");
+    if (since === null || until === null) {
+      return c.json({ ok: false, error: "since and until must be ISO date/times" }, 400);
+    }
+    const rangeWindow = tokenUsageWindow(range);
+    const end = until ?? rangeWindow.end;
+    const window: TokenUsageWindow = { start: since ?? rangeWindow.start, ...(end !== undefined ? { end } : {}) };
+    if (window.end !== undefined && window.end <= window.start) {
+      return c.json({ ok: false, error: "until must be after since" }, 400);
+    }
+    const inWindow = (timestamp: string) => inTokenUsageWindow(Date.parse(timestamp), window);
     const taskId = c.req.query("taskId")?.trim() || undefined;
     const store = databaseStoresFor(getPolpoDir())?.tokenUsageStore ?? new FileTokenUsageStore(getPolpoDir());
-    const records = (await store.list(range)).filter((r) => !taskId || (r.source === "agent_harness" && r.sessionId === taskId));
-    const cutoff = tokenUsageRangeStart(range);
+    const records = (await store.list(window)).filter((r) => !taskId || (r.source === "agent_harness" && r.sessionId === taskId));
     const taskEvents = (await readTaskTokenEvents(getPolpoDir()))
-      .filter((event) => Date.parse(event.timestamp) >= cutoff && (!taskId || event.taskId === taskId));
+      .filter((event) => inWindow(event.timestamp) && (!taskId || event.taskId === taskId));
 
     // agent harness runs (Claude Code, Codex, OpenCode) record their cost and their token split (input,
     // output, cache read/write); their total is counted with the tasks (taskTokens)
@@ -58,7 +80,7 @@ export function tokenUsageRoutes(getPolpoDir: () => string, getRunStore: () => R
       const runs = [
         ...await getRunStore().getActiveRuns(),
         ...await getRunStore().getTerminalRuns(),
-      ].filter((run) => Date.parse(run.updatedAt) >= cutoff && (!taskId || run.taskId === taskId));
+      ].filter((run) => inWindow(run.updatedAt) && (!taskId || run.taskId === taskId));
       taskTokens = runs.reduce((total, run) => total + (run.activity?.totalTokens ?? 0), 0);
     }
 
@@ -66,6 +88,8 @@ export function tokenUsageRoutes(getPolpoDir: () => string, getRunStore: () => R
       ok: true,
       data: {
         range,
+        since: new Date(window.start).toISOString(),
+        ...(window.end !== undefined ? { until: new Date(window.end).toISOString() } : {}),
         ...(taskId ? { taskId } : {}),
         ...chat,
         inputTokens: chat.inputTokens + harness.inputTokens,

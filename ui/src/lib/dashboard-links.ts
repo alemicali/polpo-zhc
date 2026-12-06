@@ -32,11 +32,48 @@ export function dashboardGroupOf<G extends DashboardStatusGroup>(status: TaskSta
   return groups.find((g) => (DASHBOARD_STATUS_GROUPS[g] as readonly TaskStatus[]).includes(status));
 }
 
-/** The dashboard's period as a list time filter (null: all time), starting at `cutoff`. */
+/**
+ * The start of the dashboard's period (epoch millis, inclusive): today and yesterday are the viewer's
+ * local calendar days, 24h / 7d / 30d roll back from `now`, all time is 0.
+ */
+export function dashboardRangeStart(range: TokenUsageRange, now = new Date()): number {
+  if (range === "all") return 0;
+  if (range === "today" || range === "yesterday") {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    if (range === "yesterday") start.setDate(start.getDate() - 1);
+    return start.getTime();
+  }
+  const duration = range === "24h" ? 1 : range === "7d" ? 7 : 30;
+  return now.getTime() - duration * 86_400_000;
+}
+
+/**
+ * The end of the dashboard's period (epoch millis, exclusive), given its start: yesterday is a
+ * closed window that ends at the next local midnight (today's); every other period runs to now
+ * (undefined).
+ */
+export function dashboardRangeEnd(range: TokenUsageRange, cutoff: number): number | undefined {
+  if (range !== "yesterday") return undefined;
+  const end = new Date(cutoff);
+  end.setDate(end.getDate() + 1);
+  end.setHours(0, 0, 0, 0);
+  return end.getTime();
+}
+
+/** Is an instant (epoch millis) in the dashboard's period starting at `cutoff`? */
+export function inDashboardRange(at: number, range: TokenUsageRange, cutoff: number): boolean {
+  if (range === "all") return true;
+  const end = dashboardRangeEnd(range, cutoff);
+  return at >= cutoff && (end === undefined || at < end);
+}
+
+/** The dashboard's period as a list time filter (null: all time), starting at `cutoff` (and ending, for yesterday). */
 export function dashboardTimeFilter(range: TokenUsageRange, cutoff: number): TimeFilterState | null {
   if (range === "all") return null;
   const preset: TimeRange = range === "24h" ? "today" : range;
-  return { field: "updatedAt", range: preset, after: cutoff };
+  const before = dashboardRangeEnd(range, cutoff);
+  return { field: "updatedAt", range: preset, after: cutoff, ...(before !== undefined ? { before } : {}) };
 }
 
 function query(params: URLSearchParams): string {
@@ -67,6 +104,7 @@ export const ACTIVE_AGENTS_ANCHOR = "active-agents";
 
 const PERIOD_IT: Record<TokenUsageRange, string> = {
   today: "oggi",
+  yesterday: "ieri",
   "24h": "ultime 24 ore",
   "7d": "ultimi 7 giorni",
   "30d": "ultimi 30 giorni",

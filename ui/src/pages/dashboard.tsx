@@ -43,7 +43,7 @@ import { taskStatusStyles, taskPhaseStyles } from "@/lib/status-tokens";
 import { isNotReached } from "@/lib/task-not-reached";
 import { Eyebrow } from "@/components/shared/eyebrow";
 import { StatValue, type StatTone } from "@/components/shared/stat-value";
-import { useTokenUsage, type TokenUsageRange } from "@/hooks/use-token-usage";
+import { useTokenUsage, type TokenUsageRange, type TokenUsageWindow } from "@/hooks/use-token-usage";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { PageScroll } from "@/components/layout/page-scroll";
@@ -54,8 +54,11 @@ import {
   dashboardGroupOf,
   dashboardMissionsHref,
   dashboardMissionsLabel,
+  dashboardRangeEnd,
+  dashboardRangeStart,
   dashboardTasksHref,
   dashboardTasksLabel,
+  inDashboardRange,
   type DashboardStatusGroup,
 } from "@/lib/dashboard-links";
 
@@ -64,6 +67,8 @@ const NUMBER_LINK = "rounded-control transition-colors hover:bg-accent/40 focus-
 
 const DASHBOARD_RANGES: { value: TokenUsageRange; label: string; shortLabel: string }[] = [
   { value: "today", label: "Today", shortLabel: "Today" },
+  // the previous local calendar day, 00:00 to 24:00: a closed window (the others run to now)
+  { value: "yesterday", label: "Yesterday", shortLabel: "Yesterday" },
   { value: "7d", label: "Last 7 days", shortLabel: "7d" },
   { value: "30d", label: "Last 30 days", shortLabel: "30d" },
   { value: "all", label: "All time", shortLabel: "All" },
@@ -76,8 +81,9 @@ function formatTokens(value: number): string {
   }).format(value);
 }
 
-function TokenUsageStrip({ range }: { range: TokenUsageRange }) {
-  const { usage, loading } = useTokenUsage(range);
+/** `bounds`: the period's exact window in the viewer's time zone (yesterday), else the server's range. */
+function TokenUsageStrip({ range, bounds }: { range: TokenUsageRange; bounds?: TokenUsageWindow }) {
+  const { usage, loading } = useTokenUsage(range, bounds);
   const metrics: Array<{ label: string; display: string; raw: string | number; detail?: string }> = [
     { label: "Processed", display: formatTokens(usage?.totalTokens ?? 0), raw: usage?.totalTokens ?? 0 },
     { label: "Uncached input", display: formatTokens(usage?.inputTokens ?? 0), raw: usage?.inputTokens ?? 0 },
@@ -116,17 +122,6 @@ function TokenUsageStrip({ range }: { range: TokenUsageRange }) {
       </div>
     </section>
   );
-}
-
-function dashboardRangeStart(range: TokenUsageRange, now = new Date()): number {
-  if (range === "all") return 0;
-  if (range === "today") {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    return start.getTime();
-  }
-  const duration = range === "24h" ? 1 : range === "7d" ? 7 : 30;
-  return now.getTime() - duration * 86_400_000;
 }
 
 function dashboardRangeLabel(range: TokenUsageRange): string {
@@ -518,8 +513,10 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, completed: comple
     const start = range === "all"
       ? Math.min(...tasks.map((task) => Date.parse(task.updatedAt)).filter(Number.isFinite), now)
       : dashboardRangeStart(range, new Date(now));
-    const bucketCount = range === "today" || range === "24h" ? 24 : range === "7d" ? 7 : range === "30d" ? 30 : 24;
-    const span = Math.max(1, now - start);
+    // yesterday is a closed day: its 24 hourly buckets end at today's midnight, not now
+    const end = dashboardRangeEnd(range, start) ?? now;
+    const bucketCount = range === "today" || range === "yesterday" || range === "24h" ? 24 : range === "7d" ? 7 : range === "30d" ? 30 : 24;
+    const span = Math.max(1, end - start);
     const buckets = Array<number>(bucketCount).fill(0);
     const durations: number[] = [];
     const scores: number[] = [];
@@ -892,16 +889,21 @@ export function DashboardPage() {
   const { agents } = useAgents();
   const [range, setRange] = useState<TokenUsageRange>("today");
   const [rangeNow] = useState(() => Date.now());
-  // The window every number is computed on: updated at or after the cutoff. The links carry the
-  // same cutoff (lib/dashboard-links), so the Tasks and Missions pages count the same.
+  // The window every number is computed on: updated at or after the cutoff (and, for yesterday,
+  // before today's midnight). The links carry the same window (lib/dashboard-links), so the Tasks
+  // and Missions pages count the same.
   const cutoff = useMemo(() => dashboardRangeStart(range, new Date(rangeNow)), [range, rangeNow]);
+  const end = useMemo(() => dashboardRangeEnd(range, cutoff), [range, cutoff]);
   const since = range === "all" ? undefined : new Date(cutoff).toISOString();
+  const until = end === undefined ? undefined : new Date(end).toISOString();
+  // the token usage of a closed day in the viewer's time zone (the server's "yesterday" is its own)
+  const usageBounds = useMemo(() => (end === undefined ? undefined : { since: cutoff, until: end }), [cutoff, end]);
   // Never the whole task list (thousands of ~10 KB tasks): the numbers are the server's aggregates
   // of the window, the rows its newest tasks — full ones from the live store (SSE adds new ones),
   // slim ones for the throughput strip — and the running agents' tasks by id.
-  const { counts: taskCounts, isLoading: countsLoading } = useTaskFacets({ updatedSince: since });
-  const { tasks: recentTasks, isLoading: recentLoading } = useTasks(undefined, { updatedSince: since, limit: DASHBOARD_RECENT_LIMIT });
-  const { tasks: sampleTasks } = useTasksInfinite<TaskSlim>({ updatedSince: since, slim: true, limit: DASHBOARD_SAMPLE_LIMIT, counts: false });
+  const { counts: taskCounts, isLoading: countsLoading } = useTaskFacets({ updatedSince: since, updatedBefore: until });
+  const { tasks: recentTasks, isLoading: recentLoading } = useTasks(undefined, { updatedSince: since, updatedBefore: until, limit: DASHBOARD_RECENT_LIMIT });
+  const { tasks: sampleTasks } = useTasksInfinite<TaskSlim>({ updatedSince: since, updatedBefore: until, slim: true, limit: DASHBOARD_SAMPLE_LIMIT, counts: false });
   const { tasks: processTasks } = useTasksByIds(useMemo(() => processes.map((p) => p.taskId), [processes]));
   const filteredTasks = useMemo(() => {
     const seen = new Set<string>();
@@ -910,7 +912,7 @@ export function DashboardPage() {
     for (const t of [...recentTasks, ...(sampleTasks as unknown as Task[])]) {
       if (seen.has(t.id)) continue;
       seen.add(t.id);
-      if (range === "all" || Date.parse(t.updatedAt) >= cutoff) out.push(t);
+      if (inDashboardRange(Date.parse(t.updatedAt), range, cutoff)) out.push(t);
     }
     return out;
   }, [recentTasks, sampleTasks, range, cutoff]);
@@ -918,7 +920,7 @@ export function DashboardPage() {
   const byStatus = useMemo(() => (taskCounts ? ranByStatus(taskCounts) : ranByStatusOfTasks(filteredTasks)), [taskCounts, filteredTasks]);
   const taskTotal = taskCounts?.total ?? filteredTasks.length;
   const filteredMissions = useMemo(
-    () => missions.filter((mission) => range === "all" || Date.parse(mission.updatedAt) >= cutoff),
+    () => missions.filter((mission) => inDashboardRange(Date.parse(mission.updatedAt), range, cutoff)),
     [missions, range, cutoff],
   );
 
@@ -997,7 +999,7 @@ export function DashboardPage() {
         />
       </div>
 
-      <TokenUsageStrip range={range} />
+      <TokenUsageStrip range={range} bounds={usageBounds} />
 
       {/* Main content — TaskProgress + Recent Activity in the top row,
           Active Agents below at full width so a busy team doesn't get

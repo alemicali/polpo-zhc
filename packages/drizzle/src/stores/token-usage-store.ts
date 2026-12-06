@@ -1,6 +1,6 @@
-import { asc, gte } from "drizzle-orm";
+import { and, asc, gte, lt } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { tokenUsageRangeStart, type TokenUsageRange, type TokenUsageRecord, type TokenUsageStore } from "@polpo-ai/core/token-usage";
+import { tokenUsageWindow, type TokenUsageRange, type TokenUsageRecord, type TokenUsageStore, type TokenUsageWindow } from "@polpo-ai/core/token-usage";
 import type { Dialect } from "../utils.js";
 
 type AnyTable = any;
@@ -29,10 +29,11 @@ export class DrizzleTokenUsageStore implements TokenUsageStore {
     });
   }
 
-  async list(range: TokenUsageRange): Promise<TokenUsageRecord[]> {
-    const start = new Date(tokenUsageRangeStart(range)).toISOString();
+  async list(range: TokenUsageRange | TokenUsageWindow): Promise<TokenUsageRecord[]> {
+    const window = tokenUsageWindow(range);
+    const start = gte(this.usage.timestamp, new Date(window.start).toISOString());
     const rows: any[] = await this.db.select().from(this.usage)
-      .where(gte(this.usage.timestamp, start))
+      .where(window.end === undefined ? start : and(start, lt(this.usage.timestamp, new Date(window.end).toISOString())))
       .orderBy(asc(this.usage.timestamp));
     void this.dialect;
     return rows.map((r) => ({

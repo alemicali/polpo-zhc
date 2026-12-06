@@ -258,6 +258,15 @@ describe("Polpo's tools", () => {
     expect(await titles("updatedSince=24h&slim=true")).toEqual(["Broken work"]);
     expect((await titles("updatedSince=7d")).sort()).toEqual(["Broken work", "Old work"]);
     expect(await titles("updatedSince=24h&limit=1")).toEqual(["Broken work"]);
+    // a closed window (updatedBefore: exclusive end), legacy list and pages, and Polpo's chat tool
+    expect(await titles("updatedSince=7d&updatedBefore=24h")).toEqual(["Old work"]);
+    expect(await titles("updatedSince=7d&updatedBefore=24h&limit=5&counts=true")).toEqual(["Old work"]);
+    expect(await titles("createdBefore=24h&limit=5")).toEqual(["Old work"]);
+    const closed = await run("list_tasks", { updatedSince: "7d", updatedBefore: "24h" });
+    expect(closed).toMatch(/^1 task\(s\) updated since .*, updated before /);
+    expect(closed).toContain("Old work");
+    expect(closed).not.toContain("Broken work");
+    expect((await app.request("/api/v1/tasks?updatedBefore=later")).status).toBe(400);
     const paged = await (await app.request("/api/v1/tasks?updatedSince=24h&limit=5")).json() as { data: { hasMore: boolean; nextCursor: string | null } };
     expect(paged.data).toMatchObject({ hasMore: false, nextCursor: null });
     const bad = await app.request("/api/v1/tasks?updatedSince=soon");

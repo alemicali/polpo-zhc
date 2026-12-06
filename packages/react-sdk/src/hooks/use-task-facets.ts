@@ -19,6 +19,10 @@ export interface UseTaskFacetsOpts {
   updatedSince?: string;
   /** Created at or after: an ISO date/time or a duration. */
   createdSince?: string;
+  /** Updated strictly before (a closed window's end): an ISO date/time or a duration. */
+  updatedBefore?: string;
+  /** Created strictly before: an ISO date/time or a duration. */
+  createdBefore?: string;
   /** false: no request. Default true. */
   enabled?: boolean;
 }
@@ -57,6 +61,8 @@ export function useTaskFacets(opts?: UseTaskFacetsOpts): UseTaskFacetsReturn {
     assignTo: listKey(opts?.assignTo),
     updatedSince: opts?.updatedSince,
     createdSince: opts?.createdSince,
+    updatedBefore: opts?.updatedBefore,
+    createdBefore: opts?.createdBefore,
   });
   const enabled = opts?.enabled ?? true;
   const [counts, setCounts] = useState<TaskFacets | null>(null);
@@ -80,6 +86,8 @@ export function useTaskFacets(opts?: UseTaskFacetsOpts): UseTaskFacetsReturn {
         ...(stable.assignTo ? { assignTo: stable.assignTo } : {}),
         ...(stable.updatedSince ? { updatedSince: stable.updatedSince } : {}),
         ...(stable.createdSince ? { createdSince: stable.createdSince } : {}),
+        ...(stable.updatedBefore ? { updatedBefore: stable.updatedBefore } : {}),
+        ...(stable.createdBefore ? { createdBefore: stable.createdBefore } : {}),
       });
       if (req !== reqRef.current) return;
       setCounts(page.counts ?? null);

@@ -2464,6 +2464,10 @@ export interface TasksPageRequest {
   updatedSince?: string;
   /** Created at or after: an ISO date/time or a duration back from now (`24h`, `7d`). */
   createdSince?: string;
+  /** Updated strictly before (a closed window's end): an ISO date/time or a duration back from now. */
+  updatedBefore?: string;
+  /** Created strictly before (a closed window's end): an ISO date/time or a duration back from now. */
+  createdBefore?: string;
   slim?: boolean;
   /** Also return `total` and `counts` (aggregates of every matching task). Ask with the first page. */
   counts?: boolean;

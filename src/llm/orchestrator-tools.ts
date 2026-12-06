@@ -275,6 +275,8 @@ const listTasksTool: Tool = {
     updatedSince: Type.Optional(Type.String({ description: "Only tasks updated since then: relative (\"30m\", \"24h\", \"7d\", \"2w\") or an ISO date/time" })),
     since: Type.Optional(Type.String({ description: "Alias of updatedSince" })),
     createdSince: Type.Optional(Type.String({ description: "Only tasks created since then (same format as updatedSince)" })),
+    updatedBefore: Type.Optional(Type.String({ description: "Only tasks updated strictly before then (same format): closes the window, e.g. \"yesterday\" = updatedSince yesterday's midnight + updatedBefore today's midnight" })),
+    createdBefore: Type.Optional(Type.String({ description: "Only tasks created strictly before then (same format as updatedSince)" })),
     limit: Type.Optional(Type.Number({ description: "At most this many (newest first; default 100)" })),
   }),
 };
@@ -4021,6 +4023,18 @@ async function execListTasks(polpo: Orchestrator, args: Record<string, unknown>)
     if (since === undefined) return `Error: createdSince "${args.createdSince}" is neither a relative time (30m, 24h, 7d, 2w) nor an ISO date.`;
     tasks = tasks.filter(t => Date.parse(t.createdAt) >= since);
     window.push(`created since ${new Date(since).toISOString()}`);
+  }
+  if (args.updatedBefore !== undefined && args.updatedBefore !== null && args.updatedBefore !== "") {
+    const before = parseSince(String(args.updatedBefore), now);
+    if (before === undefined) return `Error: updatedBefore "${args.updatedBefore}" is neither a relative time (30m, 24h, 7d, 2w) nor an ISO date.`;
+    tasks = tasks.filter(t => Date.parse(t.updatedAt ?? t.createdAt) < before);
+    window.push(`updated before ${new Date(before).toISOString()}`);
+  }
+  if (args.createdBefore !== undefined && args.createdBefore !== null && args.createdBefore !== "") {
+    const before = parseSince(String(args.createdBefore), now);
+    if (before === undefined) return `Error: createdBefore "${args.createdBefore}" is neither a relative time (30m, 24h, 7d, 2w) nor an ISO date.`;
+    tasks = tasks.filter(t => Date.parse(t.createdAt) < before);
+    window.push(`created before ${new Date(before).toISOString()}`);
   }
   if (tasks.length === 0) return `No tasks found${window.length ? ` (${window.join(", ")})` : ""}.`;
   // newest activity first: "what happened lately" reads from the top

@@ -9,8 +9,8 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
-  getTimeRangeAfter,
   getTimeRangeLabel,
+  timeFilterForRange,
   timeRangePresets,
   type TimeField,
   type TimeFilterState,
@@ -38,11 +38,7 @@ export function TimeRangeFilter({
   const selectField = (nextField: TimeField) => {
     setField(nextField);
     if (value) {
-      onChange({
-        field: nextField,
-        range: value.range,
-        after: getTimeRangeAfter(value.range),
-      });
+      onChange(timeFilterForRange(value.range, nextField));
     }
   };
 
@@ -80,11 +76,7 @@ export function TimeRangeFilter({
                   "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors",
                   selected ? "bg-accent text-accent-foreground" : "hover:bg-accent hover:text-accent-foreground",
                 )}
-                onClick={() => onChange({
-                  field,
-                  range: preset.value,
-                  after: getTimeRangeAfter(preset.value),
-                })}
+                onClick={() => onChange(timeFilterForRange(preset.value, field))}
               >
                 <div className={cn(
                   "flex h-4 w-4 shrink-0 items-center justify-center rounded-pill border",

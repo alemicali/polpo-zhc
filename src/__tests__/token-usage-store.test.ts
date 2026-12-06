@@ -86,7 +86,7 @@ describe("GET /token-usage: range and taskId", () => {
 
       const bad = await get("range=1y");
       expect(bad.status).toBe(400);
-      expect(bad.body.error).toMatch(/1h, today, 24h, 7d, 30d, all/);
+      expect(bad.body.error).toMatch(/1h, today, yesterday, 24h, 7d, 30d, all/);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -123,5 +123,77 @@ describe("GET /token-usage: range and taskId", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("yesterday: a closed window", () => {
+  test("core range: from yesterday's local midnight to today's (exclusive); the other ranges run to now", async () => {
+    const { tokenUsageRangeStart, tokenUsageRangeEnd, tokenUsageWindow, inTokenUsageWindow, TOKEN_USAGE_RANGES } = await import("@polpo-ai/core/token-usage");
+    const now = new Date(2026, 11, 6, 15, 30).getTime();
+    const today = new Date(2026, 11, 6).getTime();
+    const yesterday = new Date(2026, 11, 5).getTime();
+    expect(TOKEN_USAGE_RANGES).toContain("yesterday");
+    expect(tokenUsageRangeStart("yesterday", now)).toBe(yesterday);
+    expect(tokenUsageRangeEnd("yesterday", now)).toBe(today);
+    expect(tokenUsageWindow("yesterday", now)).toEqual({ start: yesterday, end: today });
+    // the existing ranges are unchanged: no end
+    expect(tokenUsageWindow("today", now)).toEqual({ start: today });
+    expect(tokenUsageWindow("7d", now)).toEqual({ start: now - 7 * 86_400_000 });
+    const w = tokenUsageWindow("yesterday", now);
+    expect(inTokenUsageWindow(yesterday, w)).toBe(true);
+    expect(inTokenUsageWindow(today - 1, w)).toBe(true);
+    expect(inTokenUsageWindow(today, w)).toBe(false);
+    expect(inTokenUsageWindow(yesterday - 1, w)).toBe(false);
+  });
+
+  test("GET /token-usage: range=yesterday and explicit since/until count only that window", async () => {
+    const { tokenUsageRoutes } = await import("../server/routes/token-usage.js");
+    const { FileTokenUsageStore } = await import("../stores/file-token-usage-store.js");
+    const root = await mkdtemp(join(tmpdir(), "polpo-token-yesterday-"));
+    try {
+      const store = new FileTokenUsageStore(root);
+      const rec = (timestamp: string, cost: number) => ({ timestamp, source: "agent_chat", inputTokens: 1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 1, cost }) as any;
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+      const at = (base: Date, ms: number) => new Date(base.getTime() + ms).toISOString();
+      await store.record(rec(at(yesterday, -1), 1)); // the day before yesterday, 23:59:59.999
+      await store.record(rec(at(yesterday, 0), 2)); // yesterday 00:00
+      await store.record(rec(at(today, -1), 4)); // yesterday 23:59:59.999
+      await store.record(rec(at(today, 0), 8)); // today 00:00
+      const app = tokenUsageRoutes(() => root, () => ({ getActiveRuns: async () => [], getTerminalRuns: async () => [] }) as any);
+      const get = async (q: string) => { const r = await app.request(`/?${q}`); return { status: r.status, body: await r.json() as any }; };
+
+      const y = (await get("range=yesterday")).body.data;
+      expect(y).toMatchObject({ range: "yesterday", calls: 2, since: yesterday.toISOString(), until: today.toISOString() });
+      expect(y.cost).toBeCloseTo(6);
+      // today keeps running to now (no end)
+      const t = (await get("range=today")).body.data;
+      expect(t).toMatchObject({ calls: 1, since: today.toISOString() });
+      expect(t.until).toBeUndefined();
+
+      // the viewer's own bounds win over the server's calendar day
+      const pinned = (await get(`range=yesterday&since=${at(yesterday, -1)}&until=${at(yesterday, 1)}`)).body.data;
+      expect(pinned).toMatchObject({ calls: 2 });
+      expect(pinned.cost).toBeCloseTo(3);
+
+      expect((await get("range=yesterday&since=nope")).status).toBe(400);
+      expect((await get(`since=${today.toISOString()}&until=${yesterday.toISOString()}`)).status).toBe(400);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("task list filter: updatedBefore / createdBefore close the window", () => {
+  test("taskMatchesFilter keeps [since, before)", async () => {
+    const { taskMatchesFilter } = await import("@polpo-ai/core/task-facets");
+    const task = (updatedAt: string, createdAt = updatedAt) => ({ id: "t", status: "done", updatedAt, createdAt }) as any;
+    const f = { updatedSince: "2026-12-05T00:00:00.000Z", updatedBefore: "2026-12-06T00:00:00.000Z" };
+    expect(taskMatchesFilter(task("2026-12-05T00:00:00.000Z"), f)).toBe(true);
+    expect(taskMatchesFilter(task("2026-12-05T23:59:59.999Z"), f)).toBe(true);
+    expect(taskMatchesFilter(task("2026-12-06T00:00:00.000Z"), f)).toBe(false);
+    expect(taskMatchesFilter(task("2026-12-04T23:59:59.999Z"), f)).toBe(false);
+    expect(taskMatchesFilter(task("2026-12-06T10:00:00.000Z", "2026-12-05T10:00:00.000Z"), { createdBefore: "2026-12-06T00:00:00.000Z" })).toBe(true);
+    expect(taskMatchesFilter(task("2026-12-06T10:00:00.000Z"), { createdBefore: "2026-12-06T00:00:00.000Z" })).toBe(false);
   });
 });

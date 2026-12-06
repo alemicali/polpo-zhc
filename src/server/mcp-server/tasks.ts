@@ -338,7 +338,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     title: "List tasks",
     description: "Tasks, most recently updated first: id, title, status, agent, mission, when it was last updated, what it cost and, for a failed one, "
       + "why (the labelled reason; whether it was retried); a task a decision node left out shows as not reached (not done). Filter by status, agent, mission, words or time (updated_since: \"24h\", \"7d\" or an ISO date, "
-      + "for \"in the last 24 hours\"); page with cursor. The first page also gives total and counts: how many tasks match in all (not just this page), per status "
+      + "for \"in the last 24 hours\"; updated_before closes the window, e.g. for \"yesterday\"); page with cursor. The first page also gives total and counts: how many tasks match in all (not just this page), per status "
       + "(the status filter left out), per group and per agent — use them for \"how many\" questions instead of counting rows. Use polpo_task_get for one task in full.",
     inputSchema: {
       status: z.enum(TASK_STATUSES).optional().describe("Only tasks in this status"),
@@ -347,12 +347,13 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       group: z.string().optional().describe("Only tasks of this group (a mission's tasks are grouped by its name)"),
       text: z.string().optional().describe("Words in the title or description"),
       updated_since: z.string().optional().describe("Only tasks updated since then: a duration back from now (30m, 24h, 7d, 2w) or an ISO date/time"),
+      updated_before: z.string().optional().describe("Only tasks updated strictly before then (a closed window's end: for \"yesterday\" pass updated_since = yesterday's midnight and updated_before = today's): an ISO date/time or a duration back from now"),
       limit: limitParam(20, 100),
       cursor: cursorParam(),
     },
     outputSchema: { ...pageOutput(taskSummary), counts: taskCountsShape.optional().describe("Aggregates of every matching task (first page only)") },
     annotations: READ,
-  }, async ({ status, agent, mission_id, group, text, updated_since, limit, cursor }) => {
+  }, async ({ status, agent, mission_id, group, text, updated_since, updated_before, limit, cursor }) => {
     const c = decodeCursor(cursor);
     if (!c) return fail(BAD_CURSOR);
     const n = limit ?? 20;
@@ -362,9 +363,15 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       if (at === undefined) return fail(`updated_since "${updated_since}" is neither a duration (30m, 24h, 7d, 2w) nor an ISO date/time.`);
       since = new Date(at).toISOString();
     }
+    let until: string | undefined;
+    if (updated_before) {
+      const at = parseSince(updated_before);
+      if (at === undefined) return fail(`updated_before "${updated_before}" is neither a duration (30m, 24h, 7d, 2w) nor an ISO date/time.`);
+      until = new Date(at).toISOString();
+    }
     // a search pages by its own cursor (the position in the ranked results), a list by [updatedAt, id]
     const first = !c.u;
-    const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent, group, missionId: mission_id, limit: n, updatedSince: since, ...(text ? { q: text } : {}), cursor: c.u, ...(first ? { counts: "true" } : {}) })}`);
+    const r = await apiGet(deps, `/tasks${qs({ slim: "true", status, assignTo: agent, group, missionId: mission_id, limit: n, updatedSince: since, updatedBefore: until, ...(text ? { q: text } : {}), cursor: c.u, ...(first ? { counts: "true" } : {}) })}`);
     if (!r.ok) return apiError(r, "Listing tasks");
     const data = r.data as { tasks?: TaskRow[]; nextCursor?: string | null; hasMore?: boolean; total?: number; counts?: TaskFacets };
     const items = (data.tasks ?? []).map(summarize);

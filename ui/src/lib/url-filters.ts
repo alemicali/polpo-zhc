@@ -2,10 +2,12 @@
  * List filters in the URL, so a filtered Tasks or Missions page is a link: the dashboard's numbers
  * open it, it can be shared, and Back returns to where it came from.
  *
- *   ?period=today|7d|30d|all   the time window (all: no time filter); absent: the page's default
+ *   ?period=today|yesterday|7d|30d|all   the time window (all: no time filter); absent: the page's default
  *   &from=<ISO>                the window's exact start, when it is not the preset's own (the
  *                              dashboard's rolling "last 7 days" starts 7×24h back, the Tasks
  *                              page's at midnight 6 days ago): the page then filters on that instant
+ *   &to=<ISO>                  the window's exact end (exclusive), when it is not the preset's own
+ *                              (yesterday ends at today's local midnight; the other presets run to now)
  *   &field=createdAt           filter on the creation time (default: the last update, updatedAt)
  *   &status=failed             Tasks: comma-separated task statuses (in_progress,review), or all /
  *                              not_reached; Missions: comma-separated mission statuses
@@ -13,6 +15,7 @@
 import type { MissionStatus, TaskStatus } from "@polpo-ai/react";
 import {
   getTimeRangeAfter,
+  getTimeRangeBefore,
   timeRangePresets,
   type TimeField,
   type TimeFilterState,
@@ -21,6 +24,7 @@ import {
 
 export const PERIOD_PARAM = "period";
 export const FROM_PARAM = "from";
+export const TO_PARAM = "to";
 export const FIELD_PARAM = "field";
 export const STATUS_PARAM = "status";
 
@@ -30,7 +34,7 @@ function isTimeRange(value: string | null): value is TimeRange {
 
 /**
  * The time filter the URL asks for: undefined when it says nothing (the page keeps its default),
- * null for "all time", else the window (its `from` instant when given, else the preset's start).
+ * null for "all time", else the window (its `from` / `to` instants when given, else the preset's).
  */
 export function timeFilterFromParams(params: URLSearchParams, now = new Date()): TimeFilterState | null | undefined {
   const period = params.get(PERIOD_PARAM);
@@ -38,12 +42,20 @@ export function timeFilterFromParams(params: URLSearchParams, now = new Date()):
   if (!isTimeRange(period)) return undefined;
   const field: TimeField = params.get(FIELD_PARAM) === "createdAt" ? "createdAt" : "updatedAt";
   const from = Date.parse(params.get(FROM_PARAM) ?? "");
-  return { field, range: period, after: Number.isFinite(from) ? from : getTimeRangeAfter(period, now) };
+  const to = Date.parse(params.get(TO_PARAM) ?? "");
+  const before = Number.isFinite(to) ? to : getTimeRangeBefore(period, now);
+  return {
+    field,
+    range: period,
+    after: Number.isFinite(from) ? from : getTimeRangeAfter(period, now),
+    ...(before !== undefined ? { before } : {}),
+  };
 }
 
-/** Writes a time filter into the params (null: all time); `from` only when it is not the preset's own start. */
+/** Writes a time filter into the params (null: all time); `from` / `to` only when they are not the preset's own. */
 export function writeTimeFilterParams(params: URLSearchParams, filter: TimeFilterState | null, now = new Date()): void {
   params.delete(FROM_PARAM);
+  params.delete(TO_PARAM);
   params.delete(FIELD_PARAM);
   if (!filter) {
     params.set(PERIOD_PARAM, "all");
@@ -52,6 +64,7 @@ export function writeTimeFilterParams(params: URLSearchParams, filter: TimeFilte
   params.set(PERIOD_PARAM, filter.range);
   if (filter.field === "createdAt") params.set(FIELD_PARAM, "createdAt");
   if (filter.after !== getTimeRangeAfter(filter.range, now)) params.set(FROM_PARAM, new Date(filter.after).toISOString());
+  if (filter.before !== undefined && filter.before !== getTimeRangeBefore(filter.range, now)) params.set(TO_PARAM, new Date(filter.before).toISOString());
 }
 
 // ── Tasks: status ──

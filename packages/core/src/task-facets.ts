@@ -34,6 +34,10 @@ export interface TaskListFilter {
   updatedSince?: string | null;
   /** Created at or after this ISO time. */
   createdSince?: string | null;
+  /** Updated strictly before this ISO time (a closed window's end: "yesterday" ends at today's midnight). */
+  updatedBefore?: string | null;
+  /** Created strictly before this ISO time. */
+  createdBefore?: string | null;
 }
 
 /** How many tasks share one (status, group, assignTo, notReached) combination. */
@@ -111,6 +115,8 @@ export function taskMatchesFilter(task: TaskLike, f: TaskListFilter, opts: { ign
   if (f.assignTo?.length && !f.assignTo.includes(task.assignTo ?? "")) return false;
   if (f.updatedSince && (task.updatedAt ?? task.createdAt ?? "") < f.updatedSince) return false;
   if (f.createdSince && (task.createdAt ?? "") < f.createdSince) return false;
+  if (f.updatedBefore && (task.updatedAt ?? task.createdAt ?? "") >= f.updatedBefore) return false;
+  if (f.createdBefore && (task.createdAt ?? "") >= f.createdBefore) return false;
   const q = f.q?.trim().toLowerCase();
   if (q) {
     const hay = `${task.title ?? ""}\n${task.description ?? ""}`.toLowerCase();
