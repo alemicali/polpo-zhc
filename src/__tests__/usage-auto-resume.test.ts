@@ -76,7 +76,7 @@ describe("AutoResumeScheduler", () => {
 
 const CLAUDE_OUT = (week: number) => JSON.stringify({ result: `Current session: 10% used · resets Dec 4, 12:40pm (UTC)\nCurrent week (all models): ${week}% used · resets Dec 5, 3pm (UTC)`, credential_expires_at: "2026-12-24T04:55:12.289Z" });
 
-function service(o: { week: () => number; settings?: Record<string, unknown>; tasks?: Task[]; agents?: AgentConfig[] }) {
+function service(o: { week: () => number; settings?: Record<string, unknown>; tasks?: Task[]; agents?: AgentConfig[]; now?: () => number; down?: () => boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "polpo-usage-"));
   const events: Array<[string, Record<string, unknown>]> = [];
   const paused: Array<[string, unknown]> = [];
@@ -92,13 +92,13 @@ function service(o: { week: () => number; settings?: Record<string, unknown>; ta
     agents: async () => agents,
     tasks: async () => o.tasks ?? [],
     catalog: async (agent) => buildEngineCatalog({ settings: settings as never, agents: agent ? [agent] : agents }),
-    onComputer: async (_id, command) => { commands.push(command); return { exitCode: 0, stdout: CLAUDE_OUT(o.week()), stderr: "" }; },
+    onComputer: async (_id, command) => { if (o.down?.()) return undefined; commands.push(command); return { exitCode: 0, stdout: CLAUDE_OUT(o.week()), stderr: "" }; },
     hostEnv: () => ({}),
     remotePrefix: () => "export CLAUDE_CONFIG_DIR=x; ",
     saveSettings: async (v) => { settings = { ...settings, subscriptionUsage: v }; },
     emit: (e, p) => events.push([e, p]),
     pauseTask: async (id, opts) => { paused.push([id, opts]); },
-    now: () => Date.parse("2026-12-04T08:00:00.000Z"),
+    now: o.now ?? (() => Date.parse("2026-12-04T08:00:00.000Z")),
   });
   return { svc, events, paused, commands, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
@@ -148,6 +148,26 @@ describe("SubscriptionUsageService", () => {
     expect((await s.svc.gate({ task: {} as Task, agent })).action).toBe("run");
     // a profile switch
     await expect(s.svc.setRules("cli:claude-max-01", [{ threshold: 10, action: "switch-profile", profileId: "nope" }])).rejects.toThrow(/Unknown engine profile/);
+    s.cleanup();
+  });
+
+  it("a computer that is not running keeps its last reading: once the window has reset, the gate runs and the auto-resume resumes", async () => {
+    let now = Date.parse("2026-12-04T08:00:00.000Z");
+    let down = false;
+    const s = service({
+      week: () => 99, now: () => now, down: () => down,
+      settings: { subscriptionUsage: { accounts: { "cli:claude-max-01": { rules: [{ threshold: 95, window: "any", action: "pause-new", autoResume: true }] } } } },
+    });
+    const agent = { name: "claudio", role: "x", engine: { type: "cli", cli: "claude", account: "claude-max-01" } } as unknown as AgentConfig;
+    expect((await s.svc.gate({ task: {} as Task, agent })).action).toBe("pause");
+    // the computer hibernates: its usage cannot be read again, the 99% reading is kept
+    down = true;
+    expect(await s.svc.autoResumeCheck({ account: "cli:claude-max-01", window: "week", threshold: 95 })).toMatchObject({ resume: false });
+    expect((await s.svc.gate({ task: {} as Task, agent })).action).toBe("pause");
+    // past the week window's reset (Dec 5, 3pm UTC): the saved reading has reset
+    now = Date.parse("2026-12-05T15:30:00.000Z");
+    expect(await s.svc.autoResumeCheck({ account: "cli:claude-max-01", window: "week", threshold: 95 })).toMatchObject({ resume: true });
+    expect((await s.svc.gate({ task: {} as Task, agent })).action).toBe("run");
     s.cleanup();
   });
 

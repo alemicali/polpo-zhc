@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import {
   HOST_COMPUTER_ID, agentCliEngine, availableResetCredits, cliUsageAccount, creditExpiryNoticeDaysFor, evaluateUsageRules, gatewayUsageAccount, mergeUsage,
   parseCliSettings, parseCreditExpiryNoticeDays, parseSubscriptionUsageSettings, parseUsageAccountKey, parseUsageRules, reachedUsageRules, resetCreditCount,
-  resolveCliAccount, resolveRunEngine, usageAtOrOver, usageHighest, usageResetAt, usageRulesFor, usageWindowLabel,
+  resolveCliAccount, resolveRunEngine, usageAsOfNow, usageAtOrOver, usageHighest, usageResetAt, usageRulesFor, usageWindowLabel,
   type AgentConfig, type CliAccount, type CliSettings, type EngineCatalog, type ModelGateway, type PolpoSettings, type ResetCreditOutcome, type SubscriptionGateDecision,
   type SubscriptionUsage, type SubscriptionUsageSettings, type Task, type TaskPause, type UsageAccountKey, type UsageDecision, type UsageResetCredit, type UsageRule, type UsageWindow,
 } from "@polpo-ai/core";
@@ -549,6 +549,9 @@ export class SubscriptionUsageService {
     }
     // a use-reset-credit rule reached: its credit is spent first (once per window cycle), then the
     // other rules decide on what Codex reports after it (without a credit: as if it were not there)
+    // a window whose reset time has passed since the last reading has reset (its computer may not be
+    // running, so no fresh reading): it must not keep pausing on a stale percentage
+    if (usage) usage = usageAsOfNow(usage, this.now());
     if (usage && reachedUsageRules(usage, rules).some((x) => x.rule.action === "use-reset-credit")) {
       await withTimeout(Promise.all([this.firing.get(key), this.fireRules(key, usage)]).then(() => this.resets.get(key)), GATE_RESET_TIMEOUT_MS).catch(() => undefined);
       usage = this.store.get(key) ?? usage;
@@ -573,8 +576,16 @@ export class SubscriptionUsageService {
   async autoResumeCheck(check: { account: string; window: string; threshold: number }): Promise<{ resume: true; message: string } | { resume: false; nextAt: string; reason: string }> {
     let usage: SubscriptionUsage | undefined;
     try { usage = await this.refresh(check.account); } catch (err) {
-      return { resume: false, nextAt: new Date(this.now() + 15 * 60_000).toISOString(), reason: `the usage of ${check.account} could not be read (${(err as Error).message})` };
+      // not readable now (a CLI account's computer that is not running): the last reading decides
+      // once the window it paused on has passed its reset time, else try again later
+      const saved = this.store.get(check.account);
+      const reset = saved && usageAtOrOver(saved, check.window, check.threshold) && !usageAtOrOver(usageAsOfNow(saved, this.now()), check.window, check.threshold);
+      if (!reset) {
+        return { resume: false, nextAt: new Date(this.now() + 15 * 60_000).toISOString(), reason: `the usage of ${check.account} could not be read (${(err as Error).message})` };
+      }
+      return { resume: true, message: `Resumed automatically: the ${check.account} window it paused on has reset (its usage could not be read again: ${(err as Error).message}).` };
     }
+    usage = usageAsOfNow(usage, this.now());
     if (usageAtOrOver(usage, check.window, check.threshold)) {
       const next = usageResetAt(usage, check.window, check.threshold);
       const w = usage.windows.find((x) => check.window === "any" || x.id === check.window);
