@@ -21,7 +21,7 @@ whole list:
 
 | Endpoint | Items key | Order | Notes |
 |---|---|---|---|
-| `GET /tasks` | `tasks` | `updatedAt` desc, id desc | Also `status`, `group`, `assignTo` (several comma-separated: any of them), `notReached`, `q` (full-text, ranked: its cursor is the position in the results), `updatedSince`, `createdSince`, `slim`/`summary`, `counts` (see below). A bare ISO timestamp (the old cursor form) is still accepted. |
+| `GET /tasks` | `tasks` | `updatedAt` desc, id desc | Also `status`, `group`, `assignTo` (several comma-separated: any of them), `notReached`, `q` (full-text, ranked: its cursor is the position in the results), `updatedSince`, `createdSince`, `updatedBefore` / `createdBefore` (exclusive end of a closed window, e.g. yesterday), `slim`/`summary`, `counts` (see below). A bare ISO timestamp (the old cursor form) is still accepted. |
 | `GET /missions` | `missions` | `updatedAt` desc, id desc | `slim`/`summary`; `status` filters in paged mode. |
 | `GET /chat/sessions` | `sessions` | `updatedAt` desc, id desc | Without paging: `{ sessions }` as before. |
 | `GET /approvals` | `approvals` | `requestedAt` desc, id desc | `status`, `taskId`. |

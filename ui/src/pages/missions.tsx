@@ -563,7 +563,8 @@ export function MissionsPage() {
       // Time filter
       if (timeFilter) {
         const timestamp = new Date(m[timeFilter.field]).getTime();
-        if (timestamp < timeFilter.after) return false;
+        // a closed window (yesterday) has an end too
+        if (timestamp < timeFilter.after || (timeFilter.before !== undefined && timestamp >= timeFilter.before)) return false;
       }
       // Team filter
       if (selectedTeams.size > 0) {

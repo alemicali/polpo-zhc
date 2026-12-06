@@ -31,6 +31,12 @@ const listTasksRoute = createRoute({
       createdSince: z.string().optional().openapi({
         description: "Only tasks created at or after this time: an ISO date/time or a duration back from now (`24h`, `7d`). 400 INVALID_SINCE otherwise.",
       }),
+      createdBefore: z.string().optional().openapi({
+        description: "Only tasks created strictly before this time (a closed window's end): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise.",
+      }),
+      updatedBefore: z.string().optional().openapi({
+        description: "Only tasks updated strictly before this time (a closed window's end, e.g. yesterday: `updatedSince` = yesterday's midnight, `updatedBefore` = today's): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise.",
+      }),
       counts: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
         description: "Paged mode only. If `true`, the page also carries `total` (every task matching the filters, not just this page) and `counts`: "
           + "aggregates of every task matching the filters, computed server side (SQL GROUP BY) — `{ total, byStatus, notReached, byGroup, byAssignTo, buckets }`. "
@@ -71,7 +77,7 @@ const listTasksRoute = createRoute({
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
-      description: "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
+      description: "`updatedSince` / `createdSince` / `updatedBefore` / `createdBefore` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
     },
     304: {
       description: "Not modified — client has the current list per ETag",
@@ -640,7 +646,7 @@ export function taskRoutes(getDeps: () => {
   // GET /tasks — list all tasks, optional filters
   app.openapi(listTasksRoute, async (c) => {
     const deps = getDeps();
-    const { status, group, missionId, assignTo, notReached, createdSince, counts, summary, slim, limit, cursor, q, updatedSince } = c.req.valid("query");
+    const { status, group, missionId, assignTo, notReached, createdSince, createdBefore, counts, summary, slim, limit, cursor, q, updatedSince, updatedBefore } = c.req.valid("query");
     const badSince = (name: string, raw: string) =>
       c.json({ ok: false, error: `${name} "${raw}" is neither an ISO date/time nor a duration such as 24h or 7d`, code: "INVALID_SINCE" }, 400);
     let since: string | undefined;
@@ -655,6 +661,18 @@ export function taskRoutes(getDeps: () => {
       if (at === undefined) return badSince("createdSince", createdSince);
       createdAfter = new Date(at).toISOString();
     }
+    let updatedUntil: string | undefined;
+    if (updatedBefore !== undefined && updatedBefore !== "") {
+      const at = parseSince(updatedBefore);
+      if (at === undefined) return badSince("updatedBefore", updatedBefore);
+      updatedUntil = new Date(at).toISOString();
+    }
+    let createdUntil: string | undefined;
+    if (createdBefore !== undefined && createdBefore !== "") {
+      const at = parseSince(createdBefore);
+      if (at === undefined) return badSince("createdBefore", createdBefore);
+      createdUntil = new Date(at).toISOString();
+    }
     /** Updated at or after `since` (ISO strings compare in time order). */
     const recent = (t: any) => !since || (t.updatedAt ?? t.createdAt ?? "") >= since;
     /** Every filter of the list (the list ones any-of, comma-separated). */
@@ -668,6 +686,8 @@ export function taskRoutes(getDeps: () => {
       assignTo: parseListParam(assignTo) ?? null,
       updatedSince: since ?? null,
       createdSince: createdAfter ?? null,
+      updatedBefore: updatedUntil ?? null,
+      createdBefore: createdUntil ?? null,
     };
 
     // ── Paginated path ────────────────────────────────────────────────
@@ -713,6 +733,8 @@ export function taskRoutes(getDeps: () => {
         assignTo: filter.assignTo,
         updatedSince: filter.updatedSince,
         createdSince: filter.createdSince,
+        updatedBefore: filter.updatedBefore,
+        createdBefore: filter.createdBefore,
       };
       if (typeof taskStore.getTasksPage === "function") {
         page = await taskStore.getTasksPage({

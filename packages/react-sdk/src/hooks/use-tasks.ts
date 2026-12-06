@@ -15,6 +15,8 @@ export interface UseTasksOptions {
   limit?: number;
   /** Only tasks updated at or after this time: an ISO date/time or a duration (`24h`, `7d`). Narrows `tasks` too. */
   updatedSince?: string;
+  /** Only tasks updated strictly before this time (a closed window's end, with `updatedSince`): an ISO date/time or a duration. Narrows `tasks` too. */
+  updatedBefore?: string;
   /**
    * false: no request at all; `tasks` is what the store already holds for the filter (other
    * hooks' pages, SSE events), kept live. Default true.
@@ -58,7 +60,7 @@ function dropLegacyCache(): void {
 }
 
 /** The page request for a store filter. */
-export function tasksPageRequest(filter: TaskFilter | undefined, opts: { limit?: number; updatedSince?: string }, cursor: string | null = null): TasksPageRequest {
+export function tasksPageRequest(filter: TaskFilter | undefined, opts: { limit?: number; updatedSince?: string; updatedBefore?: string }, cursor: string | null = null): TasksPageRequest {
   return {
     limit: opts.limit ?? USE_TASKS_DEFAULT_LIMIT,
     ...(cursor ? { cursor } : {}),
@@ -67,6 +69,7 @@ export function tasksPageRequest(filter: TaskFilter | undefined, opts: { limit?:
     ...(filter?.missionId ? { missionId: filter.missionId } : {}),
     ...(filter?.assignTo ? { assignTo: filter.assignTo } : {}),
     ...(opts.updatedSince ? { updatedSince: opts.updatedSince } : {}),
+    ...(opts.updatedBefore ? { updatedBefore: opts.updatedBefore } : {}),
   };
 }
 
@@ -78,16 +81,19 @@ async function loadPage(
   client: PolpoClient,
   store: PolpoStore,
   filter: TaskFilter | undefined,
-  opts: { limit?: number; updatedSince?: string },
+  opts: { limit?: number; updatedSince?: string; updatedBefore?: string },
   cursor: string | null,
 ): Promise<{ nextCursor: string | null; hasMore: boolean; tasks: Task[] }> {
   const page = await client.getTasksPage(tasksPageRequest(filter, opts, cursor));
   const tasks = page.tasks as Task[];
   const since = opts.updatedSince ? Date.parse(opts.updatedSince) : NaN;
+  const before = opts.updatedBefore ? Date.parse(opts.updatedBefore) : NaN;
   const complete = cursor === null && !page.hasMore;
   store.mergeTasks(tasks, complete ? {
     // a duration ("24h") is resolved server side only: prune within the filter alone then
-    prune: (t) => taskMatchesFilter(t, filter) && (Number.isNaN(since) || Date.parse(t.updatedAt) >= since),
+    prune: (t) => taskMatchesFilter(t, filter)
+      && (Number.isNaN(since) || Date.parse(t.updatedAt) >= since)
+      && (Number.isNaN(before) || Date.parse(t.updatedAt) < before),
   } : {});
   return { nextCursor: page.nextCursor, hasMore: page.hasMore, tasks };
 }
@@ -106,9 +112,9 @@ export function useTasks(filter?: TaskFilter, options?: UseTasksOptions): UseTas
   const filterKey = filter ? JSON.stringify(filter) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stableFilter = useMemo(() => filter, [filterKey]);
-  const stableOpts = useStableValue({ limit: options?.limit, updatedSince: options?.updatedSince });
+  const stableOpts = useStableValue({ limit: options?.limit, updatedSince: options?.updatedSince, updatedBefore: options?.updatedBefore });
   const enabled = options?.enabled ?? true;
-  const cacheable = !stableFilter && !stableOpts.updatedSince && stableOpts.limit === undefined;
+  const cacheable = !stableFilter && !stableOpts.updatedSince && !stableOpts.updatedBefore && stableOpts.limit === undefined;
 
   // SWR: hydrate the SDK store from localStorage on first mount BEFORE we read the snapshot, so
   // the very first render already sees the stale data. Only the unfiltered first page is cached;
@@ -130,8 +136,13 @@ export function useTasks(filter?: TaskFilter, options?: UseTasksOptions): UseTas
   );
   const tasks = useMemo(() => {
     const since = stableOpts.updatedSince ? Date.parse(stableOpts.updatedSince) : NaN;
-    return Number.isNaN(since) ? selected : selected.filter((t) => Date.parse(t.updatedAt) >= since);
-  }, [selected, stableOpts.updatedSince]);
+    const before = stableOpts.updatedBefore ? Date.parse(stableOpts.updatedBefore) : NaN;
+    if (Number.isNaN(since) && Number.isNaN(before)) return selected;
+    return selected.filter((t) => {
+      const at = Date.parse(t.updatedAt);
+      return (Number.isNaN(since) || at >= since) && (Number.isNaN(before) || at < before);
+    });
+  }, [selected, stableOpts.updatedSince, stableOpts.updatedBefore]);
 
   const [isLoading, setIsLoading] = useState(enabled && tasks.length === 0);
   const [isRefreshing, setIsRefreshing] = useState(enabled && tasks.length > 0);

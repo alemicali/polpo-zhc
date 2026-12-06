@@ -694,6 +694,8 @@ export class PolpoClient {
     if (list(opts?.assignTo)) params.set("assignTo", list(opts?.assignTo));
     if (opts?.updatedSince) params.set("updatedSince", opts.updatedSince);
     if (opts?.createdSince) params.set("createdSince", opts.createdSince);
+    if (opts?.updatedBefore) params.set("updatedBefore", opts.updatedBefore);
+    if (opts?.createdBefore) params.set("createdBefore", opts.createdBefore);
     if (opts?.slim) params.set("slim", "true");
     if (opts?.counts) params.set("counts", "true");
     return this.get<TasksPageResponse>(`/tasks?${params.toString()}`);

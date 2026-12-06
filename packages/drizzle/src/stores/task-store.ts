@@ -64,6 +64,7 @@ function toFilter(o: {
   group?: string | readonly string[] | null; assignTo?: string | readonly string[] | null;
   missionId?: string | null;
   updatedSince?: string | null; createdSince?: string | null;
+  updatedBefore?: string | null; createdBefore?: string | null;
 }): TaskListFilter {
   // a group may legitimately be "" (no mission) when given as a list; as a string, the whole
   // value is a group too (a mission's name may hold commas), besides its comma-separated parts
@@ -77,6 +78,8 @@ function toFilter(o: {
     assignTo: parseListParam(o.assignTo as string | readonly string[] | null | undefined) ?? null,
     updatedSince: o.updatedSince || null,
     createdSince: o.createdSince || null,
+    updatedBefore: o.updatedBefore || null,
+    createdBefore: o.createdBefore || null,
   };
 }
 
@@ -101,6 +104,8 @@ function rawSqliteFilters(f: TaskListFilter): { clauses: string[]; params: unkno
   if (f.assignTo?.length) list("t.assign_to", f.assignTo);
   if (f.updatedSince) { clauses.push("t.updated_at >= ?"); params.push(f.updatedSince); }
   if (f.createdSince) { clauses.push("t.created_at >= ?"); params.push(f.createdSince); }
+  if (f.updatedBefore) { clauses.push("t.updated_at < ?"); params.push(f.updatedBefore); }
+  if (f.createdBefore) { clauses.push("t.created_at < ?"); params.push(f.createdBefore); }
   return { clauses, params };
 }
 
@@ -431,7 +436,8 @@ export class DrizzleTaskStore implements TaskStore {
    * - When `q` is empty, results are ordered by `updated_at DESC, id DESC`. `after` (the last
    *   row's updatedAt and id) pages strictly past that row, so rows sharing a timestamp are
    *   never skipped; the older `cursor` (a bare updatedAt) still pages with `updated_at < cursor`.
-   * - The filters (status / notReached / group / assignTo / updatedSince / createdSince; a
+   * - The filters (status / notReached / group / assignTo / updatedSince / createdSince /
+   *   updatedBefore / createdBefore; a
    *   string or a list for the list ones) are AND-combined with both modes.
    * - `hasMore` is determined by fetching `limit + 1` rows.
    * - If full-text search is unavailable (or `q` has no searchable token),
@@ -452,6 +458,8 @@ export class DrizzleTaskStore implements TaskStore {
     missionId?: string | null;
     updatedSince?: string | null;
     createdSince?: string | null;
+    updatedBefore?: string | null;
+    createdBefore?: string | null;
   }): Promise<{ tasks: Task[]; nextCursor: string | null; hasMore: boolean }> {
     const limit = Math.min(Math.max(1, opts.limit ?? 50), MAX_TASKS_PAGE);
     const fetchLimit = limit + 1;
@@ -623,6 +631,8 @@ export class DrizzleTaskStore implements TaskStore {
     if (f.assignTo?.length) out.push(f.assignTo.length === 1 ? eq(t.assignTo, f.assignTo[0]) : inArray(t.assignTo, [...f.assignTo]));
     if (f.updatedSince) out.push(gte(t.updatedAt, f.updatedSince));
     if (f.createdSince) out.push(gte(t.createdAt, f.createdSince));
+    if (f.updatedBefore) out.push(lt(t.updatedAt, f.updatedBefore));
+    if (f.createdBefore) out.push(lt(t.createdAt, f.createdBefore));
     return out;
   }
 
