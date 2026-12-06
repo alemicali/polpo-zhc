@@ -257,6 +257,31 @@ describe("Tasks API", () => {
     ]);
   });
 
+  test("GET task activity picks up a run started after the logs were indexed, and a header written late", async () => {
+    const taskId = "incremental-index-activity-task";
+    const logsDir = join(tmpDir, ".polpo", "logs");
+    await mkdir(logsDir, { recursive: true });
+    const line = (entry: object) => JSON.stringify(entry) + "\n";
+    await writeFile(join(logsDir, "run-inc-first.jsonl"),
+      line({ _run: true, runId: "inc-first", taskId, agentName: "agent-1", startedAt: "2026-07-17T11:00:00.000Z" })
+      + line({ ts: "2026-07-17T11:00:01.000Z", type: "assistant", text: "first run" }));
+    // A runner created its file but has not written the header yet.
+    await writeFile(join(logsDir, "run-inc-late.jsonl"), "");
+
+    let body = await (await app.request(api(`/agents/processes/${taskId}/activity`))).json();
+    expect(body.data.map((e: { text?: string }) => e.text).filter(Boolean)).toEqual(["first run"]);
+
+    await writeFile(join(logsDir, "run-inc-late.jsonl"),
+      line({ _run: true, runId: "inc-late", taskId, agentName: "agent-1", startedAt: "2026-07-17T11:05:00.000Z" })
+      + line({ ts: "2026-07-17T11:05:01.000Z", type: "assistant", text: "late header" }));
+    await writeFile(join(logsDir, "run-inc-second.jsonl"),
+      line({ _run: true, runId: "inc-second", taskId, agentName: "agent-1", startedAt: "2026-07-17T11:10:00.000Z" })
+      + line({ ts: "2026-07-17T11:10:01.000Z", type: "assistant", text: "second run" }));
+
+    body = await (await app.request(api(`/agents/processes/${taskId}/activity`))).json();
+    expect(body.data.map((e: { text?: string }) => e.text).filter(Boolean)).toEqual(["first run", "late header", "second run"]);
+  });
+
   test("GET task activity returns an agent harness run's transcript (Claude Code: tools, Polpo tools marked host, usage)", async () => {
     const taskId = "harness-run-activity-task";
     const logsDir = join(tmpDir, ".polpo", "logs");

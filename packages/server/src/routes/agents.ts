@@ -22,9 +22,21 @@ interface IndexedRunLog {
 interface ActivityLogIndex {
   signature: string;
   byTaskId: Map<string, IndexedRunLog[]>;
+  /** Each log file's header as read once (null: not a task run log). Files without a header yet are left out, so they are read again. */
+  byFile: Map<string, IndexedRunLog | null>;
 }
 
 const activityLogIndexes = new Map<string, ActivityLogIndex>();
+
+/** Header reads at once while indexing (thousands of run logs: never all in parallel). */
+const INDEX_READ_CONCURRENCY = 16;
+/** A run log's header line is small; this is enough to hold it without reading the log. */
+const RUN_HEADER_BYTES = 8192;
+
+async function readRunHeader(fs: FileSystem, path: string): Promise<string> {
+  if (fs.readFileHead) return fs.readFileHead(path, RUN_HEADER_BYTES);
+  return fs.readFile(path);
+}
 
 async function indexActivityLogs(fs: FileSystem, logsDir: string): Promise<ActivityLogIndex> {
   const files = (await fs.readdir(logsDir))
@@ -34,31 +46,52 @@ async function indexActivityLogs(fs: FileSystem, logsDir: string): Promise<Activ
   const cached = activityLogIndexes.get(logsDir);
   if (cached?.signature === signature) return cached;
 
-  const byTaskId = new Map<string, IndexedRunLog[]>();
-  await Promise.all(files.map(async (file) => {
-    try {
-      const content = await fs.readFile(join(logsDir, file));
-      const newline = content.indexOf("\n");
-      const firstLine = newline >= 0 ? content.slice(0, newline) : content;
-      const header = JSON.parse(firstLine);
-      if (!header?._run || typeof header.taskId !== "string") return;
-      const runId = typeof header.runId === "string"
-        ? header.runId
-        : file.slice("run-".length, -".jsonl".length);
-      const runs = byTaskId.get(header.taskId) ?? [];
-      runs.push({
-        file,
-        runId,
-        taskId: header.taskId,
-        startedAt: typeof header.startedAt === "string" ? header.startedAt : undefined,
-      });
-      byTaskId.set(header.taskId, runs);
-    } catch {
-      // A runner may have created the file but not written its header yet.
+  // Only files not seen before are read (a new run adds one file: one header read, not thousands),
+  // and only their first line, a few at a time.
+  const byFile = new Map<string, IndexedRunLog | null>();
+  const toRead: string[] = [];
+  for (const file of files) {
+    const known = cached?.byFile.get(file);
+    if (known !== undefined) byFile.set(file, known);
+    else toRead.push(file);
+  }
+  let next = 0;
+  const worker = async () => {
+    while (next < toRead.length) {
+      const file = toRead[next++]!;
+      try {
+        const content = await readRunHeader(fs, join(logsDir, file));
+        const newline = content.indexOf("\n");
+        if (newline < 0 && content.length >= RUN_HEADER_BYTES) { byFile.set(file, null); continue; }
+        const firstLine = newline >= 0 ? content.slice(0, newline) : content;
+        const header = JSON.parse(firstLine);
+        if (!header?._run || typeof header.taskId !== "string") { byFile.set(file, null); continue; }
+        const runId = typeof header.runId === "string"
+          ? header.runId
+          : file.slice("run-".length, -".jsonl".length);
+        byFile.set(file, {
+          file,
+          runId,
+          taskId: header.taskId,
+          startedAt: typeof header.startedAt === "string" ? header.startedAt : undefined,
+        });
+      } catch {
+        // A runner may have created the file but not written its header yet: read it again next time.
+      }
     }
-  }));
+  };
+  await Promise.all(Array.from({ length: Math.min(INDEX_READ_CONCURRENCY, toRead.length) }, worker));
 
-  const index = { signature, byTaskId };
+  const byTaskId = new Map<string, IndexedRunLog[]>();
+  for (const file of files) {
+    const entry = byFile.get(file);
+    if (!entry) continue;
+    const runs = byTaskId.get(entry.taskId) ?? [];
+    runs.push(entry);
+    byTaskId.set(entry.taskId, runs);
+  }
+
+  const index = { signature, byTaskId, byFile };
   activityLogIndexes.set(logsDir, index);
   return index;
 }

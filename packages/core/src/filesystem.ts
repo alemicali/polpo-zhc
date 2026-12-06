@@ -36,6 +36,9 @@ export interface FileSystem {
   /** Rename/move a file or directory. */
   rename(oldPath: string, newPath: string): Promise<void>;
 
+  /** Read at most the first `maxBytes` bytes of a file as UTF-8 (cheap header reads of big logs). */
+  readFileHead?(path: string, maxBytes: number): Promise<string>;
+
   /** Read file as raw bytes (for binary files: images, PDFs, audio, etc.). */
   readFileBuffer?(path: string): Promise<Uint8Array>;
 
