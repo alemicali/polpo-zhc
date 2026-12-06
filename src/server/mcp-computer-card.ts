@@ -81,6 +81,8 @@ export interface ComputerCardEgress {
   failurePolicy: string;
   state?: string;
   exitIp?: string;
+  /** Full mode: destinations that go out directly, not through the proxy (egressDirect). */
+  direct?: string[];
   checkedAt?: string;
   error?: string;
 }
@@ -156,7 +158,8 @@ export function computerCardText(c: ComputerCard): string {
   if (c.egress) {
     const e = c.egress;
     lines.push(`Egress ${e.proxy}: ${e.mode === "full" ? "all traffic" : "browser only"}, failure policy ${e.failurePolicy}`
-      + `${e.state ? `, ${e.state}` : ""}${e.exitIp ? ` (exit ${e.exitIp})` : ""}${e.checkedAt ? `, checked ${e.checkedAt}` : ""}${e.error ? `: ${e.error}` : ""}.`);
+      + `${e.state ? `, ${e.state}` : ""}${e.exitIp ? ` (exit ${e.exitIp})` : ""}${e.checkedAt ? `, checked ${e.checkedAt}` : ""}${e.error ? `: ${e.error}` : ""}.`
+      + `${e.direct?.length ? ` Directly, not through the proxy: ${e.direct.join(", ")}.` : ""}`);
   }
   const open = c.requests.filter((r) => OPEN.has(r.status));
   if (open.length) {

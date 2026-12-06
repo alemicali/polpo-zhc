@@ -46,7 +46,7 @@ class FakeProvider implements RemoteAdapter {
   }
 }
 
-function makeApp(opts: { computers?: ComputerConfig[]; agents?: any[]; withoutKey?: boolean; tasks?: any[]; sessions?: any[]; loads?: Map<string, { running: number; byAgent: Record<string, number> }> } = {}) {
+function makeApp(opts: { computers?: ComputerConfig[]; settings?: any; agents?: any[]; withoutKey?: boolean; tasks?: any[]; sessions?: any[]; loads?: Map<string, { running: number; byAgent: Record<string, number> }> } = {}) {
   const polpoDir = mkdtempSync(join(tmpdir(), "polpo-computers-"));
   dirs.push(polpoDir);
   const provider = new FakeProvider("daytona");
@@ -55,7 +55,7 @@ function makeApp(opts: { computers?: ComputerConfig[]; agents?: any[]; withoutKe
   manager.onChange = (id, live) => state.events.push({ id, action: "status", status: live.status });
   const deps: ComputerRouteDeps = {
     computers: () => state.computers,
-    settings: () => ({ egressProxies: { home: "socks5://100.1.2.3:1080" } } as any),
+    settings: () => (opts.settings ?? { egressProxies: { home: "socks5://100.1.2.3:1080" } }) as any,
     agents: async () => state.agents,
     manager: () => manager,
     save: async (list) => { state.computers = list; },
@@ -359,9 +359,9 @@ describe("agents' computers", () => {
 // ── MCP tools over the real routes ───────────────────────────────────────
 
 describe("MCP computer tools", () => {
-  async function mcp(scopes: string[] = ["polpo"]) {
+  async function mcp(scopes: string[] = ["polpo"], settings?: any) {
     const { handleMcpRequest } = await import("../server/mcp.js");
-    const t = makeApp({ agents: [{ name: "sitoinchat" }, { name: "growth", browserEgress: "home" }, { name: "lost", browserEgress: "gone" }] });
+    const t = makeApp({ settings, agents: [{ name: "sitoinchat" }, { name: "growth", browserEgress: "home" }, { name: "lost", browserEgress: "gone" }] });
     const api = async (method: string, path: string, body?: unknown) => {
       const egress = path.startsWith("/api/v1/egress");
       const res = await (egress ? t.egress : t.app).request(path.replace(/^\/api\/v1\/(computers|egress)/, "") || "/", { method, headers: { "content-type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
@@ -398,6 +398,20 @@ describe("MCP computer tools", () => {
     expect(done.isError).toBeFalsy();
     expect(done.content[0].text).toMatch(/^Recover: .*running[\s\S]*volumes are kept\. Resumed tasks: t-paused\./);
     expect(t.manager.live("nina").broken).toBeUndefined();
+  });
+
+  it("polpo_computer_save takes egressDirect (full mode), polpo_computer_get shows it; [] clears it", async () => {
+    const { t, call } = await mcp(["polpo"], { tailscale: { authKey: { owner: "ops", service: "tailscale" } }, egressProxies: { home: "socks5://100.1.2.3:1080" } });
+    const created = await call("polpo_computer_save", { id: "nina", name: "Nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: ["sitoinchat.it", "*.sitoinchat.it"] });
+    expect(created.isError).toBeFalsy();
+    expect(created.structuredContent.computer.egressDirect).toEqual(["sitoinchat.it", "*.sitoinchat.it"]);
+    expect(t.state.computers[0]!.egressDirect).toEqual(["sitoinchat.it", "*.sitoinchat.it"]);
+    expect((await call("polpo_computer_get", { id: "nina" })).content[0].text).toContain("direct: sitoinchat.it, *.sitoinchat.it");
+    const bad = await call("polpo_computer_save", { id: "nina", egressDirect: ["1.2.3.4"] });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toMatch(/egressDirect/);
+    await call("polpo_computer_save", { id: "nina", egressDirect: [] });
+    expect(t.state.computers[0]).not.toHaveProperty("egressDirect");
   });
 
   it("save creates then changes; control starts and stops; reset and delete need confirm", async () => {
@@ -516,11 +530,33 @@ describe("egress mode and failure policy (REST)", () => {
     const bad = await post(t.app, { id: "nina", kind: "daytona", egress: "home", egressMode: "everything" });
     expect(bad.status).toBe(400);
   });
+  it("egressDirect: accepted, normalised and returned on create and PATCH; validated; null clears it", async () => {
+    const t = makeApp({ settings: { tailscale: { authKey: { owner: "ops", service: "tailscale" } }, egressProxies: { home: "socks5://100.1.2.3:1080" } } });
+    const created = await post(t.app, { id: "nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: ["SitoInChat.it", "*.sitoinchat.it"] });
+    expect(created.status).toBe(201);
+    expect((await created.json()).data.egressDirect).toEqual(["sitoinchat.it", "*.sitoinchat.it"]);
+    expect(t.state.computers[0]!.egressDirect).toEqual(["sitoinchat.it", "*.sitoinchat.it"]);
+    const patch = (body: unknown) => t.app.request("/nina", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const changed = await patch({ egressDirect: ["api.sitoinchat.it"] });
+    expect(changed.status).toBe(200);
+    expect((await changed.json()).data.egressDirect).toEqual(["api.sitoinchat.it"]);
+    const got = await t.app.request("/nina?live=0");
+    expect((await got.json()).data.egressDirect).toEqual(["api.sitoinchat.it"]);
+    const bad = await patch({ egressDirect: ["https://sitoinchat.it/upload"] });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toMatch(/egressDirect/);
+    const tooMany = await patch({ egressDirect: Array.from({ length: 51 }, (_, i) => `h${i}.example.com`) });
+    expect(tooMany.status).toBe(400);
+    expect(t.state.computers[0]!.egressDirect).toEqual(["api.sitoinchat.it"]);
+    expect((await patch({ egressDirect: null })).status).toBe(200);
+    expect(t.state.computers[0]).not.toHaveProperty("egressDirect");
+  });
   it("clearing the egress clears its mode and policy", async () => {
-    const t = makeApp({ computers: [{ id: "nina", name: "Nina", kind: "daytona", egress: "home", egressMode: "full", egressFailurePolicy: "block" }] });
+    const t = makeApp({ computers: [{ id: "nina", name: "Nina", kind: "daytona", egress: "home", egressMode: "full", egressFailurePolicy: "block", egressDirect: ["sitoinchat.it"] }] });
     const r = await t.app.request("/nina", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ egress: null }) });
     expect(r.status).toBe(200);
     expect(t.state.computers[0]).not.toHaveProperty("egressMode");
     expect(t.state.computers[0]).not.toHaveProperty("egressFailurePolicy");
+    expect(t.state.computers[0]).not.toHaveProperty("egressDirect");
   });
 });

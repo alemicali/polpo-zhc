@@ -1559,6 +1559,7 @@ const computerCreateTool: Tool = {
     egress: Type.Optional(Type.String({ description: "Egress proxy name (settings.egressProxies) its agents' browsers go out through. A remote computer reaches it through Tailscale in its VM: needs settings.tailscale and a SOCKS5 proxy on a tailnet address (egress_status)" })),
     egressMode: Type.Optional(Type.Union([Type.Literal("browser"), Type.Literal("full")], { description: "Remote computers with an egress: \"browser\" (default) only the browser goes out through the proxy; \"full\" ALL the machine's traffic does (harnesses, shell, git, npm, scripts), transparently" })),
     egressFailurePolicy: Type.Optional(Type.Union([Type.Literal("block"), Type.Literal("direct"), Type.Literal("pause")], { description: "Remote computers with an egress, while the proxy does not answer: block (nothing goes out), direct (out from the provider's address) or pause (block and pause its tasks until it answers). Default: settings.egressFailurePolicy, else block in full mode, direct in browser mode" })),
+    egressDirect: Type.Optional(Type.Array(Type.String(), { maxItems: 50, description: "Full mode: destinations that go out DIRECTLY from the provider's address instead of through the proxy (e.g. an upload API that crawls through a slow home line): hostnames (\"sitoinchat.it\") or suffixes (\"*.sitoinchat.it\"), at most 50. Resolved in the VM and refreshed every minute; reachable even while the proxy is down and the machine is blocked (computer_save egressDirect changes it)" })),
     maxConcurrentRuns: Type.Optional(Type.Number({ description: "Most task runs and live harness sessions at once on it, across all its agents (default: no cap). E.g. 2 for a browser-bound machine with 8 GB (computer_save maxConcurrentRuns changes it)" })),
     start: Type.Optional(Type.Boolean({ description: "Create the machine now instead of on first use" })),
   }),
@@ -8051,7 +8052,7 @@ async function execComputerCreate(polpo: Orchestrator, args: Record<string, unkn
   try {
     computer = t.core.parseComputer({
       id: args.id, name: args.name, kind: args.kind, snapshot: args.snapshot, image: args.image, template: args.template, egress: args.egress,
-      egressMode: args.egressMode, egressFailurePolicy: args.egressFailurePolicy,
+      egressMode: args.egressMode, egressFailurePolicy: args.egressFailurePolicy, egressDirect: args.egressDirect,
       ...(Object.keys(lifecycle).length ? { lifecycle } : {}), ...(args.maxConcurrentRuns !== undefined ? { maxConcurrentRuns: args.maxConcurrentRuns } : {}),
     });
   } catch (err) {

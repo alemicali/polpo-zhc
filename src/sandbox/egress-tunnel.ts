@@ -37,7 +37,18 @@
  *   - ip rules: 100 fwmark 0x77 → main; 101-104 replies from the providers' control daemons
  *     (source ports) → main; 105/106 DNS → main; 107 the network user (uid exemption only) → main;
  *     110 169.254.0.0/16 (Daytona's control traffic arrives from there) → main; 111 the uplink's
- *     subnet → main; 112 loopback → main; 120 → 77.
+ *     subnet → main; 112 loopback → main; 120 → 77;
+ *   - the owner's direct destinations (settings.computers[].egressDirect, v6): the hostnames in
+ *     TAILNET_DIR/direct.list are resolved IN THE VM (IPv4, through the exempt DNS) and each address
+ *     gets an ip rule 108 `to <address> lookup main`, so their traffic goes out from the provider's
+ *     address, in `up` and in `block` alike (a destination listed as direct stays reachable while the
+ *     proxy is down). A fib rule is part of the route lookup a connect makes before its first packet,
+ *     so it works with both exemptions and with `unreachable default`; their packets never reach
+ *     polpo0, so polpo_block does not see them. Addresses behind CDNs change: `tunnel.sh direct` runs
+ *     again on every check (once a minute) and after up / block, adds the new addresses and removes
+ *     the old ones; a name that does not resolve keeps its last addresses (TAILNET_DIR/direct.cache).
+ *     "*.example.com" resolves example.com itself (subdomains cannot be enumerated: list the ones
+ *     that matter). IPv6 stays rejected for them too (as for everything): programs fall back to IPv4.
  *
  * Fail closed from the start: with egressMode "full" and a "block" / "pause" policy, `block` is
  * applied when the computer starts or resumes, before Polpo runs anything on it and before the
@@ -65,7 +76,7 @@ export const TUN2SOCKS_SHA256: Readonly<Record<"amd64" | "arm64", string>> = {
 const DIR = "/tmp/polpo-tailnet";
 export const EGRESS_TUNNEL_SCRIPT_FILE = `${DIR}/tunnel.sh`;
 /** What the VM's tunnel.sh must contain to be current (an older one is uploaded again). */
-export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v5";
+export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v6";
 export const EGRESS_TUNNEL_DEVICE = "polpo0";
 export const EGRESS_TUNNEL_TABLE = 77;
 export const EGRESS_TUNNEL_MARK = "0x77";
@@ -75,6 +86,13 @@ export const EGRESS_TUNNEL_NFT_TABLE = "polpo_egress";
 export const EGRESS_TUNNEL_BLOCK_NFT_TABLE = "polpo_block";
 /** ip rule preferences the tunnel owns (removed by `down`). */
 export const EGRESS_TUNNEL_RULE_PREFS = [100, 101, 102, 103, 104, 105, 106, 107, 110, 111, 112, 120] as const;
+/**
+ * The ip rule preference of the direct destinations (egressDirect): one rule per address, all
+ * `to <address> lookup main` (removed by `down`, kept in step by `direct`).
+ */
+export const EGRESS_TUNNEL_DIRECT_PREF = 108;
+/** Most addresses routed directly (all names together): a name with hundreds of addresses is cut. */
+export const EGRESS_TUNNEL_DIRECT_MAX_ADDRESSES = 400;
 /**
  * The system user tailscaled runs as where the net_cls classid does not reach the sockets (E2B):
  * its packets keep the main table by uid (ip rule 107 uidrange, nft meta skuid).
@@ -92,7 +110,7 @@ export const EGRESS_IP_URL = "https://api.ipify.org";
 export const EGRESS_VERIFY_TTL_MS = 10 * 60_000;
 
 /**
- * The script in the VM: `sh tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url>`. POSIX
+ * The script in the VM: `sh tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url> | direct [name...]`. POSIX
  * sh, run as root. `up`: the full tunnel (the default route of table 77 through the device);
  * `block`: the same rules, fail closed: with the cgroup exemption the same route through the device
  * (no tun2socks needed) and an nft reject of anything leaving through it, so the cgroup's connects
@@ -105,6 +123,10 @@ export const EGRESS_VERIFY_TTL_MS = 10 * 60_000;
  * or from inside the direct cgroup) once one is set up, so the pinned binaries (tailscale,
  * tun2socks) can be downloaded while the machine stays blocked (EGRESS_FETCH_FN). The caller's
  * shell writes the file (its owner and permissions are the caller's, not the network user's).
+ * `direct [name...]`: the owner's direct destinations (egressDirect) written to TAILNET_DIR/direct.list
+ * (no names: none) and, while the tunnel or the block is installed, their addresses resolved and
+ * routed by the main table (ip rules 108); prints `direct=<addresses>` and `unresolved=<names>`.
+ * `up` / `block` apply the list already there; `down` removes the rules (the list stays).
  *
  * rp_filter: off while the tunnel or the block is installed (see the header), on each interface
  * that decides it (the kernel applies the max of `all` and the interface's own value), restored by
@@ -124,7 +146,7 @@ export const EGRESS_VERIFY_TTL_MS = 10 * 60_000;
  */
 export const EGRESS_TUNNEL_SCRIPT = `#!/bin/sh
 # ${EGRESS_TUNNEL_SCRIPT_VERSION}: all of this VM's traffic out through the egress proxy (src/sandbox/egress-tunnel.ts)
-# usage: tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url>
+# usage: tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url> | direct [name...]
 D=${DIR}
 CG=/sys/fs/cgroup/net_cls
 CGD=$CG/polpo-direct
@@ -139,6 +161,8 @@ TUNADDR=198.18.0.1/15
 RPF=/proc/sys/net/ipv4/conf
 PROXY=socks5://127.0.0.1:1081
 PREFS="${EGRESS_TUNNEL_RULE_PREFS.join(" ")}"
+DPREF=${EGRESS_TUNNEL_DIRECT_PREF}
+DMAX=${EGRESS_TUNNEL_DIRECT_MAX_ADDRESSES}
 # alive: a process owned by another user (tailscaled as $NU) is alive too (kill -0 then says EPERM)
 alive() { [ -f "$1" ] && _p=$(cat "$1" 2>/dev/null) && [ -n "$_p" ] && { kill -0 "$_p" 2>/dev/null || [ -d "/proc/$_p" ]; }; }
 t2sbin() { command -v tun2socks 2>/dev/null || { [ -x "$D/bin/tun2socks" ] && echo "$D/bin/tun2socks"; }; }
@@ -292,6 +316,43 @@ rules() {
   has 112 || ip -4 rule add pref 112 to 127.0.0.0/8 lookup main
   has 120 || ip -4 rule add pref 120 lookup $TABLE
 }
+# the addresses routed directly now (ip rules $DPREF)
+dhave() { ip -4 rule show 2>/dev/null | awk -v p="$DPREF:" '$1 == p {for(i=2;i<NF;i++) if($i=="to"){sub("/32$","",$(i+1)); print $(i+1)}}' | sort -u; }
+# IPv4 addresses of a name, resolved here (DNS is exempt: works while blocked)
+dresolve() {
+  { getent ahostsv4 "$1" 2>/dev/null || getent hosts "$1" 2>/dev/null; } | awk '$1 ~ /^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$/ {print $1}' | sort -u
+}
+# the direct destinations (direct.list: one name per line, "*.example.com" = example.com) resolved
+# and kept in step with ip rules $DPREF (new addresses added before old ones go: no gap); a name
+# that does not resolve now keeps its last addresses (direct.cache: "name address" lines)
+directsync() {
+  : > "$D/direct.new"; UNRES=""
+  if [ -s "$D/direct.list" ]; then
+    while read -r h; do
+      [ -n "$h" ] || continue
+      n=\${h#\\*.}
+      A=$(dresolve "$n")
+      if [ -n "$A" ]; then for a in $A; do echo "$n $a"; done >> "$D/direct.new"
+      else UNRES="$UNRES\${UNRES:+,}$n"; grep "^$n " "$D/direct.cache" 2>/dev/null >> "$D/direct.new"; fi
+    done < "$D/direct.list"
+  fi
+  mv "$D/direct.new" "$D/direct.cache"
+  WANT=$(awk '{print $2}' "$D/direct.cache" | sort -u | head -n "$DMAX")
+  HAVE=$(dhave)
+  for a in $WANT; do echo "$HAVE" | grep -qx "$a" || ip -4 rule add pref $DPREF to "$a" lookup main 2>/dev/null; done
+  for a in $HAVE; do echo "$WANT" | grep -qx "$a" || ip -4 rule del pref $DPREF to "$a" 2>/dev/null; done
+  echo "direct=$(dhave | grep -c .)"
+  echo "unresolved=$UNRES"
+}
+directclear() { for a in $(dhave); do ip -4 rule del pref $DPREF to "$a" 2>/dev/null; done; rm -f "$D/direct.cache"; }
+# direct [name...]: the list replaced (no names: none), applied while the tunnel or the block is there
+directset() {
+  : > "$D/direct.list.tmp"
+  for h in "$@"; do case "$h" in *[!a-z0-9.*-]*|"") continue;; esac; echo "$h" >> "$D/direct.list.tmp"; done
+  mv "$D/direct.list.tmp" "$D/direct.list"
+  if has 120; then directsync
+  else directclear; echo direct=0; echo unresolved=; fi
+}
 up() {
   need "$1" || return $?
   U=$(uplink); [ -n "$U" ] || { echo "no default route in the main table" >&2; return 1; }
@@ -319,12 +380,14 @@ up() {
   exempt
   rules "$(upnet "$U")" "$M"
   has 120 || { echo "the routing rules could not be added" >&2; return 1; }
+  directsync
   printf '%s' "$1" > "$D/tunnel.mode"
   echo "tunnel=$1"
   echo "method=$M"
 }
 down() {
   for p in $PREFS; do i=0; while has $p && [ $i -lt 10 ]; do ip -4 rule del pref $p 2>/dev/null; i=$((i+1)); done; done
+  directclear
   ip route flush table $TABLE 2>/dev/null
   nft delete table inet "$NFT" 2>/dev/null
   nft delete table inet "$BNFT" 2>/dev/null
@@ -367,6 +430,8 @@ inspect() {
     for p in tailscaled fwd t2s; do if alive "$D/$p.pid"; then if grep -qx "$(cat "$D/$p.pid")" "$CGD/cgroup.procs" 2>/dev/null; then echo "cg_$p=1"; else echo "cg_$p=0"; fi; fi; done
   fi
   echo "mode=$(cat "$D/tunnel.mode" 2>/dev/null)"
+  echo "direct=$(dhave | grep -c .)"
+  echo "directlist=$(grep -c . "$D/direct.list" 2>/dev/null)"
 }
 direct() {
   if [ "$(cat "$D/exempt.method" 2>/dev/null)" = uid ]; then
@@ -405,14 +470,25 @@ case "$1" in
   ip) ipcheck;;
   egress) echo "tunnel=$(curl -fsS --max-time 8 ${EGRESS_IP_URL} 2>/dev/null)";;
   fetch) fetch "$2";;
-  *) echo "usage: tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url>" >&2; exit 64;;
+  direct) shift; directset "$@";;
+  *) echo "usage: tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url> | direct [name...]" >&2; exit 64;;
 esac
 `;
 
-/** Run an action of the VM's tunnel.sh as root (sudo -n when the commands run as another user). */
-export function egressTunnelCommand(action: "up" | "block" | "down" | "exempt" | "inspect" | "ip" | "egress"): string {
+/**
+ * Run an action of the VM's tunnel.sh as root (sudo -n when the commands run as another user).
+ * `direct` takes the egressDirect names (already validated; anything else is dropped here too).
+ */
+export function egressTunnelCommand(action: "up" | "block" | "down" | "exempt" | "inspect" | "ip" | "egress" | "direct", names: ReadonlyArray<string> = []): string {
   const f = EGRESS_TUNNEL_SCRIPT_FILE;
-  return `if [ "$(id -u)" = 0 ]; then sh ${f} ${action}; elif command -v sudo >/dev/null 2>&1; then sudo -n sh ${f} ${action}; else sh ${f} ${action}; fi`;
+  const args = action === "direct" ? [action, ...names.filter((n) => /^(\*\.)?[a-z0-9.-]+$/.test(n)).map((n) => `'${n}'`)].join(" ") : action;
+  return `if [ "$(id -u)" = 0 ]; then sh ${f} ${args}; elif command -v sudo >/dev/null 2>&1; then sudo -n sh ${f} ${args}; else sh ${f} ${args}; fi`;
+}
+
+/** tunnel.sh direct: how many addresses are routed directly, and the names that did not resolve. */
+export function parseDirectSync(stdout: string): { addresses: number; unresolved: string[] } {
+  const kv = kvOf(stdout);
+  return { addresses: Number(kv.direct) || 0, unresolved: (kv.unresolved ?? "").split(",").map((s) => s.trim()).filter(Boolean) };
 }
 
 /**
@@ -492,6 +568,10 @@ export interface TunnelInspection {
   mode: string;
   /** The rp_filter in effect on the uplink (0 while the tunnel or the block is there; undefined: not reported). */
   rpFilter?: number;
+  /** Addresses routed directly now (egressDirect, ip rules 108). */
+  directRules: number;
+  /** Names in the VM's direct list (TAILNET_DIR/direct.list). */
+  directList: number;
 }
 
 const kvOf = (stdout: string) => Object.fromEntries(stdout.split("\n").map((l) => l.trim()).filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
@@ -524,6 +604,8 @@ export function parseTunnelInspection(stdout: string): TunnelInspection {
     exempt,
     mode: kv.mode ?? "",
     ...(kv.rpf !== undefined && /^\d+$/.test(kv.rpf) ? { rpFilter: Number(kv.rpf) } : {}),
+    directRules: Number(kv.direct) || 0,
+    directList: Number(kv.directlist) || 0,
   };
 }
 
@@ -608,6 +690,11 @@ export interface EgressTunnelStatus {
   verifiedAt?: string;
   /** How the tailnet's own traffic is exempt in the VM (net_cls cgroup, or the network user's uid). */
   exemption?: "cgroup" | "uid";
+  /**
+   * The owner's direct destinations (egressDirect, full mode): the names, how many of their
+   * addresses go out directly now, the names that did not resolve on the last refresh.
+   */
+  direct?: { domains: string[]; addresses: number; unresolved?: string[]; error?: string };
   checkedAt: string;
   error?: string;
 }
@@ -649,10 +736,13 @@ export function observedTunnelState(t: TunnelInspection, mode: EgressMode, polic
 /** One line for people and models: "all traffic via home (exit 93.1.2.3)", "blocked: home does not answer"… */
 export function describeTunnel(t: EgressTunnelStatus, proxy: string): string {
   const scope = t.mode === "full" ? "all traffic" : "the browser";
+  const d = t.direct?.domains.length ? t.direct : undefined;
+  // the owner's direct destinations: out from the provider's address, active or blocked
+  const except = d ? `; except ${d.domains.join(", ")}: directly (${d.addresses} address${d.addresses === 1 ? "" : "es"}${d.unresolved?.length ? `, not resolved: ${d.unresolved.join(", ")}` : ""})` : "";
   switch (t.state) {
-    case "active": return `${scope} goes out via ${proxy}${t.exitIp ? ` (exit ${t.exitIp})` : ""}`;
-    case "blocked": return `${proxy} does not answer: ${t.mode === "full" ? "nothing goes out" : "the browser does not run"} until it does (failure policy block)`;
-    case "paused": return `${proxy} does not answer: its tasks are paused and ${t.mode === "full" ? "nothing goes out" : "the browser does not run"} until it does (failure policy pause)`;
+    case "active": return `${d ? "all other traffic" : scope} goes out via ${proxy}${t.exitIp ? ` (exit ${t.exitIp})` : ""}${except}`;
+    case "blocked": return `${proxy} does not answer: ${t.mode === "full" ? "nothing goes out" : "the browser does not run"} until it does (failure policy block)${except}`;
+    case "paused": return `${proxy} does not answer: its tasks are paused and ${t.mode === "full" ? "nothing goes out" : "the browser does not run"} until it does (failure policy pause)${except}`;
     case "direct-fallback": return `${proxy} does not answer: ${scope} goes out directly from the provider's address until it does (failure policy direct)`;
     default: return t.mode === "full" ? `the full tunnel is not set up${t.error ? ` (${t.error})` : ""}` : "not checked";
   }

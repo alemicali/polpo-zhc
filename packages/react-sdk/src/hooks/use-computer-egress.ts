@@ -9,8 +9,8 @@ export interface UseComputerEgressReturn {
   isLoading: boolean;
   error: Error | null;
   refetch: () => Promise<void>;
-  /** Change its egress mode and / or failure policy (null: back to the default). */
-  update: (patch: { egressMode?: ComputerEgressMode | null; egressFailurePolicy?: ComputerEgressFailurePolicy | null }) => Promise<ComputerSummary>;
+  /** Change its egress mode, failure policy and / or direct destinations (null: back to the default / none). */
+  update: (patch: { egressMode?: ComputerEgressMode | null; egressFailurePolicy?: ComputerEgressFailurePolicy | null; egressDirect?: string[] | null }) => Promise<ComputerSummary>;
 }
 
 /**
@@ -42,7 +42,7 @@ export function useComputerEgress(id: string | undefined): UseComputerEgressRetu
     handled.current = last.id;
     if ((last.data as { id?: string } | undefined)?.id === id) void refetch();
   }, [last, refetch, id]);
-  const update = useCallback(async (patch: { egressMode?: ComputerEgressMode | null; egressFailurePolicy?: ComputerEgressFailurePolicy | null }) => {
+  const update = useCallback(async (patch: { egressMode?: ComputerEgressMode | null; egressFailurePolicy?: ComputerEgressFailurePolicy | null; egressDirect?: string[] | null }) => {
     if (!id) throw new Error("No computer");
     const c = await client.updateComputer(id, patch);
     void refetch();

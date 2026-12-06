@@ -13,17 +13,17 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  computerEgressMode, effectiveEgressFailurePolicy, parseComputer, tailnetEgressFor,
+  EGRESS_DIRECT_MAX, computerEgressMode, effectiveEgressFailurePolicy, egressDirectNoProxy, parseComputer, tailnetEgressFor,
   type ComputerConfig, type TailnetEgressRef,
 } from "@polpo-ai/core/sandbox";
 import {
   EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_RULE_PREFS, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
-  TUN2SOCKS_SHA256, TUN2SOCKS_VERSION, desiredTunnel, describeTunnel, egressTunnelCommand, observedTunnelState, parseExitIps,
+  EGRESS_TUNNEL_DIRECT_PREF, TUN2SOCKS_SHA256, TUN2SOCKS_VERSION, desiredTunnel, describeTunnel, egressTunnelCommand, observedTunnelState, parseDirectSync, parseExitIps,
   blockKeepsExemption, parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelPresent,
 } from "../sandbox/egress-tunnel.js";
 import {
   EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, TAILNET_ASSUME_NETWORK_UP_ENV, TAILNET_DAEMON_COMMAND, TAILNET_INSPECT_COMMAND, TAILNET_INSTALL_COMMAND, TAILNET_RESTART_COMMAND,
-  TAILSCALE_SHA256, TAILSCALE_VERSION, TailnetEgress, parseInspection, tailnetUpCommand, type TailnetHost,
+  TAILSCALE_SHA256, TAILSCALE_VERSION, TailnetEgress, parseInspection, tailnetCommandProxyEnv, tailnetUpCommand, type TailnetHost,
 } from "../sandbox/tailnet-egress.js";
 import { EgressHealth, egressPauseReason, egressWatched, tasksOnComputer } from "../sandbox/egress-health.js";
 import { decideRemoteEgress } from "../tools/browser-egress.js";
@@ -68,6 +68,39 @@ describe("schema", () => {
     expect(paused.tailnet).toMatchObject({ failurePolicy: "pause" });
     expect(paused.tailnet.mode).toBeUndefined();
   });
+
+  test("egressDirect: hostnames and *.suffixes, normalised and de-duplicated; addresses, ports, paths, schemes and too many refused", () => {
+    const c = parseComputer({ id: "nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: [" SitoInChat.it ", ".sitoinchat.it", "*.sitoinchat.it", "api.sitoinchat.it.", "sitoinchat.it", ""] });
+    expect(c.egressDirect).toEqual(["sitoinchat.it", "*.sitoinchat.it", "api.sitoinchat.it"]);
+    for (const bad of ["https://sitoinchat.it", "1.2.3.4", "sitoinchat.it:443", "sitoinchat.it/upload", "localhost", "*.it", "a_b.it", "-x.it", 42]) {
+      expect(() => parseComputer({ id: "nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: [bad] }), String(bad)).toThrow(/egressDirect/);
+    }
+    expect(() => parseComputer({ id: "nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: "sitoinchat.it" })).toThrow(/egressDirect must be a list/);
+    const many = Array.from({ length: EGRESS_DIRECT_MAX + 1 }, (_, i) => `h${i}.example.com`);
+    expect(() => parseComputer({ id: "nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: many })).toThrow(/at most 50/);
+    expect(parseComputer({ id: "nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: many.slice(0, 50) }).egressDirect).toHaveLength(50);
+    // empty: not stored
+    expect(parseComputer({ id: "nina", kind: "daytona", egress: "home", egressMode: "full", egressDirect: [] }).egressDirect).toBeUndefined();
+    // remote computers with an egress only (like egressMode)
+    expect(() => parseComputer({ id: "h", kind: "host", egress: "home", egressDirect: ["sitoinchat.it"] })).toThrow(/remote computers/);
+    expect(() => parseComputer({ id: "nina", kind: "daytona", egressDirect: ["sitoinchat.it"] })).toThrow(/egressDirect needs an egress proxy/);
+    // harmless in browser mode: kept, not in the run's reference
+    const browser = parseComputer({ id: "nina", kind: "daytona", egress: "home", egressDirect: ["sitoinchat.it"] });
+    expect(browser.egressDirect).toEqual(["sitoinchat.it"]);
+    expect(tailnetEgressFor(browser, settings)!.tailnet.direct).toBeUndefined();
+    expect(tailnetEgressFor(c, settings)!.tailnet.direct).toEqual(["sitoinchat.it", "*.sitoinchat.it", "api.sitoinchat.it"]);
+    // nothing changes for a computer without it
+    expect(tailnetEgressFor({ id: "nina", kind: "daytona", egress: "home", egressMode: "full" }, settings)!.tailnet).not.toHaveProperty("direct");
+  });
+
+  test("egressDirect goes into NO_PROXY where the proxy variables are set (*.domain as .domain)", () => {
+    expect(egressDirectNoProxy(["sitoinchat.it", "*.cdn.example.com"])).toEqual(["sitoinchat.it", ".cdn.example.com"]);
+    const env = tailnetCommandProxyEnv(["relay.polpo.example"], ["sitoinchat.it", "*.sitoinchat.it"]);
+    expect(env.NO_PROXY).toBe("localhost,127.0.0.1,::1,relay.polpo.example,sitoinchat.it,.sitoinchat.it");
+    expect(env.no_proxy).toBe(env.NO_PROXY);
+    // without it: as before
+    expect(tailnetCommandProxyEnv(["relay.polpo.example"]).NO_PROXY).toBe("localhost,127.0.0.1,::1,relay.polpo.example");
+  });
 });
 
 describe("the VM script", () => {
@@ -97,6 +130,25 @@ describe("the VM script", () => {
     expect(down.indexOf("ip -4 rule del")).toBeLessThan(down.indexOf("ip route flush"));
     expect(down.indexOf("ip route flush")).toBeLessThan(down.indexOf("ip link del"));
     expect(EGRESS_TUNNEL_RULE_PREFS).toEqual([100, 101, 102, 103, 104, 105, 106, 107, 110, 111, 112, 120]);
+  });
+
+  test("v6: the direct destinations (egressDirect) are applied by up / block, refreshed by `direct`, removed by down", () => {
+    expect(EGRESS_TUNNEL_SCRIPT_VERSION).toBe("polpo-tunnel v6");
+    expect(EGRESS_TUNNEL_DIRECT_PREF).toBe(108);
+    expect(EGRESS_TUNNEL_SCRIPT).toContain("direct) shift; directset \"$@\";;");
+    expect(EGRESS_TUNNEL_SCRIPT).toContain("ip -4 rule add pref $DPREF to \"$a\" lookup main");
+    expect(EGRESS_TUNNEL_SCRIPT).toContain("getent ahostsv4");
+    // up / block apply the list already in the VM; down clears the rules
+    expect(/has 120 \|\| \{ echo "the routing rules could not be added" >&2; return 1; \}\n  directsync\n/.test(EGRESS_TUNNEL_SCRIPT)).toBe(true);
+    expect(/rule del pref \$p[^\n]*\n  directclear\n/.test(EGRESS_TUNNEL_SCRIPT)).toBe(true);
+    // the names travel quoted; anything that is not a validated name is dropped
+    const cmd = egressTunnelCommand("direct", ["sitoinchat.it", "*.sitoinchat.it", "bad;rm -rf /", "$(x)"]);
+    expect(cmd).toContain("sh /tmp/polpo-tailnet/tunnel.sh direct 'sitoinchat.it' '*.sitoinchat.it';");
+    expect(cmd).not.toContain("bad");
+    expect(cmd).not.toContain("$(x)");
+    expect(egressTunnelCommand("direct")).toContain("tunnel.sh direct;");
+    expect(parseDirectSync("direct=3\nunresolved=a.it,b.it\n")).toEqual({ addresses: 3, unresolved: ["a.it", "b.it"] });
+    expect(parseDirectSync("direct=0\nunresolved=\n")).toEqual({ addresses: 0, unresolved: [] });
   });
 
   test("it is valid POSIX sh", () => {
@@ -237,6 +289,10 @@ class FakeVm implements TailnetHost {
   unreachableBlock = false;
   /** The machine has /dev/net/tun. */
   devTun = true;
+  /** The VM's direct list (tunnel.sh direct), the addresses routed directly, and what each name resolves to there. */
+  directNames: string[] = [];
+  directRules = 0;
+  resolves: Record<string, string[]> = {};
 
   /**
    * Whether tailscaled's own TCP connects (control plane, DERP) get out. A connect looks its route
@@ -306,6 +362,21 @@ class FakeVm implements TailnetHost {
     if (command.startsWith("rm -f ")) return ok();
     const fwd = /forwarder\.mjs" serve 1081 1055 '([^']+)' (\d+)/.exec(command);
     if (fwd) { this.calls.push(`forwarder ${fwd[1]}:${fwd[2]}`); this.target = `${fwd[1]}:${fwd[2]}`; this.forwarder = true; return ok(); }
+    const direct = /^if \[ "\$\(id -u\)" = 0 \]; then sh \/tmp\/polpo-tailnet\/tunnel\.sh direct((?: '[^']*')*);/.exec(command);
+    if (direct) {
+      const names = [...direct[1]!.matchAll(/'([^']*)'/g)].map((m) => m[1]!);
+      this.calls.push(names.length ? `direct ${names.join(",")}` : "direct");
+      this.directNames = names;
+      if (this.route === "none") { this.directRules = 0; return ok("direct=0\nunresolved="); }
+      const addresses = new Set<string>();
+      const unresolved: string[] = [];
+      for (const n of names.map((x) => x.replace(/^\*\./, ""))) {
+        if (this.resolves[n]?.length) this.resolves[n]!.forEach((a) => addresses.add(a));
+        else unresolved.push(n);
+      }
+      this.directRules = addresses.size;
+      return ok(`direct=${addresses.size}\nunresolved=${unresolved.join(",")}`);
+    }
     for (const action of ["inspect", "up", "block", "down", "exempt", "ip", "egress"] as const) {
       if (command !== egressTunnelCommand(action)) continue;
       this.calls.push(action);
@@ -319,11 +390,11 @@ class FakeVm implements TailnetHost {
             ...(via ? [`blockvia=${via}`, `blocknft=${via === "dev" ? 1 : 0}`] : []),
             `dev=${this.t2s || via === "dev" ? 1 : 0}`, `t2s=${this.t2s ? 1 : 0}`, `rules=${this.rules}`, `method=${this.method}`, `rulesok=${set ? 1 : 0}`, `route=${this.route}`,
             `nfttable=${set ? 1 : 0}`, ...(this.method === "uid" ? [`netuser=1`] : [`cgroup=${set ? 1 : 0}`]), ...ts, `mode=${this.mode}`,
-            ...(this.rpf !== undefined ? [`rpf=${this.rpf}`] : [])].join("\n"));
+            ...(this.rpf !== undefined ? [`rpf=${this.rpf}`] : []), `direct=${this.directRules}`, `directlist=${this.directNames.length}`].join("\n"));
         }
         case "up": choose(); this.route = "full"; this.rules = 12; this.t2s = true; this.mode = "full"; if (this.rpf !== undefined) this.rpf = 0; return ok("tunnel=full");
         case "block": choose(); this.route = "block"; this.unreachableBlock = false; this.rules = 12; this.mode = "block"; if (this.rpf !== undefined) this.rpf = 0; return ok("tunnel=block");
-        case "down": this.route = "none"; this.rules = 0; this.t2s = false; this.mode = ""; if (this.rpf !== undefined) this.rpf = 2; return ok("tunnel=down");
+        case "down": this.route = "none"; this.rules = 0; this.t2s = false; this.mode = ""; this.directRules = 0; if (this.rpf !== undefined) this.rpf = 2; return ok("tunnel=down");
         case "exempt": return ok();
         case "ip": return ok(`tunnel=${this.goesOut()}\nproxy=${this.answers() ? this.exitProxy : ""}\ndirect=${this.direct}`);
         case "egress": return ok(`tunnel=${this.goesOut()}`);
@@ -368,6 +439,72 @@ describe("runtime", () => {
     expect(again.tunnel?.state).toBe("active");
     // healthy and verified recently: neither up nor a new address check
     expect(vm.calls).toEqual(["tailnet-inspect", "inspect"]);
+  });
+
+  test("egressDirect: refreshed on every check, active and blocked alike; an emptied list is cleared in the VM", async () => {
+    const vm = new FakeVm();
+    vm.resolves = { "sitoinchat.it": ["1.2.3.4", "5.6.7.8"] };
+    const t = runtime();
+    const r = ref({ mode: "full", failurePolicy: "block", direct: ["sitoinchat.it", "*.sitoinchat.it"] });
+    const st = await t.ensure(vm, r);
+    expect(st.tunnel).toMatchObject({ state: "active", direct: { domains: ["sitoinchat.it", "*.sitoinchat.it"], addresses: 2 } });
+    expect(vm.calls).toEqual(["tailnet-inspect", "inspect", "up", "inspect", "direct sitoinchat.it,*.sitoinchat.it", "ip"]);
+    expect(describeTunnel(st.tunnel!, "home")).toBe("all other traffic goes out via home (exit 93.1.2.3); except sitoinchat.it, *.sitoinchat.it: directly (2 addresses)");
+    // a CDN moved: the next check resolves again
+    vm.calls = [];
+    vm.resolves = { "sitoinchat.it": ["9.9.9.9"] };
+    const again = await t.ensure(vm, r, { force: true });
+    expect(vm.calls).toEqual(["tailnet-inspect", "inspect", "direct sitoinchat.it,*.sitoinchat.it"]);
+    expect(again.tunnel?.direct).toMatchObject({ addresses: 1 });
+    // the proxy goes down: blocked, and the direct destinations are applied there too
+    vm.calls = [];
+    vm.proxyUp = false;
+    const blocked = await t.ensure(vm, r, { force: true });
+    expect(blocked.tunnel).toMatchObject({ state: "blocked", direct: { addresses: 1 } });
+    expect(vm.calls).toEqual(["tailnet-inspect", "inspect", "block", "inspect", "direct sitoinchat.it,*.sitoinchat.it", "egress"]);
+    expect(describeTunnel(blocked.tunnel!, "home")).toContain("nothing goes out until it does (failure policy block); except sitoinchat.it, *.sitoinchat.it: directly (1 address)");
+    // a name that does not resolve is reported
+    vm.resolves = {};
+    expect((await t.ensure(vm, r, { force: true })).tunnel?.direct).toMatchObject({ addresses: 0, unresolved: ["sitoinchat.it", "sitoinchat.it"] });
+    // the list removed in the settings: cleared in the VM, then no more direct commands
+    vm.proxyUp = true;
+    vm.calls = [];
+    const cleared = await t.ensure(vm, ref({ mode: "full", failurePolicy: "block" }), { force: true });
+    expect(vm.calls).toContain("direct");
+    expect(vm.directNames).toEqual([]);
+    expect(cleared.tunnel).not.toHaveProperty("direct");
+    vm.calls = [];
+    await t.ensure(vm, ref({ mode: "full", failurePolicy: "block" }), { force: true });
+    expect(vm.calls.filter((c) => c.startsWith("direct"))).toEqual([]);
+  });
+
+  test("egressDirect with the direct policy: the tunnel is down, nothing to route", async () => {
+    const vm = new FakeVm();
+    vm.proxyUp = false;
+    const st = await runtime().ensure(vm, ref({ mode: "full", failurePolicy: "direct", direct: ["sitoinchat.it"] }));
+    expect(st.tunnel?.state).toBe("direct-fallback");
+    expect(vm.calls.filter((c) => c.startsWith("direct"))).toEqual([]);
+  });
+
+  test("a machine on tunnel.sh v5 gets v6 at its next check, and its direct rules, without setting the tunnel up again", async () => {
+    const vm = new FakeVm();
+    vm.resolves = { "sitoinchat.it": ["1.2.3.4"] };
+    vm.files.set(EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT.replace(EGRESS_TUNNEL_SCRIPT_VERSION, "polpo-tunnel v5"));
+    Object.assign(vm, { route: "full", rules: 12, t2s: true, mode: "full", method: "cgroup" });
+    const st = await runtime().ensure(vm, ref({ mode: "full", failurePolicy: "block", direct: ["sitoinchat.it"] }));
+    expect(vm.files.get(EGRESS_TUNNEL_SCRIPT_FILE)).toBe(EGRESS_TUNNEL_SCRIPT);
+    expect(vm.calls).toEqual(["tailnet-inspect", "inspect", "direct sitoinchat.it", "ip"]);
+    expect(st.tunnel).toMatchObject({ state: "active", direct: { addresses: 1 } });
+  });
+
+  test("fail closed at start keeps the direct destinations reachable", async () => {
+    const vm = new FakeVm();
+    vm.resolves = { "sitoinchat.it": ["1.2.3.4"] };
+    vm.proxyUp = false;
+    const r = await runtime().failClosed(vm, ref({ mode: "full", failurePolicy: "block", direct: ["sitoinchat.it"] }));
+    expect(r.state).toBe("blocked");
+    expect(vm.calls).toEqual(["inspect", "block", "direct sitoinchat.it"]);
+    expect(vm.directRules).toBe(1);
   });
 
   test("missing tools are installed first", async () => {
@@ -823,6 +960,7 @@ describe("tunnel.sh on a simulated VM", () => {
       `  "-4 route show table main dev eth0 scope link") echo "10.0.0.0/24 proto kernel scope link src 10.0.0.5";;`,
       `  "-4 rule show") cat '${rules}';;`,
       `  "-4 rule add pref "*) p=$5; shift 5; echo "$p: $*" >> '${rules}';;`,
+      `  "-4 rule del pref "*" to "*) grep -v "^$5: to $7 " '${rules}' > '${rules}.n'; mv '${rules}.n' '${rules}';;`,
       `  "-4 route show table 77") cat '${d}/table77' 2>/dev/null;;`,
       `  "route replace unreachable default table 77") echo "unreachable default" > '${d}/table77';;`,
       `  "route replace default dev polpo0 "*) echo "default dev polpo0" > '${d}/table77';;`,
@@ -849,6 +987,9 @@ describe("tunnel.sh on a simulated VM", () => {
       `exec /usr/bin/id "$@"`,
     ].join("\n"));
     stub("useradd", `echo "useradd $*" >> '${log}'; touch '${d}/user'`);
+    // what names resolve to in the VM: "name address" lines in hosts
+    const hosts = join(d, "hosts"); writeFileSync(hosts, "");
+    stub("getent", `[ "$1" = ahostsv4 ] || exit 2; grep "^$2 " '${hosts}' | while read -r n a; do echo "$a STREAM $n"; echo "$a DGRAM"; done | grep . || exit 2`);
     for (const t of ["chgrp", "chown", "mount", "sysctl", "tun2socks"]) stub(t, `echo "${t} $*" >> '${log}'; exit 0`);
     const state = join(d, "state"); mkdirSync(state);
     const cg = join(d, "net_cls");
@@ -859,7 +1000,8 @@ describe("tunnel.sh on a simulated VM", () => {
     writeFileSync(script, EGRESS_TUNNEL_SCRIPT.replace("D=/tmp/polpo-tailnet", `D=${state}`).replace("CG=/sys/fs/cgroup/net_cls", `CG=${cg}`).replace("RPF=/proc/sys/net/ipv4/conf", `RPF=${rpf}`));
     const run = (action: string, packets: number) => spawnSync("sh", [script, action], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NFT_PROBE_PACKETS: String(packets) }, encoding: "utf8" });
     const rp = (i: string) => readFileSync(join(rpf, i, "rp_filter"), "utf8").trim();
-    return { d, log, rules, state, run, rp };
+    const runArgs = (args: string[]) => spawnSync("sh", [script, ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NFT_PROBE_PACKETS: "0" }, encoding: "utf8" });
+    return { d, log, rules, state, run, rp, runArgs, hosts };
   }
 
   test("rp_filter off while blocked (the exempt traffic's replies would fail the reverse path through table 77), restored by down", () => {
@@ -885,6 +1027,44 @@ describe("tunnel.sh on a simulated VM", () => {
     // down again: nothing saved, nothing changed
     expect(vm.run("down", 0).status).toBe(0);
     expect(vm.rp("eth0")).toBe("1");
+  });
+
+  test("egressDirect: resolved in the VM, one rule 108 per address (blocked too), kept in step, last addresses kept when a name does not resolve, removed by down", () => {
+    const vm = vmDir();
+    const direct = (rules: string) => rules.split("\n").filter((l) => l.startsWith("108:")).sort();
+    writeFileSync(vm.hosts, "sitoinchat.it 1.2.3.4\nsitoinchat.it 5.6.7.8\napi.example.com 9.9.9.9\n");
+    // before the tunnel: the list is kept, no rule (nothing to bypass)
+    let r = vm.runArgs(["direct", "sitoinchat.it"]);
+    expect(r.stdout).toContain("direct=0");
+    expect(direct(readFileSync(vm.rules, "utf8"))).toEqual([]);
+    // block applies the list already there
+    expect(vm.run("block", 0).status).toBe(0);
+    expect(direct(readFileSync(vm.rules, "utf8"))).toEqual(["108: to 1.2.3.4 lookup main", "108: to 5.6.7.8 lookup main"]);
+    // a new list: *.domain resolves the domain itself; a name that does not resolve is reported; garbage is dropped
+    r = vm.runArgs(["direct", "*.example.com", "api.example.com", "nope.example.org", "bad;x"]);
+    expect(r.status).toBe(0);
+    expect(parseDirectSync(r.stdout)).toEqual({ addresses: 1, unresolved: ["example.com", "nope.example.org"] });
+    expect(direct(readFileSync(vm.rules, "utf8"))).toEqual(["108: to 9.9.9.9 lookup main"]);
+    expect(readFileSync(join(vm.state, "direct.list"), "utf8")).toBe("*.example.com\napi.example.com\nnope.example.org\n");
+    // the CDN moves: the refresh adds the new address and removes the old one
+    writeFileSync(vm.hosts, "api.example.com 9.9.9.10\n");
+    vm.runArgs(["direct", "api.example.com"]);
+    expect(direct(readFileSync(vm.rules, "utf8"))).toEqual(["108: to 9.9.9.10 lookup main"]);
+    // DNS fails for a while: its last addresses stay
+    writeFileSync(vm.hosts, "");
+    r = vm.runArgs(["direct", "api.example.com"]);
+    expect(parseDirectSync(r.stdout)).toEqual({ addresses: 1, unresolved: ["api.example.com"] });
+    expect(direct(readFileSync(vm.rules, "utf8"))).toEqual(["108: to 9.9.9.10 lookup main"]);
+    expect(parseTunnelInspection(vm.run("inspect", 0).stdout)).toMatchObject({ directRules: 1, directList: 1 });
+    // down removes them (the list stays for the next up / block)
+    vm.run("down", 0);
+    expect(direct(readFileSync(vm.rules, "utf8"))).toEqual([]);
+    // an emptied list clears them
+    writeFileSync(vm.hosts, "api.example.com 9.9.9.10\n");
+    vm.run("block", 0);
+    expect(direct(readFileSync(vm.rules, "utf8"))).toEqual(["108: to 9.9.9.10 lookup main"]);
+    vm.runArgs(["direct"]);
+    expect(direct(readFileSync(vm.rules, "utf8"))).toEqual([]);
   });
 
   test("E2B: the classid probe is not counted → the uid exemption (network user, meta skuid, rule 107), blocked", () => {
@@ -1145,5 +1325,18 @@ describe("surfaces", () => {
     });
     expect(card.egress).toMatchObject({ state: "active", exitIp: "93.1.2.3" });
     expect(computerCardText(card)).toContain("Egress home: all traffic, failure policy block, active (exit 93.1.2.3)");
+  });
+
+  test("MCP: the computer line and the card list the direct destinations", () => {
+    const summary = { proxy: "home", mode: "full", failurePolicy: "block", state: "active", direct: ["sitoinchat.it", "*.sitoinchat.it"] };
+    expect(egressLine({ egress: "home", egressStatus: summary, egressDirect: ["sitoinchat.it", "*.sitoinchat.it"] }))
+      .toBe("egress home: all traffic, policy block, direct: sitoinchat.it, *.sitoinchat.it, active");
+    expect(egressLine({ egress: "home", egressStatus: { ...summary, mode: "browser" }, egressDirect: ["sitoinchat.it"] })).toContain("direct: sitoinchat.it (used in full mode only)");
+    const card = buildComputerCard({
+      computer: { id: "nina", kind: "daytona", status: "running", egressStatus: summary },
+      desktop: { state: "stopped" }, control: { holder: "agent" }, key: { createdAt: 1, seq: 1 },
+    });
+    expect(card.egress?.direct).toEqual(["sitoinchat.it", "*.sitoinchat.it"]);
+    expect(computerCardText(card)).toContain("Directly, not through the proxy: sitoinchat.it, *.sitoinchat.it.");
   });
 });

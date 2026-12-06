@@ -135,7 +135,7 @@ export function tailnetCommandEnv(workspace: Workspace, egress: { name: string; 
     if (!(st.tailnet === "up" && st.proxyReachable)) {
       throw new Error(`This task sends all its traffic through the egress proxy "${egress.name}" (sandbox.egressScope "all"), and the proxy is not reachable from the machine${st.error ? `: ${st.error}` : ""}. The command was not run.`);
     }
-    return tailnetCommandProxyEnv(direct);
+    return tailnetCommandProxyEnv(direct, egress.tailnet.direct);
   };
 }
 

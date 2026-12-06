@@ -1720,6 +1720,8 @@ export interface ComputerEgressSummary {
   /** Absent: not checked by this server yet. */
   state?: EgressTunnelStatus["state"];
   exitIp?: string;
+  /** Full mode: the destinations that go out directly (egressDirect). */
+  direct?: string[];
   checkedAt?: string;
   error?: string;
 }
@@ -1727,7 +1729,10 @@ export interface ComputerEgressSummary {
 /** The egress summary of a remote computer with `egress` (undefined otherwise), from the last check. */
 export function computerEgressSummary(c: ComputerConfig, settings: { egressFailurePolicy?: unknown } | undefined, running: boolean): ComputerEgressSummary | undefined {
   if (!isRemoteComputer(c) || !c.egress) return undefined;
-  const out: ComputerEgressSummary = { proxy: c.egress, mode: computerEgressMode(c), failurePolicy: effectiveEgressFailurePolicy(c, settings) };
+  const out: ComputerEgressSummary = {
+    proxy: c.egress, mode: computerEgressMode(c), failurePolicy: effectiveEgressFailurePolicy(c, settings),
+    ...(computerEgressMode(c) === "full" && c.egressDirect?.length ? { direct: [...c.egressDirect] } : {}),
+  };
   const last = tailnetEgress.last(c.id);
   if (!last) return out;
   const tunnel = last.tunnel;

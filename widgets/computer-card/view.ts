@@ -28,6 +28,7 @@ export const STRINGS = {
     nothingToClean: "Nothing temporary to clean", heldOpen: (s: string) => `${s} held by deleted files still open (restart the process)`,
     runs: (running: number, max: number | undefined) => (max ? `Parallel runs ${running}/${max}` : `Parallel runs ${running} (no cap)`), full: "full: new tasks wait",
     egress: (proxy: string, full: boolean) => `Egress ${proxy}: ${full ? "the whole computer" : "browser only"}`,
+    egressDirect: (hosts: string) => `Directly: ${hosts}`,
     egressPolicy: { block: "block", direct: "direct", pause: "pause tasks" } as Record<string, string>,
     egressState: { active: "Active", blocked: "Blocked", "direct-fallback": "Direct (fallback)", paused: "Paused", off: "Off" } as Record<string, string>,
     exit: (ip: string) => `exit ${ip}`, ifDown: "if it does not answer",
@@ -54,6 +55,7 @@ export const STRINGS = {
     nothingToClean: "Niente di temporaneo da pulire", heldOpen: (s: string) => `${s} occupati da file cancellati ancora aperti (riavvia il processo)`,
     runs: (running: number, max: number | undefined) => (max ? `Esecuzioni in parallelo ${running}/${max}` : `Esecuzioni in parallelo ${running} (senza limite)`), full: "al massimo: i nuovi task aspettano",
     egress: (proxy: string, full: boolean) => `Uscita ${proxy}: ${full ? "tutto il computer" : "solo browser"}`,
+    egressDirect: (hosts: string) => `Diretti: ${hosts}`,
     egressPolicy: { block: "blocca", direct: "diretta", pause: "metti in pausa i task" } as Record<string, string>,
     egressState: { active: "Attiva", blocked: "Bloccata", "direct-fallback": "Diretta (ripiego)", paused: "In pausa", off: "Spenta" } as Record<string, string>,
     exit: (ip: string) => `esce da ${ip}`, ifDown: "se non risponde",
@@ -170,6 +172,7 @@ export function egressView(e: NonNullable<ComputerCard["egress"]>, str: Strings)
     h("div", { class: "row-main" },
       h("div", { class: "small" }, str.egress(e.proxy, e.mode === "full")),
       h("div", { class: "muted small" }, `${str.ifDown}: ${str.egressPolicy[e.failurePolicy] ?? e.failurePolicy}${e.exitIp ? ` · ${str.exit(e.exitIp)}` : ""}`),
+      e.direct?.length ? h("div", { class: "muted small", "data-egress-direct": "" }, str.egressDirect(e.direct.join(", "))) : null,
       e.error ? h("div", { class: "small danger-text" }, e.error) : null),
     e.state ? h("span", { class: `chip chip-sm chip-${tone}` }, str.egressState[e.state] ?? e.state) : null);
 }

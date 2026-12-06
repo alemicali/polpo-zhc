@@ -18,7 +18,7 @@
  */
 import type { SandboxNetwork, SandboxResources, SandboxSettings, SandboxVolumeSelection } from "./sandbox.js";
 import { normalizeSandboxSettings } from "./sandbox-settings.js";
-import { EGRESS_FAILURE_POLICIES, EGRESS_MODES, isEgressFailurePolicy, remoteEgressProblem, type EgressFailurePolicy, type EgressMode } from "./tailnet.js";
+import { EGRESS_FAILURE_POLICIES, EGRESS_MODES, isEgressFailurePolicy, parseEgressDirect, remoteEgressProblem, type EgressFailurePolicy, type EgressMode } from "./tailnet.js";
 
 export * from "./tailnet.js";
 
@@ -126,6 +126,14 @@ export interface ComputerConfig {
    * else "block" in full mode and "direct" in browser mode.
    */
   egressFailurePolicy?: EgressFailurePolicy;
+  /**
+   * Destinations that go out DIRECTLY from the provider's address even in egressMode "full"
+   * (remote computers with an egress only; kept but unused in browser mode): hostnames
+   * ("sitoinchat.it") or domain suffixes ("*.sitoinchat.it"), at most EGRESS_DIRECT_MAX. The VM
+   * resolves them and routes their addresses outside the tunnel, also while the proxy is down and
+   * the machine is blocked; they are left out of the proxy variables too (NO_PROXY).
+   */
+  egressDirect?: string[];
   /** Volumes attached to runs on this computer (names granted to the agent on their storage entry). */
   volumes?: SandboxVolumeSelection[];
   /** Its desktop (remote computers): the screen the live view shows and headed browsers open on. */
@@ -373,8 +381,13 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
     }
     out.egressFailurePolicy = r.egressFailurePolicy;
   }
-  if (out.egressMode || out.egressFailurePolicy) {
-    const field = out.egressMode ? "egressMode" : "egressFailurePolicy";
+  if (r.egressDirect !== undefined && r.egressDirect !== null) {
+    const direct = parseEgressDirect(r.egressDirect);
+    if (!direct.ok) throw new ComputerConfigError(`${where}.egressDirect ${direct.error}`);
+    if (direct.value.length) out.egressDirect = direct.value;
+  }
+  if (out.egressMode || out.egressFailurePolicy || out.egressDirect) {
+    const field = out.egressMode ? "egressMode" : out.egressFailurePolicy ? "egressFailurePolicy" : "egressDirect";
     if (out.kind === "host") {
       throw new ComputerConfigError(`${where}.${field}: a computer on this server ("host") uses its egress proxy only for the browser; egress modes and failure policies are for remote computers (Daytona, E2B)`);
     }

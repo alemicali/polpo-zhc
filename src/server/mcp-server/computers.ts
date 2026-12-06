@@ -26,7 +26,7 @@ type Computer = {
   lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string; warning?: string;
   broken?: { at: string; reason: string; snapshotName?: string };
   imageRef?: { image: string; version?: string };
-  egress?: string; egressMode?: "browser" | "full"; egressFailurePolicy?: string;
+  egress?: string; egressMode?: "browser" | "full"; egressFailurePolicy?: string; egressDirect?: string[];
   egressStatus?: { proxy: string; mode: string; failurePolicy: string; state?: string; exitIp?: string; checkedAt?: string; error?: string };
   registryImage?: { image: string; name?: string; requested: string; version?: string; providerName?: string; target?: string; build?: { status: string }; production?: string; newer?: string; warning?: string };
   persistLogins?: boolean;
@@ -98,10 +98,12 @@ export function concurrencyLine(c: Pick<Computer, "concurrency" | "maxConcurrent
 }
 
 /** "egress home: all traffic, policy block, active (exit 93.1.2.3)" */
-export function egressLine(c: Pick<Computer, "egress" | "egressStatus">): string {
+export function egressLine(c: Pick<Computer, "egress" | "egressStatus" | "egressDirect">): string {
   const e = c.egressStatus;
-  if (!e) return c.egress ? `egress ${c.egress}` : "";
+  const direct = c.egressDirect?.length ? `direct: ${c.egressDirect.join(", ")}` : "";
+  if (!e) return c.egress ? `egress ${c.egress}${direct ? ` (${direct})` : ""}` : "";
   return `egress ${e.proxy}: ${e.mode === "full" ? "all traffic" : "browser only"}, policy ${e.failurePolicy}`
+    + `${direct ? `, ${direct}${e.mode === "full" ? "" : " (used in full mode only)"}` : ""}`
     + `${e.state ? `, ${e.state}` : ""}${e.exitIp ? ` (exit ${e.exitIp})` : ""}${e.error ? ` — ${e.error}` : ""}`;
 }
 
@@ -356,6 +358,11 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
         .describe("Remote computers with an egress only: while the proxy does not answer, \"block\" (nothing goes out but the tailnet, DNS and the provider's control traffic), "
           + "\"direct\" (out from the provider's own address until it answers again) or \"pause\" (block, and the tasks on the computer are paused, resumed when it answers). "
           + "null: settings.egressFailurePolicy, else block in full mode and direct in browser mode. A browser profile signed in through the proxy never goes direct"),
+      egressDirect: z.array(z.string()).max(50).nullable().optional()
+        .describe("Remote computers in full mode: destinations that go out DIRECTLY from the provider's address instead of through the proxy, e.g. an upload API that crawls "
+          + "through a slow home line: hostnames (\"sitoinchat.it\", \"api.sitoinchat.it\") or suffixes (\"*.sitoinchat.it\": the domain itself is routed, and its subdomains skip "
+          + "the proxy variables; list the subdomains that matter), at most 50. Resolved in the VM and refreshed every minute; they stay reachable while the proxy is down and "
+          + "the machine is blocked. Replaces the list; null or []: none. Kept but unused in browser mode"),
       volumes: z.array(z.union([z.string(), looseObject])).nullable().optional().describe("Volumes attached to runs on it (names granted to the agent)"),
       desktop: z.object({
         size: z.string().regex(/^\d{3,4}x\d{3,4}$/, "WIDTHxHEIGHT, e.g. 1600x900").optional()

@@ -135,6 +135,60 @@ export interface TailnetEgressRef {
   mode?: "full";
   /** What happens while the proxy does not answer (absent: "direct", the browser-only default). */
   failurePolicy?: EgressFailurePolicy;
+  /**
+   * Full mode only (settings.computers[].egressDirect): destinations that go out directly from the
+   * provider's address, never through the proxy (hostnames, or "*.example.com"). Absent: none.
+   */
+  direct?: string[];
+}
+
+/** Most entries in a computer's egressDirect. */
+export const EGRESS_DIRECT_MAX = 50;
+
+/**
+ * One egressDirect entry, normalised (lowercase, no trailing dot): a hostname ("sitoinchat.it",
+ * "api.sitoinchat.it") or a domain suffix ("*.sitoinchat.it"; ".sitoinchat.it" is read as that).
+ * At least two labels, letters / digits / "-" only: no IP address, port, path or scheme.
+ * undefined: not a hostname or suffix.
+ */
+export function normalizeEgressDirectEntry(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  let s = raw.trim().toLowerCase().replace(/\.$/, "");
+  let wild = false;
+  if (s.startsWith("*.")) { wild = true; s = s.slice(2); } else if (s.startsWith(".")) { wild = true; s = s.slice(1); }
+  if (!s || s.length > 253) return undefined;
+  const labels = s.split(".");
+  if (labels.length < 2) return undefined;
+  if (!labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) return undefined;
+  // a dotted quad is an address, not a hostname
+  if (/^\d+$/.test(labels[labels.length - 1]!)) return undefined;
+  return wild ? `*.${s}` : s;
+}
+
+/**
+ * A computer's egressDirect, validated: the normalised entries without duplicates, or a message
+ * saying what is wrong. Empty input: an empty list.
+ */
+export function parseEgressDirect(raw: unknown): { ok: true; value: string[] } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: "must be a list of hostnames or domain suffixes, e.g. [\"sitoinchat.it\", \"*.sitoinchat.it\"]" };
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string" && !entry.trim()) continue;
+    const n = normalizeEgressDirectEntry(entry);
+    if (!n) return { ok: false, error: `"${String(entry).slice(0, 80)}" is not a hostname or domain suffix (e.g. "sitoinchat.it" or "*.sitoinchat.it"; no address, port, path or scheme)` };
+    if (!out.includes(n)) out.push(n);
+  }
+  if (out.length > EGRESS_DIRECT_MAX) return { ok: false, error: `has ${out.length} entries: at most ${EGRESS_DIRECT_MAX}` };
+  return { ok: true, value: out };
+}
+
+/**
+ * The NO_PROXY entries for egressDirect: "*.example.com" becomes ".example.com" (its subdomains),
+ * a hostname stays as it is (curl, wget, git and Python also match its subdomains).
+ */
+export function egressDirectNoProxy(direct: ReadonlyArray<string> | undefined): string[] {
+  return (direct ?? []).map((d) => (d.startsWith("*.") ? d.slice(1) : d));
 }
 
 /**
@@ -201,7 +255,7 @@ export function tailnetHostname(prefix: string | undefined, instance: string | u
  * Tailscale not set up, or a proxy remote computers cannot use: see remoteEgressProblem).
  */
 export function tailnetEgressFor(
-  computer: { id: string; kind: string; egress?: string; ssh?: { enabled?: boolean }; egressMode?: EgressMode; egressFailurePolicy?: EgressFailurePolicy } | undefined,
+  computer: { id: string; kind: string; egress?: string; ssh?: { enabled?: boolean }; egressMode?: EgressMode; egressFailurePolicy?: EgressFailurePolicy; egressDirect?: string[] } | undefined,
   settings: { tailscale?: unknown; egressProxies?: Record<string, string>; egressFailurePolicy?: unknown } | undefined,
   instance?: string,
 ): { name: string; url: string; tailnet: TailnetEgressRef } | undefined {
@@ -226,6 +280,8 @@ export function tailnetEgressFor(
       // browser mode with the "direct" default: the reference stays as it was before egress modes
       ...(full ? { mode: "full" as const } : {}),
       ...(full || policy !== "direct" ? { failurePolicy: policy } : {}),
+      // only the full tunnel routes anything else: in browser mode egressDirect is kept, unused
+      ...(full && computer.egressDirect?.length ? { direct: [...computer.egressDirect] } : {}),
     },
   };
 }

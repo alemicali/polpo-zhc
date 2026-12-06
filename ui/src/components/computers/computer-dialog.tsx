@@ -236,6 +236,16 @@ export function ComputerDialog({
                   <option value="pause">{EGRESS_POLICY_LABELS.pause}</option>
                 </select>
               </Field>
+              {form.egressMode === "full" && (
+                <Field
+                  label="Domini diretti"
+                  hint="Questi domini escono direttamente dall'indirizzo del provider invece che dal proxy, utile per upload e API troppo lenti sulla linea di casa. Uno per riga o separati da virgola: sitoinchat.it, oppure *.sitoinchat.it per tutti i sottodomini (il dominio stesso viene instradato diretto; elenca i sottodomini che contano, es. api.sitoinchat.it). Restano raggiungibili anche quando il proxy non risponde e il computer è bloccato. Al massimo 50."
+                  error={visible.egressDirect}
+                >
+                  <Textarea rows={3} value={form.egressDirect} onChange={(e) => set("egressDirect", e.target.value)} placeholder={"sitoinchat.it\n*.sitoinchat.it"}
+                    aria-label="Domini diretti" aria-invalid={!!visible.egressDirect} data-testid="computer-egress-direct" />
+                </Field>
+              )}
             </>
           )}
           {kind !== "host" && (
