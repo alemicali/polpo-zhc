@@ -160,12 +160,14 @@ describe("SubscriptionUsageService", () => {
     });
     const agent = { name: "claudio", role: "x", engine: { type: "cli", cli: "claude", account: "claude-max-01" } } as unknown as AgentConfig;
     expect((await s.svc.gate({ task: {} as Task, agent })).action).toBe("pause");
+    // when the week window resets, as Claude Code's reading says (its date is read against the real clock)
+    const weekReset = Date.parse((await s.svc.refresh("cli:claude-max-01")).windows.find((w) => w.id === "week")!.resetsAt!);
     // the computer hibernates: its usage cannot be read again, the 99% reading is kept
     down = true;
     expect(await s.svc.autoResumeCheck({ account: "cli:claude-max-01", window: "week", threshold: 95 })).toMatchObject({ resume: false });
     expect((await s.svc.gate({ task: {} as Task, agent })).action).toBe("pause");
-    // past the week window's reset (Dec 5, 3pm UTC): the saved reading has reset
-    now = Date.parse("2026-12-05T15:30:00.000Z");
+    // past the week window's reset: the saved reading has reset
+    now = weekReset + 30 * 60_000;
     expect(await s.svc.autoResumeCheck({ account: "cli:claude-max-01", window: "week", threshold: 95 })).toMatchObject({ resume: true });
     expect((await s.svc.gate({ task: {} as Task, agent })).action).toBe("run");
     s.cleanup();

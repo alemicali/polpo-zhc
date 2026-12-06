@@ -54,7 +54,7 @@ interface ComputerTotals { count: number; cpus: number; memoryMb: number; diskMb
 interface ComputersSummaryData { total: number; byStatus: Array<{ status: ComputerStatus; count: number }>; running: ComputerTotals; all: ComputerTotals }
 
 /** Counts per status and the virtual resources (vCPU, RAM, disk) of the machines, all and running ("This server" left out). */
-export function summarizeComputers(computers: Computer[]): ComputersSummaryData {
+function summarizeComputers(computers: Computer[]): ComputersSummaryData {
   const totals = (list: Computer[]): ComputerTotals => list.reduce<ComputerTotals>((t, c) => ({
     count: t.count + 1,
     cpus: t.cpus + (c.resources?.cpus ?? 0),
