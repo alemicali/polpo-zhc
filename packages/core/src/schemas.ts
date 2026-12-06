@@ -253,6 +253,8 @@ const missionTaskSchema = z.object({
   sideEffects: z.boolean().optional(),
   /** Sandbox for this task's runs: may only tighten what the mission/agent allow. */
   sandbox: z.any().optional(),
+  /** Where this task's output files are kept (bucket / local); absent: inherited (mission, agent, instance). */
+  outputStorage: z.enum(["bucket", "local"]).optional(),
   /** Narrowing of the run's tools (connectors, their tools, built-in tools); absent: the agent's. */
   toolScope: z.any().optional().superRefine((value, ctx) => {
     for (const message of taskToolScopeProblems(value)) ctx.addIssue({ code: z.ZodIssueCode.custom, message });

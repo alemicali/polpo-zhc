@@ -7,6 +7,7 @@ import type { Mission, MissionStatus, MissionReport, Task, TaskExpectation, Expe
 import type { QualityController } from "./quality-controller.js";
 import { normalizeTaskToolScope, type TaskToolScope } from "./task-tool-scope.js";
 import { normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
+import type { SandboxSettings } from "./sandbox.js";
 import { sanitizeExpectations, parseMissionDocument, dependencyOrder, type MissionDocumentParsed } from "./schemas.js";
 import type { CheckpointStore, CheckpointState } from "./checkpoint-store.js";
 import type { DelayStore, DelayState } from "./delay-store.js";
@@ -1203,6 +1204,9 @@ export class MissionExecutor {
         missionRun: true,
         ...(normalizeTaskToolScope(t.toolScope) ? { toolScope: normalizeTaskToolScope(t.toolScope) } : {}),
         ...(normalizeTaskEngineOverride(t.engineOverride) ? { engineOverride: normalizeTaskEngineOverride(t.engineOverride) } : {}),
+        // the task's own levels of the sandbox and output-storage cascades (a computer pin, bucket/local)
+        ...(t.sandbox && typeof t.sandbox === "object" ? { sandbox: t.sandbox as SandboxSettings } : {}),
+        ...(t.outputStorage === "bucket" || t.outputStorage === "local" ? { outputStorage: t.outputStorage } : {}),
         ...(opts.requestedBy ? { requestedBy: opts.requestedBy.toLowerCase() } : {}),
         // what started this run (a trigger's delivery), else what started the mission
         ...((opts.origin ?? mission.origin) ? { origin: opts.origin ?? mission.origin } : {}),

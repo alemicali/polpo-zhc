@@ -312,6 +312,20 @@ describe("REST, missions, playbooks, retries", () => {
     expect(task!.engineOverride).toEqual({ effort: "max", model: "openai:gpt-5-mini" });
   });
 
+  test("missions: a task entry's outputStorage is copied to the task it creates (absent: inherited)", async () => {
+    const data = JSON.stringify({ tasks: [
+      { title: "Keep it on the bucket", description: "do it", assignTo: "writer", outputStorage: "bucket" },
+      { title: "Inherit storage", description: "do it", assignTo: "writer" },
+    ] });
+    const res = await app.request(api("/missions"), jsonReq("POST", { data, name: "output-storage-mission" }));
+    expect(res.status).toBe(201);
+    const missionId = (await res.json()).data.id;
+    await orchestrator.executeMission(missionId);
+    const tasks = (await orchestrator.getStore().getAllTasks()).filter((t) => t.missionId === missionId);
+    expect(tasks.find((t) => t.title === "Keep it on the bucket")!.outputStorage).toBe("bucket");
+    expect(tasks.find((t) => t.title === "Inherit storage")!.outputStorage).toBeUndefined();
+  });
+
   test("playbooks: {{param}} templating in a task entry's engineOverride", async () => {
     const playbook = {
       name: "deep-review",
