@@ -241,6 +241,11 @@ export interface ComputerSummary {
   egressMode?: ComputerEgressMode;
   /** Remote computers with an egress: what happens while the proxy does not answer (absent: the settings' / mode's default). */
   egressFailurePolicy?: ComputerEgressFailurePolicy;
+  /**
+   * Remote computers in full mode: destinations that go out directly from the provider's address,
+   * not through the proxy (hostnames or "*.domain" suffixes, at most 50; kept but unused in browser mode).
+   */
+  egressDirect?: string[];
   /** Remote computers with an egress: mode, policy in effect, last state seen, exit address. */
   egressStatus?: ComputerEgressSummary;
   /** Remote computers: false = its sign-ins are not kept across a recreation (absent: kept). */
@@ -286,6 +291,8 @@ export interface ComputerEgressSummary {
   /** Absent: not checked by the server yet. */
   state?: ComputerEgressState;
   exitIp?: string;
+  /** Full mode: the destinations that go out directly (egressDirect). */
+  direct?: string[];
   checkedAt?: string;
   error?: string;
 }
@@ -312,6 +319,8 @@ export interface ComputerEgressStatus {
     exitIp?: string; directIp?: string; verifiedAt?: string; checkedAt: string; error?: string;
     /** How the tailnet's own traffic stays direct in the VM: net_cls cgroup, or the network user's uid (E2B). */
     exemption?: "cgroup" | "uid";
+    /** egressDirect: the names, how many of their addresses go out directly now, the names that did not resolve. */
+    direct?: { domains: string[]; addresses: number; unresolved?: string[]; error?: string };
   };
   checkedAt?: string;
   error?: string;
@@ -326,6 +335,8 @@ export interface ComputerUpdate {
   egress?: string | null;
   egressMode?: ComputerEgressMode | null;
   egressFailurePolicy?: ComputerEgressFailurePolicy | null;
+  /** Full mode: destinations that go out directly (replaces the list; null or []: none). */
+  egressDirect?: string[] | null;
   /** false: its sign-ins are not kept across a recreation (the copy kept is deleted); null: back to the default (kept). */
   persistLogins?: boolean | null;
   [key: string]: unknown;

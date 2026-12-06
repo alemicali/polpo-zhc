@@ -226,6 +226,7 @@ curl -sS -X PATCH "$URL/api/v1/computers/nina" -H "authorization: Bearer $POLPO_
 | `egressMode` | `"browser"` (default), `"full"` | what goes out through the proxy: only the browser, or everything |
 | `egressFailurePolicy` | `"block"`, `"direct"`, `"pause"` | what happens while the proxy does not answer (below) |
 | `settings.egressFailurePolicy` | same | the default for computers that set none |
+| `egressDirect` | hostnames / `"*.domain"`, at most 50 | full mode: destinations that go out directly instead ([below](#direct-destinations-egressdirect)) |
 
 Both are for **remote computers with an `egress`** only: on a computer on this server (`host`), or
 without an egress, they are refused with the reason. Clearing `egress` clears them too. Existing
@@ -244,6 +245,51 @@ computers do not change: browser mode with the `direct` policy is exactly the be
   `egress proxy "home" unreachable from computer nina (failure policy pause)`, then resumed, told
   why, when it answers again. While they are paused the computer is kept up (not idle-stopped) so the
   proxy's return is seen.
+
+#### Direct destinations (`egressDirect`)
+
+A home line is often much slower up than down (seen live: about 50 KB/s up against 3 MB/s down
+through a Raspberry on a home fibre line), so pushing a website or a large upload through the proxy
+can take forever. `egressDirect` lists destinations that go out **directly from the provider's
+address** even in full mode, while everything else keeps going through the proxy:
+
+```bash
+curl -sS -X PATCH "$URL/api/v1/computers/nina" -H "authorization: Bearer $POLPO_KEY" \
+  -H "content-type: application/json" -d '{"egressDirect": ["sitoinchat.it", "*.sitoinchat.it"]}'
+```
+
+- Entries are hostnames (`sitoinchat.it`, `api.sitoinchat.it`) or domain suffixes
+  (`*.sitoinchat.it`; `.sitoinchat.it` is read the same), at most 50, lowercased and de-duplicated.
+  No IP addresses, ports, paths or schemes. `null` or `[]` clears the list; clearing `egress` clears
+  it too. Only full mode uses it (in browser mode it is kept, unused; the dashboard shows the field
+  only in full mode and clears it when you switch back to browser).
+- **In the VM** (`tunnel.sh` v6): the names are written to `/tmp/polpo-tailnet/direct.list` and
+  resolved **inside the VM** (IPv4, through DNS, which is exempt from the tunnel), so CDN-dependent
+  answers are the ones the machine itself gets. Each address gets an ip rule
+  `108: to <address> lookup main`: its traffic takes the main table and leaves from the provider's
+  address, never reaching `polpo0`. A routing rule is part of the route lookup a connect makes before
+  its first packet, so this works with both exemptions (`cgroup`, `uid`) and with the
+  `unreachable default` block.
+- **Active and blocked alike**: the rules are there in `up` and in `block`, so a destination you
+  listed as direct **stays reachable even while the proxy is down and the rest of the machine is
+  blocked** — that is the point of listing it (it never leaves through the home line, so the proxy's
+  state does not matter to it). With the `direct` policy the whole tunnel is down meanwhile anyway.
+- **Refreshed**: addresses behind CDNs change, so `tunnel.sh direct` runs on every egress check
+  (once a minute, and right after a change, start or block): new addresses are added before stale
+  ones are removed (no gap). A name that does not resolve keeps its last addresses
+  (`direct.cache`) and is reported as not resolved. At most 400 addresses in all.
+- **Suffixes**: subdomains cannot be enumerated, so `*.sitoinchat.it` routes the addresses of
+  `sitoinchat.it` itself. List the subdomains that matter (e.g. `api.sitoinchat.it`,
+  `upload.sitoinchat.it`); on a CDN they often share addresses anyway.
+- **Proxy variables**: where commands also get `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`
+  (`sandbox.egressScope: "all"`), the direct destinations are added to `NO_PROXY` (`*.sitoinchat.it`
+  as `.sitoinchat.it`), so those programs do not send them to the proxy either.
+- **IPv6** stays rejected for them too, as for everything in full mode: programs fall back to IPv4.
+- The status (`GET /computers/:id/egress`, `polpo_egress_status`, the computer page) shows the
+  names, how many addresses go out directly and the names that did not resolve.
+
+A machine with the previous script (`tunnel.sh` v5) gets the new one at its next check, and the
+direct rules are added then; nothing changes for computers without `egressDirect`.
 
 **How it works in the VM** (as root; `sudo -n` when commands run as another user):
 a TUN device `polpo0` (198.18.0.1/15) with tun2socks v2.6.0 pointed at the tailnet forwarder

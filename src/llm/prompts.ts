@@ -1561,6 +1561,8 @@ export async function buildChatSystemPrompt(
     `for the browser only, for sites that block datacenter addresses: per agent (browserEgress) or per computer (computer_save egress).`,
     `A remote computer can send ALL its traffic through it (computer_save egressMode "full"), with egressFailurePolicy block / direct /`,
     `pause for when the proxy does not answer (default block in full mode; settings default: config_update egress_failure_policy).`,
+    `In full mode, computer_save egressDirect lists destinations that go out directly instead (hostnames or "*.domain", at most 50: e.g.`,
+    `an upload API too slow through a home line); they stay reachable even while the proxy is down and the machine is blocked.`,
     `egress_status shows whether each is reachable, which agents and computers use it, and each computer's tunnel state and exit address.`,
     ``,
     `### Secrets, settings and access`,

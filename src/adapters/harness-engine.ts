@@ -681,7 +681,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         if (!(st.tailnet === "up" && st.proxyReachable)) {
           throw new Error(`The task asks for all its traffic through the egress proxy "${ctx.browserEgress!.name}" (sandbox.egressScope "all"), and the proxy is not reachable from the machine${st.error ? `: ${scrub(st.error)}` : ""}`);
         }
-        proxyEnv = tailnetCommandProxyEnv([hostOf(lease?.baseUrl), hostOf(resolved.route?.upstream), hostOf((deps.publicUrl ?? harnessRelayPublicUrl)())]);
+        proxyEnv = tailnetCommandProxyEnv([hostOf(lease?.baseUrl), hostOf(resolved.route?.upstream), hostOf((deps.publicUrl ?? harnessRelayPublicUrl)())], tailnet.direct);
         transcript({ type: "log", message: `${name}: commands go out through the egress proxy "${ctx.browserEgress!.name}" (via Tailscale${st.node ? `, node ${st.node}` : ""})` });
       }
 

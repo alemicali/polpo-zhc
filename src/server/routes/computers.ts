@@ -5,7 +5,7 @@
  *   GET    /computers                 list, with live status (?live=0: the last known status; the providers' answers are
  *                                     reused for 15 s, ?fresh=1 asks again) and the agents using each. Status "deleted":
  *                                     its machine (and snapshots) were deleted at the provider, outside Polpo
- *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, egressMode?, egressFailurePolicy?, volumes?, desktop?, maxConcurrentRuns?, start? }
+ *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, egressMode?, egressFailurePolicy?, egressDirect?, volumes?, desktop?, maxConcurrentRuns?, start? }
  *                                     maxConcurrentRuns: most task runs and live harness sessions at once on it, all agents (absent: no cap);
  *                                     every computer answers `concurrency` { running, max?, agents: [{ name, running }], full }
  *                                     imageRef { image, version? }: a computer image of the registry (/computer-images); the answer's
@@ -13,7 +13,7 @@
  *   GET    /computers/:id             one computer (?detail=1: also its snapshots, activity, harness sessions, recent
  *                                     task runs on it and their cost, the image and region a new machine gets); registryImage:
  *                                     its registry image, the version it resolves to, the build on its provider, a newer version
- *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, egressMode, egressFailurePolicy, volumes, desktop { size },
+ *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, egressMode, egressFailurePolicy, egressDirect, volumes, desktop { size },
  *                                     maxConcurrentRuns (null: no cap), persistLogins (false: no copy of its sign-ins; the one kept is deleted) (id and kind stay)
  *   DELETE /computers/:id             { confirm: true }: deletes the machine and its disk (Daytona v2: and its snapshots), and the computer
  *   POST   /computers/:id/start       start, resume, or wake it from its snapshot (Daytona v2); created if it has no machine yet
@@ -39,7 +39,8 @@
  *   DELETE /computers/:id/logins     delete the copy (a new machine then starts signed out)
  *   GET    /computers/:id/egress      a remote computer's egress through Tailscale: tailnet up/down, node, path (direct/DERP),
  *                                     proxy reachable, where its browser goes out now, egress mode / failure policy / tunnel state and exit address
- *                                     (looks inside only a running machine). egressMode "full" + egressFailurePolicy: remote computers with egress only
+ *                                     (looks inside only a running machine). egressMode "full" + egressFailurePolicy + egressDirect: remote computers with egress only
+ *                                     egressDirect: hostnames / "*.domain" suffixes (at most 50) that go out directly even in full mode
  *   GET    /computers/:id/desktop     its live view (desktop.ts: display, VNC, websockify; never starts it, re-attaches after a
  *                                     restart) and who holds it; ?viewer=1 also this person's role (control or view) and the WS path
  *   POST   /computers/:id/desktop/start   start the live view (starts or wakes the computer); /desktop/stop stops it
@@ -411,10 +412,11 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     // a registry image replaces an image / snapshot / template by name, and the other way round
     if (patch.imageRef) for (const k of ["image", "snapshot", "template"]) { if (patch[k] === undefined) delete merged[k]; }
     if (["image", "snapshot", "template"].some((k) => patch[k]) && patch.imageRef === undefined) delete merged.imageRef;
-    // no egress any more: its mode and failure policy go with it (unless the patch sets them: then the error says why)
+    // no egress any more: its mode, failure policy and direct destinations go with it (unless the patch sets them: then the error says why)
     if (patch.egress === null || patch.egress === "") {
       if (patch.egressMode === undefined) delete merged.egressMode;
       if (patch.egressFailurePolicy === undefined) delete merged.egressFailurePolicy;
+      if (patch.egressDirect === undefined) delete merged.egressDirect;
     }
     let next: ComputerConfig;
     try {
@@ -435,7 +437,8 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     if (computerPersistsLogins(current) && !computerPersistsLogins(next)) {
       try { computerLoginBackups(deps.manager().polpoDir).remove(id); } catch { /* best effort */ }
     }
-    const egressChanged = current.egressMode !== next.egressMode || current.egressFailurePolicy !== next.egressFailurePolicy || current.egress !== next.egress;
+    const egressChanged = current.egressMode !== next.egressMode || current.egressFailurePolicy !== next.egressFailurePolicy || current.egress !== next.egress
+      || (current.egressDirect ?? []).join(",") !== (next.egressDirect ?? []).join(",");
     if (egressChanged) tailnetEgress.invalidate(id);
     // full mode (or a block / pause policy) on a running VM: applied now, not at the next check (a
     // proxy change restarts the forwarder; blocked / direct / active is put in place and verified)

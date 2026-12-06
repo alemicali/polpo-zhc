@@ -29,15 +29,17 @@
  * check (egress-tunnel.ts): all its traffic through the proxy while it answers, and, while it does
  * not, its failure policy: blocked ("block", "pause") or direct ("direct"). The status's `tunnel`
  * says which. A tailscaled (re)started while the tunnel is there joins its direct cgroup at once.
+ * The computer's direct destinations (egressDirect, ref.direct) are sent to the VM's tunnel.sh on
+ * every check (`direct`): resolved there and routed outside the tunnel, active or blocked.
  */
 import { FREE_DAEMON_FN, FREE_PORT_FN } from "./port-strays.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { VaultStore } from "@polpo-ai/core";
-import { TAILSCALE_AUTH_KEY_NAMES, type EgressMode, type TailnetEgressRef } from "@polpo-ai/core/sandbox";
+import { TAILSCALE_AUTH_KEY_NAMES, egressDirectNoProxy, type EgressMode, type TailnetEgressRef } from "@polpo-ai/core/sandbox";
 import {
   blockKeepsExemption, EGRESS_FETCH_FN, EGRESS_IP_URL, EGRESS_NET_USER, EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
-  EGRESS_TUNNEL_TABLE, EGRESS_VERIFY_TTL_MS, desiredTunnel, egressTunnelCommand, observedTunnelState, parseEgressProbe, parseExitIps,
+  EGRESS_TUNNEL_TABLE, EGRESS_VERIFY_TTL_MS, desiredTunnel, egressTunnelCommand, observedTunnelState, parseDirectSync, parseEgressProbe, parseExitIps,
   parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelNeedsTailnetRestart, tunnelPresent,
   type EgressTunnelStatus, type TunnelInspection,
 } from "./egress-tunnel.js";
@@ -70,11 +72,12 @@ export const TAILNET_COMMAND_PROXY = `socks5h://127.0.0.1:${TAILNET_FORWARD_PORT
  * The environment that sends a VM's commands through the tailnet forwarder (sandbox.egressScope
  * "all"): HTTP_PROXY, HTTPS_PROXY and ALL_PROXY (both cases) at the forwarder, and NO_PROXY for
  * this machine and `direct` hosts (the model relay, the model's API: model calls never go out
- * through a person's home connection). Programs that honour these variables (curl, wget, git,
- * pip, Python requests with SOCKS support…) go out through the proxy; others go out directly.
+ * through a person's home connection), plus the computer's egressDirect (egressDirectNoProxy:
+ * "*.x" as ".x"). Programs that honour these variables (curl, wget, git, pip, Python requests with
+ * SOCKS support…) go out through the proxy; others go out directly.
  */
-export function tailnetCommandProxyEnv(direct: ReadonlyArray<string | undefined> = []): Record<string, string> {
-  const noProxy = [...new Set(["localhost", "127.0.0.1", "::1", ...direct.filter((h): h is string => !!h && /^[A-Za-z0-9.:_-]+$/.test(h))])].join(",");
+export function tailnetCommandProxyEnv(direct: ReadonlyArray<string | undefined> = [], egressDirect?: ReadonlyArray<string>): Record<string, string> {
+  const noProxy = [...new Set(["localhost", "127.0.0.1", "::1", ...[...direct, ...egressDirectNoProxy(egressDirect)].filter((h): h is string => !!h && /^[A-Za-z0-9.:_-]+$/.test(h))])].join(",");
   const env: Record<string, string> = {};
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]) {
     env[k] = TAILNET_COMMAND_PROXY;
@@ -624,7 +627,7 @@ const enc = (s: string) => new TextEncoder().encode(s);
  * What a check is cached and shared under: the proxy, plus the egress mode and failure policy when
  * they are not the browser-only default (a check made for another mode is not reused).
  */
-const checkKey = (ref: TailnetEgressRef) => `${ref.proxyHost}:${ref.proxyPort}${ref.mode || ref.failurePolicy ? `#${ref.mode ?? "browser"}/${ref.failurePolicy ?? ""}` : ""}`;
+const checkKey = (ref: TailnetEgressRef) => `${ref.proxyHost}:${ref.proxyPort}${ref.mode || ref.failurePolicy ? `#${ref.mode ?? "browser"}/${ref.failurePolicy ?? ""}` : ""}${ref.direct?.length ? `+${ref.direct.join(",")}` : ""}`;
 const sleep = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); });
 /** Take a leftover full tunnel down (no script: nothing was ever set up). */
 export const EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND = `if [ -f ${EGRESS_TUNNEL_SCRIPT_FILE} ]; then ${egressTunnelCommand("down")}; fi`;
@@ -916,7 +919,19 @@ export class TailnetEgress {
     }
     const look = async () => parseTunnelInspection((await run(egressTunnelCommand("inspect"), 30_000)).stdout);
     let t = await look();
-    const done = (tunnel: EgressTunnelStatus) => ({ status, tunnel: { ...tunnel, ...(t.method ? { exemption: t.method } : {}) } });
+    let direct: EgressTunnelStatus["direct"];
+    const done = (tunnel: EgressTunnelStatus) => ({ status, tunnel: { ...tunnel, ...(t.method ? { exemption: t.method } : {}), ...(direct ? { direct } : {}) } });
+    // the owner's direct destinations, resolved in the VM and routed outside the tunnel (active or
+    // blocked; refreshed on every check: addresses behind CDNs change). A list emptied in the
+    // settings is cleared there too. A failure is reported, never fatal to the tunnel.
+    const syncDirect = async () => {
+      const names = ref.direct ?? [];
+      if (!names.length && !t.directRules && !t.directList) return;
+      const r = await run(egressTunnelCommand("direct", names), 60_000).catch((err: Error) => ({ stdout: "", stderr: err.message ?? String(err), exitCode: 1 }));
+      if (!names.length) return;
+      const d = parseDirectSync(r.stdout);
+      direct = { domains: [...names], addresses: d.addresses, ...(d.unresolved.length ? { unresolved: d.unresolved } : {}), ...(r.exitCode !== 0 ? { error: why(r) } : {}) };
+    };
     if (!t.root) return done({ ...base, state: "off", error: "The full tunnel needs root in the VM (its commands run as another user, and sudo -n is not allowed)" });
     let want = desiredTunnel(mode, policy, status.tailnet === "up" && status.proxyReachable);
     let installError: string | undefined;
@@ -991,6 +1006,7 @@ export class TailnetEgress {
       if (t.route !== "block" || !t.rulesOk) {
         return done({ ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}the blocking routes are not in place (table ${EGRESS_TUNNEL_TABLE}: ${t.route}, rules ${t.rules})` });
       }
+      await syncDirect();
       const seen = await probeEgress(state, changed);
       if (seen.ip) {
         return done({ ...base, state: "off", ...keep, error: `${error ? `${error}; ` : ""}blocked, but the machine still goes out from ${seen.ip}` });
@@ -1016,6 +1032,7 @@ export class TailnetEgress {
       await restartTailnetIfNeeded();
       if (!(status.tailnet === "up" && status.proxyReachable)) return failed(status.error ?? "The proxy does not answer since tailscaled started again");
     } else if (tunnelNeedsExempt(t)) await run(egressTunnelCommand("exempt"), 30_000);
+    await syncDirect();
     const last = this.verified.get(id);
     if (!changed && last && last.target === target && this.now() - last.at < EGRESS_VERIFY_TTL_MS) {
       return done({ ...base, state: "active", ...(last.exitIp ? { exitIp: last.exitIp } : {}), ...(last.directIp ? { directIp: last.directIp } : {}), verifiedAt: new Date(last.at).toISOString() });
@@ -1093,6 +1110,8 @@ export class TailnetEgress {
       }
       const r = await run(egressTunnelCommand("block"), 90_000);
       if (r.exitCode !== 0) return { state: "off", error: `The machine could not be blocked: ${why(r)}` };
+      // the owner's direct destinations stay reachable while blocked (best effort: the next check repeats it)
+      if (ref.direct?.length) await run(egressTunnelCommand("direct", ref.direct), 60_000).catch(() => undefined);
       this.markTunnelUsed(id);
       this.tunnelSeen.set(id, { fullmode: true, tunv: true });
       this.opts.onProgress?.(`Computer "${id}": blocked until its egress proxy answers (failure policy ${refFailurePolicy(ref)})`);
@@ -1136,6 +1155,7 @@ export class TailnetEgress {
       ...base, state, ...(t.method ? { exemption: t.method } : {}),
       ...(state === "active" && verifiedHere && v?.exitIp && !error ? { exitIp: v.exitIp, verifiedAt: new Date(v.at).toISOString() } : {}),
       ...(v?.directIp ? { directIp: v.directIp } : {}),
+      ...(ref.direct?.length ? { direct: { domains: [...ref.direct], addresses: t.directRules } } : {}),
       ...(error ? { error } : {}),
     };
   }

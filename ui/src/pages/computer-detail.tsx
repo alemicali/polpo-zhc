@@ -226,6 +226,8 @@ function EgressRows({ computer, egress }: { computer: Computer; egress: Computer
       [remoteEgress ? "Egress" : "Browser egress", route],
       remoteEgress && ["Uscita", computer.egressMode === "full" ? "Tutto il computer (harness, shell, git, npm, script, browser)" : "Solo browser"],
       remoteEgress && ["Se il proxy non risponde", `${EGRESS_POLICY_LABELS[egress?.failurePolicy ?? summary?.failurePolicy ?? (computer.egressMode === "full" ? "block" : "direct")]}${computer.egressFailurePolicy ? "" : " (predefinito)"}`],
+      remoteEgress && computer.egressMode === "full" && !!computer.egressDirect?.length && ["Domini diretti", <span data-testid="computer-egress-direct-row">{computer.egressDirect.join(", ")}
+        {tunnel?.direct && <span className="ml-1.5 text-xs text-muted-foreground tabular-nums">({tunnel.direct.addresses} indirizzi{tunnel.direct.unresolved?.length ? `, non risolti: ${tunnel.direct.unresolved.join(", ")}` : ""})</span>}</span>],
       remoteEgress && !!state && ["Stato", <span className="inline-flex flex-wrap items-center gap-1.5"><EgressBadge status={{ mode: state.mode, state: state.state, exitIp: state.exitIp, checkedAt: state.checkedAt }} />
         {state.exitIp && <span className="text-xs text-muted-foreground tabular-nums">esce da {state.exitIp}</span>}</span>],
       remoteEgress && !!state?.error && ["Problema uscita", <span className="text-destructive">{state.error}</span>],

@@ -61,6 +61,8 @@ export interface Computer {
   egressMode?: ComputerEgressMode;
   /** Remote computers with an egress: while the proxy does not answer (absent: the settings' default, else block in full mode, direct in browser mode). */
   egressFailurePolicy?: ComputerEgressFailurePolicy;
+  /** Full mode: destinations that go out directly from the provider's address, not through the proxy (hostnames or "*.domain"). */
+  egressDirect?: string[];
   /** Remote computers with an egress: mode, policy in effect, last state seen, exit address (the server's last check). */
   egressStatus?: ComputerEgressSummary;
   volumes?: Array<string | { name: string; access?: string }>;
@@ -201,7 +203,7 @@ export interface ComputerEgress {
   mode?: ComputerEgressMode;
   failurePolicy?: ComputerEgressFailurePolicy;
   /** Full mode or a block / pause policy: the tunnel's state and exit address. */
-  tunnel?: { mode: ComputerEgressMode; failurePolicy: ComputerEgressFailurePolicy; state: ComputerEgressState; exitIp?: string; directIp?: string; verifiedAt?: string; exemption?: "cgroup" | "uid"; checkedAt: string; error?: string };
+  tunnel?: { mode: ComputerEgressMode; failurePolicy: ComputerEgressFailurePolicy; state: ComputerEgressState; exitIp?: string; directIp?: string; verifiedAt?: string; exemption?: "cgroup" | "uid"; direct?: { domains: string[]; addresses: number; unresolved?: string[]; error?: string }; checkedAt: string; error?: string };
   computerId: string;
   proxy?: string;
   egress?: null;
@@ -219,7 +221,7 @@ export interface ComputerEgress {
   note?: string;
 }
 
-export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "egressMode" | "egressFailurePolicy" | "desktop" | "maxConcurrentRuns" | "persistLogins">> & { start?: boolean };
+export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "egressMode" | "egressFailurePolicy" | "egressDirect" | "desktop" | "maxConcurrentRuns" | "persistLogins">> & { start?: boolean };
 
 /**
  * "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image).
@@ -449,6 +451,8 @@ export interface ComputerForm {
   egressMode: ComputerEgressMode;
   /** "" = the default (settings.egressFailurePolicy, else block in full mode, direct in browser mode). */
   egressFailurePolicy: "" | ComputerEgressFailurePolicy;
+  /** Full mode: destinations that go out directly, one per line or comma separated ("" = none). */
+  egressDirect: string;
   /** The desktop's screen "WIDTHxHEIGHT" ("" = 1280x800). */
   desktopSize: string;
   /** "" = the agent's or the instance's rule. */
@@ -467,7 +471,7 @@ export interface ComputerForm {
 }
 
 export const EMPTY_COMPUTER_FORM: ComputerForm = {
-  id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", egressMode: "browser", egressFailurePolicy: "", desktopSize: "",
+  id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", egressMode: "browser", egressFailurePolicy: "", egressDirect: "", desktopSize: "",
   networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", maxConcurrentRuns: "", persistLogins: true, start: false,
 };
 
@@ -484,6 +488,7 @@ export function formFromComputer(c: Computer): ComputerForm {
     egress: c.egress ?? "",
     egressMode: c.egressMode === "full" ? "full" : "browser",
     egressFailurePolicy: c.egressFailurePolicy ?? "",
+    egressDirect: (c.egressDirect ?? []).join("\n"),
     desktopSize: c.desktop?.size ?? "",
     networkMode: c.network?.mode ?? "", networkAllow: (c.network?.allow ?? []).join("\n"),
     cpus: c.resources?.cpus ? String(c.resources.cpus) : "", memoryGb: gbOf(c.resources?.memoryMb), diskGb: gbOf(c.resources?.diskMb),
@@ -496,6 +501,25 @@ export function formFromComputer(c: Computer): ComputerForm {
 /** Allowlist entries from the form's text (lines or commas). */
 export function allowEntries(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
+}
+
+/** Most entries in egressDirect (the server's EGRESS_DIRECT_MAX). */
+export const MAX_EGRESS_DIRECT = 50;
+
+/**
+ * egressDirect entries from the form's text (lines or commas), lowercased: a hostname
+ * ("sitoinchat.it") or a domain suffix ("*.sitoinchat.it"; ".sitoinchat.it" is read as that).
+ */
+export function egressDirectEntries(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).map((x) => x.trim().toLowerCase().replace(/\.$/, "")).filter(Boolean).map((x) => (x.startsWith(".") ? `*${x}` : x)))];
+}
+
+/** A hostname or "*.domain" the server accepts as an egressDirect entry (no address, port, path or scheme). */
+export function egressDirectEntryValid(entry: string): boolean {
+  const host = entry.startsWith("*.") ? entry.slice(2) : entry;
+  const labels = host.split(".");
+  return host.length <= 253 && labels.length >= 2 && !/^\d+$/.test(labels[labels.length - 1]!)
+    && labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
 }
 
 const RESERVED_COMPUTER_IDS = ["host", "ephemeral", "webhooks", "images"];
@@ -541,6 +565,12 @@ export function validateComputerForm(form: ComputerForm, existingIds: string[] =
     if (form.imageRef && form.imageRefVersion.trim() && !/^v?\d+\.\d+\.\d+$/.test(form.imageRefVersion.trim())) errors.imageRefVersion = "A published version, e.g. 1.2.0 (empty: latest)";
     if (form.desktopSize.trim() !== "" && !desktopSizeValid(form.desktopSize)) errors.desktopSize = "WIDTHxHEIGHT from 800x600 to 3840x2160, e.g. 1600x900";
     if (form.networkMode === "allowlist" && allowEntries(form.networkAllow).length === 0) errors.networkAllow = "Add at least one host (e.g. github.com)";
+    if (form.egress.trim() && form.egressMode === "full") {
+      const direct = egressDirectEntries(form.egressDirect);
+      const bad = direct.find((d) => !egressDirectEntryValid(d));
+      if (bad) errors.egressDirect = `"${bad}" non è un dominio: es. sitoinchat.it o *.sitoinchat.it (niente indirizzi IP, porte, percorsi o https://)`;
+      else if (direct.length > MAX_EGRESS_DIRECT) errors.egressDirect = `Al massimo ${MAX_EGRESS_DIRECT} domini (ora ${direct.length})`;
+    }
     for (const key of ["cpus", "memoryGb", "diskGb"] as const) {
       if (form[key] !== "" && !(Number(form[key]) > 0)) errors[key] = "A positive number";
     }
@@ -569,6 +599,9 @@ export function computerInput(form: ComputerForm, editing = false): Record<strin
   const withEgress = form.kind !== "host" && !!form.egress.trim();
   out.egressMode = withEgress && form.egressMode === "full" ? "full" : editing ? null : undefined;
   out.egressFailurePolicy = withEgress && form.egressFailurePolicy ? form.egressFailurePolicy : editing ? null : undefined;
+  // the direct destinations: full mode only (switching back to browser clears them)
+  const direct = withEgress && form.egressMode === "full" ? egressDirectEntries(form.egressDirect) : [];
+  out.egressDirect = direct.length ? direct : editing ? null : undefined;
   out.maxConcurrentRuns = form.maxConcurrentRuns.trim() ? Number(form.maxConcurrentRuns) : editing ? null : undefined;
   if (form.kind !== "host") {
     // its sign-ins kept across a recreation: on by default (only false is written)

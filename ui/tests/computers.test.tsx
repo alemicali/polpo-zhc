@@ -261,7 +261,7 @@ test("actions by status, labels, sort and search, form validation and body", () 
     .toEqual({ id: "nina", name: "Nina", kind: "daytona", snapshot: "polpo-runner-1", lifecycle: { idleStopMinutes: 15, autoArchiveDays: 7 }, start: true });
   // editing clears what was emptied
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina" }, true))
-    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, egressMode: null, egressFailurePolicy: null, maxConcurrentRuns: null, persistLogins: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, egressMode: null, egressFailurePolicy: null, egressDirect: null, maxConcurrentRuns: null, persistLogins: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
   // sign-ins kept across a recreation: on by default (only false is written; null on edit is back to the default)
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", persistLogins: false })).toMatchObject({ persistLogins: false });
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", persistLogins: false }, true)).toMatchObject({ persistLogins: false });
@@ -273,6 +273,17 @@ test("actions by status, labels, sort and search, form validation and body", () 
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", egressMode: "full", egressFailurePolicy: "pause" }, true))
     .toMatchObject({ egress: null, egressMode: null, egressFailurePolicy: null });
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "h", kind: "host", egress: "home", egressMode: "full" })).not.toHaveProperty("egressMode");
+  // the direct destinations: full mode only (lines or commas, lowercased, ".x" read as "*.x"); browser mode clears them
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", egress: "home", egressMode: "full", egressDirect: "SitoInChat.it, .sitoinchat.it\napi.sitoinchat.it" }))
+    .toMatchObject({ egressDirect: ["sitoinchat.it", "*.sitoinchat.it", "api.sitoinchat.it"] });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", egress: "home", egressMode: "browser", egressDirect: "sitoinchat.it" }, true)).toMatchObject({ egressDirect: null });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", egress: "home", egressMode: "browser", egressDirect: "sitoinchat.it" })).not.toHaveProperty("egressDirect");
+  expect(formFromComputer(nina({ egress: "home", egressMode: "full", egressDirect: ["sitoinchat.it", "*.sitoinchat.it"] }))).toMatchObject({ egressDirect: "sitoinchat.it\n*.sitoinchat.it" });
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", egress: "home", egressMode: "full", egressDirect: "https://sitoinchat.it" })).toHaveProperty("egressDirect");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", egress: "home", egressMode: "full", egressDirect: "1.2.3.4" })).toHaveProperty("egressDirect");
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", egress: "home", egressMode: "full", egressDirect: Array.from({ length: 51 }, (_, i) => `h${i}.example.com`).join("\n") }))
+    .toMatchObject({ egressDirect: expect.stringMatching(/50/) });
+  expect(validateComputerForm({ ...EMPTY_COMPUTER_FORM, id: "x", egress: "home", egressMode: "full", egressDirect: "sitoinchat.it\n*.sitoinchat.it" })).not.toHaveProperty("egressDirect");
   // a registry image replaces the image by name (cleared), and the other way round
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", image: "polpo-runner-1", imageRef: "python-data", imageRefVersion: "v1.2.0" }, true))
     .toMatchObject({ snapshot: null, image: null, imageRef: { image: "python-data", version: "1.2.0" } });
@@ -600,6 +611,21 @@ test("the page's actions: Hibernate, Reset asks first, Edit saves the network an
   await flush();
   expect(server.calls.find((c) => c.method === "DELETE")!.body).toEqual({ confirm: true });
   expect($('[data-testid="where"]')!.textContent).toBe("/computers");
+});
+
+test("the dialog shows the direct domains only in full mode and sends them", async () => {
+  installFetch();
+  server.computers = [HOST, nina({ status: "running", egress: "home" })];
+  await render("/computers/nina?tab=settings");
+  await click(document.querySelector('[data-testid="computer-network"] button[aria-label="Edit Nina"]'));
+  expect($('[role="dialog"] [data-testid="computer-egress-direct"]')).toBeNull();
+  await select($<HTMLSelectElement>('[role="dialog"] [data-testid="computer-egress-mode"]')!, "full");
+  await type($<HTMLTextAreaElement>('[role="dialog"] [data-testid="computer-egress-direct"]')!, "sitoinchat.it\n*.sitoinchat.it");
+  await click(inDialog("Save"));
+  await flush();
+  const patch = server.calls.find((c) => c.method === "PATCH")!;
+  expect(patch.body).toMatchObject({ egress: "home", egressMode: "full", egressDirect: ["sitoinchat.it", "*.sitoinchat.it"] });
+  expect($('[data-testid="computer-egress-direct-row"]')!.textContent).toContain("sitoinchat.it, *.sitoinchat.it");
 });
 
 test("a computer deleted at the provider: its page says so, offers Recreate and Remove from Polpo", async () => {
