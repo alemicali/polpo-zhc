@@ -302,6 +302,7 @@ const STATUS_COLORS = {
   cancelled: taskStatusStyles.cancelled.css,
   running: taskStatusStyles.in_progress.css,
   queued: "var(--status-assigned)",
+  paused: taskStatusStyles.paused.css,
 };
 
 const progressChartConfig = {
@@ -310,11 +311,12 @@ const progressChartConfig = {
   cancelled: { label: "Cancelled", color: STATUS_COLORS.cancelled },
   running: { label: "Running", color: STATUS_COLORS.running },
   queued: { label: "Queued", color: STATUS_COLORS.queued },
+  paused: { label: "Paused", color: STATUS_COLORS.paused },
 } satisfies ChartConfig;
 
-const PROGRESS_GROUPS = ["done", "failed", "cancelled", "running", "waiting"] as const;
+const PROGRESS_GROUPS = ["done", "failed", "cancelled", "running", "waiting", "paused"] as const;
 /** The donut's segments and legend, as the dashboard's status groups (its "Queued" is the Tasks page's). */
-const PROGRESS_GROUP_OF = { done: "done", failed: "failed", cancelled: "cancelled", running: "running", queued: "waiting" } as const satisfies Record<keyof typeof STATUS_COLORS, DashboardStatusGroup>;
+const PROGRESS_GROUP_OF = { done: "done", failed: "failed", cancelled: "cancelled", running: "running", queued: "waiting", paused: "paused" } as const satisfies Record<keyof typeof STATUS_COLORS, DashboardStatusGroup>;
 
 const TaskProgress = memo(function TaskProgress({ byStatus, tasks: allTasks, range, now, cutoff }: {
   /** Tasks per status in the window, the ones a decision left out not counted (ranByStatus). */
@@ -334,7 +336,7 @@ const TaskProgress = memo(function TaskProgress({ byStatus, tasks: allTasks, ran
   const tasks = useMemo(() => allTasks.filter((t) => !isNotReached(t)), [allTasks]);
   const total = useMemo(() => Object.values(byStatus).reduce((a, b) => a + b, 0), [byStatus]);
   const counts = useMemo(() => {
-    const c = { done: 0, failed: 0, cancelled: 0, running: 0, queued: 0 };
+    const c = { done: 0, failed: 0, cancelled: 0, running: 0, queued: 0, paused: 0 };
     for (const [status, n] of Object.entries(byStatus)) {
       const group = dashboardGroupOf(status as TaskStatus, PROGRESS_GROUPS);
       if (group === "waiting") c.queued += n;
@@ -355,6 +357,7 @@ const TaskProgress = memo(function TaskProgress({ byStatus, tasks: allTasks, ran
     { status: "cancelled", count: counts.cancelled, fill: STATUS_COLORS.cancelled },
     { status: "running", count: counts.running, fill: STATUS_COLORS.running },
     { status: "queued", count: counts.queued, fill: STATUS_COLORS.queued },
+    { status: "paused", count: counts.paused, fill: STATUS_COLORS.paused },
   ].filter(d => d.count > 0);
 
   const isEmpty = chartData.length === 0;
@@ -440,6 +443,7 @@ const TaskProgress = memo(function TaskProgress({ byStatus, tasks: allTasks, ran
               ["failed", "Failed", counts.failed, STATUS_COLORS.failed, "text-destructive"],
               ["running", "Running", counts.running, STATUS_COLORS.running, "text-status-running"],
               ["queued", "Queued", counts.queued, STATUS_COLORS.queued, "text-status-assigned"],
+              ["paused", "Paused", counts.paused, STATUS_COLORS.paused, "text-warning"],
               // shown when there are some: stopped on purpose, apart from failed
               ...(counts.cancelled > 0 ? [["cancelled", "Cancelled", counts.cancelled, STATUS_COLORS.cancelled, "text-status-cancelled"] as const] : []),
             ] as const).map(([key, label, count, dotColor, textColor]) => (
