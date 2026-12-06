@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from "
 import { join } from "node:path";
 import { nanoid } from "nanoid";
 import type { Task, TaskStatus, PolpoState } from "../core/types.js";
-import type { TaskStore } from "../core/task-store.js";
+import type { TaskStore, TaskUpdateOptions } from "../core/task-store.js";
 import { assertValidTransition } from "../core/state-machine.js";
 
 export class JsonTaskStore implements TaskStore {
@@ -83,12 +83,12 @@ export class JsonTaskStore implements TaskStore {
     return task;
   }
 
-  async updateTask(taskId: string, updates: Partial<Omit<Task, "id" | "status">>): Promise<Task> {
+  async updateTask(taskId: string, updates: Partial<Omit<Task, "id" | "status">>, opts?: TaskUpdateOptions): Promise<Task> {
     const task = this.state.tasks.find((t) => t.id === taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
     }
-    Object.assign(task, updates, { updatedAt: new Date().toISOString() });
+    Object.assign(task, updates, { updatedAt: opts?.keepUpdatedAt ? (updates.updatedAt ?? task.updatedAt) : new Date().toISOString() });
     this.persist();
     return task;
   }

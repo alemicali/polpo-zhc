@@ -32,6 +32,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-06-outputs-keep-dates",
+    date: "2026-12-06",
+    kind: "fixed",
+    title: "Output su bucket: i task vecchi non risultano più «aggiornati ora»",
+    summary: "Spostando i file sul bucket, i task finiti da giorni comparivano come modificati oggi. Ora lo spostamento non tocca la data del task, e le date toccate sono state rimesse a posto.",
+    body: [
+      "- **Data del task intatta**: registrare dove è finito un file non cambia più la data di ultima modifica del task.",
+      "- **Riparazione**: i task toccati tornano alla data di fine della loro ultima esecuzione (prima una prova, poi la correzione).",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-06-mission-task-pins",
     date: "2026-12-06",
     kind: "fixed",

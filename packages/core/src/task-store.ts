@@ -40,7 +40,7 @@ export interface TaskStore {
   addTask(task: Omit<Task, "id" | "status" | "retries" | "createdAt" | "updatedAt"> & { status?: TaskStatus }): Promise<Task>;
   getTask(taskId: string): Promise<Task | undefined>;
   getAllTasks(): Promise<Task[]>;
-  updateTask(taskId: string, updates: Partial<Omit<Task, "id" | "status">>): Promise<Task>;
+  updateTask(taskId: string, updates: Partial<Omit<Task, "id" | "status">>, opts?: TaskUpdateOptions): Promise<Task>;
   removeTask(taskId: string): Promise<boolean>;
   removeTasks(filter: (task: Task) => boolean): Promise<number>;
 
@@ -62,4 +62,13 @@ export interface TaskStore {
   updateMission?(missionId: string, updates: Partial<Omit<Mission, "id">>): Promise<Mission>;
   deleteMission?(missionId: string): Promise<boolean>;
   nextMissionName?(): Promise<string>;
+}
+
+/**
+ * Options of TaskStore.updateTask. `keepUpdatedAt`: a bookkeeping change (e.g. where a moved output
+ * file now lives) that is not news about the task: its updatedAt stays as it was, unless `updates`
+ * carries one (a repair setting it back).
+ */
+export interface TaskUpdateOptions {
+  keepUpdatedAt?: boolean;
 }

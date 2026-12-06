@@ -80,6 +80,8 @@ export interface OutputsStorageDeps {
     get(id: string): Promise<Task | undefined>;
     all(): Promise<Task[]>;
     updateOutcomes?(id: string, outcomes: TaskOutcome[]): Promise<unknown>;
+    /** Set a task's updatedAt back (the repair of tasks the migration of 06/12 marked as just updated). */
+    setUpdatedAt?(id: string, updatedAt: string): Promise<unknown>;
   };
   /** The mission and agent levels of the cascade. */
   missions?: { get(id: string): Promise<Mission | undefined> };
@@ -562,6 +564,32 @@ export class OutputsStorage {
    * on, the registered outcome files of the other tasks of its mission. The folders are held (not
    * moved) until releaseRun(taskId). Whatever the current setting: the index decides.
    */
+  /**
+   * Repair: a finished task whose outcomes were rewritten by a move before the moves kept updatedAt
+   * (06/12/2026) looks "just updated". Its updatedAt goes back to the end of its last run, only when
+   * its current updatedAt is at or after the first move recorded for it. Dry run by default.
+   */
+  async repairUpdatedAt(opts: { dryRun?: boolean } = {}): Promise<{ checked: number; repaired: Array<{ id: string; from: string; to: string }> }> {
+    const tasks = this.deps.tasks;
+    const repaired: Array<{ id: string; from: string; to: string }> = [];
+    const tops = (await readdir(this.indexDir()).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -5));
+    let checked = 0;
+    for (const top of tops) {
+      const task = await tasks?.get(top).catch(() => undefined);
+      if (!task || !isTerminalTaskStatus(task.status)) continue;
+      checked++;
+      const moves = Object.values((await this.readIndex(top)).files).map((f) => f.movedAt).filter((x): x is string => !!x).sort();
+      const firstMove = moves[0];
+      if (!firstMove || task.updatedAt < firstMove) continue;
+      const ends = (task.runs ?? []).map((r) => r.endedAt).filter((x): x is string => !!x).sort();
+      const to = ends[ends.length - 1];
+      if (!to || to >= task.updatedAt) continue;
+      repaired.push({ id: top, from: task.updatedAt, to });
+      if (opts.dryRun === false && tasks?.setUpdatedAt) await tasks.setUpdatedAt(top, to);
+    }
+    return { checked, repaired };
+  }
+
   async restoreForRun(taskId: string): Promise<RestoreResult> {
     const result: RestoreResult = { restored: 0, restoredBytes: 0, tops: [], failed: [] };
     if (!this.validTop(taskId)) return result;

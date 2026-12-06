@@ -58,9 +58,9 @@ test("changelog data: unique ids, newest first, Italian dates, grouped by day", 
   expect([...dates].sort().reverse()).toEqual(dates);
   expect(formatChangelogDate("2026-10-06")).toBe("6 ottobre 2026");
   expect(groupChangelogByDate(CHANGELOG).map((g) => [g.date, g.entries.length])).toEqual([
-    ["2026-12-06", 7], ["2026-12-04", 2], ["2026-12-03", 9], ["2026-12-02", 4], ["2026-12-01", 6], ["2026-11-30", 11], ["2026-11-29", 16], ["2026-11-28", 17], ["2026-11-27", 11], ["2026-11-26", 15], ["2026-11-25", 11], ["2026-11-24", 21], ["2026-11-23", 9], ["2026-11-22", 22], ["2026-11-21", 3], ["2026-11-19", 2], ["2026-11-17", 5], ["2026-11-16", 1], ["2026-11-09", 1], ["2026-11-03", 2], ["2026-10-31", 2], ["2026-10-25", 2], ["2026-10-15", 1], ["2026-10-14", 1], ["2026-10-13", 3], ["2026-10-12", 3], ["2026-10-11", 4], ["2026-10-10", 2], ["2026-10-06", 8], ["2026-10-05", 1],
+    ["2026-12-06", 8], ["2026-12-04", 2], ["2026-12-03", 9], ["2026-12-02", 4], ["2026-12-01", 6], ["2026-11-30", 11], ["2026-11-29", 16], ["2026-11-28", 17], ["2026-11-27", 11], ["2026-11-26", 15], ["2026-11-25", 11], ["2026-11-24", 21], ["2026-11-23", 9], ["2026-11-22", 22], ["2026-11-21", 3], ["2026-11-19", 2], ["2026-11-17", 5], ["2026-11-16", 1], ["2026-11-09", 1], ["2026-11-03", 2], ["2026-10-31", 2], ["2026-10-25", 2], ["2026-10-15", 1], ["2026-10-14", 1], ["2026-10-13", 3], ["2026-10-12", 3], ["2026-10-11", 4], ["2026-10-10", 2], ["2026-10-06", 8], ["2026-10-05", 1],
   ]);
-  expect(CHANGELOG.slice(0, 3).map((e) => e.id)).toEqual(["2026-12-06-mission-task-pins", "2026-12-06-outputs-on-bucket", "2026-12-06-egress-direct-domains"]);
+  expect(CHANGELOG.slice(0, 3).map((e) => e.id)).toEqual(["2026-12-06-outputs-keep-dates", "2026-12-06-mission-task-pins", "2026-12-06-outputs-on-bucket"]);
   expect(CHANGELOG.find((e) => e.id === "2026-10-06-group-chats")?.cta?.to).toBe("/chat?newGroup=1");
   // the newest news lead the bar (agents talking live, threads, sending anywhere, learning, recurring checks), then group chats and the Telegram news
   expect(unseenHighlights(CHANGELOG, new Set()).slice(0, 30).map((e) => e.id)).toEqual([

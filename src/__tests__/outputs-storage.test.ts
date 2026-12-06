@@ -79,6 +79,7 @@ function service(now?: () => number): OutputsStorage {
       get: async (id) => tasks.get(id),
       all: async () => [...tasks.values()],
       updateOutcomes: async (id, outcomes) => { tasks.set(id, { ...tasks.get(id)!, outcomes }); },
+      setUpdatedAt: async (id, updatedAt) => { tasks.set(id, { ...tasks.get(id)!, updatedAt }); },
     },
     missions: { get: async (id) => missions.get(id) },
     agents: { get: async (name) => agents.get(name) },
@@ -474,5 +475,26 @@ describe("Cloud Sync excludes", () => {
     expect(outputsSyncExcludes(polpoDir, dir)).toEqual([]);
     await writeFile(join(polpoDir, "polpo.json"), JSON.stringify({ project: "p", settings: { outputs: { storage: "bucket", bucket: "r2" } } }));
     expect(outputsSyncExcludes(polpoDir, dir)).toEqual([".polpo/output/**"]);
+  });
+});
+
+describe("repairing the dates a move touched", () => {
+  it("a finished task marked as updated by a move goes back to the end of its last run; the others stay", async () => {
+    const run = (endedAt: string) => ({ runId: `r-${endedAt}`, startedAt: "2026-12-01T09:00:00.000Z", endedAt } as never);
+    tasks.set("t-old", task("t-old", "done", { updatedAt: "2026-12-06T14:20:00.000Z", runs: [run("2026-12-01T10:00:00.000Z"), run("2026-12-02T11:00:00.000Z")] }));
+    tasks.set("t-fine", task("t-fine", "done", { updatedAt: "2026-12-02T11:05:00.000Z", runs: [run("2026-12-02T11:00:00.000Z")] }));
+    tasks.set("t-open", task("t-open", "in_progress", { updatedAt: "2026-12-06T14:20:00.000Z", runs: [run("2026-12-02T11:00:00.000Z")] }));
+    await mkdir(join(polpoDir, "output-index"), { recursive: true });
+    for (const id of ["t-old", "t-fine", "t-open"]) {
+      await writeFile(join(polpoDir, "output-index", `${id}.json`), JSON.stringify({ version: 1, files: { "a.txt": { bucket: "st_1", key: `k/${id}`, size: 1, md5: "x", movedAt: "2026-12-06T14:15:00.000Z" } } }));
+    }
+    const svc = service();
+    const dry = await svc.repairUpdatedAt();
+    expect(dry.repaired).toEqual([{ id: "t-old", from: "2026-12-06T14:20:00.000Z", to: "2026-12-02T11:00:00.000Z" }]);
+    expect(tasks.get("t-old")!.updatedAt).toBe("2026-12-06T14:20:00.000Z");
+    await svc.repairUpdatedAt({ dryRun: false });
+    expect(tasks.get("t-old")!.updatedAt).toBe("2026-12-02T11:00:00.000Z");
+    expect(tasks.get("t-fine")!.updatedAt).toBe("2026-12-02T11:05:00.000Z");
+    expect(tasks.get("t-open")!.updatedAt).toBe("2026-12-06T14:20:00.000Z");
   });
 });
