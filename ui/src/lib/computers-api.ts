@@ -16,6 +16,21 @@ export type { ComputerConcurrency, ComputerDiskCleanResult, ComputerDiskCleanTar
 // ── Types (mirror @polpo-ai/core computers.ts and src/server/routes/computers.ts) ──
 
 export type ComputerKind = "host" | "daytona" | "e2b";
+
+/** GET /computers/:id/logins: the copy of its CLI accounts' and browser profiles' sign-ins the server keeps. */
+export interface ComputerLogins {
+  enabled: boolean;
+  at?: string;
+  bytes?: number;
+  entries?: number;
+  tier?: "full" | "essential";
+  sources?: string[];
+  profiles?: string[];
+  restoredAt?: string;
+  lastError?: string;
+  lastErrorAt?: string;
+  note?: string;
+}
 export type ComputerStatus =
   | "running" | "stopped" | "paused" | "hibernated" | "archived" | "creating" | "starting" | "stopping" | "error" | "missing" | "deleted" | "unknown";
 
@@ -55,6 +70,10 @@ export interface Computer {
   maxConcurrentRuns?: number;
   /** What runs on it now against its cap: task runs plus live harness sessions, per agent. */
   concurrency?: ComputerConcurrency;
+  /** Remote computers: false = its sign-ins are not kept across a recreation (absent: kept). */
+  persistLogins?: boolean;
+  /** Remote computers: its sign-ins kept across a recreation and the copy kept now (never the contents). */
+  logins?: ComputerLogins;
   /** Live. */
   status: ComputerStatus;
   remoteId?: string;
@@ -200,7 +219,7 @@ export interface ComputerEgress {
   note?: string;
 }
 
-export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "egressMode" | "egressFailurePolicy" | "desktop" | "maxConcurrentRuns">> & { start?: boolean };
+export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "egressMode" | "egressFailurePolicy" | "desktop" | "maxConcurrentRuns" | "persistLogins">> & { start?: boolean };
 
 /**
  * "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image).
@@ -261,6 +280,10 @@ export const computersApi = {
   cleanDisk: (id: string, targets?: ComputerDiskCleanTarget[]) => request<ComputerDiskCleanResult>(`${at(id)}/disk/clean`, json("POST", { confirm: true, ...(targets ? { targets } : {}) })),
   /** Admins: one shell command on its machine (exit code, stdout/stderr capped at 64 KB). */
   exec: (id: string, command: string, timeoutMs?: number) => request<ComputerExecResult>(`${at(id)}/exec`, json("POST", { command, confirm: true, ...(timeoutMs ? { timeoutMs } : {}) })),
+  /** Copy its sign-ins now (it must be running). */
+  backupLogins: (id: string) => request<ComputerLogins>(`${at(id)}/logins/backup`, json("POST")),
+  /** Put the copy back on the running machine (overwrites those files). */
+  restoreLogins: (id: string) => request<ComputerLogins>(`${at(id)}/logins/restore`, json("POST", { confirm: true })),
   create: (input: ComputerInput) => request<Computer>("/computers", json("POST", input)),
   update: (id: string, patch: Record<string, unknown>) => request<Computer>(at(id), json("PATCH", patch)),
   remove: (id: string) => request<{ deleted: string }>(at(id), json("DELETE", { confirm: true })),
@@ -438,12 +461,14 @@ export interface ComputerForm {
   diskGb: string;
   /** Most runs at once on it, all agents ("" = no cap). */
   maxConcurrentRuns: string;
+  /** Remote computers: keep its sign-ins across a recreation (default true). */
+  persistLogins: boolean;
   start: boolean;
 }
 
 export const EMPTY_COMPUTER_FORM: ComputerForm = {
   id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", egressMode: "browser", egressFailurePolicy: "", desktopSize: "",
-  networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", maxConcurrentRuns: "", start: false,
+  networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", maxConcurrentRuns: "", persistLogins: true, start: false,
 };
 
 const gbOf = (mb: number | undefined) => (mb ? String(Math.round((mb / 1024) * 100) / 100) : "");
@@ -463,6 +488,7 @@ export function formFromComputer(c: Computer): ComputerForm {
     networkMode: c.network?.mode ?? "", networkAllow: (c.network?.allow ?? []).join("\n"),
     cpus: c.resources?.cpus ? String(c.resources.cpus) : "", memoryGb: gbOf(c.resources?.memoryMb), diskGb: gbOf(c.resources?.diskMb),
     maxConcurrentRuns: c.maxConcurrentRuns ? String(c.maxConcurrentRuns) : "",
+    persistLogins: c.persistLogins !== false,
     start: false,
   };
 }
@@ -545,6 +571,8 @@ export function computerInput(form: ComputerForm, editing = false): Record<strin
   out.egressFailurePolicy = withEgress && form.egressFailurePolicy ? form.egressFailurePolicy : editing ? null : undefined;
   out.maxConcurrentRuns = form.maxConcurrentRuns.trim() ? Number(form.maxConcurrentRuns) : editing ? null : undefined;
   if (form.kind !== "host") {
+    // its sign-ins kept across a recreation: on by default (only false is written)
+    out.persistLogins = form.persistLogins ? (editing ? null : undefined) : false;
     const lifecycle: Record<string, number> = { idleStopMinutes: Number(form.idleStopMinutes) };
     if (form.kind === "daytona" && form.autoArchiveDays !== "") lifecycle.autoArchiveDays = Number(form.autoArchiveDays);
     out.lifecycle = lifecycle;

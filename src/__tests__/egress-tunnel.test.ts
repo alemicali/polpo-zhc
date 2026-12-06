@@ -19,7 +19,7 @@ import {
 import {
   EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_RULE_PREFS, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
   TUN2SOCKS_SHA256, TUN2SOCKS_VERSION, desiredTunnel, describeTunnel, egressTunnelCommand, observedTunnelState, parseExitIps,
-  parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelPresent,
+  blockKeepsExemption, parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelPresent,
 } from "../sandbox/egress-tunnel.js";
 import {
   EGRESS_TUNNEL_DOWN_IF_PRESENT_COMMAND, TAILNET_ASSUME_NETWORK_UP_ENV, TAILNET_DAEMON_COMMAND, TAILNET_INSPECT_COMMAND, TAILNET_INSTALL_COMMAND, TAILNET_RESTART_COMMAND,
@@ -78,6 +78,7 @@ describe("the VM script", () => {
     expect(s).not.toMatch(/-loglevel warning/);
     expect(s).toContain('ip route replace default dev "$DEV" src "$SRC" table $TABLE');
     expect(s).toContain("ip route replace unreachable default table $TABLE");
+    expect(s).toContain('oifname "$DEV" meta mark != $MARK meta l4proto tcp reject with tcp reset');
     expect(s).toContain("ip -4 rule add pref 100 fwmark $MARK lookup main");
     expect(s).toContain("ip -4 rule add pref 110 to 169.254.0.0/16 lookup main");
     expect(s).toContain("ip -4 rule add pref 112 to 127.0.0.0/8 lookup main");
@@ -230,6 +231,30 @@ class FakeVm implements TailnetHost {
   downloadFails = new Set<string>();
   /** Each download, and how it went out ("tailscale exemption", "tun2socks direct"…). */
   downloads: string[] = [];
+  /** tailscaled has joined the tailnet (false: a fresh machine, NeedsLogin until `tailscale up` reaches the control plane). */
+  joined = true;
+  /** A block left by tunnel.sh v4 and older: `unreachable default` whatever the exemption. */
+  unreachableBlock = false;
+  /** The machine has /dev/net/tun. */
+  devTun = true;
+
+  /**
+   * Whether tailscaled's own TCP connects (control plane, DERP) get out. A connect looks its route
+   * up before its first packet exists, with the socket's mark (0): only the ip rules that are part
+   * of that lookup help (uidrange: the uid exemption). The cgroup exemption marks packets in nft,
+   * so it needs the lookup to succeed first: through the device (full, or a cgroup block), never
+   * `unreachable default`.
+   */
+  controlReachable(): boolean {
+    if (this.route === "none") return true;
+    if (this.method === "uid") return this.tsUser;
+    return this.route === "full" || this.blockVia() === "dev";
+  }
+
+  blockVia(): "dev" | "unreachable" | undefined {
+    if (this.route !== "block") return undefined;
+    return this.method === "cgroup" && this.devTun && !this.unreachableBlock ? "dev" : "unreachable";
+  }
 
   /**
    * A pinned download (the install commands' pfetch): a blocked machine lets out only the exemption,
@@ -263,7 +288,7 @@ class FakeVm implements TailnetHost {
       if (script !== undefined) lines.push(`tunv=${script.includes(EGRESS_TUNNEL_SCRIPT_VERSION) ? 1 : 0}`);
       if (this.mode) lines.push(`fullmode=${this.mode}`);
       if (this.method === "uid" && this.daemon) lines.push(`tsuser=${this.tsUser ? 1 : 0}`);
-      lines.push("---status---", JSON.stringify({ BackendState: "Running", Self: { DNSName: "polpo-sbx-p-nina.ts.net.", TailscaleIPs: ["100.80.1.2"], Online: true }, Peer: {} }));
+      lines.push("---status---", JSON.stringify({ BackendState: this.joined ? "Running" : "NeedsLogin", Self: { DNSName: "polpo-sbx-p-nina.ts.net.", TailscaleIPs: ["100.80.1.2"], Online: true }, Peer: {} }));
       return ok(lines.join("\n"));
     }
     if (command === TAILNET_RESTART_COMMAND) { this.calls.push("tailnet-restart"); this.daemon = false; this.forwarder = false; this.tsUser = false; return ok(); }
@@ -273,6 +298,12 @@ class FakeVm implements TailnetHost {
       this.daemon = true; this.tsUser = this.method === "uid"; return ok();
     }
     if (command === TAILNET_INSTALL_COMMAND) { this.calls.push("tailnet-install"); return this.download("tailscale", () => { this.bin = true; }); }
+    if (command.includes(' up --reset --auth-key=file:"$D/authkey"')) {
+      this.calls.push("tailscale-up");
+      if (!this.controlReachable()) return { exitCode: 1, stdout: "", stderr: "timeout waiting for Tailscale service to enter a Running state; last state=NeedsLogin" };
+      this.joined = true; return ok();
+    }
+    if (command.startsWith("rm -f ")) return ok();
     const fwd = /forwarder\.mjs" serve 1081 1055 '([^']+)' (\d+)/.exec(command);
     if (fwd) { this.calls.push(`forwarder ${fwd[1]}:${fwd[2]}`); this.target = `${fwd[1]}:${fwd[2]}`; this.forwarder = true; return ok(); }
     for (const action of ["inspect", "up", "block", "down", "exempt", "ip", "egress"] as const) {
@@ -283,13 +314,15 @@ class FakeVm implements TailnetHost {
         case "inspect": {
           const set = this.route !== "none";
           const ts = this.method === "uid" ? (this.daemon ? [`cg_tailscaled=${this.tsUser ? 1 : 0}`] : []) : ["cg_tailscaled=1", "cg_fwd=1", ...(this.t2s ? ["cg_t2s=1"] : [])];
-          return ok([`root=${this.root ? 1 : 0}`, `ip=${this.tools ? 1 : 0}`, `nft=${this.tools ? 1 : 0}`, `t2sbin=${this.tools && !this.noT2s ? 1 : 0}`, "devtun=1",
-            `dev=${this.t2s ? 1 : 0}`, `t2s=${this.t2s ? 1 : 0}`, `rules=${this.rules}`, `method=${this.method}`, `rulesok=${set ? 1 : 0}`, `route=${this.route}`,
+          const via = this.blockVia();
+          return ok([`root=${this.root ? 1 : 0}`, `ip=${this.tools ? 1 : 0}`, `nft=${this.tools ? 1 : 0}`, `t2sbin=${this.tools && !this.noT2s ? 1 : 0}`, `devtun=${this.devTun ? 1 : 0}`,
+            ...(via ? [`blockvia=${via}`, `blocknft=${via === "dev" ? 1 : 0}`] : []),
+            `dev=${this.t2s || via === "dev" ? 1 : 0}`, `t2s=${this.t2s ? 1 : 0}`, `rules=${this.rules}`, `method=${this.method}`, `rulesok=${set ? 1 : 0}`, `route=${this.route}`,
             `nfttable=${set ? 1 : 0}`, ...(this.method === "uid" ? [`netuser=1`] : [`cgroup=${set ? 1 : 0}`]), ...ts, `mode=${this.mode}`,
             ...(this.rpf !== undefined ? [`rpf=${this.rpf}`] : [])].join("\n"));
         }
         case "up": choose(); this.route = "full"; this.rules = 12; this.t2s = true; this.mode = "full"; if (this.rpf !== undefined) this.rpf = 0; return ok("tunnel=full");
-        case "block": choose(); this.route = "block"; this.rules = 12; this.mode = "block"; if (this.rpf !== undefined) this.rpf = 0; return ok("tunnel=block");
+        case "block": choose(); this.route = "block"; this.unreachableBlock = false; this.rules = 12; this.mode = "block"; if (this.rpf !== undefined) this.rpf = 0; return ok("tunnel=block");
         case "down": this.route = "none"; this.rules = 0; this.t2s = false; this.mode = ""; if (this.rpf !== undefined) this.rpf = 2; return ok("tunnel=down");
         case "exempt": return ok();
         case "ip": return ok(`tunnel=${this.goesOut()}\nproxy=${this.answers() ? this.exitProxy : ""}\ndirect=${this.direct}`);
@@ -500,6 +533,71 @@ describe("runtime", () => {
     expect(st.tunnel).toMatchObject({ state: "active", exemption: "cgroup" });
   });
 
+  test("Daytona v2 recreated (recover / reset), block policy: blocked before tailscaled joins, it joins through the exemption, then active", async () => {
+    // the 2026-12-06 incident: a machine recreated from its image, fail closed before the tailnet was up
+    const vm = new FakeVm();
+    vm.daemon = false; vm.forwarder = false; vm.joined = false;
+    const vaultStore = { get: async () => ({ credentials: { authKey: "tskey-auth-x" } }) } as any;
+    const t = new TailnetEgress({ tunnelRetryMs: 0, vaultStore });
+    const r = ref({ mode: "full", failurePolicy: "block" });
+    expect(await t.failClosed(vm, r)).toEqual({ state: "blocked" });
+    expect(vm.method).toBe("cgroup");
+    // the block keeps a route for the direct cgroup (through the device, everything else rejected)
+    expect(vm.blockVia()).toBe("dev");
+    expect(vm.goesOut()).toBe("");
+    const st = await t.ensure(vm, r);
+    expect(vm.calls).toContain("tailscale-up");
+    expect(vm.joined).toBe(true);
+    // never unblocked to join
+    expect(vm.calls).not.toContain("down");
+    expect(vm.calls.indexOf("tailscale-up")).toBeLessThan(vm.calls.indexOf("up"));
+    expect(st.proxyReachable).toBe(true);
+    expect(st.tunnel).toMatchObject({ state: "active", exemption: "cgroup" });
+  });
+
+  test("a cgroup machine left blocked by tunnel.sh v4 (`unreachable default`: tailscaled locked out) is blocked again through the device, and joins", async () => {
+    const vm = new FakeVm();
+    vm.files.set(EGRESS_TUNNEL_SCRIPT_FILE, "#!/bin/sh\n# polpo-tunnel v4\n");
+    vm.route = "block"; vm.rules = 12; vm.mode = "block"; vm.method = "cgroup"; vm.unreachableBlock = true;
+    vm.forwarder = false; vm.joined = false;
+    expect(vm.controlReachable()).toBe(false);
+    const vaultStore = { get: async () => ({ credentials: { authKey: "tskey-auth-x" } }) } as any;
+    const t = new TailnetEgress({ tunnelRetryMs: 0, vaultStore });
+    const r = ref({ mode: "full", failurePolicy: "block" });
+    // the start's fail-closed does not keep the old block as is
+    expect(await t.failClosed(vm, r)).toEqual({ state: "blocked" });
+    expect(vm.blockVia()).toBe("dev");
+    const st = await t.ensure(vm, r);
+    expect(vm.joined).toBe(true);
+    expect(vm.calls).not.toContain("down");
+    expect(st.tunnel?.state).toBe("active");
+  });
+
+  test("the proxy down on a recreated machine: tailscaled still joins, the machine stays blocked (pause policy too)", async () => {
+    for (const policy of ["block", "pause"] as const) {
+      const vm = new FakeVm();
+      vm.daemon = false; vm.forwarder = false; vm.joined = false; vm.proxyUp = false;
+      const vaultStore = { get: async () => ({ credentials: { authKey: "tskey-auth-x" } }) } as any;
+      const t = new TailnetEgress({ tunnelRetryMs: 0, vaultStore });
+      const r = ref({ mode: "full", failurePolicy: policy });
+      await t.failClosed(vm, r);
+      const st = await t.ensure(vm, r);
+      expect(vm.joined).toBe(true);
+      expect(vm.calls).not.toContain("down");
+      expect(vm.goesOut()).toBe("");
+      expect(st.tunnel?.state).toBe(policy === "pause" ? "paused" : "blocked");
+    }
+  });
+
+  test("a cgroup machine without /dev/net/tun keeps the unreachable block (no device to route through)", () => {
+    const base = "root=1\nip=1\nnft=1\nrules=11\nmethod=cgroup\nrulesok=1\nroute=block\nnfttable=1\ncgroup=1\ncg_tailscaled=1\nmode=block\n";
+    expect(tunnelHealthy(parseTunnelInspection(`${base}devtun=1\nblockvia=unreachable\n`), "block")).toBe(false);
+    expect(tunnelHealthy(parseTunnelInspection(`${base}devtun=0\nblockvia=unreachable\n`), "block")).toBe(true);
+    expect(tunnelHealthy(parseTunnelInspection(`${base}devtun=1\nblockvia=dev\nblocknft=1\ndev=1\n`), "block")).toBe(true);
+    // the uid exemption: unreachable is right (rule 107 is part of the route lookup)
+    expect(tunnelHealthy(parseTunnelInspection(base.replace("method=cgroup", "method=uid").replace("cgroup=1", "netuser=1") + "devtun=1\nblockvia=unreachable\n"), "block")).toBe(true);
+  });
+
   test("fail closed at start: full + block is blocked before use (once), without tun2socks; direct and browser mode are left alone", async () => {
     const vm = new FakeVm();
     vm.noT2s = true;
@@ -546,7 +644,7 @@ describe("runtime", () => {
     expect(TAILNET_ASSUME_NETWORK_UP_ENV).toBe("TS_ASSUME_NETWORK_UP_FOR_TEST=1");
     // both branches: as the network user, and as the VM's own user
     expect(TAILNET_DAEMON_COMMAND).toContain(`$ASNU env HOME="$D/net" STATE_DIRECTORY="$D/net" ${TAILNET_ASSUME_NETWORK_UP_ENV} sh -c`);
-    expect(TAILNET_DAEMON_COMMAND).toContain(`$S nohup env ${TAILNET_ASSUME_NETWORK_UP_ENV} "$TSD" --tun=userspace-networking`);
+    expect(TAILNET_DAEMON_COMMAND).toContain(`$S nohup env ${TAILNET_ASSUME_NETWORK_UP_ENV} sh -c 'echo $$ > "$1"; [ -z "$4" ] || echo $$ > "$4" 2>/dev/null; exec "$2" --tun=userspace-networking`);
   });
 
   test("tailscaled really starts with the knob (stub tailscaled, no network user)", () => {
@@ -728,15 +826,20 @@ describe("tunnel.sh on a simulated VM", () => {
       `  "-4 route show table 77") cat '${d}/table77' 2>/dev/null;;`,
       `  "route replace unreachable default table 77") echo "unreachable default" > '${d}/table77';;`,
       `  "route replace default dev polpo0 "*) echo "default dev polpo0" > '${d}/table77';;`,
+      `  "link show polpo0") [ -f '${d}/dev' ] || exit 1; echo "9: polpo0: <POINTOPOINT,MULTICAST,NOARP,UP> mtu 1500";;`,
+      `  "tuntap add dev polpo0 mode tun") touch '${d}/dev';;`,
+      `  "link del polpo0") rm -f '${d}/dev';;`,
       `esac`,
       `exit 0`,
     ].join("\n"));
     stub("nft", [
-      `if [ "$1" = "-f" ]; then echo "--- nft -f" >> '${log}'; cat >> '${log}'; exit 0; fi`,
+      `if [ "$1" = "-f" ]; then echo "--- nft -f" >> '${log}'; IN=$(cat); echo "$IN" >> '${log}'; case "$IN" in *"table inet polpo_block"*) touch '${d}/nft_block';; esac; exit 0; fi`,
       `echo "nft $*" >> '${log}'`,
       `case "$*" in`,
       `  "list chain inet polpo_probe out") echo "meta cgroup 7798785 udp dport 9 counter packets \${NFT_PROBE_PACKETS:-0} bytes 33";;`,
       `  "list table inet polpo_egress") [ -f '${d}/nft_egress' ] || exit 1;;`,
+      `  "list table inet polpo_block") [ -f '${d}/nft_block' ] || exit 1;;`,
+      `  "delete table inet polpo_block") rm -f '${d}/nft_block';;`,
       `esac`,
       `exit 0`,
     ].join("\n"));
@@ -820,6 +923,38 @@ describe("tunnel.sh on a simulated VM", () => {
     expect(readFileSync(vm.rules, "utf8")).not.toContain("107:");
     // chosen once: a later run keeps it whatever the probe would say
     expect(vm.run("block", 0).stdout).toContain("method=cgroup");
+  });
+
+  test("Daytona v2 block keeps a route for the direct cgroup: through the device, polpo_block rejecting the rest; up lifts the reject, down removes it", () => {
+    const vm = vmDir();
+    // /dev/net/tun is a char device on the VM: the stubbed script checks a path that exists here
+    const script = join(vm.d, "tunnel.sh");
+    writeFileSync(script, readFileSync(script, "utf8").replaceAll("/dev/net/tun", "/dev/null"));
+    writeFileSync(join(vm.d, "bin", "tun2socks"), "#!/bin/sh\nexec sleep 5\n");
+    const r = vm.run("block", 1);
+    expect(r.status).toBe(0);
+    const calls = readFileSync(vm.log, "utf8");
+    // never `unreachable default`: the cgroup's connects would fail at their route lookup, before nft marks a packet
+    expect(calls).not.toContain("route replace unreachable default table 77");
+    expect(calls).toContain("ip tuntap add dev polpo0 mode tun");
+    expect(calls).toContain("ip route replace default dev polpo0 src 10.0.0.5 table 77");
+    expect(calls).toContain('oifname "polpo0" meta mark != 0x77 meta l4proto tcp reject with tcp reset');
+    // the reject is in place before the route through the device
+    expect(calls.indexOf("table inet polpo_block")).toBeLessThan(calls.indexOf("route replace default dev polpo0"));
+    // tun2socks is not started for a block
+    expect(existsSync(join(vm.state, "t2s.pid"))).toBe(false);
+    const ins = parseTunnelInspection(vm.run("inspect", 1).stdout);
+    expect(ins).toMatchObject({ method: "cgroup", route: "block", blockVia: "dev", device: true });
+    // (the stubbed VM has no real net_cls mount: only the block itself is checked here)
+    expect(blockKeepsExemption(ins)).toBe(true);
+    // the proxy answers: up — the same route, the reject lifted
+    expect(vm.run("up", 1).status).toBe(0);
+    expect(existsSync(join(vm.d, "nft_block"))).toBe(false);
+    expect(parseTunnelInspection(vm.run("inspect", 1).stdout).route).toBe("full");
+    expect(vm.run("block", 1).status).toBe(0);
+    expect(existsSync(join(vm.d, "nft_block"))).toBe(true);
+    expect(vm.run("down", 1).status).toBe(0);
+    expect(existsSync(join(vm.d, "nft_block"))).toBe(false);
   });
 
   /**

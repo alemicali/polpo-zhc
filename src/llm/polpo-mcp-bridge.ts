@@ -125,6 +125,8 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_computer_input", name: "computer_input", group: "computers" },
   { mcp: "polpo_computer_ssh", name: "computer_ssh", group: "computers" },
   { mcp: "polpo_computer_terminals", name: "computer_terminals", group: "computers" },
+  // its sign-ins kept across a recreation (persistLogins): status, copy now, put back, delete
+  { mcp: "polpo_computer_logins", name: "computer_logins", group: "computers" },
   // its disk without SSH: what fills it, a safe clean, one command (admins: Polpo is)
   { mcp: "polpo_computer_disk", name: "computer_disk", group: "computers" },
   { mcp: "polpo_computer_disk_clean", name: "computer_disk_clean", group: "computers" },

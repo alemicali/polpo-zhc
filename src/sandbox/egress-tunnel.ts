@@ -24,8 +24,16 @@
  *   - device polpo0 (198.18.0.1/15) and tun2socks v2.6.0 on it (`-loglevel warn`: "warning" is
  *     fatal), started from a shell that first joins the cgroup;
  *   - table 77: `default dev polpo0 src <uplink address>` (the source MUST be the uplink's: packets
- *     rerouted after the mark otherwise keep 198.18.0.1 and break, DNS first); in "block" it is
- *     `unreachable default` instead (nothing goes out, fails fast);
+ *     rerouted after the mark otherwise keep 198.18.0.1 and break, DNS first). In "block" with the
+ *     cgroup exemption it is the same route, with nft table inet polpo_block rejecting whatever
+ *     still leaves through polpo0 (nothing goes out, fails fast); with the uid exemption (or no
+ *     /dev/net/tun) it is `unreachable default`. Why not `unreachable` everywhere: a TCP connect
+ *     (and an unconnected UDP send) looks its route up BEFORE its first packet exists, with the
+ *     socket's mark (0): the nft mark that sends the cgroup's packets to the main table is put on
+ *     packets, so with `unreachable default` the cgroup's connect failed with ENETUNREACH before
+ *     any packet reached nft. tailscaled was locked out of its own control plane on every machine
+ *     blocked before it had joined (a computer recreated by recover / reset, 2026-12-06). The uid
+ *     exemption has no such problem: ip rule 107 (uidrange) is part of that lookup;
  *   - ip rules: 100 fwmark 0x77 → main; 101-104 replies from the providers' control daemons
  *     (source ports) → main; 105/106 DNS → main; 107 the network user (uid exemption only) → main;
  *     110 169.254.0.0/16 (Daytona's control traffic arrives from there) → main; 111 the uplink's
@@ -57,12 +65,14 @@ export const TUN2SOCKS_SHA256: Readonly<Record<"amd64" | "arm64", string>> = {
 const DIR = "/tmp/polpo-tailnet";
 export const EGRESS_TUNNEL_SCRIPT_FILE = `${DIR}/tunnel.sh`;
 /** What the VM's tunnel.sh must contain to be current (an older one is uploaded again). */
-export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v4";
+export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v5";
 export const EGRESS_TUNNEL_DEVICE = "polpo0";
 export const EGRESS_TUNNEL_TABLE = 77;
 export const EGRESS_TUNNEL_MARK = "0x77";
 export const EGRESS_TUNNEL_CLASSID = "0x00770001";
 export const EGRESS_TUNNEL_NFT_TABLE = "polpo_egress";
+/** The nft table that rejects what leaves through the device while blocked (cgroup exemption). */
+export const EGRESS_TUNNEL_BLOCK_NFT_TABLE = "polpo_block";
 /** ip rule preferences the tunnel owns (removed by `down`). */
 export const EGRESS_TUNNEL_RULE_PREFS = [100, 101, 102, 103, 104, 105, 106, 107, 110, 111, 112, 120] as const;
 /**
@@ -84,8 +94,10 @@ export const EGRESS_VERIFY_TTL_MS = 10 * 60_000;
 /**
  * The script in the VM: `sh tunnel.sh up | block | down | exempt | inspect | ip | egress | fetch <url>`. POSIX
  * sh, run as root. `up`: the full tunnel (the default route of table 77 through the device);
- * `block`: the same rules with `unreachable default` (fail closed; needs neither tun2socks nor the
- * device); `exempt`: tailscaled, the forwarder and tun2socks into the direct cgroup (after a
+ * `block`: the same rules, fail closed: with the cgroup exemption the same route through the device
+ * (no tun2socks needed) and an nft reject of anything leaving through it, so the cgroup's connects
+ * find a route and their packets are marked back to the main table; with the uid exemption (or
+ * without /dev/net/tun) `unreachable default`; `exempt`: tailscaled, the forwarder and tun2socks into the direct cgroup (after a
  * restart; nothing to do with the uid exemption); `inspect`: key=value lines of what is there;
  * `ip`: the public address seen through the tunnel, through the proxy and directly; `egress`: only
  * the address an ordinary process goes out from (the check after a change: blocked = none);
@@ -121,6 +133,7 @@ MARK=${EGRESS_TUNNEL_MARK}
 TABLE=${EGRESS_TUNNEL_TABLE}
 DEV=${EGRESS_TUNNEL_DEVICE}
 NFT=${EGRESS_TUNNEL_NFT_TABLE}
+BNFT=${EGRESS_TUNNEL_BLOCK_NFT_TABLE}
 NU=${EGRESS_NET_USER}
 TUNADDR=198.18.0.1/15
 RPF=/proc/sys/net/ipv4/conf
@@ -223,6 +236,21 @@ table inet $NFT {
 }
 EOT
 }
+# block with the cgroup exemption: whatever still leaves through the device (not marked back to the
+# main table) is rejected, so nothing goes out and connects fail fast (tun2socks need not run)
+nftblock() {
+  nft list table inet "$BNFT" >/dev/null 2>&1 && return 0
+  nft -f - <<EOT
+table inet $BNFT {
+  chain out {
+    type filter hook output priority 0; policy accept;
+    oifname "$DEV" meta mark != $MARK meta l4proto tcp reject with tcp reset
+    oifname "$DEV" meta mark != $MARK reject with icmpx type admin-prohibited
+  }
+}
+EOT
+}
+devtun() { [ -c /dev/net/tun ] || { mkdir -p /dev/net && mknod /dev/net/tun c 10 200 2>/dev/null; }; }
 # rp_filter off: the exempt traffic's replies (unmarked, on the uplink) would fail the reverse-path
 # lookup through table 77 (unreachable in block). The previous values are saved once, for down.
 rpf() {
@@ -276,9 +304,17 @@ up() {
     tunup || { echo "the $DEV device could not be set up" >&2; return 1; }
     t2sup || return 1
     ip route replace default dev "$DEV" src "$SRC" table $TABLE || return 1
+    nft delete table inet "$BNFT" 2>/dev/null
+  elif [ "$M" = cgroup ] && devtun && tunup 2>/dev/null; then
+    # block, cgroup exemption: the reject first, then the route through the device (tun2socks may
+    # stay or be down): the cgroup's connects find a route, their packets are marked to the main
+    # table; everything else is rejected on its way to the device
+    nftblock || { echo "the blocking nft rules could not be added" >&2; return 1; }
+    ip route replace default dev "$DEV" src "$SRC" table $TABLE || return 1
   else
-    # block: tun2socks may stay (or be) down; nothing reaches the device
+    # block, uid exemption (rule 107 is part of the route lookup) or no TUN device: nothing has a route
     ip route replace unreachable default table $TABLE 2>/dev/null || { ip route del default table $TABLE 2>/dev/null; ip route add unreachable default table $TABLE; } || return 1
+    nft delete table inet "$BNFT" 2>/dev/null
   fi
   exempt
   rules "$(upnet "$U")" "$M"
@@ -291,6 +327,7 @@ down() {
   for p in $PREFS; do i=0; while has $p && [ $i -lt 10 ]; do ip -4 rule del pref $p 2>/dev/null; i=$((i+1)); done; done
   ip route flush table $TABLE 2>/dev/null
   nft delete table inet "$NFT" 2>/dev/null
+  nft delete table inet "$BNFT" 2>/dev/null
   if alive "$D/t2s.pid"; then P=$(cat "$D/t2s.pid"); kill "$P" 2>/dev/null; i=0
     while kill -0 "$P" 2>/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done; kill -9 "$P" 2>/dev/null; fi
   rm -f "$D/t2s.pid" "$D/tunnel.mode"
@@ -311,7 +348,13 @@ inspect() {
   M=$(cat "$D/exempt.method" 2>/dev/null); echo "method=$M"
   if has 100 && has 120 && { [ "$M" != uid ] || has 107; }; then echo rulesok=1; else echo rulesok=0; fi
   R=$(ip -4 route show table $TABLE 2>/dev/null)
-  case "$R" in *unreachable*) echo route=block;; *"dev $DEV"*) echo route=full;; *) echo route=none;; esac
+  if nft list table inet "$BNFT" >/dev/null 2>&1; then BL=1; else BL=0; fi
+  echo "blocknft=$BL"
+  case "$R" in
+    *unreachable*) echo route=block; echo blockvia=unreachable;;
+    *"dev $DEV"*) if [ "$BL" = 1 ]; then echo route=block; echo blockvia=dev; else echo route=full; fi;;
+    *) echo route=none;;
+  esac
   if nft list table inet "$NFT" >/dev/null 2>&1; then echo nfttable=1; else echo nfttable=0; fi
   U=$(uplink); [ -z "$U" ] || echo "rpf=$(rpfnow "$U")"
   if [ "$M" = uid ]; then
@@ -430,6 +473,13 @@ export interface TunnelInspection {
   rules: number;
   rulesOk: boolean;
   route: "full" | "block" | "none";
+  /**
+   * How a block route blocks: "dev" (cgroup exemption: the route through the device, polpo_block
+   * rejecting what leaves through it) or "unreachable" (uid exemption, or no TUN device).
+   */
+  blockVia?: "dev" | "unreachable";
+  /** /dev/net/tun is there (the cgroup exemption's block needs the device). */
+  devTun: boolean;
   nftTable: boolean;
   cgroup: boolean;
   /** How the tailnet's own traffic is exempt ("" until the first up / block chose it). */
@@ -465,6 +515,8 @@ export function parseTunnelInspection(stdout: string): TunnelInspection {
     rules: Number(kv.rules) || 0,
     rulesOk: kv.rulesok === "1",
     route: kv.route === "full" || kv.route === "block" ? kv.route : "none",
+    ...(kv.blockvia === "dev" || kv.blockvia === "unreachable" ? { blockVia: kv.blockvia } : {}),
+    devTun: kv.devtun === "1",
     nftTable: kv.nfttable === "1",
     cgroup: kv.cgroup === "1",
     method: kv.method === "cgroup" || kv.method === "uid" ? kv.method : "",
@@ -489,7 +541,19 @@ export function tunnelHealthy(t: TunnelInspection, want: "full" | "block"): bool
   const exemption = t.method === "uid" ? t.netUser : t.cgroup;
   const base = t.rulesOk && t.nftTable && exemption && t.route === want && t.exempt.tailscaled !== false && t.exempt.fwd !== false
     && (t.rpFilter === undefined || t.rpFilter === 0);
-  return want === "full" ? base && t.device && t.tun2socks && t.exempt.t2s !== false : base;
+  if (want === "full") return base && t.device && t.tun2socks && t.exempt.t2s !== false;
+  return base && blockKeepsExemption(t);
+}
+
+/**
+ * A block that leaves the exempt traffic a route. The cgroup exemption works only through the
+ * device (`unreachable default` fails the cgroup's connects at their route lookup, before nft can
+ * mark a packet: tailscaled could never join a machine blocked before it had), so an `unreachable`
+ * block there (tunnel.sh v4 and older) is set up again, unless the VM has no TUN device at all.
+ */
+export function blockKeepsExemption(t: TunnelInspection): boolean {
+  if (t.method !== "cgroup" || t.route !== "block") return true;
+  return t.blockVia === "dev" ? t.device : !t.devTun;
 }
 
 /** A helper that runs outside the direct cgroup (a tailscaled restarted after a snapshot wake). */

@@ -36,6 +36,7 @@ import { SnapshotRestoreError, remoteAdapter, snapshotFailed, type Hibernation, 
 import { guardComputerEgress, onComputerStarted, tailnetEgress, type TailnetHost, type TailnetStatus } from "./tailnet-egress.js";
 import { describeTunnel, type EgressTunnelStatus } from "./egress-tunnel.js";
 import { onComputerSshStarted } from "./computer-ssh.js";
+import { backupComputerLoginsIfDue, computerLoginBackups, computerLoginsDirtySince, loginHostOf, restoreComputerLogins } from "./computer-logins.js";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
 
 /** A computer's machine as a host for the tailnet runtime (commands and uploads through the provider). */
@@ -285,7 +286,8 @@ export class ComputerNotBrokenError extends Error {
 /** What a recovery loses and keeps, for the API, tools and the confirmation dialog. */
 export const RECOVER_EFFECT = "its machine is recreated from its image and the broken snapshot is discarded: "
   + "its local disk (files, installed tools, sign-ins saved on it) and its memory state (running programs) are lost; "
-  + "its volumes, its settings and its other snapshots are kept";
+  + "its volumes, its settings and its other snapshots are kept, and the sign-ins of its CLI accounts and browser profiles come back from the "
+  + "encrypted copy Polpo keeps (unless persistLogins is false)";
 
 /** A computer that was deleted (or is being deleted): no machine is made for it. */
 export class ComputerDeletedError extends Error {
@@ -604,6 +606,7 @@ export class ComputerManager {
       await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: now, createdAt: now, notice: lost ? RECREATED_NOTICE : undefined });
       if (lost) this.recreated(c, onWarning);
       await this.started(c, driver);
+      await this.freshMachine(c, driver);
       return driver;
     } catch (err) {
       if (!(err instanceof ComputerDeletedError) && !(err instanceof ComputerBrokenError)) await this.setStatus(c, "error", { lastError: (err as Error).message ?? String(err) }).catch(() => undefined);
@@ -772,6 +775,7 @@ export class ComputerManager {
     if (o.deleted) this.recreated(c, o.onWarning);
     else if (notice) this.notify(c, "warn", notice);
     await this.started(c, driver);
+    await this.freshMachine(c, driver);
     return driver;
   }
 
@@ -827,6 +831,7 @@ export class ComputerManager {
       this.notify(c, "info", notice);
       try { this.onRecovered?.(c.id); } catch { /* listeners never change the operation */ }
       await this.started(c, driver);
+      await this.freshMachine(c, driver);
       return this.live(c.id);
     });
   }
@@ -1027,6 +1032,17 @@ export class ComputerManager {
     try { onComputerSshStarted(c, driverHost(driver)); } catch { /* never changes the start */ }
   }
 
+  /**
+   * A new machine made from the computer's image (first use, recover, reset, a VM lost at the
+   * provider, a wake with no snapshot left): its sign-ins are put back from the copy the server
+   * keeps (computer-logins.ts; persistLogins), before the machine is handed out. Never throws.
+   */
+  async freshMachine(c: ComputerConfig, driver: RemoteDriver): Promise<void> {
+    try {
+      await restoreComputerLogins(this.polpoDir, c, loginHostOf(driver), (level, message) => this.notify(c, level, message));
+    } catch { /* never changes the start */ }
+  }
+
   /** A machine found running (started elsewhere, or before this process): its egress fails closed before use too. */
   private async guarded(c: ComputerConfig, driver: RemoteDriver): Promise<void> {
     try { await guardComputerEgress(c, driverHost(driver), (message) => this.notify(c, "warn", message)); } catch { /* never changes the use */ }
@@ -1214,6 +1230,11 @@ export class ComputerManager {
   async stop(c: ComputerConfig, why: "stop" | "idle" = "stop"): Promise<ComputerLive> {
     if (!isRemoteComputer(c)) throw new Error(`Computer "${c.id}" is this server: it cannot be stopped`);
     if (this.deleting.has(c.id)) return this.live(c.id);
+    // its work is done: the sign-ins it may have gained are copied before it sleeps (server only; never blocks the stop)
+    if (why === "idle") {
+      await this.whenRunning(c, (d) => backupComputerLoginsIfDue(this.polpoDir, c, loginHostOf(d), { force: computerLoginsDirtySince(c.id) !== undefined }))
+        .catch(() => undefined);
+    }
     const h = await this.hibernation(c);
     if (h) {
       await this.gated(c.id, () => this.exclusive(c.id, () => this.hibernateLocked(c, h, why)));
@@ -1309,6 +1330,7 @@ export class ComputerManager {
     }
     this.sandboxes.delete(c.id);
     this.touched.delete(c.id);
+    try { computerLoginBackups(this.polpoDir).remove(c.id); } catch { /* best effort */ }
   }
 
   /** Its machines (leaving the tailnet first) and, where it hibernates, every snapshot of it. */

@@ -28,7 +28,8 @@ import { tailnetEgressFor } from "@polpo-ai/core/sandbox";
 import { SandboxReaper } from "../sandbox/reaper.js";
 import { ComputerUpkeep, RECONCILE_EVERY_MS, RECONCILE_WITH_WEBHOOKS_MS, computerManagerWithEvents } from "../sandbox/computers.js";
 import { EgressHealth, tasksOnComputer } from "../sandbox/egress-health.js";
-import { runComputerId } from "@polpo-ai/core";
+import { ComputerLoginKeeper, configureComputerLogins, loginHostOf, markComputerLoginsDirty } from "../sandbox/computer-logins.js";
+import { isRemoteComputer, parseCliSettings, runComputerId } from "@polpo-ai/core";
 import { computerWebhooksFor } from "../sandbox/computer-webhooks.js";
 import { bridgeCommandRunner, HarnessSessionJanitor } from "../harness/janitor.js";
 import { computerSandbox } from "../sandbox/manager.js";
@@ -66,6 +67,8 @@ export class PolpoServer {
   private sandboxReaper: SandboxReaper | null = null;
   private computerUpkeep: ComputerUpkeep | null = null;
   private egressHealth: EgressHealth | null = null;
+  private loginKeeper: ComputerLoginKeeper | null = null;
+  private loginDirtyListener: ((e: { agentName: string }) => void) | null = null;
   private harnessJanitor: HarnessSessionJanitor | null = null;
 
   constructor(private config: ServerConfig) {}
@@ -186,6 +189,38 @@ export class PolpoServer {
       },
     });
     this.egressHealth.start();
+
+    // Sign-ins kept across a recreation (settings.computers[].persistLogins): the CLI accounts'
+    // config directories bound to each computer and its browser profiles, copied (encrypted) while
+    // it runs and put back on a machine recreated from its image (computer-logins.ts)
+    configureComputerLogins({
+      sourcesFor: (c) => {
+        const raw = (o.getConfig()?.settings?.harnesses as { cli?: unknown } | undefined)?.cli;
+        let accounts: Array<{ computer?: string; configDir: string }> = [];
+        try { accounts = raw ? parseCliSettings(raw).accounts : []; } catch { /* no accounts */ }
+        return { cliDirs: accounts.filter((a) => a.computer === c.id).map((a) => a.configDir), browserProfiles: true };
+      },
+    });
+    this.loginKeeper?.stop();
+    const loginManager = () => computerManagerWithEvents(polpoDir, (payload) => o.emit("computer:changed", payload));
+    this.loginKeeper = new ComputerLoginKeeper({
+      polpoDir: () => polpoDir,
+      computers: () => o.getConfig()?.settings?.computers ?? [],
+      isRunning: (c) => loginManager().live(c.id).status === "running",
+      whenRunning: (c, fn) => loginManager().whenRunning(c, (d) => fn(loginHostOf(d))),
+      log: (level, message) => o.emit("log", { level, message: `[computers] ${message}` }),
+    });
+    this.loginKeeper.start();
+    // an agent's run ended on its computer: what it signed in to is copied soon
+    if (this.loginDirtyListener) o.off("agent:finished", this.loginDirtyListener as never);
+    this.loginDirtyListener = (e) => {
+      void o.getAgents().then((agents) => {
+        const id = agents.find((a) => a.name === e.agentName)?.defaultComputer;
+        const c = id ? (o.getConfig()?.settings?.computers ?? []).find((x) => x.id === id) : undefined;
+        if (c && isRemoteComputer(c)) markComputerLoginsDirty(c.id);
+      }).catch(() => undefined);
+    };
+    o.on("agent:finished", this.loginDirtyListener as never);
 
     // Harness sessions follow their task, agent and computer: reset when one is deleted, and a
     // sweep (now and every few minutes) for the orphans a delete left behind
@@ -408,6 +443,7 @@ export class PolpoServer {
     this.sandboxReaper?.stop();
     this.computerUpkeep?.stop();
     this.egressHealth?.stop();
+    this.loginKeeper?.stop();
     this.harnessJanitor?.stop();
     await this.storage?.shutdown().catch((err) => {
       console.error("[PolpoServer] Storage unmount failed:", err instanceof Error ? err.message : err);

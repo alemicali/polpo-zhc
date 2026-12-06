@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { ACTION_META, PRIMARY_ACTIONS, actionLabel } from "@/components/computers/computer-actions";
 import { ComputerConfirmDialog } from "@/components/computers/computer-confirm-dialog";
 import { ComputerDialog } from "@/components/computers/computer-dialog";
+import { ComputerLoginsSection } from "@/components/computers/computer-logins-section";
 import { EgressBadge } from "@/components/computers/egress-badge";
 import { StatusBadge } from "@/components/computers/status-badge";
 import { BrandIcon } from "@/components/shared/brand-icon";
@@ -568,6 +569,12 @@ export function ComputerDetailPage() {
                     !!c.hibernate && ["Safety snapshot", `every ${c.hibernate.safetySnapshotHours} h while it runs`],
                     ["Never deleted", "only Reset and Delete remove its machine"],
                   ]} />
+                </Section>
+              )}
+
+              {remote && !!c.logins && (
+                <Section title="Accessi conservati" action={editButton} testId="computer-logins-section">
+                  <ComputerLoginsSection key={`${c.id}:${c.logins.at ?? ""}`} computer={c} />
                 </Section>
               )}
 

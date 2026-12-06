@@ -36,7 +36,7 @@ import { dirname } from "node:path";
 import type { VaultStore } from "@polpo-ai/core";
 import { TAILSCALE_AUTH_KEY_NAMES, type EgressMode, type TailnetEgressRef } from "@polpo-ai/core/sandbox";
 import {
-  EGRESS_FETCH_FN, EGRESS_IP_URL, EGRESS_NET_USER, EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
+  blockKeepsExemption, EGRESS_FETCH_FN, EGRESS_IP_URL, EGRESS_NET_USER, EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
   EGRESS_TUNNEL_TABLE, EGRESS_VERIFY_TTL_MS, desiredTunnel, egressTunnelCommand, observedTunnelState, parseEgressProbe, parseExitIps,
   parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelNeedsTailnetRestart, tunnelPresent,
   type EgressTunnelStatus, type TunnelInspection,
@@ -59,6 +59,8 @@ export const TAILNET_FORWARDER_FILE = `${TAILNET_DIR}/forwarder.mjs`;
 export const TAILNET_SOCKS_PORT = 1055;
 /** The forwarder: behaves as the egress proxy. */
 export const TAILNET_FORWARD_PORT = 1081;
+/** The full tunnel's direct cgroup (egress-tunnel.ts: net_cls, classid 0x00770001). */
+export const TAILNET_DIRECT_CGROUP = "/sys/fs/cgroup/net_cls/polpo-direct";
 /** What the browser in the VM is started with when it goes out through the tailnet. */
 export const TAILNET_BROWSER_PROXY = `socks5://127.0.0.1:${TAILNET_FORWARD_PORT}`;
 /** The same forwarder for commands (socks5h: names are resolved at the proxy, as the browser's are). */
@@ -191,6 +193,12 @@ export const TAILNET_FREE_STRAYS =
  * is group-writable for it: its pid file, written by itself before the exec, its socket; its HOME
  * is TAILNET_DIR/net).
  *
+ * With the full tunnel's cgroup exemption (TAILNET_DIR/exempt.method "cgroup", and the direct
+ * cgroup writable: root), tailscaled joins the direct cgroup before its exec: its very first
+ * connections (control key, bootstrap DNS, DERP) are exempt from a block already in place, instead
+ * of waiting for `tunnel.sh exempt` after the start. Its pid file is written by the process itself
+ * before the exec (the pid tailscaled keeps), as with the network user.
+ *
  * Before a start, TAILNET_FREE_STRAYS stops a tailscaled that outlived its pid file (a Daytona v2
  * memory-snapshot wake, an older Polpo, a manual run): it holds 1055 and the socket, and every
  * start died with "address already in use".
@@ -203,8 +211,10 @@ export const TAILNET_DAEMON_COMMAND = TAILNET_FIND_BINARIES
   + `if [ -n "$NU" ]; then `
   + `$S nohup $ASNU env HOME="$D/net" STATE_DIRECTORY="$D/net" ${TAILNET_ASSUME_NETWORK_UP_ENV} sh -c 'echo $$ > "$1"; exec "$2" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$3"' tailscaled "$D/tailscaled.pid" "$TSD" "$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & `
   + `i=0; while [ $i -lt 25 ] && ! [ -s "$D/tailscaled.pid" ]; do sleep 0.2; i=$((i+1)); done; `
-  + `else `
-  + `$S nohup env ${TAILNET_ASSUME_NETWORK_UP_ENV} "$TSD" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$SOCK" >"$D/tailscaled.log" 2>&1 </dev/null & echo $! >"$D/tailscaled.pid"; fi; fi; `
+  + `else CGP=${TAILNET_DIRECT_CGROUP}/cgroup.procs; JOIN=""; `
+  + `if [ "$(cat "$D/exempt.method" 2>/dev/null)" = cgroup ] && [ -w "$CGP" ]; then JOIN="$CGP"; fi; `
+  + `$S nohup env ${TAILNET_ASSUME_NETWORK_UP_ENV} sh -c 'echo $$ > "$1"; [ -z "$4" ] || echo $$ > "$4" 2>/dev/null; exec "$2" --tun=userspace-networking --socks5-server=127.0.0.1:${TAILNET_SOCKS_PORT} --state=mem: --socket="$3"' tailscaled "$D/tailscaled.pid" "$TSD" "$SOCK" "$JOIN" >"$D/tailscaled.log" 2>&1 </dev/null & `
+  + `i=0; while [ $i -lt 25 ] && ! [ -s "$D/tailscaled.pid" ]; do sleep 0.2; i=$((i+1)); done; fi; fi; `
   + `i=0; while [ $i -lt 50 ]; do [ -S "$SOCK" ] && exit 0; sleep 0.2; i=$((i+1)); done; `
   + `echo "tailscaled did not start: $(tail -c 400 "$D/tailscaled.log" 2>/dev/null)" >&2; exit 1`;
 
@@ -1073,7 +1083,8 @@ export class TailnetEgress {
       const look = async () => parseTunnelInspection((await run(egressTunnelCommand("inspect"), 30_000)).stdout);
       let t = await look();
       if (!t.root) return { state: "off", error: "The full tunnel needs root in the VM (its commands run as another user, and sudo -n is not allowed): the machine is NOT blocked" };
-      if (t.rulesOk && (t.route === "full" || t.route === "block")) return { state: "tunnel" };
+      // a block that leaves the exemption no route (tunnel.sh v4's `unreachable` with the cgroup exemption) is set up again
+      if (t.rulesOk && (t.route === "full" || (t.route === "block" && blockKeepsExemption(t)))) return { state: "tunnel" };
       if (!t.blockTools) {
         this.opts.onProgress?.(`Installing the egress tunnel of computer "${id}" (${t.missing.join(", ")}); it is blocked right after…`);
         const r = await run(EGRESS_TUNNEL_INSTALL_COMMAND, 300_000);
@@ -1223,6 +1234,9 @@ export class TailnetEgress {
           await exempt();
         }
         if (ins.status?.BackendState !== "Running") {
+          // blocked (a machine blocked before it joined: recreated by recover / reset): tailscaled
+          // joins with the block still in place, exempt (never by lowering the block for everything)
+          if (!started) await exempt();
           key = await readAuthKey(ref, this.opts.vaultStore ?? vaultStore);
           if (!key) return down(`No Tailscale auth key in the vault entry ${ref.authKey.owner} / ${ref.authKey.service} (settings.tailscale.authKey)`);
           if (!rejoinReason) this.opts.onProgress?.(`Computer "${ref.computerId}" is joining the tailnet as ${ref.hostname}…`);

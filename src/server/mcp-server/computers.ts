@@ -29,7 +29,26 @@ type Computer = {
   egress?: string; egressMode?: "browser" | "full"; egressFailurePolicy?: string;
   egressStatus?: { proxy: string; mode: string; failurePolicy: string; state?: string; exitIp?: string; checkedAt?: string; error?: string };
   registryImage?: { image: string; name?: string; requested: string; version?: string; providerName?: string; target?: string; build?: { status: string }; production?: string; newer?: string; warning?: string };
+  persistLogins?: boolean;
+  logins?: ComputerLogins;
 };
+
+/** Its sign-ins kept across a recreation (GET /computers/:id/logins; never their contents). */
+type ComputerLogins = {
+  enabled: boolean; at?: string; bytes?: number; entries?: number; tier?: "full" | "essential"; sources?: string[]; profiles?: string[];
+  restoredAt?: string; lastError?: string; lastErrorAt?: string; note?: string;
+};
+
+/** "kept: copy of 2026-12-06T10:00:00Z (412 KB, 37 files; browser profiles nina)" */
+export function loginsLine(l: ComputerLogins | undefined): string {
+  if (!l) return "";
+  if (!l.enabled) return "not kept across a recreation (persistLogins false): a new machine starts signed out";
+  const copy = l.at
+    ? `copy of ${l.at} (${l.bytes !== undefined ? `${Math.max(1, Math.round(l.bytes / 1024))} KB, ` : ""}${l.entries ?? 0} files${l.tier === "essential" ? ", without IndexedDB / Session Storage (over the size cap)" : ""}`
+      + `${l.profiles?.length ? `; browser profiles ${l.profiles.join(", ")}` : ""}${l.sources?.length ? `; from ${l.sources.join(", ")}` : ""})`
+    : "no copy yet (taken while it runs)";
+  return `kept across a recreation: ${copy}${l.restoredAt ? `; last put back ${l.restoredAt}` : ""}${l.lastError ? `; last failure ${l.lastErrorAt ?? ""}: ${l.lastError}` : ""}`;
+}
 
 /** "image python-data 1.2.0 (newer 1.3.0 published)" */
 function registryLine(c: Computer): string {
@@ -193,6 +212,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     if (c.idleStopAt) lines.push(`${c.status === "running" && c.hibernate ? "Hibernates" : "Stops"} by itself at ${c.idleStopAt} unless used`);
     if (c.kind === "daytona" || c.kind === "e2b") lines.push(`Desktop: ${c.desktop?.size ?? "1280x800"} (XFCE)`);
     lines.push(`Parallel runs: ${concurrencyLine(c)}${c.maxConcurrentRuns ? "" : " — set maxConcurrentRuns (polpo_computer_save) to cap it"}`);
+    if (c.logins) lines.push(`Sign-ins: ${loginsLine(c.logins)}`);
     if (c.snapshots?.length) lines.push(`Snapshots (${c.snapshots.length}${c.hibernate ? `, keeps ${c.hibernate.keepSnapshots}` : ""}): ${c.snapshots.map((s) => `${s.at} ${s.status}`).join("; ")}`);
     lines.push(`Spent: $${c.cost.totalUsd.toFixed(2)} (task runs $${c.cost.runsUsd.toFixed(2)}, chat harness sessions $${c.cost.chatSessionsUsd.toFixed(2)})`);
     if (c.sessions.length) {
@@ -345,6 +365,10 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
         .describe("Most task runs and live agent harness sessions at once on this computer, across all its agents (two agents sharing it share the cap); null: no cap (default). "
           + "A task starts only when its agent has a free slot (maxConcurrency) AND its computer does; an agent with several capped computers gets the least loaded one with room "
           + "(a task pinned to a computer waits for it). E.g. 2 for a browser-bound machine with 8 GB"),
+      persistLogins: z.boolean().nullable().optional()
+        .describe("Remote computers: keep its sign-ins across a recreation (default true). Polpo keeps an encrypted copy of the config directories of the CLI accounts "
+          + "bound to it (Claude Code, Codex) and of its browser profiles' sign-in files (cookies, saved logins, local storage; never caches), refreshed while it runs, "
+          + "and puts it back on a machine recreated from its image (recover, reset). false: no copy (the one kept is deleted); null: back to the default"),
       start: z.boolean().optional().describe("Create: start the machine now"),
     },
     outputSchema: { computer: computerItem, created: z.boolean() },
@@ -392,8 +416,9 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
   }, async ({ id, action, confirm, force }) => {
     if (action === "reset" && confirm !== true) return fail(`Resetting ${id} deletes its machine and everything on its disk: ask the person, then call again with confirm: true.`);
     if (action === "recover" && confirm !== true) {
-      return fail(`Recovering ${id} recreates its machine from its image and discards the broken snapshot: its local disk (files, installed tools, saved sign-ins) `
-        + "and its memory state are lost; its volumes, settings and other snapshots are kept, and its paused tasks resume. Ask the person, then call again with confirm: true.");
+      return fail(`Recovering ${id} recreates its machine from its image and discards the broken snapshot: its local disk (files, installed tools) `
+        + "and its memory state are lost; its volumes, settings and other snapshots are kept, its CLI accounts' and browser profiles' sign-ins come back from the copy Polpo keeps "
+        + "(polpo_computer_logins; unless persistLogins is false), and its paused tasks resume. Ask the person, then call again with confirm: true.");
     }
     const body = action === "reset" || action === "recover" ? { confirm: true } : force === true && (action === "stop" || action === "restart") ? { force: true } : undefined;
     const r = await apiSend(deps, "POST", `/computers/${enc(id)}/${action}`, body);
@@ -408,6 +433,35 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     const resumed = action === "recover" ? ((r.data as { resumedTasks?: string[] }).resumedTasks ?? []) : [];
     const recovered = action === "recover" ? `\nIts local disk and memory state from before are gone; its volumes are kept.${resumed.length ? ` Resumed tasks: ${resumed.join(", ")}.` : ""}` : "";
     return ok(`${action[0]!.toUpperCase()}${action.slice(1)}: ${line(c).slice(2)}${c.note ? `\nNote: ${c.note}.` : ""}${started}${recovered}`, { computer: c });
+  });
+
+  tool("computers", "polpo_computer_logins", {
+    title: "A computer's sign-ins kept across a recreation",
+    description: "A remote computer's sign-ins survive a recreation of its machine (recover, reset: they wipe its disk): Polpo keeps an encrypted copy (vault key) "
+      + "of the config directories of the CLI accounts bound to it (Claude Code, Codex) and of its browser profiles' sign-in files, refreshed while it runs "
+      + "(after a sign-in, after a run, before it hibernates, every few hours) and put back by itself on a machine recreated from its image. "
+      + "status: what is kept (never the contents); backup: copy now (it must be running); restore: put the copy back on the running machine now "
+      + "(overwrites those files: confirm: true after the person agreed); delete: drop the copy. Turn it off per computer with polpo_computer_save persistLogins: false.",
+    inputSchema: {
+      id: z.string().min(1).describe("The computer's id (polpo_computers_list)"),
+      action: z.enum(["status", "backup", "restore", "delete"]).optional().describe("What to do (default status)"),
+      confirm: confirmParam("put the copy back over its current sign-in files"),
+    },
+    outputSchema: { logins: looseObject },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, async ({ id, action = "status", confirm }) => {
+    if (action === "restore" && confirm !== true) return fail(`Putting back the sign-ins of ${id} overwrites its CLI accounts' and browser profiles' sign-in files with the copy: ask the person, then call again with confirm: true.`);
+    const r = action === "status" ? await apiGet(deps, `/computers/${enc(id)}/logins`)
+      : action === "delete" ? await apiSend(deps, "DELETE", `/computers/${enc(id)}/logins`)
+        : await apiSend(deps, "POST", `/computers/${enc(id)}/logins/${action}`, action === "restore" ? { confirm: true } : undefined);
+    if (!r.ok) {
+      if (r.status === 404 && action !== "restore") return notFound(id);
+      if (r.code === "NOT_RUNNING") return fail(`${r.error}. Ask the person, then start it with polpo_computer_control (action start) and call again.`);
+      return apiError(r, `Sign-ins of computer ${id} (${action})`);
+    }
+    const l = r.data as ComputerLogins;
+    const what = action === "backup" ? "Copied. " : action === "restore" ? "Put back. " : action === "delete" ? "Copy deleted. " : "";
+    return ok(`${what}Sign-ins of ${id}: ${loginsLine(l)}${l.note ? `\nNote: ${l.note}.` : ""}`, { logins: l as unknown as Record<string, unknown> });
   });
 
   tool("computers", "polpo_computer_disk", {

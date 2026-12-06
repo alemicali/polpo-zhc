@@ -14,7 +14,7 @@
  *                                     task runs on it and their cost, the image and region a new machine gets); registryImage:
  *                                     its registry image, the version it resolves to, the build on its provider, a newer version
  *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, egressMode, egressFailurePolicy, volumes, desktop { size },
- *                                     maxConcurrentRuns (null: no cap) (id and kind stay)
+ *                                     maxConcurrentRuns (null: no cap), persistLogins (false: no copy of its sign-ins; the one kept is deleted) (id and kind stay)
  *   DELETE /computers/:id             { confirm: true }: deletes the machine and its disk (Daytona v2: and its snapshots), and the computer
  *   POST   /computers/:id/start       start, resume, or wake it from its snapshot (Daytona v2); created if it has no machine yet
  *   POST   /computers/:id/stop        { force? }: stop (Daytona v0 container), pause (E2B, Daytona v0 VM) or hibernate (Daytona v2:
@@ -29,6 +29,14 @@
  *                                     broken snapshot is discarded. Lost: its local disk and memory state; kept: its volumes,
  *                                     settings and other snapshots. Tasks paused because it broke are resumed. 409 NOT_BROKEN
  *                                     when it is not broken (reset wipes a healthy one), 400 CONFIRM_REQUIRED without confirm
+ *   GET    /computers/:id/logins      its sign-ins kept across a recreation (persistLogins, default on for remote computers):
+ *                                     enabled, when the encrypted copy was taken, its size, the folders and browser profiles it
+ *                                     holds, when it was last put back, the last failure. Never the contents
+ *   POST   /computers/:id/logins/backup   copy its sign-ins now (CLI accounts' config directories bound to it, browser
+ *                                     profiles' sign-in files; 409 NOT_RUNNING when it does not run, 409 DISABLED when persistLogins is false)
+ *   POST   /computers/:id/logins/restore  { confirm: true }: put the copy back on its running machine now (overwrites those
+ *                                     files; a machine recreated from its image gets it by itself)
+ *   DELETE /computers/:id/logins     delete the copy (a new machine then starts signed out)
  *   GET    /computers/:id/egress      a remote computer's egress through Tailscale: tailnet up/down, node, path (direct/DERP),
  *                                     proxy reachable, where its browser goes out now, egress mode / failure policy / tunnel state and exit address
  *                                     (looks inside only a running machine). egressMode "full" + egressFailurePolicy: remote computers with egress only
@@ -57,7 +65,7 @@
  */
 import { Hono, type Context } from "hono";
 import {
-  ComputerConfigError, HOST_COMPUTER, HOST_COMPUTER_ID, agentEgressName, computerEgressMode, computerEgressProblem, computerUsers, effectiveEgressFailurePolicy, isRemoteComputer, parseComputer, tailnetEgressFor,
+  ComputerConfigError, HOST_COMPUTER, HOST_COMPUTER_ID, agentEgressName, computerEgressMode, computerPersistsLogins, computerEgressProblem, computerUsers, effectiveEgressFailurePolicy, isRemoteComputer, parseComputer, tailnetEgressFor,
   type AgentConfig, type ComputerConfig, type ComputerLoad, type EffectiveSandbox, type PolpoEventMap, type PolpoSettings, type Task,
 } from "@polpo-ai/core";
 import { computerDesktopSize, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
@@ -72,6 +80,7 @@ import { computerBusy, computerBusyMessage, isComputerBusy } from "../../sandbox
 import type { ComputerTakeoverService } from "../../core/computer-takeover.js";
 import type { ComputerImageInfo } from "../../sandbox/computer-images.js";
 import type { RemoteDriver } from "../../sandbox/remote-adapters.js";
+import { computerLoginBackups, computerLoginSources, loginHostOf, type LoginBackupInfo } from "../../sandbox/computer-logins.js";
 import {
   EXEC_DEFAULT_TIMEOUT_MS, EXEC_MAX_TIMEOUT_MS, capOutput, cleanDisk, parseCleanTargets, readDisk, type DiskCleanTarget,
 } from "../../sandbox/computer-disk.js";
@@ -203,7 +212,12 @@ type View = ComputerConfig & ComputerLive & {
   registryImage?: ComputerImageInfo;
   /** Remote computers with an egress: its mode, the failure policy in effect, the last state seen (active, blocked, direct-fallback, paused, off), the exit address. */
   egressStatus?: ComputerEgressSummary;
+  /** Remote computers: its sign-ins kept across a recreation (persistLogins) and the copy kept now. */
+  logins?: ComputerLoginsView;
 };
+
+/** GET /computers/:id/logins: whether its sign-ins are kept across a recreation, and the copy kept (never its contents). */
+export type ComputerLoginsView = { enabled: boolean } & Omit<LoginBackupInfo, "computerId">;
 
 function fail(c: Context, status: 400 | 403 | 404 | 409 | 500 | 502, error: string, code?: string) {
   return c.json({ ok: false, error, ...(code ? { code } : {}) }, status);
@@ -253,10 +267,21 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     const api = computer.kind === "daytona" ? (deps.settings()?.sandbox?.providers?.daytona?.api === "v2" ? "v2" : "v0") : undefined;
     const liveNow = await liveOf(computer, live, fresh);
     const egressStatus = computerEgressSummary(computer, deps.settings(), liveNow.status === "running");
+    const logins = loginsOf(computer);
     return {
       ...computer, ...liveNow, ...(computer.id === HOST_COMPUTER_ID ? { builtin: true } : {}),
       ...(api ? { providerApi: api } : {}), ...imageOf(computer), agents: users, concurrency, ...(egressStatus ? { egressStatus } : {}),
+      ...(logins ? { logins } : {}),
     } as View;
+  };
+
+  /** Its sign-ins kept across a recreation (remote computers). */
+  const loginsOf = (computer: ComputerConfig): ComputerLoginsView | undefined => {
+    if (!isRemoteComputer(computer)) return undefined;
+    let info: LoginBackupInfo | undefined;
+    try { info = computerLoginBackups(deps.manager().polpoDir).info(computer.id); } catch { info = undefined; }
+    const { computerId: _id, ...rest } = info ?? { computerId: computer.id };
+    return { enabled: computerPersistsLogins(computer), ...rest };
   };
 
   /** The sandbox to create/start a machine with, or an error response. */
@@ -406,6 +431,10 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     if (isRemoteComputer(next) && current.egressMode === "full" && (next.egressMode !== "full" || !next.egress)) {
       void deps.manager().whenRunning(next, (d) => tailnetEgress.tunnelDown(driverHost(d), id)).catch(() => undefined);
     }
+    // sign-ins no longer kept: the copy goes
+    if (computerPersistsLogins(current) && !computerPersistsLogins(next)) {
+      try { computerLoginBackups(deps.manager().polpoDir).remove(id); } catch { /* best effort */ }
+    }
     const egressChanged = current.egressMode !== next.egressMode || current.egressFailurePolicy !== next.egressFailurePolicy || current.egress !== next.egress;
     if (egressChanged) tailnetEgress.invalidate(id);
     // full mode (or a block / pause policy) on a running VM: applied now, not at the next check (a
@@ -514,6 +543,61 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
   app.post("/:id/restart", control("restart"));
   app.post("/:id/reset", control("reset"));
   app.post("/:id/recover", control("recover"));
+
+  // ── Sign-ins kept across a recreation (persistLogins) ───────────────
+
+  const remoteComputer = (c: Context): ComputerConfig | Response => {
+    const id = c.req.param("id")!;
+    const computer = find(id);
+    if (!computer) return fail(c, 404, `There is no computer "${id}"`, "NOT_FOUND");
+    if (!isRemoteComputer(computer)) return fail(c, 400, `"${id}" runs on this server: it is never recreated, its sign-ins stay where they are`, "VALIDATION_ERROR");
+    return computer;
+  };
+
+  app.get("/:id/logins", (c) => {
+    const computer = remoteComputer(c);
+    if (computer instanceof Response) return computer;
+    return c.json({ ok: true, data: loginsOf(computer) });
+  });
+
+  app.post("/:id/logins/backup", async (c) => {
+    const computer = remoteComputer(c);
+    if (computer instanceof Response) return computer;
+    if (!computerPersistsLogins(computer)) return fail(c, 409, `Computer "${computer.id}" does not keep its sign-ins (persistLogins is false): turn it on first`, "DISABLED");
+    const sources = computerLoginSources(computer) ?? { cliDirs: [], browserProfiles: true };
+    const manager = deps.manager();
+    const r = await manager.whenRunning(computer, (d) => computerLoginBackups(manager.polpoDir).backup(computer.id, loginHostOf(d), sources))
+      .catch((err) => ({ ok: false as const, error: (err as Error).message }));
+    if (!r) return fail(c, 409, `Computer "${computer.id}" is not running: start it to copy its sign-ins`, "NOT_RUNNING");
+    if (!r.ok) return fail(c, 502, r.error ?? "The sign-ins could not be copied", "BACKUP_FAILED");
+    manager.note(computer, "info", `Sign-ins copied (kept across a recreation)${deps.actor?.(c) ? ` by ${deps.actor(c)}` : ""}`);
+    return c.json({ ok: true, data: { ...loginsOf(computer), ...("empty" in r && r.empty ? { note: "Nothing signed in on it yet: nothing was copied" } : {}) } });
+  });
+
+  app.post("/:id/logins/restore", async (c) => {
+    const computer = remoteComputer(c);
+    if (computer instanceof Response) return computer;
+    const body = await c.req.json().catch(() => ({})) as { confirm?: unknown };
+    if (body.confirm !== true && c.req.query("confirm") !== "true") {
+      return fail(c, 400, `Putting back the sign-ins of computer "${computer.id}" overwrites its CLI accounts' and browser profiles' sign-in files with the copy: send { "confirm": true }`, "CONFIRM_REQUIRED");
+    }
+    const manager = deps.manager();
+    const store = computerLoginBackups(manager.polpoDir);
+    if (!store.has(computer.id)) return fail(c, 404, `No copy of the sign-ins of computer "${computer.id}" is kept`, "NOT_FOUND");
+    const r = await manager.whenRunning(computer, (d) => store.restore(computer.id, loginHostOf(d)))
+      .catch((err) => ({ restored: false, error: (err as Error).message }));
+    if (!r) return fail(c, 409, `Computer "${computer.id}" is not running: start it first (a machine recreated from its image gets its sign-ins back by itself)`, "NOT_RUNNING");
+    if (!r.restored) return fail(c, 502, r.error ?? "The sign-ins could not be put back", "RESTORE_FAILED");
+    manager.note(computer, "info", `Sign-ins put back from the copy${deps.actor?.(c) ? ` by ${deps.actor(c)}` : ""}`);
+    return c.json({ ok: true, data: loginsOf(computer) });
+  });
+
+  app.delete("/:id/logins", (c) => {
+    const computer = remoteComputer(c);
+    if (computer instanceof Response) return computer;
+    computerLoginBackups(deps.manager().polpoDir).remove(computer.id);
+    return c.json({ ok: true, data: loginsOf(computer) });
+  });
 
   // ── Live view and take control ────────────────────────────────────
 
