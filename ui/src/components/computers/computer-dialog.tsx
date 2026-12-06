@@ -238,6 +238,17 @@ export function ComputerDialog({
               </Field>
             </>
           )}
+          {kind !== "host" && (
+            <Field
+              label="Accessi conservati"
+              hint="Il server tiene una copia cifrata degli accessi degli account CLI (Claude Code, Codex) e dei profili del browser di questo computer, e la rimette da sola quando la macchina viene ricreata dall'immagine (Recupera, Reset). Spento: nessuna copia (quella tenuta viene cancellata)."
+            >
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={form.persistLogins} onChange={(e) => set("persistLogins", e.target.checked)} data-testid="computer-persist-logins" />
+                Conserva gli accessi se la macchina viene ricreata
+              </label>
+            </Field>
+          )}
           {!editing && kind !== "host" && (
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.start} onChange={(e) => set("start", e.target.checked)} />

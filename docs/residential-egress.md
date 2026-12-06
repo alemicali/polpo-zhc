@@ -251,7 +251,20 @@ a TUN device `polpo0` (198.18.0.1/15) with tun2socks v2.6.0 pointed at the tailn
 source must be the uplink's: rerouted packets would otherwise keep 198.18.0.1); ip rules that keep
 the main table for marked packets, DNS, the provider's control network (169.254.0.0/16 on Daytona,
 plus replies from its daemons' ports and E2B's envd), the uplink's subnet and loopback. `block`
-swaps table 77's default for `unreachable default` (it needs neither tun2socks nor the device).
+with the `cgroup` exemption keeps that route through `polpo0` (no tun2socks needed) and adds nft
+table `inet polpo_block`, which rejects whatever still leaves through the device (TCP reset, ICMP
+admin-prohibited otherwise: nothing goes out, connections fail at once); with the `uid` exemption
+(or a VM without `/dev/net/tun`) it swaps table 77's default for `unreachable default`. Why the
+difference: a TCP connect looks its route up **before its first packet exists**, with the socket's
+mark (0). The `cgroup` exemption marks *packets* in nft, so with `unreachable default` the cgroup's
+connects failed with "network is unreachable" before nft ever saw a packet: tailscaled could not
+reach its control plane (`fetch control key … dial tcp …`, `NeedsLogin`, `tailscale up` timing out)
+on every machine blocked before it had joined, e.g. a computer recreated by recover / reset with a
+`block` or `pause` policy (2026-12-06). It had worked only where tailscale joined before the block,
+and its long-lived connections survived. Through the device the lookup succeeds, the cgroup's
+packets are marked and routed again to the main table, and the rest is rejected. The `uid`
+exemption never had the problem: ip rule 107 (`uidrange`) is part of that lookup. A machine left
+with the older block (`tunnel.sh` v4) is blocked again the new way by the next check or start.
 While the tunnel or the block is installed, **rp_filter is off** (0) on `all`, `default`, the
 uplink and the device. The replies to the exempt traffic (tailscaled, DNS) arrive on the uplink
 unmarked, so their reverse-path lookup goes through table 77. In block mode that lookup hits
@@ -266,7 +279,11 @@ the tailnet could never come back). How it is exempt is chosen once per VM (`/tm
 - **`cgroup`** (Daytona v2: kernel 6.18, root) — tailscaled, the forwarder and tun2socks in a
   `net_cls` cgroup whose packets nft marks `0x77`. Used only when the classid really reaches the
   sockets: a UDP datagram sent from inside the cgroup must be counted by an nft `meta cgroup` rule,
-  and `/proc/config.gz`, when present, must have `CONFIG_NET_CLS_CGROUP`.
+  and `/proc/config.gz`, when present, must have `CONFIG_NET_CLS_CGROUP`. tailscaled joins the cgroup
+  itself before its exec (its first connections are already exempt), and `tunnel.sh exempt` puts
+  any helper found outside it back in (after a start, and before every `tailscale up`). A
+  tailscaled that has not joined is joined with the block in place: the block is never lowered for
+  everything to let it in.
 - **`uid`** (E2B: kernel 6.1 without `CONFIG_NET_CLS_CGROUP`; there the cgroup mounts but its classid
   never reaches a socket, and tailscaled was locked out of its own tailnet) — a system user
   `polpo-net` is created and runs tailscaled (userspace networking, as before); nft marks its packets

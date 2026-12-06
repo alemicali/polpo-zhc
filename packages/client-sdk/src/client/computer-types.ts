@@ -243,7 +243,32 @@ export interface ComputerSummary {
   egressFailurePolicy?: ComputerEgressFailurePolicy;
   /** Remote computers with an egress: mode, policy in effect, last state seen, exit address. */
   egressStatus?: ComputerEgressSummary;
+  /** Remote computers: false = its sign-ins are not kept across a recreation (absent: kept). */
+  persistLogins?: boolean;
+  /** Remote computers: its sign-ins kept across a recreation and the copy kept now. */
+  logins?: ComputerLogins;
   [key: string]: unknown;
+}
+
+/**
+ * GET /computers/:id/logins: a remote computer's sign-ins kept across a recreation (persistLogins):
+ * the encrypted copy of its CLI accounts' config directories and browser profiles' sign-in files the
+ * server keeps and puts back on a machine recreated from its image. Never the contents.
+ */
+export interface ComputerLogins {
+  enabled: boolean;
+  /** When the copy kept now was taken (absent: none yet). */
+  at?: string;
+  bytes?: number;
+  entries?: number;
+  /** "essential": IndexedDB / Session Storage left out to stay under the size cap. */
+  tier?: "full" | "essential";
+  sources?: string[];
+  profiles?: string[];
+  restoredAt?: string;
+  lastError?: string;
+  lastErrorAt?: string;
+  note?: string;
 }
 
 /** What goes out through a remote computer's egress proxy: only the browser, or all its traffic. */
@@ -301,5 +326,7 @@ export interface ComputerUpdate {
   egress?: string | null;
   egressMode?: ComputerEgressMode | null;
   egressFailurePolicy?: ComputerEgressFailurePolicy | null;
+  /** false: its sign-ins are not kept across a recreation (the copy kept is deleted); null: back to the default (kept). */
+  persistLogins?: boolean | null;
   [key: string]: unknown;
 }

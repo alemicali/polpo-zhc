@@ -1,6 +1,6 @@
 import type {
   ComputerControl, ComputerControlResult, ComputerDesktopView, ComputerDiskCleanResult, ComputerDiskCleanTarget, ComputerDiskReport, ComputerExecResult, ComputerTakeoverRequest,
-  ComputerSummary, ComputerUpdate, ComputerEgressStatus,
+  ComputerSummary, ComputerUpdate, ComputerEgressStatus, ComputerLogins,
 } from "./computer-types.js";
 import type { ComputerDirListing, ComputerFilePreview, ComputerInput, ComputerSshStatus, ComputerTerminalSession } from "./computer-operator-types.js";
 import type {
@@ -1378,6 +1378,28 @@ export class PolpoClient {
   /** Stop (or hibernate) a computer: refused while busy (COMPUTER_BUSY) unless force; answers at once with status "stopping". */
   stopComputer(id: string, o: { force?: boolean } = {}): Promise<ComputerControlResult> {
     return this.controlComputer(id, "stop", o);
+  }
+
+  // ── Computers: sign-ins kept across a recreation (persistLogins) ──
+
+  /** What the server keeps of a remote computer's sign-ins (never the contents). */
+  getComputerLogins(id: string): Promise<ComputerLogins> {
+    return this.get(`/computers/${encodeURIComponent(id)}/logins`);
+  }
+
+  /** Copy its sign-ins now (it must be running: PolpoApiError NOT_RUNNING; DISABLED when persistLogins is false). */
+  backupComputerLogins(id: string): Promise<ComputerLogins> {
+    return this.post(`/computers/${encodeURIComponent(id)}/logins/backup`, {});
+  }
+
+  /** Put the copy back on its running machine (overwrites those files). Needs confirm. */
+  restoreComputerLogins(id: string, _o: { confirm: true }): Promise<ComputerLogins> {
+    return this.post(`/computers/${encodeURIComponent(id)}/logins/restore`, { confirm: true });
+  }
+
+  /** Delete the copy (a machine recreated from its image then starts signed out). */
+  deleteComputerLogins(id: string): Promise<ComputerLogins> {
+    return this.del(`/computers/${encodeURIComponent(id)}/logins`);
   }
 
   // ── Computers: disk and commands, without SSH ──

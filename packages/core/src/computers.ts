@@ -144,6 +144,19 @@ export interface ComputerConfig {
    * an agent with several computers gets the least loaded one with a free slot (computer-capacity.ts).
    */
   maxConcurrentRuns?: number;
+  /**
+   * Keep its sign-ins across a recreation (remote computers; default on): the server keeps an
+   * encrypted copy of the CLI engine accounts' config directories bound to it and of its browser
+   * profiles' sign-in files, refreshed while it runs, and puts it back on every new machine made
+   * from its image (recover, reset, a VM lost at the provider). false: no copy is kept (an
+   * existing one is deleted) and a new machine starts signed out.
+   */
+  persistLogins?: boolean;
+}
+
+/** Whether a computer's sign-ins are kept across a recreation (remote computers, unless persistLogins is false). */
+export function computerPersistsLogins(c: Pick<ComputerConfig, "kind" | "persistLogins"> | undefined): boolean {
+  return isRemoteComputer(c) && c.persistLogins !== false;
 }
 
 /** settings.computers[].ssh: Tailscale SSH on a remote computer. */
@@ -406,6 +419,11 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
       throw new ComputerConfigError(`${where}.maxConcurrentRuns must be a whole number from 1 to ${MAX_COMPUTER_CONCURRENT_RUNS} (null: no cap)`);
     }
     out.maxConcurrentRuns = v;
+  }
+  if (r.persistLogins !== undefined && r.persistLogins !== null) {
+    if (typeof r.persistLogins !== "boolean") throw new ComputerConfigError(`${where}.persistLogins must be true or false (keep its sign-ins across a recreation; default true)`);
+    if (out.kind === "host") throw new ComputerConfigError(`${where}: a computer on this server ("host") is never recreated: persistLogins is for remote computers`);
+    if (r.persistLogins === false) out.persistLogins = false;
   }
   if (out.kind === "host" && out.desktop) throw new ComputerConfigError(`${where}: a computer on this server ("host") has no desktop of its own`);
   if (out.kind === "host" && (out.resources || out.volumes || out.lifecycle)) {

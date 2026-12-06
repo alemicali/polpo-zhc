@@ -43,6 +43,7 @@ Every agent has the implicit computer **`host`**: this server, with the sandbox 
 | `egressMode` | Remote computers with an `egress`: `"browser"` (default, only the browser) or `"full"` (all the machine's traffic through the proxy, transparently: TUN + tun2socks in its VM; tailscaled stays direct through a net_cls cgroup where the kernel supports it, e.g. Daytona v2, else as the system user `polpo-net`, e.g. E2B; with a `block` / `pause` policy the machine is blocked at every start, before anything runs on it) — see [The whole computer through the proxy](residential-egress.md#the-whole-computer-through-the-proxy-egressmode-full). |
 | `egressFailurePolicy` | Remote computers with an `egress`: while the proxy does not answer, `"block"` (nothing goes out), `"direct"` (out from the provider's address meanwhile) or `"pause"` (block, and its tasks are paused until it answers). Absent: `settings.egressFailurePolicy`, else `block` in full mode and `direct` in browser mode. |
 | `volumes` | Volumes attached to runs on the computer (names granted to the agent, as in the sandbox settings). |
+| `persistLogins` | Remote computers: keep its sign-ins across a recreation of its machine (default `true`; see [Sign-ins kept across a recreation](#sign-ins-kept-across-a-recreation)). `false`: no copy is kept (the one kept is deleted) and a machine recreated from its image starts signed out. |
 | `desktop` | Remote computers: `{ "size": "1600x900" }`, the size of its XFCE desktop (`WIDTHxHEIGHT`, 800x600 to 3840x2160; default `1280x800`) and of its agents' Chrome windows. A running display keeps its size until the machine starts again. Not for `host`. |
 | `maxConcurrentRuns` | The most task runs and live agent harness sessions at once on this computer, **across all its agents** (two agents sharing it share the cap). Whole number 1–100; absent (default): no cap, only each agent's `maxConcurrency`. See [Parallel runs: agent and computer caps](#parallel-runs-agent-and-computer-caps). |
 
@@ -346,12 +347,53 @@ integrity check and cannot be restored" (seen live). Retrying cannot help, so Po
   has none of this one's files, tools or sign-ins, and a task's computer is the person's choice.
 - **Recover** (Computers → the computer → **Recreate from image**, confirmed):
   `POST /computers/:id/recover { "confirm": true }` deletes its VMs and the broken snapshot and makes
-  a new machine from its image. **Lost**: its local disk (files, installed tools, sign-ins saved on
-  it) and its memory state (running programs). **Kept**: its volumes (they live outside the
-  machine), its settings and its other snapshots. The tasks paused because it broke are resumed
+  a new machine from its image. **Lost**: its local disk (files, installed tools) and its memory
+  state (running programs). **Kept**: its volumes (they live outside the machine), its settings and
+  its other snapshots; its CLI accounts' and browser profiles' sign-ins come back from the copy
+  Polpo keeps (below; unless `persistLogins` is false). The tasks paused because it broke are resumed
   (`resumedTasks` in the answer). 409 `NOT_BROKEN` for a computer that is not broken (Reset wipes a
   healthy one), 400 `CONFIRM_REQUIRED` without confirm. **Reset** also works (it deletes every
   snapshot).
+
+### Sign-ins kept across a recreation
+
+A recover or a reset recreates the machine from its image, which wipes its disk: the CLI engine
+accounts' sign-ins (Claude Code's `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME`, e.g.
+`~/.polpo-cli/claude/claude-max-01`) and the agents' browser profiles
+(`~/.polpo/browser-profiles/<agent>`, Chrome signed in to Instagram, Facebook…) went with it, and a
+person had to sign in again. With `persistLogins` (default on for remote computers) the server keeps
+a copy and puts it back:
+
+- **What**: the config directory of each CLI account bound to the computer (without `projects/`,
+  `sessions/`, `shell-snapshots/`, `todos/`, `statsig/`, logs, caches, plugins and files of 8 MB or
+  more), and each browser profile's sign-in files: `Local State`, and in `Default` / `Profile N`
+  `Cookies`, `Network/` (newer Chrome keeps its cookies there), `Login Data`, `Preferences`,
+  `Secure Preferences`, `Local Storage`, `Web Data`, `Extension Cookies`, `Accounts`; `IndexedDB` and
+  `Session Storage` too while the archive stays under the cap (dropped first when it does not).
+  Never caches. Chrome on these machines runs without a system keyring, so its cookies are encrypted
+  with Chrome's fixed key and a copy works on a new machine.
+- **Where**: `.polpo/computer-logins/<computer>.bin`, a gzipped tar encrypted with the vault's key
+  (AES-256-GCM: `POLPO_VAULT_KEY` or `~/.polpo/vault.key`), mode 0600; `<computer>.json` beside it
+  says when it was taken, its size and which folders and profiles it holds (never contents). Capped
+  at 64 MB compressed. Its contents are never logged or returned by the API.
+- **When it is taken** (by the server, only while the computer runs; never starts it): within a few
+  minutes of a CLI account on it being seen signed in (Settings → CLI accounts, its status) and of
+  an agent's run on it ending, before an idle stop / hibernation, and at least every 6 hours. A
+  machine with nothing signed in keeps the copy from before.
+- **When it is put back**: right after a new machine is made from the image (recover, reset, a VM
+  lost at the provider, a wake with no snapshot left), before the machine is handed to any run. The
+  computer's activity says so (or why it failed).
+- **Why not a volume**: volumes survive a recreation, but they are object-storage mounts granted per
+  agent and attached to runs, not the machine's home, and Chrome's SQLite databases on such a mount
+  are not safe.
+
+API: `GET /computers/:id/logins` (enabled, `at`, `bytes`, `entries`, `tier`, `sources`, `profiles`,
+`restoredAt`, `lastError`; also as `logins` on every remote computer), `POST
+/computers/:id/logins/backup` (copy now; 409 `NOT_RUNNING`, 409 `DISABLED`), `POST
+/computers/:id/logins/restore { "confirm": true }` (put the copy back on the running machine now),
+`DELETE /computers/:id/logins`. MCP and Polpo: `polpo_computer_logins` (`status`, `backup`,
+`restore`, `delete`) and `persistLogins` in `polpo_computer_save`. Dashboard: the computer's
+settings (Sign-ins kept across a recreation) and its overview.
 
 ### Inactive Daytona snapshots (v0)
 

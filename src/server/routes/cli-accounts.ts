@@ -35,6 +35,11 @@ export interface CliAccountRouteDeps {
   onComputer?: (computerId: string, command: string, timeoutMs: number) => Promise<{ exitCode: number; stdout: string; stderr: string } | undefined>;
   /** Commands on this server (tests inject one). */
   hostRunner?: CliCommandRunner;
+  /**
+   * An account on a remote computer was seen signed in (its status, after being signed out or
+   * unknown in this process): the computer's sign-ins are copied soon (computer-logins.ts).
+   */
+  onSignedIn?: (computerId: string, accountId: string) => void;
   /** The member signed in (instance sign-in), if any. */
   member: (c: { get(key: never): unknown }) => string | undefined;
   /** The instance has member sign-in. */
@@ -45,6 +50,16 @@ const err = (error: string, code = "VALIDATION_ERROR") => ({ ok: false as const,
 
 export function cliAccountRoutes(deps: CliAccountRouteDeps): Hono {
   const app = new Hono();
+  /** Each account's last sign-in seen in this process (a change to signed in is reported once). */
+  const seenSignedIn = new Map<string, boolean>();
+  const seen = <T extends { status?: { signedIn?: boolean } }>(a: CliAccount, report: T): T => {
+    const signedIn = report.status?.signedIn === true;
+    if (signedIn && seenSignedIn.get(a.id) !== true && a.computer && a.computer !== HOST_COMPUTER_ID) {
+      try { deps.onSignedIn?.(a.computer, a.id); } catch { /* never changes the answer */ }
+    }
+    if (report.status) seenSignedIn.set(a.id, signedIn);
+    return report;
+  };
   const current = (): CliSettings => {
     const raw = (deps.settings()?.harnesses as { cli?: unknown } | undefined)?.cli;
     try { return raw ? parseCliSettings(raw) : { accounts: [] }; } catch { return { accounts: [] }; }
@@ -79,7 +94,7 @@ export function cliAccountRoutes(deps: CliAccountRouteDeps): Hono {
     const accounts = await Promise.all(s.accounts.map(async (a) => {
       const ops = opsFor(a.computer);
       const report = withStatus
-        ? ("error" in ops ? { id: a.id, installed: false, error: ops.error } : await cliAccountReport(a, ops).catch((e) => ({ id: a.id, installed: false, error: (e as Error).message })))
+        ? ("error" in ops ? { id: a.id, installed: false, error: ops.error } : await cliAccountReport(a, ops).then((r) => seen(a, r)).catch((e) => ({ id: a.id, installed: false, error: (e as Error).message })))
         : undefined;
       const users = agents.filter((x) => { const e = agentCliEngine(x); return e?.cli === a.cli && (e.account === a.id || (!e.account && (x.defaultComputer || HOST_COMPUTER_ID) === a.computer)); }).map((x) => x.name);
       return { ...a, ...(report ? { report } : {}), agents: users, manageable: mayManage(c, a) };
@@ -152,7 +167,7 @@ export function cliAccountRoutes(deps: CliAccountRouteDeps): Hono {
     if (!a) return c.json(err("Unknown account", "NOT_FOUND"), 404);
     const ops = opsFor(a.computer);
     if ("error" in ops) return c.json(err(ops.error, "UNAVAILABLE"), 409);
-    try { return c.json({ ok: true, data: await cliAccountReport(a, ops) }); } catch (e) { return c.json(err((e as Error).message, "UNAVAILABLE"), 409); }
+    try { return c.json({ ok: true, data: seen(a, await cliAccountReport(a, ops)) }); } catch (e) { return c.json(err((e as Error).message, "UNAVAILABLE"), 409); }
   });
 
   app.post("/accounts/:id/logout", async (c) => {

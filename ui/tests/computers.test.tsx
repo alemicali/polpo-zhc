@@ -261,7 +261,12 @@ test("actions by status, labels, sort and search, form validation and body", () 
     .toEqual({ id: "nina", name: "Nina", kind: "daytona", snapshot: "polpo-runner-1", lifecycle: { idleStopMinutes: 15, autoArchiveDays: 7 }, start: true });
   // editing clears what was emptied
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina" }, true))
-    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, egressMode: null, egressFailurePolicy: null, maxConcurrentRuns: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+    .toEqual({ name: "Nina", snapshot: null, image: null, imageRef: null, egress: null, egressMode: null, egressFailurePolicy: null, maxConcurrentRuns: null, persistLogins: null, lifecycle: { idleStopMinutes: 15 }, network: null, resources: null, desktop: null });
+  // sign-ins kept across a recreation: on by default (only false is written; null on edit is back to the default)
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", persistLogins: false })).toMatchObject({ persistLogins: false });
+  expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", persistLogins: false }, true)).toMatchObject({ persistLogins: false });
+  expect(formFromComputer(nina({ persistLogins: false }))).toMatchObject({ persistLogins: false });
+  expect(formFromComputer(nina())).toMatchObject({ persistLogins: true });
   // the egress mode and failure policy go with a remote computer's egress (cleared without one)
   expect(computerInput({ ...EMPTY_COMPUTER_FORM, id: "nina", name: "Nina", egress: "home", egressMode: "full", egressFailurePolicy: "pause" }))
     .toMatchObject({ egress: "home", egressMode: "full", egressFailurePolicy: "pause" });

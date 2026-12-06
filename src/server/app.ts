@@ -94,6 +94,7 @@ import { harnessRoutes } from "./routes/harnesses.js";
 import { harnessSessionViews } from "../harness/control.js";
 import { forwardToRelay, HARNESS_RELAY_PATH } from "../harness/relay.js";
 import { computerManagerWithEvents, driverHost } from "../sandbox/computers.js";
+import { markComputerLoginsDirty } from "../sandbox/computer-logins.js";
 import { cliAccountRoutes } from "./routes/cli-accounts.js";
 import { subscriptionUsageRoutes } from "./routes/subscription-usage.js";
 import { attachUsageService, configureUsageHost, usageServiceFor } from "./usage-host.js";
@@ -2410,6 +2411,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       if (!computer) return undefined;
       return computerDeps.manager().whenRunning(computer, (d) => driverHost(d).exec(command, { timeoutMs }));
     },
+    // a sign-in on a remote computer: its sign-ins are copied soon (kept across a recreation)
+    onSignedIn: (computerId) => markComputerLoginsDirty(computerId),
     member: (c) => c.get("polpoUserEmail" as never) as string | undefined,
     instanceAuth: () => isInstanceAuthEnabled(),
   }));
