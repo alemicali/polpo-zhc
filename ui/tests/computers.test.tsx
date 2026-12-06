@@ -209,7 +209,7 @@ function Where() {
   const loc = useLocation();
   return <span data-testid="where">{loc.pathname}</span>;
 }
-async function render(path = "/computers") {
+async function render(path = "/computers?status=all") {
   await act(async () => root.render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -743,4 +743,33 @@ test("an unknown computer's page says so", async () => {
   installFetch();
   await render("/computers/ghost");
   expect(document.body.textContent).toContain('There is no computer "ghost"');
+});
+
+test("the page opens on the running computers; the summary counts statuses and shows resources as running / all", async () => {
+  installFetch();
+  server.computers = [
+    HOST,
+    nina({ resources: { cpus: 2, memoryMb: 8192, diskMb: 10240 } }),
+    box({ resources: { cpus: 4, memoryMb: 8192, diskMb: 30720 } }),
+    box({ id: "v2", name: "Vee", kind: "daytona", providerApi: "v2", status: "hibernated", resources: { cpus: 4, memoryMb: 4096 } }),
+  ];
+  await render("/computers");
+  // default filter: running (This server is running too)
+  expect($('[data-testid="computer-row-box"]')).not.toBeNull();
+  expect($('[data-testid="computer-row-nina"]')).toBeNull();
+  expect($('[data-testid="computer-row-v2"]')).toBeNull();
+  expect($('[data-testid="computers-count"]')!.textContent).toBe("2/4 computers");
+  // counters per status ("This server" left out) and the active one marked
+  expect($('[data-testid="computers-summary-all"]')!.textContent).toBe("3All");
+  expect($('[data-testid="computers-summary-running"]')!.getAttribute("aria-pressed")).toBe("true");
+  expect($('[data-testid="computers-summary-hibernated"]')!.textContent).toBe("1Hibernated");
+  // resources: running big, all machines small
+  expect($('[data-testid="computers-resources-machines"]')!.textContent).toContain("1 / 3");
+  expect($('[data-testid="computers-resources-cpus"]')!.textContent).toContain("4 / 10");
+  expect($('[data-testid="computers-resources-memory"]')!.textContent).toContain("8 GB / 20 GB");
+  expect($('[data-testid="computers-resources-disk"]')!.textContent).toMatch(/30 GB \/ 40 GB.*1 on the provider's default disk/);
+  // All shows every status
+  await click($<HTMLButtonElement>('[data-testid="computers-summary-all"]')!);
+  expect($('[data-testid="computer-row-nina"]')).not.toBeNull();
+  expect($('[data-testid="computers-count"]')!.textContent).toBe("4 computers");
 });
