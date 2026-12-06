@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_USAGE_RULES, evaluateUsageRules, mergeUsage, parseClaudeRateLimitEvent, parseClaudeResetTime, parseClaudeUsageOutput, parseCodexRateLimits,
-  parseSubscriptionUsageSettings, parseUsageAccountKey, parseUsageRules, reachedUsageRules, usageAtOrOver, usageHighest, usageResetAt, usageRulesFor,
+  parseSubscriptionUsageSettings, parseUsageAccountKey, parseUsageRules, reachedUsageRules, usageAsOfNow, usageAtOrOver, usageHighest, usageResetAt, usageRulesFor,
   UsageRuleError,
 } from "@polpo-ai/core";
 
@@ -123,5 +123,24 @@ describe("rules", () => {
     expect(usageAtOrOver(usage, "week", 95)).toBe(true);
     expect(usageAtOrOver(usage, "week", 97)).toBe(false);
     expect(usageResetAt({ windows: [{ id: "week", label: "w", usedPercent: 99, resetsAt: "2026-12-10T09:00:00.000Z" }] }, "any", 95)).toBe("2026-12-10T09:00:00.000Z");
+  });
+});
+
+describe("usageAsOfNow", () => {
+  const reading = { readAt: "2026-12-06T04:54:00.000Z", windows: [
+    { id: "five_hour", label: "Current session", usedPercent: 99, resetsAt: "2026-12-06T06:29:00.000Z" },
+    { id: "week", label: "Current week", usedPercent: 14, resetsAt: "2026-12-12T15:00:00.000Z" },
+  ] };
+  it("a window past its reset since the reading is at 0%; the others unchanged", () => {
+    const now = usageAsOfNow(reading, Date.parse("2026-12-06T08:12:00.000Z"));
+    expect(now.windows.find((w) => w.id === "five_hour")).toMatchObject({ usedPercent: 0 });
+    expect(now.windows.find((w) => w.id === "five_hour")!.resetsAt).toBeUndefined();
+    expect(now.windows.find((w) => w.id === "week")).toMatchObject({ usedPercent: 14 });
+    expect(usageAtOrOver(now, "any", 95)).toBe(false);
+  });
+  it("before the reset, or a reading taken after it, is left as it is", () => {
+    expect(usageAsOfNow(reading, Date.parse("2026-12-06T06:00:00.000Z"))).toBe(reading);
+    const fresh = { ...reading, readAt: "2026-12-06T07:00:00.000Z" };
+    expect(usageAsOfNow(fresh, Date.parse("2026-12-06T08:12:00.000Z"))).toBe(fresh);
   });
 });
