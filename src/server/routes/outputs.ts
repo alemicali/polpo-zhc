@@ -1,6 +1,7 @@
 /**
- * Task outputs storage (settings.outputs): where outputs live, the retry queue and the explicit
- * migration of existing outputs to the bucket (docs/outputs-storage.md).
+ * Task outputs storage (settings.outputs and the cascade instance → agent → mission → task): where
+ * outputs live, the retry queue, the runs holding restored files and the explicit migration of
+ * existing outputs to the bucket (docs/outputs-storage.md).
  *
  *   GET  /api/v1/outputs/storage          mode, bucket, queue (pending/failed moves), latest migration
  *   POST /api/v1/outputs/retry            retry the queued moves now (failed ones included)
@@ -24,12 +25,14 @@ const scanSchema = z.object({
   bucket: z.object({ id: z.string(), name: z.string() }).optional(),
   local: counts.openapi({ description: "On disk, movable now (folders of finished or unknown tasks)" }),
   inUse: counts.openapi({ description: "On disk, in folders of tasks still running: not moved" }),
+  keptLocal: counts.openapi({ description: "On disk, in folders whose effective storage (instance → agent → mission → task) is local: moved only with all: true" }),
   inBucket: z.object({ files: z.number(), bytes: z.number() }).openapi({ description: "Already moved (index)" }),
 }).openapi("OutputsScan");
 const migrationSchema = z.object({
   id: z.string(),
   state: z.enum(["running", "done", "failed", "cancelled"]),
   bucket: z.object({ id: z.string(), name: z.string() }),
+  all: z.boolean().openapi({ description: "true: every finished folder; false: only those whose effective storage is bucket" }),
   startedAt: z.string(), finishedAt: z.string().optional(),
   totalFiles: z.number(), totalBytes: z.number(), movedFiles: z.number(), movedBytes: z.number(),
   skippedFiles: z.number(), failedFiles: z.number(),
@@ -49,6 +52,7 @@ const statusSchema = z.object({
   }).optional(),
   bucket: z.object({ id: z.string(), name: z.string(), error: z.string().optional() }).optional(),
   queue: z.array(queueItemSchema).openapi({ description: "Finished tasks whose outputs are waiting to move (attempts > 0: failed, retried with a backoff; the files stay on this server)" }),
+  held: z.array(z.object({ taskId: z.string(), tops: z.array(z.string()) })).openapi({ description: "Runs holding files restored from the bucket for them (task id → output folders): not moved until the run ends" }),
   migration: migrationSchema.optional(),
 }).openapi("OutputsStatus");
 
@@ -92,7 +96,10 @@ export function outputsRoutes(deps: OutputsRouteDeps): OpenAPIHono {
   app.openapi(createRoute({
     method: "post", path: "/migrate", tags: ["Outputs"], summary: "Migrate existing outputs",
     description: "Move the outputs already on this server to the bucket of settings.outputs. `dryRun` (the default) only counts files and bytes. Otherwise the move starts in the background (poll GET /outputs/migrate): each file is streamed, verified (size and MD5), indexed, and only then deleted locally. Idempotent and resumable: run it again to move what is left. Folders of running tasks are skipped.",
-    request: { body: { content: { "application/json": { schema: z.object({ dryRun: z.boolean().optional().openapi({ description: "Default true: only count" }) }) } }, required: false } },
+    request: { body: { content: { "application/json": { schema: z.object({
+      dryRun: z.boolean().optional().openapi({ description: "Default true: only count" }),
+      all: z.boolean().optional().openapi({ description: "true: every finished folder, whatever its effective storage (e.g. to free the disk of old outputs); default: only the folders whose effective storage (instance → agent → mission → task) is bucket" }),
+    }) } }, required: false } },
     responses: {
       200: json(ok(scanSchema), "The dry run"),
       202: json(ok(migrationSchema), "The migration started (or the one already running)"),
@@ -103,8 +110,9 @@ export function outputsRoutes(deps: OutputsRouteDeps): OpenAPIHono {
     try {
       const s = need();
       const body = await c.req.json().catch(() => ({}));
-      if (body?.dryRun === false) return c.json({ ok: true as const, data: await s.startMigration() }, 202);
-      return c.json({ ok: true as const, data: await s.scan() }, 200);
+      const all = body?.all === true;
+      if (body?.dryRun === false) return c.json({ ok: true as const, data: await s.startMigration({ all }) }, 202);
+      return c.json({ ok: true as const, data: await s.scan({ all }) }, 200);
     } catch (err) { return fail(c, err); }
   }) as any);
 

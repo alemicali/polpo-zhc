@@ -428,11 +428,11 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       }).strict().nullable().optional()
         .describe("How much of the results of the tasks it depends on a task receives in its prompt (the rest is one task_result call away): replaces it; null: the defaults"),
       outputs: z.object({
-        storage: z.enum(["local", "bucket"]).describe("local (default): outputs stay on this server's disk; bucket: finished tasks' outputs move to the bucket (streamed, verified, then deleted locally)"),
-        bucket: z.string().min(1).optional().describe("The storage entry (id or slug) of an S3/R2 bucket with its keys set (Storage page); required for bucket"),
+        storage: z.enum(["local", "bucket"]).describe("The instance level of the outputs cascade (agents, missions and tasks override it with output_storage): local (default): outputs stay on this server's disk; bucket: finished tasks' outputs move to the bucket (streamed, verified, then deleted locally)"),
+        bucket: z.string().min(1).optional().describe("The storage entry (id or slug) of an S3/R2 bucket with its keys set (Storage page); required for bucket, and needed for any agent, mission or task that says bucket"),
         prefix: z.string().optional().describe("Key prefix, default polpo-outputs (keys: <prefix>/<instance>/<taskId>/<file>)"),
         instance: z.string().optional().describe("Instance segment of the keys (default: the project name)"),
-        keepLocalMinutes: z.number().min(0).optional().describe("Minutes a finished task's outputs stay on disk before they move (default 30)"),
+        keepLocalMinutes: z.number().min(0).optional().describe("Optional delay in minutes before a finished task's outputs move (default 0)"),
       }).strict().nullable().optional()
         .describe("Where task outputs live: replaces it; null: back to local. Existing outputs move only with polpo_outputs_migrate"),
       tailscale: z.object({

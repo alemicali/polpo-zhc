@@ -1,39 +1,53 @@
 /**
- * Task outputs on a bucket (settings.outputs.storage = "bucket"): the mover, the index of moved
- * files, the retry queue and the explicit migration of existing outputs.
+ * Task outputs on a bucket (settings.outputs and the outputs cascade): the mover, the index of
+ * moved files, the restore before runs, the retry queue and the explicit migration.
+ *
+ * Principle: the server always knows where a task's files are (disk, or the bucket through the
+ * index) and makes them available wherever they are needed.
  *
  * Layout on this server (unchanged): `<polpoDir>/output/<top>/…` where <top> is a task id (or
  * "chat", an external worker's task…). When a file is moved:
  *   1. it is streamed to the bucket (never read whole into memory) at
- *      `<entry prefix><settings prefix>/<instance>/<top>/<rel>`;
+ *      `<entry prefix><settings prefix>/<instance>/<top>/<rel>` — unless the index already has it
+ *      with the same MD5 (a file restored for a run and left unchanged): then nothing is uploaded;
  *   2. the object is verified (HEAD: same size, and the MD5 ETag when the store gives one);
  *   3. the location is written to the index `<polpoDir>/output-index/<top>.json` (before anything
  *      is deleted: a file is never without a copy that readers can find);
  *   4. the local file is removed (unless it changed meanwhile: then it stays and is moved later).
- * Readers keep using the original path: the files API asks `locate()` when the file is not on
- * disk and streams the object (or redirects to a short-lived signed URL).
  *
- * Automatic moves happen only in bucket mode, for tasks that finish while it is on, after
- * keepLocalMinutes and once the tasks depending on them are finished too. A failure (bucket
- * unreachable, keys wrong…) keeps the files on disk and is retried with a backoff; it is logged.
- * Existing outputs move only through the explicit migration (dry run first).
+ * When: a task that finishes (done, failed, cancelled) is queued when its effective storage (the
+ * cascade instance → agent → mission → task, decided again at move time) is "bucket"; it moves at
+ * the next pass (about a minute; settings.outputs.keepLocalMinutes adds an optional delay).
+ *
+ * Before every run of a task (first run, retry, continuation, fix: every spawn), its inputs are
+ * restored from the bucket to their original paths: its own previous outputs, the outputs of the
+ * tasks it depends on, and the registered outcome files of the other tasks of its mission (what
+ * task_result shows it). They are held while the run lasts, then queued again (unchanged files are
+ * not uploaded again). Restoring does not depend on the current setting: whatever is in the index
+ * is restored.
+ *
+ * Readers keep using the original path: the files API asks `locate()` when the file is not on disk
+ * and streams the object (or redirects to a short-lived signed URL). A failure (bucket unreachable,
+ * keys wrong…) keeps the files on disk and is retried with a backoff; it is logged. Existing
+ * outputs move only through the explicit migration (dry run first).
  */
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Transform, type Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import {
-  DEFAULT_OUTPUTS_KEEP_LOCAL_MINUTES, isTerminalTaskStatus, outputObjectKey, outputsInBucket,
-  type OutcomeStorageLocation, type OutputsSettings, type Task, type TaskOutcome,
+  DEFAULT_OUTPUTS_KEEP_LOCAL_MINUTES, isTerminalTaskStatus, outputObjectKey, outputsInBucket, resolveDependencies, resolveOutputStorage, taskReadScope,
+  type AgentConfig, type Mission, type OutcomeStorageLocation, type OutputsSettings, type ResolvedOutputStorage, type Task, type TaskOutcome,
 } from "@polpo-ai/core";
 
 /** The largest object a single PUT may write. */
 export const OUTPUT_MAX_OBJECT_BYTES = 5 * 1024 * 1024 * 1024;
 /** How often the mover looks at its queue. */
 const TICK_MS = 60_000;
-/** A dependent still running: look again in this long. */
-const DEPENDENTS_WAIT_MS = 5 * 60_000;
+/** A folder held by a running run, or a file that changed during its upload: look again in this long. */
+const HELD_WAIT_MS = 60_000;
 /** Retry backoff after a failure: 2, 4, 8… minutes, at most 6 hours. */
 const MAX_BACKOFF_MS = 6 * 3600_000;
 
@@ -42,6 +56,7 @@ export interface OutputObjectClient {
   put(key: string, body: { stream: Readable; length: number }, contentType?: string): Promise<{ etag?: string }>;
   head(key: string): Promise<{ size: number; etag?: string } | null>;
   get(key: string, range?: { start: number; end: number }): Promise<{ body: Readable; size: number; totalSize?: number }>;
+  delete(key: string): Promise<void>;
   presignGet(key: string, expiresSeconds: number): string;
 }
 
@@ -66,6 +81,9 @@ export interface OutputsStorageDeps {
     all(): Promise<Task[]>;
     updateOutcomes?(id: string, outcomes: TaskOutcome[]): Promise<unknown>;
   };
+  /** The mission and agent levels of the cascade. */
+  missions?: { get(id: string): Promise<Mission | undefined> };
+  agents?: { get(name: string): Promise<AgentConfig | undefined> };
   log?: (level: "info" | "warn" | "error", message: string) => void;
   now?: () => number;
 }
@@ -91,17 +109,29 @@ export interface QueueItem {
   /** The output folder (a task id). */
   top: string;
   enqueuedAt: string;
-  /** Not before (keepLocalMinutes after the task finished, or the next retry). */
+  /** Not before (the optional keepLocalMinutes delay, a held folder, or the next retry). */
   readyAt: string;
   attempts: number;
   lastError?: string;
+  /** Files restored for a run: they go back to the bucket whatever the folder's setting now. */
+  restored?: boolean;
 }
 
 export interface MoveResult {
   moved: number;
   movedBytes: number;
+  /** Of `moved`: already in the bucket with the same MD5 (a restored file left unchanged), not uploaded again. */
+  reused: number;
   /** Files that stay on disk on purpose (too large, changed while uploading). */
   skipped: Array<{ path: string; reason: string }>;
+  failed: Array<{ path: string; error: string }>;
+}
+
+export interface RestoreResult {
+  restored: number;
+  restoredBytes: number;
+  /** Output folders whose files were made available for the run. */
+  tops: string[];
   failed: Array<{ path: string; error: string }>;
 }
 
@@ -112,6 +142,8 @@ export interface OutputsScan {
   local: { dirs: number; files: number; bytes: number };
   /** On disk, in folders of tasks still running (not moved). */
   inUse: { dirs: number; files: number; bytes: number };
+  /** On disk, in folders whose effective storage is "local" (moved only by a migration with all: true). */
+  keptLocal: { dirs: number; files: number; bytes: number };
   /** Already in a bucket (index). */
   inBucket: { files: number; bytes: number };
 }
@@ -122,6 +154,8 @@ export interface OutputsMigration {
   id: string;
   state: MigrationState;
   bucket: { id: string; name: string };
+  /** true: every finished folder, whatever its effective storage; false: only those whose storage is "bucket". */
+  all: boolean;
   startedAt: string;
   finishedAt?: string;
   totalFiles: number;
@@ -138,27 +172,41 @@ export interface OutputsMigration {
 }
 
 export interface OutputsStatus {
+  /** The instance level of the cascade. */
   storage: "local" | "bucket";
   settings?: OutputsSettings;
   bucket?: { id: string; name: string; error?: string };
   queue: QueueItem[];
+  /** Runs holding restored files (task id → output folders). */
+  held: Array<{ taskId: string; tops: string[] }>;
   migration?: OutputsMigration;
+}
+
+/** Thrown for a moved file the files API cannot rename or move (it is only in the bucket). */
+export class MovedOutputError extends Error {
+  readonly status = 409;
 }
 
 const INDEX_DIR = "output-index";
 const QUEUE_FILE = "outputs-queue.json";
 const MIGRATION_FILE = "outputs-migration.json";
 
+const zeroCounts = () => ({ dirs: 0, files: 0, bytes: 0 });
+
 export class OutputsStorage {
   private readonly now: () => number;
   private readonly indexCache = new Map<string, { mtimeMs: number; index: OutputIndex }>();
   /** Every move goes through this chain: one upload at a time (memory, bandwidth). */
   private chain: Promise<unknown> = Promise.resolve();
+  /** Index changes one folder at a time. */
+  private indexOps = new Map<string, Promise<unknown>>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private ticking = false;
   private queueOps: Promise<unknown> = Promise.resolve();
   private migration: OutputsMigration | undefined;
   private cancelMigration = false;
+  /** Runs holding restored folders: task id → folders. */
+  private readonly held = new Map<string, Set<string>>();
 
   constructor(private readonly deps: OutputsStorageDeps) {
     this.now = deps.now ?? Date.now;
@@ -179,6 +227,27 @@ export class OutputsStorage {
     return { top: parts[0]!, rel: parts.slice(1).join("/") };
   }
 
+  private validTop(top: string): boolean {
+    return !!top && !top.includes("/") && !top.includes(sep) && top !== "." && top !== "..";
+  }
+
+  // ── The cascade ─────────────────────────────────────────────────────
+
+  /** Where a task's outputs go (instance → agent → mission → task) and which level decided. */
+  async effectiveFor(task: Pick<Task, "assignTo" | "missionId" | "outputStorage">): Promise<ResolvedOutputStorage> {
+    const [agent, mission] = await Promise.all([
+      task.assignTo ? this.deps.agents?.get(task.assignTo).catch(() => undefined) : undefined,
+      task.missionId ? this.deps.missions?.get(task.missionId).catch(() => undefined) : undefined,
+    ]);
+    return resolveOutputStorage({ instance: this.deps.settings(), agent: agent?.outputStorage, mission: mission?.outputStorage, task: task.outputStorage });
+  }
+
+  /** An output folder's storage: its task's, or the instance's for a folder that is no task (chat, deleted tasks). */
+  private async effectiveForTop(top: string): Promise<ResolvedOutputStorage> {
+    const task = await this.deps.tasks?.get(top).catch(() => undefined);
+    return task ? this.effectiveFor(task) : resolveOutputStorage({ instance: this.deps.settings() });
+  }
+
   // ── Index ───────────────────────────────────────────────────────────
 
   private async readIndex(top: string): Promise<OutputIndex> {
@@ -197,13 +266,26 @@ export class OutputsStorage {
     }
   }
 
-  private async writeIndex(top: string, index: OutputIndex): Promise<void> {
-    await mkdir(this.indexDir(), { recursive: true });
-    const file = this.indexFile(top);
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(index, null, 1));
-    await rename(tmp, file);
-    this.indexCache.delete(top);
+  /** Change a folder's index (one change at a time per folder). */
+  private changeIndex(top: string, change: (index: OutputIndex) => void): Promise<void> {
+    const previous = this.indexOps.get(top) ?? Promise.resolve();
+    const run = previous.then(async () => {
+      const current = await this.readIndex(top);
+      const index: OutputIndex = { version: 1, files: { ...current.files } };
+      change(index);
+      await mkdir(this.indexDir(), { recursive: true });
+      const file = this.indexFile(top);
+      if (Object.keys(index.files).length === 0) {
+        await rm(file, { force: true });
+      } else {
+        const tmp = `${file}.${process.pid}.tmp`;
+        await writeFile(tmp, JSON.stringify(index, null, 1));
+        await rename(tmp, file);
+      }
+      this.indexCache.delete(top);
+    });
+    this.indexOps.set(top, run.catch(() => undefined));
+    return run;
   }
 
   /** Where an output file that is no longer on disk lives, or null (not an output, or never moved). */
@@ -234,11 +316,6 @@ export class OutputsStorage {
     return [...out.values()];
   }
 
-  /** Is this folder (inside the output directory) only in the bucket now? */
-  async isMovedDir(absDir: string): Promise<boolean> {
-    return (await this.listMoved(absDir)).length > 0;
-  }
-
   /** A moved file's content (optionally a byte range, end inclusive). */
   async open(file: LocatedOutput, range?: { start: number; end: number }): Promise<{ body: Readable; size: number }> {
     const bucket = await this.deps.bucket(file.bucket);
@@ -250,6 +327,36 @@ export class OutputsStorage {
   async signedUrl(file: LocatedOutput, expiresSeconds = 300): Promise<string> {
     const bucket = await this.deps.bucket(file.bucket);
     return bucket.client.presignGet(file.key, expiresSeconds);
+  }
+
+  /**
+   * The files API deletes, renames or moves a path: the index entries at or under it are dropped
+   * and their objects deleted first, so the index never points at a file that is not that path's
+   * any more. Throws (and changes nothing) when an object cannot be deleted. Returns how many.
+   */
+  async forget(absPath: string): Promise<number> {
+    const abs = resolve(absPath);
+    const r = relative(this.outputRoot(), abs);
+    if (r.startsWith("..") || isAbsolute(r)) return 0;
+    const parts = r ? r.split(sep).filter(Boolean) : [];
+    const tops = parts.length ? [parts[0]!] : (await readdir(this.indexDir()).catch(() => [] as string[])).filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -5));
+    let count = 0;
+    for (const top of tops) {
+      const prefix = parts.slice(1).join("/");
+      const index = await this.readIndex(top);
+      const hits = Object.entries(index.files).filter(([rel]) => !prefix || rel === prefix || rel.startsWith(`${prefix}/`));
+      if (!hits.length) continue;
+      for (const [, entry] of hits) await (await this.deps.bucket(entry.bucket)).client.delete(entry.key);
+      await this.changeIndex(top, (i) => { for (const [rel] of hits) delete i.files[rel]; });
+      count += hits.length;
+    }
+    return count;
+  }
+
+  /** Refuse to rename or move a path whose files are only in the bucket (MovedOutputError). */
+  async assertRenamable(absPath: string): Promise<void> {
+    const file = await this.locate(absPath);
+    if (file) throw new MovedOutputError(`${absPath} is in the bucket (task outputs), not on this server: it cannot be renamed or moved. Download it, or delete it.`);
   }
 
   // ── Moving ──────────────────────────────────────────────────────────
@@ -270,7 +377,7 @@ export class OutputsStorage {
       for (const e of entries) {
         const full = join(d, e.name);
         if (e.isDirectory()) await visit(full, depth + 1);
-        else if (e.isFile()) {
+        else if (e.isFile() && !e.name.endsWith(".polpo-restore")) {
           const s = await stat(full).catch(() => null);
           if (s) out.push({ path: full, size: s.size });
         }
@@ -280,65 +387,95 @@ export class OutputsStorage {
     return out;
   }
 
-  /** The bucket the settings name, or an error message. */
+  /** The instance's bucket (settings.outputs.bucket), whatever the instance level says. */
   private async target(): Promise<{ settings: OutputsSettings & { bucket: string }; bucket: OutputBucket }> {
     const settings = this.deps.settings();
-    if (!outputsInBucket(settings)) throw new Error('Task outputs are kept on this server: set settings.outputs.storage to "bucket" and choose a bucket first');
-    return { settings, bucket: await this.deps.bucket(settings.bucket) };
+    if (!settings?.bucket) throw new Error("No bucket for task outputs: choose one in settings.outputs.bucket (Settings → Outputs) first");
+    return { settings: settings as OutputsSettings & { bucket: string }, bucket: await this.deps.bucket(settings.bucket) };
+  }
+
+  private async md5Of(absPath: string): Promise<string> {
+    const md5 = createHash("md5");
+    for await (const chunk of createReadStream(absPath)) md5.update(chunk as Buffer);
+    return md5.digest("hex");
+  }
+
+  /** The object is there with this size, and this MD5 when its ETag is one. */
+  private async verify(client: OutputObjectClient, key: string, size: number, md5: string, putEtag?: string): Promise<void> {
+    const head = await client.head(key);
+    if (!head) throw new Error(`the object ${key} is not in the bucket`);
+    if (head.size !== size) throw new Error(`the object ${key} has ${head.size} bytes, the file ${size}`);
+    const etag = (head.etag ?? putEtag ?? "").toLowerCase();
+    if (/^[0-9a-f]{32}$/.test(etag) && etag !== md5) throw new Error(`the object ${key} does not match the file (MD5 ${etag} ≠ ${md5})`);
   }
 
   /**
-   * Move one file to the bucket: stream, verify, index, then remove the local copy. Throws when the
-   * upload or the verification fails (the local file stays).
+   * Move one file to the bucket: stream (or reuse the indexed object when the MD5 is the same),
+   * verify, index, then remove the local copy. Throws when the upload or the verification fails
+   * (the local file stays).
    */
-  private async moveFile(absPath: string, target: { settings: OutputsSettings; bucket: OutputBucket }): Promise<"moved" | { skipped: string }> {
+  private async moveFile(absPath: string, target: { settings: OutputsSettings; bucket: OutputBucket }): Promise<"moved" | "reused" | { skipped: string }> {
     const where = this.relOf(absPath);
     if (!where) return { skipped: "not inside the output directory" };
     const before = await stat(absPath);
     if (!before.isFile()) return { skipped: "not a file" };
     if (before.size > OUTPUT_MAX_OBJECT_BYTES) return { skipped: "larger than 5 GB: kept on this server" };
-    const instance = target.settings.instance ?? this.deps.instance();
-    const key = `${target.bucket.root}${outputObjectKey(target.settings, instance, `${where.top}/${where.rel}`)}`;
 
-    const md5 = createHash("md5");
-    const hashing = new Transform({ transform(chunk, _enc, cb) { md5.update(chunk as Buffer); cb(null, chunk); } });
-    const source = createReadStream(absPath);
-    source.on("error", (err) => hashing.destroy(err));
-    const put = await target.bucket.client.put(key, { stream: source.pipe(hashing), length: before.size }, contentTypeOf(absPath));
-    const digest = md5.digest("hex");
-
-    // verified: the object is there with the same size, and the same MD5 when the ETag is one
-    const head = await target.bucket.client.head(key);
-    if (!head) throw new Error(`the object ${key} is not in the bucket after the upload`);
-    if (head.size !== before.size) throw new Error(`the object ${key} has ${head.size} bytes, the file ${before.size}`);
-    const etag = (head.etag ?? put.etag ?? "").toLowerCase();
-    if (/^[0-9a-f]{32}$/.test(etag) && etag !== digest) throw new Error(`the object ${key} does not match the file (MD5 ${etag} ≠ ${digest})`);
+    // restored for a run and left unchanged: the object is already there, nothing to upload
+    const known = (await this.readIndex(where.top)).files[where.rel];
+    let entry: IndexedOutput | undefined;
+    let outcome: "moved" | "reused" = "moved";
+    if (known?.md5 && known.size === before.size) {
+      const md5 = await this.md5Of(absPath);
+      if (md5 === known.md5) {
+        const bucket = known.bucket === target.bucket.id ? target.bucket : await this.deps.bucket(known.bucket);
+        await this.verify(bucket.client, known.key, before.size, md5);
+        entry = known;
+        outcome = "reused";
+      }
+    }
+    if (!entry) {
+      const instance = target.settings.instance ?? this.deps.instance();
+      const key = `${target.bucket.root}${outputObjectKey(target.settings, instance, `${where.top}/${where.rel}`)}`;
+      const md5 = createHash("md5");
+      const hashing = new Transform({ transform(chunk, _enc, cb) { md5.update(chunk as Buffer); cb(null, chunk); } });
+      const source = createReadStream(absPath);
+      source.on("error", (err) => hashing.destroy(err));
+      const put = await target.bucket.client.put(key, { stream: source.pipe(hashing), length: before.size }, contentTypeOf(absPath));
+      const digest = md5.digest("hex");
+      await this.verify(target.bucket.client, key, before.size, digest, put.etag);
+      entry = { bucket: target.bucket.id, key, size: before.size, md5: digest, movedAt: new Date(this.now()).toISOString() };
+    }
 
     // changed while it was uploading (an agent still writing): it stays, moved another time
     const after = await stat(absPath).catch(() => null);
     if (!after || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return { skipped: "changed during the upload: kept, moved later" };
 
-    const index = await this.readIndex(where.top);
-    index.files[where.rel] = { bucket: target.bucket.id, key, size: before.size, md5: digest, movedAt: new Date(this.now()).toISOString() };
-    await this.writeIndex(where.top, index);
+    if (outcome === "moved") {
+      const fresh = entry;
+      await this.changeIndex(where.top, (index) => { index.files[where.rel] = fresh; });
+    }
     await unlink(absPath);
-    return "moved";
+    return outcome;
   }
 
-  /** Move every file of an output folder (a task's) to the bucket. */
-  async moveDir(top: string, opts: { onFile?: (path: string, size: number, outcome: "moved" | "skipped" | "failed") => void; shouldStop?: () => boolean } = {}): Promise<MoveResult> {
-    if (!top || top.includes("/") || top.includes(sep) || top === "." || top === "..") throw new Error(`Invalid output folder "${top}"`);
+  /** Move the files of an output folder (a task's) to the bucket: all of them, or only those the index knows (restored ones). */
+  async moveDir(top: string, opts: { onlyIndexed?: boolean; onFile?: (path: string, size: number, outcome: "moved" | "skipped" | "failed") => void; shouldStop?: () => boolean } = {}): Promise<MoveResult> {
+    if (!this.validTop(top)) throw new Error(`Invalid output folder "${top}"`);
     return this.serialize(async () => {
       const target = await this.target();
-      const result: MoveResult = { moved: 0, movedBytes: 0, skipped: [], failed: [] };
+      const result: MoveResult = { moved: 0, movedBytes: 0, reused: 0, skipped: [], failed: [] };
       const moved = new Map<string, OutcomeStorageLocation>();
+      const indexed = opts.onlyIndexed ? (await this.readIndex(top)).files : undefined;
       for (const file of await this.walk(join(this.outputRoot(), top))) {
         if (opts.shouldStop?.()) break;
+        if (indexed && !indexed[this.relOf(file.path)?.rel ?? ""]) continue;
         try {
           const outcome = await this.moveFile(file.path, target);
-          if (outcome === "moved") {
+          if (outcome === "moved" || outcome === "reused") {
             result.moved++;
             result.movedBytes += file.size;
+            if (outcome === "reused") result.reused++;
             const entry = await this.locate(file.path);
             if (entry) moved.set(resolve(file.path), { kind: "bucket", bucket: entry.bucket, key: entry.key, movedAt: entry.movedAt });
             opts.onFile?.(file.path, file.size, "moved");
@@ -366,7 +503,7 @@ export class OutputsStorage {
       let changed = false;
       const outcomes = task.outcomes.map((o) => {
         const location = o.path ? moved.get(resolve(o.path)) : undefined;
-        if (!location) return o;
+        if (!location || (o.storage?.key === location.key && o.storage?.bucket === location.bucket)) return o;
         changed = true;
         return { ...o, storage: location };
       });
@@ -376,7 +513,98 @@ export class OutputsStorage {
     }
   }
 
-  // ── Automatic moves (bucket mode) ───────────────────────────────────
+  // ── Restore before runs ─────────────────────────────────────────────
+
+  /** Download a moved file to its original path (verified, through a temporary file). */
+  private async restoreFile(absPath: string, entry: IndexedOutput): Promise<void> {
+    const bucket = await this.deps.bucket(entry.bucket);
+    const { body } = await bucket.client.get(entry.key);
+    await mkdir(dirname(absPath), { recursive: true });
+    const tmp = `${absPath}.${process.pid}.polpo-restore`;
+    const md5 = createHash("md5");
+    let size = 0;
+    const hashing = new Transform({ transform(chunk, _enc, cb) { md5.update(chunk as Buffer); size += (chunk as Buffer).length; cb(null, chunk); } });
+    try {
+      await pipeline(body, hashing, createWriteStream(tmp));
+      const digest = md5.digest("hex");
+      if (size !== entry.size) throw new Error(`got ${size} bytes of ${entry.key}, expected ${entry.size}`);
+      if (entry.md5 && digest !== entry.md5) throw new Error(`${entry.key} does not match its index (MD5 ${digest} ≠ ${entry.md5})`);
+      await rename(tmp, absPath);
+    } catch (err) {
+      await rm(tmp, { force: true });
+      throw err;
+    }
+  }
+
+  /** Restore an output folder's moved files (all, or only these relative paths) that are not on disk. */
+  private async restoreTop(top: string, only: Set<string> | undefined, result: RestoreResult): Promise<boolean> {
+    const index = await this.readIndex(top);
+    let touched = false;
+    for (const [rel, entry] of Object.entries(index.files)) {
+      if (only && !only.has(rel)) continue;
+      touched = true;
+      const absPath = join(this.outputRoot(), top, ...rel.split("/"));
+      if (await stat(absPath).catch(() => null)) continue;
+      try {
+        await this.restoreFile(absPath, entry);
+        result.restored++;
+        result.restoredBytes += entry.size;
+      } catch (err) {
+        result.failed.push({ path: absPath, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    return touched;
+  }
+
+  /**
+   * Before a run of a task (every spawn: first run, retry, continuation, fix): its inputs back on
+   * disk at their original paths — its own previous outputs, the outputs of the tasks it depends
+   * on, the registered outcome files of the other tasks of its mission. The folders are held (not
+   * moved) until releaseRun(taskId). Whatever the current setting: the index decides.
+   */
+  async restoreForRun(taskId: string): Promise<RestoreResult> {
+    const result: RestoreResult = { restored: 0, restoredBytes: 0, tops: [], failed: [] };
+    if (!this.validTop(taskId)) return result;
+    const tasks = this.deps.tasks;
+    const task = await tasks?.get(taskId).catch(() => undefined);
+    const all = task && tasks ? await tasks.all().catch(() => [] as Task[]) : [];
+    // whole folders: the task's own and its dependencies'; outcome files only: the rest of its mission
+    const whole = new Set<string>([taskId, ...(task ? resolveDependencies(task, all).tasks.map((t) => t.id) : [])]);
+    const partial = new Map<string, Set<string>>();
+    for (const other of task ? taskReadScope(task, all) : []) {
+      if (whole.has(other.id)) continue;
+      const rels = new Set((other.outcomes ?? []).map((o) => (o.path ? this.relOf(o.path) : undefined)).filter((w) => w?.top === other.id).map((w) => w!.rel));
+      if (rels.size) partial.set(other.id, rels);
+    }
+    const held = this.held.get(taskId) ?? new Set<string>();
+    this.held.set(taskId, held);
+    for (const top of whole) if (await this.restoreTop(top, undefined, result)) held.add(top);
+    for (const [top, rels] of partial) if (await this.restoreTop(top, rels, result)) held.add(top);
+    result.tops = [...held];
+    if (result.restored) this.deps.log?.("info", `[outputs] task ${taskId}: ${result.restored} file(s), ${formatBytes(result.restoredBytes)} restored from the bucket for its run`);
+    if (result.failed.length) this.deps.log?.("warn", `[outputs] task ${taskId}: ${result.failed.length} file(s) could not be restored from the bucket: ${result.failed[0]!.error}`);
+    if (!held.size) this.held.delete(taskId);
+    return result;
+  }
+
+  /** The run of a task ended: the folders restored for it go back to the queue (unchanged files are not uploaded again). */
+  async releaseRun(taskId: string): Promise<void> {
+    const tops = this.held.get(taskId);
+    if (!tops) return;
+    this.held.delete(taskId);
+    for (const top of tops) {
+      // its own folder: moved when the task finishes (queued by the transition)
+      if (top === taskId) continue;
+      await this.enqueueTop(top, { restored: true });
+    }
+  }
+
+  private isHeld(top: string): boolean {
+    for (const tops of this.held.values()) if (tops.has(top)) return true;
+    return false;
+  }
+
+  // ── Automatic moves ─────────────────────────────────────────────────
 
   private queueFile(): string { return join(this.deps.polpoDir(), QUEUE_FILE); }
 
@@ -396,23 +624,41 @@ export class OutputsStorage {
     await rename(tmp, this.queueFile());
   }
 
-  /** A task finished: its outputs move after keepLocalMinutes (bucket mode only; a no-op otherwise). */
-  async enqueue(taskId: string): Promise<boolean> {
-    const settings = this.deps.settings();
-    if (!outputsInBucket(settings) || !taskId || taskId.includes("/") || taskId.includes(sep)) return false;
-    const keepMs = (settings.keepLocalMinutes ?? DEFAULT_OUTPUTS_KEEP_LOCAL_MINUTES) * 60_000;
+  /** Queue file changes one at a time (a task finishing while the mover updates it). */
+  private withQueue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queueOps.then(fn, fn);
+    this.queueOps = run.catch(() => undefined);
+    return run;
+  }
+
+  private async enqueueTop(top: string, opts: { restored?: boolean } = {}): Promise<void> {
+    const keepMs = (this.deps.settings()?.keepLocalMinutes ?? DEFAULT_OUTPUTS_KEEP_LOCAL_MINUTES) * 60_000;
     await this.withQueue(async () => {
-      const items = (await this.queue()).filter((i) => i.top !== taskId);
+      const items = await this.queue();
+      const existing = items.find((i) => i.top === top);
       const now = this.now();
-      items.push({ top: taskId, enqueuedAt: new Date(now).toISOString(), readyAt: new Date(now + keepMs).toISOString(), attempts: 0 });
-      await this.saveQueue(items);
+      const item: QueueItem = {
+        top, enqueuedAt: new Date(now).toISOString(), readyAt: new Date(now + (opts.restored ? 0 : keepMs)).toISOString(), attempts: 0,
+        ...(opts.restored || existing?.restored ? { restored: true } : {}),
+      };
+      await this.saveQueue([...items.filter((i) => i.top !== top), item]);
     });
+  }
+
+  /**
+   * A task finished: queued when its effective storage (the cascade) is "bucket" (a no-op
+   * otherwise). The decision is taken again when the files move.
+   */
+  async enqueue(taskId: string): Promise<boolean> {
+    if (!this.validTop(taskId)) return false;
+    if ((await this.effectiveForTop(taskId)).storage !== "bucket") return false;
+    await this.enqueueTop(taskId);
     return true;
   }
 
   /** Work through the queue once: the items that are due. */
   async tick(): Promise<void> {
-    if (this.ticking || !outputsInBucket(this.deps.settings())) return;
+    if (this.ticking || !this.deps.settings()?.bucket) return;
     this.ticking = true;
     try {
       const now = this.now();
@@ -434,13 +680,6 @@ export class OutputsStorage {
     await this.tick();
   }
 
-  /** Queue file changes one at a time (a task finishing while the mover updates it). */
-  private withQueue<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.queueOps.then(fn, fn);
-    this.queueOps = run.catch(() => undefined);
-    return run;
-  }
-
   private update(top: string, change: (item: QueueItem) => QueueItem | undefined): Promise<void> {
     return this.withQueue(async () => {
       const next: QueueItem[] = [];
@@ -454,31 +693,31 @@ export class OutputsStorage {
   }
 
   private async process(item: QueueItem): Promise<void> {
-    const tasks = this.deps.tasks;
-    if (tasks) {
-      const task = await tasks.get(item.top).catch(() => undefined);
-      // running again (retry, continue): moved when it finishes next
-      if (task && !isTerminalTaskStatus(task.status)) { await this.update(item.top, () => undefined); return; }
-      // the tasks reading its outputs are not finished yet: later
-      if (task) {
-        const dependents = (await tasks.all().catch(() => [] as Task[])).filter((t) => t.dependsOn?.includes(task.id) && !isTerminalTaskStatus(t.status));
-        if (dependents.length) {
-          await this.update(item.top, (i) => ({ ...i, readyAt: new Date(this.now() + DEPENDENTS_WAIT_MS).toISOString() }));
-          return;
-        }
-      }
+    // a run is using these files (restored for it): after it ends
+    if (this.isHeld(item.top)) {
+      await this.update(item.top, (i) => ({ ...i, readyAt: new Date(this.now() + HELD_WAIT_MS).toISOString() }));
+      return;
     }
+    const task = await this.deps.tasks?.get(item.top).catch(() => undefined);
+    // running again (retry, continue): moved when it finishes next
+    if (task && !isTerminalTaskStatus(task.status)) { await this.update(item.top, () => undefined); return; }
+    // the decision is taken now: the cascade as it is at move time
+    const effective = task ? await this.effectiveFor(task) : await this.effectiveForTop(item.top);
+    if (effective.storage !== "bucket" && !item.restored) { await this.update(item.top, () => undefined); return; }
     let result: MoveResult;
     try {
-      result = await this.moveDir(item.top);
+      // restored files go back whatever the setting; the rest of the folder only in bucket storage
+      result = await this.moveDir(item.top, { onlyIndexed: effective.storage !== "bucket" });
     } catch (err) {
-      result = { moved: 0, movedBytes: 0, skipped: [], failed: [{ path: join(this.outputRoot(), item.top), error: err instanceof Error ? err.message : String(err) }] };
+      result = { moved: 0, movedBytes: 0, reused: 0, skipped: [], failed: [{ path: join(this.outputRoot(), item.top), error: err instanceof Error ? err.message : String(err) }] };
     }
     if (!result.failed.length) {
-      if (result.moved) this.deps.log?.("info", `[outputs] task ${item.top}: ${result.moved} file(s), ${formatBytes(result.movedBytes)} moved to the bucket`);
+      if (result.moved) {
+        this.deps.log?.("info", `[outputs] task ${item.top}: ${result.moved} file(s), ${formatBytes(result.movedBytes)} moved to the bucket${result.reused ? ` (${result.reused} unchanged, not uploaded again)` : ""}`);
+      }
       // files that changed meanwhile: one more pass later
       const changing = result.skipped.some((s) => s.reason.startsWith("changed"));
-      await this.update(item.top, (i) => (changing ? { ...i, readyAt: new Date(this.now() + DEPENDENTS_WAIT_MS).toISOString() } : undefined));
+      await this.update(item.top, (i) => (changing ? { ...i, readyAt: new Date(this.now() + HELD_WAIT_MS).toISOString() } : undefined));
       return;
     }
     const attempts = item.attempts + 1;
@@ -501,20 +740,26 @@ export class OutputsStorage {
 
   // ── Migration of existing outputs (explicit) ────────────────────────
 
-  /** Is an output folder in use (a task that is not finished)? */
-  private async inUse(top: string): Promise<boolean> {
+  /** How a folder takes part in a migration: in use (a running task), kept local (the cascade), or movable. */
+  private async classify(top: string, all: boolean): Promise<"inUse" | "keptLocal" | "local"> {
     const task = await this.deps.tasks?.get(top).catch(() => undefined);
-    return !!task && !isTerminalTaskStatus(task.status);
+    if ((task && !isTerminalTaskStatus(task.status)) || this.isHeld(top)) return "inUse";
+    if (all) return "local";
+    const effective = task ? await this.effectiveFor(task) : resolveOutputStorage({ instance: this.deps.settings() });
+    return effective.storage === "bucket" ? "local" : "keptLocal";
   }
 
-  /** The dry run: what is on disk (movable and in use) and what is already in a bucket. */
-  async scan(): Promise<OutputsScan> {
+  /**
+   * The dry run: what is on disk (movable, in use, kept local by the cascade) and what is already
+   * in a bucket. `all`: every finished folder counts as movable, whatever its effective storage.
+   */
+  async scan(opts: { all?: boolean } = {}): Promise<OutputsScan> {
     const settings = this.deps.settings();
     const out: OutputsScan = {
       storage: outputsInBucket(settings) ? "bucket" : "local",
-      local: { dirs: 0, files: 0, bytes: 0 }, inUse: { dirs: 0, files: 0, bytes: 0 }, inBucket: { files: 0, bytes: 0 },
+      local: zeroCounts(), inUse: zeroCounts(), keptLocal: zeroCounts(), inBucket: { files: 0, bytes: 0 },
     };
-    if (outputsInBucket(settings)) {
+    if (settings?.bucket) {
       try { const b = await this.deps.bucket(settings.bucket); out.bucket = { id: b.id, name: b.name }; } catch { /* reported by status */ }
     }
     const tops = await readdir(this.outputRoot(), { withFileTypes: true }).catch(() => []);
@@ -522,10 +767,10 @@ export class OutputsStorage {
       if (!top.isDirectory()) continue;
       const files = await this.walk(join(this.outputRoot(), top.name));
       if (!files.length) continue;
-      const bucket = (await this.inUse(top.name)) ? out.inUse : out.local;
-      bucket.dirs++;
-      bucket.files += files.length;
-      bucket.bytes += files.reduce((n, f) => n + f.size, 0);
+      const counts = out[await this.classify(top.name, !!opts.all)];
+      counts.dirs++;
+      counts.files += files.length;
+      counts.bytes += files.reduce((n, f) => n + f.size, 0);
     }
     const indexes = await readdir(this.indexDir()).catch(() => [] as string[]);
     for (const name of indexes) {
@@ -552,17 +797,19 @@ export class OutputsStorage {
   }
 
   /**
-   * Move every existing output (folders of finished or unknown tasks) to the bucket, in the
-   * background. Idempotent and resumable: moved files are no longer on disk, so a new run moves
-   * what is left. Returns the job (poll migrationStatus for its progress).
+   * Move existing outputs to the instance's bucket, in the background: the finished folders whose
+   * effective storage is "bucket" (the cascade), or every finished folder with `all`. Idempotent
+   * and resumable: moved files are no longer on disk, so a new run moves what is left. Returns the
+   * job (poll migrationStatus for its progress).
    */
-  async startMigration(): Promise<OutputsMigration> {
+  async startMigration(opts: { all?: boolean } = {}): Promise<OutputsMigration> {
     if (this.migration?.state === "running") return this.migration;
     const { bucket } = await this.target();
-    const scan = await this.scan();
+    const all = !!opts.all;
+    const scan = await this.scan({ all });
     this.cancelMigration = false;
     const job: OutputsMigration = {
-      id: `mig-${this.now().toString(36)}`, state: "running", bucket: { id: bucket.id, name: bucket.name },
+      id: `mig-${this.now().toString(36)}`, state: "running", bucket: { id: bucket.id, name: bucket.name }, all,
       startedAt: new Date(this.now()).toISOString(), totalFiles: scan.local.files, totalBytes: scan.local.bytes,
       movedFiles: 0, movedBytes: 0, skippedFiles: 0, failedFiles: 0, errors: [],
     };
@@ -584,7 +831,7 @@ export class OutputsStorage {
       const tops = (await readdir(this.outputRoot(), { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name).sort();
       for (const top of tops) {
         if (this.cancelMigration) break;
-        if (await this.inUse(top)) continue;
+        if ((await this.classify(top, job.all)) !== "local") continue;
         job.current = top;
         const result = await this.moveDir(top, {
           shouldStop: () => this.cancelMigration,
@@ -619,7 +866,10 @@ export class OutputsStorage {
 
   async status(): Promise<OutputsStatus> {
     const settings = this.deps.settings();
-    const status: OutputsStatus = { storage: outputsInBucket(settings) ? "bucket" : "local", ...(settings ? { settings } : {}), queue: await this.queue() };
+    const status: OutputsStatus = {
+      storage: outputsInBucket(settings) ? "bucket" : "local", ...(settings ? { settings } : {}), queue: await this.queue(),
+      held: [...this.held].map(([taskId, tops]) => ({ taskId, tops: [...tops] })),
+    };
     if (settings?.bucket) {
       try {
         const b = await this.deps.bucket(settings.bucket);
@@ -675,4 +925,3 @@ export function resetOutputsStorage(): void {
   for (const s of services.values()) s.stop();
   services.clear();
 }
-

@@ -299,6 +299,12 @@ export interface Task {
   engineOverride?: import("./task-engine-override.js").TaskEngineOverride;
   /** What started it, when it was not a person: a trigger's delivery (open the delivery from the task). */
   origin?: WorkOrigin;
+  /**
+   * Where this task's output files go once it finishes (the outputs cascade: instance
+   * settings.outputs → agent → mission → task, the most specific wins): "bucket" (the instance's
+   * bucket), "local" (this server's disk), absent = inherit. See outputs-storage.ts.
+   */
+  outputStorage?: import("./outputs-storage.js").OutputStorageChoice;
   /** The current pause (status "paused") or the last one (with resumedAt). See TaskPause. */
   pause?: TaskPause;
   /**
@@ -649,6 +655,12 @@ export interface AgentConfig {
    */
   engine?: import("./harnesses.js").AgentEngine;
   /**
+   * Where each of this agent's tasks' output files go once it finishes (the outputs cascade: instance
+   * settings.outputs → agent → mission → task, the most specific wins): "bucket" (the instance's
+   * bucket), "local" (this server's disk), absent = inherit. See outputs-storage.ts.
+   */
+  outputStorage?: import("./outputs-storage.js").OutputStorageChoice;
+  /**
    * Engine profile this agent runs on (settings.engineProfiles, engine-profiles.ts): a profile id, or
    * { profile?, harness?, gateway?, model?, params?, computers? }. Set: the agent's engine is the
    * profile's (engine above is ignored at run time); its identity, skills, vault, grants, computers
@@ -972,6 +984,12 @@ export interface Mission {
   owner?: string;
   /** What started it, when it was not a person: a trigger's delivery (its tasks carry it too). */
   origin?: WorkOrigin;
+  /**
+   * Where each of this mission's tasks' output files go once it finishes (the outputs cascade: instance
+   * settings.outputs → agent → mission → task, the most specific wins): "bucket" (the instance's
+   * bucket), "local" (this server's disk), absent = inherit. See outputs-storage.ts.
+   */
+  outputStorage?: import("./outputs-storage.js").OutputStorageChoice;
   createdAt: string;
   updatedAt: string;
 }

@@ -220,6 +220,10 @@ export interface Task {
   id: string;
   title: string;
   description: string;
+  /** The task level of the outputs cascade (absent: inherit). */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice;
+  /** GET /tasks/:id: where its outputs go through the cascade and which level decided. */
+  outputStorageEffective?: import("./outputs-types.js").EffectiveOutputStorage;
   assignTo: string;
   /** A published version of the assignee the task is pinned to (absent: production). */
   agentVersion?: string;
@@ -772,6 +776,8 @@ export interface Pipeline {
 
 export interface AgentConfig {
   name: string;
+  /** The agent level of the outputs cascade for its tasks (absent: inherit the instance's). */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice;
   /** ISO timestamp of when this agent was created / added to the team. */
   createdAt?: string;
   /** GET/PATCH /agents/{name}: the production version, the latest and the draft's state. */
@@ -977,6 +983,8 @@ export interface Mission {
   id: string;
   name: string;
   data: string;
+  /** The mission level of the outputs cascade, inherited by its tasks (absent: inherit). */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice;
   prompt?: string;
   status: MissionStatus;
   /** Absolute deadline (ISO timestamp). */
@@ -1786,6 +1794,8 @@ export interface CreateTaskRequest {
   title: string;
   description: string;
   assignTo: string;
+  /** The task level of the outputs cascade (absent: inherit). */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice;
   /** Create task as draft (won't be picked up until queued). Default: false. */
   draft?: boolean;
   expectations?: TaskExpectation[];
@@ -1805,6 +1815,8 @@ export interface CreateTaskRequest {
 }
 
 export interface UpdateTaskRequest {
+  /** The task level of the outputs cascade; null: inherit again (files already moved stay in the bucket). */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice | null;
   description?: string;
   assignTo?: string;
   status?: TaskStatus;
@@ -1850,6 +1862,8 @@ export interface SendTaskDirectionResult {
 }
 
 export interface CreateMissionRequest {
+  /** The mission level of the outputs cascade (absent: inherit). */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice;
   data: string;
   prompt?: string;
   name?: string;
@@ -1860,6 +1874,8 @@ export interface CreateMissionRequest {
 }
 
 export interface UpdateMissionRequest {
+  /** The mission level of the outputs cascade; null: inherit again. */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice | null;
   data?: string;
   status?: MissionStatus;
   name?: string;
@@ -2014,6 +2030,8 @@ export interface AgentLinesChart {
 
 export interface AddAgentRequest {
   name: string;
+  /** The agent level of the outputs cascade (absent: inherit). */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice;
   role?: string;
   model?: string;
   /** Its engine profile (Settings → Engines): a profile id, or { profile, params } with small overrides. Unset: the instance default. */
@@ -2049,6 +2067,8 @@ export interface AddAgentRequest {
 }
 
 export interface UpdateAgentRequest {
+  /** The agent level of the outputs cascade; null: inherit again. */
+  outputStorage?: import("./outputs-types.js").OutputStorageChoice | null;
   role?: string;
   model?: string;
   /** Its engine profile (a profile id, or { profile, params } with small overrides); null clears it (the instance default). */

@@ -496,7 +496,7 @@ export type {
   ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
-  OutputsSettings, OutcomeStorageLocation, OutputsQueueItem, OutputsMigration, OutputsStatus, OutputsScan,
+  OutputsSettings, OutcomeStorageLocation, OutputsQueueItem, OutputsMigration, OutputsStatus, OutputsScan, OutputStorageChoice, EffectiveOutputStorage,
   CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,
   CostRowBilling, CostProviderTotals, CostProviderBreakdown,
   ExternalCost, ExternalCostReport, ExternalCostList, ExternalCostQuery, MissionBudget, CostBudget, ComputeRate, CostSettings, CostSettingsView,

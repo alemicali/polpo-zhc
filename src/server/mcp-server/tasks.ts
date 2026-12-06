@@ -205,6 +205,20 @@ export function withComputer(current: Record<string, unknown> | undefined, compu
   return Object.keys(others).length ? others : null;
 }
 
+/** The MCP `output_storage` argument (task, mission, agent): a level of the outputs cascade. */
+export const outputStorageInput = z.enum(["bucket", "local", "inherit"]).optional()
+  .describe("Where its output files go once it finishes (the outputs cascade instance → agent → mission → task, the most specific wins): bucket (the instance's bucket, settings.outputs.bucket), local (this server's disk), inherit (drop this level). Files already moved stay in the bucket.");
+
+/** The REST value of an `output_storage` argument (null: inherit). */
+export function outputStorageValue(v: "bucket" | "local" | "inherit" | undefined): "bucket" | "local" | null | undefined {
+  return v === undefined ? undefined : v === "inherit" ? null : v;
+}
+
+/** A task's effective output storage as a line (the cascade and the level that decided). */
+export function outputStorageLine(e: { storage: string; source: string; problem?: string } | undefined): string[] {
+  return e ? [`outputs: ${e.storage === "bucket" ? "moved to the bucket when it finishes" : "kept on this server"} (from ${e.source})${e.problem ? ` — ${e.problem}` : ""}`] : [];
+}
+
 /** The MCP `profile` / `next_run_profile` / `effort` / `model` arguments of polpo_task_create / polpo_task_update (Task.engineOverride). */
 export const engineOverrideInput = {
   profile: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/).optional()
@@ -440,6 +454,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(t.toolScope ? [`tools: ${describeTaskToolScope(t.toolScope)}${t.toolScopeStale?.length ? ` · stale: ${t.toolScopeStale.join("; ")}` : ""}`] : []),
       ...(t.sandbox?.computer ? [`computer: ${t.sandbox.computer} (chosen for this task)`] : []),
       engineOverrideLine(t.engineOverride),
+      ...outputStorageLine((t as { outputStorageEffective?: { storage: string; source: string; problem?: string } }).outputStorageEffective),
       `created ${t.createdAt ?? "?"} · updated ${t.updatedAt ?? "?"}`,
       "",
       short(t.description, 2000),
@@ -487,10 +502,11 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...machineInput,
       ...engineOverrideInput,
       ...toolScopeInput,
+      output_storage: outputStorageInput,
     },
     outputSchema: { task: looseObject },
     annotations: WRITE,
-  }, async ({ max_retries, max_duration_minutes, side_effects, computer, sandbox_provider, egress, egress_scope, effort, model, profile, next_run_profile, connectors, connector_tools, allowed_tools, ...rest }) => {
+  }, async ({ max_retries, max_duration_minutes, side_effects, computer, sandbox_provider, egress, egress_scope, effort, model, profile, next_run_profile, connectors, connector_tools, allowed_tools, output_storage, ...rest }) => {
     const engineOverride = engineOverrideFromArgs({ effort, model, profile, next_run_profile });
     const toolScope = toolScopeFromArgs({ connectors, connector_tools, allowed_tools });
     const machine = machineFromArgs({ sandbox_provider, egress, egress_scope });
@@ -505,6 +521,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(toolScope ? { toolScope } : {}),
       ...(sandbox ? { sandbox } : {}),
       ...(engineOverride ? { engineOverride } : {}),
+      ...(outputStorageValue(output_storage) ? { outputStorage: outputStorageValue(output_storage) } : {}),
     });
     if (!r.ok) {
       if (r.code === "INVALID_TOOL_SCOPE") return apiError(r, "Creating the task", TOOL_SCOPE_HINT);
@@ -537,10 +554,11 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       inherit_engine: z.boolean().optional().describe("true to drop the task's engine override (profile, effort, model): its runs use the agent's engine again"),
       ...toolScopeInput,
       inherit_tools: z.boolean().optional().describe("true to drop the task's tool scope: it uses everything its agent has again"),
+      output_storage: outputStorageInput,
     },
     outputSchema: { task: looseObject, changed: z.array(z.string()) },
     annotations: UPDATE,
-  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, sandbox_provider, egress, egress_scope, effort, model, profile, next_run_profile, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools }) => {
+  }, async ({ id, description, assignTo, max_retries, side_effects, start, computer, default_computer, sandbox_provider, egress, egress_scope, effort, model, profile, next_run_profile, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools, output_storage }) => {
     const sandbox = default_computer ? null : sandboxFromArgs(computer);
     const machine = machineFromArgs({ sandbox_provider, egress, egress_scope });
     // any of connectors / connector_tools / allowed_tools replaces the task's whole tool scope
@@ -562,8 +580,9 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
         : {}),
       // effort / model change only what is given (the other stays); inherit_engine drops both
       ...(inherit_engine ? { engineOverride: null } : engineOverrideFromArgs({ effort, model, profile, next_run_profile }, before.task.engineOverride) ? { engineOverride: engineOverrideFromArgs({ effort, model, profile, next_run_profile }, before.task.engineOverride) } : {}),
+      ...(output_storage !== undefined ? { outputStorage: outputStorageValue(output_storage) } : {}),
     };
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, sandbox_provider, egress, egress_scope, profile, next_run_profile, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools.");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one of description, assignTo, max_retries, side_effects, start, computer, default_computer, sandbox_provider, egress, egress_scope, profile, next_run_profile, effort, model, inherit_engine, connectors, connector_tools, allowed_tools, inherit_tools, output_storage.");
     const missing = await unknownAgents(deps, [assignTo]);
     if (missing) return fail(missing);
     const r = await apiSend(deps, "PATCH", `/tasks/${enc(id)}`, body);
@@ -579,6 +598,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
     if (sandbox !== undefined && (before.task.sandbox?.computer ?? null) !== (after.sandbox?.computer ?? null)) changed.push("computer");
     for (const k of Object.keys(machine)) if (JSON.stringify(before.task.sandbox?.[k] ?? null) !== JSON.stringify(after.sandbox?.[k] ?? null)) changed.push(`sandbox.${k}`);
     if (JSON.stringify(before.task.engineOverride ?? null) !== JSON.stringify(after.engineOverride ?? null)) changed.push("engineOverride");
+    if (output_storage !== undefined && ((before.task as { outputStorage?: string }).outputStorage ?? null) !== ((after as { outputStorage?: string }).outputStorage ?? null)) changed.push("outputStorage");
     return ok(changed.length ? `Updated ${id}: ${changed.join(", ")}.` : `Nothing changed on ${id} (the values were the same).`, { task: after as Record<string, unknown>, changed });
   });
 

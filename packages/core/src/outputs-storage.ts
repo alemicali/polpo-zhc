@@ -15,25 +15,80 @@
 
 /** `settings.outputs` in polpo.json. */
 export interface OutputsSettings {
-  /** "local" (default): outputs stay on this server's disk. "bucket": moved to `bucket` once finished. */
+  /**
+   * The instance level of the outputs cascade (instance → agent → mission → task, the most specific
+   * wins): "local" (default) keeps outputs on this server's disk unless a lower level says "bucket";
+   * "bucket" moves every finished task's outputs unless a lower level says "local".
+   */
   storage: "local" | "bucket";
-  /** The storage registry entry (id or slug) of the bucket: an S3/R2 entry, not a local folder. */
+  /**
+   * The storage registry entry (id or slug) of the bucket: an S3/R2 entry, not a local folder. It may
+   * be set with storage "local": then only the agents, missions and tasks that say "bucket" use it.
+   */
   bucket?: string;
   /** Key prefix in the bucket (default "polpo-outputs"); the instance name and the task id follow. */
   prefix?: string;
   /** The instance name in keys (default: the project name). */
   instance?: string;
   /**
-   * Minutes a finished task's outputs stay on disk before they are moved (default 30): notifications,
-   * the review and the tasks that depend on it read them there first.
+   * Optional delay, in minutes, before a finished task's outputs move (default 0: at once). Polpo
+   * itself does not need it (every run gets its inputs restored first); it is for things outside
+   * Polpo that read the output folder directly.
    */
   keepLocalMinutes?: number;
 }
 
 export const DEFAULT_OUTPUTS_PREFIX = "polpo-outputs";
-export const DEFAULT_OUTPUTS_KEEP_LOCAL_MINUTES = 30;
+/** No wait by default: a finished task's files move at the mover's next pass (about a minute). */
+export const DEFAULT_OUTPUTS_KEEP_LOCAL_MINUTES = 0;
 /** At most a week on disk before the move (a larger value is capped). */
 export const MAX_OUTPUTS_KEEP_LOCAL_MINUTES = 7 * 24 * 60;
+
+/** An agent's, mission's or task's level of the outputs cascade (absent: inherit). */
+export type OutputStorageChoice = "bucket" | "local";
+
+export const OUTPUT_STORAGE_LEVELS = ["instance", "agent", "mission", "task"] as const;
+export type OutputStorageLevel = (typeof OUTPUT_STORAGE_LEVELS)[number];
+
+export function isOutputStorageChoice(value: unknown): value is OutputStorageChoice {
+  return value === "bucket" || value === "local";
+}
+
+/** Where a task's outputs go, and which level decided it. */
+export interface ResolvedOutputStorage {
+  storage: "bucket" | "local";
+  /** The level that decided ("instance" also when nothing is set: the default, local). */
+  source: OutputStorageLevel;
+  /** The bucket (storage entry id or slug) when storage is "bucket". */
+  bucket?: string;
+  /** A level asked for a bucket, but the instance has none configured: kept local. */
+  problem?: string;
+}
+
+/**
+ * The outputs cascade, like the engine's (instance → agent → mission → task): the most specific
+ * level that says "bucket" or "local" wins; a level that says nothing inherits. "bucket" uses the
+ * instance's bucket (settings.outputs.bucket): without one the result is local, with a problem.
+ * Turning a level to "local" never brings back files already moved: they stay in the bucket and are
+ * read (and restored for runs) through the index.
+ */
+export function resolveOutputStorage(levels: {
+  instance?: OutputsSettings;
+  agent?: OutputStorageChoice | null;
+  mission?: OutputStorageChoice | null;
+  task?: OutputStorageChoice | null;
+}): ResolvedOutputStorage {
+  let storage: "bucket" | "local" = levels.instance?.storage === "bucket" ? "bucket" : "local";
+  let source: OutputStorageLevel = "instance";
+  for (const level of ["agent", "mission", "task"] as const) {
+    const choice = levels[level];
+    if (isOutputStorageChoice(choice)) { storage = choice; source = level; }
+  }
+  if (storage === "local") return { storage, source };
+  const bucket = levels.instance?.bucket;
+  if (!bucket) return { storage: "local", source, problem: `${source} asks for a bucket, but settings.outputs.bucket is not set` };
+  return { storage, source, bucket };
+}
 
 /** Where an outcome's file lives once it left this server's disk. */
 export interface OutcomeStorageLocation {

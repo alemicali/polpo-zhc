@@ -11,9 +11,9 @@ export interface UseOutputsStorageReturn {
   error: Error | null;
   refetch: () => Promise<void>;
   /** The migration's dry run: counts and bytes, nothing changes. */
-  scan: () => Promise<OutputsScan>;
+  scan: (opts?: { all?: boolean }) => Promise<OutputsScan>;
   /** Start moving existing outputs to the bucket (its progress is polled while it runs). */
-  migrate: () => Promise<OutputsMigration>;
+  migrate: (opts?: { all?: boolean }) => Promise<OutputsMigration>;
   cancel: () => Promise<boolean>;
   /** Retry the failed moves now. */
   retry: () => Promise<OutputsStatus>;
@@ -54,13 +54,13 @@ export function useOutputsStorage(o: { pollMs?: number } = {}): UseOutputsStorag
     return () => clearInterval(timer);
   }, [running, refetch, o.pollMs]);
 
-  const scan = useCallback(async () => {
-    const r = await client.scanOutputs();
+  const scan = useCallback(async (opts?: { all?: boolean }) => {
+    const r = await client.scanOutputs(opts);
     if (mounted.current) setScanResult(r);
     return r;
   }, [client]);
-  const migrate = useCallback(async () => {
-    const m = await client.migrateOutputs();
+  const migrate = useCallback(async (opts?: { all?: boolean }) => {
+    const m = await client.migrateOutputs(opts);
     await refetch();
     return m;
   }, [client, refetch]);

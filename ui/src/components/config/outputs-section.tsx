@@ -58,11 +58,16 @@ export function OutputsSection() {
             Off by default. Buckets come from the <Link className="underline" to="/storage">Storage</Link> page.
           </p>
         </div>
+        <p className="text-caption text-muted-foreground">
+          It can be turned on for a few tasks only: choose the bucket here, leave the switch off, and pick &quot;Bucket&quot; on an agent, a mission or a task
+          (the most specific level wins: instance → agent → mission → task). Turning a level off never brings back files already moved: they stay in the bucket
+          and are read, and restored for runs, through the same paths.
+        </p>
         <label className="flex items-center gap-2 text-sm">
-          <Switch checked={form.enabled} onCheckedChange={(v) => set({ enabled: v })} aria-label="Keep outputs on a bucket" data-testid="outputs-toggle" />
-          Keep task outputs on a bucket
+          <Switch checked={form.enabled} onCheckedChange={(v) => set({ enabled: v })} aria-label="Move every task's outputs to the bucket" data-testid="outputs-toggle" />
+          Move every task&apos;s outputs to the bucket (the instance default)
         </label>
-        {form.enabled && (
+        {(
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1"><span className="text-xs font-medium">Bucket</span>
               <select className={`${selectClass} w-full`} value={form.bucket} onChange={(e) => set({ bucket: e.target.value })} aria-label="Bucket" data-testid="outputs-bucket">
@@ -71,8 +76,8 @@ export function OutputsSection() {
                   {b.name} ({b.bucket}{b.prefix ? `/${b.prefix}` : ""}){b.keys.credentials !== "set" ? " · keys not set" : ""}
                 </option>)}
               </select></label>
-            <label className="space-y-1"><span className="text-xs font-medium">Minutes on disk after the task ends</span>
-              <Input className="h-8" value={form.keepLocalMinutes} onChange={(e) => set({ keepLocalMinutes: e.target.value })} placeholder="30" aria-label="Minutes on disk" inputMode="numeric" /></label>
+            <label className="space-y-1"><span className="text-xs font-medium">Optional delay before moving (minutes)</span>
+              <Input className="h-8" value={form.keepLocalMinutes} onChange={(e) => set({ keepLocalMinutes: e.target.value })} placeholder="0" aria-label="Delay before moving" inputMode="numeric" /></label>
             <label className="space-y-1"><span className="text-xs font-medium">Key prefix</span>
               <Input className="h-8 font-mono" value={form.prefix} onChange={(e) => set({ prefix: e.target.value })} placeholder="polpo-outputs" aria-label="Key prefix" /></label>
             <label className="space-y-1"><span className="text-xs font-medium">Instance name in keys</span>
@@ -84,7 +89,7 @@ export function OutputsSection() {
             ? <><CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" /><span>New outputs move to {status.bucket.name}.</span></>
             : status.bucket?.error
               ? <><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" /><span className="text-warning">{status.bucket.error}</span></>
-              : <span className="text-muted-foreground">Outputs stay on this server&apos;s disk.</span>}
+              : <span className="text-muted-foreground">{status.bucket ? `Outputs stay on this server, except for the agents, missions and tasks set to “Bucket” (${status.bucket.name}).` : "Outputs stay on this server's disk."}</span>}
         </p>
         <Button size="sm" disabled={saving || (form.enabled && !form.bucket)} onClick={() => {
           setSaving(true);

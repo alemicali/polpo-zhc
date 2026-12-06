@@ -450,7 +450,7 @@ export type {
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
 } from "./client/media-types.js";
 export type {
-  OutputsSettings, OutcomeStorageLocation, OutputsQueueItem, OutputsMigration, OutputsStatus, OutputsScan,
+  OutputsSettings, OutcomeStorageLocation, OutputsQueueItem, OutputsMigration, OutputsStatus, OutputsScan, OutputStorageChoice, EffectiveOutputStorage,
 } from "./client/outputs-types.js";
 export type {
   CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,

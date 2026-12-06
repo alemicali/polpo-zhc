@@ -790,7 +790,7 @@ export class MissionExecutor {
     return this.resolveMissionForGroup(groupTasks, group);
   }
 
-  async saveMission(opts: { data: string; prompt?: string; name?: string; status?: MissionStatus; notifications?: ScopedNotificationRules; budgetUsd?: number; owner?: string; origin?: WorkOrigin }): Promise<Mission> {
+  async saveMission(opts: { data: string; prompt?: string; name?: string; status?: MissionStatus; notifications?: ScopedNotificationRules; budgetUsd?: number; owner?: string; origin?: WorkOrigin; outputStorage?: import("./outputs-storage.js").OutputStorageChoice }): Promise<Mission> {
     if (!this.ctx.registry.saveMission) throw new Error("Store does not support missions");
     if (opts.budgetUsd !== undefined && !isValidBudgetUsd(opts.budgetUsd)) throw new Error("budgetUsd must be a positive number of USD");
     const requested = opts.name ?? (await this.ctx.registry.nextMissionName?.()) ?? `mission-${Date.now()}`;
@@ -802,6 +802,7 @@ export class MissionExecutor {
       status: opts.status ?? "draft",
       notifications: opts.notifications,
       ...(opts.budgetUsd !== undefined ? { budgetUsd: opts.budgetUsd } : {}),
+      ...(opts.outputStorage === "bucket" || opts.outputStorage === "local" ? { outputStorage: opts.outputStorage } : {}),
       ...(opts.owner ? { owner: opts.owner.toLowerCase() } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
     });

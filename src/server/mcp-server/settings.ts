@@ -597,6 +597,7 @@ function registerSyncTools(tool: Register, deps: McpDeps): void {
 const gb = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`);
 
 function registerOutputsTools(tool: Register, deps: McpDeps): void {
+  const allParam = z.boolean().optional().describe("dry_run / migrate: true for every finished output folder, whatever its effective storage (e.g. to free the disk of old outputs); default only the folders whose storage (instance → agent → mission → task) is bucket");
   const outputSchema = { action: z.string(), status: looseObject.optional(), scan: looseObject.optional(), migration: looseObject.nullable().optional(), cancelled: z.boolean().optional(), setup_url: z.string() };
   tool("settings", "polpo_outputs_status", {
     title: "Task outputs storage",
@@ -604,10 +605,13 @@ function registerOutputsTools(tool: Register, deps: McpDeps): void {
       + "action: status (default) — mode, bucket, moves waiting or retried after a failure, the latest migration; dry_run — how many files and bytes "
       + "on disk the migration would move (nothing changes); progress — the running or latest migration. Moved files keep their path: polpo_file_read still reads them. "
       + "Moving existing outputs: polpo_outputs_migrate.",
-    inputSchema: { action: z.enum(["status", "dry_run", "progress"]).optional().describe("What to read (default status)") },
+    inputSchema: {
+      action: z.enum(["status", "dry_run", "progress"]).optional().describe("What to read (default status)"),
+      all: allParam,
+    },
     outputSchema,
     annotations: READ,
-  }, async ({ action }) => handleOutputs(action ?? "status"));
+  }, async ({ action, all }) => handleOutputs(action ?? "status", undefined, all));
 
   tool("settings", "polpo_outputs_migrate", {
     title: "Move task outputs to the bucket",
@@ -617,13 +621,14 @@ function registerOutputsTools(tool: Register, deps: McpDeps): void {
       + "(their files stayed on disk). Follow it with polpo_outputs_status progress.",
     inputSchema: {
       action: z.enum(["migrate", "cancel", "retry"]).optional().describe("What to do (default migrate)"),
+      all: allParam,
       confirm: confirmParam("start the migration (after the person agreed to the dry run)"),
     },
     outputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  }, async ({ action, confirm }) => handleOutputs(action ?? "migrate", confirm));
+  }, async ({ action, confirm, all }) => handleOutputs(action ?? "migrate", confirm, all));
 
-  async function handleOutputs(act: "status" | "dry_run" | "progress" | "migrate" | "cancel" | "retry", confirm?: boolean) {
+  async function handleOutputs(act: "status" | "dry_run" | "progress" | "migrate" | "cancel" | "retry", confirm?: boolean, all?: boolean) {
     const setup_url = dashboardLink(deps, "/config?section=outputs");
     if (act === "status" || act === "retry") {
       const r = act === "retry" ? await apiSend(deps, "POST", "/outputs/retry") : await apiGet(deps, "/outputs/storage");
@@ -637,17 +642,18 @@ function registerOutputsTools(tool: Register, deps: McpDeps): void {
       ].join("\n"), { action: act, status: s as Record<string, unknown>, setup_url });
     }
     if (act === "dry_run") {
-      const r = await apiSend(deps, "POST", "/outputs/migrate", { dryRun: true });
+      const r = await apiSend(deps, "POST", "/outputs/migrate", { dryRun: true, ...(all ? { all: true } : {}) });
       if (!r.ok) return apiError(r, "Counting the outputs");
-      const s = r.data as { storage: string; bucket?: { name: string }; local: { dirs: number; files: number; bytes: number }; inUse: { files: number; bytes: number }; inBucket: { files: number; bytes: number } };
-      return ok(`On disk, movable: ${s.local.files} files in ${s.local.dirs} folders (${gb(s.local.bytes)}). Running tasks (not moved): ${s.inUse.files} files (${gb(s.inUse.bytes)}). `
+      const s = r.data as { storage: string; bucket?: { name: string }; local: { dirs: number; files: number; bytes: number }; inUse: { files: number; bytes: number }; keptLocal?: { files: number; bytes: number }; inBucket: { files: number; bytes: number } };
+      return ok(`On disk, movable${all ? " (all finished folders)" : " (folders whose storage is bucket)"}: ${s.local.files} files in ${s.local.dirs} folders (${gb(s.local.bytes)}). Running tasks (not moved): ${s.inUse.files} files (${gb(s.inUse.bytes)}). `
+        + (s.keptLocal?.files ? `Kept local by the cascade: ${s.keptLocal.files} files (${gb(s.keptLocal.bytes)}; all: true moves them too). ` : "")
         + `Already in the bucket: ${s.inBucket.files} files (${gb(s.inBucket.bytes)}).`
-        + (s.storage === "bucket" ? ` Target: ${s.bucket?.name ?? "?"}. Move them with polpo_outputs_migrate (confirm: true).` : ` Bucket mode is off: set outputs with polpo_config_update first.`),
+        + (s.bucket ? ` Target: ${s.bucket.name}. Move them with polpo_outputs_migrate (confirm: true${all ? ", all: true" : ""}).` : ` No bucket is configured: set outputs.bucket with polpo_config_update first.`),
       { action: act, scan: s as unknown as Record<string, unknown>, setup_url });
     }
     if (act === "migrate") {
       if (confirm !== true) return fail("Migrating moves the outputs on disk to the bucket (each is deleted locally only after its copy is verified): show the person the dry run (polpo_outputs_status dry_run), then call again with confirm: true.");
-      const r = await apiSend(deps, "POST", "/outputs/migrate", { dryRun: false });
+      const r = await apiSend(deps, "POST", "/outputs/migrate", { dryRun: false, ...(all ? { all: true } : {}) });
       if (!r.ok) return apiError(r, "Starting the migration");
       const m = r.data as Record<string, unknown>;
       return ok(`The migration started: ${m.totalFiles} files (${gb(Number(m.totalBytes ?? 0))}) to ${(m.bucket as { name?: string })?.name ?? "the bucket"}. Follow it with polpo_outputs_status progress.`, { action: act, migration: m, setup_url });

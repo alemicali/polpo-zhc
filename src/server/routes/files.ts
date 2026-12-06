@@ -211,6 +211,16 @@ export interface MovedOutputs {
   open(file: { path: string; size: number }, range?: { start: number; end: number }): Promise<{ body: Readable; size: number }>;
   signedUrl(file: { path: string; size: number }, expiresSeconds?: number): Promise<string>;
   listMoved(absDir: string): Promise<Array<{ name: string; type: "file" | "directory"; size?: number; movedAt?: string }>>;
+  /** Drop the index entries at or under a path and delete their objects (throws when one cannot be deleted). */
+  forget(absPath: string): Promise<number>;
+  /** Throws (status 409) for a path that is only in the bucket: it cannot be renamed or moved. */
+  assertRenamable(absPath: string): Promise<void>;
+}
+
+/** The answer for a moved output the files API cannot change (409 refusal, or the bucket's error). */
+function movedFailure(c: any, error: unknown): Response {
+  if ((error as { status?: unknown })?.status === 409) return c.json({ ok: false, error: (error as Error).message }, 409);
+  return c.json({ ok: false, error: `The bucket copy of this task output could not be deleted, so nothing was changed: ${error instanceof Error ? error.message : String(error)}` }, 502);
 }
 
 /** Signed URLs of moved outputs (?redirect=1) last this long. */
@@ -838,12 +848,19 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
 
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(body.path, roots, fs);
-    if (!resolved) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    if (!resolved) {
+      // a task output only in the bucket: refused (the index must never point at the wrong file)
+      const moved = await movedFor(body.path);
+      if (moved) { try { await deps.outputs!.assertRenamable(moved.path); } catch (error) { return movedFailure(c, error); } }
+      return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    }
     if (!(await fs.exists(resolved))) return c.json({ ok: false, error: "Path not found" }, 404);
 
     const newPath = resolve(dirname(resolved), body.newName);
     if (await fs.exists(newPath)) return c.json({ ok: false, error: "A file with that name already exists" }, 400);
 
+    // the local file is the truth now: a bucket copy at the old path (a restored output) is dropped first
+    if (deps.outputs) { try { await deps.outputs.forget(resolved); } catch (error) { return movedFailure(c, error); } }
     await fs.rename(resolved, newPath);
     deps.emit("file:changed", { path: resolved, dir: dirname(resolved), action: "renamed", source: "server" });
     return c.json({ ok: true, data: { oldPath: body.path, newName: body.newName } }, 200);
@@ -882,6 +899,10 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(body.path, roots, fs);
     const destDir = await resolveSandboxed(body.to, roots, fs);
+    if (!resolved) {
+      const moved = await movedFor(body.path);
+      if (moved) { try { await deps.outputs!.assertRenamable(moved.path); } catch (error) { return movedFailure(c, error); } }
+    }
     if (!resolved || !destDir) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
     if (roots.includes(resolved)) return c.json({ ok: false, error: "Cannot move a root directory" }, 400);
     if (!(await fs.stat(destDir).catch(() => null))?.isDirectory) return c.json({ ok: false, error: "Destination is not a directory" }, 400);
@@ -889,6 +910,7 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     if (newPath === resolved) return c.json({ ok: false, error: "It is already in that folder" }, 400);
     if (destDir === resolved || destDir.startsWith(`${resolved}${sep}`)) return c.json({ ok: false, error: "Cannot move a folder into itself" }, 400);
     if (await fs.exists(newPath)) return c.json({ ok: false, error: "A file with that name already exists in the destination" }, 400);
+    if (deps.outputs) { try { await deps.outputs.forget(resolved); } catch (error) { return movedFailure(c, error); } }
     try {
       await fs.rename(resolved, newPath);
     } catch (error) {
@@ -925,7 +947,11 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
 
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(reqPath, roots, fs);
-    if (!resolved) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    if (!resolved) {
+      const moved = await movedFor(reqPath);
+      if (moved) return c.json({ ok: true, data: { path: reqPath, type: "file", inBucket: true } });
+      return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    }
     if (!(await fs.exists(resolved))) return c.json({ ok: false, error: "Path not found" }, 404);
     for (const root of roots) {
       if (resolved === root) return c.json({ ok: false, error: "Cannot delete a root directory" }, 400);
@@ -977,7 +1003,16 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
 
     const roots = getAllowedRoots();
     const resolved = await resolveSandboxed(body.path, roots, fs);
-    if (!resolved) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    if (!resolved) {
+      // a task output only in the bucket: its object and its index entry go
+      const moved = await movedFor(body.path);
+      if (moved) {
+        try { await deps.outputs!.forget(moved.path); } catch (error) { return movedFailure(c, error); }
+        deps.emit("file:changed", { path: moved.path, dir: dirname(moved.path), action: "deleted", source: "server" });
+        return c.json({ ok: true, data: { path: body.path } }, 200);
+      }
+      return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    }
     if (!(await fs.exists(resolved))) return c.json({ ok: false, error: "Path not found" }, 404);
 
     for (const root of roots) {
@@ -996,6 +1031,8 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       }
     }
 
+    // bucket copies at or under it (moved or restored outputs) go first, so the index never outlives the file
+    if (deps.outputs) { try { await deps.outputs.forget(resolved); } catch (error) { return movedFailure(c, error); } }
     await fs.remove(resolved);
     deps.emit("file:changed", { path: resolved, dir: dirname(resolved), action: "deleted", source: "server" });
     return c.json({ ok: true, data: { path: body.path } }, 200);

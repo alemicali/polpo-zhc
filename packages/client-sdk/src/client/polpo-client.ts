@@ -1720,13 +1720,13 @@ export class PolpoClient {
   }
 
   /** The migration's dry run: files and bytes on disk that would move (nothing changes). */
-  scanOutputs(): Promise<OutputsScan> {
-    return this.post("/outputs/migrate", { dryRun: true });
+  scanOutputs(opts: { all?: boolean } = {}): Promise<OutputsScan> {
+    return this.post("/outputs/migrate", { dryRun: true, ...(opts.all ? { all: true } : {}) });
   }
 
   /** Start moving the outputs on disk to the bucket (background; idempotent, resumable). */
-  migrateOutputs(): Promise<OutputsMigration> {
-    return this.post("/outputs/migrate", { dryRun: false });
+  migrateOutputs(opts: { all?: boolean } = {}): Promise<OutputsMigration> {
+    return this.post("/outputs/migrate", { dryRun: false, ...(opts.all ? { all: true } : {}) });
   }
 
   /** The running or latest migration (null when none ran). */

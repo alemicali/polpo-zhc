@@ -10,7 +10,7 @@ import {
   limitParam, looseObject, ok, page, pageOutput, progress, short, sleep,
   type McpDeps, type Register,
 } from "./kit.js";
-import { engineOverrideFromArgs, engineOverrideInput, notReachedOf, taskLine, taskSummary, toolScopeFromArgs, toolScopeInput, unknownAgents } from "./tasks.js";
+import { engineOverrideFromArgs, engineOverrideInput, notReachedOf, outputStorageInput, outputStorageValue, taskLine, taskSummary, toolScopeFromArgs, toolScopeInput, unknownAgents } from "./tasks.js";
 import type { TaskSkip } from "@polpo-ai/core/task-skip";
 import { describeMissionCost, type MissionCost, type MissionCostSummary } from "@polpo-ai/core/mission-cost";
 
@@ -249,16 +249,17 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
       goal: z.string().optional().describe("What the mission is for, in a sentence or two"),
       ...planShape,
       budget_usd: budgetParam(),
+      output_storage: outputStorageInput,
       run: z.boolean().optional().describe("true to start it right away (default false: a draft)"),
     },
     outputSchema: { mission: looseObject, started: z.boolean() },
     annotations: WRITE,
-  }, async ({ name, goal, run, budget_usd, ...plan }) => {
+  }, async ({ name, goal, run, budget_usd, output_storage, ...plan }) => {
     const valid = validatePlan(plan);
     if (!valid.ok) return fail(valid.error);
     const missing = await unknownAgents(deps, plan.tasks.map((t) => t.assignTo));
     if (missing) return fail(missing);
-    const r = await apiSend(deps, "POST", "/missions", { data: valid.data, name, ...(goal ? { prompt: goal } : {}), status: "draft", ...(budget_usd !== undefined ? { budgetUsd: budget_usd } : {}) });
+    const r = await apiSend(deps, "POST", "/missions", { data: valid.data, name, ...(goal ? { prompt: goal } : {}), status: "draft", ...(budget_usd !== undefined ? { budgetUsd: budget_usd } : {}), ...(outputStorageValue(output_storage) ? { outputStorage: outputStorageValue(output_storage) } : {}) });
     if (!r.ok) return apiError(r, "Creating the mission", r.code === "INVALID_ENGINE_OVERRIDE" ? ENGINE_OVERRIDE_HINT : r.code === "INVALID_TOOL_SCOPE" ? "A task's tool scope may only narrow what its agent has: polpo_connectors_list { agent } shows its connectors and tools. A scope never grants: when an agent has no access to a connector, offer the person to grant it first (polpo_connector_update { id, add_agents: [agent] }), then set the scope." : undefined);
     const mission = r.data as Mission;
     if (run) {
@@ -285,10 +286,11 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
       images: planShape.images,
       budget_usd: z.number().positive().max(1_000_000).nullable().optional()
         .describe("Spending limit in USD for the whole mission; null clears it. Raising or clearing it lets a mission paused by its budget go on"),
+      output_storage: outputStorageInput,
     },
     outputSchema: { mission: looseObject, changed: z.array(z.string()) },
     annotations: UPDATE,
-  }, async ({ id, name, tasks, checkpoints, delays, qualityGates, decisions, images, budget_usd }) => {
+  }, async ({ id, name, tasks, checkpoints, delays, qualityGates, decisions, images, budget_usd, output_storage }) => {
     const m = await loadMission(deps, id);
     if (!m.ok) return m.status === 404 ? notFound(id) : apiError(m, `Reading mission ${id}`);
     const planChange = tasks !== undefined || checkpoints !== undefined || delays !== undefined || qualityGates !== undefined || decisions !== undefined || images !== undefined;
@@ -297,6 +299,7 @@ export function registerMissionTools(tool: Register, deps: McpDeps): void {
     const changed: string[] = [];
     if (name !== undefined && name !== m.mission.name) { body.name = name; changed.push("name"); }
     if (budget_usd !== undefined && (budget_usd ?? undefined) !== m.mission.budgetUsd) { body.budgetUsd = budget_usd; changed.push("budget"); }
+    if (output_storage !== undefined && (outputStorageValue(output_storage) ?? undefined) !== (m.mission as { outputStorage?: string }).outputStorage) { body.outputStorage = outputStorageValue(output_storage); changed.push("outputStorage"); }
     if (planChange) {
       const current = planOf(m.mission) ?? {};
       const next = { ...current, ...(tasks ? { tasks } : {}), ...(checkpoints ? { checkpoints } : {}), ...(delays ? { delays } : {}), ...(qualityGates ? { qualityGates } : {}), ...(decisions ? { decisions } : {}), ...(images ? { images } : {}) };

@@ -49,6 +49,9 @@ export const TaskToolScopeSchema = z.object({
     .openapi({ description: "Built-in tools or patterns (read, bash, browser_*), not connector tools. Narrows the agent's allowedTools (or its default tools)." }),
 }).strict().openapi("TaskToolScope");
 
+/** A level of the outputs cascade (agent, mission, task): where its tasks' output files go once they finish. */
+export const OutputStorageChoiceSchema = z.enum(["bucket", "local"]).openapi({ description: "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change." });
+
 /**
  * The task level of the sandbox cascade (it may only tighten what the agent allows). Above all
  * `computer`: which of the assigned agent's computers the task runs on. Other keys (network,
@@ -137,6 +140,8 @@ export const CreateTaskSchema = z.object({
   sandbox: TaskSandboxSchema.optional(),
   /** Reasoning effort and/or model for its runs over the agent's (absent: the agent's). */
   engineOverride: TaskEngineOverrideSchema.optional(),
+  /** The task level of the outputs cascade: "bucket" | "local"; absent: inherit (mission, agent, instance). */
+  outputStorage: OutputStorageChoiceSchema.optional(),
 });
 
 export const UpdateTaskSchema = z.object({
@@ -156,6 +161,8 @@ export const UpdateTaskSchema = z.object({
   engineOverride: TaskEngineOverrideSchema.nullable().optional(),
   /** true: drop the task's engine override (same as engineOverride: null). */
   inheritEngine: z.literal(true).optional().openapi({ description: "true drops the task's engine override: its runs use the agent's effort and model again (same as engineOverride: null)." }),
+  /** The task level of the outputs cascade; null: inherit again. Files already moved stay in the bucket. */
+  outputStorage: OutputStorageChoiceSchema.nullable().optional(),
 });
 
 // ── Mission schemas ──────────────────────────────────────────────────
@@ -172,6 +179,8 @@ export const CreateMissionSchema = z.object({
   notifications: ScopedNotificationRulesSchema.optional(),
   /** Spending limit in USD for the whole mission: at it, no new task starts and the mission pauses. */
   budgetUsd: z.number().positive().finite().optional().openapi({ description: "Spending limit in USD for the whole mission (all its tasks' runs). When reached, no new task starts (running ones finish) and the mission pauses until the budget is raised or cleared." }),
+  /** The mission level of the outputs cascade, inherited by its tasks; absent: inherit (agent, instance). */
+  outputStorage: OutputStorageChoiceSchema.optional(),
 });
 
 export const UpdateMissionSchema = z.object({
@@ -184,6 +193,8 @@ export const UpdateMissionSchema = z.object({
   endDate: z.string().datetime().nullable().optional(),
   /** Spending limit in USD for the whole mission; null clears it. */
   budgetUsd: z.number().positive().finite().nullable().optional().openapi({ description: "Spending limit in USD for the whole mission; null clears it. Raising or clearing it lets a mission paused by its budget go on." }),
+  /** The mission level of the outputs cascade; null: inherit again. Files already moved stay in the bucket. */
+  outputStorage: OutputStorageChoiceSchema.nullable().optional(),
 });
 
 // ── Atomic mission data schemas ──────────────────────────────────
@@ -336,7 +347,7 @@ export const UpdateSettingsSchema = z.object({
     bucket: z.string().min(1).optional().openapi({ description: "Storage entry id or slug (an S3/R2 bucket); required for \"bucket\"" }),
     prefix: z.string().optional().openapi({ description: "Key prefix (default \"polpo-outputs\")" }),
     instance: z.string().optional().openapi({ description: "Instance segment of the keys (default: the project name)" }),
-    keepLocalMinutes: z.number().min(0).optional().openapi({ description: "Minutes a finished task's outputs stay on disk before they move (default 30)" }),
+    keepLocalMinutes: z.number().min(0).optional().openapi({ description: "Optional delay in minutes before a finished task's outputs move (default 0)" }),
   }).strict().nullable().optional(),
   /** Agent configuration management: versioning (null removes it: defaults). */
   agents: z.object({
@@ -800,6 +811,8 @@ export const AddAgentSchema = z.object({
   engineProfile: EngineSelectionSchema.nullable().optional(),
   /** Disabled: takes no new work (its tasks wait); kept with its history. */
   disabled: z.boolean().optional(),
+  /** The agent level of the outputs cascade for its tasks: "bucket" | "local"; absent: inherit (the instance). */
+  outputStorage: OutputStorageChoiceSchema.optional(),
   sandbox: z.any().optional(),
   compaction: z.any().optional(),
   /** Progressive tool discovery: auto (default: above settings.tools.progressiveThreshold), always, never. */
@@ -838,6 +851,8 @@ export const UpdateAgentSchema = z.object({
   reasoning: z.string().optional(),
   /** Where this agent's tools run (normalized server-side; see packages/core/src/sandbox.ts). */
   sandbox: z.any().optional(),
+  /** The agent level of the outputs cascade for its tasks; null: inherit again (files already moved stay in the bucket). */
+  outputStorage: OutputStorageChoiceSchema.nullable().optional(),
   /** Context compaction overrides for this agent. */
   compaction: z.any().optional(),
   /** Progressive tool discovery: auto (default: above settings.tools.progressiveThreshold), always, never; null clears it. */

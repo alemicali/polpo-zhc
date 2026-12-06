@@ -19,7 +19,7 @@ import { FileRoomStore } from "../stores/file-room-store.js";
 import { FileConversationCheckStore } from "../stores/file-conversation-check-store.js";
 import { FileLeaseStore, FileScheduleStore, FileTaskWatcherStore } from "../stores/file-scheduling-store.js";
 import { botOrder, buildChatDirectory, chatTarget, resolveChat, type ChatBot, type ReachableChat } from "./chat-directory.js";
-import type { ConversationCheckTarget } from "@polpo-ai/core";
+import type { ConversationCheckTarget, OutputStorageChoice } from "@polpo-ai/core";
 import type { SessionStore } from "./session-store.js";
 import { FileCodingSessionStore } from "../stores/file-coding-session-store.js";
 import type { CodingSessionStore } from "./coding-session-store.js";
@@ -1174,7 +1174,19 @@ export class Orchestrator extends TypedEmitter {
       agentWorkDir: this.getAgentWorkDir(),
       polpoDir: this.polpoDir,
       assessFn: this.assessFn,
-      spawner: this.spawner,
+      // every run goes through here: the run preparer (task outputs restored from the bucket) first
+      spawner: {
+        spawn: async (config) => {
+          if (this.runPreparer) {
+            try { await this.runPreparer(config); } catch (err) {
+              this.emit("log", { level: "warn", message: `[${config.taskId}] preparing the run's inputs failed: ${err instanceof Error ? err.message : String(err)}` });
+            }
+          }
+          return this.spawner.spawn(config);
+        },
+        isAlive: (pid) => this.spawner.isAlive(pid),
+        kill: (pid) => this.spawner.kill(pid),
+      },
 
       // Shell-specific ports (Node.js implementations)
       killProcess: (pid, signal) => { try { process.kill(pid, (signal ?? "SIGTERM") as NodeJS.Signals); } catch { /* already dead */ } },
@@ -1851,6 +1863,8 @@ export class Orchestrator extends TypedEmitter {
      * the agent's). TaskEngineOverrideError when the agent's engine does not accept it.
      */
     engineOverride?: TaskEngineOverride | null;
+    /** The task level of the outputs cascade ("bucket" | "local"); absent: inherit (its mission, agent, instance). */
+    outputStorage?: OutputStorageChoice | null;
   }): Promise<Task> {
     const { toolScope, ...given } = opts;
     // the member this work is for: given, or the person whose call (dashboard, API, Polpo's chat) created it
@@ -2292,6 +2306,10 @@ export class Orchestrator extends TypedEmitter {
   // ── Store Accessors ──
 
   getStore(): TaskStore { return this.registry; }
+
+  /** Runs before every spawn of a task's run (first run, retry, continuation, fix): e.g. restoring its inputs from the bucket. */
+  private runPreparer?: (config: Parameters<Spawner["spawn"]>[0]) => Promise<void>;
+  setRunPreparer(fn: ((config: Parameters<Spawner["spawn"]>[0]) => Promise<void>) | undefined): void { this.runPreparer = fn; }
   getRunStore(): RunStore { return this.runStore; }
   /** Why a pending task waits for a free slot (agent, computer or instance cap), as of the last tick. */
   getTaskQueueReason(taskId: string): TaskQueueReason | undefined { return this.engine?.getQueueReason(taskId); }
@@ -2783,7 +2801,7 @@ export class Orchestrator extends TypedEmitter {
 
   // ─── Mission Management (delegates to OrchestratorEngine → MissionExecutor) ──
 
-  async saveMission(opts: { data: string; prompt?: string; name?: string; status?: MissionStatus; notifications?: ScopedNotificationRules; budgetUsd?: number; owner?: string; origin?: WorkOrigin }): Promise<Mission> {
+  async saveMission(opts: { data: string; prompt?: string; name?: string; status?: MissionStatus; notifications?: ScopedNotificationRules; budgetUsd?: number; owner?: string; origin?: WorkOrigin; outputStorage?: OutputStorageChoice }): Promise<Mission> {
     await this.checkMissionToolScopes(opts.data);
     await this.checkMissionComputers(opts.data);
     await this.checkMissionEngineOverrides(opts.data);

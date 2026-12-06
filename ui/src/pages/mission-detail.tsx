@@ -91,6 +91,7 @@ import { TaskCostBadge, TaskEngineBadge } from "@/components/shared/run-context"
 import { taskCostSummaryOf } from "@/lib/task-cost";
 import { isTerminalTaskStatus } from "@/lib/task-cancel";
 import { MissionBudgetBanner, MissionCostButton } from "@/components/missions/mission-cost";
+import { MissionOutputStorage } from "@/components/shared/output-storage-select";
 import { useMissionCost } from "@/hooks/use-mission-cost";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { MissionApprovalsPanel } from "@/components/approvals/approval-panels";
@@ -2054,6 +2055,7 @@ export function MissionDetailView({
               onSave={onSetEngineProfiles}
             />
           )}
+          <MissionOutputStorage key={mission.id} missionId={mission.id} value={mission.outputStorage} />
           <MissionCostButton
             cost={cost}
             budgetUsd={mission.budgetUsd}

@@ -778,6 +778,7 @@ export class OrchestratorEngine {
     origin?: WorkOrigin;
     sandbox?: import("./sandbox.js").SandboxSettings | null;
     engineOverride?: import("./task-engine-override.js").TaskEngineOverride | null;
+    outputStorage?: import("./outputs-storage.js").OutputStorageChoice | null;
   }): Promise<Task> { return this.taskMgr.addTask(opts); }
 
   async updateTaskDescription(taskId: string, description: string): Promise<void> { return this.taskMgr.updateTaskDescription(taskId, description); }
@@ -864,7 +865,7 @@ export class OrchestratorEngine {
 
   // ── Mission Management (delegates to MissionExecutor) ───────────────
 
-  async saveMission(opts: { data: string; prompt?: string; name?: string; status?: MissionStatus; notifications?: ScopedNotificationRules; budgetUsd?: number; owner?: string; origin?: WorkOrigin }): Promise<Mission> { return this.missionExec.saveMission(opts); }
+  async saveMission(opts: { data: string; prompt?: string; name?: string; status?: MissionStatus; notifications?: ScopedNotificationRules; budgetUsd?: number; owner?: string; origin?: WorkOrigin; outputStorage?: import("./outputs-storage.js").OutputStorageChoice }): Promise<Mission> { return this.missionExec.saveMission(opts); }
   async getMission(missionId: string): Promise<Mission | undefined> { return this.missionExec.getMission(missionId); }
   async getMissionByName(name: string): Promise<Mission | undefined> { return this.missionExec.getMissionByName(name); }
   async getAllMissions(): Promise<Mission[]> { return this.missionExec.getAllMissions(); }

@@ -39,3 +39,9 @@ export function formatOutputBytes(bytes: number): string {
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
+
+/** "Moved to the bucket · from the agent" — a task's effective outputs storage and the level that decided. */
+export function outputStorageEffectiveText(e: { storage: "bucket" | "local"; source: string; problem?: string }): string {
+  const where = e.storage === "bucket" ? "moved to the bucket when it finishes" : "kept on this server";
+  return `${where} · from the ${e.source}${e.problem ? ` (${e.problem})` : ""}`;
+}

@@ -177,6 +177,7 @@ export class DrizzleTaskStore implements TaskStore {
       ...(row.requestedBy ? { requestedBy: row.requestedBy } : {}),
       ...(row.agentVersion ? { agentVersion: row.agentVersion } : {}),
       ...(row.origin != null ? { origin: deserializeJson(row.origin, undefined, d) } : {}),
+      ...(row.outputStorage === "bucket" || row.outputStorage === "local" ? { outputStorage: row.outputStorage } : {}),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -229,6 +230,8 @@ export class DrizzleTaskStore implements TaskStore {
     // present with undefined: cleared (back to production)
     if ("agentVersion" in task) v.agentVersion = task.agentVersion || null;
     if (task.origin !== undefined) v.origin = serializeJson(task.origin, d);
+    // present with undefined/null: cleared (inherit)
+    if ("outputStorage" in task) v.outputStorage = task.outputStorage ?? null;
     if (task.createdAt !== undefined) v.createdAt = task.createdAt;
     if (task.updatedAt !== undefined) v.updatedAt = task.updatedAt;
     return v;
@@ -252,6 +255,7 @@ export class DrizzleTaskStore implements TaskStore {
       ...(row.pauseReason ? { pauseReason: row.pauseReason } : {}),
       ...(row.owner ? { owner: row.owner } : {}),
       ...(row.origin != null ? { origin: deserializeJson(row.origin, undefined, d) } : {}),
+      ...(row.outputStorage === "bucket" || row.outputStorage === "local" ? { outputStorage: row.outputStorage } : {}),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -715,6 +719,7 @@ export class DrizzleTaskStore implements TaskStore {
       requestedBy: r.requested_by,
       agentVersion: r.agent_version,
       origin: r.origin,
+      outputStorage: r.output_storage,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       version: r.version,
@@ -822,6 +827,7 @@ export class DrizzleTaskStore implements TaskStore {
       pauseReason: mission.pauseReason ?? null,
       owner: mission.owner ?? null,
       origin: mission.origin ? serializeJson(mission.origin, d) : null,
+      outputStorage: mission.outputStorage ?? null,
       createdAt: mission.createdAt,
       updatedAt: mission.updatedAt,
     });
@@ -869,6 +875,7 @@ export class DrizzleTaskStore implements TaskStore {
     if ("pauseReason" in updates) values.pauseReason = updates.pauseReason ?? null;
     if ("owner" in updates) values.owner = updates.owner ?? null;
     if ("origin" in updates) values.origin = updates.origin ? serializeJson(updates.origin, d) : null;
+    if ("outputStorage" in updates) values.outputStorage = updates.outputStorage ?? null;
 
     await this.db.update(this.schema.missions).set(values)
       .where(eq(this.schema.missions.id, missionId));

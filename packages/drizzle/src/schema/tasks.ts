@@ -51,6 +51,8 @@ export const tasksSqlite = sqliteTable("tasks", {
   agentVersion: text("agent_version"),
   /** What started it when not a person (a trigger's delivery), JSON: Task.origin. */
   origin: text("origin"),
+  /** The task level of the outputs cascade ("bucket" | "local"; null: inherit): Task.outputStorage. */
+  outputStorage: text("output_storage"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
   /** Bumped by every update: lets readers cache rows safely (updated_at can repeat within a millisecond). */
@@ -80,6 +82,8 @@ export const missionsSqlite = sqliteTable("missions", {
   owner: text("owner"),
   /** What started it when not a person (a trigger's delivery), JSON: Mission.origin. */
   origin: text("origin"),
+  /** The mission level of the outputs cascade ("bucket" | "local"; null: inherit): Mission.outputStorage. */
+  outputStorage: text("output_storage"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (table) => [
@@ -153,6 +157,8 @@ export const tasksPg = pgTable("tasks", {
   agentVersion: pgText("agent_version"),
   /** What started it when not a person (a trigger's delivery): Task.origin. */
   origin: jsonb("origin"),
+  /** The task level of the outputs cascade ("bucket" | "local"; null: inherit): Task.outputStorage. */
+  outputStorage: pgText("output_storage"),
   createdAt: pgText("created_at").notNull(),
   updatedAt: pgText("updated_at").notNull(),
   /** Bumped by every update: lets readers cache rows safely (updated_at can repeat within a millisecond). */
@@ -182,6 +188,8 @@ export const missionsPg = pgTable("missions", {
   owner: pgText("owner"),
   /** What started it when not a person (a trigger's delivery): Mission.origin. */
   origin: jsonb("origin"),
+  /** The mission level of the outputs cascade ("bucket" | "local"; null: inherit): Mission.outputStorage. */
+  outputStorage: pgText("output_storage"),
   createdAt: pgText("created_at").notNull(),
   updatedAt: pgText("updated_at").notNull(),
 }, (table) => [

@@ -3594,13 +3594,36 @@
             },
             "description": "Finished tasks whose outputs are waiting to move (attempts > 0: failed, retried with a backoff; the files stay on this server)"
           },
+          "held": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "tops": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "taskId",
+                "tops"
+              ]
+            },
+            "description": "Runs holding files restored from the bucket for them (task id → output folders): not moved until the run ends"
+          },
           "migration": {
             "$ref": "#/components/schemas/OutputsMigration"
           }
         },
         "required": [
           "storage",
-          "queue"
+          "queue",
+          "held"
         ]
       },
       "OutputsMigration": {
@@ -3632,6 +3655,10 @@
               "id",
               "name"
             ]
+          },
+          "all": {
+            "type": "boolean",
+            "description": "true: every finished folder; false: only those whose effective storage is bucket"
           },
           "startedAt": {
             "type": "string"
@@ -3687,6 +3714,7 @@
           "id",
           "state",
           "bucket",
+          "all",
           "startedAt",
           "totalFiles",
           "totalBytes",
@@ -3762,6 +3790,26 @@
             ],
             "description": "On disk, in folders of tasks still running: not moved"
           },
+          "keptLocal": {
+            "type": "object",
+            "properties": {
+              "dirs": {
+                "type": "number"
+              },
+              "files": {
+                "type": "number"
+              },
+              "bytes": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "dirs",
+              "files",
+              "bytes"
+            ],
+            "description": "On disk, in folders whose effective storage (instance → agent → mission → task) is local: moved only with all: true"
+          },
           "inBucket": {
             "type": "object",
             "properties": {
@@ -3783,6 +3831,7 @@
           "storage",
           "local",
           "inUse",
+          "keptLocal",
           "inBucket"
         ]
       },
@@ -12457,6 +12506,14 @@
                   },
                   "engineOverride": {
                     "$ref": "#/components/schemas/TaskEngineOverride"
+                  },
+                  "outputStorage": {
+                    "type": "string",
+                    "enum": [
+                      "bucket",
+                      "local"
+                    ],
+                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   }
                 },
                 "required": [
@@ -12798,6 +12855,16 @@
                       true
                     ],
                     "description": "true drops the task's engine override: its runs use the agent's effort and model again (same as engineOverride: null)."
+                  },
+                  "outputStorage": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "bucket",
+                      "local",
+                      null
+                    ],
+                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   }
                 }
               }
@@ -14227,6 +14294,14 @@
                     "minimum": 0,
                     "exclusiveMinimum": true,
                     "description": "Spending limit in USD for the whole mission (all its tasks' runs). When reached, no new task starts (running ones finish) and the mission pauses until the budget is raised or cleared."
+                  },
+                  "outputStorage": {
+                    "type": "string",
+                    "enum": [
+                      "bucket",
+                      "local"
+                    ],
+                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   }
                 },
                 "required": [
@@ -14510,6 +14585,16 @@
                     "minimum": 0,
                     "exclusiveMinimum": true,
                     "description": "Spending limit in USD for the whole mission; null clears it. Raising or clearing it lets a mission paused by its budget go on."
+                  },
+                  "outputStorage": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "bucket",
+                      "local",
+                      null
+                    ],
+                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   }
                 }
               }
@@ -17757,6 +17842,14 @@
                   "disabled": {
                     "type": "boolean"
                   },
+                  "outputStorage": {
+                    "type": "string",
+                    "enum": [
+                      "bucket",
+                      "local"
+                    ],
+                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
+                  },
                   "sandbox": {
                     "nullable": true
                   },
@@ -18201,6 +18294,16 @@
                   },
                   "sandbox": {
                     "nullable": true
+                  },
+                  "outputStorage": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "bucket",
+                      "local",
+                      null
+                    ],
+                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   },
                   "compaction": {
                     "nullable": true
@@ -35092,6 +35195,10 @@
                   "dryRun": {
                     "type": "boolean",
                     "description": "Default true: only count"
+                  },
+                  "all": {
+                    "type": "boolean",
+                    "description": "true: every finished folder, whatever its effective storage (e.g. to free the disk of old outputs); default: only the folders whose effective storage (instance → agent → mission → task) is bucket"
                   }
                 }
               }
@@ -46188,7 +46295,7 @@
                       "keepLocalMinutes": {
                         "type": "number",
                         "minimum": 0,
-                        "description": "Minutes a finished task's outputs stay on disk before they move (default 30)"
+                        "description": "Optional delay in minutes before a finished task's outputs move (default 0)"
                       }
                     },
                     "required": [

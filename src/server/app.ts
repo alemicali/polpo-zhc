@@ -90,7 +90,7 @@ import { engineConfigFor, engineSelectionProblemFor, materializeAgentEngine } fr
 import { migrateCloneAgents } from "./engine-migrations.js";
 import { migrateProviderSecrets } from "../vault/application-secrets.js";
 import { computerImageInfo } from "../sandbox/computer-images.js";
-import { computerImageTarget, isTerminalTaskStatus, outputsInBucket, outputsInstanceSegment, type TaskOutcome } from "@polpo-ai/core";
+import { computerImageTarget, isTerminalTaskStatus, outputsInstanceSegment, type Task, type TaskOutcome } from "@polpo-ai/core";
 import { harnessRoutes } from "./routes/harnesses.js";
 import { harnessSessionViews } from "../harness/control.js";
 import { forwardToRelay, HARNESS_RELAY_PATH } from "../harness/relay.js";
@@ -269,6 +269,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         all: () => orchestrator.getStore().getAllTasks(),
         updateOutcomes: (id: string, outcomes: TaskOutcome[]) => orchestrator.getStore().updateTask(id, { outcomes }),
       },
+      missions: { get: (id: string) => orchestrator.getMission(id) },
+      agents: { get: async (name: string) => (await orchestrator.getAgents()).find((a) => a.name === name) },
       log: (level, message) => orchestrator.emit("log", { level, message }),
     }));
   };
@@ -1656,6 +1658,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     updateTaskExpectations: (id: string, exp: any) => o.updateTaskExpectations(id, exp),
     updateTaskToolScope: (id: string, scope: unknown) => o.updateTaskToolScope(id, scope),
     updateTaskSandbox: (id: string, sandbox: unknown) => o.updateTaskSandbox(id, sandbox),
+    effectiveOutputStorage: (task: Task) => outputs().effectiveFor(task),
     updateTaskEngineOverride: (id: string, engineOverride: unknown) => o.updateTaskEngineOverride(id, engineOverride),
     taskToolScopeStale: (task: any) => o.taskToolScopeStale(task),
     getTaskHarnessUsage: async (id: string) => (await harnessUsageOf([id]))[id],
@@ -2060,9 +2063,19 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   authed.route("/outputs", outputsRoutes({ service: () => (o.isInitialized ? outputs() : undefined) }));
   if (!outputsWired.has(o)) {
     outputsWired.add(o);
+    // a task finished: queued when its effective storage (instance → agent → mission → task) is "bucket"
     o.on("task:transition", ({ taskId, to }) => {
-      if (!o.isInitialized || !isTerminalTaskStatus(to) || !outputsInBucket(o.getConfig()?.settings?.outputs)) return;
+      if (!o.isInitialized || !isTerminalTaskStatus(to) || !o.getConfig()?.settings?.outputs?.bucket) return;
       void outputs().enqueue(taskId).catch((err) => o.emit("log", { level: "warn", message: `[outputs] could not queue task ${taskId}: ${err instanceof Error ? err.message : String(err)}` }));
+    });
+    // before every run: the task's inputs back on disk when they are in the bucket (whatever the setting now)
+    o.setRunPreparer(async (config) => {
+      if (!config.taskId || !existsSync(joinPath(o.getPolpoDir(), "output-index"))) return;
+      await outputs().restoreForRun(config.taskId);
+    });
+    // the run ended: what was restored for it goes back to the queue (unchanged files are not uploaded again)
+    o.on("agent:finished", ({ taskId }) => {
+      void outputs().releaseRun(taskId).catch(() => undefined);
     });
     outputs().start();
   }
@@ -2341,7 +2354,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     directVolume: (absPath: string) => activeStorage().directVolume(absPath),
     // task outputs moved to a bucket (settings.outputs): answered from it once gone from disk; with
     // the mode off and nothing ever moved, the files API reads only the disk, as before
-    ...(outputsInBucket(o.getConfig()?.settings?.outputs) || existsSync(joinPath(o.getPolpoDir(), "output-index")) ? { outputs: outputs() } : {}),
+    ...(o.getConfig()?.settings?.outputs?.bucket || existsSync(joinPath(o.getPolpoDir(), "output-index")) ? { outputs: outputs() } : {}),
   })));
 
   authed.route("/audio", audioRoutes());
