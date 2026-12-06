@@ -11,7 +11,7 @@
  * Computer tab (components/computers, hooks/use-computer-actions).
  */
 import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Activity, ArrowUpDown, Check, Cloud, Layers, Loader2, Monitor, Plus, RefreshCw, Search, Webhook, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,13 +47,95 @@ const toggle = (set: Set<string>, value: string) => {
   return next;
 };
 
+const DEFAULT_STATUS = "running";
+const GB = 1024;
+
+interface ComputerTotals { count: number; cpus: number; memoryMb: number; diskMb: number; diskUnset: number }
+interface ComputersSummaryData { total: number; byStatus: Array<{ status: ComputerStatus; count: number }>; running: ComputerTotals; all: ComputerTotals }
+
+/** Counts per status and the virtual resources (vCPU, RAM, disk) of the machines, all and running ("This server" left out). */
+export function summarizeComputers(computers: Computer[]): ComputersSummaryData {
+  const totals = (list: Computer[]): ComputerTotals => list.reduce<ComputerTotals>((t, c) => ({
+    count: t.count + 1,
+    cpus: t.cpus + (c.resources?.cpus ?? 0),
+    memoryMb: t.memoryMb + (c.resources?.memoryMb ?? 0),
+    diskMb: t.diskMb + (c.resources?.diskMb ?? 0),
+    diskUnset: t.diskUnset + (c.resources?.diskMb ? 0 : 1),
+  }), { count: 0, cpus: 0, memoryMb: 0, diskMb: 0, diskUnset: 0 });
+  const machines = computers.filter((c) => !c.builtin && c.status !== "deleted");
+  const counts = new Map<ComputerStatus, number>();
+  for (const c of computers) if (!c.builtin) counts.set(c.status, (counts.get(c.status) ?? 0) + 1);
+  return {
+    total: computers.filter((c) => !c.builtin).length,
+    byStatus: STATUS_ORDER.filter((s) => counts.has(s)).map((status) => ({ status, count: counts.get(status)! })),
+    running: totals(machines.filter((c) => c.status === "running")),
+    all: totals(machines),
+  };
+}
+
+const gb = (mb: number) => `${Math.round((mb / GB) * 10) / 10} GB`;
+
+function ComputersSummary({ summary, selected, onPick }: { summary: ComputersSummaryData; selected: Set<string>; onPick: (status: string | null) => void }) {
+  const chip = (key: string, label: string, count: number, active: boolean, onClick: () => void) => (
+    <button key={key} type="button" onClick={onClick} aria-pressed={active} data-testid={`computers-summary-${key}`}
+      className={cn("flex min-w-[5.5rem] flex-col items-start rounded-lg border px-3 py-2 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        active ? "border-primary/50 bg-primary/5" : "border-border bg-card")}>
+      <span className="text-lg font-semibold leading-none tabular-nums">{count}</span>
+      <span className="mt-1 text-micro text-muted-foreground">{label}</span>
+    </button>
+  );
+  // each resource as "running" big, "/ all machines" small next to it
+  const metric = (key: string, label: string, running: string, all: string, note?: string) => (
+    <div className="flex min-w-[7rem] flex-col gap-0.5" data-testid={`computers-resources-${key}`}>
+      <span className="text-micro text-muted-foreground">{label}</span>
+      <span className="tabular-nums">
+        <span className="text-lg font-semibold leading-none">{running}</span>
+        <span className="text-caption text-muted-foreground"> / {all}</span>
+      </span>
+      {note && <span className="text-micro text-muted-foreground">{note}</span>}
+    </div>
+  );
+  const { running, all } = summary;
+  return (
+    <section className="flex flex-col gap-3" aria-label="Computers summary" data-testid="computers-summary">
+      <div className="flex max-w-full gap-2 overflow-x-auto scrollbar-none pb-0.5">
+        {chip("all", "All", summary.total, selected.size === 0, () => onPick(null))}
+        {summary.byStatus.map(({ status, count }) =>
+          chip(status, STATUS_SHORT_LABELS[status], count, selected.size === 1 && selected.has(status), () => onPick(status)))}
+      </div>
+      <div className="flex flex-wrap gap-x-8 gap-y-3 rounded-lg border border-border bg-card px-3 py-2" aria-label="Resources: running out of all machines">
+        {metric("machines", "Machines running", String(running.count), String(all.count))}
+        {metric("cpus", "vCPU", String(running.cpus), String(all.cpus))}
+        {metric("memory", "RAM", gb(running.memoryMb), gb(all.memoryMb))}
+        {metric("disk", "Disk", gb(running.diskMb), gb(all.diskMb),
+          all.diskUnset > 0 ? `${all.diskUnset} on the provider's default disk, not counted` : undefined)}
+      </div>
+    </section>
+  );
+}
+
 export function ComputersPage() {
   const { computers, loading, error, refresh, upsert, drop } = useComputers();
   const { busy, pending, setPending, run, confirm } = useComputerActions({ upsert, drop, refresh });
   const [dialog, setDialog] = useState<{ editing?: Computer } | null>(null);
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
-  const [statuses, setStatuses] = useState<Set<string>>(new Set());
+  // the status filter lives in the URL (?status=running,hibernated; ?status=all: every status); by default
+  // the page opens on the running computers
+  const [params, setParams] = useSearchParams();
+  const statusParam = params.get("status");
+  const statuses = useMemo(
+    () => new Set(statusParam === null ? [DEFAULT_STATUS] : statusParam === "all" ? [] : statusParam.split(",").filter(Boolean)),
+    [statusParam],
+  );
+  const setStatuses = (next: Set<string> | ((prev: Set<string>) => Set<string>)) => {
+    const value = typeof next === "function" ? next(statuses) : next;
+    setParams((p) => {
+      const out = new URLSearchParams(p);
+      out.set("status", value.size ? [...value].join(",") : "all");
+      return out;
+    }, { replace: true });
+  };
   const [kinds, setKinds] = useState<Set<string>>(new Set());
   const [sortKey, setSortKey] = useState<ComputerSortKey>("status");
   const [refreshing, setRefreshing] = useState(false);
@@ -84,6 +166,7 @@ export function ComputersPage() {
     sortKey,
   ), [computers, search, statuses, kinds, sortKey]);
   const filtering = !!search.trim() || statuses.size > 0 || kinds.size > 0;
+  const summary = useMemo(() => summarizeComputers(computers), [computers]);
   const deletedCount = computers.filter((c) => c.status === "deleted").length;
 
   const refreshNow = async () => {
@@ -125,6 +208,10 @@ export function ComputersPage() {
             <Button size="sm" variant="outline" className="h-7 sm:ml-auto" onClick={() => setStatuses(new Set(["deleted"]))}>Show</Button>
           )}
         </div>
+      )}
+
+      {!loading && computers.length > 0 && (
+        <ComputersSummary summary={summary} selected={statuses} onPick={(status) => setStatuses(new Set(status ? [status] : []))} />
       )}
 
       {loading ? (
