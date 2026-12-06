@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-06-outputs-on-bucket",
+    date: "2026-12-06",
+    kind: "new",
+    title: "Output dei task su un bucket, solo dove lo scegli",
+    summary: "I file prodotti dai task possono andare su un bucket (R2/S3) invece che sul disco del server, per singolo task, missione o agente. Spento di base: lo accendi tu dove serve.",
+    body: [
+      "- **Dove lo scegli**: istanza, agente, missione o task, con «eredita / bucket / questo server»; vale il livello più specifico. Puoi impostare il bucket e lasciarlo spento per tutti, poi accenderlo solo su alcuni task.",
+      "- **Niente cambia per chi guarda**: schermate degli esiti, Artefatti, File, download e MCP aprono gli stessi file di prima; il server li prende dal disco o dal bucket.",
+      "- **I task li ritrovano sempre**: prima di ogni esecuzione, ripresa o nuovo tentativo, i file del task e di quelli da cui dipende tornano sul disco.",
+      "- **Sicuro**: ogni file viene verificato prima di cancellarlo dal disco; se il bucket non risponde resta sul disco e si riprova.",
+      "- **File vecchi**: «Sposta i vecchi» fa prima una prova (quanti file e quanti GB), poi li sposta con avanzamento.",
+      "- In Impostazioni → Output, anche da MCP, dalla chat di Polpo e dall'SDK.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri le impostazioni", to: "/config?section=outputs" },
+  },
+  {
     id: "2026-12-06-egress-direct-domains",
     date: "2026-12-06",
     kind: "new",
