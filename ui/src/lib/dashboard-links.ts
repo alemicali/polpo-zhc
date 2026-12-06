@@ -23,6 +23,8 @@ export const DASHBOARD_STATUS_GROUPS = {
   cancelled: ["cancelled"],
   /** Task Progress "Queued": waiting to start (the Tasks page's Queued tab). */
   waiting: ["pending", "assigned"],
+  /** Task Progress "Paused": stopped by a person, a rule or a gate, to be resumed. */
+  paused: ["paused"],
 } as const satisfies Record<string, readonly TaskStatus[]>;
 
 export type DashboardStatusGroup = keyof typeof DASHBOARD_STATUS_GROUPS;
@@ -121,6 +123,7 @@ const STATUS_IT: Record<DashboardStatusGroup | "all", [string, string]> = {
   failed: ["fallito", "falliti"],
   cancelled: ["annullato", "annullati"],
   waiting: ["in coda", "in coda"],
+  paused: ["in pausa", "in pausa"],
 };
 
 /** Whether a number is read starting with a vowel in Italian (otto, undici, ottanta…): «gli 11», «i 12». */

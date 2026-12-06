@@ -307,6 +307,9 @@ describe("DashboardPage numbers", () => {
     // the legend's Queued is the Tasks page's Queued tab: pending + assigned
     expect(hrefOf("progress-legend-queued").searchParams.get("status")).toBe("pending,assigned");
     expect(screen.getByTestId("progress-legend-queued").textContent).toContain("2");
+    // paused tasks have their own legend entry, linking to the paused ones
+    expect(hrefOf("progress-legend-paused").searchParams.get("status")).toBe("paused");
+    expect(screen.getByTestId("progress-legend-paused").getAttribute("aria-label")).toContain("in pausa");
     expect(hrefOf("throughput-link").searchParams.get("status")).toBe("done");
   });
 
