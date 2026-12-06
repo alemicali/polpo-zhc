@@ -32,6 +32,72 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-06-egress-direct-domains",
+    date: "2026-12-06",
+    kind: "new",
+    title: "Computer: domini diretti anche con l'uscita completa",
+    summary: "Con l'uscita completa da un proxy (es. il Raspberry) puoi indicare alcuni domini che escono direttamente: utile per caricare siti o file pesanti senza passare da una linea di casa lenta.",
+    body: [
+      "- **Domini diretti**: nella finestra del computer, con l'uscita «completa», scrivi i domini (es. `sitoinchat.it`) che devono uscire dalla rete del provider. Tutto il resto continua a passare dal proxy.",
+      "- **Sempre raggiungibili**: restano diretti anche quando il proxy non risponde e il resto è bloccato.",
+      "- **Indirizzi aggiornati**: vengono riletti ogni minuto, anche dietro una CDN. `*.dominio` copre solo il dominio stesso: i sottodomini vanno scritti a parte.",
+      "- Anche da MCP, dalla chat di Polpo e dall'SDK.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i computer", to: "/computers" },
+  },
+  {
+    id: "2026-12-06-computer-logins",
+    date: "2026-12-06",
+    kind: "new",
+    title: "Computer: gli accessi sopravvivono al ripristino",
+    summary: "Quando un computer guasto viene ricreato dall'immagine, gli accessi di Claude Code, Codex e dei profili del browser tornano da soli: niente più login rifatti a mano.",
+    body: [
+      "- **Copia degli accessi**: Polpo tiene una copia cifrata degli accessi di ogni computer remoto (account CLI e accessi dei profili del browser, mai le cache), aggiornata dopo un login, a fine esecuzione e almeno ogni 6 ore.",
+      "- **Ripristino automatico**: dopo «Ripristina» o «Ricrea» la copia torna sul computer prima di qualsiasi task.",
+      "- **Si può spegnere** per computer. Anche dalla pagina del computer, da MCP, dalla chat di Polpo e dall'SDK.",
+      "- **Uscita completa con blocco**: un computer ricreato ora si ricollega da solo al proxy, senza passaggi a mano.",
+    ].join("\n"),
+    highlight: true,
+  },
+  {
+    id: "2026-12-06-computers-summary",
+    date: "2026-12-06",
+    kind: "improved",
+    title: "Computer: si apre su quelli accesi, con contatori e risorse",
+    summary: "La pagina Computer parte dai computer accesi, mostra quanti sono per stato e le risorse (macchine, vCPU, RAM, disco) come accese / totali.",
+    body: [
+      "- **Filtro di partenza «Accesi»**: aggiungi altri stati dal filtro; la scelta resta nell'indirizzo.",
+      "- **Contatori per stato** in alto: ognuno filtra, «Tutti» toglie il filtro.",
+      "- **Risorse**: macchine, vCPU, RAM e disco, il numero degli accesi in grande e il totale accanto.",
+    ].join("\n"),
+    cta: { label: "Apri i computer", to: "/computers" },
+  },
+  {
+    id: "2026-12-06-dashboard-yesterday-paused",
+    date: "2026-12-06",
+    kind: "improved",
+    title: "Dashboard: periodo «Ieri» e task in pausa",
+    summary: "Nel periodo della dashboard c'è «Ieri», dopo «Oggi», e Avanzamento task mostra anche i task in pausa.",
+    body: [
+      "- **Ieri**: tutta la dashboard, i conteggi, i grafici e i token usati si fermano a mezzanotte; i numeri aprono Task e Missioni filtrati su ieri.",
+      "- **In pausa**: Avanzamento task ha la sua fetta e la sua voce; un clic apre i task in pausa.",
+    ].join("\n"),
+    cta: { label: "Apri la dashboard", to: "/" },
+  },
+  {
+    id: "2026-12-06-faster-pages-usage-fixes",
+    date: "2026-12-06",
+    kind: "fixed",
+    title: "Pagine più veloci e server più stabile",
+    summary: "La scheda Esecuzione di un task si apre subito, le liste caricano solo ciò che mostrano, e un task in pausa per l'uso riparte da solo dopo il reset anche se il computer è spento.",
+    body: [
+      "- **Esecuzione (Chat e Log)**: prima ogni nuova esecuzione faceva rileggere al server tutti i log; ora legge solo i nuovi. Era anche la causa dei riavvii per memoria.",
+      "- **Liste di task e dashboard**: caricano a pagine e solo ciò che mostrano, anche con migliaia di task.",
+      "- **Uso degli abbonamenti**: se la finestra si è azzerata ma il computer era spento (uso non rileggibile), la pausa ora si toglie da sola.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-04-usage-reset-credits",
     date: "2026-12-04",
     kind: "new",
