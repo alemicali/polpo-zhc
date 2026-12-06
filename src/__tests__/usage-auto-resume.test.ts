@@ -76,7 +76,7 @@ describe("AutoResumeScheduler", () => {
 
 const CLAUDE_OUT = (week: number) => JSON.stringify({ result: `Current session: 10% used · resets Dec 4, 12:40pm (UTC)\nCurrent week (all models): ${week}% used · resets Dec 5, 3pm (UTC)`, credential_expires_at: "2026-12-24T04:55:12.289Z" });
 
-function service(o: { week: () => number; settings?: Record<string, unknown>; tasks?: Task[]; agents?: AgentConfig[]; now?: () => number; down?: () => boolean }) {
+function service(o: { week: () => number; settings?: Record<string, unknown>; tasks?: Task[]; agents?: AgentConfig[]; now?: () => number; down?: () => boolean; out?: () => string }) {
   const dir = mkdtempSync(join(tmpdir(), "polpo-usage-"));
   const events: Array<[string, Record<string, unknown>]> = [];
   const paused: Array<[string, unknown]> = [];
@@ -92,7 +92,7 @@ function service(o: { week: () => number; settings?: Record<string, unknown>; ta
     agents: async () => agents,
     tasks: async () => o.tasks ?? [],
     catalog: async (agent) => buildEngineCatalog({ settings: settings as never, agents: agent ? [agent] : agents }),
-    onComputer: async (_id, command) => { if (o.down?.()) return undefined; commands.push(command); return { exitCode: 0, stdout: CLAUDE_OUT(o.week()), stderr: "" }; },
+    onComputer: async (_id, command) => { if (o.down?.()) return undefined; commands.push(command); return { exitCode: 0, stdout: o.out ? o.out() : CLAUDE_OUT(o.week()), stderr: "" }; },
     hostEnv: () => ({}),
     remotePrefix: () => "export CLAUDE_CONFIG_DIR=x; ",
     saveSettings: async (v) => { settings = { ...settings, subscriptionUsage: v }; },
@@ -152,10 +152,14 @@ describe("SubscriptionUsageService", () => {
   });
 
   it("a computer that is not running keeps its last reading: once the window has reset, the gate runs and the auto-resume resumes", async () => {
-    let now = Date.parse("2026-12-04T08:00:00.000Z");
+    // Claude Code's reset dates are read against the real clock: the reading resets two days from now
+    let now = Date.now();
+    const reset = new Date(now + 2 * 86_400_000);
+    const month = reset.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+    const out = () => JSON.stringify({ result: `Current session: 10% used · resets ${month} ${reset.getUTCDate()}, 3pm (UTC)\nCurrent week (all models): 99% used · resets ${month} ${reset.getUTCDate()}, 3pm (UTC)` });
     let down = false;
     const s = service({
-      week: () => 99, now: () => now, down: () => down,
+      week: () => 99, now: () => now, down: () => down, out,
       settings: { subscriptionUsage: { accounts: { "cli:claude-max-01": { rules: [{ threshold: 95, window: "any", action: "pause-new", autoResume: true }] } } } },
     });
     const agent = { name: "claudio", role: "x", engine: { type: "cli", cli: "claude", account: "claude-max-01" } } as unknown as AgentConfig;
