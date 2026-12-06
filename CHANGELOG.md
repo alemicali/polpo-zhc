@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Approvals are always on** (2026-12-02). The approval manager is created also without configured approval gates, so requests asked by the system itself (card payments, hosted MCP server calls) can be asked and resolved on every instance.
 
 ### Fixed
+- **A mission's task entries keep their computer pin and output storage** (2026-12-06, #466). The mission executor created each task without the entry's `sandbox` (computer pin) and `outputStorage`: pins in mission chains were ignored (any of the agent's computers was used) and the task level of the output-storage cascade was lost. Both now reach the task (the pin validated against the agent as on `POST /tasks`).
 - **A usage window past its reset no longer keeps tasks paused when the account cannot be read** (2026-12-06, #460). A CLI account's usage is read only while its computer runs: a task paused at 99% stayed paused after the reset (the computer had hibernated). `usageAsOfNow()` counts windows past `resetsAt` as reset; the gate and the auto-resume use it.
 - **A computer recreated with the block policy joins the tailnet** (2026-12-06, #456). The block routed tailscaled's own connects to "unreachable" before its packets could be exempted; the block now routes through the tunnel device and rejects there, tailscaled joins and the tunnel goes active without manual steps.
 - **Claude Code on root computers** (2026-12-05, #453). `IS_SANDBOX=1` for the CLI engine on remote machines, so `bypassPermissions` works as root.

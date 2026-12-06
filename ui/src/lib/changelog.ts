@@ -32,6 +32,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-06-mission-task-pins",
+    date: "2026-12-06",
+    kind: "fixed",
+    title: "Missioni: ogni task gira sul computer indicato",
+    summary: "Nelle missioni, il computer scelto per un task e la sua scelta su dove tenere gli output venivano persi: ora arrivano al task.",
+    body: [
+      "- **Computer del task**: se una missione assegna un task a un computer preciso, ora gira lì (prima poteva finire su un altro computer dell'agente).",
+      "- **Output su bucket per task**: la scelta fatta sul singolo task di una missione ora vale, non solo quella della missione.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-06-outputs-on-bucket",
     date: "2026-12-06",
     kind: "new",
