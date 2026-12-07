@@ -1,6 +1,6 @@
 import { inArray, eq, desc, asc, lt, gte, isNull, and, or, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { MAX_TASKS_PAGE, withTaskStamp, type TaskStore } from "@polpo-ai/core/task-store";
+import { MAX_TASKS_PAGE, withTaskStamp, type TaskStore, type TaskUpdateOptions } from "@polpo-ai/core/task-store";
 import type {
   Task, TaskStatus, Mission, PolpoState, AgentProcess,
 } from "@polpo-ai/core/types";
@@ -726,12 +726,12 @@ export class DrizzleTaskStore implements TaskStore {
     };
   }
 
-  async updateTask(taskId: string, updates: Partial<Omit<Task, "id" | "status">>): Promise<Task> {
+  async updateTask(taskId: string, updates: Partial<Omit<Task, "id" | "status">>, opts?: TaskUpdateOptions): Promise<Task> {
     const existing = await this.getTask(taskId);
     if (!existing) throw new Error(`Task "${taskId}" not found`);
 
-    const now = new Date().toISOString();
-    const merged = { ...existing, ...updates, updatedAt: now };
+    const updatedAt = opts?.keepUpdatedAt ? (updates.updatedAt ?? existing.updatedAt) : new Date().toISOString();
+    const merged = { ...existing, ...updates, updatedAt };
     const values = this.taskToValues(merged);
     delete values.id;
     this.writeGen++; this.cache.delete(taskId);

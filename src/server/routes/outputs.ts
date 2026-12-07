@@ -8,6 +8,7 @@
  *   POST /api/v1/outputs/migrate          { dryRun?: true } → counts and bytes; { dryRun: false } → start the move
  *   GET  /api/v1/outputs/migrate          the running or latest migration (progress)
  *   POST /api/v1/outputs/migrate/cancel   stop the running migration after the current file
+ *   POST /api/v1/outputs/repair-updated-at { dryRun? }  put back the updatedAt of finished tasks a move had touched
  *
  * The files themselves are read where they always were: GET /api/v1/files/read?path=<output path>
  * answers from the bucket once a file was moved (?redirect=1: a 5-minute signed URL instead).
@@ -130,6 +131,19 @@ export function outputsRoutes(deps: OutputsRouteDeps): OpenAPIHono {
     responses: { 200: json(ok(z.object({ cancelled: z.boolean() })), "Whether a migration was running"), 409: json(errorSchema, "Not initialized") },
   }), (async (c: any) => {
     try { return c.json({ ok: true as const, data: { cancelled: need().cancel() } }, 200); } catch (err) { return fail(c, err); }
+  }) as any);
+
+  app.openapi(createRoute({
+    method: "post", path: "/repair-updated-at", tags: ["Outputs"], summary: "Repair task dates touched by a move",
+    description: "Finished tasks whose outcomes were rewritten by a move before moves kept updatedAt (06/12/2026) look just updated: their updatedAt goes back to the end of their last run. Dry run unless { dryRun: false }.",
+    request: { body: { required: false, content: { "application/json": { schema: z.object({ dryRun: z.boolean().optional() }) } } } },
+    responses: { 200: json(ok(z.object({ checked: z.number(), repaired: z.array(z.object({ id: z.string(), from: z.string(), to: z.string() })) })), "What was (or would be) repaired"), 409: json(errorSchema, "Not initialized") },
+  }), (async (c: any) => {
+    try {
+      const body = await c.req.json().catch(() => ({}));
+      const result = await need().repairUpdatedAt({ dryRun: body?.dryRun !== false });
+      return c.json({ ok: true as const, data: result }, 200);
+    } catch (err) { return fail(c, err); }
   }) as any);
 
   return app;

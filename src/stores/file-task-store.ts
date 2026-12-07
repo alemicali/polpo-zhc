@@ -17,7 +17,7 @@ import type {
   Team,
   Mission,
 } from "../core/types.js";
-import type { TaskStore } from "../core/task-store.js";
+import type { TaskStore, TaskUpdateOptions } from "../core/task-store.js";
 import { assertValidTransition } from "../core/state-machine.js";
 
 interface MetaState {
@@ -289,7 +289,7 @@ export class FileTaskStore implements TaskStore {
     return updated;
   }
 
-  async updateTask(taskId: string, updates: Partial<Omit<Task, "id" | "status">>): Promise<Task> {
+  async updateTask(taskId: string, updates: Partial<Omit<Task, "id" | "status">>, opts?: TaskUpdateOptions): Promise<Task> {
     const existing = this.readTask(taskId);
     if (!existing) throw new Error(`Task not found: ${taskId}`);
 
@@ -297,7 +297,7 @@ export class FileTaskStore implements TaskStore {
       ...existing,
       ...updates,
       id: taskId,
-      updatedAt: new Date().toISOString(),
+      updatedAt: opts?.keepUpdatedAt ? (updates.updatedAt ?? existing.updatedAt) : new Date().toISOString(),
     };
     this.writeTask(updated);
     return updated;

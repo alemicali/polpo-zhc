@@ -267,7 +267,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       tasks: {
         get: (id: string) => orchestrator.getStore().getTask(id),
         all: () => orchestrator.getStore().getAllTasks(),
-        updateOutcomes: (id: string, outcomes: TaskOutcome[]) => orchestrator.getStore().updateTask(id, { outcomes }),
+        updateOutcomes: (id: string, outcomes: TaskOutcome[]) => orchestrator.getStore().updateTask(id, { outcomes }, { keepUpdatedAt: true }),
+        setUpdatedAt: (id: string, updatedAt: string) => orchestrator.getStore().updateTask(id, { updatedAt }, { keepUpdatedAt: true }),
       },
       missions: { get: (id: string) => orchestrator.getMission(id) },
       agents: { get: async (name: string) => (await orchestrator.getAgents()).find((a) => a.name === name) },
