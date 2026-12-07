@@ -44,7 +44,7 @@ const MARKER = /\b(SCELTA RICHIESTA|SCELTA DA FARE|DECISIONE RICHIESTA|CHOICE RE
 /** A recommendation inside an option's text. */
 const RECOMMENDS = /\b(?:la |lo |le |li )?(?:raccomand[oaie]\w*|consiglio|consigliat[aoie]|preferibile|recommend(?:ed|s)?)\b/i;
 /** "raccomando A", "raccomando l'opzione B", "Raccomandazione: A", "I recommend option A". */
-const RECOMMENDS_KEY = /\b(?:raccomando|consiglio|raccomandazione|consigliata|consigliato|recommendation|recommended|i recommend|recommend)\s*[:：]?\s*(?:la\s+|il\s+|l['’]\s*)?(?:opzione\s+|option\s+|proposta\s+|variante\s+)?\**«?([A-H])\b/i;
+const RECOMMENDS_KEY = /\b(?:raccomando|consiglio|raccomandazione|consigliata|consigliato|recommendation|recommended|i recommend|recommend)\s*[:：]?\s*(?:la\s+|il\s+|l['’]\s*)?(?:opzione\s+|option\s+|proposta\s+|variante\s+)?\**«?([A-H]\d?)\b/i;
 
 function stripEmphasis(s: string): string {
   return s.replace(/\*\*|__/g, "").replace(/(^|\s)[*_](\S)/g, "$1$2").replace(/(\S)[*_](\s|$)/g, "$1$2");
@@ -54,7 +54,7 @@ function bulletless(line: string): string {
   return line.replace(/^\s*(?:[-*•+]|\d+[.)])\s+/, "");
 }
 
-const OPTION_LINE = /^(?:opzione|option|proposta|variante|scelta)?\s*([A-H])\s*(?:[),.:\-–—]|(?=\s*«))\s*(.*)$/i;
+const OPTION_LINE = /^(?:opzione|option|proposta|variante|scelta)?\s*([A-H]\d?)\s*(?:[),.:·\-–—]|(?=\s*«))\s*(.*)$/i;
 
 function parseOptionText(key: string, rest: string): ApprovalOption {
   const raw = rest.trim();
@@ -67,9 +67,14 @@ function parseOptionText(key: string, rest: string): ApprovalOption {
     detail = quoted[2].trim();
   } else {
     const colon = plain.indexOf(":");
-    if (colon > 0 && colon <= 80) {
+    // the name ends at the first colon, sentence end, comma, bracket or dash ("Marchio verticale. Raccomandato…")
+    const stop = /[.,;(](?:\s|$)|\s[—–-]\s|[,;(]/.exec(plain);
+    if (colon > 0 && colon <= 80 && (!stop || colon < stop.index)) {
       label = plain.slice(0, colon).trim();
       detail = plain.slice(colon + 1).trim();
+    } else if (stop && stop.index > 0 && stop.index <= 80) {
+      label = plain.slice(0, stop.index).trim();
+      detail = plain.slice(stop.index).replace(/^[\s.,;—–-]+/, "").trim();
     } else {
       const words = plain.split(/\s+/);
       label = words.slice(0, 8).join(" ") + (words.length > 8 ? "…" : "");
@@ -109,6 +114,76 @@ function clip(s: string, max: number): string {
   const cut = s.slice(0, max);
   const stop = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("\n"));
   return (stop > max * 0.5 ? cut.slice(0, stop + 1) : cut).trimEnd() + "…";
+}
+
+/** Keys that read as a list of options: at least two, all different, the first one A (or A1…). */
+function plausibleKeys(keys: string[]): boolean {
+  const k = keys.map((x) => x.toUpperCase());
+  return k.length >= 2 && new Set(k).size === k.length && /^[A-H]/.test(k[0]) && k.some((x) => x.startsWith("A") || x.startsWith("B"));
+}
+
+/** The matches up to the first key seen again: a later «raccomando A · …» is prose, not a new option. */
+function firstRun<T extends RegExpMatchArray>(matches: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const m of matches) {
+    const k = m[1].toUpperCase();
+    if (seen.has(k)) break;
+    seen.add(k);
+    out.push(m);
+  }
+  return out;
+}
+
+/** Keys in alphabetical sequence (A, B, C… with the same suffix): a stricter test for loose shapes. */
+function sequentialKeys(keys: string[]): boolean {
+  return keys.every((k, i) => i === 0 || k.toUpperCase().charCodeAt(0) === keys[i - 1].toUpperCase().charCodeAt(0) + 1);
+}
+
+/** One inline option from the text after its key: the name up to the first clause end, the rest as detail. */
+function inlineOption(key: string, chunk: string): ApprovalOption {
+  const text = chunk.replace(/^[\s,;:·—–-]+/, "").replace(/[\s,;/]+(?:oppure|o|or|e|and)?\s*$/i, "").trim();
+  // the option ends at its sentence: what follows is the agent's prose ("Raccomando B perché…")
+  const sentence = /^([\s\S]*?[^\s.][.!?])(?:\s|$)/.exec(text)?.[1] ?? text;
+  const stop = /\s*(?:[,;(/]|\.(?:\s|$)|\s(?:oppure|o|or)\s)/i.exec(sentence);
+  let label = (stop ? sentence.slice(0, stop.index) : sentence).trim().replace(/[.:]+$/, "");
+  let detail = (stop ? sentence.slice(stop.index) : "").replace(/^[\s,;.]+/, "").replace(/[\s,;]+(?:oppure|o|or)?\s*$/i, "").trim();
+  const words = label.split(/\s+/);
+  if (label.length > 80) { detail = [label, detail].filter(Boolean).join(" "); label = words.slice(0, 8).join(" ") + "…"; }
+  const o: ApprovalOption = { key: key.toUpperCase(), label: label || `Opzione ${key.toUpperCase()}` };
+  if (detail && detail !== "(raccomandata)" && detail !== "(raccomandato)") o.detail = detail;
+  if (RECOMMENDS.test(sentence)) o.recommended = true;
+  return o;
+}
+
+/** Inline options the line-by-line reading missed (see the call site for the shapes). */
+function inlineOptions(markerLine: string, rest: string[]): ApprovalOption[] {
+  const rawJoined = [markerLine, ...rest].join(" ");
+  const at = MARKER.exec(stripEmphasis(rawJoined));
+  const plain = stripEmphasis(rawJoined).slice(at ? at.index + at[0].length : 0);
+  // 1. "A · name", "A — name", "A – name"
+  const labelled = firstRun([...plain.matchAll(/(?:^|[\s(,;:/])([A-H]\d?)\s*[·—–]\s*/g)]);
+  if (plausibleKeys(labelled.map((m) => m[1]))) {
+    return labelled.map((m, i) => inlineOption(m[1], plain.slice(m.index! + m[0].length, labelled[i + 1]?.index ?? plain.length)));
+  }
+  // 2. "**A**, text …, oppure **B**, text"
+  const rawFrom = at ? rawJoined.slice(Math.max(0, rawJoined.search(MARKER))) : rawJoined;
+  const bold = firstRun([...rawFrom.matchAll(/\*\*([A-H]\d?)(?:\*\*|[,\s]+(?=[^*]{1,80}\*\*))/g)]);
+  if (plausibleKeys(bold.map((m) => m[1]))) {
+    return bold.map((m, i) => inlineOption(m[1], stripEmphasis(rawFrom.slice(m.index! + m[0].length, bold[i + 1]?.index ?? rawFrom.length))));
+  }
+  // 2b. "A completa (raccomandata), B compatta o C orizzontale", "A, marchio …, oppure B, …": keys in sequence
+  const loose = firstRun([...plain.matchAll(/(?:^|[\s(;:/]|,\s)([A-H]\d?)(?:,\s+|\s+)(?!(?:oppure|o|or|e|and)\b)(?=[a-zà-ù«(])/g)]);
+  if (plausibleKeys(loose.map((m) => m[1])) && sequentialKeys(loose.map((m) => m[1])) && /^\s*\**\s*A/i.test(plain.slice(0, 12))) {
+    return loose.map((m, i) => inlineOption(m[1], plain.slice(m.index! + m[0].length, loose[i + 1]?.index ?? plain.length)));
+  }
+  // 3. keys only: "A, B o C", "A o B", "tra A, B e C"
+  const list = /(?:^|[\s(:])([A-H]\d?)((?:\s*,\s*[A-H]\d?)*)\s*,?\s+(?:o|oppure|or|e|and)\s+([A-H]\d?)\b/.exec(plain.slice(0, 200));
+  if (list) {
+    const keys = [list[1], ...list[2].split(",").map((k) => k.trim()).filter(Boolean), list[3]];
+    if (plausibleKeys(keys)) return keys.map((k) => ({ key: k.toUpperCase(), label: `Opzione ${k.toUpperCase()}` }));
+  }
+  return [];
 }
 
 /**
@@ -152,7 +227,7 @@ export function extractApprovalDecision(texts: ReadonlyArray<string | undefined>
       const opt = OPTION_LINE.exec(stripEmphasis(content));
       if (opt && opt[2].trim()) {
         // The raw text after the key, emphasis kept.
-        const raw = content.replace(/^\**\s*(?:opzione|option|proposta|variante|scelta)?\s*[A-H]\s*(?:[),.:\-–—])?\s*\**\s*/i, "");
+        const raw = content.replace(/^\**\s*(?:opzione|option|proposta|variante|scelta)?\s*[A-H]\d?\s*(?:[),.:·\-–—])?\s*\**\s*/i, "");
         options.push(parseOptionText(opt[1], raw || opt[2]));
       } else if (options.length) {
         // A continuation line of the last option.
@@ -168,7 +243,7 @@ export function extractApprovalDecision(texts: ReadonlyArray<string | undefined>
     // Inline options on the marker line or the prompt: "A «EC» … B «MM» …".
     if (options.length < 2) {
       const joined = stripEmphasis([lines[at], ...block.slice(1)].join(" "));
-      const inline = [...joined.matchAll(/(?:^|[\s(,;:])([A-H])\s*[),:.]?\s*«([^»]{1,80})»([^«]*?)(?=(?:[\s(,;:][A-H]\s*[),:.]?\s*«)|$)/g)];
+      const inline = [...joined.matchAll(/(?:^|[\s(,;:])([A-H]\d?)\s*[),:.]?\s*«([^»]{1,80})»([^«]*?)(?=(?:[\s(,;:][A-H]\d?\s*[),:.]?\s*«)|$)/g)];
       if (inline.length >= 2) {
         options.length = 0;
         for (const x of inline) {
@@ -179,8 +254,19 @@ export function extractApprovalDecision(texts: ReadonlyArray<string | undefined>
           options.push(o);
         }
         promptLines.length = 0;
-        const before = joined.slice(joined.search(MARKER)).replace(MARKER, "").split(/(?:^|[\s(,;:])[A-H]\s*[),:.]?\s*«/)[0].trim();
+        const before = joined.slice(joined.search(MARKER)).replace(MARKER, "").split(/(?:^|[\s(,;:])[A-H]\d?\s*[),:.]?\s*«/)[0].trim();
         if (before && !/^[…:.\s]*$/.test(before)) promptLines.push(before.replace(/[\s…:]+$/, ""));
+      }
+    }
+
+    // Other inline shapes: "A · Ciocca, B · Iniziali o C · Doppia O", "**A — bianco (raccomandata)**, oppure **B — …**",
+    // "**A**, marchio completo, oppure **B**, solo simbolo", "A, B o C. Raccomando B".
+    if (options.length < 2) {
+      const found = inlineOptions(lines[at], block.slice(1));
+      if (found.length >= 2) {
+        options.length = 0;
+        options.push(...found);
+        promptLines.length = 0;
       }
     }
 

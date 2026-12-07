@@ -198,4 +198,28 @@ describe("approval helpers", () => {
     const text = renderTaskResult(proposta, { approvals: taskApprovals([req({ taskId: proposta.id, status: "approved", note: NOTE, resolvedBy: "alessio", resolvedAt: "2026-11-27T10:00:00Z" })]) });
     expect(text).toContain(NOTE);
   });
+
+  // sitoinchat 07/12: 04.3 got «approved by ui-operator» with no note and asked Foreman for the A/B choice
+  const CHOICE = "**Streaty · Passo 04.2 completato.**\n\nSCELTA RICHIESTA: **A — bianco e arancio (raccomandata)**, usata nell’intestazione, oppure **B — marrone e arancio**, usata su fondo chiaro. Il passo 04.3 attende l’approvazione.";
+
+  it("a choice approved without a note goes on as its recommended option", () => {
+    const { proposta } = liveTasks();
+    const gated = { ...proposta, result: { exitCode: 0, stdout: CHOICE, stderr: "", duration: 1 } } as Task;
+    const text = renderTaskResult(gated, { approvals: taskApprovals([req({ taskId: gated.id, status: "approved", resolvedBy: "ui-operator", resolvedAt: "2026-12-07T11:52:38Z" })]) });
+    expect(text).toContain("the chosen option is the recommended one, A «bianco e arancio»");
+  });
+
+  it("a choice approved without a note and without a recommendation says the choice is missing", () => {
+    const line = describeApproval(
+      { requestId: "r", gateId: "g", gateName: "G", status: "approved", requestedAt: "x" },
+      { decision: { kind: "choice", options: [{ key: "A", label: "uno" }, { key: "B", label: "due" }] } },
+    );
+    expect(line).toContain("no option was picked");
+  });
+
+  it("an approval with a note, or not a choice, is unchanged", () => {
+    const a = { requestId: "r", gateId: "g", gateName: "G", status: "approved" as const, requestedAt: "x" };
+    expect(describeApproval(a, { decision: { kind: "summary", options: [] } })).toBe('Approval gate "G": approved');
+    expect(describeApproval({ ...a, note: "Scelta: B «due»" }, { decision: { kind: "choice", recommended: "A", options: [{ key: "A", label: "uno" }, { key: "B", label: "due" }] } })).toContain("Scelta: B «due»");
+  });
 });

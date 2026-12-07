@@ -203,3 +203,52 @@ describe("GET /approvals/:id/context", () => {
     expect((await app.request("/nope/context")).status).toBe(404);
   });
 });
+
+describe("choice shapes the agents write (sitoinchat 04.2, 29/11–07/12)", () => {
+  const read = (block: string) => extractApprovalDecision([`Fatto.\n\n${block}\n\n[Tavola](/x.png)`]);
+  const keys = (block: string) => read(block).options.map((o) => `${o.key}:${o.label}`);
+
+  it("A · name, B · name o C · name, with a later «raccomando A · …»", () => {
+    const d = read("SCELTA RICHIESTA: A · Il fascicolo, B · Le iniziali o C · La firma con palette rivista. Raccomando **A · Il fascicolo** per la composizione orizzontale.");
+    expect(d.kind).toBe("choice");
+    expect(d.options.map((o) => `${o.key}:${o.label}`)).toEqual(["A:Il fascicolo", "B:Le iniziali", "C:La firma con palette rivista"]);
+    expect(d.recommended).toBe("A");
+  });
+
+  it("bold options with an em dash and (raccomandata)", () => {
+    const d = read("SCELTA RICHIESTA: **A — bianco e arancio (raccomandata)**, usata nell’intestazione e nel footer del sito, oppure **B — marrone e arancio**, usata su fondo chiaro.");
+    expect(d.options.map((o) => `${o.key}:${o.label}`)).toEqual(["A:bianco e arancio", "B:marrone e arancio"]);
+    expect(d.recommended).toBe("A");
+  });
+
+  it("bold keys followed by their text", () => {
+    const d = read("SCELTA RICHIESTA: **A**, marchio nero e bordeaux, oppure **B**, marchio grigio e bordeaux. Raccomando **A** perché è in uso nella testata.");
+    expect(d.options.map((o) => `${o.key}:${o.label}`)).toEqual(["A:marchio nero e bordeaux", "B:marchio grigio e bordeaux"]);
+    expect(d.recommended).toBe("A");
+  });
+
+  it("keys only: A, B o C with the recommendation after", () => {
+    const d = read("**SCELTA RICHIESTA:** A, B o C. **Raccomandazione: B**, perché tiene insieme nome e mestiere.");
+    expect(d.options.map((o) => o.key)).toEqual(["A", "B", "C"]);
+    expect(d.recommended).toBe("B");
+  });
+
+  it("loose keys in sequence and a slash list", () => {
+    expect(keys("**SCELTA RICHIESTA:** A completa (raccomandata), B compatta o C orizzontale. A conserva il monogramma.")).toEqual(["A:completa", "B:compatta", "C:orizzontale"]);
+    expect(keys("SCELTA RICHIESTA: **A · La veranda** / **B · D e C** / **C · La firma tipografica**.")).toEqual(["A:La veranda", "B:D e C", "C:La firma tipografica"]);
+    expect(keys("SCELTA RICHIESTA: A oppure B come logo del sito. Ti consiglio la A.")).toEqual(["A:Opzione A", "B:Opzione B"]);
+  });
+
+  it("keys with a digit and bullet options with a middle dot", () => {
+    expect(keys("**SCELTA RICHIESTA:** A4 «Dialogo», B4 «Iniziali incise» o C4 «Firma tipografica».")).toEqual(["A4:Dialogo", "B4:Iniziali incise", "C4:Firma tipografica"]);
+    const d = read("**SCELTA RICHIESTA:** il passo 04.3 attende la decisione.\n\n- **A · Marchio verticale a colori di Facebook.** Raccomandato perché completo.\n- **B · Versione esatta della targa** di luglio.");
+    expect(d.options.map((o) => `${o.key}:${o.label}`)).toEqual(["A:Marchio verticale a colori di Facebook", "B:Versione esatta della targa di luglio"]);
+    expect(d.recommended).toBe("A");
+  });
+
+  it("«Nessuna scelta richiesta» and prose with a single letter are not a choice", () => {
+    expect(read("**Nessuna scelta richiesta.** Il vettore è pronto per il passo 04.3.").kind).toBe("summary");
+    expect(read("SCELTA RICHIESTA: raccomando la versione tipografica per il sito.").kind).toBe("summary");
+  });
+});
+
