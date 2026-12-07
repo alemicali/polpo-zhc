@@ -254,7 +254,7 @@ export class SubscriptionUsageService {
 
   private async readCli(key: UsageAccountKey, id: string): Promise<SubscriptionUsage> {
     const { account, run, prefix } = this.cliRunner(id);
-    if (account.cli === "claude") return readClaudeUsage(run, key, `${prefix}${CLAUDE_USAGE_COMMAND}`);
+    if (account.cli === "claude") return readClaudeUsage(run, key, `${prefix}${CLAUDE_USAGE_COMMAND}`, new Date(this.now()));
     return readCodexUsage(run, key, `${prefix}${codexRateLimitsCommand(undefined)}`);
   }
 

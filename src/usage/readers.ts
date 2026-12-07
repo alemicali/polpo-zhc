@@ -18,13 +18,14 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** The `claude -p "/usage"` command (the account's CLAUDE_CONFIG_DIR comes from the prefix). */
 export const CLAUDE_USAGE_COMMAND = `${CLI_BINARIES.claude} -p /usage --output-format json`;
 
-export async function readClaudeUsage(run: UsageCommandRunner, account: UsageAccountKey, command = CLAUDE_USAGE_COMMAND): Promise<SubscriptionUsage> {
+export async function readClaudeUsage(run: UsageCommandRunner, account: UsageAccountKey, command = CLAUDE_USAGE_COMMAND, now: Date = new Date()): Promise<SubscriptionUsage> {
   const r = await run(command, { timeoutMs: 60_000 });
   if (r.exitCode !== 0 && !r.stdout.trim()) {
     const notFound = r.exitCode === 127 || /not found/i.test(r.stderr);
     throw new Error(notFound ? "Claude Code is not installed there" : `Claude Code's /usage failed: ${(r.stderr || r.stdout).trim().slice(0, 300) || `exit ${r.exitCode}`}`);
   }
-  return parseClaudeUsageOutput(r.stdout, account);
+  // "resets Dec 5, 3pm" has no year: it is read against the service's clock
+  return parseClaudeUsageOutput(r.stdout, account, now);
 }
 
 /**
