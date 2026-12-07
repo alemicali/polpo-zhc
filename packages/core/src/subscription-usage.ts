@@ -528,16 +528,18 @@ export function usageAtOrOver(usage: Pick<SubscriptionUsage, "windows"> | undefi
 }
 
 /**
- * A saved reading as it stands now: a window whose reset time has passed since it was read has
- * reset (0%), even when the account could not be read again (a CLI account's computer that is
- * not running keeps its last reading). The same object when nothing has reset.
+ * A saved reading as it stands now: a window whose reset time has passed has reset (0%), even
+ * when the account could not be read again (a CLI account's computer that is not running keeps
+ * its last reading). That holds for a reading taken after the reset too: a window still reporting
+ * a reset time already gone is the old window (Claude rounds the reset to the minute and reports
+ * the old figure until the next request), never a new one, which has its own reset ahead.
+ * The same object when nothing has reset.
  */
 export function usageAsOfNow<T extends Pick<SubscriptionUsage, "windows" | "readAt">>(usage: T, now: number): T {
-  const readAt = Date.parse(usage.readAt);
   let changed = false;
   const windows = usage.windows.map((w) => {
     const resetsAt = w.resetsAt ? Date.parse(w.resetsAt) : NaN;
-    if (!Number.isFinite(resetsAt) || resetsAt > now || (Number.isFinite(readAt) && readAt >= resetsAt) || w.usedPercent === 0) return w;
+    if (!Number.isFinite(resetsAt) || resetsAt > now || w.usedPercent === 0) return w;
     changed = true;
     const { resetsAt: _passed, ...rest } = w;
     return { ...rest, usedPercent: 0 };

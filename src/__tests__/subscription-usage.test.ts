@@ -138,9 +138,12 @@ describe("usageAsOfNow", () => {
     expect(now.windows.find((w) => w.id === "week")).toMatchObject({ usedPercent: 14 });
     expect(usageAtOrOver(now, "any", 95)).toBe(false);
   });
-  it("before the reset, or a reading taken after it, is left as it is", () => {
+  it("before the reset it is left as it is", () => {
     expect(usageAsOfNow(reading, Date.parse("2026-12-06T06:00:00.000Z"))).toBe(reading);
-    const fresh = { ...reading, readAt: "2026-12-06T07:00:00.000Z" };
-    expect(usageAsOfNow(fresh, Date.parse("2026-12-06T08:12:00.000Z"))).toBe(fresh);
+  });
+  it("a reading taken just after the reset that still reports the old window has reset too", () => {
+    // Claude read 33 s after a 20:20 reset: still 100%, resets 20:20 (the old window)
+    const late = { readAt: "2026-12-07T20:20:33.000Z", windows: [{ id: "five_hour", label: "Current session", usedPercent: 100, resetsAt: "2026-12-07T20:20:00.000Z" }] };
+    expect(usageAtOrOver(usageAsOfNow(late, Date.parse("2026-12-07T20:44:00.000Z")), "five_hour", 95)).toBe(false);
   });
 });
