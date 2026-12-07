@@ -55,6 +55,7 @@ import {
   dashboardMissionsLabel,
   dashboardRangeEnd,
   dashboardRangeStart,
+  dashboardStatusCounts,
   dashboardTasksHref,
   dashboardTasksLabel,
   dashboardTimeFilter,
@@ -131,21 +132,33 @@ describe("dashboard link helpers", () => {
   });
 
   test("today needs no instant (same start as the Tasks page), all time is period=all", () => {
-    const today = new URL(dashboardTasksHref(["in_progress", "review"], "today", getTimeRangeAfter("today", NOW), NOW), "http://x");
-    expect(today.searchParams.get("status")).toBe("in_progress,review");
+    const today = new URL(dashboardTasksHref(["done"], "today", getTimeRangeAfter("today", NOW), NOW), "http://x");
+    expect(today.searchParams.get("status")).toBe("done");
     expect(today.searchParams.get("period")).toBe("today");
     expect(today.searchParams.has("from")).toBe(false);
+    // open statuses are counted as they are now: their link has no window
+    const running = new URL(dashboardTasksHref(["in_progress", "review"], "today", getTimeRangeAfter("today", NOW), NOW), "http://x");
+    expect(running.searchParams.get("status")).toBe("in_progress,review");
+    expect(running.searchParams.get("period")).toBe("all");
     const all = new URL(dashboardTasksHref("all", "all", 0, NOW), "http://x");
     expect(all.searchParams.get("status")).toBe("all");
     expect(all.searchParams.get("period")).toBe("all");
   });
 
-  test("the missions link filters to active missions in the window", () => {
+  test("the missions link filters to the active missions as they are now (open, no window)", () => {
     const url = new URL(dashboardMissionsHref("30d", NOW.getTime() - 30 * 86_400_000, NOW), "http://x");
     expect(url.pathname).toBe("/missions");
     expect(url.searchParams.get("status")).toBe("active");
-    expect(url.searchParams.get("period")).toBe("30d");
-    expect(url.searchParams.get("from")).not.toBeNull();
+    expect(url.searchParams.get("period")).toBe("all");
+    expect(url.searchParams.get("from")).toBeNull();
+  });
+
+  test("open tasks count as they are now in the periods that run to now; yesterday counts only closed ones", () => {
+    const windowed = { done: 2, failed: 1, pending: 1, paused: 1 };
+    const openNow = { done: 50, failed: 9, pending: 7, paused: 3, in_progress: 2 };
+    expect(dashboardStatusCounts(windowed, openNow, "today")).toEqual({ done: 2, failed: 1, pending: 7, paused: 3, in_progress: 2 });
+    expect(dashboardStatusCounts(windowed, null, "today")).toEqual(windowed);
+    expect(dashboardStatusCounts(windowed, openNow, "yesterday")).toEqual({ done: 2, failed: 1 });
   });
 
   test("yesterday: the previous local day, a closed window; its links open the same window", () => {
@@ -276,7 +289,23 @@ describe("DashboardPage numbers", () => {
     const missionsUrl = hrefOf("stat-missions");
     expect(missionsUrl.pathname).toBe("/missions");
     expect(missionsUrl.searchParams.get("status")).toBe("active");
-    expect(screen.getByTestId("stat-missions").getAttribute("aria-label")).toBe("Vedi 1 missione attiva nel periodo: oggi");
+    // active missions are open: the one last updated 40 days ago counts too
+    expect(screen.getByTestId("stat-missions").getAttribute("aria-label")).toBe("Vedi le 2 missioni attive nel periodo: oggi");
+  });
+
+  test("Today: an open task last changed days ago counts now; a closed one only on its day", () => {
+    data.tasks = [
+      task("p-old", "paused", hoursAgo(48)), task("q-old", "pending", hoursAgo(30)),
+      task("d-old", "done", hoursAgo(48)), task("d-today", "done"),
+    ];
+    renderDashboard();
+    expect(screen.getByTestId("progress-legend-paused").textContent).toContain("1");
+    expect(screen.getByTestId("ticker-pending").textContent).toContain("2");
+    expect(screen.getByTestId("ticker-done").textContent).toContain("1");
+    expect(hrefOf("ticker-pending").searchParams.get("period")).toBe("all");
+    expect(hrefOf("ticker-done").searchParams.get("period")).toBe("today");
+    fireEvent.click(screen.getByRole("radio", { name: /yesterday/i }));
+    expect(screen.getByTestId("ticker-pending").textContent).toContain("0");
   });
 
   test("every ticker number links to its statuses; the count matches its label", () => {
@@ -293,7 +322,8 @@ describe("DashboardPage numbers", () => {
       expect(link.tagName).toBe("A");
       const url = hrefOf(`ticker-${key}`);
       expect(url.searchParams.get("status")?.split(",").sort()).toEqual(status.split(",").sort());
-      expect(url.searchParams.get("period")).toBe("today");
+      // open statuses are counted as they are now (no window), closed ones on the day they closed
+      expect(url.searchParams.get("period")).toBe(["done", "failed"].includes(key) ? "today" : "all");
       expect(link.textContent).toContain(String(count));
       expect(link.getAttribute("aria-label")).toContain(`${count} task`);
     }
