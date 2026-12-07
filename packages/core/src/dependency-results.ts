@@ -13,6 +13,7 @@
  * (src/tools/task-result-tools.ts) share it.
  */
 import type { ApprovalRequest, ApprovalStatus, Task, TaskOutcome } from "./types.js";
+import { extractApprovalDecision, type ApprovalDecision } from "./approval-context.js";
 
 /** `settings.dependencyResults` in polpo.json. */
 export interface DependencyResultsSettings {
@@ -145,11 +146,19 @@ export function latestApprovalResolution(approvals: readonly TaskApproval[] | un
  * An approval resolution as prompt lines: the outcome, the gate, who and when, then the note
  * (only when there is one: no empty "Note" line).
  */
-export function describeApproval(a: TaskApproval, opts: { maxNoteChars?: number } = {}): string {
+export function describeApproval(a: TaskApproval, opts: { maxNoteChars?: number; decision?: ApprovalDecision } = {}): string {
   const who = a.resolvedBy ? ` by ${a.resolvedBy}` : "";
   const when = a.resolvedAt ? ` at ${a.resolvedAt}` : "";
   const line = `Approval gate "${a.gateName}": ${a.status}${who}${when}`;
-  if (!a.note) return line;
+  if (!a.note) {
+    // a choice approved without a note: the person accepted the request as written, so its recommendation
+    const d = opts.decision;
+    if (a.status !== "approved" || d?.kind !== "choice") return line;
+    const rec = d.options.find((o) => o.key === d.recommended);
+    return rec
+      ? `${line}\nApproved without a note on a choice: the request was accepted as written, so the chosen option is the recommended one, ${rec.key} «${rec.label}». Follow it; do not ask other agents for the choice.`
+      : `${line}\nApproved without a note on a choice that had no recommended option: no option was picked. Do not guess and do not ask other agents: stop and say in your result that the choice is missing.`;
+  }
   const max = opts.maxNoteChars ?? APPROVAL_NOTE_MAX_CHARS;
   const label = a.status === "approved" ? "Approver's note (the human decision: follow it)" : "Note";
   return `${line}\n${label}:\n${cut(a.note, max)}`;
@@ -296,7 +305,7 @@ export function renderDependencyResults(deps: readonly Task[], opts: RenderDepen
   // a person's resolution of an approval gate is never cut: it goes with the heading, outside the budget
   const approvalLines = deps.map((t) => {
     const approval = latestApprovalResolution(opts.approvals?.get(t.id));
-    return approval ? describeApproval(approval) : "";
+    return approval ? describeApproval(approval, { decision: extractApprovalDecision([taskResultText(t)]) }) : "";
   });
   const headings = deps.map((t, i) => (approvalLines[i] ? `${heading(i, t)}\n${approvalLines[i]}` : heading(i, t)));
   const bodies = deps.map((t) => bodyParts(t));
@@ -342,6 +351,6 @@ export function renderTaskResult(task: Task, opts: { offset?: number; maxChars?:
   const error = taskErrorText(task);
   if (error) lines.push("", `Error:\n${error}`);
   const approval = latestApprovalResolution(opts.approvals);
-  if (approval) lines.push("", describeApproval(approval, { maxNoteChars: max }));
+  if (approval) lines.push("", describeApproval(approval, { maxNoteChars: max, decision: extractApprovalDecision([result]) }));
   return lines.join("\n");
 }

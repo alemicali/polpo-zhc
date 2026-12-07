@@ -32,6 +32,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-07-approval-choice-shapes",
+    date: "2026-12-07",
+    kind: "fixed",
+    title: "Approvazioni: le scelte A/B dei loghi si possono scegliere, e «Approva» senza nota vale la raccomandata",
+    summary: "Le scelte scritte come «A · …, B · … o C · …» non venivano riconosciute: in approvazione c'era solo «Approva» e il passo dopo chiedeva a Foreman quale opzione era stata scelta.",
+    body: [
+      "- **Scelte riconosciute**: ora la pagina dell'approvazione mostra le opzioni A, B, C… anche nei formati che gli agenti usano davvero (91 scelte su 100 degli ultimi giorni, prima 6).",
+      "- **Approva senza nota**: su una richiesta di scelta vale l'opzione raccomandata, e il passo successivo lo legge chiaramente invece di chiederlo a un altro agente. Senza raccomandazione, il passo si ferma e dice che manca la scelta.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-07-lost-conversation-restart",
     date: "2026-12-07",
     kind: "fixed",
