@@ -283,6 +283,8 @@ export async function codexSession(proc: CliProcess, o: CodexSessionOptions): Pr
   const input = (text: string) => [{ type: "text", text }];
   return {
     get sessionId() { return threadId; },
+    // asked to resume, but Codex had no such thread any more: a new one was started
+    ...(o.resumeThreadId ? { resumed: !!resumed } : {}),
     get model() { return model; },
     turn: (prompt, onEvent) => new Promise<CliTurnEnd>((resolve, reject) => {
       if (running) { reject(new Error("A turn is already running")); return; }

@@ -32,6 +32,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-07-lost-conversation-restart",
+    date: "2026-12-07",
+    kind: "fixed",
+    title: "Agenti: una conversazione persa dopo il ripristino del computer riparte invece di fallire",
+    summary: "Dopo il ripristino di un computer dall'immagine le conversazioni salvate non esistono più: ora l'agente riparte in una nuova conversazione con tutto il task (o la chat finora) invece di fallire.",
+    body: [
+      "Quando un computer viene ripristinato dall'immagine, le conversazioni salvate dalle CLI spariscono. Codex rispondeva «no rollout found» e i messaggi a Foreman fallivano tutti; in altri casi l'agente riceveva solo l'ultima indicazione, senza il task.",
+      "",
+      "Ora, se la conversazione da riprendere non esiste più, Polpo la dimentica e ne apre una nuova, una volta sola, con il task completo (in una chat: il messaggio con la conversazione finora; in una continuazione: il task più l'indicazione).",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-07-dashboard-open-tasks-now",
     date: "2026-12-07",
     kind: "fixed",

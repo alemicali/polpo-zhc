@@ -39,6 +39,7 @@ import { buildAgentToolset, buildPrompt, collectOutcome, createActivity } from "
 import { brokeredHarnessAuth, HarnessCredentialError, resolveHarnessAuth, scrubSecrets, type HarnessBrokering, type ResolvedHarnessAuth } from "../harness/credentials.js";
 import { captureCodexAuth, codexAuthSecrets, codexChatgptHome, hostHarnessHome, readMachineCodexAuth, seedCodexAuth } from "../harness/codex-chatgpt.js";
 import { classifyHarnessError, harnessTurnFailure, type HarnessFailure, type HarnessTurnOutcome } from "../harness/errors.js";
+import { isLostConversationError } from "../cli-engine/types.js";
 import { harnessRelayPublicUrl, openRelayLease, type HarnessRelayLease, type RelayLeaseOptions } from "../harness/relay.js";
 import { toHarnessHostTools } from "../harness/host-tools.js";
 import { tailnetCommandProxyEnv, tailnetEgress } from "../sandbox/tailnet-egress.js";
@@ -105,6 +106,11 @@ export interface HarnessChatTurn {
   chatSessionId: string;
   /** The message, as the runtime receives it. */
   prompt: string;
+  /**
+   * The message for a new conversation, when `prompt` counts on resuming one (it carries the chat so
+   * far): sent instead if the conversation to resume turns out to be gone.
+   */
+  freshPrompt?: string;
   /** Added to the agent's harness instructions (how to answer). */
   note?: string;
   /** Who asked (an agent's name, "polpo"): recorded with the turn's cost. */
@@ -791,6 +797,8 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       } as HarnessSessionStatus)).catch(() => undefined);
       await status({ state: "starting", pid: process.pid, bridgePort: port, remoteId: opened.remoteId?.(), lastError: undefined });
 
+      /** A saved conversation was resumed in this run (its runtime state may turn out to be gone). */
+      let resumedSession = false;
       const open = async (from?: HarnessResumeState, sessionId?: string): Promise<HarnessRuntimeSession> => {
         const t0 = Date.now();
         lease?.resume();
@@ -802,6 +810,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           ...(vm ? { remoteId: vm } : {}),
           session: { resumed: !!from, bootstrapMs: ms, sessionId: s.sessionId },
         };
+        if (from || sessionId) resumedSession = true;
         transcript({ type: "log", message: `${name} session ${from ? "resumed" : "started"} in ${Math.round(ms / 100) / 10} s on ${opened!.computerId}` });
         await status({
           state: "idle", sessionId: s.sessionId, pid: process.pid, remoteId: opened!.remoteId?.(),
@@ -1107,6 +1116,28 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         prompt = "Your previous turn was interrupted because the computer stopped answering for a while. Check the state of your work (commands you started may have been cut) and continue the task.";
         return true;
       };
+      /**
+       * The resumed conversation is gone from the runtime (the machine was recreated from its image,
+       * its home cleaned: «no rollout found», «No conversation found»): once, forget it and start a
+       * new conversation with the whole task (a chat: the message with the chat so far) instead of failing.
+       */
+      let lostRetried = false;
+      const restartLostConversation = async (why: string): Promise<boolean> => {
+        if (lostRetried || !resumedSession || abort.signal.aborted || !isLostConversationError(why)) return false;
+        lostRetried = true;
+        transcript({ type: "log", message: `${name}: the previous conversation no longer exists on ${opened!.computerId} (${scrub(why).slice(0, 160)}): a new conversation with the whole ${chat ? "message" : "task"}` });
+        const s = session;
+        session = undefined;
+        parked = undefined;
+        resumedSession = false;
+        await s?.destroy().catch(() => undefined);
+        await store.forgetResumeState(key).catch(() => undefined);
+        await store.update(key, (cur) => (cur ? { ...cur, sessionId: undefined, resumable: false } : null)).catch(() => undefined);
+        prompt = chat
+          ? (chat.freshPrompt ?? chat.prompt)
+          : ctx.continuation ? `${buildPrompt(task, true)}\n\n[Human direction]\n${ctx.continuation.message}` : buildPrompt(task, true);
+        return true;
+      };
       const unreachableNote = (why: string) => unreachableFor === undefined
         ? why
         : `${why} (the computer ${opened!.computerId} did not answer for ${Math.max(1, Math.round(unreachableFor / 60_000))} min after that)`;
@@ -1128,6 +1159,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
           // an API error, a refused model, no model call: the run fails with the reason (not "done")
           const why = stopped ? undefined : harnessTurnFailure({ ...turnOutcome, finishReason: lastResult.finishReason, totalTokens: lastResult.usage.totalTokens, text: lastResult.text }, name);
           if (why && !abort.signal.aborted) {
+            if (await restartLostConversation([why, ...turnOutcome.errors].join("\n"))) continue;
             if (await recoverFromUnavailable(why)) continue;
             if (abort.signal.aborted) break;
             failure = label(scrub(unreachableNote(why)));
@@ -1155,6 +1187,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
             continue;
           }
           const message = (err as Error)?.message ?? String(err);
+          if (await restartLostConversation([message, ...turnOutcome.errors].join("\n"))) continue;
           if (await recoverFromUnavailable(message)) continue;
           if (abort.signal.aborted) break;
           if (unreachableFor !== undefined && err instanceof Error) err.message = unreachableNote(err.message);

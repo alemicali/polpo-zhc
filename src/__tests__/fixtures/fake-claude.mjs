@@ -47,6 +47,11 @@ if (log) appendFileSync(log, JSON.stringify({ mcp: mcp ? { url: mcp.url, hasAuth
 
 const resumeIdx = argv.indexOf("--resume");
 const sessionId = resumeIdx >= 0 ? argv[resumeIdx + 1] : "11111111-2222-3333-4444-555555555555";
+// a conversation that is gone (the machine was recreated): Claude Code says so and exits at once
+if (resumeIdx >= 0 && process.env.FAKE_CLAUDE_LOST_SESSION === "1") {
+  process.stderr.write(`No conversation found with session ID: ${sessionId}\n`);
+  process.exit(1);
+}
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 let initSent = false;
 let waitingSteer = null;
@@ -60,6 +65,7 @@ rl.on("line", (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
   const text = typeof msg.message.content === "string" ? msg.message.content : msg.message.content.map((b) => b.text).join("");
+  if (log) appendFileSync(log, JSON.stringify({ turnText: text }) + "\n");
   out({ type: "user", message: { role: "user", content: text }, session_id: sessionId, isReplay: true });
   if (!initSent) { initSent = true; out({ type: "system", subtype: "init", session_id: sessionId, model: "claude-fable-5", cwd: process.cwd(), tools: ["Bash", "Write"] }); }
   if (waitingSteer) {

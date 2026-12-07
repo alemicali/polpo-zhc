@@ -65,10 +65,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "initialize": out({ id: m.id, result: { userAgent: "fake-codex/0.90.0" } }); return;
     case "initialized": return;
     case "thread/start": out({ id: m.id, result: { thread: { id: thread }, model: m.params.model ?? "gpt-5.5-codex", cwd: m.params.cwd, approvalPolicy: m.params.approvalPolicy, sandbox: { type: m.params.sandbox } } }); return;
-    case "thread/resume": out({ id: m.id, result: { thread: { id: m.params.threadId }, model: "gpt-5.5-codex" } }); return;
+    case "thread/resume":
+      // a thread whose rollout is gone (the machine was recreated): Codex refuses to resume it
+      if (process.env.FAKE_CODEX_LOST_THREAD === "1") { out({ id: m.id, error: { code: -32600, message: `no rollout found for thread id ${m.params.threadId}` } }); return; }
+      out({ id: m.id, result: { thread: { id: m.params.threadId }, model: "gpt-5.5-codex" } }); return;
     case "turn/start": {
       const turnId = `turn_${++turnN}`;
       const text = m.params.input.map((i) => i.text).join("");
+      if (process.env.FAKE_CLI_LOG) appendFileSync(process.env.FAKE_CLI_LOG, JSON.stringify({ turnText: text }) + "\n");
       out({ id: m.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
       out({ method: "turn/started", params: { threadId: thread, turn: { id: turnId } } });
       if (text.includes("NOT_LOGGED_IN")) {
