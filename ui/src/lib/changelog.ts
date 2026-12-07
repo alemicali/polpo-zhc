@@ -32,6 +32,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-07-usage-stale-reset",
+    date: "2026-12-07",
+    kind: "fixed",
+    title: "Uso degli abbonamenti: i task non restano in pausa dopo il reset della finestra",
+    summary: "Una lettura fatta pochi secondi dopo il reset diceva ancora 100%: i task dell'account venivano rimessi in pausa e non ripartivano da soli.",
+    body: [
+      "- **Finestra passata = azzerata**: se l'orario di reset di una finestra è già passato, la finestra conta come azzerata, anche se l'ultima lettura è stata fatta dopo il reset e diceva ancora 100%.",
+      "- **Ripresa automatica**: i task in pausa per l'uso ripartono da soli dopo il reset anche quando il computer dell'account è spento.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-07-approval-choice-shapes",
     date: "2026-12-07",
     kind: "fixed",
