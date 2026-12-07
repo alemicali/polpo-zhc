@@ -32,6 +32,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-07-dashboard-open-tasks-now",
+    date: "2026-12-07",
+    kind: "fixed",
+    title: "Dashboard: i task aperti contano oggi, non il giorno in cui sono stati creati",
+    summary: "Task in coda, in corso o in pausa creati ieri restavano su «ieri». Ora in Today, 7d e 30d contano come sono adesso; i task chiusi restano sul giorno in cui si sono chiusi.",
+    body: [
+      "- **Aperti = stato attuale**: in coda, in corso, in revisione e in pausa contano tutti in Today, 7d, 30d e All, qualunque sia il giorno dell'ultima modifica. Le missioni attive allo stesso modo.",
+      "- **Chiusi sul loro giorno**: completati, falliti e annullati contano nel giorno in cui si sono chiusi.",
+      "- **Yesterday è un giorno chiuso**: mostra solo quello che si è chiuso ieri.",
+      "- **Link coerenti**: cliccando un numero di task aperti, la pagina Tasks li mostra senza filtro di periodo.",
+      "- Nessuna data dei task viene modificata: cambia solo come la dashboard li conta.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-06-outputs-keep-dates",
     date: "2026-12-06",
     kind: "fixed",

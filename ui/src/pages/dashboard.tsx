@@ -58,6 +58,8 @@ import {
   dashboardRangeStart,
   dashboardTasksHref,
   dashboardTasksLabel,
+  dashboardShowsOpenNow,
+  dashboardStatusCounts,
   inDashboardRange,
   type DashboardStatusGroup,
 } from "@/lib/dashboard-links";
@@ -905,6 +907,10 @@ export function DashboardPage() {
   // Never the whole task list (thousands of ~10 KB tasks): the numbers are the server's aggregates
   // of the window, the rows its newest tasks — full ones from the live store (SSE adds new ones),
   // slim ones for the throughput strip — and the running agents' tasks by id.
+  // Open tasks (to do, running, paused) are the current state: counted as they are now, whatever
+  // day they last changed, in every period that runs to now. Closed ones count on the day they closed.
+  const showsOpenNow = dashboardShowsOpenNow(range);
+  const { counts: openCounts } = useTaskFacets({ enabled: showsOpenNow });
   const { counts: taskCounts, isLoading: countsLoading } = useTaskFacets({ updatedSince: since, updatedBefore: until });
   const { tasks: recentTasks, isLoading: recentLoading } = useTasks(undefined, { updatedSince: since, updatedBefore: until, limit: DASHBOARD_RECENT_LIMIT });
   const { tasks: sampleTasks } = useTasksInfinite<TaskSlim>({ updatedSince: since, updatedBefore: until, slim: true, limit: DASHBOARD_SAMPLE_LIMIT, counts: false });
@@ -921,11 +927,24 @@ export function DashboardPage() {
     return out;
   }, [recentTasks, sampleTasks, range, cutoff]);
   const activeTasks = useMemo(() => [...processTasks.values(), ...filteredTasks], [processTasks, filteredTasks]);
-  const byStatus = useMemo(() => (taskCounts ? ranByStatus(taskCounts) : ranByStatusOfTasks(filteredTasks)), [taskCounts, filteredTasks]);
-  const taskTotal = taskCounts?.total ?? filteredTasks.length;
+  const byStatus = useMemo(
+    () => dashboardStatusCounts(
+      taskCounts ? ranByStatus(taskCounts) : ranByStatusOfTasks(filteredTasks),
+      showsOpenNow && openCounts ? openCounts.byStatus : null,
+      range,
+    ),
+    [taskCounts, filteredTasks, openCounts, showsOpenNow, range],
+  );
+  // the closed ones of the window, the not-reached ones included (as the Tasks page's All tab), plus the open ones now
+  const taskTotal = useMemo(
+    () => Object.values(byStatus).reduce((a, b) => a + b, 0) + (taskCounts?.notReached ?? 0),
+    [byStatus, taskCounts],
+  );
+  // active missions are open too: as they are now, whatever day they last changed
   const filteredMissions = useMemo(
-    () => missions.filter((mission) => inDashboardRange(Date.parse(mission.updatedAt), range, cutoff)),
-    [missions, range, cutoff],
+    () => missions.filter((mission) => inDashboardRange(Date.parse(mission.updatedAt), range, cutoff)
+      || (showsOpenNow && mission.status === "active")),
+    [missions, range, cutoff, showsOpenNow],
   );
 
   const { activeMissions, doneCount, failedCount, cancelledCount, stats } = useMemo(() => {

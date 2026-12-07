@@ -29,6 +29,44 @@ export const DASHBOARD_STATUS_GROUPS = {
 
 export type DashboardStatusGroup = keyof typeof DASHBOARD_STATUS_GROUPS;
 
+/** Closed statuses: counted on the day they closed (their last update). Every other status is open. */
+const DASHBOARD_CLOSED_STATUSES: readonly TaskStatus[] = ["done", "failed", "cancelled"];
+
+/** An open task (to do, running, paused...): part of the current state, not of the day it last changed. */
+export function isOpenTaskStatus(status: TaskStatus): boolean {
+  return !DASHBOARD_CLOSED_STATUSES.includes(status);
+}
+
+/**
+ * Whether the period shows the open tasks as they are now, whatever day they last changed: every
+ * period that runs to now. Yesterday is a closed day: it counts only what closed in it.
+ */
+export function dashboardShowsOpenNow(range: TokenUsageRange): boolean {
+  return range !== "yesterday";
+}
+
+/**
+ * The dashboard's tasks per status: the closed ones of the window (`windowed`), the open ones as they
+ * are now (`openNow`, every open task whatever its last update) in the periods that run to now; none
+ * in yesterday. Until `openNow` is known the window's open ones stand in.
+ */
+export function dashboardStatusCounts(
+  windowed: Record<string, number>,
+  openNow: Record<string, number> | null | undefined,
+  range: TokenUsageRange,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  const showOpen = dashboardShowsOpenNow(range);
+  for (const [status, n] of Object.entries(windowed)) {
+    if (!isOpenTaskStatus(status as TaskStatus)) out[status] = n;
+    else if (showOpen && !openNow) out[status] = n;
+  }
+  if (showOpen && openNow) {
+    for (const [status, n] of Object.entries(openNow)) if (isOpenTaskStatus(status as TaskStatus)) out[status] = n;
+  }
+  return out;
+}
+
 /** The group a task status counts in, of the given groups (undefined: none of them). */
 export function dashboardGroupOf<G extends DashboardStatusGroup>(status: TaskStatus, groups: readonly G[]): G | undefined {
   return groups.find((g) => (DASHBOARD_STATUS_GROUPS[g] as readonly TaskStatus[]).includes(status));
@@ -83,11 +121,15 @@ function query(params: URLSearchParams): string {
   return s ? `?${s}` : "";
 }
 
-/** The Tasks page with the given statuses ("all": every status) in the dashboard's window. */
+/**
+ * The Tasks page with the given statuses ("all": every status) in the dashboard's window. Open
+ * statuses only, in a period that runs to now: no window (they are counted as they are now).
+ */
 export function dashboardTasksHref(statuses: readonly TaskStatus[] | "all", range: TokenUsageRange, cutoff: number, now = new Date()): string {
   const params = new URLSearchParams();
   params.set(STATUS_PARAM, statuses === "all" ? "all" : taskStatusesParam(statuses));
-  writeTimeFilterParams(params, dashboardTimeFilter(range, cutoff), now);
+  const openOnly = statuses !== "all" && statuses.every(isOpenTaskStatus) && dashboardShowsOpenNow(range);
+  writeTimeFilterParams(params, openOnly ? null : dashboardTimeFilter(range, cutoff), now);
   return `/tasks${query(params)}`;
 }
 
@@ -95,7 +137,8 @@ export function dashboardTasksHref(statuses: readonly TaskStatus[] | "all", rang
 export function dashboardMissionsHref(range: TokenUsageRange, cutoff: number, now = new Date()): string {
   const params = new URLSearchParams();
   params.set(STATUS_PARAM, "active");
-  writeTimeFilterParams(params, dashboardTimeFilter(range, cutoff), now);
+  // active missions are open: as they are now in the periods that run to now
+  writeTimeFilterParams(params, dashboardShowsOpenNow(range) ? null : dashboardTimeFilter(range, cutoff), now);
   return `/missions${query(params)}`;
 }
 
