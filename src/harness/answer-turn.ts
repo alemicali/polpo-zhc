@@ -128,9 +128,10 @@ export function harnessAnswerRunner(agent: AgentConfig, deps: HarnessAnswerDeps,
         // a conversation the runtime keeps is resumed; else the chat so far comes with the message
         const prior = store.get(harnessSessionKey({ scope: "chat", agent: agent.name, chatSessionId }));
         const resumes = !!prior?.sessionId && !!prior.resumable;
-        const prompt = !resumes && i.history?.trim()
+        const withHistory = i.history?.trim()
           ? `Our conversation so far (for context):\n\n${i.history}\n\n---\n\n${i.prompt}`
           : i.prompt;
+        const prompt = resumes ? i.prompt : withHistory;
         const chat = deps.chatSandbox ? await deps.chatSandbox(agent).catch(() => undefined) : undefined;
         const ctx = {
           polpoDir: deps.polpoDir,
@@ -147,7 +148,8 @@ export function harnessAnswerRunner(agent: AgentConfig, deps: HarnessAnswerDeps,
         const handle = spawnHarnessEngine(agent, task, deps.workDir(), ctx, {
           settings: deps.settings,
           ...deps.engine,
-          chat: { chatSessionId, prompt, note: ANSWER_NOTE, ...(caller ? { caller } : {}), maxTurns: agent.maxTurns ?? ANSWER_MAX_TURNS },
+          // if the conversation to resume is gone, the new one gets the chat so far
+          chat: { chatSessionId, prompt, ...(resumes ? { freshPrompt: withHistory } : {}), note: ANSWER_NOTE, ...(caller ? { caller } : {}), maxTurns: agent.maxTurns ?? ANSWER_MAX_TURNS },
         });
         let lastText = "";
         handle.onTranscript = (e) => {

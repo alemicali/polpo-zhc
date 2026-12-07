@@ -232,3 +232,42 @@ describe("the chat sandbox Polpo resolves for a harness agent", () => {
     expect(sandbox.computer?.id).toBe("ricerca-pc");
   });
 });
+
+describe("a chat whose saved conversation is gone from its machine", () => {
+  it("starts a new conversation with the chat so far instead of failing («no rollout found»)", async () => {
+    const prompts: { resumed: boolean; prompt: string }[] = [];
+    let lost = false;
+    const runtime = {
+      harness: "codex",
+      createSession: async (x: any) => {
+        const resumed = !!x.resumeFrom || !!x.sessionId;
+        return {
+          sessionId: x.sessionId ?? `hs-${prompts.length + 1}`, workDir: "/work", isResume: !!x.resumeFrom,
+          turn: async (prompt: string) => {
+            prompts.push({ resumed, prompt });
+            if (resumed && lost) throw new Error("Codex app-server thread/resume failed: no rollout found for thread id 019a");
+            return { text: "fatto", finishReason: "stop", usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 15 } };
+          },
+          steer: async () => {}, detach: async () => ({ type: "resume-session", data: {} }),
+          stop: async () => ({ type: "resume-session", data: {} }), destroy: async () => {},
+        };
+      },
+    };
+    const runner = answers(withHost, {
+      runtimeFactory: () => runtime as any,
+      openMachine: async () => ({ machine: fakeMachine("srv") as any, computerId: "srv", hold: () => () => {} }),
+    }, async () => ({ sandbox: ephemeralChat(), volumes: [] }));
+    const first = await runner.turn({ ...turn("dm-lost"), prompt: "[from ada] first question" });
+    expect(first.text).toBe("fatto");
+    const saved = new HarnessSessionStore(polpoDir).get(harnessSessionKey({ scope: "chat", agent: "ricerca", chatSessionId: "dm-lost" }));
+    expect(saved?.sessionId && saved.resumable).toBeTruthy();
+    lost = true;
+    const second = await runner.turn({ ...turn("dm-lost"), prompt: "[from ada] second question", history: "ada: first question\nricerca: fatto" } as any);
+    expect(second.text).toBe("fatto");
+    const last = prompts.at(-1)!;
+    expect(last.resumed).toBe(false);
+    expect(last.prompt).toContain("Our conversation so far");
+    expect(last.prompt).toContain("second question");
+    expect(prompts.at(-2)!.resumed).toBe(true);
+  });
+});

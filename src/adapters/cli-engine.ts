@@ -35,7 +35,7 @@ import { buildHarnessInstructions, fileOfToolCall } from "./harness-engine.js";
 import type { CliLauncher } from "../cli-engine/process.js";
 import { openCliConversation, type CliConversation } from "../cli-engine/run.js";
 import { polpoToolName } from "../cli-engine/tool-server.js";
-import { addUsage, ZERO_USAGE, type CliEvent, type CliTurnEnd, type CliUsage } from "../cli-engine/types.js";
+import { addUsage, isLostConversationError, ZERO_USAGE, type CliEvent, type CliTurnEnd, type CliUsage } from "../cli-engine/types.js";
 import { toHarnessHostTools } from "../harness/host-tools.js";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
 import { harnessRelayPublicUrl } from "../harness/relay.js";
@@ -252,7 +252,7 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
       // ── the conversation to continue, if any ──
       const prior = store.get(key);
       // not across an engine or computer change since the task's previous run (the runner says why)
-      const resume = ctx.continuation && !ctx.continuation.fresh && prior?.runtimeSessionId && prior.cli === engine.cli && prior.account === account.id ? prior.runtimeSessionId : undefined;
+      let resume = ctx.continuation && !ctx.continuation.fresh && prior?.runtimeSessionId && prior.cli === engine.cli && prior.account === account.id ? prior.runtimeSessionId : undefined;
       if (!ctx.continuation && prior) await store.update(key, () => null).catch(() => undefined);
 
       // ── where it runs ──
@@ -279,8 +279,8 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
       await status({ state: "starting", pid: process.pid, computerId, ...(opened?.remoteId?.() ? { remoteId: opened.remoteId!() } : {}), lastError: undefined });
       if (killed) return killedResult();
       const t0 = Date.now();
-      conv = await openCliConversation({
-        agent: agentConfig, engine, account, computerId, cwd, polpoDir, ...(opened ? { machine: opened.machine } : {}),
+      const openConv = (resumeId: string | undefined) => openCliConversation({
+        agent: agentConfig, engine: engine!, account: account!, computerId, cwd, polpoDir, ...(opened ? { machine: opened.machine } : {}),
         instructions: (toolNames) => {
           const text = buildHarnessInstructions({
             agent: agentConfig, cwd, outputDir: ctx.outputDir, agentsMd, connectorNote: toolNames.length ? host.connectorNote : undefined, hostTools: toolNames,
@@ -289,7 +289,7 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
           // without Polpo's tools there is no register_outcome to name
           return toolNames.includes("register_outcome") ? text : text.replace(", and register each one with the register_outcome tool.", ".");
         },
-        ...(resume ? { resume } : {}),
+        ...(resumeId ? { resume: resumeId } : {}),
         tools: host.tools,
         onToolCall: (e) => { if (e.phase === "start") transcript({ type: "log", message: `Polpo tool ${e.toolName} called by ${name}` }); },
         publicUrl: (deps.publicUrl ?? harnessRelayPublicUrl)(),
@@ -298,6 +298,12 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
         log: (line) => transcript({ type: "log", message: line }),
         maxTurns: agentConfig.maxTurns,
       });
+      conv = await openConv(resume);
+      // the program could not continue the conversation (it is gone): a new one, with the whole task
+      if (resume && conv.session.resumed === false) {
+        transcript({ type: "log", message: `${name}: the previous conversation no longer exists on ${computerId} (the machine was recreated or cleaned): a new conversation with the whole task` });
+        resume = undefined;
+      }
       const bootstrapMs = Date.now() - t0;
       if (conv.toolNames.length) transcript({ type: "log", message: `${name}: Polpo's tools available (${conv.toolNames.length}) through the run's MCP server` });
       transcript({ type: "log", message: `${name} ${resume ? "resumed its conversation" : "started"} on ${computerId}` });
@@ -395,9 +401,12 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
       };
 
       // ── the turns: the task, then queued follow-ups ──
-      const first = ctx.continuation
-        ? (resume ? ctx.continuation.message : `${buildPrompt(task, true)}\n\n[Human direction]\n${ctx.continuation.message}`)
+      // the whole task (a new conversation); a resumed one only needs the direction
+      const wholeTask = () => ctx.continuation
+        ? `${buildPrompt(task, true)}\n\n[Human direction]\n${ctx.continuation.message}`
         : buildPrompt(task, true);
+      const first = ctx.continuation && resume ? ctx.continuation.message : wholeTask();
+      let lostRetried = false;
       if (ctx.continuation) await handle.onDirectionApplied?.(ctx.continuation.directionIds);
       let prompt: string | undefined = first;
       let last: CliTurnEnd | undefined;
@@ -408,8 +417,27 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
         const killedWait = new Promise<"killed">((r) => { wake = r; });
         const turn = conv.session.turn(prompt, onEvent);
         turn.catch(() => undefined); // a kill ends the race first
-        const r = await Promise.race([turn, killedWait]).finally(() => { turnRunning = false; wake = undefined; release?.(); });
+        // the conversation to resume is gone (Claude Code: «No conversation found», it exits at once):
+        // once, a new conversation with the whole task instead of failing the run
+        const lostConversation = (why: string | undefined) =>
+          !!resume && !lostRetried && !killed && isLostConversationError([why, ...errors, conv?.proc.stderrTail() ?? ""].filter(Boolean).join("\n"));
+        const restartLost = async () => {
+          lostRetried = true;
+          transcript({ type: "log", message: `${name}: the previous conversation no longer exists on ${computerId} (the machine was recreated or cleaned): a new conversation with the whole task` });
+          await conv?.close().catch(() => undefined);
+          resume = undefined;
+          conv = await openConv(undefined);
+          prompt = wholeTask();
+        };
+        let r: CliTurnEnd | "killed";
+        try {
+          r = await Promise.race([turn, killedWait]).finally(() => { turnRunning = false; wake = undefined; release?.(); });
+        } catch (err) {
+          if (lostConversation(err instanceof Error ? err.message : String(err))) { await restartLost(); continue; }
+          throw err;
+        }
         if (r === "killed") break;
+        if (!r.ok && lostConversation(r.error)) { await restartLost(); continue; }
         last = r;
         await record(r);
         if (!r.ok) {

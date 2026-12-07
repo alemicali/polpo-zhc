@@ -154,6 +154,8 @@ describe("account operations (fake binaries)", () => {
 // ── the runner ─────────────────────────────────────────────────────────────
 
 function setup(o: { accounts?: CliAccount[]; engine?: Record<string, unknown>; requestedBy?: string | null; signedIn?: boolean } = {}) {
+  /** Extra variables for the fake programs (set by a test before a spawn). */
+  const fakeEnv: Record<string, string> = {};
   const bin = fakeBin();
   const polpoDir = tmp("polpo-cli-dir-");
   const cwd = tmp("polpo-cli-cwd-");
@@ -165,7 +167,7 @@ function setup(o: { accounts?: CliAccount[]; engine?: Record<string, unknown>; r
     settings: () => settings,
     recordUsage: async (r) => { usage.push(r); },
     instanceAuth: () => true,
-    launch: async ({ cli, args, cwd: dir, env }) => hostCliProcess(join(bin, cli), args, { cwd: dir, env: { ...env, PATH: `${bin}:${process.env.PATH}`, FAKE_CLI_LOG: log, ANTHROPIC_API_KEY: "" } }),
+    launch: async ({ cli, args, cwd: dir, env }) => hostCliProcess(join(bin, cli), args, { cwd: dir, env: { ...env, PATH: `${bin}:${process.env.PATH}`, FAKE_CLI_LOG: log, ANTHROPIC_API_KEY: "", ...fakeEnv } }),
   };
   const agent: any = { name: "dev", engine: o.engine ?? { type: "cli", cli: "claude" } };
   const task = (description = "Write out.txt", id = "t1"): any => ({
@@ -178,7 +180,7 @@ function setup(o: { accounts?: CliAccount[]; engine?: Record<string, unknown>; r
     return h;
   };
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
-  return { spawn, task, usage, transcript, calls, polpoDir };
+  return { spawn, task, usage, transcript, calls, polpoDir, fakeEnv };
 }
 
 describe("runner: Claude Code (fake CLI)", () => {
@@ -219,6 +221,23 @@ describe("runner: Claude Code (fake CLI)", () => {
     expect((await h2.done).exitCode).toBe(0);
     const call = s.calls().filter((c) => c.argv?.[0] === "-p").pop();
     expect(call.argv).not.toContain("--resume");
+  });
+
+  it("a continuation whose conversation is gone (machine recreated) starts a new one with the whole task, not just the direction", async () => {
+    const s = setup();
+    expect((await s.spawn().done).exitCode).toBe(0);
+    s.fakeEnv.FAKE_CLAUDE_LOST_SESSION = "1";
+    const h2 = s.spawn(s.task(), { continuation: { message: "continue please", directionIds: [] } });
+    const r = await h2.done;
+    expect(r.exitCode).toBe(0);
+    const runs = s.calls().filter((c) => c.argv?.[0] === "-p");
+    expect(runs.at(-2).argv).toContain("--resume");
+    expect(runs.at(-1).argv).not.toContain("--resume");
+    // the new conversation got the task itself, with the direction after it
+    const sent = s.calls().filter((c) => c.turnText).at(-1).turnText;
+    expect(sent).toContain("Write out.txt");
+    expect(sent).toContain("continue please");
+    expect(s.transcript.some((e) => e.type === "log" && /previous conversation no longer exists/.test(e.message))).toBe(true);
   });
 
   it("steers the running turn through the input stream", async () => {
@@ -281,6 +300,26 @@ describe("runner: Codex (fake app server)", () => {
     expect(s.calls().find((c) => c.argv?.[0] === "app-server").codexHome).toMatch(/\.polpo-cli\/codex\/ada-gpt$/);
     expect(h.sessionId).toBe("thr_1");
     expect(s.calls().find((c) => c.approvalReply)?.approvalReply).toEqual({ id: 900, result: { decision: "decline" } });
+  });
+
+  it("a continuation whose thread is gone («no rollout found») sends the whole task to the new thread", async () => {
+    const s = setup({ engine: { type: "cli", cli: "codex" } });
+    expect((await s.spawn().done).exitCode).toBe(0);
+    s.fakeEnv.FAKE_CODEX_LOST_THREAD = "1";
+    const r = await s.spawn(s.task(), { continuation: { message: "continue please", directionIds: [] } }).done;
+    expect(r.exitCode).toBe(0);
+    const sent = s.calls().filter((c) => c.turnText).at(-1).turnText;
+    expect(sent).toContain("Write out.txt");
+    expect(sent).toContain("continue please");
+    expect(s.transcript.some((e) => e.type === "log" && /previous conversation no longer exists/.test(e.message))).toBe(true);
+  });
+
+  it("a continuation that resumes its thread sends only the direction", async () => {
+    const s = setup({ engine: { type: "cli", cli: "codex" } });
+    expect((await s.spawn().done).exitCode).toBe(0);
+    const r = await s.spawn(s.task(), { continuation: { message: "continue please", directionIds: [] } }).done;
+    expect(r.exitCode).toBe(0);
+    expect(s.calls().filter((c) => c.turnText).at(-1).turnText).toBe("continue please");
   });
 
   it("steers with turn/steer", async () => {

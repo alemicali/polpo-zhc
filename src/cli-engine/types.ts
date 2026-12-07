@@ -37,6 +37,11 @@ export interface CliTurnEnd {
 /** One conversation with a running CLI program. */
 export interface CliSession {
   readonly sessionId: string | undefined;
+  /**
+   * false: a resume was asked but the program could not continue that conversation (it is gone: a
+   * recreated machine, a cleaned home) and started a new one, so the first prompt must carry the whole task.
+   */
+  readonly resumed?: boolean;
   readonly model: string | undefined;
   /** One turn: the prompt, until the program says the turn is over. */
   turn(prompt: string, onEvent: (e: CliEvent) => void): Promise<CliTurnEnd>;
@@ -46,6 +51,15 @@ export interface CliSession {
   interrupt(): Promise<void>;
   /** End the conversation: the program exits (killed after a grace). */
   close(): Promise<void>;
+}
+
+/**
+ * The runtime's saved conversation no longer exists (the machine was recreated from its image, its
+ * home was cleaned): resuming it cannot work, a new conversation with the whole prompt can.
+ * Codex: «thread/resume failed: no rollout found for thread id»; Claude Code: «No conversation found with session ID».
+ */
+export function isLostConversationError(text: string | undefined): boolean {
+  return !!text && /no rollout found|thread\/resume failed|no conversation found with session id|thread not found/i.test(text);
 }
 
 export function addUsage(a: CliUsage, b: CliUsage): CliUsage {
