@@ -167,6 +167,7 @@ import type { ApprovalRequest, ApprovalStatus, ChannelReplyTarget, NotificationA
 import { ComputerBrokenNotifier } from "./computer-broken-notify.js";
 import { AutoResumeScheduler, type AutoResumeVerdict } from "./auto-resume.js";
 import { UsageThresholdNotifier } from "./usage-notify.js";
+import { BackupAlertNotifier } from "./backup-notify.js";
 import { EngineProfileSwitchNotifier } from "./engine-profile-notify.js";
 import { EncryptedVaultStore } from "../vault/encrypted-store.js";
 import type { VaultStore } from "./vault-store.js";
@@ -273,6 +274,7 @@ export class Orchestrator extends TypedEmitter {
   private notificationRouter?: NotificationRouter;
   private computerBrokenNotifier?: ComputerBrokenNotifier;
   private usageNotifier?: UsageThresholdNotifier;
+  private backupNotifier?: BackupAlertNotifier;
   private autoResume?: AutoResumeScheduler;
   private autoResumeCheck: ((check: NonNullable<NonNullable<TaskPause["autoResume"]>["check"]>, task: Task) => Promise<AutoResumeVerdict>) | undefined;
   private engineSwitchNotifier?: EngineProfileSwitchNotifier;
@@ -1429,6 +1431,16 @@ export class Orchestrator extends TypedEmitter {
       this.on("usage:threshold", (e) => { void notifier.handle(e).catch(() => undefined); });
       this.on("usage:reset-credit", (e) => { void notifier.handleResetCredit(e).catch(() => undefined); });
       this.on("usage:reset-credit-expiring", (e) => { void notifier.handleExpiring(e).catch(() => undefined); });
+    }
+    // a failed or stale backup (backup:alert) reaches a person unless rules route backup:* themselves
+    if (!this.backupNotifier) {
+      const notifier = new BackupAlertNotifier({
+        router: () => this.notificationRouter,
+        pageUrl: () => (process.env.POLPO_PUBLIC_URL ? `${process.env.POLPO_PUBLIC_URL.replace(/\/+$/, "")}/config?section=backup` : undefined),
+        log: (level, message) => this.emit("log", { level, message: `[backup] ${message}` }),
+      });
+      this.backupNotifier = notifier;
+      this.on("backup:alert", (e) => { void notifier.handle(e).catch(() => undefined); });
     }
     // paused tasks that resume by themselves at their natural deadline (pause.autoResume): one timer
     if (!this.autoResume) {

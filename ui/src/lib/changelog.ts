@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-08-instance-backup",
+    date: "2026-12-08",
+    kind: "new",
+    title: "Backup dell'istanza su R2, OVH o S3",
+    summary: "In Impostazioni → Backup l'istanza può salvare file e database su un bucket, con ripristino a un momento preciso per Postgres e un avviso se un backup fallisce o è troppo vecchio.",
+    body: [
+      "- **File**: la cartella del progetto e `.polpo` vanno ogni notte in un repository restic cifrato sul bucket (Cloudflare R2, OVHcloud o un altro S3), con i backup giornalieri, settimanali e mensili che decidi tu.",
+      "- **Database**: con Postgres ogni pezzo di WAL va sul bucket appena chiuso (WAL-G), più un backup completo ogni notte: si può tornare a qualsiasi minuto. In alternativa un `pg_dump` per esecuzione.",
+      "- **Chiavi solo nel vault**: in `polpo.json` ci sono solo i riferimenti alle voci del vault; le chiavi passano ai programmi solo per ambiente.",
+      "- **Avvisi**: se un backup fallisce o il più recente è più vecchio della soglia (26 ore di default), arriva una notifica. Ci sono anche «Prova connessione», «Esegui ora» e «Verifica».",
+      "- **Ripristino** da riga di comando, sempre in una cartella vuota: `polpo backup restore-files` e `polpo backup restore-db --target-time …`. Guida: `docs/backup.md`.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Impostazioni → Backup", to: "/config?section=backup" },
+  },
+  {
     id: "2026-12-08-codex-image-backend",
     date: "2026-12-08",
     kind: "new",

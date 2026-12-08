@@ -500,6 +500,32 @@ export interface PolpoEventMap {
     status: "ok" | "error";
     error?: string;
   };
+  /** A backup run ended (files, database, verify, test): its outcome, never a key. */
+  "backup:run": {
+    id: string;
+    kind: "files" | "database" | "verify" | "test";
+    mode?: "pitr" | "dump";
+    trigger: "schedule" | "manual" | "cli";
+    ok: boolean;
+    durationMs: number;
+    snapshotId?: string;
+    backupName?: string;
+    bytesAdded?: number;
+    error?: string;
+  };
+  /**
+   * A backup needs attention: a run failed, or the newest successful files / database backup is
+   * older than settings.backup.alerts.maxAgeHours. Once per failure and once per stale period.
+   */
+  "backup:alert": {
+    reason: "failed" | "stale";
+    kind: "files" | "database" | "verify";
+    message: string;
+    lastOkAt?: string;
+    ageHours?: number;
+    maxAgeHours?: number;
+    error?: string;
+  };
   /**
    * A budget reached one of its alert thresholds (settings.costs.thresholds, default 80% and 100%):
    * the instance's monthly budget (metered spend this month) or a mission's (Mission.budgetUsd).

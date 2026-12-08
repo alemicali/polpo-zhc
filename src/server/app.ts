@@ -145,6 +145,8 @@ import { decideRoutes, decisionRoutes } from "./routes/decisions.js";
 import { MediaService, mediaServiceFor, registerMediaService } from "../media/service.js";
 import { resolveVisionModel, visionModelDeps } from "../media/vision-model.js";
 import { mediaRoutes } from "./routes/media.js";
+import { BackupService, backupServiceFor, registerBackupService } from "../backup/service.js";
+import { backupRoutes } from "./routes/backup.js";
 import { outputsRoutes } from "./routes/outputs.js";
 import { outputsStorageFor } from "../outputs/outputs-storage.js";
 import { costRoutes } from "./routes/costs.js";
@@ -1969,6 +1971,35 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   authed.route("/media", mediaRoutes({
     service: () => (o.isInitialized ? media() : undefined),
     nodes: () => (o.isInitialized ? o.getImageNodes() : []),
+  }));
+  // Backup (docs/backup.md): restic for the files, WAL-G (PITR) or pg_dump for Postgres, to an
+  // S3-compatible bucket (R2, OVHcloud, S3); keys from the vault; scheduled, alerting when stale or failing
+  const backup = (): BackupService => {
+    const polpoDir = activePolpoDir();
+    let s = backupServiceFor(polpoDir);
+    if (!s) {
+      s = new BackupService({
+        polpoDir: () => polpoDir,
+        workDir: () => o.getWorkDir(),
+        settings: () => o.getConfig()?.settings,
+        vault: () => o.getVaultStore?.(),
+        emit: (event, payload) => o.emit(event, payload as never),
+        log: (level, message) => o.emit("log", { level, message: `[backup] ${message}` }),
+      });
+      registerBackupService(polpoDir, s);
+      if (o.isInitialized) s.reload();
+    }
+    return s;
+  };
+  backup();
+  o.on("config:reloaded", () => { backupServiceFor(activePolpoDir())?.reload(); });
+  authed.route("/backup", backupRoutes({
+    service: () => (o.isInitialized ? backup() : undefined),
+    save: async (settings) => {
+      const { savePolpoSettingsKey } = await import("../core/config.js");
+      savePolpoSettingsKey(o.getPolpoDir(), "backup", settings);
+      await o.reloadConfig();
+    },
   }));
   // Costs: where the money goes — runs, chats, media, external costs, compute estimates, budgets (docs/costs.md)
   authed.route("/costs", costRoutes({

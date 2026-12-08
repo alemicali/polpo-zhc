@@ -289,6 +289,8 @@ export * from "./task-facets.js";
 export * from "./approval-context.js";
 // Media: image generation and editing through the gateway resolver, the media log, image nodes
 export * from "./media.js";
+// Backup: off-host backups of the instance (settings.backup): shape, defaults, bucket layout
+export * from "./backup.js";
 // The CLI engine: the official Claude Code / Codex programs signed in with a person's own account
 export * from "./cli-engine.js";
 // Gateways + engine profiles: model gateways, profiles and the engine cascade (pure model, not wired yet)
