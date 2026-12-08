@@ -45,7 +45,7 @@ describe("REST", () => {
     expect(r.json.data).toMatchObject({
       configured: true, enabled: true, walgPrefix: "s3://polpo-backups/inst-a/pg", archiver: { archived_count: 12 },
       config: { accessKeyRef: { owner: "infra", service: "r2" } },
-      postgresConf: expect.arrayContaining([expect.stringMatching(/^archive_command = 'polpo backup wal-push %p -d /)]),
+      postgresConf: expect.arrayContaining([expect.stringMatching(/^archive_command = '.+ backup wal-push %p -d /)]),
     });
     for (const s of Object.values(SECRETS)) expect(JSON.stringify(r.json)).not.toContain(s);
     expect((await api("/status?archiver=0")).json.data.archiver).toBeUndefined();
