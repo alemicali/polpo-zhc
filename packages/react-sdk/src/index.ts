@@ -277,6 +277,7 @@ export type {
   TaskCost,
   TaskCostRun,
   TaskCostSummary,
+  TaskTiming,
   ChatSession,
   ChatQueueItem,
   ChatQueueState,

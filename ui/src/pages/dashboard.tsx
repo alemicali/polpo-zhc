@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { useTasks, useTaskFacets, useTasksInfinite, useTasksByIds, useMissions, useProcesses, useAgents } from "@polpo-ai/react";
 import type { Task, TaskSlim, TaskStatus, AgentProcess, PolpoStats } from "@polpo-ai/react";
+import { computeTaskTiming } from "@polpo-ai/core/task-timing";
 import { ranByStatus } from "@/lib/task-facets";
 import { cn } from "@/lib/utils";
 import { taskStatusStyles, taskPhaseStyles } from "@/lib/status-tokens";
@@ -525,6 +526,7 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, completed: comple
     const span = Math.max(1, end - start);
     const buckets = Array<number>(bucketCount).fill(0);
     const durations: number[] = [];
+    const workDurations: number[] = [];
     const scores: number[] = [];
     let completed = 0;
     let doneOrFailed = 0;
@@ -537,9 +539,12 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, completed: comple
         completed++;
         const bucket = Math.min(bucketCount - 1, Math.max(0, Math.floor(((ts - start) / span) * bucketCount)));
         buckets[bucket]++;
+        // total: creation → done (queue, waits and pauses included); work: its runs' time only
         const created = new Date(t.createdAt).getTime();
         const dur = ts - created;
         if (dur > 0) durations.push(dur);
+        const timing = t.timing ?? computeTaskTiming(t, now);
+        if (timing.runs > 0 && timing.workMs > 0) workDurations.push(timing.workMs);
       }
       const score = t.result?.assessment?.globalScore;
       if (score != null) scores.push(score);
@@ -549,13 +554,8 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, completed: comple
       }
     }
 
-    const sortedDurations = durations.sort((a, b) => a - b);
-    const midpoint = Math.floor(sortedDurations.length / 2);
-    const medianDuration = sortedDurations.length === 0
-      ? null
-      : sortedDurations.length % 2 === 0
-        ? (sortedDurations[midpoint - 1] + sortedDurations[midpoint]) / 2
-        : sortedDurations[midpoint];
+    const medianDuration = median(durations);
+    const medianWork = median(workDurations);
 
     return {
       buckets,
@@ -563,6 +563,7 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, completed: comple
       averageScore: scores.length > 0 ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null,
       firstPassRate: doneOrFailed > 0 ? (firstPass / doneOrFailed) * 100 : null,
       medianDuration,
+      medianWork,
     };
   }, [now, range, tasks, completedTotal]);
 
@@ -618,12 +619,16 @@ const VitalSignsStrip = memo(function VitalSignsStrip({ tasks, completed: comple
           )}
         </Metric>
 
-        <Metric label="Median Duration" caption={`time to complete · ${period}`}>
-          {stats.medianDuration != null ? (
-            <MetricBigValue
-              value={formatShortDuration(stats.medianDuration)}
-              unit=""
-            />
+        <Metric
+          label="Median Duration"
+          caption={stats.medianDuration != null ? `total ${formatShortDuration(stats.medianDuration)} with waits and pauses · ${period}` : `time to complete · ${period}`}
+        >
+          {stats.medianWork != null ? (
+            <span data-testid="median-work" title="Median time its runs actually worked (pauses, queue and waits on other tasks excluded)">
+              <MetricBigValue value={formatShortDuration(stats.medianWork)} unit="working" />
+            </span>
+          ) : stats.medianDuration != null ? (
+            <MetricBigValue value={formatShortDuration(stats.medianDuration)} unit="total" />
           ) : (
             <MetricEmpty text="No completed yet" />
           )}
@@ -673,6 +678,13 @@ function MetricBigValue({
 
 function MetricEmpty({ text }: { text: string }) {
   return <span className="text-xs text-muted-foreground/55">{text}</span>;
+}
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const v = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 === 0 ? (v[mid - 1]! + v[mid]!) / 2 : v[mid]!;
 }
 
 function formatShortDuration(ms: number): string {

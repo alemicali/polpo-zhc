@@ -204,7 +204,10 @@ export function AgentPerformanceView({ tasks, isLoading }: { tasks: ReadonlyArra
           testId="agent-performance-duration"
           label="Time per task"
           value={averages.avgDurationMs != null ? formatTaskDuration(averages.avgDurationMs) : "—"}
-          help={averages.durationTasks ? `How long the last run of a finished task took, on average over ${averages.durationTasks}.` : "No finished run timed yet."}
+          help={averages.durationTasks
+            ? `Working time of a finished task (all its runs; pauses, queue and waits excluded), on average over ${averages.durationTasks}.`
+              + (averages.avgTotalMs != null ? ` In all, from creation to the end: ${formatTaskDuration(averages.avgTotalMs)} on average.` : "")
+            : "No finished run timed yet."}
         />
       </section>
 

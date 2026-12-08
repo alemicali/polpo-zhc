@@ -122,6 +122,10 @@
       "types": "./dist/task-cost.d.ts",
       "import": "./dist/task-cost.js"
     },
+    "./task-timing": {
+      "types": "./dist/task-timing.d.ts",
+      "import": "./dist/task-timing.js"
+    },
     "./task-failure": {
       "types": "./dist/task-failure.d.ts",
       "import": "./dist/task-failure.js"

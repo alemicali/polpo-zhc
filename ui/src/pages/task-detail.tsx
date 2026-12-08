@@ -1,3 +1,4 @@
+import { computeTaskTiming, formatTimingMs } from "@polpo-ai/core/task-timing";
 import { useMemo, useState, memo } from "react";
 import { useParams, useNavigate, useSearchParams, Link } from "react-router-dom";
 import { OriginLink } from "@/components/triggers/origin-link";
@@ -2225,21 +2226,29 @@ export function TaskDetailPage() {
                         <span>{task.resolutionAttempts}</span>
                       </div>
                     )}
+                    {(() => {
+                      // both ways: its runs' working time, and creation → end (queue, waits and pauses included)
+                      const timing = task.timing ?? computeTaskTiming(task);
+                      if (!timing.runs) return null;
+                      return (
+                        <>
+                          <div data-testid="task-work-time">
+                            <span className="text-xs text-muted-foreground block mb-0.5">Working time</span>
+                            <span title="All its runs (retries and continuations too); pauses, queue and waits on other tasks excluded">
+                              {formatTimingMs(timing.workMs)}{timing.partial ? "+" : ""}{timing.runs > 1 ? ` · ${timing.runs} runs` : ""}
+                            </span>
+                          </div>
+                          <div data-testid="task-total-time">
+                            <span className="text-xs text-muted-foreground block mb-0.5">{timing.finished ? "Total time" : "Time so far"}</span>
+                            <span title="From its creation to the end: queue, waits on other tasks, rate limits and pauses included">
+                              {formatTimingMs(timing.totalMs)}{timing.waitMs >= 60_000 ? ` · ${formatTimingMs(timing.waitMs)} waiting or paused` : ""}
+                            </span>
+                          </div>
+                        </>
+                      );
+                    })()}
                     {task.result && (
                       <>
-                        <div>
-                          <span className="text-xs text-muted-foreground block mb-0.5">Duration</span>
-                          <span>{(() => {
-                            const totalSec = Math.round(task.result!.duration / 1000);
-                            if (totalSec < 60) return `${totalSec}s`;
-                            const m = Math.floor(totalSec / 60);
-                            const s = totalSec % 60;
-                            if (m < 60) return s > 0 ? `${m}m ${s}s` : `${m}m`;
-                            const h = Math.floor(m / 60);
-                            const rm = m % 60;
-                            return rm > 0 ? `${h}h ${rm}m` : `${h}h`;
-                          })()}</span>
-                        </div>
                         <div>
                           <span className="text-xs text-muted-foreground block mb-0.5">Exit Code</span>
                           <span className={task.result.exitCode !== 0 ? "text-destructive" : ""}>{task.result.exitCode}</span>
