@@ -11,6 +11,13 @@ import { parseSince } from "@polpo-ai/core/iso-duration";
 import { MAX_TASKS_PAGE, taskStampOf } from "@polpo-ai/core/task-store";
 import { computeTaskCost, summarizeTaskCost, taskMayHaveDroppedRuns } from "@polpo-ai/core/task-cost";
 import { computeTaskTiming } from "@polpo-ai/core/task-timing";
+
+/** Lists carry an ETag, so they only hold timings that no longer change (ended tasks);
+ *  an unfinished task's timing grows with the clock: clients compute it (computeTaskTiming) or read GET /tasks/{id}. */
+function listTiming(t: any): { timing?: ReturnType<typeof computeTaskTiming> } {
+  const timing = computeTaskTiming(t);
+  return timing.finished ? { timing } : {};
+}
 import { activeExternalRun, claimView } from "@polpo-ai/core/external-agents";
 
 // ── Route definitions ─────────────────────────────────────────────────
@@ -488,7 +495,7 @@ function projectSlim(t: any): any {
     // what every run cost in all (not just the latest): list rows and board cards
     ...(Array.isArray(t.runs) && t.runs.length ? { cost: summarizeTaskCost(computeTaskCost(t)) } : {}),
     // how long it took: its runs' working time and creation → end (queue, waits and pauses included)
-    timing: computeTaskTiming(t),
+    ...listTiming(t),
     // why it failed, in a line (the labelled harness error, the assessment's verdict…)
     ...withFailure(t),
     // a decision node took another branch: done without running (shown "Not reached", not done)
@@ -794,7 +801,7 @@ export function taskRoutes(getDeps: () => {
       if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
 
       // Same slim projection used in the legacy path.
-      const projected = wantSlim ? page.tasks.map((t: any) => withQueue(deps, projectSlim(t))) : page.tasks.map((t: any) => withQueue(deps, { ...withNotReachedTask(t), timing: computeTaskTiming(t) }));
+      const projected = wantSlim ? page.tasks.map((t: any) => withQueue(deps, projectSlim(t))) : page.tasks.map((t: any) => withQueue(deps, { ...withNotReachedTask(t), ...listTiming(t) }));
       const data = {
         tasks: projected, nextCursor: page.nextCursor, hasMore: page.hasMore,
         ...(facets ? { total: facets.total, counts: facets } : {}),
@@ -819,7 +826,7 @@ export function taskRoutes(getDeps: () => {
     const stampTag = taskListETag(tasks, JSON.stringify([new URL(c.req.url).search, wantSlim, queueSeed(deps, tasks)]));
     if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
 
-    tasks = wantSlim ? tasks.map((t: any) => withQueue(deps, projectSlim(t))) : tasks.map((t: any) => withQueue(deps, { ...withNotReachedTask(t), timing: computeTaskTiming(t) }));
+    tasks = wantSlim ? tasks.map((t: any) => withQueue(deps, projectSlim(t))) : tasks.map((t: any) => withQueue(deps, { ...withNotReachedTask(t), ...listTiming(t) }));
     if (!stampTag && handleConditional(c, buildETag(contentFingerprint(tasks)))) return c.body(null, 304);
 
     return c.json({ ok: true, data: tasks });
