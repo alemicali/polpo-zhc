@@ -87,6 +87,30 @@ no-redirect rule. One `fetch` through `gatewayUrl()` keeps the same tested path 
 kept in the log). Generating with `referenceImages` goes to the edits endpoint, the documented way
 to give a model source images. Masks: models without mask support ignore the mask or fail.
 
+### Experimental: Codex CLI on the ChatGPT subscription (`codex-cli`)
+
+`"imageModel": "codex-cli:gpt-image"` makes the images with the **Codex CLI's built-in image
+generation tool**, using the ChatGPT account the server's user is logged in with (`codex login`).
+No gateway, no key: images count against the plan's usage limits and are recorded at **0 USD**
+(a warning on each entry says so). In Settings → Media pick «Codex CLI · ChatGPT subscription
+(experimental)»; the key fields disappear and the status line says whether Codex is logged in with
+a ChatGPT account (`codex login status`).
+
+- The CLI has no image command: each request is one agent turn,
+  `codex exec --json --ephemeral --ignore-user-config --ignore-rules -s read-only -C <empty folder> [-i input…] -`,
+  the instructions on stdin («use only the built-in tool, make exactly n images…»). The images are
+  read from `$CODEX_HOME/generated_images/<thread id>/` (the id from the `thread.started` event),
+  saved in the media log as usual and removed from Codex's folder.
+- Edits and reference images are attached with `-i` (an https input is downloaded first). A mask
+  cannot be passed: the change is described in words (warning). `size` goes in the instructions.
+- Slower than a gateway (about 20–40 s per image, a turn of ~40k mostly cached tokens on the plan).
+  Timeout 300 s. A failed turn (usage limit → 429, no image → `BAD_ANSWER`) tries
+  `media.fallbackModel` once, e.g. `vercel-ai-gateway:openai/gpt-image-2` (a bare fallback typed in
+  Settings goes to Vercel AI Gateway).
+- `POLPO_CODEX_BIN` sets the binary (default `codex` on PATH), `CODEX_HOME` Codex's home (default `~/.codex`).
+- Runs on the server only (not on agents' computers); agents reach it through `image_generate` /
+  `image_edit` like any image model.
+
 ### Without an image model
 
 Every surface answers **409 `NOT_CONFIGURED`** with a link to Settings (`/config?section=media`).

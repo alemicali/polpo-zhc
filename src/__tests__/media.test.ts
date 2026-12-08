@@ -115,7 +115,7 @@ describe("the media service (mocked gateway)", () => {
   test("unconfigured: 409 with the Settings link, nothing called", async () => {
     await expect(service.generateImage({ prompt: "a cat" }, { kind: "api" })).rejects.toMatchObject({ status: 409, code: "NOT_CONFIGURED", message: expect.stringContaining("/config?section=media") });
     expect(calls).toEqual([]);
-    expect(await service.status()).toMatchObject({ configured: false, analysis: "chat", gateways: [{ id: "vercel-ai-gateway", envVar: "AI_GATEWAY_API_KEY" }] });
+    expect(await service.status()).toMatchObject({ configured: false, analysis: "chat", gateways: [{ id: "vercel-ai-gateway", envVar: "AI_GATEWAY_API_KEY" }, { id: "codex-cli", experimental: true, keyless: true }] });
   });
 
   test("generate: POST /v1/images/generations through the resolver; images stored with provenance; usage and the log recorded", async () => {
