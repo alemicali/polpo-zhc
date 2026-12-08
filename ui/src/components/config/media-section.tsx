@@ -41,6 +41,7 @@ export function MediaSection() {
   if (!form || !status) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
   const set = (patch: Partial<MediaForm>) => setForm({ ...form, ...patch });
   const gateway = status.gateways.find((g) => g.id === form.gateway) ?? status.gateways[0];
+  const keyless = !!gateway?.keyless;
 
   return (
     <div className="space-y-6" data-testid="media-settings">
@@ -58,22 +59,30 @@ export function MediaSection() {
               {status.gateways.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
             </select></label>
           <label className="space-y-1"><span className="text-xs font-medium">Model</span>
-            <Input className="h-8 font-mono" value={form.model} onChange={(e) => set({ model: e.target.value })} placeholder="openai/gpt-image-2" aria-label="Image model" /></label>
+            <Input className="h-8 font-mono" value={form.model} onChange={(e) => set({ model: e.target.value })} placeholder={keyless ? "gpt-image" : "openai/gpt-image-2"} aria-label="Image model" /></label>
           <label className="space-y-1"><span className="text-xs font-medium">Fallback model (optional)</span>
-            <Input className="h-8 font-mono" value={form.fallbackModel} onChange={(e) => set({ fallbackModel: e.target.value })} placeholder="bfl/flux-2-pro (tried once when the model fails)" aria-label="Fallback model" /></label>
+            <Input className="h-8 font-mono" value={form.fallbackModel} onChange={(e) => set({ fallbackModel: e.target.value })}
+              placeholder={keyless ? "openai/gpt-image-2 (on Vercel AI Gateway, when Codex fails)" : "bfl/flux-2-pro (tried once when the model fails)"} aria-label="Fallback model" /></label>
           <label className="space-y-1"><span className="text-xs font-medium">Images per request (at most)</span>
             <Input className="h-8" value={form.maxImages} onChange={(e) => set({ maxImages: e.target.value })} placeholder="4" aria-label="Images per request" inputMode="numeric" /></label>
-          <div className="space-y-1">
+          {!keyless && <><div className="space-y-1">
             <span className="text-xs font-medium">Key (vault entry)</span>
             <VaultRefPicker value={form.credentialRef} onChange={(v) => set({ credentialRef: v })} requiredKeys={["apiKey"]} aria-label="Gateway key vault entry"
               placeholder={gateway ? `Choose a vault entry (else ${gateway.envVar})` : "Choose a vault entry"} />
           </div>
           <label className="space-y-1"><span className="text-xs font-medium">Field in the entry</span>
-            <Input className="h-8 font-mono" value={form.credentialField} disabled={!form.credentialRef} onChange={(e) => set({ credentialField: e.target.value })} placeholder="apiKey, key or token" aria-label="Vault field" /></label>
+            <Input className="h-8 font-mono" value={form.credentialField} disabled={!form.credentialRef} onChange={(e) => set({ credentialField: e.target.value })} placeholder="apiKey, key or token" aria-label="Vault field" /></label></>}
         </div>
+        {gateway?.experimental && (
+          <p className="flex items-start gap-1.5 text-caption text-warning" data-testid="media-experimental">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>Experimental: each image is a Codex CLI turn on this server, with the ChatGPT account it is logged in with (codex login).
+              It counts against the plan&apos;s usage limits, not billed per image (0 USD in the log). Slower than a gateway; a fallback model is used when it fails.</span>
+          </p>
+        )}
         <p className="flex items-start gap-1.5 text-caption" data-testid="media-key-status">
           {!status.configured ? <span className="text-muted-foreground">No image model is configured{status.error ? `: ${status.error}` : "."}</span>
-            : status.key?.ok ? <><CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" /><span>{status.model} · key from {status.key.detail}</span></>
+            : status.key?.ok ? <><CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" /><span>{status.model} · {status.key.source === "subscription" ? "" : "key from "}{status.key.detail}</span></>
             : <><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" /><span className="text-warning">{status.key?.detail ?? status.error}</span></>}
         </p>
       </section>

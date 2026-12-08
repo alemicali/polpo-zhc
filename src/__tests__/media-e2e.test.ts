@@ -61,7 +61,7 @@ describe("media over REST on a real instance", () => {
     const none = await api("/media/images", { body: { prompt: "a cat" } });
     expect(none.status).toBe(409);
     expect((await json(none)).error).toContain("/config?section=media");
-    expect((await json(await api("/media/status"))).data).toMatchObject({ configured: false, gateways: [{ id: "vercel-ai-gateway" }], analysis: "chat" });
+    expect((await json(await api("/media/status"))).data).toMatchObject({ configured: false, gateways: [{ id: "vercel-ai-gateway" }, { id: "codex-cli", experimental: true }], analysis: "chat" });
 
     await orchestrator.getVaultStore()!.set("polpo-infra", "vercel-ai-gateway", { type: "api_key", credentials: { token: GATEWAY_KEY } });
     expect((await api("/config/settings", { method: "PATCH", body: { imageModel: "openrouter:x" } })).status).toBe(400);

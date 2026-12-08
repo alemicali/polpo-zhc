@@ -12,6 +12,9 @@
  * - Every image is saved as an asset of the instance (.polpo/media/images/<id>/) with its provenance
  *   in the media log (store.ts); the gateway's usage and cost go to the token usage (source "image").
  *
+ * - Experimental: the pseudo-gateway "codex-cli" (imageModel "codex-cli:gpt-image") makes the images with
+ *   the Codex CLI on the ChatGPT subscription the server is logged in with (codex-image.ts), 0 USD per image.
+ *
  * Image analysis is not a primitive: analyzeImage() is a turn of the chat pipeline with the image
  * attached (deps.visionTurn: the agent's or Polpo's model, or one asked for), no provider call here.
  */
@@ -26,6 +29,7 @@ import {
   type PolpoSettings, type ValidImageRequest, type VaultStore,
 } from "@polpo-ai/core";
 import { FileMediaLogStore } from "./store.js";
+import { CODEX_DOCS_URL, CODEX_IMAGE_GATEWAY, CODEX_IMAGE_LABEL, codexLoginStatus, runCodexImage, type CodexImageRequest, type CodexImageResult } from "./codex-image.js";
 
 export { MediaError };
 
@@ -56,12 +60,13 @@ export interface MediaStatus {
   model?: string;
   gateway?: { id: string; label: string };
   fallbackModel?: string;
-  key?: { ok: boolean; source?: "vault" | "env"; detail: string };
+  key?: { ok: boolean; source?: "vault" | "env" | "subscription"; detail: string };
   error?: string;
   maxImages: number;
   retention: number;
   retentionDays: number;
-  gateways: Array<{ id: string; label: string; envVar: string; docsUrl?: string }>;
+  /** The gateways with images; experimental: a backend to try (codex-cli: the ChatGPT subscription, no key). */
+  gateways: Array<{ id: string; label: string; envVar: string; docsUrl?: string; experimental?: boolean; keyless?: boolean }>;
   /** Image analysis (image_analyze) is a chat turn with the image: the model the agent or Polpo uses. */
   analysis: "chat";
 }
@@ -88,8 +93,12 @@ export interface MediaServiceDeps {
   visionTurn?: (req: VisionTurnRequest) => Promise<{ text: string; model?: string; costUsd?: number }>;
   /** An image's size and a small preview (default: sharp when it is installed; undefined: none). */
   inspect?: (bytes: Uint8Array) => Promise<{ width?: number; height?: number; thumb?: Uint8Array } | undefined>;
-  /** A gateway call's longest wait (default 180 s). */
+  /** A gateway call's longest wait (default 180 s; a Codex image turn: 300 s). */
   timeoutMs?: number;
+  /** The experimental Codex backend (default: the codex CLI on this server, codex-image.ts). */
+  codexImage?: (req: CodexImageRequest) => Promise<CodexImageResult>;
+  /** Whether Codex is logged in with ChatGPT (default: `codex login status`). */
+  codexStatus?: () => Promise<{ ok: boolean; detail: string }>;
 }
 
 const newId = () => `img_${randomBytes(9).toString("hex")}`;
@@ -153,13 +162,20 @@ export class MediaService {
       maxImages: ms.maxImages ?? MEDIA_LIMITS.defaultMaxImages,
       retention: ms.retention ?? MEDIA_LIMITS.defaultRetention,
       retentionDays: ms.retentionDays ?? MEDIA_LIMITS.defaultRetentionDays,
-      gateways: gatewaysWith("images").map((g) => ({ id: g.id, label: g.label, envVar: g.envVar, ...(g.docsUrl ? { docsUrl: g.docsUrl } : {}) })),
+      gateways: [
+        ...gatewaysWith("images").map((g) => ({ id: g.id, label: g.label, envVar: g.envVar, ...(g.docsUrl ? { docsUrl: g.docsUrl } : {}) })),
+        { id: CODEX_IMAGE_GATEWAY, label: CODEX_IMAGE_LABEL, envVar: "", experimental: true, keyless: true, docsUrl: CODEX_DOCS_URL },
+      ],
       analysis: "chat" as const,
       ...(ms.fallbackModel ? { fallbackModel: ms.fallbackModel } : {}),
     };
     let cfg: ImageModelConfig | undefined;
     try { cfg = this.configuredModel(); } catch (err) { return { configured: false, error: (err as Error).message, ...base }; }
     if (!cfg) return { configured: false, ...base };
+    if (cfg.gateway === CODEX_IMAGE_GATEWAY) {
+      const st = await (this.deps.codexStatus ?? (() => codexLoginStatus({ env: this.deps.env?.() })))().catch((err: Error) => ({ ok: false, detail: err.message }));
+      return { configured: true, model: formatImageModel(cfg), gateway: { id: CODEX_IMAGE_GATEWAY, label: CODEX_IMAGE_LABEL }, key: { ok: st.ok, ...(st.ok ? { source: "subscription" as const } : {}), detail: st.detail }, ...base };
+    }
     const def = gatewayDefinition(cfg.gateway);
     let key: MediaStatus["key"];
     try {
@@ -293,6 +309,7 @@ export class MediaService {
 
   /** POST {gateway}/images/generations (or /images/edits with input images) with the gateway's key, to its allowed hosts only. */
   private async callGateway(model: ImageModelConfig, valid: ValidImageRequest, images: string[], mask?: string) {
+    if (model.gateway === CODEX_IMAGE_GATEWAY) return this.callCodex(model, valid, images, mask);
     const g = await resolveGateway(model.gateway, model, { vault: this.deps.vault(), env: this.deps.env?.(), capability: "images" });
     const edit = images.length > 0;
     const url = gatewayUrl(g, edit ? "images/edits" : "images/generations");
@@ -321,6 +338,22 @@ export class MediaService {
     const parsed = parseImagesResponse(json);
     const decoded = await Promise.all(parsed.images.map((p) => this.decode(p, doFetch, g.key)));
     return { gateway: model.gateway, model: parsed.model ?? model.model, images: decoded, usage: parsed.usage, ...(parsed.costUsd !== undefined ? { costUsd: parsed.costUsd } : {}), warnings: parsed.warnings };
+  }
+
+  /** The experimental Codex backend: one Codex CLI turn on the ChatGPT subscription (0 USD per image). */
+  private async callCodex(model: ImageModelConfig, valid: ValidImageRequest, images: string[], mask?: string) {
+    const doFetch = this.deps.fetch ?? fetch;
+    // the tool takes files: an https input is read here first
+    const inputs = await Promise.all(images.map(async (u) => {
+      if (u.startsWith("data:")) return u;
+      const p = await this.decode({ url: u }, doFetch, "");
+      return `data:${p.mimeType};base64,${Buffer.from(p.bytes).toString("base64")}`;
+    }));
+    const req: CodexImageRequest = { prompt: valid.prompt, n: valid.n, ...(valid.size ? { size: valid.size } : {}), images: inputs, ...(mask ? { hasMask: true } : {}), model: model.model };
+    const r = await (this.deps.codexImage ?? ((q: CodexImageRequest) => runCodexImage(q, {
+      env: this.deps.env?.(), workRoot: join(this.deps.polpoDir(), "tmp"), ...(this.deps.timeoutMs ? { timeoutMs: this.deps.timeoutMs } : {}),
+    })))(req);
+    return { gateway: CODEX_IMAGE_GATEWAY, model: model.model, images: r.images, usage: r.usage, costUsd: 0, warnings: r.warnings };
   }
 
   /** An image's bytes: base64, or (when the gateway answered with a URL) downloaded from https without credentials. */

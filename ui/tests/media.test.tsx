@@ -153,6 +153,27 @@ describe("Settings → Media", () => {
     });
   });
 
+  test("experimental Codex backend: no key fields, the warning, a bare fallback goes to Vercel AI Gateway", async () => {
+    state.status = {
+      ...STATUS, model: "codex-cli:gpt-image", gateway: { id: "codex-cli", label: "Codex CLI · ChatGPT subscription (experimental)" }, fallbackModel: undefined,
+      key: { ok: true, source: "subscription", detail: "the ChatGPT account Codex is logged in with (subscription, experimental)" },
+      gateways: [...STATUS.gateways, { id: "codex-cli", label: "Codex CLI · ChatGPT subscription (experimental)", envVar: "", experimental: true, keyless: true }],
+    };
+    state.config = { settings: { imageModel: "codex-cli:gpt-image" } };
+    await act(async () => root.render(<MemoryRouter><MediaSection /></MemoryRouter>));
+    await flush();
+    expect($<HTMLSelectElement>('select[aria-label="Gateway"]')!.value).toBe("codex-cli");
+    expect($('[data-testid="media-experimental"]')).not.toBeNull();
+    expect($('input[aria-label="Vault field"]')).toBeNull();
+    expect($('[data-testid="media-key-status"]')!.textContent).toContain("ChatGPT account");
+    expect($('[data-testid="media-key-status"]')!.textContent).not.toContain("key from");
+    await type($<HTMLInputElement>('input[aria-label="Fallback model"]')!, "openai/gpt-image-2");
+    await click(buttons("Save")[0]!);
+    expect(state.calls.find((c) => c.fn === "updateSettings")!.args[0]).toEqual({
+      imageModel: "codex-cli:gpt-image", media: { fallbackModel: "vercel-ai-gateway:openai/gpt-image-2" }, visionModel: null,
+    });
+  });
+
   test("the form helpers: a bare provider/model, an empty model removes it, who asked", () => {
     expect(splitImageModel("bfl/flux-2-pro")).toEqual({ gateway: "vercel-ai-gateway", model: "bfl/flux-2-pro" });
     expect(mediaPatchFrom(mediaFormFrom(undefined, { retentionDays: 0 }))).toEqual({ imageModel: null, media: { retentionDays: 0 }, visionModel: null });

@@ -69,9 +69,9 @@ const entrySchema = z.object({
 }).openapi("MediaLogEntry");
 const statusSchema = z.object({
   configured: z.boolean(), model: z.string().optional(), gateway: z.object({ id: z.string(), label: z.string() }).optional(), fallbackModel: z.string().optional(),
-  key: z.object({ ok: z.boolean(), source: z.enum(["vault", "env"]).optional(), detail: z.string() }).optional(), error: z.string().optional(),
+  key: z.object({ ok: z.boolean(), source: z.enum(["vault", "env", "subscription"]).optional(), detail: z.string() }).optional(), error: z.string().optional(),
   maxImages: z.number(), retention: z.number(), retentionDays: z.number(), analysis: z.literal("chat"),
-  gateways: z.array(z.object({ id: z.string(), label: z.string(), envVar: z.string(), docsUrl: z.string().optional() })),
+  gateways: z.array(z.object({ id: z.string(), label: z.string(), envVar: z.string(), docsUrl: z.string().optional(), experimental: z.boolean().optional(), keyless: z.boolean().optional() })),
 }).openapi("MediaStatus");
 const nodeSchema = z.object({
   group: z.string(), missionId: z.string().optional(), node: z.string(), status: z.enum(["generating", "done", "failed"]),

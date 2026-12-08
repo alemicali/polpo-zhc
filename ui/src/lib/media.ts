@@ -18,6 +18,9 @@ export interface MediaForm {
   visionModel: string;
 }
 
+/** The experimental image backend: the Codex CLI on the server's ChatGPT subscription (no key). */
+export const CODEX_IMAGE_GATEWAY = "codex-cli";
+
 /** "gateway:provider/model" → its parts (a bare provider/model is on Vercel AI Gateway). */
 export function splitImageModel(spec: string | undefined): { gateway: string; model: string } {
   const s = (spec ?? "").trim();
@@ -42,7 +45,8 @@ export function mediaFormFrom(imageModel: string | undefined, s: MediaSettings |
 export function mediaPatchFrom(f: MediaForm): { imageModel: string | null; media: MediaSettings | null; visionModel: string | null } {
   const fb = f.fallbackModel.trim();
   const media: MediaSettings = {
-    ...(fb ? { fallbackModel: fb.includes(":") ? fb : `${f.gateway}:${fb}` } : {}),
+    // a bare fallback is on the form's gateway, or on Vercel AI Gateway when the form's is the keyless Codex backend
+    ...(fb ? { fallbackModel: fb.includes(":") ? fb : `${f.gateway === CODEX_IMAGE_GATEWAY ? "vercel-ai-gateway" : f.gateway}:${fb}` } : {}),
     ...(f.credentialRef ? { credentialRef: f.credentialRef } : {}),
     ...(f.credentialRef && f.credentialField.trim() ? { credentialField: f.credentialField.trim() } : {}),
     ...(f.maxImages.trim() && Number(f.maxImages) >= 1 ? { maxImages: Math.min(10, Math.floor(Number(f.maxImages))) } : {}),

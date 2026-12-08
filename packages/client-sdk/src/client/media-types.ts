@@ -105,12 +105,13 @@ export interface MediaStatus {
   model?: string;
   gateway?: { id: string; label: string };
   fallbackModel?: string;
-  key?: { ok: boolean; source?: "vault" | "env"; detail: string };
+  key?: { ok: boolean; source?: "vault" | "env" | "subscription"; detail: string };
   error?: string;
   maxImages: number;
   retention: number;
   retentionDays: number;
-  gateways: Array<{ id: string; label: string; envVar: string; docsUrl?: string }>;
+  /** experimental: a backend to try; keyless: no key (codex-cli: the Codex CLI on the server's ChatGPT subscription). */
+  gateways: Array<{ id: string; label: string; envVar: string; docsUrl?: string; experimental?: boolean; keyless?: boolean }>;
   /** Image analysis is a chat turn with the image. */
   analysis: "chat";
 }

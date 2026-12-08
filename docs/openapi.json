@@ -12042,10 +12042,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them. `failed` is a real execution error; `cancelled` a task stopped on purpose (killed, its mission aborted, or a dependency cancelled)."
+              "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them."
             },
             "required": false,
-            "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them. `failed` is a real execution error; `cancelled` a task stopped on purpose (killed, its mission aborted, or a dependency cancelled).",
+            "description": "Only tasks in this status; several comma-separated (`pending,assigned`) match any of them.",
             "name": "status",
             "in": "query"
           },
@@ -12114,26 +12114,6 @@
           },
           {
             "schema": {
-              "type": "string",
-              "description": "Only tasks created strictly before this time (a closed window's end): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise."
-            },
-            "required": false,
-            "description": "Only tasks created strictly before this time (a closed window's end): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise.",
-            "name": "createdBefore",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Only tasks updated strictly before this time (a closed window's end, e.g. yesterday: `updatedSince` = yesterday's midnight, `updatedBefore` = today's): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise."
-            },
-            "required": false,
-            "description": "Only tasks updated strictly before this time (a closed window's end, e.g. yesterday: `updatedSince` = yesterday's midnight, `updatedBefore` = today's): an ISO date/time or a duration back from now. 400 INVALID_SINCE otherwise.",
-            "name": "updatedBefore",
-            "in": "query"
-          },
-          {
-            "schema": {
               "anyOf": [
                 {
                   "type": "string",
@@ -12194,10 +12174,10 @@
                   ]
                 }
               ],
-              "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`, cancellation: a cancelled task's who/when/why, externalClaim: an external agent's task an outside worker claimed: worker, claimedAt, heartbeatAt, ageMs)."
+              "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`)."
             },
             "required": false,
-            "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`, cancellation: a cancelled task's who/when/why, externalClaim: an external agent's task an outside worker claimed: worker, claimedAt, heartbeatAt, ageMs).",
+            "description": "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`).",
             "name": "slim",
             "in": "query"
           },
@@ -12268,7 +12248,7 @@
             "description": "Not modified — client has the current list per ETag"
           },
           "400": {
-            "description": "`updatedSince` / `createdSince` / `updatedBefore` / `createdBefore` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
+            "description": "`updatedSince` is neither an ISO date/time nor a duration (INVALID_SINCE), or `cursor` is not one (INVALID_CURSOR)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12506,14 +12486,6 @@
                   },
                   "engineOverride": {
                     "$ref": "#/components/schemas/TaskEngineOverride"
-                  },
-                  "outputStorage": {
-                    "type": "string",
-                    "enum": [
-                      "bucket",
-                      "local"
-                    ],
-                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   }
                 },
                 "required": [
@@ -12798,8 +12770,7 @@
                       "review",
                       "done",
                       "failed",
-                      "paused",
-                      "cancelled"
+                      "paused"
                     ]
                   },
                   "expectations": {
@@ -12855,16 +12826,6 @@
                       true
                     ],
                     "description": "true drops the task's engine override: its runs use the agent's effort and model again (same as engineOverride: null)."
-                  },
-                  "outputStorage": {
-                    "type": "string",
-                    "nullable": true,
-                    "enum": [
-                      "bucket",
-                      "local",
-                      null
-                    ],
-                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   }
                 }
               }
@@ -13028,7 +12989,6 @@
           "Tasks"
         ],
         "summary": "Retry task",
-        "description": "Run a failed or cancelled task again: back to pending. A cancelled task is not counted as a retry (it did not fail); a cancelled task of an aborted mission reopens the mission. A paused task is not retried: resume it (409 INVALID_STATE); any other status is refused the same way.",
         "parameters": [
           {
             "schema": {
@@ -13069,58 +13029,6 @@
                 }
               }
             }
-          },
-          "404": {
-            "description": "Task not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error",
-                    "code"
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The task cannot be retried in its status (paused: resume it; pending, running, review, done)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error",
-                    "code"
-                  ]
-                }
-              }
-            }
           }
         }
       }
@@ -13131,7 +13039,6 @@
           "Tasks"
         ],
         "summary": "Kill task",
-        "description": "Stop a task for good: its run is stopped and the task is `cancelled` (not `failed`: it was stopped on purpose). Who cancelled it, when and the optional reason are recorded on the task (`cancellation`). Retry runs it again.\n\nIts waiting dependents (pending or awaiting approval, down the dependency chain) are cancelled with it (cause `dependency`): the answer lists them in `cascaded`. With `cascade: false` they are not cancelled: they stay pending (`waiting`) and run once the task is retried and done, or once their `dependsOn` is pointed at another task (replacing one step of a chain).",
         "parameters": [
           {
             "schema": {
@@ -13142,26 +13049,6 @@
             "in": "path"
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "reason": {
-                    "type": "string",
-                    "maxLength": 2000
-                  },
-                  "cascade": {
-                    "type": "boolean",
-                    "description": "false: leave the dependents pending instead of cancelling them (default true)"
-                  }
-                }
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Task killed",
@@ -13178,55 +13065,10 @@
                       "properties": {
                         "killed": {
                           "type": "boolean"
-                        },
-                        "cascade": {
-                          "type": "boolean",
-                          "description": "Whether the dependents were cancelled with it"
-                        },
-                        "cascaded": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "title": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "title"
-                            ]
-                          },
-                          "description": "Tasks cancelled with it (cause dependency)"
-                        },
-                        "waiting": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "title": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "title"
-                            ]
-                          },
-                          "description": "cascade false: the dependents left pending"
                         }
                       },
                       "required": [
-                        "killed",
-                        "cascade",
-                        "cascaded",
-                        "waiting"
+                        "killed"
                       ]
                     }
                   },
@@ -13491,119 +13333,6 @@
           },
           "409": {
             "description": "The task is not paused, or its run is still stopping",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error",
-                    "code"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/tasks/{taskId}/auto-resume": {
-      "put": {
-        "tags": [
-          "Tasks"
-        ],
-        "summary": "Set or clear a paused task's automatic resume",
-        "description": "A paused task resumes by itself at `at` (ISO): one timer, no polling. A pause made by a subscription usage rule keeps its check (the account's usage is read again first: still over the threshold → moved to the next reset). `at: null` clears it.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "taskId",
-            "in": "path"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "at": {
-                    "type": "string",
-                    "nullable": true
-                  }
-                },
-                "required": [
-                  "at"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The task with its pause",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "data": {
-                      "nullable": true
-                    }
-                  },
-                  "required": [
-                    "ok"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Task not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "error": {
-                      "type": "string"
-                    },
-                    "code": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error",
-                    "code"
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The task is not paused, or the time is not valid",
             "content": {
               "application/json": {
                 "schema": {
@@ -14294,14 +14023,6 @@
                     "minimum": 0,
                     "exclusiveMinimum": true,
                     "description": "Spending limit in USD for the whole mission (all its tasks' runs). When reached, no new task starts (running ones finish) and the mission pauses until the budget is raised or cleared."
-                  },
-                  "outputStorage": {
-                    "type": "string",
-                    "enum": [
-                      "bucket",
-                      "local"
-                    ],
-                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   }
                 },
                 "required": [
@@ -14585,16 +14306,6 @@
                     "minimum": 0,
                     "exclusiveMinimum": true,
                     "description": "Spending limit in USD for the whole mission; null clears it. Raising or clearing it lets a mission paused by its budget go on."
-                  },
-                  "outputStorage": {
-                    "type": "string",
-                    "nullable": true,
-                    "enum": [
-                      "bucket",
-                      "local",
-                      null
-                    ],
-                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
                   }
                 }
               }
@@ -14913,7 +14624,6 @@
           "Missions"
         ],
         "summary": "Abort mission",
-        "description": "Cancel the mission and its unfinished tasks: their runs are stopped and they become `cancelled` (not `failed`), with who, when and the optional reason (`cancellation`). `aborted` is how many tasks were cancelled.",
         "parameters": [
           {
             "schema": {
@@ -14924,22 +14634,6 @@
             "in": "path"
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "reason": {
-                    "type": "string",
-                    "maxLength": 2000
-                  }
-                }
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Mission aborted",
@@ -17281,12 +16975,6 @@
                         ]
                       },
                       {
-                        "type": "string",
-                        "enum": [
-                          "external"
-                        ]
-                      },
-                      {
                         "type": "object",
                         "properties": {
                           "harness": {
@@ -17842,14 +17530,6 @@
                   "disabled": {
                     "type": "boolean"
                   },
-                  "outputStorage": {
-                    "type": "string",
-                    "enum": [
-                      "bucket",
-                      "local"
-                    ],
-                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
-                  },
                   "sandbox": {
                     "nullable": true
                   },
@@ -18295,16 +17975,6 @@
                   "sandbox": {
                     "nullable": true
                   },
-                  "outputStorage": {
-                    "type": "string",
-                    "nullable": true,
-                    "enum": [
-                      "bucket",
-                      "local",
-                      null
-                    ],
-                    "description": "bucket: moved to the instance's bucket (settings.outputs.bucket) once the task finishes; local: kept on this server's disk. Absent or null: inherit (task → mission → agent → instance). Files already moved are never brought back by a change."
-                  },
                   "compaction": {
                     "nullable": true
                   },
@@ -18520,12 +18190,6 @@
                         "type": "string",
                         "enum": [
                           "polpo"
-                        ]
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "external"
                         ]
                       },
                       {
@@ -35444,6 +35108,113 @@
         }
       }
     },
+    "/api/v1/outputs/repair-updated-at": {
+      "post": {
+        "tags": [
+          "Outputs"
+        ],
+        "summary": "Repair task dates touched by a move",
+        "description": "Finished tasks whose outcomes were rewritten by a move before moves kept updatedAt (06/12/2026) look just updated: their updatedAt goes back to the end of their last run. Dry run unless { dryRun: false }.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dryRun": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What was (or would be) repaired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "checked": {
+                          "type": "number"
+                        },
+                        "repaired": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "from": {
+                                "type": "string"
+                              },
+                              "to": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "from",
+                              "to"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "checked",
+                        "repaired"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not initialized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/benchmarks": {
       "get": {
         "tags": [
@@ -46268,41 +46039,6 @@
                     },
                     "additionalProperties": false
                   },
-                  "outputs": {
-                    "type": "object",
-                    "nullable": true,
-                    "properties": {
-                      "storage": {
-                        "type": "string",
-                        "enum": [
-                          "local",
-                          "bucket"
-                        ]
-                      },
-                      "bucket": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "Storage entry id or slug (an S3/R2 bucket); required for \"bucket\""
-                      },
-                      "prefix": {
-                        "type": "string",
-                        "description": "Key prefix (default \"polpo-outputs\")"
-                      },
-                      "instance": {
-                        "type": "string",
-                        "description": "Instance segment of the keys (default: the project name)"
-                      },
-                      "keepLocalMinutes": {
-                        "type": "number",
-                        "minimum": 0,
-                        "description": "Optional delay in minutes before a finished task's outputs move (default 0)"
-                      }
-                    },
-                    "required": [
-                      "storage"
-                    ],
-                    "additionalProperties": false
-                  },
                   "agents": {
                     "type": "object",
                     "nullable": true,
@@ -46604,16 +46340,6 @@
                     "additionalProperties": {
                       "type": "string"
                     }
-                  },
-                  "egressFailurePolicy": {
-                    "type": "string",
-                    "nullable": true,
-                    "enum": [
-                      "block",
-                      "direct",
-                      "pause",
-                      null
-                    ]
                   },
                   "tailscale": {
                     "type": "object",
@@ -50141,8 +49867,7 @@
                       "done",
                       "failed",
                       "awaiting_approval",
-                      "paused",
-                      "cancelled"
+                      "paused"
                     ]
                   },
                   "action": {
@@ -52410,9 +52135,7 @@
                       "oauth",
                       "api_key",
                       "login",
-                      "custom",
-                      "address",
-                      "card"
+                      "custom"
                     ],
                     "description": "Credential type"
                   },
@@ -52436,7 +52159,7 @@
                     "additionalProperties": {
                       "type": "string"
                     },
-                    "description": "Key-value credential fields. address: fullName, company, line1, line2, postalCode, city, province, country (ISO 2 letters), phone, email, vatNumber, taxCode, pec, sdiCode. card: cardholder, number, expiry (MM/YY), cvv, and optional billingAddress (an address entry of the same agent), approval (\"always\" | \"threshold\"), autoApproveBelow (amount) + autoApproveCurrency (ISO 4217). The card number is checked (Luhn), its brand derived; number and CVV are never returned by any API after save."
+                    "description": "Key-value credential fields"
                   }
                 },
                 "required": [
@@ -52477,125 +52200,6 @@
                           "items": {
                             "type": "string"
                           }
-                        },
-                        "card": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "type": "string"
-                            },
-                            "brand": {
-                              "type": "string",
-                              "enum": [
-                                "visa",
-                                "mastercard",
-                                "amex",
-                                "discover",
-                                "diners",
-                                "jcb",
-                                "unionpay",
-                                "maestro",
-                                "unknown"
-                              ]
-                            },
-                            "last4": {
-                              "type": "string"
-                            },
-                            "expiry": {
-                              "type": "string",
-                              "description": "MM/YY"
-                            },
-                            "cardholder": {
-                              "type": "string"
-                            },
-                            "expired": {
-                              "type": "boolean"
-                            },
-                            "billingAddress": {
-                              "type": "string",
-                              "description": "The address entry (service) used as billing address"
-                            },
-                            "approval": {
-                              "type": "string",
-                              "enum": [
-                                "always",
-                                "threshold"
-                              ],
-                              "description": "always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"
-                            },
-                            "autoApproveBelow": {
-                              "type": "object",
-                              "properties": {
-                                "amount": {
-                                  "type": "number"
-                                },
-                                "currency": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "amount",
-                                "currency"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "brand",
-                            "last4",
-                            "approval"
-                          ],
-                          "description": "Masked view of a payment card (type card)"
-                        },
-                        "address": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "type": "string"
-                            },
-                            "fullName": {
-                              "type": "string"
-                            },
-                            "company": {
-                              "type": "string"
-                            },
-                            "line1": {
-                              "type": "string"
-                            },
-                            "line2": {
-                              "type": "string"
-                            },
-                            "postalCode": {
-                              "type": "string"
-                            },
-                            "city": {
-                              "type": "string"
-                            },
-                            "province": {
-                              "type": "string"
-                            },
-                            "country": {
-                              "type": "string"
-                            },
-                            "phone": {
-                              "type": "string"
-                            },
-                            "email": {
-                              "type": "string"
-                            },
-                            "vatNumber": {
-                              "type": "string"
-                            },
-                            "taxCode": {
-                              "type": "string"
-                            },
-                            "pec": {
-                              "type": "string"
-                            },
-                            "sdiCode": {
-                              "type": "string"
-                            }
-                          },
-                          "description": "Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode"
                         }
                       },
                       "required": [
@@ -52615,7 +52219,7 @@
             }
           },
           "400": {
-            "description": "Reserved vault owner, or an invalid card / address",
+            "description": "Reserved vault owner",
             "content": {
               "application/json": {
                 "schema": {
@@ -52705,9 +52309,7 @@
                               "oauth",
                               "api_key",
                               "login",
-                              "custom",
-                              "address",
-                              "card"
+                              "custom"
                             ]
                           },
                           "label": {
@@ -52815,125 +52417,6 @@
                               "type": "string"
                             },
                             "description": "Keys whose values Polpo generated (never shown to a model)"
-                          },
-                          "card": {
-                            "type": "object",
-                            "properties": {
-                              "label": {
-                                "type": "string"
-                              },
-                              "brand": {
-                                "type": "string",
-                                "enum": [
-                                  "visa",
-                                  "mastercard",
-                                  "amex",
-                                  "discover",
-                                  "diners",
-                                  "jcb",
-                                  "unionpay",
-                                  "maestro",
-                                  "unknown"
-                                ]
-                              },
-                              "last4": {
-                                "type": "string"
-                              },
-                              "expiry": {
-                                "type": "string",
-                                "description": "MM/YY"
-                              },
-                              "cardholder": {
-                                "type": "string"
-                              },
-                              "expired": {
-                                "type": "boolean"
-                              },
-                              "billingAddress": {
-                                "type": "string",
-                                "description": "The address entry (service) used as billing address"
-                              },
-                              "approval": {
-                                "type": "string",
-                                "enum": [
-                                  "always",
-                                  "threshold"
-                                ],
-                                "description": "always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"
-                              },
-                              "autoApproveBelow": {
-                                "type": "object",
-                                "properties": {
-                                  "amount": {
-                                    "type": "number"
-                                  },
-                                  "currency": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "amount",
-                                  "currency"
-                                ]
-                              }
-                            },
-                            "required": [
-                              "brand",
-                              "last4",
-                              "approval"
-                            ],
-                            "description": "Masked view of a payment card (type card)"
-                          },
-                          "address": {
-                            "type": "object",
-                            "properties": {
-                              "label": {
-                                "type": "string"
-                              },
-                              "fullName": {
-                                "type": "string"
-                              },
-                              "company": {
-                                "type": "string"
-                              },
-                              "line1": {
-                                "type": "string"
-                              },
-                              "line2": {
-                                "type": "string"
-                              },
-                              "postalCode": {
-                                "type": "string"
-                              },
-                              "city": {
-                                "type": "string"
-                              },
-                              "province": {
-                                "type": "string"
-                              },
-                              "country": {
-                                "type": "string"
-                              },
-                              "phone": {
-                                "type": "string"
-                              },
-                              "email": {
-                                "type": "string"
-                              },
-                              "vatNumber": {
-                                "type": "string"
-                              },
-                              "taxCode": {
-                                "type": "string"
-                              },
-                              "pec": {
-                                "type": "string"
-                              },
-                              "sdiCode": {
-                                "type": "string"
-                              }
-                            },
-                            "description": "Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode"
                           }
                         },
                         "required": [
@@ -53290,9 +52773,7 @@
                       "oauth",
                       "api_key",
                       "login",
-                      "custom",
-                      "address",
-                      "card"
+                      "custom"
                     ],
                     "description": "Update credential type"
                   },
@@ -53316,7 +52797,7 @@
                     "additionalProperties": {
                       "type": "string"
                     },
-                    "description": "Credential fields to add or update (merged with existing). A card's settings: approval, autoApproveBelow, autoApproveCurrency, billingAddress; its number and CVV only when replacing them."
+                    "description": "Credential fields to add or update (merged with existing)"
                   }
                 }
               }
@@ -53351,125 +52832,6 @@
                           "items": {
                             "type": "string"
                           }
-                        },
-                        "card": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "type": "string"
-                            },
-                            "brand": {
-                              "type": "string",
-                              "enum": [
-                                "visa",
-                                "mastercard",
-                                "amex",
-                                "discover",
-                                "diners",
-                                "jcb",
-                                "unionpay",
-                                "maestro",
-                                "unknown"
-                              ]
-                            },
-                            "last4": {
-                              "type": "string"
-                            },
-                            "expiry": {
-                              "type": "string",
-                              "description": "MM/YY"
-                            },
-                            "cardholder": {
-                              "type": "string"
-                            },
-                            "expired": {
-                              "type": "boolean"
-                            },
-                            "billingAddress": {
-                              "type": "string",
-                              "description": "The address entry (service) used as billing address"
-                            },
-                            "approval": {
-                              "type": "string",
-                              "enum": [
-                                "always",
-                                "threshold"
-                              ],
-                              "description": "always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"
-                            },
-                            "autoApproveBelow": {
-                              "type": "object",
-                              "properties": {
-                                "amount": {
-                                  "type": "number"
-                                },
-                                "currency": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "amount",
-                                "currency"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "brand",
-                            "last4",
-                            "approval"
-                          ],
-                          "description": "Masked view of a payment card (type card)"
-                        },
-                        "address": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "type": "string"
-                            },
-                            "fullName": {
-                              "type": "string"
-                            },
-                            "company": {
-                              "type": "string"
-                            },
-                            "line1": {
-                              "type": "string"
-                            },
-                            "line2": {
-                              "type": "string"
-                            },
-                            "postalCode": {
-                              "type": "string"
-                            },
-                            "city": {
-                              "type": "string"
-                            },
-                            "province": {
-                              "type": "string"
-                            },
-                            "country": {
-                              "type": "string"
-                            },
-                            "phone": {
-                              "type": "string"
-                            },
-                            "email": {
-                              "type": "string"
-                            },
-                            "vatNumber": {
-                              "type": "string"
-                            },
-                            "taxCode": {
-                              "type": "string"
-                            },
-                            "pec": {
-                              "type": "string"
-                            },
-                            "sdiCode": {
-                              "type": "string"
-                            }
-                          },
-                          "description": "Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode"
                         }
                       },
                       "required": [
@@ -53512,331 +52874,6 @@
           },
           "404": {
             "description": "Vault entry not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Vault store not available",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "Vault"
-        ],
-        "summary": "Get vault entry",
-        "description": "One vault entry of an agent (its own or shared with it): metadata and key names, a card's masked view (brand, last4, expiry, cardholder, label, approval rule), an address's fields. Never a secret value.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "agent",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "service",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The entry (no secret values)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "service": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "smtp",
-                            "imap",
-                            "oauth",
-                            "api_key",
-                            "login",
-                            "custom",
-                            "address",
-                            "card"
-                          ]
-                        },
-                        "label": {
-                          "type": "string"
-                        },
-                        "account": {
-                          "type": "string"
-                        },
-                        "allowedAgents": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "sharedFrom": {
-                          "type": "string"
-                        },
-                        "readOnly": {
-                          "type": "boolean"
-                        },
-                        "keys": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "createdBy": {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": [
-                                "agent",
-                                "person"
-                              ],
-                              "description": "agent: the agent made it (vault_create_login); person: someone through the dashboard or the API"
-                            },
-                            "agent": {
-                              "type": "string"
-                            },
-                            "taskId": {
-                              "type": "string"
-                            },
-                            "sessionId": {
-                              "type": "string"
-                            },
-                            "runId": {
-                              "type": "string"
-                            },
-                            "by": {
-                              "type": "string",
-                              "description": "The person, when known"
-                            }
-                          },
-                          "required": [
-                            "kind"
-                          ]
-                        },
-                        "createdAt": {
-                          "type": "string"
-                        },
-                        "rotatedAt": {
-                          "type": "string"
-                        },
-                        "generated": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "card": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "type": "string"
-                            },
-                            "brand": {
-                              "type": "string",
-                              "enum": [
-                                "visa",
-                                "mastercard",
-                                "amex",
-                                "discover",
-                                "diners",
-                                "jcb",
-                                "unionpay",
-                                "maestro",
-                                "unknown"
-                              ]
-                            },
-                            "last4": {
-                              "type": "string"
-                            },
-                            "expiry": {
-                              "type": "string",
-                              "description": "MM/YY"
-                            },
-                            "cardholder": {
-                              "type": "string"
-                            },
-                            "expired": {
-                              "type": "boolean"
-                            },
-                            "billingAddress": {
-                              "type": "string",
-                              "description": "The address entry (service) used as billing address"
-                            },
-                            "approval": {
-                              "type": "string",
-                              "enum": [
-                                "always",
-                                "threshold"
-                              ],
-                              "description": "always: every payment asks a person; threshold: amounts below autoApproveBelow go ahead alone"
-                            },
-                            "autoApproveBelow": {
-                              "type": "object",
-                              "properties": {
-                                "amount": {
-                                  "type": "number"
-                                },
-                                "currency": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "amount",
-                                "currency"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "brand",
-                            "last4",
-                            "approval"
-                          ],
-                          "description": "Masked view of a payment card (type card)"
-                        },
-                        "address": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "type": "string"
-                            },
-                            "fullName": {
-                              "type": "string"
-                            },
-                            "company": {
-                              "type": "string"
-                            },
-                            "line1": {
-                              "type": "string"
-                            },
-                            "line2": {
-                              "type": "string"
-                            },
-                            "postalCode": {
-                              "type": "string"
-                            },
-                            "city": {
-                              "type": "string"
-                            },
-                            "province": {
-                              "type": "string"
-                            },
-                            "country": {
-                              "type": "string"
-                            },
-                            "phone": {
-                              "type": "string"
-                            },
-                            "email": {
-                              "type": "string"
-                            },
-                            "vatNumber": {
-                              "type": "string"
-                            },
-                            "taxCode": {
-                              "type": "string"
-                            },
-                            "pec": {
-                              "type": "string"
-                            },
-                            "sdiCode": {
-                              "type": "string"
-                            }
-                          },
-                          "description": "Address fields (type address): fullName, company, line1, line2, postalCode, city, province, country (ISO), phone, email, vatNumber (P.IVA), taxCode (codice fiscale), pec, sdiCode"
-                        }
-                      },
-                      "required": [
-                        "service",
-                        "type",
-                        "keys"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Reserved vault owner",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -53959,248 +52996,6 @@
           },
           "503": {
             "description": "Vault store not available",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/vault/cards/spending": {
-      "get": {
-        "tags": [
-          "Vault"
-        ],
-        "summary": "Card spending log",
-        "description": "Payments agents made (or tried) with vault cards through browser_autofill, newest first: when, agent, task, page origin, amount, approval id and outcome (pending, approved, filled, fill_failed, rejected, expired). Card numbers and CVVs are never in it.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "The agent that paid"
-            },
-            "required": false,
-            "description": "The agent that paid",
-            "name": "agent",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "The card's owner"
-            },
-            "required": false,
-            "description": "The card's owner",
-            "name": "owner",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "The card's vault entry"
-            },
-            "required": false,
-            "description": "The card's vault entry",
-            "name": "service",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": false,
-            "name": "taskId",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "pending",
-                "approved",
-                "filled",
-                "fill_failed",
-                "rejected",
-                "expired"
-              ]
-            },
-            "required": false,
-            "name": "outcome",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000,
-              "description": "Default 100"
-            },
-            "required": false,
-            "description": "Default 100",
-            "name": "limit",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Spending log",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "at": {
-                            "type": "string"
-                          },
-                          "updatedAt": {
-                            "type": "string"
-                          },
-                          "agent": {
-                            "type": "string",
-                            "description": "The agent that paid"
-                          },
-                          "owner": {
-                            "type": "string",
-                            "description": "The card's owner"
-                          },
-                          "service": {
-                            "type": "string"
-                          },
-                          "card": {
-                            "type": "object",
-                            "properties": {
-                              "brand": {
-                                "type": "string"
-                              },
-                              "last4": {
-                                "type": "string"
-                              },
-                              "label": {
-                                "type": "string"
-                              },
-                              "expiry": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "brand",
-                              "last4"
-                            ]
-                          },
-                          "taskId": {
-                            "type": "string"
-                          },
-                          "missionId": {
-                            "type": "string"
-                          },
-                          "runId": {
-                            "type": "string"
-                          },
-                          "sessionId": {
-                            "type": "string"
-                          },
-                          "origin": {
-                            "type": "string",
-                            "description": "The page's origin (merchant)"
-                          },
-                          "title": {
-                            "type": "string"
-                          },
-                          "amount": {
-                            "type": "number"
-                          },
-                          "currency": {
-                            "type": "string"
-                          },
-                          "reason": {
-                            "type": "string"
-                          },
-                          "approvalId": {
-                            "type": "string"
-                          },
-                          "approvedBy": {
-                            "type": "string",
-                            "enum": [
-                              "auto",
-                              "person"
-                            ]
-                          },
-                          "resolvedBy": {
-                            "type": "string"
-                          },
-                          "decisionReason": {
-                            "type": "string"
-                          },
-                          "outcome": {
-                            "type": "string",
-                            "enum": [
-                              "pending",
-                              "approved",
-                              "filled",
-                              "fill_failed",
-                              "rejected",
-                              "expired"
-                            ]
-                          },
-                          "filled": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          },
-                          "error": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "at",
-                          "agent",
-                          "owner",
-                          "service",
-                          "card",
-                          "outcome"
-                        ]
-                      }
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Spending log not available",
             "content": {
               "application/json": {
                 "schema": {
@@ -69892,110 +68687,6 @@
                     "error",
                     "code"
                   ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/outputs/repair-updated-at": {
-      "post": {
-        "tags": [
-          "Outputs"
-        ],
-        "summary": "Repair task dates touched by a move",
-        "description": "Finished tasks whose outcomes were rewritten by a move before moves kept updatedAt (06/12/2026) look just updated: their updatedAt goes back to the end of their last run. Dry run unless { dryRun: false }.",
-        "responses": {
-          "200": {
-            "description": "What was (or would be) repaired",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "checked": {
-                          "type": "number"
-                        },
-                        "repaired": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "from": {
-                                "type": "string"
-                              },
-                              "to": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "from",
-                              "to"
-                            ]
-                          }
-                        }
-                      },
-                      "required": [
-                        "checked",
-                        "repaired"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Not initialized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean",
-                      "enum": [
-                        false
-                      ]
-                    },
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "ok",
-                    "error"
-                  ]
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "dryRun": {
-                    "type": "boolean"
-                  }
                 }
               }
             }

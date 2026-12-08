@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-08-codex-image-backend",
+    date: "2026-12-08",
+    kind: "new",
+    title: "Immagini con Codex sull'abbonamento ChatGPT (sperimentale)",
+    summary: "In Impostazioni → Media puoi scegliere «Codex CLI · ChatGPT subscription»: le immagini le fa Codex con l'account ChatGPT del server, senza costo a immagine.",
+    body: [
+      "- **Nuovo motore per le immagini**: generazione e modifica (agenti, missioni, MCP, chat di Polpo) possono usare lo strumento di Codex con l'account ChatGPT su cui il server ha fatto `codex login`. Nessuna chiave; consuma i limiti del piano e nel registro media vale 0 $.",
+      "- **Più lento di un gateway** (circa 20–40 secondi a immagine). Se Codex fallisce o il piano è al limite, si usa una volta il modello di riserva, per esempio `openai/gpt-image-2` su Vercel AI Gateway.",
+      "- **Sperimentale**: le maschere non passano a Codex (la modifica è descritta a parole).",
+    ].join("\n"),
+    cta: { label: "Impostazioni → Media", to: "/config?section=media" },
+  },
+  {
     id: "2026-12-07-usage-stale-reset",
     date: "2026-12-07",
     kind: "fixed",
