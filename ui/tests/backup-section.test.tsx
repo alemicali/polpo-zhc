@@ -44,6 +44,7 @@ const CONFIG = {
   files: { schedule: "0 3 * * *", excludes: ["logs/**", "cache/**"], keep: { daily: 14, weekly: 8, monthly: 6 } },
   database: { mode: "pitr" as const, baseBackupSchedule: "30 2 * * *", retainBaseBackups: 14, dumpSchedule: "30 2 * * *", pgData: "/var/lib/postgresql/16/main" },
   alerts: { maxAgeHours: 26 },
+  resources: { lowPriority: true, memoryMaxMB: 768, minFreeMemoryMB: 1200, waitMaxMinutes: 120 },
 };
 
 const STATUS: BackupStatus = {
@@ -119,6 +120,7 @@ describe("Settings → Backup", () => {
     expect($("input[aria-label='Account id']")).toBeNull();
     expect($<HTMLSelectElement>("select[aria-label=Region]")).not.toBeNull();
     await type($<HTMLInputElement>("input[aria-label='Keep daily']")!, "30");
+    await type($<HTMLInputElement>("input[aria-label='Memory cap']")!, "512");
     await click(button("Save"));
     const patch = state.calls.find((c) => c.fn === "save")!.args[0] as Record<string, unknown>;
     expect(patch).toMatchObject({
@@ -127,10 +129,11 @@ describe("Settings → Backup", () => {
       files: { schedule: "0 3 * * *", keep: { daily: 30, weekly: 8, monthly: 6 } },
       database: { mode: "pitr", pgData: "/var/lib/postgresql/16/main", retainBaseBackups: 14 },
       alerts: { maxAgeHours: 26 },
+      resources: { lowPriority: true, memoryMaxMB: 512, minFreeMemoryMB: 1200, waitMaxMinutes: 120 },
     });
     expect(patch.region).toBe("gra");
     // only references: no key value anywhere in the body
-    expect(Object.keys(patch).sort()).toEqual(["accessKeyRef", "accountId", "alerts", "bucket", "database", "enabled", "endpoint", "files", "prefix", "provider", "region", "resticPasswordRef", "secretKeyRef"]);
+    expect(Object.keys(patch).sort()).toEqual(["accessKeyRef", "accountId", "alerts", "bucket", "database", "enabled", "endpoint", "files", "prefix", "provider", "region", "resources", "resticPasswordRef", "secretKeyRef"]);
   });
 
   test("Test connection, Run now and Verify call the API", async () => {
@@ -155,7 +158,7 @@ describe("Settings → Backup", () => {
 describe("backup form helpers", () => {
   test("defaults and round trip", () => {
     const f = backupFormFrom(undefined);
-    expect(f).toMatchObject({ enabled: false, provider: "r2", filesSchedule: "0 3 * * *", databaseMode: "off", maxAgeHours: "26", keepDaily: "14" });
+    expect(f).toMatchObject({ enabled: false, provider: "r2", filesSchedule: "0 3 * * *", databaseMode: "off", maxAgeHours: "26", keepDaily: "14", lowPriority: true, memoryMaxMB: "768" });
     expect(f.excludes.split("\n")).toEqual(["logs/**", "cache/**", "**/*.tmp", "tmp/**", "node_modules/**"]);
     const p = backupPatchFrom({ ...backupFormFrom(CONFIG), provider: "s3", endpoint: " https://minio.local ", region: "eu-1", prefix: "/a/b/" });
     expect(p).toMatchObject({ provider: "s3", accountId: null, endpoint: "https://minio.local", region: "eu-1", prefix: "a/b" });

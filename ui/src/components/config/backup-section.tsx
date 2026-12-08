@@ -159,6 +159,28 @@ export function BackupSection() {
         )}
       </section>
 
+      <section className="space-y-3 border-t pt-4" data-testid="backup-resources">
+        <h2 className="text-h3 font-heading">Sharing the server</h2>
+        <div>
+          <p className="text-caption text-muted-foreground">
+            Backups run beside the agents: at the lowest priority they only use CPU and disk left free, a memory cap stops the backup (never the agents) if it grows,
+            one backup runs at a time across the instances of this server, and a scheduled one waits while memory is low.
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={f.lowPriority} onChange={(e) => set({ lowPriority: e.target.checked })} aria-label="Low priority" data-testid="backup-low-priority" />
+          Lowest CPU and disk priority
+        </label>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="space-y-1"><span className="text-xs font-medium">Memory cap (MB, 0 = none)</span>
+            <Input className="h-8" value={f.memoryMaxMB} onChange={(e) => set({ memoryMaxMB: e.target.value })} inputMode="numeric" aria-label="Memory cap" /></label>
+          <label className="space-y-1"><span className="text-xs font-medium">Wait while free memory is under (MB, 0 = never)</span>
+            <Input className="h-8" value={f.minFreeMemoryMB} onChange={(e) => set({ minFreeMemoryMB: e.target.value })} inputMode="numeric" aria-label="Minimum free memory" /></label>
+          <label className="space-y-1"><span className="text-xs font-medium">Give up after waiting (minutes)</span>
+            <Input className="h-8" value={f.waitMaxMinutes} onChange={(e) => set({ waitMaxMinutes: e.target.value })} inputMode="numeric" aria-label="Maximum wait" /></label>
+        </div>
+      </section>
+
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={!!busy} onClick={() => act("save", () => save(backupPatchFrom(f)), () => { toast.success("Backup settings saved"); setForm(null); })}>
           {busy === "save" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save
@@ -185,7 +207,7 @@ export function BackupSection() {
                 {a.kind === "files" ? "Files" : "Database"}: {a.lastOkAt ? `${when(a.lastOkAt)} (${backupAgeText(a.ageHours)})` : "no backup yet"}{a.stale ? " · too old" : ""}
               </p>
             ))}
-            {status.running.map((r) => <p key={r.kind} className="text-muted-foreground"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />{r.kind} running since {when(r.startedAt)}</p>)}
+            {status.running.map((r) => <p key={r.kind} className="text-muted-foreground"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" />{r.kind} {r.waiting ? `waiting for ${r.waiting === "memory" ? "free memory" : "another backup on this server"}` : "running"} since {when(r.startedAt)}</p>)}
           </div>
           {status.lastRuns.length > 0 ? (
             <ul className="divide-y rounded-md border text-caption">

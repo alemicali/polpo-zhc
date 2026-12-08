@@ -13,11 +13,11 @@ import { READ, UPDATE, apiError, apiGet, apiSend, dashboardLink, fail, formatByt
 type Run = { id: string; kind: string; mode?: string; trigger: string; startedAt: string; durationMs: number; ok: boolean; bytesAdded?: number; snapshotId?: string; backupName?: string; detail?: string; error?: string };
 type Cred = { ref?: string; ok: boolean; source?: string; detail: string };
 type Status = {
-  configured: boolean; enabled: boolean; config?: Record<string, unknown> & { provider: string; bucket: string; prefix?: string; database: { mode: string }; files: { schedule: string } };
+  configured: boolean; enabled: boolean; config?: Record<string, unknown> & { provider: string; bucket: string; prefix?: string; database: { mode: string }; files: { schedule: string }; resources?: { lowPriority: boolean; memoryMaxMB: number; minFreeMemoryMB: number; waitMaxMinutes: number } };
   repository?: string; walgPrefix?: string; endpoint?: string; region?: string;
   binaries: Record<string, { bin: string; found: boolean; envVar: string }>;
   credentials: Record<string, Cred>;
-  running: Array<{ kind: string; startedAt: string }>;
+  running: Array<{ kind: string; startedAt: string; waiting?: string }>;
   lastRuns: Run[]; last: { files?: Run; database?: Run; verify?: Run };
   ages: Array<{ kind: string; lastOkAt?: string; ageHours?: number; stale: boolean }>;
   alerts: Array<{ reason: string; kind: string; message: string }>;
@@ -38,11 +38,12 @@ export function backupStatusText(s: Status, setupUrl: string): string {
     `${s.enabled ? "enabled" : "DISABLED"} · ${c.provider} · bucket ${c.bucket}${c.prefix ? `/${c.prefix}` : ""} · ${s.endpoint ?? ""} (${s.region ?? ""})`,
     `files: restic ${s.repository} · schedule ${c.files.schedule}${s.nextRuns.files ? ` (next ${at(s.nextRuns.files)})` : ""}`,
     `database: ${c.database.mode}${c.database.mode === "pitr" ? ` (WAL-G ${s.walgPrefix})` : ""}${s.nextRuns.database ? ` · next ${at(s.nextRuns.database)}` : ""}`,
+    ...(c.resources ? [`resources: ${c.resources.lowPriority ? "low priority" : "normal priority"} · memory cap ${c.resources.memoryMaxMB ? `${c.resources.memoryMaxMB} MB` : "none"} · scheduled runs wait for ${c.resources.minFreeMemoryMB} MB free (up to ${c.resources.waitMaxMinutes} min)`] : []),
     `binaries: ${Object.entries(s.binaries).map(([k, b]) => `${k} ${b.found ? "ok" : `MISSING (${b.envVar})`}`).join(", ")}`,
     `keys: ${Object.entries(s.credentials).map(([k, v]) => `${k} ${v.ok ? `ok (${v.detail})` : `NOT OK (${v.detail})`}`).join("; ")}`,
     ...s.ages.map((a) => `newest ${a.kind} backup: ${a.lastOkAt ? `${at(a.lastOkAt)} (${a.ageHours} h ago${a.stale ? ", STALE" : ""})` : "none yet"}`),
     ...(s.archiver ? [`pg_stat_archiver: ${JSON.stringify(s.archiver)}`] : []),
-    ...(s.running.length ? [`running: ${s.running.map((r) => `${r.kind} since ${at(r.startedAt)}`).join(", ")}`] : []),
+    ...(s.running.length ? [`running: ${s.running.map((r) => `${r.kind} since ${at(r.startedAt)}${r.waiting ? ` (waiting for ${r.waiting === "memory" ? "free memory" : "another instance's backup"})` : ""}`).join(", ")}`] : []),
     ...(s.alerts.length ? [`ALERTS: ${s.alerts.map((a) => a.message).join("; ")}`] : []),
     ...(s.lastRuns.length ? ["latest runs:", ...s.lastRuns.slice(0, 5).map(backupRunLine)] : ["no runs yet"]),
     ...(s.postgresConf ? [`postgresql.conf: ${s.postgresConf.join(" · ")}`] : []),
@@ -78,7 +79,7 @@ export function registerBackupTools(tool: Register, deps: McpDeps): void {
     description: "Set up or change the instance's backups (settings.backup): the provider (r2: Cloudflare R2 with its account id; ovh: OVHcloud Object Storage with its region, e.g. gra; "
       + "s3: any endpoint and region), the bucket and a prefix, vault entries for the access key, the secret key and restic's repository password (a person adds the keys in an "
       + "agent's Credentials in the dashboard: never pass keys here), the files schedule, excludes and retention, the database mode (pitr needs pg_data, the cluster's data "
-      + "directory; dump; off) and its schedule, the stale alert, enabled. Only the fields given change. Needs the admin scope.",
+      + "directory; dump; off) and its schedule, the stale alert, how runs share the host (low priority, memory cap, wait for free memory), enabled. Only the fields given change. Needs the admin scope.",
     inputSchema: {
       enabled: z.boolean().optional().describe("Run the schedules (true) or not"),
       provider: z.enum(["r2", "ovh", "s3"]).optional().describe("r2: Cloudflare R2; ovh: OVHcloud Object Storage; s3: any S3-compatible endpoint"),
@@ -101,6 +102,10 @@ export function registerBackupTools(tool: Register, deps: McpDeps): void {
       dump_schedule: z.string().optional().describe("dump: cron of pg_dump (default \"30 2 * * *\")"),
       pg_data: z.string().optional().describe("pitr: the Postgres data directory (PGDATA) on this server"),
       max_age_hours: z.number().int().min(1).optional().describe("Alert when the newest successful backup is older (default 26)"),
+      low_priority: z.boolean().optional().describe("Run restic / WAL-G base backups / pg_dump at the lowest CPU and disk priority (nice 19, ionice idle; default true)"),
+      memory_max_mb: z.number().int().min(0).optional().describe("Memory cap of a run in MB: over it only the backup stops (0 = none; default 768)"),
+      min_free_memory_mb: z.number().int().min(0).optional().describe("A scheduled run waits while the host's available memory is under this (0 = never; default 1200)"),
+      wait_max_minutes: z.number().int().min(0).optional().describe("How long a scheduled run waits (memory, another instance's backup) before it is skipped (default 120)"),
     },
     outputSchema: { config: looseObject.nullable(), setup_url: z.string() },
     annotations: UPDATE,
@@ -126,6 +131,12 @@ export function registerBackupTools(tool: Register, deps: McpDeps): void {
     if (a.pg_data !== undefined) database.pgData = a.pg_data;
     if (Object.keys(database).length) body.database = database;
     if (a.max_age_hours !== undefined) body.alerts = { maxAgeHours: a.max_age_hours };
+    const resources: Record<string, unknown> = {};
+    if (a.low_priority !== undefined) resources.lowPriority = a.low_priority;
+    if (a.memory_max_mb !== undefined) resources.memoryMaxMB = a.memory_max_mb;
+    if (a.min_free_memory_mb !== undefined) resources.minFreeMemoryMB = a.min_free_memory_mb;
+    if (a.wait_max_minutes !== undefined) resources.waitMaxMinutes = a.wait_max_minutes;
+    if (Object.keys(resources).length) body.resources = resources;
     if (!Object.keys(body).length) return fail("Nothing to change: give at least one field (polpo_backup_status shows the current settings).");
     const r = await apiSend(deps, "PUT", "/backup/config", body);
     if (!r.ok) return apiError(r, "Saving the backup settings", `Missing keys go in an agent's Credentials, then reference the entry: ${setup()}`);

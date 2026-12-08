@@ -39,6 +39,10 @@ export interface BackupForm {
   dumpSchedule: string;
   pgData: string;
   maxAgeHours: string;
+  lowPriority: boolean;
+  memoryMaxMB: string;
+  minFreeMemoryMB: string;
+  waitMaxMinutes: string;
 }
 
 const ref = (r: BackupVaultRef | undefined): VaultRef | null => (r ? { owner: r.owner, service: r.service } : null);
@@ -71,6 +75,10 @@ export function backupFormFrom(s: BackupSettings | undefined): BackupForm {
     dumpSchedule: s?.database.dumpSchedule ?? "30 2 * * *",
     pgData: s?.database.pgData ?? "",
     maxAgeHours: String(s?.alerts.maxAgeHours ?? 26),
+    lowPriority: s?.resources?.lowPriority ?? true,
+    memoryMaxMB: String(s?.resources?.memoryMaxMB ?? 768),
+    minFreeMemoryMB: String(s?.resources?.minFreeMemoryMB ?? 1200),
+    waitMaxMinutes: String(s?.resources?.waitMaxMinutes ?? 120),
   };
 }
 
@@ -107,6 +115,12 @@ export function backupPatchFrom(f: BackupForm): BackupConfigPatch {
       pgData: opt(f.pgData),
     },
     alerts: { maxAgeHours: Math.max(1, int(f.maxAgeHours, 26)) },
+    resources: {
+      lowPriority: f.lowPriority,
+      memoryMaxMB: int(f.memoryMaxMB, 768),
+      minFreeMemoryMB: int(f.minFreeMemoryMB, 1200),
+      waitMaxMinutes: int(f.waitMaxMinutes, 120),
+    },
   };
 }
 

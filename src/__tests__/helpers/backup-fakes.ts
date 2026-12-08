@@ -17,7 +17,7 @@ export const SECRETS = {
 
 const LOGGED_ENV = [
   "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION", "AWS_REGION", "AWS_ENDPOINT", "AWS_S3_FORCE_PATH_STYLE", "AWS_SESSION_TOKEN",
-  "RESTIC_REPOSITORY", "RESTIC_PASSWORD", "WALG_S3_PREFIX", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGDATA",
+  "RESTIC_REPOSITORY", "RESTIC_PASSWORD", "WALG_S3_PREFIX", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGDATA", "GOGC",
 ];
 
 const common = (name: string) => `#!/usr/bin/env node
@@ -111,7 +111,7 @@ export function makeFakes(opts: { only?: Array<"restic" | "wal-g" | "pg_dump"> }
   const log = join(root, "calls.log");
   // only the fakes' folder and node's: a real restic / wal-g on the host is never found
   const nodeDir = process.execPath.replace(/\/[^/]+$/, "");
-  const env: Record<string, string | undefined> = { PATH: [binDir, nodeDir].join(delimiter), HOME: root, FAKE_LOG: log };
+  const env: Record<string, string | undefined> = { PATH: [binDir, nodeDir].join(delimiter), HOME: root, FAKE_LOG: log, POLPO_BACKUP_LOCK: join(root, "backup-host.lock"), POLPO_BACKUP_NO_SCOPE: "1" };
   return {
     root, binDir, log, workDir, polpoDir, env,
     calls: () => (existsSync(log) ? readFileSync(log, "utf-8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []),
@@ -154,6 +154,7 @@ export function makeService(f: Fakes, backup: unknown, extra: Partial<Omit<Backu
     env: () => f.env,
     emit: (event, payload) => emitted.push({ event, payload }),
     archiverStats: async () => ({ archived_count: 12, failed_count: 0, last_archived_wal: "000000010000000000000007" }),
+    throttleTools: () => ({}),
     ...rest,
   });
   return { service, emitted, settings };

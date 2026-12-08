@@ -27,6 +27,12 @@ const vaultRefSchema = z.object({
   service: z.string().min(1).openapi({ description: "The entry's service name" }),
   field: z.string().optional().openapi({ description: "The credential's name in the entry (else the usual names: accessKeyId, secretAccessKey, password…)" }),
 }).openapi("BackupVaultRef");
+const resourcesSchema = z.object({
+  lowPriority: z.boolean().openapi({ description: "nice 19 + ionice idle for restic, WAL-G base backups and pg_dump" }),
+  memoryMaxMB: z.number().int().openapi({ description: "Memory cap of a run in MB (systemd scope MemoryMax; 0 = none)" }),
+  minFreeMemoryMB: z.number().int().openapi({ description: "A scheduled run waits while available memory is under this (0 = never waits)" }),
+  waitMaxMinutes: z.number().int().openapi({ description: "How long a scheduled run waits (memory, another instance's backup) before it is skipped" }),
+});
 const keepSchema = z.object({ daily: z.number().int(), weekly: z.number().int(), monthly: z.number().int() });
 const settingsShape = {
   enabled: z.boolean(),
@@ -37,6 +43,7 @@ const settingsShape = {
   files: z.object({ schedule: z.string(), excludes: z.array(z.string()), keep: keepSchema }),
   database: z.object({ mode: z.enum(["pitr", "dump", "off"]), baseBackupSchedule: z.string(), retainBaseBackups: z.number().int(), dumpSchedule: z.string(), pgData: z.string().optional() }),
   alerts: z.object({ maxAgeHours: z.number().int() }),
+  resources: resourcesSchema,
 };
 const settingsSchema = z.object(settingsShape).openapi("BackupSettings");
 const patchSchema = z.object({
@@ -51,6 +58,7 @@ const patchSchema = z.object({
     dumpSchedule: z.string().optional(), pgData: z.string().nullable().optional(),
   }).optional(),
   alerts: z.object({ maxAgeHours: z.number().int().optional() }).optional(),
+  resources: resourcesSchema.partial().optional(),
   remove: z.boolean().optional().openapi({ description: "true: remove settings.backup altogether (the bucket's data stays)" }),
 }).openapi("BackupConfigPatch");
 const runSchema = z.object({
@@ -65,7 +73,7 @@ const statusSchema = z.object({
   repository: z.string().optional(), walgPrefix: z.string().optional(), endpoint: z.string().optional(), region: z.string().optional(),
   binaries: z.object({ restic: binarySchema, walg: binarySchema, pgDump: binarySchema }),
   credentials: z.object({ accessKey: credentialSchema, secretKey: credentialSchema, resticPassword: credentialSchema }),
-  running: z.array(z.object({ kind: z.string(), startedAt: z.string(), trigger: z.string() })),
+  running: z.array(z.object({ kind: z.string(), startedAt: z.string(), trigger: z.string(), waiting: z.enum(["memory", "host"]).optional().openapi({ description: "Queued for free memory or for another instance's backup on this host" }) })),
   lastRuns: z.array(runSchema),
   last: z.object({ files: runSchema.optional(), database: runSchema.optional(), verify: runSchema.optional() }),
   ages: z.array(z.object({ kind: z.enum(["files", "database"]), lastOkAt: z.string().optional(), ageHours: z.number().optional(), stale: z.boolean() })),
@@ -115,7 +123,7 @@ export function mergeBackupPatch(current: BackupSettings | undefined, patch: Pat
   for (const [k, v] of Object.entries(patch)) {
     if (k === "remove" || v === undefined) continue;
     if (v === null) { delete base[k]; continue; }
-    if (k === "files" || k === "database" || k === "alerts") {
+    if (k === "files" || k === "database" || k === "alerts" || k === "resources") {
       const prev = (base[k] && typeof base[k] === "object" ? base[k] : {}) as Record<string, unknown>;
       const next: Record<string, unknown> = { ...prev };
       for (const [kk, vv] of Object.entries(v as Record<string, unknown>)) {
