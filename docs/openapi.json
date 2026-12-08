@@ -68693,6 +68693,361 @@
           }
         }
       }
+    },
+    "/api/v1/tasks/{taskId}/auto-resume": {
+      "put": {
+        "tags": [
+          "Tasks"
+        ],
+        "summary": "Set or clear a paused task's automatic resume",
+        "description": "A paused task resumes by itself at `at` (ISO): one timer, no polling. A pause made by a subscription usage rule keeps its check (the account's usage is read again first: still over the threshold → moved to the next reset). `at: null` clears it.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "taskId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "at"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task with its pause",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The task is not paused, or the time is not valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vault/cards/spending": {
+      "get": {
+        "tags": [
+          "Vault"
+        ],
+        "summary": "Card spending log",
+        "description": "Payments agents made (or tried) with vault cards through browser_autofill, newest first: when, agent, task, page origin, amount, approval id and outcome (pending, approved, filled, fill_failed, rejected, expired). Card numbers and CVVs are never in it.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The agent that paid"
+            },
+            "required": false,
+            "description": "The agent that paid",
+            "name": "agent",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The card's owner"
+            },
+            "required": false,
+            "description": "The card's owner",
+            "name": "owner",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The card's vault entry"
+            },
+            "required": false,
+            "description": "The card's vault entry",
+            "name": "service",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "taskId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "filled",
+                "fill_failed",
+                "rejected",
+                "expired"
+              ]
+            },
+            "required": false,
+            "name": "outcome",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "Default 100"
+            },
+            "required": false,
+            "description": "Default 100",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spending log",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          },
+                          "agent": {
+                            "type": "string",
+                            "description": "The agent that paid"
+                          },
+                          "owner": {
+                            "type": "string",
+                            "description": "The card's owner"
+                          },
+                          "service": {
+                            "type": "string"
+                          },
+                          "card": {
+                            "type": "object",
+                            "properties": {
+                              "brand": {
+                                "type": "string"
+                              },
+                              "last4": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "expiry": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "brand",
+                              "last4"
+                            ]
+                          },
+                          "taskId": {
+                            "type": "string"
+                          },
+                          "missionId": {
+                            "type": "string"
+                          },
+                          "runId": {
+                            "type": "string"
+                          },
+                          "sessionId": {
+                            "type": "string"
+                          },
+                          "origin": {
+                            "type": "string",
+                            "description": "The page's origin (merchant)"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "approvalId": {
+                            "type": "string"
+                          },
+                          "approvedBy": {
+                            "type": "string",
+                            "enum": [
+                              "auto",
+                              "person"
+                            ]
+                          },
+                          "resolvedBy": {
+                            "type": "string"
+                          },
+                          "decisionReason": {
+                            "type": "string"
+                          },
+                          "outcome": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "approved",
+                              "filled",
+                              "fill_failed",
+                              "rejected",
+                              "expired"
+                            ]
+                          },
+                          "filled": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "error": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "at",
+                          "agent",
+                          "owner",
+                          "service",
+                          "card",
+                          "outcome"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Spending log not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
