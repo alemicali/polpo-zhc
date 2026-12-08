@@ -297,3 +297,20 @@ describe("agent engine profiles", () => {
     expect(effectiveProfile(undefined)).toEqual({ profile: null, overrides: [] });
   });
 });
+
+describe("time per task, both ways", () => {
+  test("working time sums every run; total includes the pause", () => {
+    const t0 = Date.parse("2026-12-08T00:00:00Z");
+    const iso = (h: number) => new Date(t0 + h * 3_600_000).toISOString();
+    const paused = {
+      id: "p", title: "p", status: "done", assignTo: "a", createdAt: iso(0), updatedAt: iso(10),
+      result: { exitCode: 0, stdout: "", stderr: "", duration: 600_000 },
+      runs: [{ durationMs: 1_200_000, startedAt: iso(0), endedAt: iso(0.33) }, { durationMs: 600_000, startedAt: iso(9.8), endedAt: iso(10) }],
+    } as unknown as Task;
+    const avg = taskAverages([paused]);
+    // both runs (30 min), not only the last one (10 min)
+    expect(avg.avgDurationMs).toBe(1_800_000);
+    // creation → end: 10 hours, the pause included
+    expect(avg.avgTotalMs).toBe(36_000_000);
+  });
+});

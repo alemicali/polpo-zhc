@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { describeTaskRun, summarizeTaskRun, type TaskRunContext, type TaskRunSummary } from "@polpo-ai/core/run-context";
 import { describeTaskFailure, taskFailure, type TaskFailure } from "@polpo-ai/core/task-failure";
+import { computeTaskTiming, describeTaskTiming, formatTimingMs, type TaskTiming } from "@polpo-ai/core/task-timing";
 import { computeTaskCost, describeTaskCost, summarizeTaskCost, usdText, type TaskCost, type TaskCostSummary } from "@polpo-ai/core/task-cost";
 import { describeTaskToolScope, type TaskToolScope } from "@polpo-ai/core/task-tool-scope";
 import { describeTaskEngineOverride, TASK_ENGINE_EFFORTS, type TaskEngineOverride } from "@polpo-ai/core/task-engine-override";
@@ -63,6 +64,15 @@ export const cancellationText = (t: { status?: string; cancellation?: { by?: str
     ? `cancelled${t.cancellation.by ? ` by ${t.cancellation.by}` : ""}${t.cancellation.at ? ` at ${t.cancellation.at}` : ""}${t.cancellation.reason ? `: ${t.cancellation.reason}` : ""} (not a failure)`
     : "";
 
+/** How long a task took, both ways. */
+export const timingShape = z.object({
+  workMs: z.number().describe("Its runs' working time in all (first run, retries, continuations; a running run up to now): pauses and waits excluded"),
+  totalMs: z.number().describe("Creation → end (or now): what it took in the end, queue, waits on other tasks, rate limits and pauses included"),
+  waitMs: z.number().describe("totalMs − workMs: queue, waits, pauses"),
+  runs: z.number().int(), finished: z.boolean().describe("Ended: totalMs no longer grows"),
+  partial: z.boolean().optional().describe("Older runs were dropped: workMs may be short"),
+}).passthrough().describe("How long it took: work (its runs) and total (creation → end, waits and pauses included)");
+
 export const taskSummary = z.object({
   id: z.string(), title: z.string(), status: z.string(), assignTo: z.string().optional(),
   group: z.string().optional(), missionId: z.string().optional(), createdAt: z.string().optional(), updatedAt: z.string().optional(),
@@ -70,6 +80,7 @@ export const taskSummary = z.object({
     .describe("Where and with what its latest run executed: engine (polpo, claude-code, codex, opencode), model, computer"),
   cost: z.object({ usd: z.number(), tokens: z.number(), runs: z.number(), partial: z.boolean().optional() }).passthrough().optional()
     .describe("What every run of it cost in all (first run, retries, continuations), USD; partial: older runs were dropped"),
+  timing: timingShape.optional(),
   failure: failureShape.optional(),
   not_reached: notReachedShape.optional(),
   pause: pauseShape.optional(),
@@ -108,6 +119,8 @@ type TaskRow = {
   notReached?: TaskSkip;
   /** Slim lists: every run's total; GET /tasks/:id: the full breakdown. */
   cost?: TaskCostSummary | TaskCost;
+  /** How long it took: the runs' working time and creation → end (waits and pauses included). */
+  timing?: TaskTiming;
   /** Pending, waiting out a provider's rate limit until retryAt. */
   rateLimit?: TaskRateLimit;
   /** Pending and ready, waiting for a free slot (agent, computer or instance cap). */
@@ -270,6 +283,7 @@ export const taskStatusText = (t: TaskRow & { result?: unknown }) => (notReached
 export const taskLine = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) => `- ${t.id} [${taskStatusText(t)}] ${short(t.title, 100)}${t.assignTo ? ` → ${t.assignTo}` : ""}${t.group ? ` (${t.group})` : ""}`
   + `${t.lastRun && t.lastRun.engine !== "polpo" ? ` · ${t.lastRun.model ? modelWithEngineText(t.lastRun.model, t.lastRun.engine) : engineTypeText(t.lastRun.engine)}${t.lastRun.computerId !== "host" ? ` on ${t.lastRun.computerName ?? t.lastRun.computerId}` : ""}` : ""}`
   + costText(costOf(t))
+  + timingText(t)
   + `${t.updatedAt ? ` · updated ${t.updatedAt}` : ""}`
   + `${t.toolScope ? " · tools restricted" : ""}`
   + `${t.failure ? ` · failed: ${short(t.failure.reason, 160)}${t.failure.retryable ? "" : " (not retried)"}` : ""}`
@@ -286,6 +300,15 @@ const costOf = (t: TaskRow & { runs?: TaskRunContext[] }): TaskCostSummary | und
   t.cost ? { usd: t.cost.usd, tokens: t.cost.tokens, runs: t.cost.runs, ...(t.cost.partial ? { partial: true } : {}) }
     : t.runs?.length ? summarizeTaskCost(computeTaskCost(t)) : undefined;
 
+/** A row's timing: the API's, else from its runs and timestamps. */
+const timingOf = (t: TaskRow & { runs?: TaskRunContext[] }): TaskTiming => t.timing ?? computeTaskTiming(t);
+
+/** " · work 12m of 3h 05m" on a finished task's row (its runs' time of the whole, waits and pauses included). */
+const timingText = (t: TaskRow & { runs?: TaskRunContext[] }) => {
+  const x = timingOf(t);
+  return x.finished && x.runs ? ` · work ${formatTimingMs(x.workMs)} of ${formatTimingMs(x.totalMs)}` : "";
+};
+
 const summarize = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) => {
   const last = t.lastRun ?? summarizeTaskRun(t.runs?.at(-1));
   const failure = failureOf(t);
@@ -298,6 +321,7 @@ const summarize = (t: TaskRow & { runs?: TaskRunContext[]; result?: unknown }) =
     ...(t.phase ? { phase: t.phase } : {}),
     ...(last ? { last_run: last } : {}),
     ...(cost ? { cost } : {}),
+    timing: timingOf(t),
     ...(failure ? { failure } : {}),
     ...(skip ? { not_reached: skip } : {}),
     ...(rateLimitWaiting(t) ? { rate_limit: t.rateLimit } : {}),
@@ -413,6 +437,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
         .describe("The tasks it depends on (their results reach its prompt; it reads them in full with task_result / dependency_results)"),
       runs: z.array(looseObject).describe("Where and with what each run executed: engine (polpo, claude-code, codex, opencode), model, auth kind, computer (id, kind, provider, VM id), sandbox, egress, session (resumed, bootstrapMs), cost (harnessUsd, modelUsd, tokens), budgetUsd, status, duration; newest last"),
       cost: looseObject.optional().describe("What every run cost in all (first run, retries, continuations, directions): usd, harnessUsd, modelUsd, tokens, runs, lastRunUsd, byEngine, perRun (each run's usd, tokens, engine, model, duration, status; oldest first), partial (older runs dropped), recoveredUsd"),
+      timing: timingShape.optional(),
       recent_activity: z.array(looseObject).optional() },
     annotations: READ,
   }, async ({ id, activity }) => {
@@ -456,6 +481,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       engineOverrideLine(t.engineOverride),
       ...outputStorageLine((t as { outputStorageEffective?: { storage: string; source: string; problem?: string } }).outputStorageEffective),
       `created ${t.createdAt ?? "?"} · updated ${t.updatedAt ?? "?"}`,
+      `time: ${describeTaskTiming(timingOf(t))}`,
       "",
       short(t.description, 2000),
       ...(res ? ["", `result: exit ${res.exitCode ?? "?"}${res.duration !== undefined ? `, ${Math.round(res.duration / 1000)} s` : ""}`
@@ -478,6 +504,7 @@ export function registerTaskTools(tool: Register, deps: McpDeps): void {
       ...(dependencies.length ? { dependencies } : {}),
       runs: (t.runs ?? []) as unknown as Array<Record<string, unknown>>,
       ...(t.runs?.length ? { cost: cost as unknown as Record<string, unknown> } : {}),
+      timing: timingOf(t) as unknown as Record<string, unknown>,
       ...(n > 0 ? { recent_activity: recent } : {}),
     });
   });

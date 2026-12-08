@@ -10,6 +10,7 @@ import { computeTaskFacets, parseGroupParam, parseListParam, taskMatchesFilter, 
 import { parseSince } from "@polpo-ai/core/iso-duration";
 import { MAX_TASKS_PAGE, taskStampOf } from "@polpo-ai/core/task-store";
 import { computeTaskCost, summarizeTaskCost, taskMayHaveDroppedRuns } from "@polpo-ai/core/task-cost";
+import { computeTaskTiming } from "@polpo-ai/core/task-timing";
 import { activeExternalRun, claimView } from "@polpo-ai/core/external-agents";
 
 // ── Route definitions ─────────────────────────────────────────────────
@@ -51,7 +52,7 @@ const listTasksRoute = createRoute({
       // by convention (matches `/agents?slim=true`). Either flag triggers
       // the same projection; kept distinct so docs can keep both names.
       slim: z.union([z.literal("true"), z.literal("false")]).optional().openapi({
-        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`, cancellation: a cancelled task's who/when/why, externalClaim: an external agent's task an outside worker claimed: worker, claimedAt, heartbeatAt, ageMs).",
+        description: "Alias for `summary=true`. Returns the slim projection (id, title, status, phase, assignTo, group, missionId, dependsOn, retries, timestamps, optional slim assessment, descriptionPreview, lastRun, cost (every run's total), timing (workMs: the runs' working time; totalMs: creation → end, queue, waits and pauses included; waitMs), failure, notReached (a decision node left it out: done without running), toolScope, priority, expectationsCount, pause, rateLimit: a pending task waiting out a provider's rate limit, with `retryAt`, cancellation: a cancelled task's who/when/why, externalClaim: an external agent's task an outside worker claimed: worker, claimedAt, heartbeatAt, ageMs).",
       }),
       // Cursor pagination. Activating `limit` or `cursor` switches the
       // response envelope from `{ tasks: Task[] }` to
@@ -486,6 +487,8 @@ function projectSlim(t: any): any {
     ...(Array.isArray(t.runs) && t.runs.length ? { lastRun: summarizeTaskRun(t.runs[t.runs.length - 1]) } : {}),
     // what every run cost in all (not just the latest): list rows and board cards
     ...(Array.isArray(t.runs) && t.runs.length ? { cost: summarizeTaskCost(computeTaskCost(t)) } : {}),
+    // how long it took: its runs' working time and creation → end (queue, waits and pauses included)
+    timing: computeTaskTiming(t),
     // why it failed, in a line (the labelled harness error, the assessment's verdict…)
     ...withFailure(t),
     // a decision node took another branch: done without running (shown "Not reached", not done)
@@ -791,7 +794,7 @@ export function taskRoutes(getDeps: () => {
       if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
 
       // Same slim projection used in the legacy path.
-      const projected = wantSlim ? page.tasks.map((t: any) => withQueue(deps, projectSlim(t))) : page.tasks.map((t: any) => withQueue(deps, withNotReachedTask(t)));
+      const projected = wantSlim ? page.tasks.map((t: any) => withQueue(deps, projectSlim(t))) : page.tasks.map((t: any) => withQueue(deps, { ...withNotReachedTask(t), timing: computeTaskTiming(t) }));
       const data = {
         tasks: projected, nextCursor: page.nextCursor, hasMore: page.hasMore,
         ...(facets ? { total: facets.total, counts: facets } : {}),
@@ -816,7 +819,7 @@ export function taskRoutes(getDeps: () => {
     const stampTag = taskListETag(tasks, JSON.stringify([new URL(c.req.url).search, wantSlim, queueSeed(deps, tasks)]));
     if (stampTag && handleConditional(c, stampTag)) return c.body(null, 304);
 
-    tasks = wantSlim ? tasks.map((t: any) => withQueue(deps, projectSlim(t))) : tasks.map((t: any) => withQueue(deps, withNotReachedTask(t)));
+    tasks = wantSlim ? tasks.map((t: any) => withQueue(deps, projectSlim(t))) : tasks.map((t: any) => withQueue(deps, { ...withNotReachedTask(t), timing: computeTaskTiming(t) }));
     if (!stampTag && handleConditional(c, buildETag(contentFingerprint(tasks)))) return c.body(null, 304);
 
     return c.json({ ok: true, data: tasks });
@@ -841,7 +844,7 @@ export function taskRoutes(getDeps: () => {
     const queue = queueOf(deps, task);
     // where its output files go (the outputs cascade) and which level decided
     const outputStorageEffective = deps.effectiveOutputStorage ? await deps.effectiveOutputStorage(task).catch(() => undefined) : undefined;
-    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), ...withExternalClaim(task), cost, ...(approvals.length ? { approvals } : {}), ...(queue ? { queue } : {}), ...(outputStorageEffective ? { outputStorageEffective } : {}) } }, 200);
+    return c.json({ ok: true, data: { ...task, ...(stale.length ? { toolScopeStale: stale } : {}), ...withFailure(task), ...withNotReached(task), ...withExternalClaim(task), cost, timing: computeTaskTiming(task), ...(approvals.length ? { approvals } : {}), ...(queue ? { queue } : {}), ...(outputStorageEffective ? { outputStorageEffective } : {}) } }, 200);
   });
 
   // POST /tasks — create task

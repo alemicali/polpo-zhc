@@ -37,6 +37,7 @@ export * from "./engine-label.js";
 export * from "./mission-cost.js";
 export * from "./costs.js";
 export * from "./task-cost.js";
+export * from "./task-timing.js";
 export * from "./error-action.js";
 export * from "./dependency-results.js";
 export * from "./outputs-storage.js";

@@ -47,6 +47,7 @@ import { redactSecrets } from "@polpo-ai/core/secret-redaction";
 import { describeMissionCost, isValidBudgetUsd, type MissionCostSummary } from "@polpo-ai/core/mission-cost";
 import { agentEffectiveModel, agentEngineIdOf, modelWithEngineText } from "@polpo-ai/core/engine-label";
 import { computeTaskCost, describeTaskCost, usdText } from "@polpo-ai/core/task-cost";
+import { computeTaskTiming, describeTaskTiming, formatTimingMs } from "@polpo-ai/core/task-timing";
 import { describeTaskRun } from "@polpo-ai/core/run-context";
 import { describeTaskFailure, taskFailure } from "@polpo-ai/core/task-failure";
 import { RATE_LIMIT_MAX_RETRIES, rateLimitWaiting } from "@polpo-ai/core/rate-limit";
@@ -4060,11 +4061,13 @@ async function execListTasks(polpo: Orchestrator, args: Record<string, unknown>)
   const lines = shown.map(t => {
     const failure = taskFailure(t);
     const cost = t.runs?.length ? computeTaskCost(t) : undefined;
+    const timing = computeTaskTiming(t, now);
     const skip = taskSkip(t);
     return `[${t.id}] ${(skip ? "NOT REACHED" : t.status.toUpperCase()).padEnd(11)} ${t.title} → ${t.assignTo}${t.group ? ` (${t.group})` : ""}`
       + ` · created ${t.createdAt} · updated ${t.updatedAt}`
       + (t.toolScope ? " · tools restricted" : "")
       + (cost && cost.usd > 0 ? ` · ${usdText(cost.usd)}${cost.partial ? "+" : ""}${cost.runs > 1 ? ` over ${cost.runs} runs` : ""}` : "")
+      + (timing.finished && timing.runs ? ` · work ${formatTimingMs(timing.workMs)} of ${formatTimingMs(timing.totalMs)} in all` : "")
       + (failure ? ` — failed (${failure.kind}): ${failure.reason.slice(0, 300)}${failure.retryable ? "" : " (not retried)"}` : "")
       + (rateLimitWaiting(t) ? ` — rate limited by ${t.rateLimit!.provider}, retry at ${t.rateLimit!.retryAt}` : "")
       + (t.status === "pending" && polpo.getTaskQueueReason?.(t.id) ? ` — ${polpo.getTaskQueueReason!(t.id)!.message.replace(/^Queued: /, "queued: ")}` : "")
@@ -4129,6 +4132,8 @@ async function execGetTask(polpo: Orchestrator, args: Record<string, unknown>): 
     const out = resolveOutputStorage({ instance: polpo.getConfig()?.settings?.outputs, agent: agent?.outputStorage, mission: mission?.outputStorage, task: task.outputStorage });
     summary.push(`Outputs: ${out.storage === "bucket" ? "moved to the bucket when it finishes" : "kept on this server"} (from ${out.source}${task.outputStorage ? ", set on the task" : ""})${out.problem ? ` — ${out.problem}` : ""}`);
   }
+  // both ways: the runs' working time, and creation → end (queue, waits and pauses included)
+  summary.push(`Time: ${describeTaskTiming(computeTaskTiming(task))}`);
   if (task.runs?.length) {
     summary.push(describeTaskCost(computeTaskCost(task), { perRun: true }));
     summary.push("Runs (where and with what, newest last):", ...task.runs.map((r) => `- ${describeTaskRun(r)}`));

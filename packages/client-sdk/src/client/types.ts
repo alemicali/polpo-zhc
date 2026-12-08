@@ -295,6 +295,8 @@ export interface Task {
    * GET /tasks/:id, the compact total in slim lists. Absent on records from events (compute it from `runs`).
    */
   cost?: TaskCost | TaskCostSummary;
+  /** How long it took, both ways: its runs' working time and creation → end (waits and pauses included). */
+  timing?: TaskTiming;
   createdAt: string;
   updatedAt: string;
 }
@@ -576,6 +578,23 @@ export interface TaskCost extends MissionCostBucket {
   equivalentUsd?: number;
 }
 
+/**
+ * How long a task took. `workMs`: its runs' working time in all (first run, retries,
+ * continuations; a running run up to now), pauses and waits excluded. `totalMs`: creation → end
+ * (or now), what it took in the end — queue, waits on other tasks, rate limits and pauses included.
+ */
+export interface TaskTiming {
+  workMs: number;
+  totalMs: number;
+  /** totalMs − workMs */
+  waitMs: number;
+  runs: number;
+  /** Ended (done, failed, cancelled): totalMs no longer grows. */
+  finished: boolean;
+  /** Older runs were dropped: workMs may be short. */
+  partial?: boolean;
+}
+
 /** The compact task cost in slim lists. */
 export interface TaskCostSummary {
   usd: number;
@@ -630,6 +649,8 @@ export interface TaskSlim {
   engineProfile?: string;
   /** What every run cost in all (not just the latest). */
   cost?: TaskCostSummary;
+  /** How long it took: its runs' working time and creation → end (waits and pauses included). */
+  timing?: TaskTiming;
   /** Why it failed, in a line (failed tasks only). */
   failure?: TaskFailure;
   /** A mission decision node took another branch: closed (done) without running. */

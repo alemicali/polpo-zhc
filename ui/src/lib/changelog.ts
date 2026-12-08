@@ -32,6 +32,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-08-task-work-time",
+    date: "2026-12-08",
+    kind: "fixed",
+    title: "Durata dei task: tempo di lavoro e tempo totale",
+    summary: "Le pause non gonfiano più la durata: ogni task mostra sia il tempo di lavoro effettivo (solo le esecuzioni) sia il tempo totale dalla creazione alla fine.",
+    body: [
+      "- **Tempo di lavoro**: la somma di tutte le esecuzioni del task, pause, code e attese escluse.",
+      "- **Tempo totale**: dalla creazione alla fine, con quanto è stato in attesa o in pausa.",
+      "- Dashboard: la «Median Duration» è ora il tempo di lavoro, con il totale sotto.",
+      "- Prestazioni agente: «Time per task» conta tutte le esecuzioni, non solo l'ultima, e mostra anche la media totale.",
+      "- Pagina del task, API, MCP, chat di Polpo e SDK mostrano entrambi.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-08-backup-low-priority",
     date: "2026-12-08",
     kind: "improved",

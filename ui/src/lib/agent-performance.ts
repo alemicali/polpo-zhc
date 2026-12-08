@@ -4,6 +4,7 @@
  * and takes on average. Pure helpers over the tasks the page already has (GET /tasks?assignTo=…).
  */
 import type { Task } from "@polpo-ai/react";
+import { computeTaskTiming } from "@polpo-ai/core/task-timing";
 import { isNotReached } from "@/lib/task-not-reached";
 import { taskCostSummaryOf } from "@/lib/task-cost";
 import { tones, type Tone } from "@/lib/status-tokens";
@@ -132,13 +133,15 @@ export interface TaskAverages {
   avgCostUsd: number | null;
   totalCostUsd: number;
   costTasks: number;
-  /** Average duration of a finished task's latest run, in ms. */
+  /** Average working time of a finished task: all its runs (pauses, queue and waits excluded), in ms. */
   avgDurationMs: number | null;
   durationTasks: number;
+  /** Average creation → end of a finished task (queue, waits and pauses included), in ms. */
+  avgTotalMs: number | null;
 }
 
 export function taskAverages(tasks: ReadonlyArray<Task>): TaskAverages {
-  let totalCostUsd = 0, costTasks = 0, totalMs = 0, durationTasks = 0;
+  let totalCostUsd = 0, costTasks = 0, totalMs = 0, durationTasks = 0, wallMs = 0, wallTasks = 0;
   for (const t of tasks) {
     if (isNotReached(t)) continue;
     const cost = taskCostSummaryOf(t);
@@ -146,10 +149,17 @@ export function taskAverages(tasks: ReadonlyArray<Task>): TaskAverages {
       totalCostUsd += cost.usd;
       costTasks++;
     }
-    const ms = t.result?.duration;
-    if ((t.status === "done" || t.status === "failed") && typeof ms === "number" && ms > 0) {
+    if (t.status !== "done" && t.status !== "failed") continue;
+    // work: every run (retries and continuations too); a record without runs: its result's duration
+    const timing = t.timing ?? computeTaskTiming(t);
+    const ms = timing.runs > 0 ? timing.workMs : t.result?.duration;
+    if (typeof ms === "number" && ms > 0) {
       totalMs += ms;
       durationTasks++;
+    }
+    if (timing.totalMs > 0) {
+      wallMs += timing.totalMs;
+      wallTasks++;
     }
   }
   return {
@@ -158,6 +168,7 @@ export function taskAverages(tasks: ReadonlyArray<Task>): TaskAverages {
     costTasks,
     avgDurationMs: durationTasks ? totalMs / durationTasks : null,
     durationTasks,
+    avgTotalMs: wallTasks ? wallMs / wallTasks : null,
   };
 }
 
