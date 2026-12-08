@@ -621,14 +621,14 @@ export class BackupService {
     mkdirSync(pgdata, { recursive: true, mode: 0o700 });
     const r = await runProcess(walg, ["backup-fetch", pgdata, chosen.name], { env: walgEnv(cfg, creds, undefined, this.env()) });
     if (r.code !== 0) throw new BackupError(this.failure(r, "wal-g backup-fetch", secrets), 502, "UPSTREAM");
-    const polpo = o.polpoCommand ?? "polpo";
+    const polpo = o.polpoCommand ?? defaultPolpoCommand();
     const dir = o.instanceDir ?? resolve(this.deps.workDir());
     writeFileSync(join(pgdata, "recovery.signal"), "", { mode: 0o600 });
     appendFileSync(join(pgdata, "postgresql.auto.conf"), [
       "",
       `# Point-in-time recovery written by polpo backup restore-db (${new Date(this.now()).toISOString()})`,
       `restore_command = '${polpo} backup wal-fetch %f %p -d ${dir.replace(/'/g, "''")}'`,
-      `recovery_target_time = '${new Date(t).toISOString()}'`,
+      `recovery_target_time = '${pgTimestamp(t)}'`,
       "recovery_target_action = 'promote'",
       // a restored cluster must not archive into the live instance's WAL history
       "archive_mode = 'off'",
@@ -709,7 +709,7 @@ export class BackupService {
   }
 
   /** For the docs and the dashboard: what to put in postgresql.conf. */
-  postgresConf(instanceDir = resolve(this.deps.workDir()), polpoCommand = "polpo"): string[] {
+  postgresConf(instanceDir = resolve(this.deps.workDir()), polpoCommand = defaultPolpoCommand()): string[] {
     return [
       "wal_level = replica",
       "archive_mode = on",
@@ -728,4 +728,16 @@ export function backupServiceFor(polpoDir: string): BackupService | undefined {
 export function registerBackupService(polpoDir: string, s: BackupService): void {
   services.get(resolve(polpoDir))?.stop();
   services.set(resolve(polpoDir), s);
+}
+
+/** The command Postgres runs for archive/restore: this very CLI by absolute path (Postgres has no `polpo` on its PATH). */
+export function defaultPolpoCommand(execPath = process.execPath, script = process.argv[1]): string {
+  if (!script || !/\.(c|m)?js$/.test(script)) return "polpo";
+  const q = (x: string) => (/^[\w./+-]+$/.test(x) ? x : `"${x.replace(/(["\\$`])/g, "\\$1")}"`);
+  return `${q(execPath)} ${q(resolve(script))}`;
+}
+
+/** recovery_target_time in a form Postgres' GUC parser accepts: "YYYY-MM-DD HH:MM:SS.mmm+00". */
+export function pgTimestamp(ms: number): string {
+  return new Date(ms).toISOString().replace("T", " ").replace("Z", "+00");
 }
