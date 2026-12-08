@@ -120,7 +120,7 @@ describe("Settings → Backup", () => {
     expect($<HTMLSelectElement>("select[aria-label=Region]")).not.toBeNull();
     await type($<HTMLInputElement>("input[aria-label='Keep daily']")!, "30");
     await click(button("Save"));
-    const patch = state.calls.find((c) => c.fn === "save")!.args[0] as Record<string, any>;
+    const patch = state.calls.find((c) => c.fn === "save")!.args[0] as Record<string, unknown>;
     expect(patch).toMatchObject({
       enabled: true, provider: "ovh", accountId: null, bucket: "polpo-backups", prefix: "inst-a",
       accessKeyRef: { owner: "infra", service: "r2" }, resticPasswordRef: { owner: "infra", service: "restic", field: "password" },
