@@ -255,11 +255,15 @@ What it does:
 2. Fetches it with `wal-g backup-fetch` into the new, empty data directory. It refuses the running
    cluster's `pgData` and any non-empty folder.
 3. Writes `recovery.signal`.
-4. Writes these lines to `postgresql.auto.conf`:
+4. Writes these lines to `postgresql.auto.conf`. The command is this CLI by absolute path, because
+   Postgres has no `polpo` on its PATH; `--polpo-command` overrides it. On a quiet database, a target
+   time after the last archived commit makes Postgres stop with "recovery ended before configured
+   recovery target was reached": pick an earlier time, or wait for the next WAL segment to be archived
+   (`archive_timeout = 60`).
 
 ```
-restore_command = 'polpo backup wal-fetch %f %p -d <instanceDir>'
-recovery_target_time = '<target time, ISO>'
+restore_command = '<node> <polpo cli> backup wal-fetch %f %p -d <instanceDir>'
+recovery_target_time = '<target time, as YYYY-MM-DD HH:MM:SS.mmm+00>'
 recovery_target_action = 'promote'
 archive_mode = 'off'
 ```

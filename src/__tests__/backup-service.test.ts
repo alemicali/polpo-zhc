@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { R2_SETTINGS, SECRETS, makeFakes, makeService, type Fakes } from "./helpers/backup-fakes.js";
+import { defaultPolpoCommand, pgTimestamp } from "../backup/service.js";
 
 let f: Fakes;
 beforeEach(() => { f = makeFakes(); });
@@ -174,9 +175,16 @@ describe("archive_command / restore_command", () => {
     expect((await service.walFetch("00000001000000000000FFFF", dest)).code).toBe(1);
   });
 
+  test("Postgres runs this CLI by absolute path (it has no `polpo` on its PATH)", () => {
+    expect(defaultPolpoCommand("/usr/bin/node", "/opt/polpo/dist/cli/index.js")).toBe("/usr/bin/node /opt/polpo/dist/cli/index.js");
+    expect(defaultPolpoCommand("/usr/bin/node", "/opt/my polpo/index.js")).toBe('/usr/bin/node "/opt/my polpo/index.js"');
+    expect(defaultPolpoCommand("/usr/bin/node", "/usr/local/bin/polpo")).toBe("polpo");
+    expect(pgTimestamp(Date.parse("2026-12-08T14:23:16Z"))).toBe("2026-12-08 14:23:16.000+00");
+  });
+
   test("postgresql.conf lines", () => {
     const { service } = makeService(f, R2_SETTINGS);
-    expect(service.postgresConf("/srv/polpo")).toEqual([
+    expect(service.postgresConf("/srv/polpo", "polpo")).toEqual([
       "wal_level = replica", "archive_mode = on", "archive_command = 'polpo backup wal-push %p -d /srv/polpo'", "archive_timeout = 60",
     ]);
   });
@@ -210,13 +218,13 @@ describe("restores", () => {
     await expect(service.restoreDb({ targetTime: "2026-12-01T00:00:00Z", pgdata: join(f.root, "pg") })).rejects.toThrow(/No base backup before/);
 
     const pgdata = join(f.root, "pg-new");
-    const r = await service.restoreDb({ targetTime: "2026-12-07T10:00:00Z", pgdata, instanceDir: "/srv/polpo" });
+    const r = await service.restoreDb({ targetTime: "2026-12-07T10:00:00Z", pgdata, instanceDir: "/srv/polpo", polpoCommand: "polpo" });
     expect(r.backup).toBe("base_000000010000000000000003");
     expect(f.calls().find((c) => c.args[0] === "backup-fetch")!.args).toEqual(["backup-fetch", pgdata, "base_000000010000000000000003"]);
     expect(existsSync(join(pgdata, "recovery.signal"))).toBe(true);
     const conf = readFileSync(join(pgdata, "postgresql.auto.conf"), "utf-8");
     expect(conf).toContain("restore_command = 'polpo backup wal-fetch %f %p -d /srv/polpo'");
-    expect(conf).toContain("recovery_target_time = '2026-12-07T10:00:00.000Z'");
+    expect(conf).toContain("recovery_target_time = '2026-12-07 10:00:00.000+00'"); // Postgres' GUC parser refuses the ISO "T…Z" form
     expect(conf).toContain("recovery_target_action = 'promote'");
     expect(conf).toContain("archive_mode = 'off'");
   });
