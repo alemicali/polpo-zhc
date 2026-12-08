@@ -32,6 +32,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-08-backup-low-priority",
+    date: "2026-12-08",
+    kind: "improved",
+    title: "I backup non disturbano gli agenti",
+    summary: "I backup girano con la priorità più bassa, hanno un tetto di memoria e ne parte uno alla volta per server; quelli programmati aspettano se la RAM è scarsa.",
+    body: [
+      "- **Priorità minima**: restic, WAL-G e pg_dump usano solo CPU e disco lasciati liberi dagli agenti.",
+      "- **Tetto di memoria** (768 MB di default): se un backup lo supera si ferma solo lui, mai gli agenti o il database.",
+      "- **Uno alla volta**: due istanze sullo stesso server non fanno mai il backup insieme; chi arriva dopo aspetta.",
+      "- **Attesa se la RAM è scarsa**: un backup programmato aspetta finché ci sono almeno 1200 MB liberi, poi dopo 2 ore lo salta e avvisa.",
+      "- Tutto regolabile in Impostazioni → Backup → «Sharing the server».",
+    ].join("\n"),
+    cta: { label: "Impostazioni → Backup", to: "/config?section=backup" },
+  },
+  {
     id: "2026-12-08-instance-backup",
     date: "2026-12-08",
     kind: "new",

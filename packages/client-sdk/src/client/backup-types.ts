@@ -21,6 +21,19 @@ export interface BackupSettings {
   files: { schedule: string; excludes: string[]; keep: { daily: number; weekly: number; monthly: number } };
   database: { mode: BackupDatabaseMode; baseBackupSchedule: string; retainBaseBackups: number; dumpSchedule: string; pgData?: string };
   alerts: { maxAgeHours: number };
+  /** How a run shares the host: lowest CPU / disk priority, a memory cap, and a scheduled run waits while memory is low. */
+  resources: BackupResourceSettings;
+}
+
+export interface BackupResourceSettings {
+  /** nice 19 + ionice idle. */
+  lowPriority: boolean;
+  /** Memory cap of a run in MB (0 = none). */
+  memoryMaxMB: number;
+  /** A scheduled run waits while available memory is under this, in MB (0 = never waits). */
+  minFreeMemoryMB: number;
+  /** How long a scheduled run waits (memory, another instance's backup) before it is skipped, in minutes. */
+  waitMaxMinutes: number;
 }
 
 /** PUT /backup/config: the fields to change (null clears one; remove: true removes the section). */
@@ -38,6 +51,7 @@ export interface BackupConfigPatch {
   files?: { schedule?: string; excludes?: string[]; keep?: { daily?: number; weekly?: number; monthly?: number } };
   database?: { mode?: BackupDatabaseMode; baseBackupSchedule?: string; retainBaseBackups?: number; dumpSchedule?: string; pgData?: string | null };
   alerts?: { maxAgeHours?: number };
+  resources?: Partial<BackupResourceSettings>;
   remove?: boolean;
 }
 
@@ -71,7 +85,8 @@ export interface BackupStatus {
   region?: string;
   binaries: { restic: BackupBinaryStatus; walg: BackupBinaryStatus; pgDump: BackupBinaryStatus };
   credentials: { accessKey: BackupCredentialStatus; secretKey: BackupCredentialStatus; resticPassword: BackupCredentialStatus };
-  running: Array<{ kind: string; startedAt: string; trigger: string }>;
+  /** waiting: the run is queued for free memory or for another instance's backup on the same host. */
+  running: Array<{ kind: string; startedAt: string; trigger: string; waiting?: "memory" | "host" }>;
   lastRuns: BackupRun[];
   last: { files?: BackupRun; database?: BackupRun; verify?: BackupRun };
   ages: Array<{ kind: "files" | "database"; lastOkAt?: string; ageHours?: number; stale: boolean }>;

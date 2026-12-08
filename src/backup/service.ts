@@ -22,14 +22,15 @@ import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { Cron } from "croner";
 import {
-  BACKUP_CREDENTIAL_NAMES, backupAges, backupEndpoint, backupResticRepository, backupWalgPrefix, lastSuccessfulRun, pickCredential,
-  type BackupRun, type BackupSettings, type BackupVaultRef, type PolpoSettings, type VaultStore,
+  BACKUP_CREDENTIAL_NAMES, BACKUP_DEFAULTS, backupAges, backupEndpoint, backupResticRepository, backupWalgPrefix, lastSuccessfulRun, pickCredential,
+  type BackupResourceSettings, type BackupRun, type BackupSettings, type BackupVaultRef, type PolpoSettings, type VaultStore,
 } from "@polpo-ai/core";
 import {
   INTERNAL_BACKUP_EXCLUDES, RESTIC_GLOBAL_ARGS, binaryFor, findBinary, isInside, parseResticSnapshots, parseResticSummary, parseWalgBackupList,
   parseWalgBackupName, pgDumpEnv, resticBackupArgs, resticEnv, resticForgetArgs, resticRepoMissing, runProcess, scrub, walgEnv, walgRetainArgs,
-  type BackupBinary, type BackupCredentials, type Env, type ProcResult, type ResticSnapshot, type WalgBackup,
+  type BackupBinary, type BackupCredentials, type Env, type ProcResult, type ResticSnapshot, type RunOptions, type WalgBackup,
 } from "./engine.js";
+import { availableMemoryMB, hostLockOwner, hostLockPath, leanEnv, throttleTools, throttledCommand, tryHostLock, type ThrottleTools } from "./host.js";
 import { BackupHistoryStore } from "./store.js";
 
 export class BackupError extends Error {
@@ -67,7 +68,7 @@ export interface BackupStatus {
   binaries: Record<BackupBinary, BinaryStatus>;
   credentials: { accessKey: CredentialStatus; secretKey: CredentialStatus; resticPassword: CredentialStatus };
   /** Runs in progress. */
-  running: Array<{ kind: string; startedAt: string; trigger: BackupTrigger }>;
+  running: Array<{ kind: string; startedAt: string; trigger: BackupTrigger; waiting?: "memory" | "host" }>;
   /** Newest first. */
   lastRuns: BackupRun[];
   /** The newest successful run of each kind (snapshot / base backup). */
@@ -93,6 +94,12 @@ export interface BackupServiceDeps {
   /** Copy a live SQLite database (default: better-sqlite3's online backup). */
   sqliteSnapshot?: (src: string, dest: string) => Promise<void>;
   now?: () => number;
+  /** The host's available memory in MB (default: MemAvailable). */
+  availableMemoryMB?: () => number;
+  /** Wait between checks while a run is queued (default: setTimeout). */
+  sleep?: (ms: number) => Promise<void>;
+  /** nice / ionice / systemd-run on this host (default: looked up once). */
+  throttleTools?: () => ThrottleTools;
   log?: (level: "info" | "warn", message: string) => void;
 }
 
@@ -123,7 +130,7 @@ async function defaultArchiverStats(databaseUrl: string): Promise<Record<string,
 
 export class BackupService {
   readonly history: BackupHistoryStore;
-  private running = new Map<string, { startedAt: string; trigger: BackupTrigger }>();
+  private running = new Map<string, { startedAt: string; trigger: BackupTrigger; waiting?: "memory" | "host" }>();
   private jobs: { files?: Cron; database?: Cron } = {};
   private alertTimer: ReturnType<typeof setInterval> | undefined;
   /** Stale alerts already sent (kind:lastOkAt), so each stale period alerts once. */
@@ -323,14 +330,69 @@ export class BackupService {
     const started = this.now();
     const run: BackupRun = { id: newId(), kind, trigger, startedAt: new Date(started).toISOString(), durationMs: 0, ok: false, ...init };
     this.running.set(kind, { startedAt: run.startedAt, trigger });
+    let release: (() => void) | undefined;
     try {
+      release = await this.gate(kind, trigger);
       const out = await fn(run);
       return this.record({ ...run, ...out, ok: out.ok ?? true, durationMs: this.now() - started });
     } catch (err) {
       return this.record({ ...run, ok: false, durationMs: this.now() - started, error: (err as Error).message });
     } finally {
+      release?.();
       this.running.delete(kind);
     }
+  }
+
+  private resources(): BackupResourceSettings {
+    return this.config()?.resources ?? BACKUP_DEFAULTS.resources;
+  }
+
+  /**
+   * Wait for a turn: one heavy run at a time on the host (all instances), and a scheduled run also
+   * waits while available memory is under resources.minFreeMemoryMB. Gives up after waitMaxMinutes
+   * (the run is recorded as skipped); a manual run never waits for memory.
+   */
+  private async gate(kind: string, trigger: BackupTrigger): Promise<() => void> {
+    const r = this.resources();
+    const deadline = this.now() + r.waitMaxMinutes * 60_000;
+    const lockPath = hostLockPath(this.env());
+    const label = `${resolve(this.deps.polpoDir())} ${kind}`;
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((res) => { const t = setTimeout(res, ms); t.unref?.(); }));
+    for (;;) {
+      let waiting: "memory" | "host" | undefined;
+      let free: number | undefined;
+      if (trigger === "schedule" && r.minFreeMemoryMB > 0) {
+        free = (this.deps.availableMemoryMB ?? availableMemoryMB)();
+        if (free < r.minFreeMemoryMB) waiting = "memory";
+      }
+      if (!waiting) {
+        const release = tryHostLock(lockPath, label);
+        if (release) {
+          const cur = this.running.get(kind);
+          if (cur?.waiting) this.running.set(kind, { startedAt: cur.startedAt, trigger: cur.trigger });
+          return release;
+        }
+        waiting = "host";
+      }
+      if (this.now() >= deadline) {
+        const why = waiting === "memory"
+          ? `available memory stayed under ${r.minFreeMemoryMB} MB (${free} MB)`
+          : `another backup on this host was still running (${hostLockOwner(lockPath) ?? "unknown"})`;
+        throw new BackupError(`Skipped after waiting ${r.waitMaxMinutes} min: ${why}`, 409, "SKIPPED");
+      }
+      const cur = this.running.get(kind);
+      if (cur && cur.waiting !== waiting) {
+        this.running.set(kind, { ...cur, waiting });
+        this.deps.log?.("info", `${kind} backup waiting for ${waiting === "memory" ? "free memory" : "another backup on this host"}`);
+      }
+      await sleep(60_000);
+    }
+  }
+
+  /** A heavy run (restic backup / forget / check, WAL-G backup-push / delete): low priority, memory-capped, lean. */
+  private heavy(bin: string, args: string[], o: RunOptions): Promise<ProcResult> {
+    const cmd = throttledCommand(bin, args, this.resources(), (this.deps.throttleTools ?? (() => throttleTools(this.env())))());
+    return runProcess(cmd.bin, cmd.args, { ...o, env: leanEnv(o.env) });
   }
 
   /** Make sure the restic repository exists (restic init on the first run). */
@@ -363,11 +425,11 @@ export class BackupService {
       if (cfg.database.pgData && isInside(resolve(cfg.database.pgData), resolve(this.deps.workDir()))) excludes.push(resolve(cfg.database.pgData));
       const snapshot = await this.sqliteCopy(excludes);
       try {
-        const r = await runProcess(restic, resticBackupArgs(this.backupPaths(), excludes, ["polpo", "files"]), { env, cwd: this.deps.workDir() });
+        const r = await this.heavy(restic, resticBackupArgs(this.backupPaths(), excludes, ["polpo", "files"]), { env, cwd: this.deps.workDir() });
         // exit 3: some files could not be read; the snapshot exists
         if (r.code !== 0 && r.code !== 3) throw new BackupError(this.failure(r, "restic backup", secrets), 502, "UPSTREAM");
         const summary = parseResticSummary(r.stdout);
-        const forget = await runProcess(restic, resticForgetArgs(cfg.files.keep, "files"), { env });
+        const forget = await this.heavy(restic, resticForgetArgs(cfg.files.keep, "files"), { env });
         const detail = [
           repo === "created" ? "repository initialized" : "",
           summary.filesNew !== undefined ? `${summary.filesNew} new, ${summary.filesChanged ?? 0} changed files` : "",
@@ -416,10 +478,10 @@ export class BackupService {
     const creds = await this.credentials(cfg, { restic: false });
     const secrets = this.secrets(creds);
     const env = walgEnv(cfg, creds, url, this.env());
-    const r = await runProcess(walg, ["backup-push", cfg.database.pgData], { env });
+    const r = await this.heavy(walg, ["backup-push", cfg.database.pgData], { env });
     if (r.code !== 0) throw new BackupError(this.failure(r, "wal-g backup-push", secrets), 502, "UPSTREAM");
     const backupName = parseWalgBackupName(`${r.stdout}\n${r.stderr}`);
-    const retain = await runProcess(walg, walgRetainArgs(cfg.database.retainBaseBackups), { env, timeoutMs: 30 * 60_000 });
+    const retain = await this.heavy(walg, walgRetainArgs(cfg.database.retainBaseBackups), { env, timeoutMs: 30 * 60_000 });
     return {
       mode: "pitr", ...(backupName ? { backupName } : {}),
       detail: retain.code === 0 ? `kept the newest ${cfg.database.retainBaseBackups} base backups` : this.failure(retain, "wal-g delete retain", secrets),
@@ -434,19 +496,20 @@ export class BackupService {
     const env = resticEnv(cfg, creds, this.env());
     await this.ensureRepo(restic, env, secrets);
     const dumpEnv = pgDumpEnv(url, this.env());
-    const dumper = spawn(pgDump, ["-Fc", "--no-password"], { env: dumpEnv as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] });
+    const dumpCmd = throttledCommand(pgDump, ["-Fc", "--no-password"], this.resources(), (this.deps.throttleTools ?? (() => throttleTools(this.env())))());
+    const dumper = spawn(dumpCmd.bin, dumpCmd.args, { env: dumpEnv as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] });
     let dumpErr = "";
     dumper.stderr?.on("data", (d: Buffer) => { if (dumpErr.length < 64_000) dumpErr += d.toString("utf-8"); });
     const dumped = new Promise<number>((res) => {
       dumper.once("error", (err) => { dumpErr += err.message; res(-1); });
       dumper.once("close", (code) => res(code ?? -1));
     });
-    const r = await runProcess(restic, [...RESTIC_GLOBAL_ARGS, "backup", "--json", "--stdin", "--stdin-filename", "database.dump", "--tag", "polpo", "--tag", "database"], { env, stdinFrom: dumper });
+    const r = await this.heavy(restic, [...RESTIC_GLOBAL_ARGS, "backup", "--json", "--stdin", "--stdin-filename", "database.dump", "--tag", "polpo", "--tag", "database"], { env, stdinFrom: dumper });
     const dumpCode = await dumped;
     if (dumpCode !== 0) throw new BackupError(scrub(`pg_dump failed (exit ${dumpCode})${dumpErr ? `: ${tail(dumpErr)}` : ""}`, secrets), 502, "UPSTREAM");
     if (r.code !== 0) throw new BackupError(this.failure(r, "restic backup --stdin", secrets), 502, "UPSTREAM");
     const summary = parseResticSummary(r.stdout);
-    const forget = await runProcess(restic, resticForgetArgs(cfg.files.keep, "database"), { env });
+    const forget = await this.heavy(restic, resticForgetArgs(cfg.files.keep, "database"), { env });
     return {
       mode: "dump", ...(summary.snapshotId ? { snapshotId: summary.snapshotId } : {}), ...(summary.bytesAdded !== undefined ? { bytesAdded: summary.bytesAdded } : {}),
       detail: forget.code === 0 ? "pg_dump -Fc into the restic repository" : this.failure(forget, "restic forget --prune", secrets),
@@ -485,7 +548,7 @@ export class BackupService {
       const bin = this.bin("restic");
       const creds = await this.credentials(cfg, { restic: true });
       const secrets = this.secrets(creds);
-      const r = await runProcess(bin, [...RESTIC_GLOBAL_ARGS, "check", "--read-data-subset=1%"], { env: resticEnv(cfg, creds, this.env()) });
+      const r = await this.heavy(bin, [...RESTIC_GLOBAL_ARGS, "check", "--read-data-subset=1%"], { env: resticEnv(cfg, creds, this.env()) });
       restic = { ok: r.code === 0, output: scrub(tail(`${r.stdout}\n${r.stderr}`, 12), secrets) };
       if (cfg.database.mode === "pitr") {
         const w = await this.walgList(cfg, creds).catch((err: Error) => ({ ok: false, backups: [] as WalgBackup[], output: err.message }));

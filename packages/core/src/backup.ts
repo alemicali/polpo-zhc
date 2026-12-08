@@ -57,6 +57,22 @@ export interface BackupAlertSettings {
   maxAgeHours: number;
 }
 
+/**
+ * How a backup shares the host with the agents: heavy runs (restic, WAL-G base backups, pg_dump) go
+ * at the lowest CPU / disk priority inside a memory-capped scope, one at a time across all the
+ * instances of the host, and a scheduled run waits while free memory is low.
+ */
+export interface BackupResourceSettings {
+  /** nice 19 + ionice idle (default true). */
+  lowPriority: boolean;
+  /** Memory cap of a run in MB (systemd scope MemoryMax; 0 = none; default 768). Over it only the backup is stopped. */
+  memoryMaxMB: number;
+  /** A scheduled run waits while the host's available memory is under this, in MB (0 = never waits; default 1200). */
+  minFreeMemoryMB: number;
+  /** How long a scheduled run waits for memory or for another instance's backup before it is skipped, in minutes (default 120). */
+  waitMaxMinutes: number;
+}
+
 export interface BackupSettings {
   enabled: boolean;
   provider: BackupProvider;
@@ -76,6 +92,7 @@ export interface BackupSettings {
   files: BackupFilesSettings;
   database: BackupDatabaseSettings;
   alerts: BackupAlertSettings;
+  resources: BackupResourceSettings;
 }
 
 /** What a run backed up. */
@@ -110,6 +127,7 @@ export const BACKUP_DEFAULTS = {
   keep: { daily: 14, weekly: 8, monthly: 6 } as BackupKeepPolicy,
   retainBaseBackups: 14,
   maxAgeHours: 26,
+  resources: { lowPriority: true, memoryMaxMB: 768, minFreeMemoryMB: 1200, waitMaxMinutes: 120 } as BackupResourceSettings,
 } as const;
 
 /** OVHcloud Object Storage regions with an S3 endpoint (s3.<region>.io.cloud.ovh.net). */
@@ -158,6 +176,8 @@ export function normalizeBackupSettings(raw: unknown): BackupSettings | undefine
   const keep = isObj(files.keep) ? files.keep : {};
   const db = isObj(raw.database) ? raw.database : {};
   const alerts = isObj(raw.alerts) ? raw.alerts : {};
+  const res = isObj(raw.resources) ? raw.resources : {};
+  const R = BACKUP_DEFAULTS.resources;
   const out: BackupSettings = {
     enabled: raw.enabled === true,
     provider,
@@ -181,6 +201,12 @@ export function normalizeBackupSettings(raw: unknown): BackupSettings | undefine
       ...(str(db.pgData) ? { pgData: str(db.pgData) } : {}),
     },
     alerts: { maxAgeHours: int(alerts.maxAgeHours, 1, 24 * 90) ?? BACKUP_DEFAULTS.maxAgeHours },
+    resources: {
+      lowPriority: typeof res.lowPriority === "boolean" ? res.lowPriority : R.lowPriority,
+      memoryMaxMB: int(res.memoryMaxMB, 0, 65536) ?? R.memoryMaxMB,
+      minFreeMemoryMB: int(res.minFreeMemoryMB, 0, 65536) ?? R.minFreeMemoryMB,
+      waitMaxMinutes: int(res.waitMaxMinutes, 0, 24 * 60) ?? R.waitMaxMinutes,
+    },
   };
   for (const k of ["endpoint", "region", "accountId", "prefix"] as const) {
     const v = str(raw[k]);
@@ -250,6 +276,16 @@ export function backupSettingsProblems(raw: unknown): string[] {
   if (raw.alerts !== undefined) {
     if (!isObj(raw.alerts) || (raw.alerts.maxAgeHours !== undefined && int(raw.alerts.maxAgeHours, 1, 24 * 90) === undefined)) {
       p.push("alerts.maxAgeHours must be a whole number of hours from 1 to 2160");
+    }
+  }
+  if (raw.resources !== undefined) {
+    const r = raw.resources;
+    if (!isObj(r)) p.push("resources must be an object");
+    else {
+      if (r.lowPriority !== undefined && typeof r.lowPriority !== "boolean") p.push("resources.lowPriority must be true or false");
+      if (r.memoryMaxMB !== undefined && r.memoryMaxMB !== 0 && int(r.memoryMaxMB, 128, 65536) === undefined) p.push("resources.memoryMaxMB must be 0 (no cap) or a whole number of MB from 128 to 65536");
+      if (r.minFreeMemoryMB !== undefined && int(r.minFreeMemoryMB, 0, 65536) === undefined) p.push("resources.minFreeMemoryMB must be a whole number of MB from 0 to 65536");
+      if (r.waitMaxMinutes !== undefined && int(r.waitMaxMinutes, 0, 1440) === undefined) p.push("resources.waitMaxMinutes must be a whole number of minutes from 0 to 1440");
     }
   }
   return p;

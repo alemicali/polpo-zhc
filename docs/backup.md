@@ -91,7 +91,8 @@ When all three are set, `polpo backup` does not open the vault at all.
   "resticPasswordRef": { "owner": "infra", "service": "restic" },
   "files": { "schedule": "0 3 * * *", "keep": { "daily": 14, "weekly": 8, "monthly": 6 } },
   "database": { "mode": "pitr", "pgData": "/var/lib/postgresql/16/main", "baseBackupSchedule": "30 2 * * *", "retainBaseBackups": 14 },
-  "alerts": { "maxAgeHours": 26 }
+  "alerts": { "maxAgeHours": 26 },
+  "resources": { "lowPriority": true, "memoryMaxMB": 768, "minFreeMemoryMB": 1200, "waitMaxMinutes": 120 }
 }
 ```
 
@@ -172,6 +173,31 @@ Then restart Postgres. Changing `archive_mode` and `wal_level` needs a restart.
   `GET /backup/status` reports `failed_count` and `last_failed_wal`.
 - Run a first base backup straight away: **Run now** with kind "database", or
   `polpo backup run database`. WAL can only be replayed on top of a base backup.
+
+## Sharing the server with the agents
+
+Backups read data while the agents keep working: no task is paused and nothing is locked (WAL-G
+takes a non-exclusive base backup; restic only reads files). What they do take is CPU, disk, network
+and memory, so `settings.backup.resources` keeps them out of the way:
+
+| Field | Default | What it does |
+|---|---|---|
+| `lowPriority` | `true` | restic, WAL-G base backups / retention and pg_dump run under `nice -n 19` and `ionice -c 3` (idle class): they use only the CPU and disk the agents leave free. |
+| `memoryMaxMB` | `768` | Each heavy run goes in a transient systemd scope (`systemd-run --user --scope -p MemoryMax=…M -p MemorySwapMax=0`). Over the cap the kernel stops the backup only (the run is recorded as failed and alerted), never the server or Postgres. `0`: no cap. Without a reachable user manager, only nice / ionice apply. |
+| `minFreeMemoryMB` | `1200` | A **scheduled** run waits while the host's available memory (`MemAvailable`) is under this. Manual runs never wait for memory. `0`: never waits. |
+| `waitMaxMinutes` | `120` | How long a run waits (memory, or another backup on the host) before it is recorded as skipped (`Skipped after waiting …`); the stale alert follows if it keeps happening. |
+
+Always on:
+
+- **One heavy run at a time per host**, across every instance of the same user: a lock file
+  (`~/.cache/polpo/backup-host.lock`, `POLPO_BACKUP_LOCK` overrides it). A run that finds it taken
+  waits (status `running[].waiting: "host"`, or `"memory"`), checking every minute.
+- **Lean memory**: `GOGC=20`, `RESTIC_READ_CONCURRENCY=2`, `WALG_UPLOAD_CONCURRENCY=2`,
+  `WALG_UPLOAD_DISK_CONCURRENCY=1` unless set in the server's environment.
+- `wal-push` (archive_command) is never throttled or queued: a WAL segment is small and Postgres
+  waits for it.
+
+Stagger the schedules of instances on the same host (e.g. 15 minutes apart) so they rarely queue.
 
 ## Status, history, alerts and verify
 
