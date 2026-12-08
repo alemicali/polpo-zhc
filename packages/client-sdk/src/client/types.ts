@@ -295,7 +295,7 @@ export interface Task {
    * GET /tasks/:id, the compact total in slim lists. Absent on records from events (compute it from `runs`).
    */
   cost?: TaskCost | TaskCostSummary;
-  /** How long it took, both ways: its runs' working time and creation → end (waits and pauses included). */
+  /** How long it took, both ways: its runs' working time and creation → end (waits and pauses included). In lists only for ended tasks (stable ETag); GET /tasks/{id} always has it, else computeTaskTiming(task). */
   timing?: TaskTiming;
   createdAt: string;
   updatedAt: string;
@@ -649,7 +649,7 @@ export interface TaskSlim {
   engineProfile?: string;
   /** What every run cost in all (not just the latest). */
   cost?: TaskCostSummary;
-  /** How long it took: its runs' working time and creation → end (waits and pauses included). */
+  /** How long it took: its runs' working time and creation → end (waits and pauses included). Only for ended tasks; compute the rest with computeTaskTiming. */
   timing?: TaskTiming;
   /** Why it failed, in a line (failed tasks only). */
   failure?: TaskFailure;
