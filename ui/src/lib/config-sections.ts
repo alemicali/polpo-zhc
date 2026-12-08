@@ -8,6 +8,7 @@ import {
   Bot,
   Box as SandboxIcon,
   Cloud as CloudIcon,
+  DatabaseBackup,
   HardDrive,
   Hash,
   Key,
@@ -43,6 +44,7 @@ export const baseSections = [
   { id: "mcp", label: "MCP access", icon: Plug },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
   { id: "sync", label: "Cloud sync", icon: CloudIcon },
+  { id: "backup", label: "Backup", icon: DatabaseBackup },
   { id: "outputs", label: "Outputs", icon: HardDrive },
 ] as const;
 

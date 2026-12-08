@@ -62,6 +62,7 @@ import {
   Box,
   Gavel,
   Cpu,
+  DatabaseBackup,
 } from "lucide-react";
 
 /** A count shown next to an entry (filled in by the sidebar). */
@@ -167,6 +168,7 @@ export const DRILL_IN_NAV: NavNode[] = [
       settings("appearance", "Appearance", Palette),
       settings("members", "Members", Users),
       settings("sync", "Cloud sync", Cloud),
+      settings("backup", "Backup", DatabaseBackup),
       settings("outputs", "Outputs", HardDrive),
       section("settings-models", "Models & agents"),
       settings("providers", "Providers", Key),

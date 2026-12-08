@@ -22,6 +22,7 @@ import type {
 } from "./agent-suite-types.js";
 import type { DecideRequest, DecideResult, DecisionListQuery, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
 import type { EditImageRequest, GenerateImageRequest, ImageNodeState, MediaCallerKind, MediaLogEntry, MediaLogPage, MediaResult, MediaStatus } from "./media-types.js";
+import type { BackupConfigPatch, BackupRun, BackupSettings, BackupSnapshots, BackupStatus, BackupTestResult, BackupVerifyResult } from "./backup-types.js";
 import type { OutputsMigration, OutputsScan, OutputsStatus } from "./outputs-types.js";
 import type {
   ComputerCostEstimate, CostBreakdown, CostBudget, CostDimension, CostProviderBreakdown, CostRangeQuery, CostSettingsUpdate, CostSettingsView, CostSummary,
@@ -1675,6 +1676,43 @@ export class PolpoClient {
   /** Choose the branch of a decision node waiting for a person (null: none of its tasks run); the mission resumes. */
   resolveDecisionNode(group: string, node: string, branch: string | null): Promise<DecisionNodeState> {
     return this.post("/decisions/nodes/resolve", { group, node, branch });
+  }
+
+  // ── Backups (settings.backup: restic files, WAL-G PITR or pg_dump, to an S3 bucket) ──
+
+  /** Settings (vault references only), tools, keys (resolved or not, never shown), newest backups and their age, alerts, runs; pitr: pg_stat_archiver. */
+  getBackupStatus(opts: { archiver?: boolean } = {}): Promise<BackupStatus> {
+    return this.get(`/backup/status${opts.archiver === false ? "?archiver=0" : ""}`);
+  }
+
+  /** Change settings.backup (only the fields given; null clears one; remove: true removes the section). */
+  updateBackupConfig(patch: BackupConfigPatch): Promise<{ config: BackupSettings | null }> {
+    return this.put("/backup/config", patch);
+  }
+
+  /** Back up now: in the background ({ started }), or wait: true for the runs. */
+  runBackup(kind: "files" | "database" | "all" = "all", opts: { wait?: boolean } = {}): Promise<{ started?: string[]; runs?: BackupRun[] }> {
+    return this.post("/backup/run", { kind, ...(opts.wait ? { wait: true } : {}) });
+  }
+
+  /** restic check --read-data-subset=1% and, with pitr, wal-g backup-list. */
+  verifyBackup(): Promise<BackupVerifyResult> {
+    return this.post("/backup/verify", {});
+  }
+
+  /** Connect to the bucket with the vault keys. */
+  testBackup(): Promise<BackupTestResult> {
+    return this.post("/backup/test", {});
+  }
+
+  /** restic snapshots (files, database dumps) and WAL-G base backups. */
+  getBackupSnapshots(): Promise<BackupSnapshots> {
+    return this.get("/backup/snapshots");
+  }
+
+  /** The latest runs, newest first. */
+  getBackupHistory(limit?: number): Promise<BackupRun[]> {
+    return this.get(`/backup/history${limit ? `?limit=${limit}` : ""}`);
   }
 
   // ── Media (image generation and editing: the media primitive) ──

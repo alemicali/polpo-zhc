@@ -154,6 +154,7 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
   },
   { id: "whatsapp-business", label: "WhatsApp Business (official number, Meta Cloud API): status, webhook events, templates, a contact's conversation and 24-hour window, opt-in / opt-out and erasure (GDPR), sends, approving queued templates", prefixes: ["wabiz_"] },
   { id: "sync", label: "Cloud sync (R2 backup of the instance): status, settings, test, run, disconnect", prefixes: ["sync_"] },
+  { id: "backup", label: "Backups to an S3 bucket (R2, OVHcloud, S3): restic for the files, WAL-G point-in-time recovery or pg_dump for Postgres — status and age of the newest backups, settings, run / verify / test, snapshots", prefixes: ["backup_"] },
   { id: "outputs", label: "Task outputs storage: on disk or on a bucket, moves and failures, dry run and migration of existing outputs to the bucket", prefixes: ["outputs_"] },
   { id: "rooms", label: "Rooms: group chats of people and agents (list, create, change, delete, read, post, wait for replies)", prefixes: ["room_"], names: ["rooms_list"] },
   { id: "chats", label: "Search everything (chat messages, tasks, missions, agents, artifacts, files, data, skills, memory… as ⌘K) and chat sessions: list, read, rename, star, delete", prefixes: ["chat_"], names: ["search"] },

@@ -55,6 +55,8 @@ export { useExternalTasks, useExternalAgents } from "./hooks/use-external-work.j
 export type { UseExternalTasksReturn, UseExternalAgentsReturn } from "./hooks/use-external-work.js";
 export { useGenerateImage, useMediaLog } from "./hooks/use-media.js";
 export type { UseGenerateImageReturn, UseMediaLogReturn } from "./hooks/use-media.js";
+export { useBackup } from "./hooks/use-backup.js";
+export type { UseBackupReturn } from "./hooks/use-backup.js";
 export { useOutputsStorage } from "./hooks/use-outputs-storage.js";
 export type { UseOutputsStorageReturn } from "./hooks/use-outputs-storage.js";
 export { useCodingChats, useCodingChat } from "./hooks/use-coding-chats.js";
@@ -496,6 +498,8 @@ export type {
   ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
+  BackupProvider, BackupDatabaseMode, BackupVaultRef, BackupSettings, BackupConfigPatch, BackupRunKind, BackupRun, BackupBinaryStatus, BackupCredentialStatus,
+  BackupStatus, BackupSnapshot, BackupBaseBackup, BackupSnapshots, BackupTestResult, BackupVerifyResult, BackupRunEvent, BackupAlertEvent,
   OutputsSettings, OutcomeStorageLocation, OutputsQueueItem, OutputsMigration, OutputsStatus, OutputsScan, OutputStorageChoice, EffectiveOutputStorage,
   CostRangePreset, CostDimension, CostRangeQuery, CostTotals, CostDay, CostBreakdownRow, ComputerCostEstimate, BudgetStatus, CostSummary, CostBreakdown,
   CostRowBilling, CostProviderTotals, CostProviderBreakdown,

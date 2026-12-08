@@ -105,6 +105,10 @@ export function defaultTitle(ctx: TemplateContext): string {
       return `${emoji} ${str(data, "label") || str(data, "account")}: usage ${numFixed(data, "usedPercent", 0)}%`;
     case "usage:reset-credit":
       return `${emoji} ${str(data, "label") || str(data, "account")}: reset credit ${str(data, "outcome") === "reset" ? "used" : str(data, "outcome")}`;
+    case "backup:alert":
+      return `${emoji} Backup: ${str(data, "kind")} ${str(data, "reason") === "stale" ? "backup is stale" : "backup failed"}`;
+    case "backup:run":
+      return `${emoji} Backup ${str(data, "kind")} ${bool(data, "ok") ? "done" : "failed"}`;
     case "usage:reset-credit-expiring":
       return `${emoji} ${str(data, "label") || str(data, "account")}: a reset credit expires in ${numFixed(data, "days", 0)} days`;
 
@@ -212,6 +216,17 @@ export function defaultBody(ctx: TemplateContext): string {
       if (str(data, "remaining") !== "") lines.push(`Reset credits left: ${numFixed(data, "remaining", 0)}.`);
       break;
     }
+    case "backup:alert":
+      lines.push(str(data, "message"));
+      if (str(data, "lastOkAt")) lines.push(`Newest successful backup: ${str(data, "lastOkAt")}.`);
+      lines.push("Status and runs: Settings → Backup.");
+      break;
+    case "backup:run":
+      lines.push(`Backup **${str(data, "kind")}**${str(data, "mode") ? ` (${str(data, "mode")})` : ""} ${bool(data, "ok") ? "finished" : "failed"} in ${numFixed(data, "durationMs", 0)} ms.`);
+      if (str(data, "snapshotId")) lines.push(`Snapshot: ${str(data, "snapshotId")}`);
+      if (str(data, "backupName")) lines.push(`Base backup: ${str(data, "backupName")}`);
+      if (str(data, "error")) lines.push(`Error: ${str(data, "error")}`);
+      break;
     case "usage:reset-credit-expiring":
       lines.push(`An unused reset credit of **${str(data, "label") || str(data, "account")}** expires ${str(data, "expiresAt")} (${numFixed(data, "days", 0)} days). Available: ${numFixed(data, "available", 0)}.`);
       break;

@@ -1255,6 +1255,8 @@ export interface PolpoSettings {
   visionModel?: string;
   /** Media: the image fallback model, the gateway key (vault entry), limits and the media log's retention. */
   media?: import("./media.js").MediaSettings;
+  /** Backup: off-host backups of the instance (restic for files, WAL-G or pg_dump for Postgres) to an S3-compatible bucket (see backup.ts). */
+  backup?: import("./backup.js").BackupSettings;
   /** Costs: the monthly budget and its alert thresholds, compute rates per provider and computer (estimates), subscription estimates (see costs.ts). */
   costs?: import("./costs.js").CostSettings;
   /** Decision model for decide() (typed decisions with probabilities): "vercel-ai-gateway:typesafe-ai/jev",

@@ -450,6 +450,10 @@ export type {
   MediaStatus, MediaSettings, ImageNodeState, MissionImage,
 } from "./client/media-types.js";
 export type {
+  BackupProvider, BackupDatabaseMode, BackupVaultRef, BackupSettings, BackupConfigPatch, BackupRunKind, BackupRun, BackupBinaryStatus, BackupCredentialStatus,
+  BackupStatus, BackupSnapshot, BackupBaseBackup, BackupSnapshots, BackupTestResult, BackupVerifyResult, BackupRunEvent, BackupAlertEvent,
+} from "./client/backup-types.js";
+export type {
   OutputsSettings, OutcomeStorageLocation, OutputsQueueItem, OutputsMigration, OutputsStatus, OutputsScan, OutputStorageChoice, EffectiveOutputStorage,
 } from "./client/outputs-types.js";
 export type {
