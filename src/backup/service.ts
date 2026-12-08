@@ -22,7 +22,7 @@ import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { Cron } from "croner";
 import {
-  BACKUP_CREDENTIAL_NAMES, BACKUP_DEFAULTS, backupAges, backupEndpoint, backupResticRepository, backupWalgPrefix, lastSuccessfulRun, pickCredential,
+  BACKUP_CREDENTIAL_NAMES, BACKUP_DEFAULTS, backupAges, normalizeBackupSettings, backupEndpoint, backupResticRepository, backupWalgPrefix, lastSuccessfulRun, pickCredential,
   type BackupResourceSettings, type BackupRun, type BackupSettings, type BackupVaultRef, type PolpoSettings, type VaultStore,
 } from "@polpo-ai/core";
 import {
@@ -151,7 +151,8 @@ export class BackupService {
 
   /** settings.backup, normalized (undefined: not set up). */
   config(): BackupSettings | undefined {
-    return this.deps.settings()?.backup;
+    // the loaded polpo.json may hold settings.backup as written (older fields, hand edits): defaults filled in here
+    return normalizeBackupSettings(this.deps.settings()?.backup);
   }
 
   private need(): BackupSettings {

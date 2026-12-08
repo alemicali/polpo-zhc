@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BACKUP_DEFAULTS, backupSettingsProblems, normalizeBackupSettings } from "@polpo-ai/core";
+import { BackupService } from "../backup/service.js";
 import { availableMemoryMB, leanEnv, throttledCommand, tryHostLock } from "../backup/host.js";
 import { R2_SETTINGS, makeFakes, makeService, type Fakes } from "./helpers/backup-fakes.js";
 
@@ -25,6 +26,15 @@ describe("settings", () => {
     expect(backupSettingsProblems({ ...R2_SETTINGS, resources: { memoryMaxMB: 64, lowPriority: "yes" } })).toEqual(expect.arrayContaining([
       expect.stringMatching(/memoryMaxMB/), expect.stringMatching(/lowPriority/),
     ]));
+  });
+
+  test("the service fills in defaults for settings.backup as written in polpo.json", () => {
+    const raw = { ...R2_SETTINGS, files: { schedule: "0 3 * * *" }, resources: { memoryMaxMB: 512 } };
+    const svc = new BackupService({
+      polpoDir: () => f.polpoDir, workDir: () => f.workDir, settings: () => ({ backup: raw }) as never, vault: () => undefined,
+    });
+    expect(svc.config()!.resources).toEqual({ ...R, memoryMaxMB: 512 });
+    expect(svc.config()!.files.keep).toEqual({ daily: 14, weekly: 8, monthly: 6 });
   });
 });
 
