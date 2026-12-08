@@ -95,7 +95,7 @@ export async function runCodexImage(req: CodexImageRequest, opts: CodexImageOpti
       args.push("-i", file);
     }
     args.push("-");
-    const { stdout, stderr, code, timedOut } = await run(bin, args, codexImageInstructions(req), dir, { ...env, CODEX_HOME: home }, timeoutMs);
+    const { stdout, stderr, code, timedOut } = await run(bin, args, codexImageInstructions(req), dir, { ...process.env, ...env, CODEX_HOME: home }, timeoutMs);
     if (timedOut) throw new MediaError(`Codex did not finish the image within ${Math.round(timeoutMs / 1000)} s`, 504, "UPSTREAM");
     const events = parseEvents(stdout);
     const threadId = events.find((e) => e.type === "thread.started")?.thread_id as string | undefined;
@@ -136,7 +136,7 @@ export async function runCodexImage(req: CodexImageRequest, opts: CodexImageOpti
 export async function codexLoginStatus(opts: CodexImageOptions = {}): Promise<{ ok: boolean; detail: string }> {
   const env = opts.env ?? process.env;
   try {
-    const r = await run(opts.bin ?? codexBin(env), ["login", "status"], "", tmpdir(), { ...env, CODEX_HOME: opts.codexHome ?? codexHome(env) }, 15_000);
+    const r = await run(opts.bin ?? codexBin(env), ["login", "status"], "", tmpdir(), { ...process.env, ...env, CODEX_HOME: opts.codexHome ?? codexHome(env) }, 15_000);
     const text = `${r.stdout}\n${r.stderr}`.trim();
     if (r.code === 0 && /chatgpt/i.test(text)) return { ok: true, detail: "the ChatGPT account Codex is logged in with (subscription, experimental)" };
     if (r.code === 0) return { ok: false, detail: `Codex is logged in, but not with a ChatGPT account (${text.split("\n")[0]}): run "codex login" on the server` };
