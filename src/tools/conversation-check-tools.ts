@@ -260,6 +260,32 @@ export async function execSendMessage(args: Record<string, unknown>, ctx: CheckT
 type Result = { content: { type: "text"; text: string }[]; details: Record<string, unknown> };
 const text = (t: string): Result => ({ content: [{ type: "text", text: t }], details: {} });
 
+/**
+ * Which chat messaging tools an agent with this allowedTools gets. Without a list (every tool): all.
+ * With one, only what it grants: "schedule_check" → the checks (schedule, list, cancel, confirm) and
+ * list_chats; "send_message" → send_message and list_chats (wildcards work: "*", "send_*").
+ * These tools reach chats outside the conversation (Telegram), so a restricted agent never gets
+ * them by default.
+ */
+export const CHAT_MESSAGING_TOOL_GRANTS: Record<string, readonly string[]> = {
+  schedule_check: ["schedule_check", "list_checks", "cancel_check", "confirm_check", "list_chats"],
+  send_message: ["send_message", "list_chats"],
+};
+
+export function chatMessagingToolsGranted(allowedTools: readonly string[] | undefined): Set<string> {
+  const all = new Set(Object.values(CHAT_MESSAGING_TOOL_GRANTS).flat());
+  if (!allowedTools) return all;
+  const granted = new Set<string>();
+  const matches = (pattern: string, name: string) => {
+    const p = pattern.toLowerCase();
+    return p === name || (p.endsWith("*") && name.startsWith(p.slice(0, -1)));
+  };
+  for (const [grant, names] of Object.entries(CHAT_MESSAGING_TOOL_GRANTS)) {
+    if (allowedTools.some((a) => matches(a, grant))) for (const n of names) granted.add(n);
+  }
+  return granted;
+}
+
 /** The tools for an agent chat (checks, list_chats, send_message); `context` is read when a tool runs (the session is known late). */
 export function createConversationCheckTools(context: () => CheckToolContext): AgentTool<any>[] {
   return [

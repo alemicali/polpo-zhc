@@ -855,9 +855,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         }));
       }
       // Scheduled checks and reminders, and messages to any chat ("remind the team group every Monday at 9",
-      // "tell Marco it is out"): to any Telegram group, topic or person, by default where the turn came from
+      // "tell Marco it is out"): to any Telegram group, topic or person, by default where the turn came from.
+      // They reach chats outside this conversation: an agent with an allowedTools list gets only what it
+      // names (schedule_check, send_message), never the rest by default.
       if (!existingToolNames.has("schedule_check")) {
-        const { createConversationCheckTools } = await import("../tools/conversation-check-tools.js");
+        const { createConversationCheckTools, chatMessagingToolsGranted } = await import("../tools/conversation-check-tools.js");
+        const messagingGranted = chatMessagingToolsGranted(agentConfig.allowedTools);
         tools.push(...createConversationCheckTools(() => ({
           manager: o.getConversationCheckManager(), sessionId: context?.sessionId?.(), agent: agentConfig.name, origin: telegramOrigin(context?.origin),
           chats: o, ...(agentConfig.identity?.timezone ? { timezone: agentConfig.identity.timezone } : {}),
@@ -868,7 +871,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
               if (drive?.isReflecting(agentConfig.name, context?.sessionId?.())) drive.noteAction(agentConfig.name, action);
             },
           } : {}),
-        })).filter((tool) => !existingToolNames.has(tool.name)));
+        })).filter((tool) => messagingGranted.has(tool.name) && !existingToolNames.has(tool.name)));
       }
       // WhatsApp Business (wabiz_*): only when allowedTools names them (never through whatsapp_*), host-side
       if (agentConfig.allowedTools?.some((t: string) => t.toLowerCase().startsWith("wabiz"))) {
