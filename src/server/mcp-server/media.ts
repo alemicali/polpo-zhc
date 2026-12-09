@@ -42,9 +42,9 @@ const notConfigured = (deps: McpDeps) => `Set the image model in Settings → Me
 export function registerMediaTools(tool: Register, deps: McpDeps): void {
   tool("core", "polpo_image_generate", {
     title: "Generate images",
-    description: "Generate images from a prompt with the instance's image model (settings.imageModel, e.g. vercel-ai-gateway:openai/gpt-image-2) through Vercel AI Gateway, or (experimental, codex-cli:gpt-image) the Codex CLI on the server's ChatGPT subscription. "
+    description: "Generate images from a prompt with the instance's image model (settings.imageModel, e.g. vercel-ai-gateway:openai/gpt-image-2) through Vercel AI Gateway, or (experimental) codex-cli:gpt-image (the Codex CLI on the server's ChatGPT subscription) or gradio:<id> (a Gradio app of settings.media.gradio, e.g. a private model on your own GPU). "
       + "Optional reference images guide style or subject. Every image is kept as an asset with its provenance (who asked, prompt, model, size, seed, cost) in the media log; "
-      + "each gateway call costs money (codex-cli counts against the plan's limits instead). Show the result with polpo_image_show.",
+      + "each gateway call costs money (codex-cli counts against the plan's limits instead; a Gradio app is not billed per image). Show the result with polpo_image_show.",
     inputSchema: {
       prompt: z.string().min(1).describe("What to draw"),
       size: z.string().optional().describe("WIDTHxHEIGHT, e.g. 1024x1024, 1536x1024 (default: the model's)"),

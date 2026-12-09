@@ -48576,6 +48576,64 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 3650
+                      },
+                      "gradio": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string",
+                              "maxLength": 80
+                            },
+                            "baseUrl": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/\\S+$"
+                            },
+                            "credentialRef": {
+                              "type": "object",
+                              "properties": {
+                                "owner": {
+                                  "type": "string"
+                                },
+                                "service": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "owner",
+                                "service"
+                              ]
+                            },
+                            "credentialField": {
+                              "type": "string"
+                            },
+                            "tokenHeader": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9-]{1,64}$"
+                            },
+                            "profile": {
+                              "type": "string",
+                              "enum": [
+                                "rapid-aio"
+                              ]
+                            },
+                            "submitPath": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./-]{0,127}$"
+                            },
+                            "resultPath": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./-]{0,127}$"
+                            },
+                            "steps": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 100
+                            }
+                          },
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "additionalProperties": false

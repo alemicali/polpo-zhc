@@ -115,6 +115,44 @@ a ChatGPT account (`codex login status`).
 
 Every surface answers **409 `NOT_CONFIGURED`** with a link to Settings (`/config?section=media`).
 
+### Experimental: a Gradio app (`gradio:<id>`)
+
+An image model on your own GPU served by a [Gradio](https://www.gradio.app/guides/querying-gradio-apps-with-curl)
+app (for example a ComfyUI workflow such as Rapid AIO) can be the image model:
+
+```json
+"imageModel": "gradio:rapid-v19",
+"media": {
+  "fallbackModel": "vercel-ai-gateway:openai/gpt-image-2",
+  "gradio": {
+    "rapid-v19": {
+      "label": "Rapid 19",
+      "credentialRef": { "owner": "polpo-infra", "service": "private-inference-rapid" },
+      "tokenHeader": "x-daytona-preview-token",
+      "profile": "rapid-aio"
+    }
+  }
+}
+```
+
+- The vault entry holds the token (`token`, or the field named in `credentialField`) and, when the
+  address changes with the machine (an ephemeral sandbox), a `baseUrl` field: updating the entry is
+  enough, no settings change. `baseUrl` in the settings wins over the entry's.
+- The token goes in `tokenHeader` (default `x-daytona-preview-token`; `authorization` sends
+  `Bearer <token>`), on every call, and only to the app's own origin (a result URL on another host
+  is refused).
+- One image per job: `n` images are `n` jobs in a row. Input images (edits and references, at most
+  3) are uploaded first (`/gradio_api/upload`). Submit `POST /gradio_api/call/v2/generate`, result
+  `GET /gradio_api/call/generate/<event_id>` (SSE until `complete` or `error`), then the PNG is
+  downloaded with the token. `submitPath` / `resultPath` change the routes.
+- Profile `rapid-aio`: `{ prompt, image1..3, resolution, aspect, preserve, steps, seed }`. The size
+  asked for becomes `aspect` (Quadrato, Orizzontale 3:2, Verticale 2:3) and `resolution` (512, 768,
+  1024); `preserve` keeps the first reference's proportions when no size is asked for; `steps`
+  (4–8, default 8); a seed is incremented per image. A mask is not passed (described in words).
+- 0 USD per image in the log. An error, a refusal or a timeout tries `media.fallbackModel` once.
+- Settings → Media → "Gradio apps" adds them; `GET /media/status` lists each as `gradio:<id>` with
+  `experimental`, and reports the vault entry and host (never the token).
+
 ## Assets and provenance
 
 Each request is one entry of the media log, its images (the **variants**) grouped under it:

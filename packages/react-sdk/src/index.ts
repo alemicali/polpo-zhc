@@ -498,7 +498,7 @@ export type {
   ComputerImageSummary, ComputerImageList, ComputerImage, ComputerImageVersionDetail, ComputerImageVersionList, ComputerImageItemChange, ComputerImageLayerDiff,
   ComputerImageDiff, ComputerRegistryImage, ComputerImageChangedEvent,
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
-  MediaStatus, MediaSettings, ImageNodeState, MissionImage,
+  MediaStatus, MediaSettings, GradioImageBackend, ImageNodeState, MissionImage,
   BackupProvider, BackupDatabaseMode, BackupVaultRef, BackupSettings, BackupConfigPatch, BackupRunKind, BackupRun, BackupBinaryStatus, BackupCredentialStatus,
   BackupStatus, BackupSnapshot, BackupBaseBackup, BackupSnapshots, BackupTestResult, BackupVerifyResult, BackupRunEvent, BackupAlertEvent,
   OutputsSettings, OutcomeStorageLocation, OutputsQueueItem, OutputsMigration, OutputsStatus, OutputsScan, OutputStorageChoice, EffectiveOutputStorage,

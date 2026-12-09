@@ -421,6 +421,13 @@ export function configRoutes(getDeps: () => {
       try {
         const m = parseImageModel(value, field);
         const offering = gatewaysWith("images").map((g) => g.id);
+        // experimental backends: the Codex CLI, and the Gradio apps of settings.media.gradio
+        if (m?.gateway === "codex-cli") continue;
+        if (m?.gateway === "gradio") {
+          const ids = Object.keys((body.media === undefined ? (deps.getConfig()?.settings?.media as { gradio?: object } | undefined) : body.media)?.gradio ?? {});
+          if (!ids.includes(m.model)) throw new Error(`there is no Gradio backend "${m.model}" in media.gradio (${ids.join(", ") || "none"})`);
+          continue;
+        }
         if (m && !offering.includes(m.gateway)) throw new Error(`${m.gateway} does not offer images (gateways that do: ${offering.join(", ")}); write it as ${offering[0] ?? "vercel-ai-gateway"}:provider/model`);
       } catch (err) {
         return c.json({ ok: false, error: `${field}: ${err instanceof Error ? err.message : String(err)}` }, 400);

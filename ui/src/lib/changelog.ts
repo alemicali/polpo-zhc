@@ -32,6 +32,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-09-gradio-image-backend",
+    date: "2026-12-09",
+    kind: "new",
+    title: "Immagini dalla tua GPU: app Gradio come modello immagini",
+    summary: "Un modello immagini su una GPU tua, servito da un'app Gradio (per esempio ComfyUI), può fare le immagini di agenti, missioni, MCP e chat.",
+    body: [
+      "- **Sperimentale**: in Impostazioni → Media aggiungi un'app Gradio e sceglila come gateway (`gradio:<id>`).",
+      "- **Token nel vault**: il token va solo all'indirizzo dell'app; se la macchina cambia indirizzo basta aggiornare la voce del vault (campo `baseUrl`).",
+      "- **Generazione e modifica**: fino a 3 immagini di riferimento, un'immagine per lavoro, formato e risoluzione dalla dimensione chiesta.",
+      "- **0 USD a immagine** nel registro; se l'app non risponde si usa il modello di riserva.",
+    ].join("\n"),
+    cta: { label: "Impostazioni → Media", to: "/config?section=media" },
+  },
+  {
     id: "2026-12-08-task-work-time",
     date: "2026-12-08",
     kind: "fixed",

@@ -181,3 +181,17 @@ describe("Settings → Media", () => {
     expect(mediaCallerText({ caller: { kind: "mission", id: "m1", missionId: "m1", label: "post → cover" } })).toBe("mission · m1");
   });
 });
+
+test("Gradio apps: the form keeps them, gradio:<id> is the image model, a bare fallback goes to Vercel AI Gateway", () => {
+  const gradio = { rapid: { label: "Rapid 19", credentialRef: { owner: "polpo-infra", service: "private-inference-rapid" }, profile: "rapid-aio" as const } };
+  const f = mediaFormFrom("gradio:rapid", { gradio, fallbackModel: "vercel-ai-gateway:openai/gpt-image-2" });
+  expect(f.gateway).toBe("gradio:rapid");
+  expect(f.model).toBe("");
+  expect(mediaPatchFrom({ ...f, fallbackModel: "bfl/flux-2-pro" })).toEqual({
+    imageModel: "gradio:rapid", media: { fallbackModel: "vercel-ai-gateway:bfl/flux-2-pro", gradio }, visionModel: null,
+  });
+  // another gateway keeps the apps saved
+  expect(mediaPatchFrom({ ...mediaFormFrom("vercel-ai-gateway:openai/gpt-image-2", { gradio }) }).media).toEqual({ gradio });
+  // a removed app is not the image model any more
+  expect(mediaPatchFrom({ ...f, gradio: {} }).imageModel).toBeNull();
+});
