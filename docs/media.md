@@ -176,7 +176,9 @@ the log entry is pruned or deleted).
 
 **Deleting** a request (`DELETE /api/v1/media/images/{id}`, the Delete button of a request on the
 Media page after a confirmation, MCP `polpo_media_delete` with `confirm: true`, Polpo's chat
-`media_delete`) removes its entry, its images and their previews for good.
+`media_delete`) removes its entry, its images and their previews for good. Deleting a chat with its
+files (`DELETE /api/v1/chat/sessions/{id}?files=1`, the dialog's "Also delete its files" checkbox, on
+by default; MCP `polpo_chat_session_delete`, `delete_files` default true) removes the requests that chat made.
 
 The gateway's usage and cost are recorded as **token usage** with source `image`, like every model
 call. Event `media:generated` on every logged request.

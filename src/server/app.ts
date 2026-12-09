@@ -2196,6 +2196,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       if (!CHAT_ATTACHMENT_PATH.test(path)) return;
       await unlink(joinPath(o.getWorkDir(), path)).catch(() => undefined);
     },
+    removeSessionMedia: async (sessionId: string) => media().store.removeBySession(sessionId).length,
   })));
 
   authed.route("/skills", skillRoutes(() => ({

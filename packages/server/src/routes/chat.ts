@@ -115,8 +115,11 @@ const deleteSessionRoute = createRoute({
   path: "/sessions/{id}",
   tags: ["Chat Sessions"],
   summary: "Delete session",
+  description: "Delete a conversation and its messages. With files=1 also its files: the attachments uploaded in it (a file another conversation also uses stays) "
+    + "and the images it generated or edited (media log entries with their images). Files an agent wrote in its workspace stay.",
   request: {
     params: z.object({ id: z.string() }),
+    query: z.object({ files: z.string().optional().openapi({ description: "1: also delete its attachments and the images it made" }) }),
   },
   responses: {
     200: {
@@ -152,6 +155,8 @@ export interface ChatRouteDeps {
   removeAttachmentFile?: (path: string) => Promise<void>;
   /** Context checkpoints of chat sessions: a branch starts with its parent's when it still applies. */
   contextCheckpoints?: ContextCheckpointStore;
+  /** Remove the media log entries (and images) a chat made; how many. */
+  removeSessionMedia?: (sessionId: string) => Promise<number>;
 }
 
 /** Longest queued prompt accepted (characters). */
@@ -329,17 +334,34 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
       return c.json({ ok: false, error: "Session store not available", code: "NOT_AVAILABLE" }, 503);
     }
     const { id } = c.req.valid("param");
+    const withFiles = ["1", "true"].includes(c.req.valid("query").files ?? "");
     const deleted = await sessionStore.deleteSession(id);
     if (!deleted) {
       return c.json({ ok: false, error: "Session not found", code: "NOT_FOUND" }, 404);
     }
+    // Its files: the attachments (a file another conversation also points at stays) and the images it made.
+    let attachments = 0;
+    let media = 0;
+    const { attachmentStore, removeAttachmentFile, removeSessionMedia } = getDeps();
+    if (withFiles && attachmentStore) {
+      await withAttachmentLock(async () => {
+        const rows = await attachmentStore.getBySession(id).catch(() => []);
+        for (const row of rows) {
+          await attachmentStore.delete(row.id).catch(() => undefined);
+          attachments++;
+          const shared = attachmentStore.getByPath ? await attachmentStore.getByPath(row.path).catch(() => [row]) : [row];
+          if (shared.length === 0) await removeAttachmentFile?.(row.path).catch(() => undefined);
+        }
+      });
+    }
+    if (withFiles && removeSessionMedia) media = await removeSessionMedia(id).catch(() => 0);
     // A turn still running on it must not write into a deleted conversation.
     const live = streamRegistry.getActiveTurnForSession(id);
     if (live) streamRegistry.discard(live);
     await getDeps().chatQueueStore?.deleteSession(id).catch(() => undefined);
     getDeps().turnScheduler?.forget(id);
     getDeps().emit?.("session:deleted", { sessionId: id });
-    return c.json({ ok: true, data: { deleted: true } }, 200);
+    return c.json({ ok: true, data: { deleted: true, ...(withFiles ? { attachments, media } : {}) } }, 200);
   });
 
   // POST /sessions/import — bulk import a session with messages

@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-09-chat-delete-files",
+    date: "2026-12-09",
+    kind: "new",
+    title: "Eliminare una chat insieme ai suoi file",
+    summary: "Quando elimini una chat puoi eliminare anche i suoi allegati e le immagini generate in quella chat: l'opzione è già spuntata nella conferma.",
+    body: [
+      "- **Spuntata di default**: nella conferma «Delete chat?» c'è «Also delete its files»; togli la spunta per tenerli.",
+      "- **Cosa sparisce**: gli allegati caricati nella chat (non quelli usati anche da un'altra chat, come un ramo) e le immagini che la chat ha generato o modificato.",
+      "- **Cosa resta**: i file che un agente ha scritto nel suo spazio di lavoro.",
+      "- **Anche da API e MCP**: `DELETE /chat/sessions/{id}?files=1`, `polpo_chat_session_delete` con `delete_files`.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-09-chat-messaging-allowed-tools",
     date: "2026-12-09",
     kind: "fixed",
