@@ -122,18 +122,26 @@ export function registerChatTools(tool: Register, deps: McpDeps): void {
 
   tool("chat", "polpo_chat_session_delete", {
     title: "Delete a chat session",
-    description: "Delete a conversation and its messages (a reply still running in it is dropped). It cannot be undone. Needs confirm: true.",
-    inputSchema: { id: z.string().min(1).describe("The session's id"), confirm: confirmParam("delete the conversation") },
-    outputSchema: { id: z.string(), deleted: z.boolean() },
+    description: "Delete a conversation and its messages (a reply still running in it is dropped), and by default its files: the attachments uploaded in it "
+      + "(a file another conversation also uses stays) and the images it generated or edited. delete_files: false keeps them. It cannot be undone. Needs confirm: true.",
+    inputSchema: {
+      id: z.string().min(1).describe("The session's id"),
+      delete_files: z.boolean().optional().describe("Also delete its attachments and the images it made (default true)"),
+      confirm: confirmParam("delete the conversation"),
+    },
+    outputSchema: { id: z.string(), deleted: z.boolean(), attachments: z.number().optional(), media: z.number().optional() },
     annotations: DESTRUCTIVE,
-  }, async ({ id, confirm }) => {
+  }, async ({ id, confirm, delete_files }) => {
     const all = await loadSessions(deps);
     if (!all.ok) return apiError(all, "Listing chat sessions");
     const s = all.sessions.find((x) => x.id === id);
     if (!s) return notFound(id);
-    if (confirm !== true) return fail(`Deleting "${s.title ?? id}" (${s.messageCount} messages with ${s.agent ?? await orchestratorLabel(deps)}) cannot be undone: ask the person, then call again with confirm: true.`);
-    const r = await apiSend(deps, "DELETE", `/chat/sessions/${enc(id)}`);
+    const files = delete_files !== false;
+    if (confirm !== true) return fail(`Deleting "${s.title ?? id}" (${s.messageCount} messages with ${s.agent ?? await orchestratorLabel(deps)})${files ? " and its files (attachments, images it made)" : " (its files stay)"} cannot be undone: ask the person, then call again with confirm: true.`);
+    const r = await apiSend(deps, "DELETE", `/chat/sessions/${enc(id)}${files ? "?files=1" : ""}`);
     if (!r.ok) return apiError(r, `Deleting chat session ${id}`);
-    return ok(`Deleted chat session ${id}.`, { id, deleted: true });
+    const d = (r.data ?? {}) as { attachments?: number; media?: number };
+    return ok(`Deleted chat session ${id}${files ? ` with ${d.attachments ?? 0} attachment(s) and ${d.media ?? 0} image request(s)` : " (its files kept)"}.`,
+      { id, deleted: true, ...(files ? { attachments: d.attachments ?? 0, media: d.media ?? 0 } : {}) });
   });
 }

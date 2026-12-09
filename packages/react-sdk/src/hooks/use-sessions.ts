@@ -21,7 +21,8 @@ export interface UseSessionsReturn {
    *  another PATCH. No-op if the session is unknown locally. */
   updateLocalTitle: (sessionId: string, title: string) => void;
   setStarred: (sessionId: string, starred: boolean) => Promise<void>;
-  deleteSession: (sessionId: string) => Promise<void>;
+  /** Delete a session; files: true also deletes its attachments and the images it made. */
+  deleteSession: (sessionId: string, opts?: { files?: boolean }) => Promise<void>;
   refetch: () => Promise<void>;
 }
 
@@ -106,8 +107,8 @@ export function useSessions(): UseSessionsReturn {
   );
 
   const deleteSession = useCallback(
-    async (sessionId: string) => {
-      await client.deleteSession(sessionId);
+    async (sessionId: string, opts: { files?: boolean } = {}) => {
+      await client.deleteSession(sessionId, opts);
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
       if (activeSessionId === sessionId) {
         setActiveSessionId(null);

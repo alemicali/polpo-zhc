@@ -120,7 +120,7 @@ function fakeInstance() {
       if (!s) return notFound("Session");
       if (m[2]) return okData({ session: s, messages: sessionMessages, incremental: false });
       if (method === "PATCH") { Object.assign(s, body); return okData({ renamed: true }); }
-      if (method === "DELETE") { sessions.splice(sessions.indexOf(s), 1); return okData({ deleted: true }); }
+      if (method === "DELETE") { sessions.splice(sessions.indexOf(s), 1); return okData({ deleted: true, ...(q.get("files") === "1" ? { attachments: 2, media: 1 } : {}) }); }
     }
     // memory
     if (p === "/memory") { if (method === "PUT") memory.shared = (body as { content: string }).content; return okData({ exists: true, content: memory.shared }); }
@@ -490,7 +490,12 @@ describe("chat sessions", () => {
     expect(r.structuredContent.session).toMatchObject({ id: "s1", title: "Plan", starred: true });
     expect(await call(deps(f), "polpo_chat_session_update", { id: "s1" })).toMatchObject({ isError: true });
     expect(await call(deps(f), "polpo_chat_session_delete", { id: "s1" })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/confirm: true/) }] });
-    expect((await call(deps(f), "polpo_chat_session_delete", { id: "s1", confirm: true })).structuredContent).toEqual({ id: "s1", deleted: true });
+    const asked = await call(deps(f), "polpo_chat_session_delete", { id: "s1" });
+    expect(asked.content[0].text).toContain("and its files");
+    expect((await call(deps(f), "polpo_chat_session_delete", { id: "s1", confirm: true })).structuredContent).toEqual({ id: "s1", deleted: true, attachments: 2, media: 1 });
+    expect(f.calls.filter((c) => c.method === "DELETE").at(-1)!.path).toContain("/chat/sessions/s1?files=1");
+    expect((await call(deps(f), "polpo_chat_session_delete", { id: "s2", confirm: true, delete_files: false })).structuredContent).toEqual({ id: "s2", deleted: true });
+    expect(f.calls.filter((c) => c.method === "DELETE").at(-1)!.path).toMatch(/\/chat\/sessions\/s2$/);
   });
 });
 

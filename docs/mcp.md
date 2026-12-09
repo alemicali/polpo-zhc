@@ -144,7 +144,7 @@ Group chats of people and agents (the dashboard's groups).
 | `polpo_chat_sessions_list` | Conversations with Polpo and agents (filter by agent, starred, words). Continue one with `polpo_ask` / `polpo_agent_chat` and its `session_id`. | read-only |
 | `polpo_chat_messages` | A conversation's messages, paged backwards: text, the tools used, attachments; never tool arguments. | read-only |
 | `polpo_chat_session_update` | Rename, star or unstar. | write, idempotent |
-| `polpo_chat_session_delete` | Delete a conversation (`confirm: true`). | destructive |
+| `polpo_chat_session_delete` | Delete a conversation and, by default, its files (attachments, images it made; `delete_files: false` keeps them) (`confirm: true`). | destructive |
 
 ### memory (on by default)
 

@@ -2420,9 +2420,9 @@ export function useChat() {
 
   // Delete a session — clear messages if active
   const deleteSession = useCallback(
-    async (id: string) => {
+    async (id: string, opts: { files?: boolean } = {}) => {
       try {
-        await sdkDeleteSession(id);
+        await sdkDeleteSession(id, opts);
         if (sessionId === id) {
           updateSessionMessages(id, []);
           conversationBySessionRef.current.delete(id);

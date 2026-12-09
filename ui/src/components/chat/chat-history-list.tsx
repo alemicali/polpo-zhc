@@ -98,7 +98,8 @@ export interface ChatHistoryListProps {
   onNew: (agent?: string) => void;
   /** The New group dialog, preselecting the agent when given. */
   onNewGroup: (agent?: string) => void;
-  onDelete: (id: string) => void;
+  /** files: also delete its attachments and the images it made (the dialog's checkbox, on by default). */
+  onDelete: (id: string, opts?: { files?: boolean }) => void;
   onRename: (id: string, currentTitle: string) => void;
   /** Pin or unpin (the API's `starred`). */
   onTogglePin: (id: string, pinned: boolean) => void;
@@ -337,6 +338,8 @@ export function ChatHistoryList({
   const organize = useChatHistoryOrganize();
   const [query, setQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<HistorySession | null>(null);
+  const [deleteFiles, setDeleteFiles] = useState(true);
+  useEffect(() => { if (deleteTarget) setDeleteFiles(true); }, [deleteTarget]);
   const [collapsedAgents, setCollapsedAgents] = useState<Set<string>>(() => new Set());
   const [expandedAgents, setExpandedAgents] = useState<Set<string>>(() => new Set());
   const [limit, setLimit] = useState(HISTORY_PAGE_SIZE);
@@ -713,6 +716,10 @@ export function ChatHistoryList({
           <>
             <span className="font-medium text-foreground">{deleteTarget?.title || "Untitled"}</span>
             {" "}and its messages will be deleted. This can't be undone.
+            <label className="mt-3 flex items-start gap-2 text-left text-foreground">
+              <input type="checkbox" className="mt-0.5" checked={deleteFiles} onChange={(e) => setDeleteFiles(e.target.checked)} data-testid="chat-delete-files" />
+              <span>Also delete its files: the attachments uploaded in it and the images it made (a file another chat also uses stays).</span>
+            </label>
           </>
         )}
         confirmLabel="Delete"
@@ -720,7 +727,7 @@ export function ChatHistoryList({
         onConfirm={() => {
           const target = deleteTarget;
           setDeleteTarget(null);
-          if (target) onDelete(target.id);
+          if (target) onDelete(target.id, { files: deleteFiles });
         }}
       />
     </div>

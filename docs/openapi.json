@@ -41351,6 +41351,7 @@
           "Chat Sessions"
         ],
         "summary": "Delete session",
+        "description": "Delete a conversation and its messages. With files=1 also its files: the attachments uploaded in it (a file another conversation also uses stays) and the images it generated or edited (media log entries with their images). Files an agent wrote in its workspace stay.",
         "parameters": [
           {
             "schema": {
@@ -41359,6 +41360,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "1: also delete its attachments and the images it made"
+            },
+            "required": false,
+            "description": "1: also delete its attachments and the images it made",
+            "name": "files",
+            "in": "query"
           }
         ],
         "responses": {

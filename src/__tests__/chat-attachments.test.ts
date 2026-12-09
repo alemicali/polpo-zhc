@@ -51,6 +51,45 @@ describe("chat attachment contract", () => {
       expect(messages).toHaveLength(2);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
+
+  test("deleting a chat with files=1 removes its attachments (not a file another chat uses) and its images; without it they stay", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "polpo-attachments-del-"));
+    try {
+      await mkdir(join(dir, ".polpo"));
+      const store = new FileAttachmentStore(join(dir, ".polpo"));
+      const live = new Set(["chat-a", "chat-b", "chat-c"]);
+      const sessions: any = {
+        addMessage: async (_sid: string, role: string, content: string) => ({ id: `m-${Math.random()}`, role, content, ts: new Date().toISOString() }),
+        deleteSession: async (id: string) => live.delete(id),
+      };
+      const png: any = [{ type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from([1, 2, 3]).toString("base64")}` } }];
+      const a = await saveChatUserMessage(sessions, store, dir, "chat-a", png);
+      const c = await saveChatUserMessage(sessions, store, dir, "chat-c", png);
+      // chat-b points at chat-a's file too (a branch's copy)
+      await store.save({ ...(await store.getBySession("chat-a"))[0]!, id: "shared-copy", sessionId: "chat-b" });
+      const removedMedia: string[] = [];
+      const removed: string[] = [];
+      const routes = chatRoutes(() => ({
+        sessionStore: sessions, attachmentStore: store,
+        removeAttachmentFile: async (p: string) => { removed.push(p); await rm(join(dir, p), { force: true }); },
+        removeSessionMedia: async (sid: string) => { removedMedia.push(sid); return 2; },
+      }));
+      const res = await routes.request("/sessions/chat-a?files=1", { method: "DELETE" });
+      expect(await res.json()).toEqual({ ok: true, data: { deleted: true, attachments: 1, media: 2 } });
+      expect(await store.getBySession("chat-a")).toEqual([]);
+      expect(removed).toEqual([]); // chat-b still uses the file
+      expect(await readFile(join(dir, a.attachments[0].path))).toBeTruthy();
+      expect(removedMedia).toEqual(["chat-a"]);
+      // the last chat using it: the file goes
+      expect(await (await routes.request("/sessions/chat-b?files=1", { method: "DELETE" })).json()).toMatchObject({ data: { attachments: 1 } });
+      expect(removed).toEqual([a.attachments[0].path]);
+      // without files: the attachments and images stay
+      expect(await (await routes.request("/sessions/chat-c", { method: "DELETE" })).json()).toEqual({ ok: true, data: { deleted: true } });
+      expect(await store.getBySession("chat-c")).toHaveLength(1);
+      expect(await readFile(join(dir, c.attachments[0].path))).toBeTruthy();
+      expect(removedMedia).toEqual(["chat-a", "chat-b"]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
   test("an audio file (a Telegram .ogg export) is saved and its words join the message", async () => {
     const dir = await mkdtemp(join(tmpdir(), "polpo-attachments-test-"));
     try {

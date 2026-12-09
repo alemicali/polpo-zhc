@@ -115,8 +115,8 @@ function Host(props: Partial<ChatHistoryListProps> & { initial?: HistorySession[
         onNew={props.spy?.onNew ?? (() => {})}
         onNewGroup={props.spy?.onNewGroup ?? (() => {})}
         onRename={props.spy?.onRename ?? (() => {})}
-        onDelete={(id) => {
-          props.spy?.onDelete?.(id);
+        onDelete={(id, opts) => {
+          props.spy?.onDelete?.(id, opts);
           setSessions((list) => list.filter((s) => s.id !== id));
         }}
         onTogglePin={(id, pinned) => {
@@ -251,8 +251,10 @@ describe("ChatHistoryList", () => {
     expect(onDelete).not.toHaveBeenCalled();
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("Delete chat?")).toBeTruthy();
+    const files = within(dialog).getByTestId("chat-delete-files") as HTMLInputElement;
+    expect(files.checked).toBe(true); // its files go too, by default
     act(() => { fireEvent.click(within(dialog).getByRole("button", { name: "Delete" })); });
-    expect(onDelete).toHaveBeenCalledWith("Old budget");
+    expect(onDelete).toHaveBeenCalledWith("Old budget", { files: true });
     expect(screen.queryByText("Old budget")).toBeNull();
   });
 

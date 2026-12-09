@@ -144,7 +144,8 @@ export interface ChatActionsValue {
   /** Open a thread; resolves false when it does not exist (deleted, stale link). */
   loadSession: (id: string) => Promise<boolean>;
   newSession: () => void;
-  deleteSession: (id: string) => Promise<void>;
+  /** Delete a thread; files: true also deletes its attachments and the images it made. */
+  deleteSession: (id: string, opts?: { files?: boolean }) => Promise<void>;
   /** Rename a session (PATCH title). Silent catch — dialog handles the error UX. */
   renameSession: (id: string, title: string) => Promise<void>;
   /** Toggle the star flag (PATCH starred). Does NOT bump updatedAt. */

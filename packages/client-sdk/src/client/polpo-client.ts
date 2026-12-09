@@ -3330,8 +3330,9 @@ export class PolpoClient {
     return this.patch<{ starred: boolean }>(`/chat/sessions/${sessionId}`, { starred });
   }
 
-  deleteSession(sessionId: string): Promise<{ deleted: boolean }> {
-    return this.del<{ deleted: boolean }>(`/chat/sessions/${sessionId}`);
+  /** Delete a conversation; with files: true also its attachments (unless another conversation uses them) and the images it made. */
+  deleteSession(sessionId: string, opts: { files?: boolean } = {}): Promise<{ deleted: boolean; attachments?: number; media?: number }> {
+    return this.del<{ deleted: boolean; attachments?: number; media?: number }>(`/chat/sessions/${sessionId}${opts.files ? "?files=1" : ""}`);
   }
 
   // ── Branches ────────────────────────────────────────────

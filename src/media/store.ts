@@ -72,6 +72,13 @@ export class FileMediaLogStore {
     return true;
   }
 
+  /** Remove every request a chat made (caller.sessionId) with their images; the ids removed. */
+  removeBySession(sessionId: string): string[] {
+    const ids = this.index().filter((d) => d.caller.sessionId === sessionId).map((d) => d.id);
+    for (const id of ids) this.remove(id);
+    return ids;
+  }
+
   /** Newest first, filtered; the cursor is an offset. */
   list(o: { limit?: number; cursor?: string; caller?: string; callerId?: string; status?: "ok" | "error"; kind?: "generate" | "edit" } = {}): MediaLogPage {
     const all = this.index().filter((d) => (!o.caller || d.caller.kind === o.caller) && (!o.callerId || d.caller.id === o.callerId)
