@@ -168,8 +168,8 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     prefixes: ["decision_"], names: ["decide", "decisions"],
   },
   {
-    id: "media", label: "Media: generate and edit images with the instance's image model (kept with their prompt, model and cost), the media log, the image model's status",
-    prefixes: ["image_"], names: ["media_log", "media_status"],
+    id: "media", label: "Media: generate and edit images with the instance's image model (kept with their prompt, model and cost), the media log (delete a request with its images), the image model's status",
+    prefixes: ["image_"], names: ["media_log", "media_status", "media_delete"],
   },
   {
     id: "costs", label: "Costs: where the money goes — spend of a period by agent, mission, mission group (lead / site prefix), playbook, phase, engine, model, computer; subscriptions (estimated list price, not billed) and compute estimates apart; external costs (list, report one: an API call, a lookup); the monthly and mission budgets with alert thresholds; compute rates",

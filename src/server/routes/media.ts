@@ -5,6 +5,7 @@
  *   POST /api/v1/media/images/edits           { image, prompt, mask?, size?, n?, model? } → the images
  *   GET  /api/v1/media/images                 the media log: ?limit&cursor&caller&callerId&status&kind
  *   GET  /api/v1/media/images/{id}            one request with its provenance and images
+ *   DELETE /api/v1/media/images/{id}          remove a request and its images (copies saved elsewhere stay)
  *   GET  /api/v1/media/images/{id}/{index}    an image's bytes (?thumb=1: the preview; ?download=1)
  *   GET  /api/v1/media/status                 what is configured (model, gateway, fallback, where the key is: never the key)
  *   GET  /api/v1/media/nodes                  missions' image nodes (generating, done, failed)
@@ -174,6 +175,17 @@ export function mediaRoutes(deps: MediaRouteDeps): OpenAPIHono {
     const e = need().store.get(id);
     if (!e) throw new MediaError(`No image request "${id}" (or no longer kept)`, 404, "NOT_FOUND");
     return c.json({ ok: true as const, data: e }, 200);
+  }));
+
+  app.openapi(createRoute({
+    method: "delete", path: "/images/{id}", tags: ["Media"], summary: "Delete an image request",
+    description: "Remove a request from the media log with its images (and previews). Copies an agent saved in its workspace, or attached elsewhere, stay. It cannot be undone.",
+    request: { params: z.object({ id: z.string().openapi({ param: { name: "id", in: "path" } }) }) },
+    responses: { 200: json(okOf(z.object({ deleted: z.string() })), "Deleted"), 404: json(errorSchema, "No such request (or no longer kept)") },
+  }), (c) => guard(c, () => {
+    const id = c.req.valid("param").id;
+    if (!need().store.remove(id)) throw new MediaError(`No image request "${id}" (or no longer kept)`, 404, "NOT_FOUND");
+    return c.json({ ok: true as const, data: { deleted: id } }, 200);
   }));
 
   app.openapi(createRoute({

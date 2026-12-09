@@ -53,6 +53,8 @@ export interface UseMediaLogReturn {
   isLoading: boolean;
   error: Error | null;
   refetch: () => Promise<void>;
+  /** Remove a request and its images (it cannot be undone), then reload the log. */
+  remove: (id: string) => Promise<void>;
 }
 
 /** The media log (newest first, filtered) and the configuration status, live. */
@@ -90,5 +92,9 @@ export function useMediaLog(o: { limit?: number; caller?: MediaCallerKind; calle
     handled.current = last.id;
     void refetch();
   }, [last, refetch]);
-  return { page, status, isLoading, error, refetch };
+  const remove = useCallback(async (id: string) => {
+    await client.deleteMediaEntry(id);
+    await refetch();
+  }, [client, refetch]);
+  return { page, status, isLoading, error, refetch, remove };
 }

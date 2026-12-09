@@ -1745,6 +1745,11 @@ export class PolpoClient {
     return this.get(`/media/images/${encodeURIComponent(id)}`);
   }
 
+  /** Remove an image request and its images from the media log (copies saved elsewhere stay). It cannot be undone. */
+  deleteMediaEntry(id: string): Promise<{ deleted: string }> {
+    return this.del(`/media/images/${encodeURIComponent(id)}`);
+  }
+
   /** The image model, its gateway, the fallback and where the key comes from (never the key). */
   getMediaStatus(): Promise<MediaStatus> {
     return this.get("/media/status");

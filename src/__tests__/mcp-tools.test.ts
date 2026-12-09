@@ -222,7 +222,7 @@ describe("the tools offered", () => {
     // computer operator control (6: computer_files, computer_file_manage, computer_screenshot, computer_input, computer_ssh, computer_terminals)
     // external agents' work (6: external_tasks, external_task_get, external_claim, external_heartbeat, external_complete, external_release)
     // a computer's sign-ins kept across a recreation (1: computer_logins)
-    expect(tools.length).toBeLessThanOrEqual(331); // + backup (5: status, configure, run, snapshots, the backup card backup_show); + polpo_outputs_status, polpo_outputs_migrate
+    expect(tools.length).toBeLessThanOrEqual(332); // + polpo_media_delete; + backup (5: status, configure, run, snapshots, the backup card backup_show); + polpo_outputs_status, polpo_outputs_migrate
   });
 
   it("config and team changes need the admin scope; reads do not", async () => {

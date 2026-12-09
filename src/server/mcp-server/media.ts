@@ -2,11 +2,11 @@
  * Media: image generation and editing (the media primitive), the media log and its status.
  *
  * Scopes: polpo_image_generate and polpo_image_edit need work (a model call that costs money);
- * polpo_media_log and polpo_media_status need read. The card (polpo_image_show, media-cards.ts)
+ * polpo_media_log and polpo_media_status need read; polpo_media_delete needs work (confirm: true). The card (polpo_image_show, media-cards.ts)
  * shows the images.
  */
 import { z } from "zod";
-import { READ, WRITE, apiError, apiGet, apiSend, dashboardLink, enc, looseObject, ok, qs, type McpDeps, type Register } from "./kit.js";
+import { DESTRUCTIVE, READ, WRITE, apiError, confirmParam, fail, apiGet, apiSend, dashboardLink, enc, looseObject, ok, qs, type McpDeps, type Register } from "./kit.js";
 
 type Image = { index: number; path: string; file?: string; url?: string; mimeType: string; bytes: number; width?: number; height?: number };
 type Result = { id: string; kind: string; model: string; usedFallback: boolean; costUsd: number; latencyMs: number; warnings: string[]; images: Image[] };
@@ -124,6 +124,28 @@ export function registerMediaTools(tool: Register, deps: McpDeps): void {
     const p = r.data as { entries: Entry[]; nextCursor?: string; total: number };
     return ok(`${p.entries.map(mediaLine).join("\n") || "No images yet (polpo_image_generate)."}${p.nextCursor ? `\n(more: cursor ${p.nextCursor})` : ""}`,
       { entries: p.entries as unknown as Record<string, unknown>[], next_cursor: p.nextCursor ?? null, total: p.total });
+  });
+
+  tool("core", "polpo_media_delete", {
+    title: "Delete an image request",
+    description: "Remove a request from the media log with its images and previews (copies an agent saved in its workspace stay). "
+      + "It cannot be undone. Needs confirm: true after the person agreed.",
+    inputSchema: {
+      id: z.string().min(1).describe("The request's id (img_…, from polpo_media_log)"),
+      confirm: confirmParam("delete the request and its images"),
+    },
+    outputSchema: { deleted: z.string() },
+    annotations: DESTRUCTIVE,
+  }, async ({ id, confirm }) => {
+    const r = await apiGet(deps, `/media/images/${enc(id)}`);
+    if (!r.ok) return apiError(r, `Reading ${id}`);
+    const e = r.data as Entry;
+    if (confirm !== true) {
+      return fail(`Deleting ${id} ("${short(e.prompt)}", ${e.assets.length} image${e.assets.length === 1 ? "" : "s"}) removes it and its images for good: ask the person, then call again with confirm: true.`);
+    }
+    const d = await apiSend(deps, "DELETE", `/media/images/${enc(id)}`);
+    if (!d.ok) return apiError(d, `Deleting ${id}`);
+    return ok(`Deleted ${id} and its images.`, { deleted: id });
   });
 
   tool("core", "polpo_media_status", {
