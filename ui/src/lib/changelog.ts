@@ -32,6 +32,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-09-chat-messaging-allowed-tools",
+    date: "2026-12-09",
+    kind: "fixed",
+    title: "Chat: invio su Telegram solo se l'agente ha i tool",
+    summary: "In chat un agente con una lista di tool non può più mandare messaggi o promemoria su altre chat Telegram, a meno che la lista non nomini send_message o schedule_check.",
+    body: [
+      "- **Prima**: in chat ogni agente aveva `send_message`, `list_chats` e i promemoria (`schedule_check`), anche se la sua lista di tool non li prevedeva.",
+      "- **Ora**: un agente con una lista di tool li ha solo se la lista nomina `send_message` o `schedule_check`; gli agenti senza lista restano come prima.",
+      "- **Nessun cambiamento per gli agenti esistenti**: alle loro liste sono stati aggiunti entrambi; per toglierli basta toglierli dalla lista.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-09-media-delete",
     date: "2026-12-09",
     kind: "new",

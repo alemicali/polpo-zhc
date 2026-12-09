@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { FileConversationCheckStore } from "../stores/file-conversation-check-store.js";
 import { FileLeaseStore } from "../stores/file-scheduling-store.js";
 import { ConversationCheckManager, isNothingToReport, MAX_ACTIVE_CHECKS_PER_SESSION, parseCheckTime } from "../core/conversation-check-manager.js";
-import { execCancelCheck, execListChats, execListChecks, execScheduleCheck, execSendMessage, type ChatAccess } from "../tools/conversation-check-tools.js";
+import { chatMessagingToolsGranted, execCancelCheck, execListChats, execListChecks, execScheduleCheck, execSendMessage, type ChatAccess } from "../tools/conversation-check-tools.js";
 import { botOrder, buildChatDirectory, chatTarget, resolveChat } from "../core/chat-directory.js";
 import { Orchestrator } from "../core/orchestrator.js";
 
@@ -362,5 +362,19 @@ describe("sending anywhere", () => {
     expect(recorded).toHaveBeenCalledWith("telegram:group:-100123", "hello");
     fake.telegramPollersByChannel.set("main", poller("main", false));
     await expect(Orchestrator.prototype.sendToChat.call(fake as any, target, "hello", "ops")).rejects.toThrow(/refused the message to Team Marketing from every bot/);
+  });
+});
+
+describe("chat messaging tools follow allowedTools", () => {
+  const sorted = (s: Set<string>) => [...s].sort();
+  it("an agent without a list gets them all; a list grants only what it names", () => {
+    expect(sorted(chatMessagingToolsGranted(undefined))).toEqual(["cancel_check", "confirm_check", "list_chats", "list_checks", "schedule_check", "send_message"]);
+    expect(sorted(chatMessagingToolsGranted(["read", "bash", "http_fetch", "image_*"]))).toEqual([]);
+    expect(sorted(chatMessagingToolsGranted([]))).toEqual([]);
+    expect(sorted(chatMessagingToolsGranted(["send_message"]))).toEqual(["list_chats", "send_message"]);
+    expect(sorted(chatMessagingToolsGranted(["SCHEDULE_CHECK"]))).toEqual(["cancel_check", "confirm_check", "list_chats", "list_checks", "schedule_check"]);
+    expect(sorted(chatMessagingToolsGranted(["*"]))).toHaveLength(6);
+    expect(sorted(chatMessagingToolsGranted(["send_*"]))).toEqual(["list_chats", "send_message"]);
+    expect(sorted(chatMessagingToolsGranted(["search_*", "send_notification"]))).toEqual([]);
   });
 });
