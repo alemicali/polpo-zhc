@@ -110,7 +110,7 @@ export interface MediaStatus {
   maxImages: number;
   retention: number;
   retentionDays: number;
-  /** experimental: a backend to try; keyless: no key (codex-cli: the Codex CLI on the server's ChatGPT subscription). */
+  /** experimental: a backend to try; keyless: no key (codex-cli: the Codex CLI on the server's ChatGPT subscription); gradio:<id>: a Gradio app of settings.media.gradio. */
   gateways: Array<{ id: string; label: string; envVar: string; docsUrl?: string; experimental?: boolean; keyless?: boolean }>;
   /** Image analysis is a chat turn with the image. */
   analysis: "chat";
@@ -124,6 +124,24 @@ export interface MediaSettings {
   maxImages?: number;
   retention?: number;
   retentionDays?: number;
+  /** Experimental image backends on Gradio apps (imageModel "gradio:<id>"). */
+  gradio?: Record<string, GradioImageBackend>;
+}
+
+/** settings.media.gradio[id]: a Gradio app that makes images (e.g. a private ComfyUI model behind a preview token). */
+export interface GradioImageBackend {
+  label?: string;
+  /** https base URL; else the vault entry's "baseUrl" field (handy when the URL changes with the machine). */
+  baseUrl?: string;
+  /** The vault entry with the token (and optionally baseUrl). */
+  credentialRef?: { owner: string; service: string };
+  credentialField?: string;
+  /** Default "x-daytona-preview-token"; "authorization" sends Bearer. */
+  tokenHeader?: string;
+  profile?: "rapid-aio";
+  submitPath?: string;
+  resultPath?: string;
+  steps?: number;
 }
 
 export interface ImageNodeState {

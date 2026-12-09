@@ -323,6 +323,20 @@ const ModelConfigSchema = z.object({
   fallbacks: z.array(z.string()).optional(),
 });
 
+
+/** settings.media.gradio[id]: an experimental image backend on a Gradio app. */
+export const GradioBackendSchema = z.object({
+  label: z.string().max(80).optional(),
+  baseUrl: z.string().regex(/^https:\/\/\S+$/, "an https URL").optional(),
+  credentialRef: z.object({ owner: z.string(), service: z.string() }).optional(),
+  credentialField: z.string().optional(),
+  tokenHeader: z.string().regex(/^[A-Za-z0-9-]{1,64}$/).optional(),
+  profile: z.enum(["rapid-aio"]).optional(),
+  submitPath: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_./-]{0,127}$/).optional(),
+  resultPath: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_./-]{0,127}$/).optional(),
+  steps: z.number().int().min(1).max(100).optional(),
+}).strict();
+
 export const UpdateSettingsSchema = z.object({
   /** Where agents' tools run: default sandbox and what lower levels may choose (null removes it). */
   sandbox: z.any().optional(),
@@ -378,6 +392,8 @@ export const UpdateSettingsSchema = z.object({
     maxImages: z.number().int().min(1).max(10).optional(),
     retention: z.number().int().min(1).max(20_000).optional(),
     retentionDays: z.number().int().min(0).max(3650).optional(),
+    /** Experimental image backends served by Gradio apps (imageModel "gradio:<id>"): the token (and baseUrl) in a vault entry. */
+    gradio: z.record(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "lowercase letters, digits, . _ -"), GradioBackendSchema).optional(),
   }).strict().nullable().optional(),
   /**
    * The decision model for decide(): "vercel-ai-gateway:typesafe-ai/jev", or { gateway, model, fallback?: model | { model,

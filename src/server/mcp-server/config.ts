@@ -401,7 +401,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       orchestrator_name: z.string().trim().max(ORCHESTRATOR_NAME_MAX_LENGTH).regex(/^[^\r\n]*$/, "a single line").nullable().optional()
         .describe("The orchestrator's display name in chats, groups, channels and its own prompt (1–40 characters); null or '' restores the default, Polpo"),
       orchestrator_model: modelSpec.optional().describe("Polpo's model: provider:model, or { primary, fallbacks }"),
-      image_model: z.string().nullable().optional().describe("The image generation model (the media primitive): gateway:provider/model, e.g. vercel-ai-gateway:openai/gpt-image-2; null removes it"),
+      image_model: z.string().nullable().optional().describe("The image generation model (the media primitive): gateway:provider/model, e.g. vercel-ai-gateway:openai/gpt-image-2, or (experimental) codex-cli:gpt-image, gradio:<id of media.gradio>; null removes it"),
       vision_model: z.string().nullable().optional().describe("The vision model for image analysis (image_analyze) when the agent's own model does not see images (harness/CLI agents, text-only models): a Polpo provider:model that takes images, e.g. amazon-bedrock:global.anthropic.claude-sonnet-5-5; null removes it (the first connected vision model is used)"),
       media: z.object({
         fallbackModel: z.string().optional().describe("Tried once when the image model fails: gateway:provider/model"),
@@ -409,7 +409,13 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
         credentialField: z.string().optional(),
         maxImages: z.number().int().min(1).max(10).optional(),
         retention: z.number().int().min(1).max(20_000).optional(), retentionDays: z.number().int().min(0).max(3650).optional(),
-      }).strict().nullable().optional().describe("Media: the image fallback model, the gateway key's vault entry, limits and the media log's retention; null: the defaults"),
+        gradio: z.record(z.string(), z.object({
+          label: z.string().optional(), baseUrl: z.string().optional().describe("https base URL of the app; else the vault entry's baseUrl field"),
+          credentialRef: z.object({ owner: z.string(), service: z.string() }).optional().describe("The vault entry with the token (and baseUrl)"),
+          credentialField: z.string().optional(), tokenHeader: z.string().optional().describe("Default x-daytona-preview-token"),
+          profile: z.enum(["rapid-aio"]).optional(), submitPath: z.string().optional(), resultPath: z.string().optional(), steps: z.number().int().optional(),
+        }).strict()).optional().describe("Experimental image backends on Gradio apps (image_model gradio:<id>), e.g. a private ComfyUI model"),
+      }).strict().nullable().optional().describe("Media: the image fallback model, the gateway key's vault entry, limits, the media log's retention and the Gradio backends; null: the defaults"),
       reasoning: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).optional().describe("How much Polpo reasons before answering"),
       egress_proxies: z.record(z.string().regex(EGRESS_PROXY_NAME, "letters, digits, - and _"), z.string().regex(EGRESS_PROXY_URL, "a proxy URL like socks5://100.101.55.7:1080"))
         .nullable().optional().describe("Named proxies for agents' browsers, e.g. { home: 'socks5://100.101.55.7:1080' }: replaces them all; null removes them"),

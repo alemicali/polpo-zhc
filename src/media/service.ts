@@ -12,6 +12,8 @@
  * - Every image is saved as an asset of the instance (.polpo/media/images/<id>/) with its provenance
  *   in the media log (store.ts); the gateway's usage and cost go to the token usage (source "image").
  *
+ * - Experimental: "gradio:<id>" makes the images with a Gradio app (settings.media.gradio[id], e.g. a private
+ *   ComfyUI model behind a preview token; gradio-image.ts), 0 USD per image.
  * - Experimental: the pseudo-gateway "codex-cli" (imageModel "codex-cli:gpt-image") makes the images with
  *   the Codex CLI on the ChatGPT subscription the server is logged in with (codex-image.ts), 0 USD per image.
  *
@@ -23,12 +25,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   GatewayError, IMAGE_EXTENSIONS, MEDIA_LIMITS, MediaError, describeGatewayKey, formatImageModel, gatewayDefinition, gatewayUrl, gatewaysWith,
-  imageEditBody, imageGenerationBody, mediaImageApiPath, normalizeMediaSettings, parseImageModel, parseImagesResponse, resolveGateway, sniffImageMime,
+  GRADIO_IMAGE_GATEWAY, CREDENTIAL_NAMES, describeVaultRef, imageEditBody, pickCredential, resolveVaultRef, imageGenerationBody, mediaImageApiPath, normalizeMediaSettings, parseImageModel, parseImagesResponse, resolveGateway, sniffImageMime,
   validateEditImageInput, validateGenerateImageInput,
   type ImageInput, type ImageModelConfig, type MediaAsset, type MediaCaller, type MediaLogEntry, type MediaSettings, type ParsedImage,
   type PolpoSettings, type ValidImageRequest, type VaultStore,
 } from "@polpo-ai/core";
 import { FileMediaLogStore } from "./store.js";
+import { DEFAULT_GRADIO_TOKEN_HEADER, GRADIO_DOCS_URL, GRADIO_IMAGE_LABEL, runGradioImage, type GradioConnection, type GradioImageRequest, type GradioImageResult } from "./gradio-image.js";
 import { CODEX_DOCS_URL, CODEX_IMAGE_GATEWAY, CODEX_IMAGE_LABEL, codexLoginStatus, runCodexImage, type CodexImageRequest, type CodexImageResult } from "./codex-image.js";
 
 export { MediaError };
@@ -99,6 +102,8 @@ export interface MediaServiceDeps {
   codexImage?: (req: CodexImageRequest) => Promise<CodexImageResult>;
   /** Whether Codex is logged in with ChatGPT (default: `codex login status`). */
   codexStatus?: () => Promise<{ ok: boolean; detail: string }>;
+  /** The experimental Gradio backend (default: gradio-image.ts over HTTPS). */
+  gradioImage?: (c: GradioConnection, req: GradioImageRequest) => Promise<GradioImageResult>;
 }
 
 const newId = () => `img_${randomBytes(9).toString("hex")}`;
@@ -165,6 +170,9 @@ export class MediaService {
       gateways: [
         ...gatewaysWith("images").map((g) => ({ id: g.id, label: g.label, envVar: g.envVar, ...(g.docsUrl ? { docsUrl: g.docsUrl } : {}) })),
         { id: CODEX_IMAGE_GATEWAY, label: CODEX_IMAGE_LABEL, envVar: "", experimental: true, keyless: true, docsUrl: CODEX_DOCS_URL },
+        ...Object.entries(ms.gradio ?? {}).map(([id, b]) => ({
+          id: `${GRADIO_IMAGE_GATEWAY}:${id}`, label: b.label ? `${b.label} (Gradio, experimental)` : `${GRADIO_IMAGE_LABEL}: ${id}`, envVar: "", experimental: true, docsUrl: GRADIO_DOCS_URL,
+        })),
       ],
       analysis: "chat" as const,
       ...(ms.fallbackModel ? { fallbackModel: ms.fallbackModel } : {}),
@@ -175,6 +183,15 @@ export class MediaService {
     if (cfg.gateway === CODEX_IMAGE_GATEWAY) {
       const st = await (this.deps.codexStatus ?? (() => codexLoginStatus({ env: this.deps.env?.() })))().catch((err: Error) => ({ ok: false, detail: err.message }));
       return { configured: true, model: formatImageModel(cfg), gateway: { id: CODEX_IMAGE_GATEWAY, label: CODEX_IMAGE_LABEL }, key: { ok: st.ok, ...(st.ok ? { source: "subscription" as const } : {}), detail: st.detail }, ...base };
+    }
+    if (cfg.gateway === GRADIO_IMAGE_GATEWAY) {
+      const label = ms.gradio?.[cfg.model]?.label ?? `${GRADIO_IMAGE_LABEL}: ${cfg.model}`;
+      let key: MediaStatus["key"];
+      try {
+        const c = await this.gradioConnection(cfg.model);
+        key = { ok: true, source: "vault", detail: `the token of ${describeVaultRef(c.backend.credentialRef)}, sent to ${new URL(c.baseUrl).host}` };
+      } catch (err) { key = { ok: false, detail: (err as Error).message }; }
+      return { configured: true, model: formatImageModel(cfg), gateway: { id: GRADIO_IMAGE_GATEWAY, label }, key, ...base };
     }
     const def = gatewayDefinition(cfg.gateway);
     let key: MediaStatus["key"];
@@ -310,6 +327,7 @@ export class MediaService {
   /** POST {gateway}/images/generations (or /images/edits with input images) with the gateway's key, to its allowed hosts only. */
   private async callGateway(model: ImageModelConfig, valid: ValidImageRequest, images: string[], mask?: string) {
     if (model.gateway === CODEX_IMAGE_GATEWAY) return this.callCodex(model, valid, images, mask);
+    if (model.gateway === GRADIO_IMAGE_GATEWAY) return this.callGradio(model, valid, images, mask);
     const g = await resolveGateway(model.gateway, model, { vault: this.deps.vault(), env: this.deps.env?.(), capability: "images" });
     const edit = images.length > 0;
     const url = gatewayUrl(g, edit ? "images/edits" : "images/generations");
@@ -354,6 +372,36 @@ export class MediaService {
       env: this.deps.env?.(), workRoot: join(this.deps.polpoDir(), "tmp"), ...(this.deps.timeoutMs ? { timeoutMs: this.deps.timeoutMs } : {}),
     })))(req);
     return { gateway: CODEX_IMAGE_GATEWAY, model: model.model, images: r.images, usage: r.usage, costUsd: 0, warnings: r.warnings };
+  }
+
+  /** settings.media.gradio[id] with its token (and base URL) from the vault. Throws MediaError 409. */
+  async gradioConnection(id: string): Promise<GradioConnection> {
+    const b = this.mediaSettings().gradio?.[id];
+    const label = b?.label ?? `${GRADIO_IMAGE_LABEL}: ${id}`;
+    const fix = `Settings → Media (${MEDIA_SETTINGS_PATH})`;
+    if (!b) throw new MediaError(`There is no Gradio backend "${id}" in settings.media.gradio. Add it in ${fix}.`, 409, "NOT_CONFIGURED");
+    if (!b.credentialRef) throw new MediaError(`${label}: choose the vault entry with its token in ${fix}.`, 409, "NOT_CONFIGURED");
+    const creds = await resolveVaultRef(this.deps.vault(), b.credentialRef);
+    if (!creds) throw new MediaError(`${label}: the vault entry ${describeVaultRef(b.credentialRef)} is missing`, 409, "NOT_CONFIGURED");
+    const token = b.credentialField ? pickCredential(creds, [b.credentialField]) : pickCredential(creds, ["token", ...CREDENTIAL_NAMES.apiKey]);
+    if (!token) throw new MediaError(`${label}: the vault entry ${describeVaultRef(b.credentialRef)} has no ${b.credentialField ? `field "${b.credentialField}"` : "token"}`, 409, "NOT_CONFIGURED");
+    const baseUrl = (b.baseUrl ?? pickCredential(creds, ["baseUrl", "url"]))?.replace(/\/+$/, "");
+    if (!baseUrl || !/^https:\/\/[^\s/]+/i.test(baseUrl)) throw new MediaError(`${label}: no https base URL (set baseUrl in the settings or a "baseUrl" field in ${describeVaultRef(b.credentialRef)})`, 409, "NOT_CONFIGURED");
+    return { id, label, baseUrl, token, tokenHeader: b.tokenHeader ?? DEFAULT_GRADIO_TOKEN_HEADER, backend: b };
+  }
+
+  /** The experimental Gradio backend: one job per image on the app (0 USD per image). */
+  private async callGradio(model: ImageModelConfig, valid: ValidImageRequest, images: string[], mask?: string) {
+    const c = await this.gradioConnection(model.model);
+    const doFetch = this.deps.fetch ?? fetch;
+    const inputs = await Promise.all(images.map(async (u) => {
+      if (u.startsWith("data:")) return u;
+      const p = await this.decode({ url: u }, doFetch, "");
+      return `data:${p.mimeType};base64,${Buffer.from(p.bytes).toString("base64")}`;
+    }));
+    const req: GradioImageRequest = { prompt: valid.prompt, n: valid.n, ...(valid.size && valid.size !== "auto" ? { size: valid.size } : {}), ...(valid.seed !== undefined ? { seed: valid.seed } : {}), images: inputs, ...(mask ? { hasMask: true } : {}) };
+    const r = await (this.deps.gradioImage ?? ((conn: GradioConnection, q: GradioImageRequest) => runGradioImage(conn, q, { fetch: doFetch, ...(this.deps.timeoutMs ? { timeoutMs: this.deps.timeoutMs } : {}) })))(c, req);
+    return { gateway: GRADIO_IMAGE_GATEWAY, model: model.model, images: r.images, usage: {} as { inputTokens?: number; outputTokens?: number }, costUsd: 0, warnings: r.warnings };
   }
 
   /** An image's bytes: base64, or (when the gateway answered with a URL) downloaded from https without credentials. */

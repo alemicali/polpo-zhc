@@ -19,7 +19,7 @@
  * several source images). Pure: no Node API, no network. The service (src/media/service.ts) calls.
  */
 import type { GatewayCredential } from "./hosted-gateways.js";
-import { normalizeVaultRef } from "./vault-ref.js";
+import { normalizeVaultRef, type VaultRef } from "./vault-ref.js";
 
 // ── Settings ─────────────────────────────────────────────────────────
 
@@ -51,6 +51,65 @@ export interface MediaSettings extends GatewayCredential {
   retention?: number;
   /** Days entries are kept (default 90; 0: no age limit). */
   retentionDays?: number;
+  /**
+   * Experimental image backends served by a Gradio app (imageModel "gradio:<id>"), e.g. a private
+   * ComfyUI model on your own GPU. The vault entry holds the token (and the base URL, when it changes
+   * with the machine).
+   */
+  gradio?: Record<string, GradioImageBackend>;
+}
+
+/** The request shapes Polpo knows for Gradio image apps. */
+export const GRADIO_IMAGE_PROFILES = ["rapid-aio"] as const;
+export type GradioImageProfile = typeof GRADIO_IMAGE_PROFILES[number];
+
+/** settings.media.gradio[id]: one Gradio app that makes images. */
+export interface GradioImageBackend {
+  label?: string;
+  /** The app's https base URL (without /gradio_api); else the vault entry's "baseUrl" field. */
+  baseUrl?: string;
+  /** The vault entry with the token ("token", "apiKey"…) and optionally "baseUrl". */
+  credentialRef?: VaultRef;
+  credentialField?: string;
+  /** The header the token goes in (default "x-daytona-preview-token"; "authorization" sends "Bearer <token>"). */
+  tokenHeader?: string;
+  /** How the request is built (default "rapid-aio": prompt, image1..3, resolution, aspect, preserve, steps, seed). */
+  profile?: GradioImageProfile;
+  /** The submit route under /gradio_api/call/ (default "v2/generate"). */
+  submitPath?: string;
+  /** The result route under /gradio_api/call/, the event id appended (default "generate"). */
+  resultPath?: string;
+  /** Inference steps (rapid-aio: 4..8, default 8). */
+  steps?: number;
+}
+
+export const GRADIO_IMAGE_GATEWAY = "gradio";
+const GRADIO_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/;
+const ROUTE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,127}$/;
+
+/** Keep only well-formed Gradio backends (unknown keys dropped). */
+export function normalizeGradioBackends(raw: unknown): Record<string, GradioImageBackend> | undefined {
+  if (!isObj(raw)) return undefined;
+  const out: Record<string, GradioImageBackend> = {};
+  for (const [id, v] of Object.entries(raw)) {
+    if (!GRADIO_ID.test(id) || !isObj(v)) continue;
+    const b: GradioImageBackend = {};
+    if (str(v.label)) b.label = str(v.label)!.slice(0, 80);
+    const url = str(v.baseUrl);
+    if (url && /^https:\/\/[^\s/]+/i.test(url)) b.baseUrl = url.replace(/\/+$/, "");
+    const ref = normalizeVaultRef(v.credentialRef);
+    if (ref) b.credentialRef = ref;
+    if (str(v.credentialField)) b.credentialField = str(v.credentialField);
+    if (str(v.tokenHeader) && HEADER_NAME.test(str(v.tokenHeader)!)) b.tokenHeader = str(v.tokenHeader)!.toLowerCase();
+    if (str(v.profile) && (GRADIO_IMAGE_PROFILES as readonly string[]).includes(str(v.profile)!)) b.profile = str(v.profile) as GradioImageProfile;
+    if (str(v.submitPath) && ROUTE.test(str(v.submitPath)!) && !str(v.submitPath)!.includes("..")) b.submitPath = str(v.submitPath);
+    if (str(v.resultPath) && ROUTE.test(str(v.resultPath)!) && !str(v.resultPath)!.includes("..")) b.resultPath = str(v.resultPath);
+    const steps = num(v.steps);
+    if (steps !== undefined && steps >= 1 && steps <= 100) b.steps = Math.floor(steps);
+    out[id] = b;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** An image model, resolved: the gateway and its model id, the key's vault entry. */
@@ -105,6 +164,8 @@ export function normalizeMediaSettings(raw: unknown): MediaSettings | undefined 
   if (retention !== undefined && retention >= 1) out.retention = Math.min(retention, MEDIA_LIMITS.maxRetention);
   const days = int(raw.retentionDays);
   if (days !== undefined) out.retentionDays = days;
+  const gradio = normalizeGradioBackends(raw.gradio);
+  if (gradio) out.gradio = gradio;
   return Object.keys(out).length ? out : undefined;
 }
 

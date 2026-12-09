@@ -448,7 +448,7 @@ export type {
 } from "./client/decision-types.js";
 export type {
   ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
-  MediaStatus, MediaSettings, ImageNodeState, MissionImage,
+  MediaStatus, MediaSettings, GradioImageBackend, ImageNodeState, MissionImage,
 } from "./client/media-types.js";
 export type {
   BackupProvider, BackupDatabaseMode, BackupVaultRef, BackupSettings, BackupConfigPatch, BackupRunKind, BackupRun, BackupBinaryStatus, BackupCredentialStatus,
