@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-09-media-delete",
+    date: "2026-12-09",
+    kind: "new",
+    title: "Media: eliminare un'immagine",
+    summary: "Nella pagina Media ogni richiesta aperta ha il pulsante Elimina: dopo la conferma spariscono la richiesta e le sue immagini.",
+    body: [
+      "- **Con conferma**: apri una richiesta in Media, premi Delete e conferma; non si può annullare.",
+      "- **Le copie restano**: le immagini che un agente ha salvato nel suo spazio di lavoro non vengono toccate.",
+      "- **Anche da API, MCP e chat**: `DELETE /media/images/{id}`, `polpo_media_delete` (con `confirm: true`), `media_delete` nella chat di Polpo.",
+    ].join("\n"),
+    cta: { label: "Apri Media", to: "/media" },
+  },
+  {
     id: "2026-12-09-gradio-image-backend",
     date: "2026-12-09",
     kind: "new",

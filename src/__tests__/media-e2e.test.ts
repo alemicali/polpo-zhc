@@ -142,7 +142,7 @@ describe("media over MCP (on the real instance)", () => {
   test("read sees the log, the status and the card; work generates; the card carries the previews", async () => {
     const names = async (scopes: string[]) => ((await mcp(scopes).list()).tools as Array<{ name: string }>).map((t) => t.name).filter((n) => n.startsWith("polpo_image") || n.startsWith("polpo_media"));
     expect((await names(["polpo:read"])).sort()).toEqual(["polpo_image_show", "polpo_media_log", "polpo_media_status"]);
-    expect((await names(["polpo:work"])).sort()).toEqual(["polpo_image_edit", "polpo_image_generate", "polpo_image_show", "polpo_media_log", "polpo_media_status"]);
+    expect((await names(["polpo:work"])).sort()).toEqual(["polpo_image_edit", "polpo_image_generate", "polpo_image_show", "polpo_media_delete", "polpo_media_log", "polpo_media_status"]);
 
     const work = mcp(["polpo:work"]);
     const r = await work.call("polpo_image_generate", { prompt: "A fox in the snow" });
@@ -161,5 +161,18 @@ describe("media over MCP (on the real instance)", () => {
     expect(card.structuredContent).toMatchObject({ kind: "image", entry: { id, prompt: "A fox in the snow", images: [{ index: 0, src: expect.stringMatching(/^data:image\/(webp|png);base64,/) }] } });
     expect(card.content[0].text).toContain("prompt: A fox in the snow");
     expect((await read.call("polpo_image_show", {})).structuredContent.kind).toBe("media");
+
+    // delete: refused without confirm, then the request, its images and its log line are gone
+    const asked = await work.call("polpo_media_delete", { id });
+    expect(asked.isError).toBe(true);
+    expect(asked.content[0].text).toContain("confirm: true");
+    expect((await read.call("polpo_media_log", { id })).isError).toBeFalsy();
+    const gone = await work.call("polpo_media_delete", { id, confirm: true });
+    expect(gone.isError).toBeFalsy();
+    expect(gone.structuredContent).toEqual({ deleted: id });
+    expect((await app.request(`/api/v1/media/images/${id}`, { headers: { authorization: `Bearer ${KEY}` } })).status).toBe(404);
+    expect((await app.request(`/api/v1/media/images/${id}/0`, { headers: { authorization: `Bearer ${KEY}` } })).status).toBe(404);
+    expect((await read.call("polpo_media_log", {})).content[0].text).not.toContain(id);
+    expect((await app.request(`/api/v1/media/images/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${KEY}` } })).status).toBe(404);
   }, 30_000);
 });

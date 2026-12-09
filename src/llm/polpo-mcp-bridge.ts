@@ -257,6 +257,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_image_edit", name: "image_edit", group: "media" },
   { mcp: "polpo_media_log", name: "media_log", group: "media" },
   { mcp: "polpo_media_status", name: "media_status", group: "media" },
+  { mcp: "polpo_media_delete", name: "media_delete", group: "media" },
   // Backup: off-host backups of the instance (restic files, WAL-G PITR or pg_dump) — status, settings, run / verify / test, snapshots
   { mcp: "polpo_backup_status", name: "backup_status", group: "backup" },
   { mcp: "polpo_backup_configure", name: "backup_configure", group: "backup" },

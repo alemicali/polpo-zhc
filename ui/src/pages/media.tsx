@@ -4,11 +4,12 @@
  * - Try it: a prompt, a size and how many variants → the images (a real model call, logged).
  * - History: every request with its images and provenance (who asked and from where, the prompt,
  *   the model, the size, the seed, the cost); one opens with its details.
+ * - Delete: a request with its images, after a confirmation (copies saved elsewhere stay).
  * Deep link: ?image=<id> opens that request.
  */
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Download, Images, Loader2, Settings2 } from "lucide-react";
+import { AlertTriangle, Download, Images, Loader2, Settings2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useGenerateImage, useMediaLog } from "@polpo-ai/react";
 import type { MediaLogEntry } from "@polpo-ai/react";
@@ -16,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { PageHeader } from "@/components/shared/page-header";
 import { mediaCallerText } from "@/lib/media";
 import { cn } from "@/lib/utils";
@@ -80,9 +82,14 @@ function Playground({ configured, onDone }: { configured: boolean; onDone: () =>
   );
 }
 
-function Detail({ e, imageUrl }: { e: MediaLogEntry; imageUrl: (id: string, i: number, o?: { thumb?: boolean; download?: boolean }) => string }) {
+function Detail({ e, imageUrl, onDelete }: { e: MediaLogEntry; imageUrl: (id: string, i: number, o?: { thumb?: boolean; download?: boolean }) => string; onDelete: () => void }) {
   return (
     <div className="space-y-3 pt-2" data-testid="media-detail">
+      <div className="flex justify-end">
+        <Button size="sm" variant="outline" className="text-destructive" onClick={onDelete} data-testid="media-delete">
+          <Trash2 className="h-3.5 w-3.5" /> Delete
+        </Button>
+      </div>
       {e.status === "error" ? <p className="text-sm text-destructive">{e.error}</p> : <Thumbs entry={e} imageUrl={imageUrl} large />}
       <dl className="grid gap-x-4 gap-y-1 text-caption sm:grid-cols-[8rem_1fr]">
         <dt className="text-muted-foreground">Prompt</dt><dd className="whitespace-pre-wrap break-words">{e.prompt}{e.promptTruncated ? "…" : ""}</dd>
@@ -106,7 +113,9 @@ function Detail({ e, imageUrl }: { e: MediaLogEntry; imageUrl: (id: string, i: n
 
 export function MediaPage() {
   const [params, setParams] = useSearchParams();
-  const { page, status, isLoading, error, refetch } = useMediaLog({ limit: 60 });
+  const { page, status, isLoading, error, refetch, remove } = useMediaLog({ limit: 60 });
+  const [toDelete, setToDelete] = useState<MediaLogEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const { imageUrl } = useGenerateImage();
   const openId = params.get("image") ?? undefined;
   const open = (id: string | undefined) => {
@@ -146,10 +155,35 @@ export function MediaPage() {
               {e.kind === "edit" && <Badge variant="outline" className="text-micro font-normal">Edit</Badge>}
               <span className="text-caption text-muted-foreground">{mediaCallerText(e)} · {when(e.at)} · ${e.costUsd.toFixed(4)}</span>
             </button>
-            {openId === e.id && <Detail e={e} imageUrl={imageUrl} />}
+            {openId === e.id && <Detail e={e} imageUrl={imageUrl} onDelete={() => setToDelete(e)} />}
           </div>
         ))}
       </section>
+
+      <ConfirmDialog
+        open={!!toDelete}
+        onOpenChange={(o) => { if (!o && !deleting) setToDelete(null); }}
+        title="Delete this image request?"
+        description={toDelete ? (
+          <>
+            The request and its {toDelete.assets.length === 1 ? "image" : `${toDelete.assets.length} images`} are removed from the media log for good. Copies an agent saved in its workspace stay.
+            <span className="mt-2 block truncate text-foreground">{toDelete.prompt}</span>
+          </>
+        ) : ""}
+        confirmLabel="Delete"
+        destructive
+        loading={deleting}
+        onConfirm={() => {
+          if (!toDelete) return;
+          const id = toDelete.id;
+          setDeleting(true);
+          remove(id).then(() => {
+            if (openId === id) open(undefined);
+            setToDelete(null);
+            toast.success("Image request deleted");
+          }, (err: Error) => toast.error(err.message)).finally(() => setDeleting(false));
+        }}
+      />
     </PageScroll>
   );
 }

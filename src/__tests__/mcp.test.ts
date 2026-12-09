@@ -153,7 +153,7 @@ describe("Polpo MCP server", () => {
       "polpo_checks_list", "polpo_check_create", "polpo_check_update", "polpo_check_cancel", "polpo_check_delete",
       "polpo_triggers_list", "polpo_trigger_get", "polpo_trigger_deliveries", "polpo_trigger_create", "polpo_trigger_update", "polpo_trigger_delete", "polpo_trigger_test", "polpo_trigger_run_actions", "polpo_trigger_auth", "polpo_trigger_show", "polpo_computer_show",
       "polpo_decide", "polpo_decisions", "polpo_decision_resolve", "polpo_decision_show",
-      "polpo_image_generate", "polpo_image_edit", "polpo_media_log", "polpo_media_status", "polpo_image_show",
+      "polpo_image_generate", "polpo_image_edit", "polpo_media_log", "polpo_media_delete", "polpo_media_status", "polpo_image_show",
       "polpo_backup_status", "polpo_backup_configure", "polpo_backup_run", "polpo_backup_snapshots", "polpo_backup_show",
       "polpo_costs_summary", "polpo_costs_breakdown", "polpo_costs_by_provider", "polpo_costs_external", "polpo_cost_report", "polpo_costs_budget_get", "polpo_costs_budget_set", "polpo_costs_settings_update",
       "polpo_external_tasks", "polpo_external_task_get", "polpo_external_claim", "polpo_external_heartbeat", "polpo_external_complete", "polpo_external_release",

@@ -172,7 +172,11 @@ seed, the inputs (described, never their bytes), the latency, the usage, the cos
 each image's path, type, size, dimensions and sha256. The images are files of the instance's
 `.polpo` folder (the Files page shows them) and are served by `GET /api/v1/media/images/{id}/{index}`.
 An agent's tool also copies them to the path it asked for in its workspace (those copies stay when
-the log entry is pruned).
+the log entry is pruned or deleted).
+
+**Deleting** a request (`DELETE /api/v1/media/images/{id}`, the Delete button of a request on the
+Media page after a confirmation, MCP `polpo_media_delete` with `confirm: true`, Polpo's chat
+`media_delete`) removes its entry, its images and their previews for good.
 
 The gateway's usage and cost are recorded as **token usage** with source `image`, like every model
 call. Event `media:generated` on every logged request.
@@ -181,14 +185,14 @@ call. Event `media:generated` on every logged request.
 
 - **REST**: `POST /api/v1/media/images` (generate), `POST /api/v1/media/images/edits`,
   `GET /api/v1/media/images` (the log: `limit`, `cursor`, `caller`, `callerId`, `status`, `kind`),
-  `GET /api/v1/media/images/{id}`, `GET /api/v1/media/images/{id}/{index}` (`?thumb=1`, `?download=1`),
+  `GET /api/v1/media/images/{id}`, `DELETE /api/v1/media/images/{id}`, `GET /api/v1/media/images/{id}/{index}` (`?thumb=1`, `?download=1`),
   `GET /api/v1/media/status`, `GET /api/v1/media/nodes`. Errors: 400 invalid (with `details`), 409 not
   configured (or the key is missing), 429 the gateway's rate limit, 502 the model failed, 504 too slow
   (180 s). Image requests are rate limited (30 a minute).
-- **MCP**: `polpo_image_generate`, `polpo_image_edit` (work scope), `polpo_media_log`,
+- **MCP**: `polpo_image_generate`, `polpo_image_edit`, `polpo_media_delete` (work scope; delete needs `confirm: true`), `polpo_media_log`,
   `polpo_media_status` (read) and the **media card** `polpo_image_show` (an MCP App: the previews as
   `data:` images inside the card, prompt, model, cost, who asked; or the latest requests).
-- **Polpo's chat**: `image_generate`, `image_edit`, `media_log`, `media_status` (the *media* tool group).
+- **Polpo's chat**: `image_generate`, `image_edit`, `media_log`, `media_status`, `media_delete` (the *media* tool group).
 - **Agents**: `image_generate` and `image_edit`, given with their name (or `image_*`) in `allowedTools`:
   - `image_generate { prompt, path, size?, n?, seed?, model?, reference_images? }` — the old parameters
     still work; `model` takes `gateway:provider/model`; the old fal.ai ids (`fal-ai/flux/dev`…) are no

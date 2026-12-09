@@ -59,6 +59,19 @@ export class FileMediaLogStore {
     return isMediaId(id) && existsSync(this.entryFile(id)) ? readJson<MediaLogEntry>(this.entryFile(id)) : undefined;
   }
 
+  /** Remove one request with its images (copies agents saved in their workspace stay); false when there is none. */
+  remove(id: string): boolean {
+    if (!isMediaId(id)) return false;
+    const all = this.index();
+    const kept = all.filter((d) => d.id !== id);
+    const existed = kept.length !== all.length || existsSync(this.entryFile(id));
+    if (!existed) return false;
+    rmSync(this.entryFile(id), { force: true });
+    rmSync(this.imagesDir(id), { recursive: true, force: true });
+    writeJson(this.indexFile(), { version: 1, entries: kept });
+    return true;
+  }
+
   /** Newest first, filtered; the cursor is an offset. */
   list(o: { limit?: number; cursor?: string; caller?: string; callerId?: string; status?: "ok" | "error"; kind?: "generate" | "edit" } = {}): MediaLogPage {
     const all = this.index().filter((d) => (!o.caller || d.caller.kind === o.caller) && (!o.callerId || d.caller.id === o.callerId)

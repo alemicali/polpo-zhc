@@ -30,7 +30,8 @@ vi.mock("@polpo-ai/react", async () => {
         edit: async () => state.result, result, isGenerating: false, error: null, reset: () => setResult(null), imageUrl,
       };
     },
-    useMediaLog: () => ({ page: { entries: state.entries, total: state.entries.length }, status: state.status, isLoading: false, error: null, refetch: async () => {} }),
+    useMediaLog: () => ({ page: { entries: state.entries, total: state.entries.length }, status: state.status, isLoading: false, error: null, refetch: async () => {},
+      remove: async (id: string) => { state.calls.push({ fn: "remove", args: [id] }); state.entries = state.entries.filter((e) => e.id !== id); } }),
   };
 });
 
@@ -124,6 +125,21 @@ describe("the Media page", () => {
     expect(detail.textContent).toContain("Seed7");
     expect(detail.textContent).toContain(".polpo/media/images/img_bbbbbb222222/0.png");
     expect(detail.querySelector('a[href$="?download=1"]')).toBeTruthy();
+  });
+
+  test("delete: a confirmation first, Cancel keeps it, Delete removes the request", async () => {
+    await render();
+    await click($('[data-entry="img_bbbbbb222222"] button')!);
+    await click($('[data-testid="media-delete"]')!);
+    expect(document.body.textContent).toContain("Delete this image request?");
+    expect(document.body.textContent).toContain("A fox in the snow");
+    expect(state.calls.some((c) => c.fn === "remove")).toBe(false);
+    await click(buttons("Cancel")[0]!);
+    expect(document.body.textContent).not.toContain("Delete this image request?");
+    expect(state.calls.some((c) => c.fn === "remove")).toBe(false);
+    await click($('[data-testid="media-delete"]')!);
+    await click(buttons("Delete").at(-1)!);
+    expect(state.calls.find((c) => c.fn === "remove")!.args[0]).toBe("img_bbbbbb222222");
   });
 
   test("not configured: the playground points to Settings", async () => {
