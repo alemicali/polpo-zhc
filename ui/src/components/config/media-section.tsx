@@ -41,7 +41,7 @@ export function MediaSection() {
   if (!form || !status) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
   const set = (patch: Partial<MediaForm>) => setForm({ ...form, ...patch });
   // the saved Gradio apps come with the status; ones added in the form are offered too
-  const gradioOptions = Object.entries(form.gradio).map(([id, b]) => ({ id: `${GRADIO_IMAGE_GATEWAY}:${id}`, label: b.label ? `${b.label} (Gradio, experimental)` : `Gradio app: ${id} (experimental)`, envVar: "", experimental: true }));
+  const gradioOptions: MediaStatus["gateways"] = Object.entries(form.gradio).map(([id, b]) => ({ id: `${GRADIO_IMAGE_GATEWAY}:${id}`, label: b.label ? `${b.label} (Gradio, experimental)` : `Gradio app: ${id} (experimental)`, envVar: "", experimental: true }));
   const gateways = [...status.gateways.filter((g) => !isGradioGateway(g.id)), ...gradioOptions];
   const gateway = gateways.find((g) => g.id === form.gateway) ?? gateways[0];
   const gradio = isGradioGateway(form.gateway);
