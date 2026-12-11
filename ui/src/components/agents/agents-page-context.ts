@@ -9,7 +9,7 @@ import type { AgentConfig, AgentProcess, Team } from "@polpo-ai/react";
 
 // ── View types ──
 
-export type ViewMode = "list" | "chart" | "office" | "map";
+export type ViewMode = "list" | "chart";
 
 // ── Context interface ──
 

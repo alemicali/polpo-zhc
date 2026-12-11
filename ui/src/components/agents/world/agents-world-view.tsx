@@ -1,5 +1,5 @@
 /**
- * The Agents page's 3D views — "Office" (every agent at its desk, by team) and "Activity map" (the
+ * The 3D View page (/3d) — "Office" (every agent at its desk, by team) and "Activity map" (the
  * whole instance as one world, built from what it has: computers, the task board of the chosen
  * period, missions, data sources, connectors, approvals, deliveries, costs) — driven by the live
  * events and navigable: search, click to zoom and read, pick a task or one of its executions to see

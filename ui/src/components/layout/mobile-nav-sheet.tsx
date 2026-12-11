@@ -35,6 +35,7 @@ import {
   BrainCircuit,
   Radio,
   MessagesSquare,
+  Globe2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -64,6 +65,7 @@ const NAV_GROUPS: { title: string; items: { to: string; icon: typeof LayoutDashb
       { to: "/tasks", icon: ListChecks, label: "Tasks" },
       { to: "/missions", icon: Target, label: "Missions" },
       { to: "/agents", icon: Bot, label: "Agents" },
+      { to: "/3d", icon: Globe2, label: "3D View" },
       { to: "/benchmarks", icon: Gauge, label: "Benchmarks" },
       { to: "/playground", icon: Columns3, label: "Playground" },
       { to: "/connectors", icon: Plug, label: "Connectors" },

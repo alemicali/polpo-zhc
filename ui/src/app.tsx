@@ -14,6 +14,7 @@ const TaskDetailPage = lazy(() => import("@/pages/task-detail").then(m => ({ def
 const MissionsPage = lazy(() => import("@/pages/missions").then(m => ({ default: m.MissionsPage })));
 const MissionDetailPage = lazy(() => import("@/pages/mission-detail").then(m => ({ default: m.MissionDetailPage })));
 const AgentsPage = lazy(() => import("@/pages/agents").then(m => ({ default: m.AgentsPage })));
+const WorldPage = lazy(() => import("@/pages/world").then(m => ({ default: m.WorldPage })));
 const ConnectorsPage = lazy(() => import("@/pages/connectors").then(m => ({ default: m.ConnectorsPage })));
 const ComputersPage = lazy(() => import("@/pages/computers").then(m => ({ default: m.ComputersPage })));
 const ComputerDetailPage = lazy(() => import("@/pages/computer-detail").then(m => ({ default: m.ComputerDetailPage })));
@@ -205,6 +206,7 @@ export function App() {
           <Route path="missions" element={<Suspense fallback={<PageLoader />}><MissionsPage /></Suspense>} />
           <Route path="missions/:missionId" element={<Suspense fallback={<PageLoader />}><MissionDetailPage /></Suspense>} />
           <Route path="agents" element={<Suspense fallback={<PageLoader />}><AgentsPage /></Suspense>} />
+          <Route path="3d" element={<Suspense fallback={<PageLoader />}><WorldPage /></Suspense>} />
           <Route path="agents/:name" element={<Suspense fallback={<PageLoader />}><AgentDetailPage /></Suspense>} />
           <Route path="connectors" element={<Suspense fallback={<PageLoader />}><ConnectorsPage /></Suspense>} />
           <Route path="computers" element={<Suspense fallback={<PageLoader />}><ComputersPage /></Suspense>} />

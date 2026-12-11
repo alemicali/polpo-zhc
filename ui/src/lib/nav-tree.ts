@@ -63,6 +63,7 @@ import {
   Gavel,
   Cpu,
   DatabaseBackup,
+  Globe2,
 } from "lucide-react";
 
 /** A count shown next to an entry (filled in by the sidebar). */
@@ -135,6 +136,7 @@ export const DRILL_IN_NAV: NavNode[] = [
   {
     kind: "group", id: "team", label: "Team", icon: UsersRound, children: [
       link("agents", "Agents", Bot, "/agents"),
+      link("3d", "3D View", Globe2, "/3d"),
       link("benchmarks", "Benchmarks", Gauge, "/benchmarks"),
       link("playground", "Playground", Columns3, "/playground"),
       link("agent-talk", "Agent conversations", MessagesSquare, "/agent-talk"),
