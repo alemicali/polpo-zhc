@@ -7,7 +7,10 @@
  * - the missions: a tower each, a floor per task, lit as its tasks finish;
  * - the data sources: a building each, as tall as its data is heavy;
  * - the connectors: a pylon each, lit while an agent uses it;
- * - the approvals waiting for a person: a pile of papers.
+ * - the approvals waiting for a person: a pile of papers;
+ * - the files: a stack of folders per root (the workspace, .polpo, storage volumes), as tall as it is heavy;
+ * - the skills: a bookshelf, a book each, thicker the more agents use it;
+ * - the automations: a clock per schedule, a hook per trigger, lit when they fire.
  * The places stand on the front arc of the disc, facing the viewer; only the ones the instance has
  * are built (the task board always is).
  */
@@ -15,6 +18,8 @@ import * as THREE from "three";
 import type { SceneTheme, SceneToken, Rgb } from "./scene-theme";
 import { mixRgb } from "./scene-theme";
 import { Paint, col, disposeObject, fit, rr, tag, type WorldPick } from "./kit";
+
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 export type ColumnKey = "queue" | "running" | "review" | "done" | "failed";
 
@@ -34,6 +39,9 @@ export interface MapTask { id: string; title: string; status: string; agent: str
 export interface MapMission { id: string; name: string; status: string; tasks: ReadonlyArray<{ status: string }> }
 export interface MapData { id: string; name: string; kind: string; sizeBytes?: number; tables?: number }
 export interface MapConnector { id: string; name: string; enabled: boolean }
+export interface MapFileRoot { id: string; name: string; files?: number; size?: number; volume: boolean }
+export interface MapSkill { name: string; agents: number }
+export interface MapAutomation { kind: "schedule" | "trigger"; id: string; name: string; enabled: boolean; failed: boolean }
 
 export interface PlacesInput {
   tasks: MapTask[];
@@ -42,20 +50,24 @@ export interface PlacesInput {
   connectors: MapConnector[];
   /** Approvals waiting for a person. */
   approvals: number;
+  files: MapFileRoot[];
+  skills: MapSkill[];
+  automations: MapAutomation[];
   /** The period the board shows ("last 24 hours"). */
   period: string;
 }
 
-export type PlaceKey = "tasks" | "missions" | "data" | "connectors" | "approvals";
+export type PlaceKey = "tasks" | "missions" | "data" | "connectors" | "approvals" | "files" | "skills" | "automations";
 
 export const PLACE_TITLE: Record<PlaceKey, string> = {
   tasks: "Tasks", missions: "Missions", data: "Data", connectors: "Connectors", approvals: "Approvals",
+  files: "Files", skills: "Skills", automations: "Automations",
 };
 
 /** Most of each thing drawn (the rest is in the panels and the search). */
-export const PLACE_MAX = { missions: 6, data: 6, connectors: 8, perColumn: 36 } as const;
+export const PLACE_MAX = { missions: 6, data: 6, connectors: 8, perColumn: 36, files: 6, skills: 48, automations: 10 } as const;
 
-export function emptyPlaces(): PlacesInput { return { tasks: [], missions: [], data: [], connectors: [], approvals: 0, period: "" }; }
+export function emptyPlaces(): PlacesInput { return { tasks: [], missions: [], data: [], connectors: [], approvals: 0, files: [], skills: [], automations: [], period: "" }; }
 
 export function formatBytes(n: number | undefined): string {
   if (n === undefined) return "—";
@@ -73,6 +85,9 @@ function widths(input: PlacesInput): Array<{ key: PlaceKey; w: number }> {
   out.push({ key: "approvals", w: 4.2 });
   const nd = Math.min(PLACE_MAX.data, input.data.length); if (nd) out.push({ key: "data", w: nd * 2.6 + 1.6 });
   const nc = Math.min(PLACE_MAX.connectors, input.connectors.length); if (nc) out.push({ key: "connectors", w: nc * 1.9 + 1.6 });
+  const nf = Math.min(PLACE_MAX.files, input.files.length); if (nf) out.push({ key: "files", w: nf * 2.4 + 1.6 });
+  if (input.skills.length) out.push({ key: "skills", w: 6.2 });
+  const na = Math.min(PLACE_MAX.automations, input.automations.length); if (na) out.push({ key: "automations", w: na * 1.7 + 1.6 });
   return out;
 }
 
@@ -89,7 +104,7 @@ export function placesRadius(input: PlacesInput): number {
 }
 
 interface Spot { key: PlaceKey; g: THREE.Group; pos: THREE.Vector3; w: number; h: number; card: THREE.Sprite | null }
-interface Item { kind: "mission" | "data" | "connector" | "approvals"; id: string; g: THREE.Group; pos: THREE.Vector3; h: number; hold: number; k: number; glow?: THREE.MeshStandardMaterial }
+interface Item { kind: "mission" | "data" | "connector" | "approvals" | "files" | "schedule" | "trigger"; id: string; g: THREE.Group; pos: THREE.Vector3; h: number; hold: number; k: number; glow?: THREE.MeshStandardMaterial }
 
 /** One tile on the board. */
 interface Tile { id: string; i: number; cur: THREE.Vector3; tgt: THREE.Vector3; rgb: Rgb; running: boolean; moving: boolean }
@@ -140,7 +155,10 @@ export class Places {
     const mi = i.missions.slice(0, PLACE_MAX.missions).map((m) => `${m.id}:${m.name}:${m.tasks.map((t) => t.status[0]).join("")}`).join(",");
     const da = i.data.slice(0, PLACE_MAX.data).map((d) => `${d.id}:${d.name}:${d.sizeBytes ?? "?"}:${d.tables ?? "?"}`).join(",");
     const co = i.connectors.slice(0, PLACE_MAX.connectors).map((c) => `${c.id}:${c.enabled ? 1 : 0}`).join(",");
-    return `${this.R}|${mi}|${da}|${co}|${Math.min(12, i.approvals)}|${i.period}`;
+    const fi = i.files.slice(0, PLACE_MAX.files).map((f) => `${f.id}:${f.name}:${f.size ?? "?"}`).join(",");
+    const sk = i.skills.slice(0, PLACE_MAX.skills).map((k) => `${k.name}:${k.agents}`).join(",");
+    const au = i.automations.slice(0, PLACE_MAX.automations).map((a) => `${a.kind}:${a.id}:${a.enabled ? 1 : 0}:${a.failed ? 1 : 0}`).join(",");
+    return `${this.R}|${mi}|${da}|${co}|${Math.min(12, i.approvals)}|${i.period}|${fi}|${sk}|${au}`;
   }
 
   /** Build (or rebuild) on a disc of radius R. */
@@ -168,6 +186,9 @@ export class Places {
       else if (key === "missions") this.buildMissions(g, w);
       else if (key === "data") this.buildData(g, w);
       else if (key === "connectors") this.buildConnectors(g, w);
+      else if (key === "files") this.buildFiles(g);
+      else if (key === "skills") this.buildSkills(g);
+      else if (key === "automations") this.buildAutomations(g);
       else this.buildApprovals(g);
       this.setCard(spot);
     }
@@ -201,8 +222,12 @@ export class Places {
       : spot.key === "missions" ? `${i.missions.length} active`
       : spot.key === "data" ? `${i.data.length} source${i.data.length === 1 ? "" : "s"} · ${formatBytes(i.data.reduce((s, d) => s + (d.sizeBytes ?? 0), 0))}`
       : spot.key === "connectors" ? `${i.connectors.filter((c) => c.enabled).length} on of ${i.connectors.length}`
+      : spot.key === "files" ? `${i.files.reduce((s, f) => s + (f.files ?? 0), 0).toLocaleString("en-US")} files · ${formatBytes(i.files.reduce((s, f) => s + (f.size ?? 0), 0))}`
+      : spot.key === "skills" ? `${i.skills.length} · ${i.skills.filter((k) => k.agents > 0).length} in use`
+      : spot.key === "automations" ? [plural(i.automations.filter((a) => a.kind === "schedule").length, "schedule"), plural(i.automations.filter((a) => a.kind === "trigger").length, "trigger")].join(" · ")
       : i.approvals ? `${i.approvals} waiting for you` : "nothing waiting";
-    const token: SceneToken = spot.key === "approvals" ? (i.approvals ? "destructive" : "muted-foreground") : spot.key === "data" ? "info" : spot.key === "connectors" ? "chart-2" : "primary";
+    const token: SceneToken = spot.key === "approvals" ? (i.approvals ? "destructive" : "muted-foreground") : spot.key === "data" ? "info" : spot.key === "connectors" ? "chart-2"
+      : spot.key === "files" ? "chart-3" : spot.key === "skills" ? "chart-5" : spot.key === "automations" ? "chart-1" : "primary";
     spot.card = this.paint.card(PLACE_TITLE[spot.key], sub, this.css(token), 1.2);
     spot.card.position.set(0, spot.h + 1.3, 0); spot.g.add(spot.card); tag(spot.card, "place", spot.key);
   }
@@ -389,15 +414,87 @@ export class Places {
     this.items.set("approvals:", { kind: "approvals", id: "", g: pile, pos: g.localToWorld(new THREE.Vector3(0, 0, 0)), h: 1.2 + n * 0.06, hold: 0, k: 0 });
   }
 
+  private buildFiles(g: THREE.Group): void {
+    const list = this.input.files.slice(0, PLACE_MAX.files);
+    const xs = this.row(list.length, 2.4);
+    const c = this.tok("chart-3");
+    let tallest = 2;
+    const geo = new THREE.BoxGeometry(1.5, 1, 1.1);
+    list.forEach((f, i) => {
+      const t = new THREE.Group(); t.position.set(xs[i], 0, 0); g.add(t); tag(t, "files", f.id);
+      // a folder per order of magnitude of its weight: 1 under 1 MB, up to 8 from 100 GB
+      const known = f.size !== undefined;
+      const n = known ? Math.max(1, Math.min(8, Math.round(Math.log10(Math.max(1, f.size! / 1e5))) + 1)) : 1;
+      let glow: THREE.MeshStandardMaterial | undefined;
+      for (let k = 0; k < n; k++) {
+        const mat = this.mat(mixRgb(c, this.tok("card"), f.volume ? 0.45 : k % 2 ? 0.3 : 0.15), { emissive: col(c), emissiveIntensity: 0.02 });
+        if (k === n - 1) glow = mat;
+        const box = new THREE.Mesh(geo, mat); box.scale.y = 0.42; box.position.set(Math.sin(k * 2.3) * 0.06, 0.23 + k * 0.46, Math.cos(k * 1.7) * 0.05); box.rotation.y = Math.sin(k * 3.1) * 0.08; box.castShadow = true; t.add(box);
+      }
+      const h = 0.25 + n * 0.46;
+      const lab = this.paint.card(f.name, known ? `${(f.files ?? 0).toLocaleString("en-US")} files · ${formatBytes(f.size)}` : f.volume ? "storage volume" : "counting…", this.css("chart-3"), 0.7);
+      lab.position.y = h + 0.75; t.add(lab);
+      tallest = Math.max(tallest, h + 1.1);
+      this.items.set(`files:${f.id}`, { kind: "files", id: f.id, g: t, pos: g.localToWorld(new THREE.Vector3(xs[i], 0, 0)), h, hold: 0, k: 0, glow });
+    });
+    const spot = this.spots.get("files"); if (spot) spot.h = tallest;
+  }
+
+  private buildSkills(g: THREE.Group): void {
+    const list = [...this.input.skills].sort((a, b) => b.agents - a.agents || a.name.localeCompare(b.name)).slice(0, PLACE_MAX.skills);
+    const W = 5.4, shelves = 3, perShelf = Math.ceil(PLACE_MAX.skills / shelves);
+    const wood = this.mat(this.surface(0.18));
+    for (let k = 0; k <= shelves; k++) { const b = new THREE.Mesh(new THREE.BoxGeometry(W, 0.08, 0.7), wood); b.position.set(0, 0.2 + k * 0.85, 0); b.castShadow = true; b.receiveShadow = true; g.add(b); tag(b, "place", "skills"); }
+    for (const x of [-W / 2, W / 2]) { const sd = new THREE.Mesh(new THREE.BoxGeometry(0.08, shelves * 0.85 + 0.1, 0.7), wood); sd.position.set(x, 0.2 + (shelves * 0.85) / 2, 0); sd.castShadow = true; g.add(sd); tag(sd, "place", "skills"); }
+    const hues: SceneToken[] = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "primary", "info"];
+    list.forEach((sk, i) => {
+      const shelf = Math.floor(i / perShelf), j = i % perShelf;
+      const thick = 0.07 + Math.min(4, sk.agents) * 0.012;
+      const tall = 0.5 + ((i * 37) % 5) * 0.05;
+      const tint = sk.agents ? this.tok(hues[i % hues.length]) : this.surface(0.3);
+      const book = new THREE.Mesh(new THREE.BoxGeometry(thick, tall, 0.5), this.mat(mixRgb(tint, this.tok("card"), sk.agents ? 0.15 : 0.4)));
+      book.position.set(-W / 2 + 0.2 + j * 0.105, 0.24 + shelf * 0.85 + tall / 2, 0.02); book.rotation.z = j % 7 === 6 ? 0.12 : 0;
+      book.castShadow = true; g.add(book); tag(book, "place", "skills");
+    });
+    const spot = this.spots.get("skills"); if (spot) spot.h = shelves * 0.85 + 0.6;
+  }
+
+  private buildAutomations(g: THREE.Group): void {
+    const list = this.input.automations.slice(0, PLACE_MAX.automations);
+    const xs = this.row(list.length, 1.7);
+    list.forEach((a, i) => {
+      const t = new THREE.Group(); t.position.set(xs[i], 0, 0); g.add(t); tag(t, a.kind, a.id);
+      const tok: SceneToken = a.failed ? "destructive" : a.enabled ? "chart-1" : "muted-foreground";
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.6, 12), this.mat(this.surface(0.25))); post.position.y = 0.8; post.castShadow = true; t.add(post);
+      const glow = this.mat(a.enabled ? this.tok(tok) : this.surface(0.22), { emissive: col(this.tok(tok)), emissiveIntensity: a.enabled ? 0.1 : 0 });
+      if (a.kind === "schedule") {
+        // a clock: face, rim and two hands
+        const face = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.08, 36).rotateX(Math.PI / 2), this.mat(this.tok("card"))); face.position.y = 2.05; t.add(face);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.06, 10, 36), glow); rim.position.y = 2.05; t.add(rim);
+        const hand = this.mat(this.tok("foreground"));
+        const h1 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.38, 0.03), hand); h1.geometry.translate(0, 0.17, 0); h1.position.set(0, 2.05, 0.06); h1.rotation.z = -0.9 - i; t.add(h1);
+        const h2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.26, 0.03), hand); h2.geometry.translate(0, 0.11, 0); h2.position.set(0, 2.05, 0.07); h2.rotation.z = 1.2 + i * 0.7; t.add(h2);
+        h1.userData.spin = 1;
+      } else {
+        // a hook: an open ring on the post
+        const hook = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.08, 10, 30, Math.PI * 1.5), glow); hook.position.y = 2.0; hook.rotation.z = Math.PI * 0.75; hook.castShadow = true; t.add(hook);
+      }
+      const lab = this.paint.pill(a.name.length > 18 ? a.name.slice(0, 17) + "…" : a.name, this.css(tok), 0.34);
+      lab.position.y = 2.95; t.add(lab);
+      this.items.set(`${a.kind}:${a.id}`, { kind: a.kind, id: a.id, g: t, pos: g.localToWorld(new THREE.Vector3(xs[i], 0, 0)), h: 2.6, hold: 0, k: 0, glow });
+    });
+    const spot = this.spots.get("automations"); if (spot) spot.h = 3;
+  }
+
   // ── what the live events do ──
 
   /** An agent used a data source / a connector / asked for approval: light it; returns where a beam should land. */
-  ping(kind: "data" | "connector" | "approvals", id?: string): THREE.Vector3 | null {
+  ping(kind: "data" | "connector" | "approvals" | "files" | "schedule" | "trigger" | "skills", id?: string): THREE.Vector3 | null {
     let it: Item | undefined;
     if (kind === "approvals") it = this.items.get("approvals:");
     else if (id) it = this.items.get(`${kind}:${id}`);
     else it = [...this.items.values()].find((x) => x.kind === kind);
-    if (!it) { const s = this.spots.get(kind === "approvals" ? "approvals" : kind === "data" ? "data" : "connectors"); return s ? s.pos.clone().setY(s.h) : null; }
+    if (!it) { const s = this.spots.get(kind === "approvals" ? "approvals" : kind === "data" ? "data" : kind === "files" ? "files" : kind === "skills" ? "skills" : kind === "connector" ? "connectors" : "automations"); return s ? s.pos.clone().setY(s.h) : null; }
     it.hold = 1.8;
     return it.pos.clone().setY(it.h + 0.2);
   }
@@ -412,8 +509,8 @@ export class Places {
   anchorOf(p: WorldPick): { p: THREE.Vector3; r: number; h: number } | null {
     if (p.kind === "place") { const s = this.spots.get(p.id as PlaceKey); return s ? { p: s.pos.clone(), r: s.w / 2, h: s.h + 2 } : null; }
     if (p.kind === "task") { const w = this.tileWorld(p.id); return w ? { p: new THREE.Vector3(w.x, 0, w.z), r: 0.55, h: w.y + 0.2 } : null; }
-    if (p.kind === "mission" || p.kind === "data" || p.kind === "connector") {
-      const it = this.items.get(`${p.kind}:${p.id}`); return it ? { p: it.pos.clone(), r: p.kind === "connector" ? 0.8 : 1.2, h: it.h + 0.4 } : null;
+    if (p.kind === "mission" || p.kind === "data" || p.kind === "connector" || p.kind === "files" || p.kind === "schedule" || p.kind === "trigger") {
+      const it = this.items.get(`${p.kind}:${p.id}`); return it ? { p: it.pos.clone(), r: p.kind === "connector" || p.kind === "schedule" || p.kind === "trigger" ? 0.8 : 1.2, h: it.h + 0.4 } : null;
     }
     return null;
   }
@@ -429,6 +526,7 @@ export class Places {
     for (const it of this.items.values()) {
       it.hold = Math.max(0, it.hold - dt); it.k += ((it.hold > 0 ? 1 : 0) - it.k) * Math.min(1, dt * 4);
       if (it.glow) it.glow.emissiveIntensity = (it.kind === "mission" ? 0.3 + Math.sin(t * 3) * 0.12 : 0.08) + it.k * 0.9;
+      if (it.kind === "schedule") for (const ch of it.g.children) if (ch.userData.spin) ch.rotation.z -= dt * (0.4 + it.k * 6);
       if (it.kind === "connector" && it.k > 0.01) it.g.position.y = Math.sin(t * 12) * 0.03 * it.k;
     }
     if (this.paper && this.input.approvals) this.paper.g.rotation.y = Math.sin(t * 1.5) * 0.05;

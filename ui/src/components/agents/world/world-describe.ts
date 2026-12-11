@@ -3,12 +3,43 @@
  * uses, and the one-line tooltip.
  */
 import { useEffect, useState } from "react";
-import { usePolpo, type AgentConfig, type ApprovalRequest, type Connector, type Mission, type Task, type TaskRunContext } from "@polpo-ai/react";
+import { usePolpo, type AgentConfig, type ApprovalRequest, type Connector, type Mission, type ScheduleEntry, type SkillWithAssignment, type Task, type TaskRunContext, type Trigger } from "@polpo-ai/react";
+import { apiUrl, config } from "@/lib/config";
 import { STATUS_LABELS, kindLabel, type Computer } from "@/lib/computers-api";
 import type { DataSource, DataSourceStats } from "@/hooks/use-data";
 import type { WorldPick } from "./kit";
 import { PLACE_TITLE, TASK_COLUMNS, columnOf, formatBytes, type PlaceKey } from "./places";
 import type { Pace, RunView, StepRow, WorldSnapshot } from "./world-model";
+
+/** A root of the Files page: the workspace, .polpo, a storage volume. */
+export interface FileRoot {
+  id: string; name: string; path: string; absolutePath?: string; description?: string;
+  totalFiles?: number; totalSize?: number; kind?: string; volumeKind?: string; browsable?: boolean;
+}
+
+/** The Files page's roots with their weight (refreshed every few minutes: counting is not free). */
+export function useFileRoots(enabled: boolean): FileRoot[] {
+  const [roots, setRoots] = useState<FileRoot[]>([]);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    const load = () => {
+      const headers = new Headers();
+      if (config.apiKey) headers.set("authorization", `Bearer ${config.apiKey}`);
+      fetch(apiUrl("/api/v1/files/roots"), { headers, credentials: "include" })
+        .then((r) => r.json())
+        .then((j: { ok?: boolean; data?: { roots?: FileRoot[] } }) => { if (live && j.ok) setRoots(j.data?.roots ?? []); })
+        .catch(() => {});
+    };
+    load();
+    const t = window.setInterval(load, 5 * 60_000);
+    return () => { live = false; window.clearInterval(t); };
+  }, [enabled]);
+  return roots;
+}
+
+/** What a schedule runs: its mission's name. */
+export const scheduleName = (ctx: Pick<WorldCtx, "missions">, s: ScheduleEntry) => ctx.missions.find((m) => m.id === s.missionId)?.name ?? s.missionId;
 
 export interface CostColumn { label: string; value: string; sub: string }
 
@@ -32,6 +63,10 @@ export interface WorldCtx {
   data: Array<DataSource & { stats?: DataSourceStats }>;
   connectors: Connector[];
   approvals: ApprovalRequest[];
+  files: FileRoot[];
+  skills: SkillWithAssignment[];
+  schedules: ScheduleEntry[];
+  triggers: Trigger[];
   /** "last 24 hours" … */
   period: string;
 }
@@ -52,7 +87,7 @@ export function duration(ms: number): string {
   return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, w: string, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
 export const allRuns = (ctx: WorldCtx) => [...ctx.snap.runs, ...ctx.snap.recent];
 export const runsOf = (ctx: WorldCtx, agent: string) => ctx.snap.runs.filter((r) => r.agent === agent);
 export const teamOf = (ctx: WorldCtx, agent: string) => ctx.teams.find((t) => t.agents.some((a) => a.name === agent))?.name;
@@ -130,10 +165,24 @@ export function describePick(ctx: WorldCtx, p: WorldPick): { title: string; sub:
       const n = connectorRows(ctx, c.id).reduce((s, r) => s + r.count, 0);
       return { title: c.name, sub: `${c.enabled ? "on" : "off"}${n ? ` · ${plural(n, "call")} in this session` : ""}` };
     }
+    case "files": {
+      const r = ctx.files.find((x) => x.id === p.id); if (!r) return null;
+      return { title: r.name, sub: r.totalSize !== undefined ? `${plural(r.totalFiles ?? 0, "file")} · ${formatBytes(r.totalSize)}` : r.description ?? "files" };
+    }
+    case "schedule": {
+      const sc = ctx.schedules.find((x) => x.id === p.id); if (!sc) return null;
+      return { title: scheduleName(ctx, sc), sub: `${sc.expression}${sc.enabled ? "" : " · paused"}${sc.nextRunAt ? ` · next in ${ago(Date.parse(sc.nextRunAt) - ctx.now)}` : ""}` };
+    }
+    case "trigger": {
+      const tr = ctx.triggers.find((x) => x.id === p.id); if (!tr) return null;
+      return { title: tr.name, sub: `${tr.enabled ? "on" : "off"} · ${plural(tr.stats.total, "delivery", "deliveries")}${tr.stats.lastDeliveryAt ? ` · last ${ago(ctx.now - Date.parse(tr.stats.lastDeliveryAt))} ago` : ""}` };
+    }
     case "place": {
       const k = p.id as PlaceKey;
       const sub = k === "tasks" ? `${ctx.tasks.length} · ${ctx.period}` : k === "missions" ? plural(ctx.missions.length, "mission")
         : k === "data" ? plural(ctx.data.length, "source") : k === "connectors" ? plural(ctx.connectors.length, "connector")
+        : k === "files" ? plural(ctx.files.length, "root") : k === "skills" ? plural(ctx.skills.length, "skill")
+        : k === "automations" ? `${plural(ctx.schedules.length, "schedule")} · ${plural(ctx.triggers.length, "trigger")}`
         : ctx.approvals.length ? `${ctx.approvals.length} waiting for you` : "nothing waiting";
       return { title: PLACE_TITLE[k] ?? p.id, sub };
     }
