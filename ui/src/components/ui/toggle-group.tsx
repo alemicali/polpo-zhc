@@ -8,7 +8,8 @@ import { cn } from "@/lib/utils"
  * Segmented control, styled like the TabsList: a muted track with the active item raised
  * (bg-background + shadow-card + text-foreground) and the others text-muted-foreground.
  * Use it for every "pick one of a few" switch (view toggles, periods, modes), so they all
- * share one height, radius and type size.
+ * share one height, radius and type size. The active look also keys off aria-checked /
+ * aria-pressed: a TooltipTrigger asChild around an item overwrites its data-state.
  */
 const toggleGroupVariants = cva(
   "group/toggle-group inline-flex w-fit shrink-0 items-center gap-0.5 rounded-lg bg-muted p-[3px] text-muted-foreground",
@@ -26,7 +27,7 @@ const toggleGroupVariants = cva(
 )
 
 const toggleGroupItemVariants = cva(
-  "inline-flex h-full flex-1 items-center justify-center gap-1.5 rounded-md border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-[color,box-shadow,background-color] outline-none hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-card dark:data-[state=on]:border-input dark:data-[state=on]:bg-input/30 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex h-full flex-1 items-center justify-center gap-1.5 rounded-md border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-[color,box-shadow,background-color] outline-none hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-background aria-checked:bg-background aria-pressed:bg-background data-[state=on]:text-foreground aria-checked:text-foreground aria-pressed:text-foreground data-[state=on]:shadow-card aria-checked:shadow-card aria-pressed:shadow-card dark:data-[state=on]:border-input dark:aria-checked:border-input dark:aria-pressed:border-input dark:data-[state=on]:bg-input/30 dark:aria-checked:bg-input/30 dark:aria-pressed:bg-input/30 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       size: {

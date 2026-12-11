@@ -18,8 +18,10 @@ export interface FileRoot {
 }
 
 /** The Files page's roots with their weight (refreshed every few minutes: counting is not free). */
-export function useFileRoots(enabled: boolean): FileRoot[] {
+/** The file roots, and whether the first load is over (also when it failed). */
+export function useFileRoots(enabled: boolean): { roots: FileRoot[]; loaded: boolean } {
   const [roots, setRoots] = useState<FileRoot[]>([]);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
@@ -29,13 +31,14 @@ export function useFileRoots(enabled: boolean): FileRoot[] {
       fetch(apiUrl("/api/v1/files/roots"), { headers, credentials: "include" })
         .then((r) => r.json())
         .then((j: { ok?: boolean; data?: { roots?: FileRoot[] } }) => { if (live && j.ok) setRoots(j.data?.roots ?? []); })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => { if (live) setLoaded(true); });
     };
     load();
     const t = window.setInterval(load, 5 * 60_000);
     return () => { live = false; window.clearInterval(t); };
   }, [enabled]);
-  return roots;
+  return { roots, loaded };
 }
 
 /** What a schedule runs: its mission's name. */
