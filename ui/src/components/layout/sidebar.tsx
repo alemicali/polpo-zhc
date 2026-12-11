@@ -28,6 +28,7 @@ import {
   MessagesSquare,
   Gauge,
   Columns3,
+  Globe2,
 } from "lucide-react";
 import { usePolpo } from "@polpo-ai/react";
 import { useProjectInfo } from "@/hooks/use-polpo";
@@ -72,6 +73,7 @@ const nav: NavSection[] = [
     section: "Knowledge",
     items: [
       { to: "/agents", icon: Bot, label: "Agents" },
+      { to: "/3d", icon: Globe2, label: "3D View" },
       { to: "/benchmarks", icon: Gauge, label: "Benchmarks" },
       { to: "/playground", icon: Columns3, label: "Playground" },
       { to: "/connectors", icon: Plug, label: "Connectors" },

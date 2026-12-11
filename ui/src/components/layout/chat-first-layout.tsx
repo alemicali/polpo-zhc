@@ -51,6 +51,7 @@ import {
   Shapes,
   BrainCircuit,
   Radio,
+  Globe2,
 } from "lucide-react";
 import {
   ResizablePanelGroup,
@@ -126,6 +127,7 @@ const pinnedTabs: TabDef[] = [
   { path: "/missions", icon: Target, label: "Missions" },
   { path: "/tasks", icon: ListChecks, label: "Tasks" },
   { path: "/agents", icon: Bot, label: "Agents" },
+  { path: "/3d", icon: Globe2, label: "3D View" },
   { path: "/benchmarks", icon: Gauge, label: "Benchmarks" },
   { path: "/playground", icon: Columns3, label: "Playground" },
   { path: "/connectors", icon: Plug, label: "Connectors" },
@@ -183,6 +185,7 @@ const tabs: TabDef[] = [
   { path: "/tasks", icon: ListChecks, label: "Tasks" },
   { path: "/approvals", icon: ShieldCheck, label: "Approvals" },
   { path: "/agents", icon: Bot, label: "Agents" },
+  { path: "/3d", icon: Globe2, label: "3D View" },
   { path: "/benchmarks", icon: Gauge, label: "Benchmarks" },
   { path: "/playground", icon: Columns3, label: "Playground" },
   { path: "/connectors", icon: Plug, label: "Connectors" },
@@ -658,6 +661,7 @@ function resolvePageTitle(pathname: string): string {
     "/missions": "Missions",
     "/tasks": "Tasks",
     "/agents": "Agents",
+    "/3d": "3D View",
     "/connectors": "Connectors",
     "/agent-talk": "Agent conversations",
     "/benchmarks": "Benchmarks",

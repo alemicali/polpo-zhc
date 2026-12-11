@@ -34,6 +34,7 @@ import {
   Star,
   Binary,
   CalendarDays,
+  Globe2,
 } from "lucide-react";
 import { useTasks, useTaskFacets, useTasksInfinite, useTasksByIds, useMissions, useProcesses, useAgents } from "@polpo-ai/react";
 import type { Task, TaskSlim, TaskStatus, AgentProcess, PolpoStats } from "@polpo-ai/react";
@@ -987,7 +988,12 @@ export function DashboardPage() {
     <PageScroll className="space-y-6 pb-bottom-nav lg:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
         <LiveTicker stats={stats} range={range} cutoff={cutoff} />
-        <DashboardRangeControl range={range} onChange={setRange} />
+        <div className="flex items-center gap-2">
+          <Button asChild variant="outline" size="sm" className="h-8">
+            <Link to="/3d"><Globe2 className="h-4 w-4" />3D View</Link>
+          </Button>
+          <DashboardRangeControl range={range} onChange={setRange} />
+        </div>
       </div>
 
       {/* Stats row */}

@@ -4,6 +4,7 @@ const titles: Record<string, string> = {
   "/missions": "Missions",
   "/tasks": "Tasks",
   "/agents": "Agents",
+  "/3d": "3D View",
   "/connectors": "Connectors",
   "/agent-talk": "Agent conversations",
   "/benchmarks": "Benchmarks",

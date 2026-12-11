@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-3d-view-page",
+    date: "2026-12-11",
+    kind: "improved",
+    title: "La vista 3D ha una pagina sua",
+    summary: "Mappa attività e Ufficio non sono più dentro Agents: stanno nella nuova pagina 3D View, che si apre dalla Dashboard e dal menu (Team → 3D View).",
+    body: [
+      "- **3D View**: una pagina a tutta altezza con il selettore Activity map / Office; il link `/3d?view=office` apre direttamente l'ufficio.",
+      "- **Dalla Dashboard**: il pulsante «3D View» in alto, accanto al periodo.",
+      "- **Agents più leggera**: restano Org Chart e List, e la pagina non carica più il codice 3D.",
+    ].join("\n"),
+    cta: { label: "Apri la vista 3D", to: "/3d" },
+  },
+  {
     id: "2026-12-11-active-tab-visible",
     date: "2026-12-11",
     kind: "fixed",
