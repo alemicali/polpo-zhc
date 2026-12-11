@@ -32,6 +32,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-activity-map-company-scale",
+    date: "2026-12-11",
+    kind: "new",
+    title: "Mappa attività: quanto sei grande rispetto alle aziende vere",
+    summary: "Nella Mappa attività, con Scale, attorno al tuo disco compaiono i cerchi di aziende reali, da una microimpresa a Walmart: un agente vale una persona. Prova «+10.000 agenti» e guarda quanto diventi grande.",
+    body: [
+      "Nella **Mappa attività** c'è il pulsante **Scale**. Attivando **Compare with companies**, attorno al disco dell'istanza compaiono cerchi concentrici sfumati, uno per ogni azienda di riferimento: l'area di ogni cerchio è proporzionale al numero di persone, contando un agente come una persona.",
+      "",
+      "- Si va dalle classi UE (micro, piccola, media impresa) a Anthropic, OpenAI, Ferrari, Spotify, Netflix, Eni, Nvidia, Enel, Meta, Apple, Alphabet, Microsoft, Amazon e Walmart, con i dipendenti dagli ultimi dati pubblici (2025–26).",
+      "- Allontanandoti compaiono le etichette dei cerchi che stanno bene nell'inquadratura: i più piccoli sfumano al centro, i più grandi arrivano dal bordo.",
+      "- **What if you add** (+100, +1.000, +10.000, +100.000, +1.000.000 o un numero a scelta) disegna il tuo cerchio con quegli agenti in più e dice tra quali aziende cadi, per esempio «10.010 agenti: tra Spotify e Netflix».",
+      "- Un clic su un'azienda nell'elenco porta la telecamera al suo cerchio. La scelta resta salvata nel browser.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri la mappa", to: "/agents" },
+  },
+  {
     id: "2026-12-11-activity-map-primitives",
     date: "2026-12-11",
     kind: "improved",

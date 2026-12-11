@@ -6,6 +6,7 @@ import {
 import { computerFamily } from "../src/components/agents/world/map-scene";
 import { columnOf, emptyPlaces, formatBytes, placesRadius } from "../src/components/agents/world/places";
 import { execId, parseExec } from "../src/components/agents/world/world-describe";
+import { describeScale, placeAmong, scaleRadius } from "../src/components/agents/world/company-scale";
 
 const ev = (id: string, event: string, data: unknown, at = "2026-12-11T10:00:00Z") => ({ id, event, data, timestamp: at });
 
@@ -116,5 +117,17 @@ describe("agents world model", () => {
     expect(many).toBeGreaterThan(few);
     expect(parseExec(execId("task-1", "run#2"))).toEqual({ taskId: "task-1", runId: "run#2" });
     expect(parseExec(execId("task-1", "r2"))).toEqual({ taskId: "task-1", runId: "r2" });
+  });
+
+  it("compares the instance with real companies (one agent = one person)", () => {
+    // area ∝ people: 4× the people, 2× the radius
+    expect(scaleRadius(30, 10, 40)).toBeCloseTo(60);
+    expect(scaleRadius(30, 10, 10)).toBeCloseTo(30);
+    expect(placeAmong(10_010).below?.id).toBe("spotify");
+    expect(placeAmong(10_010).above?.id).toBe("netflix");
+    expect(describeScale(10_010)).toBe("between Spotify and Netflix");
+    expect(describeScale(42_500)).toBe("about as big as Nvidia");
+    expect(describeScale(5)).toBe("smaller than a micro company");
+    expect(describeScale(3_000_000)).toBe("bigger than Walmart");
   });
 });

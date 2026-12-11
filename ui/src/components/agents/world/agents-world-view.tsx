@@ -26,6 +26,8 @@ import {
 import { MapScene, type Board, type MapAgent, type MapComputer, type Replay, type SceneEvents } from "./map-scene";
 import { PLACE_MAX, type PlacesInput } from "./places";
 import { WorldSearch } from "./world-search";
+import { WorldScale } from "./world-scale";
+import { readScale, writeScale, type ScaleState } from "./company-scale";
 import { OfficeScene, type DeskStatus, type OfficeTeam } from "./office-scene";
 import { pickKey, type WorldPick } from "./kit";
 import { DetailPanel, RunCard } from "./world-details";
@@ -110,6 +112,8 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   const stats = useDataSourceStats(onMap ? sources.map((s) => s.id) : []);
   const data = useMemo(() => sources.map((s) => ({ ...s, stats: stats[s.id] })), [sources, stats]);
   const { connectors } = useConnectors();
+  const [scaleOpt, setScaleOptState] = useState<ScaleState>(readScale);
+  const setScaleOpt = useCallback((s: ScaleState) => { setScaleOptState(s); writeScale(s); }, []);
   const { pending: approvals } = useApprovals("pending");
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -191,6 +195,17 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setComputers(mapComputers); }, [mapComputers]);
   useEffect(() => { const s = sceneRef.current; if (s instanceof OfficeScene) s.setTeams(officeTeams); }, [officeTeams]);
   useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setPlaces(places); }, [places]);
+  // real companies' circles: one agent = one person
+  const scaleMine = Math.max(1, agents.length);
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (s instanceof MapScene) s.setScale(scaleOpt.on ? { mine: scaleMine, extra: scaleOpt.extra } : null);
+  }, [scaleOpt.on, scaleOpt.extra, scaleMine, mode, theme]);
+  const showScale = useCallback((n: number) => {
+    setPicked(null);
+    // after the circles exist (the switch may have just turned them on)
+    requestAnimationFrame(() => { const s = sceneRef.current; if (s instanceof MapScene) s.showScale(n); });
+  }, []);
   // what is selected in this view: the office has no computers, connectors, board or tray; a run there is its agent's desk
   const selected = useMemo<WorldPick | null>(() => {
     if (!picked) return null;
@@ -344,6 +359,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
       {onMap && (
         <div className="absolute right-12 top-3 z-20 flex items-center gap-2">
           <WorldSearch ctx={ctx} onSelect={select} />
+          <WorldScale value={scaleOpt} onChange={setScaleOpt} mine={scaleMine} onShow={showScale} />
           <div role="radiogroup" aria-label="Tasks of the" className="flex h-7 items-center rounded-pill border bg-card/90 p-0.5 text-xs backdrop-blur-surface">
             {RANGES.map((r) => (
               <button key={r.key} type="button" role="radio" aria-checked={range === r.key} title={`Tasks of the ${r.period}`} onClick={() => setRange(r.key)}
@@ -355,7 +371,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
         </div>
       )}
 
-      <div className={cn("pointer-events-none absolute left-3 top-3 flex flex-wrap gap-2", onMap ? "max-w-[calc(100%-4rem)] lg:max-w-[calc(100%-26rem)]" : "max-w-[calc(100%-4rem)]")}>
+      <div className={cn("pointer-events-none absolute left-3 flex flex-wrap gap-2", onMap ? "top-12 max-w-[calc(100%-1.5rem)] md:max-w-[calc(100%-20rem)] lg:top-3 lg:max-w-[calc(100%-32rem)]" : "top-3 max-w-[calc(100%-4rem)]")}>
         <Chip icon={Gauge} label="Pace" value={`${PACE_LABEL[p.level]} · ${Math.round(p.energy * 100)}%`} tone={p.level === "turbo" ? "warning" : p.level === "calm" ? "muted" : "primary"} />
         <Chip icon={Sparkles} label="Efficacy" value={`${Math.round(p.efficacy * 100)}%`} tone={p.efficacy > 0.75 ? "success" : p.efficacy > 0.45 ? "warning" : "destructive"} />
         <Chip icon={Activity} label="Working" value={`${runs.length} · ${p.callsPerMinute}/min`} tone="primary" />
