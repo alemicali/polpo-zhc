@@ -32,6 +32,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-company-scale-logos-tour",
+    date: "2026-12-11",
+    kind: "improved",
+    title: "Scala delle aziende: loghi, più aziende di mezzo e un tour",
+    summary: "Nel confronto con le aziende della Mappa attività ogni cerchio ha il logo ufficiale e dice quante volte il tuo team è; tra le microimprese e i giganti ci sono ora Hugging Face, Mistral AI, Figma, Lamborghini, Airbnb, SpaceX, Uber, Salesforce, Tesla, Samsung, Toyota e Accenture. «Play the scale» vola da te a Walmart un cerchio alla volta.",
+    body: [
+      "Nella **Mappa attività**, pulsante **Scale**:",
+      "",
+      "- Ogni cerchio ha il **logo ufficiale** dell'azienda e, sul cartellino, **quante volte il tuo team** è (per esempio ×1.600 per Netflix con 10 agenti).",
+      "- **Più aziende di taglia intermedia**, così la scala sale per gradi: Hugging Face (~400), Mistral AI (~830), Figma (1.886), Lamborghini (~3.000), Airbnb (8.200), SpaceX (22.000), Uber (34.000), Salesforce (83.334), Tesla (134.785), Samsung Electronics (259.149), Toyota (383.853) e Accenture (779.000), oltre a quelle che c'erano. Per le startup private il numero è una stima (Revelio Labs).",
+      "- **Play the scale**: la telecamera parte dal tuo disco e si allontana un cerchio alla volta, dalle microimprese a Walmart, con logo, persone e rapporto in basso; frecce per andare avanti o indietro, × per fermarsi.",
+      "- Nell'elenco del pannello ogni azienda ha il logo e una barra in scala logaritmica (ogni tacca è ×10).",
+      "- Amazon, Walmart, Eni ed Enel per ora hanno un'icona generica: i loro marchi non sono nelle librerie di loghi già incluse.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri la mappa", to: "/agents" },
+  },
+  {
     id: "2026-12-11-activity-map-screen-files",
     date: "2026-12-11",
     kind: "new",
