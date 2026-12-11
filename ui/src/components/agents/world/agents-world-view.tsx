@@ -241,6 +241,8 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     requestAnimationFrame(() => { const s = sceneRef.current; if (s instanceof MapScene) s.showScale(n); });
   }, []);
   const tourAt = tour !== null && scaleOpt.on && mode === "map" ? tour : null;
+  // picking something on the map lets go of the lit company circle
+  useEffect(() => { const s = sceneRef.current; if (picked && s instanceof MapScene) s.highlightScale(null); }, [picked]);
   useEffect(() => {
     if (tourAt === null) return;
     const steps = tourSteps(scaleMine);
