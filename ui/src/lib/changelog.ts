@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-scale-tech-highlight",
+    date: "2026-12-11",
+    kind: "improved",
+    title: "Scala delle aziende: aziende tech e cerchio illuminato",
+    summary: "Nella scala della Mappa attività ci sono ora Linear, Cursor, Supabase, Vercel, Notion, Cloudflare, Shopify, Stripe e Atlassian, e ogni azienda ha il suo logo ufficiale. Quando scegli un'azienda dall'elenco o nel tour, il suo cerchio si illumina e gli altri si attenuano.",
+    body: [
+      "Nella **Mappa attività**, pulsante **Scale**:",
+      "",
+      "- **Aziende tech**: Linear (~170), Cursor (~300), Supabase (~350), Vercel (~870), Notion (~1.000), Cloudflare (5.156), Shopify (7.600), Stripe (~10.400) e Atlassian (13.813). Per le società private il numero è una stima.",
+      "- **Cerchio illuminato**: clicca un'azienda nell'elenco (o segui **Play the scale**) e il suo cerchio si accende con il bordo che pulsa, il cartellino più grande e gli altri attenuati. Cliccando qualcos'altro sulla mappa torna normale.",
+      "- **Tutti i loghi ufficiali**: anche Amazon, Walmart, Eni ed Enel hanno il loro marchio; Tesla e SpaceX usano il simbolo (la T e la X) al posto della scritta.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri la mappa", to: "/agents" },
+  },
+  {
     id: "2026-12-11-company-scale-logos-tour",
     date: "2026-12-11",
     kind: "improved",

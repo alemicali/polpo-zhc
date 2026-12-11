@@ -337,13 +337,16 @@ export class MapScene {
     this.viewDist = 0; // re-fit fog and clip planes on the next frame
   }
 
-  /** Back the camera off until the circle of n people fills the view. */
+  /** Back the camera off until the circle of n people fills the view, and light it up. */
   showScale(n: number): void {
     if (!this.scaleSetting) return;
     const r = scaleRadius(this.R, Math.max(1, this.scaleSetting.mine), n);
-    this.focusPick = null; this.places.setFocus(null);
+    this.focusPick = null; this.places.setFocus(null); this.scale.highlight(n);
     const O = this.orbit; O.goal.set(0, 0.5, -r * 0.1); O.tp = 0.5; O.tt = nearAngle(O.tt, 0); O.tr = Math.min(O.maxR, Math.max(this.R * 1.9, r * 2.5));
   }
+
+  /** Light up the circle of n people (null: none), e.g. the company picked in the list or the tour. */
+  highlightScale(n: number | null): void { this.scale.highlight(n); }
 
   /** Fog and clip planes follow the distance, so far circles fade into the background and close ones stay sharp. */
   private fitDepth(): void {
