@@ -32,14 +32,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-active-tab-visible",
+    date: "2026-12-11",
+    kind: "fixed",
+    title: "Si vede di nuovo quale vista è attiva",
+    summary: "Nei selettori a pulsanti (Org Chart, List, Office, Activity map e gli altri con un suggerimento al passaggio) il pulsante scelto è di nuovo in evidenza.",
+    body: [
+      "- **Prima**: dove i pulsanti avevano un suggerimento (tooltip), quello scelto non si distingueva dagli altri.",
+      "- **Ora**: il pulsante attivo è sempre rialzato e in grassetto, con o senza suggerimento.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-11-activity-map-steady-start",
     date: "2026-12-11",
     kind: "fixed",
     title: "Mappa attività: niente scatto all'apertura",
-    summary: "La Mappa attività compare quando file, skill, automazioni e computer sono arrivati, già inquadrata, invece di partire e poi ingrandirsi con uno scatto.",
+    summary: "La Mappa attività compare quando computer, missioni, dati, file, skill e automazioni sono arrivati, già inquadrata, invece di partire e poi ingrandirsi con uno scatto.",
     body: [
       "- **Prima**: la mappa partiva subito; un attimo dopo arrivavano file, skill e automazioni, il mondo si allargava e la telecamera si riassestava con uno scatto.",
-      "- **Ora**: la mappa resta nascosta finché non smette di cambiare (al massimo un paio di secondi), poi compare con una dissolvenza già nella posizione giusta.",
+      "- **Ora**: finché quei dati non sono arrivati c'è solo una rotellina; poi la mappa compare con una dissolvenza già nella posizione giusta (al massimo dopo 6 secondi, anche se qualcosa non risponde). Se dopo cambia qualcosa, la telecamera scivola senza scatti.",
     ].join("\n"),
   },
   {

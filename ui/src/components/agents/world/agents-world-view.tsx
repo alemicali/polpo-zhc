@@ -8,7 +8,7 @@
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApprovals, useConnectors, useEvents, useCostSummary, useMissions, useSchedules, useSkills, useTasks, useTriggers, type AgentConfig, type Task, type TaskStatus } from "@polpo-ai/react";
-import { Activity, ArrowLeft, Gauge, MessagesSquare, PackageCheck, Sparkles, Hand, Coins, Maximize2, Minimize2, MousePointerClick } from "lucide-react";
+import { Activity, ArrowLeft, Loader2, Gauge, MessagesSquare, PackageCheck, Sparkles, Hand, Coins, Maximize2, Minimize2, MousePointerClick } from "lucide-react";
 import { useAgentsPage } from "@/components/agents/agents-page-context";
 import { useComputers } from "@/hooks/use-computers";
 import { useDataSources, useDataSourceStats } from "@/hooks/use-data";
@@ -54,8 +54,8 @@ type RangeKey = (typeof RANGES)[number]["key"];
 const RANGE_KEY = "polpo.agents.world.range";
 const ACTIVE: TaskStatus[] = ["pending", "assigned", "in_progress", "review", "awaiting_approval", "paused"];
 const MISSION_LIVE = new Set(["active", "paused", "scheduled", "recurring"]);
-/** The canvas shows once the world has been still this long (ms), or this long after mounting at the latest. */
-const REVEAL_QUIET = 450, REVEAL_MAX = 2500;
+/** The canvas shows once everything has loaded and the world has been still this long (ms), or this long after mounting at the latest. */
+const REVEAL_QUIET = 250, REVEAL_MAX = 6000;
 
 function readRange(): RangeKey {
   try { const v = localStorage.getItem(RANGE_KEY); return RANGES.some((r) => r.key === v) ? (v as RangeKey) : "24h"; } catch { return "24h"; }
@@ -85,7 +85,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   const { teams, agents, processes } = state;
   const theme = useSceneTheme();
   const { events } = useEvents(WORLD_EVENTS, 300);
-  const { computers, upsert, drop, refresh } = useComputers({ live: false });
+  const { computers, loading: computersLoading, upsert, drop, refresh } = useComputers({ live: false });
   const computerStore = useMemo(() => ({ upsert, drop, refresh }), [upsert, drop, refresh]);
   const { summary } = useCostSummary({ range: "today" });
   const branding = useInstanceBranding();
@@ -106,23 +106,23 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     for (const t of [...periodTasks.tasks, ...activeTasks.tasks]) by.set(t.id, t);
     return [...by.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   }, [activeTasks.tasks, periodTasks.tasks]);
-  const { missions: allMissions } = useMissions();
+  const { missions: allMissions, isLoading: missionsLoading } = useMissions();
   const missions = useMemo(() => {
     const withTasks = new Set(tasks.map((t) => t.missionId).filter(Boolean));
     return allMissions.filter((m) => MISSION_LIVE.has(m.status) || withTasks.has(m.id))
       .sort((a, b) => Number(b.status === "active") - Number(a.status === "active") || Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""));
   }, [allMissions, tasks]);
-  const { sources } = useDataSources();
+  const { sources, loading: dataLoading } = useDataSources();
   const stats = useDataSourceStats(onMap ? sources.map((s) => s.id) : []);
   const data = useMemo(() => sources.map((s) => ({ ...s, stats: stats[s.id] })), [sources, stats]);
-  const { connectors } = useConnectors();
+  const { connectors, isLoading: connectorsLoading } = useConnectors();
   const [scaleOpt, setScaleOptState] = useState<ScaleState>(readScale);
   const setScaleOpt = useCallback((s: ScaleState) => { setScaleOptState(s); writeScale(s); }, []);
   const { pending: approvals } = useApprovals("pending");
-  const fileRoots = useFileRoots(onMap);
-  const { skills } = useSkills();
-  const { schedules } = useSchedules();
-  const { triggers } = useTriggers();
+  const { roots: fileRoots, loaded: filesLoaded } = useFileRoots(onMap);
+  const { skills, isLoading: skillsLoading } = useSkills();
+  const { schedules, isLoading: schedulesLoading } = useSchedules();
+  const { triggers, isLoading: triggersLoading } = useTriggers();
 
   const rootRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -188,19 +188,27 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   }), [tasks, missions, data, connectors, approvals.length, fileRoots, skills, schedules, triggers, allMissions, period]);
   const defaultComputer = useMemo(() => new Map(agents.map((a) => [a.name, (a as AgentConfig & { defaultComputer?: string }).defaultComputer])), [agents]);
 
-  // show the canvas once nothing has changed the world for a moment (at most REVEAL_MAX after mounting)
+  // the map's size depends on what the instance has (computers, missions, data, files, skills, automations):
+  // the canvas shows once all of it has loaded and nothing changed for a moment (REVEAL_MAX at the latest)
+  const worldReady = mode !== "map" || (!computersLoading && !missionsLoading && !dataLoading && !connectorsLoading && filesLoaded
+    && !skillsLoading && !schedulesLoading && !triggersLoading);
+  const readyRef = useRef(false);
+  const veilRef = useRef<HTMLDivElement>(null);
   const reveal = useRef({ t0: 0, timer: 0, done: true });
   const nudgeReveal = useCallback(() => {
     const r = reveal.current; if (r.done) return;
     window.clearTimeout(r.timer);
-    const wait = Math.max(0, Math.min(REVEAL_QUIET, REVEAL_MAX - (performance.now() - r.t0)));
+    const left = REVEAL_MAX - (performance.now() - r.t0);
+    const wait = Math.max(0, readyRef.current ? Math.min(REVEAL_QUIET, left) : left);
     r.timer = window.setTimeout(() => {
       r.done = true;
-      const s = sceneRef.current, cv = canvasRef.current;
+      const s = sceneRef.current, cv = canvasRef.current, veil = veilRef.current;
       if (s instanceof MapScene) s.settleCamera();
       if (cv) { cv.style.transition = "opacity 0.3s ease-out"; cv.style.opacity = "1"; }
+      if (veil) veil.style.opacity = "0";
     }, wait);
   }, []);
+  useEffect(() => { readyRef.current = worldReady; nudgeReveal(); }, [worldReady, nudgeReveal]);
 
   // mount the scene (again when the mode or the look changes)
   useEffect(() => {
@@ -235,6 +243,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     // hidden until the world settles (places, computers and agents arrive a beat after the first frame
     // and can grow the map): then shown at once, already framed, instead of a jump in front of the user
     cv.style.transition = "none"; cv.style.opacity = "0";
+    if (veilRef.current) veilRef.current.style.opacity = "1";
     reveal.current = { t0: performance.now(), timer: 0, done: false };
     nudgeReveal();
     return () => { window.clearTimeout(reveal.current.timer); scene.dispose(); sceneRef.current = null; };
@@ -421,6 +430,9 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     <div ref={rootRef} className={cn("relative flex min-h-[28rem] flex-1 overflow-hidden bg-card", fullscreen ? "rounded-none" : "rounded-card border")}>
       <div ref={hostRef} className="absolute inset-0">
         <canvas ref={canvasRef} className="block h-full w-full" aria-label={mode === "map" ? "Activity map" : "Office"} />
+        <div ref={veilRef} aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground transition-opacity duration-300">
+          <Loader2 className="h-5 w-5 animate-spin" />
+        </div>
       </div>
 
       {/* pace */}
