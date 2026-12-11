@@ -32,6 +32,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-agents-3d-interactive",
+    date: "2026-12-11",
+    kind: "improved",
+    title: "Ufficio e Mappa attività: clicca e zooma",
+    summary: "Nelle viste 3D degli agenti ogni cosa risponde al mouse: passandoci sopra si illumina e dice cos'è, cliccandola la camera ci vola sopra e si apre il pannello con i dettagli. Sui computer ci sono gli stessi comandi della loro pagina.",
+    body: [
+      "- **Passa sopra**: agenti, run, computer, connettori, logo dell'istanza, tabellone dei costi e vassoio delle consegne si evidenziano con un anello e un'etichetta.",
+      "- **Clicca**: la camera zooma sull'oggetto (e segue l'agente se cammina) e si apre il pannello: i run e i passi di un agente, le chiamate recenti a un connettore, i costi di oggi, le consegne, gli agenti di un team.",
+      "- **Computer**: avvio, stop, riavvio, reset e la vista live con presa di controllo, come nella pagina del computer; più i link a terminale e file.",
+      "- **Schermo intero**: il pulsante in alto a destra o il tasto F. Esc chiude il pannello.",
+      "- **Più fluido**: i computer sono disegnati in blocco, il rendering si ferma quando la vista non si vede e abbassa la risoluzione da solo se il computer fatica.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-11-agents-3d-views",
     date: "2026-12-11",
     kind: "new",

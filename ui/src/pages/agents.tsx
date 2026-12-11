@@ -35,7 +35,10 @@ import { PageFill } from "@/components/layout/page-scroll";
 import { Suspense, lazy } from "react";
 
 /** The 3D views (three.js) load only when opened. */
-const AgentsWorldView = lazy(() => import("@/components/agents/world/agents-world-view"));
+const loadWorldView = () => import("@/components/agents/world/agents-world-view");
+const AgentsWorldView = lazy(loadWorldView);
+/** Start downloading the 3D views as soon as the pointer gets near their buttons. */
+const prefetchWorldView = () => { void loadWorldView(); };
 
 // ─── Toolbar ─────────────────────────────────────────────
 
@@ -65,7 +68,7 @@ function ViewToggle() {
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
-          <ToggleGroupItem value="office" aria-label="Office">
+          <ToggleGroupItem value="office" aria-label="Office" onPointerEnter={prefetchWorldView} onFocus={prefetchWorldView}>
             <Armchair className="h-4 w-4" />
             <span className="hidden sm:inline">Office</span>
           </ToggleGroupItem>
@@ -74,7 +77,7 @@ function ViewToggle() {
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
-          <ToggleGroupItem value="map" aria-label="Activity map">
+          <ToggleGroupItem value="map" aria-label="Activity map" onPointerEnter={prefetchWorldView} onFocus={prefetchWorldView}>
             <Globe2 className="h-4 w-4" />
             <span className="hidden sm:inline">Activity map</span>
           </ToggleGroupItem>
