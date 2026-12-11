@@ -26,8 +26,8 @@ import {
 import { MapScene, type Board, type MapAgent, type MapComputer, type Replay, type SceneEvents } from "./map-scene";
 import { PLACE_MAX, type PlacesInput } from "./places";
 import { WorldSearch } from "./world-search";
-import { WorldScale } from "./world-scale";
-import { readScale, writeScale, type ScaleState } from "./company-scale";
+import { ScaleTour, WorldScale } from "./world-scale";
+import { readScale, tourSteps, writeScale, type ScaleState } from "./company-scale";
 import { OfficeScene, type DeskStatus, type OfficeTeam } from "./office-scene";
 import { pickKey, type WorldPick } from "./kit";
 import { DetailPanel, RunCard } from "./world-details";
@@ -130,6 +130,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   const worldRef = useRef<WorldState>(emptyWorld());
   const [snap, setSnap] = useState<WorldSnapshot>(() => snapshot(emptyWorld()));
   const [picked, setPicked] = useState<WorldPick | null>(null);
+  const [tour, setTour] = useState<number | null>(null);
   const pickedRef = useRef<WorldPick | null>(null);
   useEffect(() => { pickedRef.current = picked; }, [picked]);
   // the second zoom level on a computer: right at its screen, with its live desktop in place
@@ -192,6 +193,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     const sub = `Polpo instance · ${agents.length} agent${agents.length === 1 ? "" : "s"}`;
     const events: SceneEvents = {
       onPick: (p) => {
+        setTour(null);
         // a second click on the computer zoomed in on: to its screen
         if (p?.kind === "computer" && pickKey(p) === pickKey(pickedRef.current)) { setScreenId(p.id); return; }
         setPicked((cur) => (p && pickKey(p) !== pickKey(cur) ? p : null));
@@ -233,6 +235,21 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     // after the circles exist (the switch may have just turned them on)
     requestAnimationFrame(() => { const s = sceneRef.current; if (s instanceof MapScene) s.showScale(n); });
   }, []);
+  // the tour of the scale: one circle every few seconds, from you to the biggest
+  const startTour = useCallback(() => { setPicked(null); setScaleOpt({ ...scaleOpt, on: true }); setTour(0); }, [scaleOpt, setScaleOpt]);
+  const flyToScale = useCallback((n: number) => {
+    requestAnimationFrame(() => { const s = sceneRef.current; if (s instanceof MapScene) s.showScale(n); });
+  }, []);
+  const tourAt = tour !== null && scaleOpt.on && mode === "map" ? tour : null;
+  useEffect(() => {
+    if (tourAt === null) return;
+    const steps = tourSteps(scaleMine);
+    const step = steps[tourAt]; if (!step) return;
+    flyToScale(step.people);
+    if (tourAt >= steps.length - 1) return;
+    const t = window.setTimeout(() => setTour((i) => (i === null ? null : i + 1)), tourAt === 0 ? 2200 : 2800);
+    return () => window.clearTimeout(t);
+  }, [tourAt, scaleMine, flyToScale]);
   // what is selected in this view: the office has no computers, connectors, board or tray; a run there is its agent's desk
   const selected = useMemo<WorldPick | null>(() => {
     if (!picked) return null;
@@ -284,7 +301,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [picked, screenOn]);
-  const select = useCallback((p: WorldPick) => setPicked(p), []);
+  const select = useCallback((p: WorldPick) => { setTour(null); setPicked(p); }, []);
 
   // full screen: the button, or F
   const toggleFullscreen = useCallback(() => {
@@ -397,7 +414,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
       {onMap && (
         <div className="absolute right-12 top-3 z-20 flex items-center gap-2">
           <WorldSearch ctx={ctx} onSelect={select} />
-          <WorldScale value={scaleOpt} onChange={setScaleOpt} mine={scaleMine} onShow={showScale} />
+          <WorldScale value={scaleOpt} onChange={setScaleOpt} mine={scaleMine} onShow={showScale} onTour={startTour} />
           <div role="radiogroup" aria-label="Tasks of the" className="flex h-7 items-center rounded-pill border bg-card/90 p-0.5 text-xs backdrop-blur-surface">
             {RANGES.map((r) => (
               <button key={r.key} type="button" role="radio" aria-checked={range === r.key} title={`Tasks of the ${r.period}`} onClick={() => setRange(r.key)}
@@ -424,6 +441,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
         {tip && (<><div className="truncate font-medium">{tip.title}</div><div className="truncate text-muted-foreground">{tip.sub}</div></>)}
       </div>
 
+      {tourAt !== null && <ScaleTour step={tourAt} mine={scaleMine} onStep={setTour} onClose={() => setTour(null)} />}
       {screenOn && (
         <>
           <div ref={overlayRef} className="absolute z-20" style={{ visibility: "hidden" }} data-testid="world-screen">

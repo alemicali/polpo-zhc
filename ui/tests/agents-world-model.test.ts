@@ -6,7 +6,7 @@ import {
 import { computerFamily } from "../src/components/agents/world/map-scene";
 import { columnOf, emptyPlaces, formatBytes, placesRadius } from "../src/components/agents/world/places";
 import { execId, parseExec } from "../src/components/agents/world/world-describe";
-import { describeScale, placeAmong, scaleRadius } from "../src/components/agents/world/company-scale";
+import { describeScale, formatRatio, placeAmong, scaleRadius } from "../src/components/agents/world/company-scale";
 
 const ev = (id: string, event: string, data: unknown, at = "2026-12-11T10:00:00Z") => ({ id, event, data, timestamp: at });
 
@@ -123,9 +123,14 @@ describe("agents world model", () => {
     // area ∝ people: 4× the people, 2× the radius
     expect(scaleRadius(30, 10, 40)).toBeCloseTo(60);
     expect(scaleRadius(30, 10, 10)).toBeCloseTo(30);
-    expect(placeAmong(10_010).below?.id).toBe("spotify");
+    expect(placeAmong(10_010).below?.id).toBe("airbnb");
     expect(placeAmong(10_010).above?.id).toBe("netflix");
-    expect(describeScale(10_010)).toBe("between Spotify and Netflix");
+    expect(describeScale(10_010)).toBe("between Airbnb and Netflix");
+    // well-known mid-size companies between the size classes and the giants
+    expect(describeScale(1_000)).toBe("between Mistral AI and Figma");
+    expect(formatRatio(16_000, 10)).toBe("×1,600");
+    expect(formatRatio(5, 10)).toBe("÷2");
+    expect(formatRatio(42, 10)).toBe("×4.2");
     expect(describeScale(42_500)).toBe("about as big as Nvidia");
     expect(describeScale(5)).toBe("smaller than a micro company");
     expect(describeScale(3_000_000)).toBe("bigger than Walmart");
