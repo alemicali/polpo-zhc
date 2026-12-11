@@ -1,13 +1,13 @@
 /**
- * The map's search: what is on it (agents, computers, tasks, missions, data, connectors) and every
+ * The map's search: what is on it (agents, computers, tasks, missions, data, connectors, files, skills, automations) and every
  * task of the instance (asked to the server as you type). Picking a result selects it on the map.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePolpo } from "@polpo-ai/react";
-import { Database, Flag, ListChecks, Monitor, Plug, Search, User, type LucideIcon } from "lucide-react";
+import { AlarmClock, BookOpen, Database, Flag, FolderOpen, ListChecks, Monitor, Plug, Search, User, Webhook, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { WorldPick } from "./kit";
-import { statusLabel, type WorldCtx } from "./world-describe";
+import { scheduleName, statusLabel, type WorldCtx } from "./world-describe";
 
 interface Hit { pick: WorldPick; icon: LucideIcon; title: string; sub: string }
 
@@ -44,11 +44,15 @@ export function WorldSearch({ ctx, onSelect }: { ctx: WorldCtx; onSelect: (p: Wo
     for (const m of ctx.missions) if (matches(query, m.name)) out.push({ pick: { kind: "mission", id: m.id }, icon: Flag, title: m.name, sub: `mission · ${m.status}` });
     for (const d of ctx.data) if (matches(query, d.name, d.id)) out.push({ pick: { kind: "data", id: d.id }, icon: Database, title: d.name, sub: `data · ${d.kind}` });
     for (const c of ctx.connectors) if (matches(query, c.name, c.id)) out.push({ pick: { kind: "connector", id: c.id }, icon: Plug, title: c.name, sub: "connector" });
+    for (const r of ctx.files) if (matches(query, r.name, r.path)) out.push({ pick: { kind: "files", id: r.id }, icon: FolderOpen, title: r.name, sub: "files" });
+    for (const k of ctx.skills) if (matches(query, k.name, k.description)) out.push({ pick: { kind: "place", id: "skills" }, icon: BookOpen, title: k.name, sub: `skill · ${k.assignedTo.length ? k.assignedTo.length + " agents" : "no agent"}` });
+    for (const sc of ctx.schedules) { const n = scheduleName({ missions: ctx.missions }, sc); if (matches(query, n, sc.expression)) out.push({ pick: { kind: "schedule", id: sc.id }, icon: AlarmClock, title: n, sub: `schedule · ${sc.expression}` }); }
+    for (const t of ctx.triggers) if (matches(query, t.name, t.id)) out.push({ pick: { kind: "trigger", id: t.id }, icon: Webhook, title: t.name, sub: "trigger" });
     for (const t of ctx.tasks) if (matches(query, t.title, t.id)) out.push({ pick: { kind: "task", id: t.id }, icon: ListChecks, title: t.title, sub: `${t.assignTo} · ${statusLabel(t.status)}` });
     const seen = new Set(out.map((h) => `${h.pick.kind}:${h.pick.id}`));
     for (const h of remote.q === query ? remote.hits : []) if (!seen.has(`task:${h.pick.id}`)) out.push(h);
     return out.slice(0, 14);
-  }, [ctx.agents, ctx.computers, ctx.missions, ctx.data, ctx.connectors, ctx.tasks, query, remote]);
+  }, [ctx.agents, ctx.computers, ctx.missions, ctx.data, ctx.connectors, ctx.tasks, ctx.files, ctx.skills, ctx.schedules, ctx.triggers, query, remote]);
 
   useEffect(() => {
     if (!open) return;
@@ -82,7 +86,7 @@ export function WorldSearch({ ctx, onSelect }: { ctx: WorldCtx; onSelect: (p: Wo
         <div className="absolute right-0 top-9 z-30 max-h-80 w-80 overflow-y-auto rounded-lg border bg-popover/95 p-1 text-xs shadow-raised backdrop-blur-surface">
           {hits.length ? hits.map((h, i) => (
             <button
-              key={`${h.pick.kind}:${h.pick.id}`}
+              key={`${h.pick.kind}:${h.pick.id}:${h.title}`}
               type="button"
               onMouseEnter={() => setActive(i)}
               onClick={() => choose(h)}

@@ -29,7 +29,19 @@ import {
 export interface SceneEvents {
   onPick: (p: WorldPick | null) => void;
   onHover: (p: WorldPick | null, x: number, y: number) => void;
+  /** Close in on a computer's screen: where its screen is on the canvas (px), null while flying or away. */
+  onScreenRect?: (r: { x: number; y: number; w: number; h: number } | null) => void;
+  /** The person moved away from the screen (drag, wheel): back to the computer. */
+  onScreenLeave?: () => void;
 }
+
+/** A computer's monitor, in the computer's own frame: centre and half size of the screen. */
+const SCREEN = { x: 0.12, y: 1.3, z: -0.28 + 0.0185 + 0.003, hw: 0.49, hh: 0.28 } as const;
+/** The whole map: far enough and centred a little forward, so the places on the front arc are in view too. */
+const HOME = { r: 2.15, phi: 0.85, z: 0.22 } as const;
+
+/** How far from the screen the camera stops at the second zoom level. */
+const SCREEN_R = 1.4;
 
 /** Where a picked thing stands: its foot point, the radius of its floor ring, the height of its top. */
 export interface Anchor { p: THREE.Vector3; r: number; h: number }
@@ -83,13 +95,17 @@ interface CompView {
 interface Park { desk: THREE.InstancedMesh; screen: THREE.InstancedMesh; led: THREE.InstancedMesh }
 
 /** How close the camera goes for each kind of thing, and from how high (polar angle). */
+/** The picks that stand on the front arc (drawn by Places). */
+const PLACE_KINDS = new Set<WorldPick["kind"]>(["task", "mission", "data", "connector", "place", "files", "schedule", "trigger"]);
+
 const FOCUS: Record<WorldPick["kind"], { r: number; phi: number; lift: number }> = {
   agent: { r: 13.5, phi: 1.0, lift: 1.2 }, run: { r: 13.5, phi: 1.0, lift: 1.2 }, computer: { r: 8.5, phi: 0.98, lift: 1.0 },
   instance: { r: 17, phi: 1.0, lift: 2.6 }, board: { r: 15, phi: 1.12, lift: 2.4 },
   tray: { r: 9.5, phi: 0.98, lift: 0.8 }, team: { r: 16, phi: 0.95, lift: 1 },
   // a task is a tile on the board: close and level with it (lift: the tile's own height)
   task: { r: 11, phi: 1.22, lift: -1 }, exec: { r: 12.5, phi: 1.0, lift: 1.2 },
-  mission: { r: 11, phi: 1.05, lift: 2 }, data: { r: 11, phi: 1.05, lift: 2 }, connector: { r: 9, phi: 1.05, lift: 1.8 },
+  mission: { r: 11, phi: 1.05, lift: 2 }, data: { r: 14, phi: 1.05, lift: 2 }, connector: { r: 9, phi: 1.05, lift: 1.8 },
+  files: { r: 19, phi: 1.0, lift: 1.6 }, schedule: { r: 8, phi: 1.05, lift: 1.8 }, trigger: { r: 8, phi: 1.05, lift: 1.8 },
   place: { r: 20, phi: 1.05, lift: 2.6 },
 };
 
@@ -140,6 +156,14 @@ export class MapScene {
   private floor: THREE.Mesh | null = null;
   private scaleSetting: ScaleSetting | null = null;
   private viewDist = 0;
+  // the live desktop drawn on a computer's monitor, and the "at the screen" zoom level
+  private feed: { id: string; canvas: HTMLCanvasElement; tex: THREE.CanvasTexture | null; mesh: THREE.Mesh | null; w: number; h: number; next: number } | null = null;
+  private screenId: string | null = null;
+  private screenTT = 0;
+  private screenShown = false;
+  /** Labels hidden while at a screen (they would float in front of it). */
+  private hiddenLabels: THREE.Object3D[] = [];
+  private corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   private replay: { key: string; taskId?: string; f: Figure; link: THREE.Mesh | null } | null = null;
   private replayWanted: Replay | null = null;
   private agents = new Map<string, MapAgent>();
@@ -168,7 +192,7 @@ export class MapScene {
     this.renderer = makeRenderer(cv, host, this.camera);
     for (const a of input.agents) this.agents.set(a.name, a);
     this.buildWorld();
-    this.orbit = makeOrbit(0.3, 0.95, this.R * 1.9, new THREE.Vector3(0, 0.5, 0), 6, 260);
+    this.orbit = makeOrbit(0.05, HOME.phi, this.R * HOME.r, new THREE.Vector3(0, 0.5, this.R * HOME.z), 6, 260);
     const picker = makePicker(cv, this.camera, (): THREE.Object3D[] => [
       ...[...this.homes.values(), ...this.workers.values()].map((f) => f.g), ...(this.replay ? [this.replay.f.g] : []), ...this.pickables, this.places.group,
     ]);
@@ -210,6 +234,98 @@ export class MapScene {
     this.places.update(p);
   }
 
+  /** Draw a live desktop (the noVNC canvas) on a computer's monitor, or stop (null). */
+  setScreenFeed(id: string | null, canvas: HTMLCanvasElement | null): void {
+    if (this.feed && (this.feed.id !== id || this.feed.canvas !== canvas)) this.dropFeed();
+    if (!id || !canvas || this.feed) return;
+    this.feed = { id, canvas, tex: null, mesh: null, w: 0, h: 0, next: 0 };
+    this.placeFeed();
+  }
+
+  private dropFeed(): void {
+    const f = this.feed; if (!f) return;
+    if (f.mesh) { f.mesh.removeFromParent(); f.mesh.geometry.dispose(); (f.mesh.material as THREE.Material).dispose(); }
+    f.tex?.dispose(); this.feed = null;
+  }
+
+  /** (Re)build the feed's plane on its computer's screen (after the world is rebuilt too). */
+  private placeFeed(): void {
+    const f = this.feed; if (!f) return;
+    if (f.mesh) { f.mesh.removeFromParent(); f.mesh.geometry.dispose(); (f.mesh.material as THREE.Material).dispose(); f.mesh = null; }
+    f.tex?.dispose(); f.tex = null; f.w = f.h = 0;
+    const c = this.comps.get(f.id); if (!c) return;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ toneMapped: false }));
+    m.position.set(c.pos.x + SCREEN.x, SCREEN.y, c.pos.z + SCREEN.z); m.visible = false;
+    this.scene.add(m); f.mesh = m;
+  }
+
+  /** Copy the desktop into the texture (about 12 times a second, a few when far), fitting it in the screen. */
+  private tickFeed(t: number): void {
+    const f = this.feed; if (!f?.mesh) return;
+    const cw = f.canvas.width, ch = f.canvas.height;
+    if (!cw || !ch || !f.canvas.isConnected) { f.mesh.visible = false; return; }
+    if (t < f.next) return;
+    const c = this.comps.get(f.id);
+    const near = c ? this.camera.position.distanceTo(c.pos) < 12 : false;
+    f.next = t + (near ? 1 / 12 : 1 / 3);
+    if (!f.tex || cw !== f.w || ch !== f.h) {
+      f.tex?.dispose();
+      f.tex = new THREE.CanvasTexture(f.canvas); f.tex.colorSpace = THREE.SRGBColorSpace; f.tex.minFilter = THREE.LinearFilter; f.tex.generateMipmaps = false;
+      (f.mesh.material as THREE.MeshBasicMaterial).map = f.tex; (f.mesh.material as THREE.MeshBasicMaterial).needsUpdate = true;
+      f.w = cw; f.h = ch;
+      const k = Math.min((SCREEN.hw * 2) / cw, (SCREEN.hh * 2) / ch);
+      f.mesh.scale.set(cw * k, ch * k, 1);
+    }
+    f.tex.needsUpdate = true; f.mesh.visible = true;
+  }
+
+  /** The second zoom level: right in front of a computer's screen (null: back to the computer). */
+  setScreen(id: string | null): void {
+    if (id === this.screenId) return;
+    const O = this.orbit;
+    if (!id) {
+      this.screenId = null; O.minR = 6; this.hideLabels(false); this.emitScreen(null);
+      if (this.focusPick?.kind === "computer") this.focus(this.focusPick);
+      return;
+    }
+    const c = this.comps.get(id); if (!c) return;
+    this.screenId = id; this.screenShown = false;
+    this.hideLabels(true);
+    O.minR = SCREEN_R * 0.75; O.auto = false;
+    O.goal.set(c.pos.x + SCREEN.x, SCREEN.y, c.pos.z + SCREEN.z);
+    O.tt = nearAngle(O.tt, 0); this.screenTT = O.tt; O.tp = Math.PI / 2 - 0.03; O.tr = SCREEN_R;
+  }
+
+  private hideLabels(on: boolean): void {
+    if (!on) { for (const o of this.hiddenLabels) o.visible = true; this.hiddenLabels = []; return; }
+    this.scene.traverse((o) => { if (o instanceof THREE.Sprite && o.visible) { o.visible = false; this.hiddenLabels.push(o); } });
+  }
+
+  private emitScreen(r: { x: number; y: number; w: number; h: number } | null): void {
+    if (!r && !this.screenShown) return;
+    this.screenShown = !!r; this.events.onScreenRect?.(r);
+  }
+
+  /** At the screen: where it is on the canvas once the camera has arrived; leave when the person moves away. */
+  private tickScreen(): void {
+    const id = this.screenId; if (!id) return;
+    const O = this.orbit; const c = this.comps.get(id);
+    if (!c || Math.abs(O.tt - this.screenTT) > 0.12 || O.tr > SCREEN_R * 1.6 || Math.abs(O.tp - (Math.PI / 2 - 0.03)) > 0.2) {
+      this.screenId = null; O.minR = 6; this.hideLabels(false); this.emitScreen(null); this.events.onScreenLeave?.();
+      if (c && this.focusPick?.kind === "computer") this.focus(this.focusPick);
+      return;
+    }
+    if (O.moving || Math.abs(O.rad - O.tr) > 0.03) { this.emitScreen(null); return; }
+    const W = this.renderer.r.domElement.clientWidth, H = this.renderer.r.domElement.clientHeight;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    this.corners.forEach((v, i) => {
+      v.set(c.pos.x + SCREEN.x + (i & 1 ? SCREEN.hw : -SCREEN.hw), SCREEN.y + (i & 2 ? SCREEN.hh : -SCREEN.hh), c.pos.z + SCREEN.z).project(this.camera);
+      const px = ((v.x + 1) / 2) * W, py = ((1 - v.y) / 2) * H;
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+    });
+    this.emitScreen({ x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) });
+  }
+
   /** Circles of real companies around the disc (one agent = one person), or none (null). */
   setScale(s: ScaleSetting | null): void {
     const had = !!this.scaleSetting;
@@ -217,7 +333,7 @@ export class MapScene {
     this.scale.set(this.R, s);
     if (this.floor) this.floor.visible = !s;
     this.orbit.maxR = s ? Math.max(260, this.scale.maxR * 2.8) : 260;
-    if (!s && had && this.orbit.tr > 260) { this.orbit.tr = this.R * 1.9; this.orbit.tp = 0.95; this.orbit.goal.set(0, 0.5, 0); }
+    if (!s && had && this.orbit.tr > 260) { this.orbit.tr = this.R * HOME.r; this.orbit.tp = HOME.phi; this.orbit.goal.set(0, 0.5, this.R * HOME.z); }
     this.viewDist = 0; // re-fit fog and clip planes on the next frame
   }
 
@@ -285,8 +401,10 @@ export class MapScene {
   /** Fly to a thing (and keep following it while it moves), or back to the whole map (null). */
   focus(p: WorldPick | null): void {
     this.focusPick = p;
+    if (this.screenId && !(p?.kind === "computer" && p.id === this.screenId)) { this.screenId = null; this.orbit.minR = 6; this.hideLabels(false); this.emitScreen(null); }
+    if (this.screenId) return; // at the screen already: stay there
     const O = this.orbit;
-    if (!p) { this.places.setFocus(null); O.tr = this.R * 1.9; O.tp = 0.95; O.goal.set(0, 0.5, 0); return; }
+    if (!p) { this.places.setFocus(null); O.tr = this.R * HOME.r; O.tp = HOME.phi; O.goal.set(0, 0.5, this.R * HOME.z); return; }
     this.places.setFocus(p);
     // a task whose tile is not drawn (its column is full): where it ran, else the board
     if (p.kind === "task" && !this.places.tileFor(p.id)) {
@@ -307,7 +425,7 @@ export class MapScene {
     if (p.kind === "run") { const w = this.workers.get(p.id); if (w && w.mode !== "gone") return { p: w.pos, r: 0.78, h: 2.7 }; return null; }
     if (p.kind === "computer") { const c = this.comps.get(p.id); return c ? { p: new THREE.Vector3(c.pos.x, 0, c.pos.z + 0.35), r: 1.55, h: 2.3 } : null; }
     if (p.kind === "exec") { const rp = this.replay; return rp && rp.key === p.id ? { p: rp.f.pos, r: 0.78, h: 2.7 } : null; }
-    if (p.kind === "task" || p.kind === "mission" || p.kind === "data" || p.kind === "connector" || p.kind === "place") return this.places.anchorOf(p);
+    if (PLACE_KINDS.has(p.kind)) return this.places.anchorOf(p);
     if (p.kind === "instance") return { p: this.plaza, r: 2.1, h: 7.2 };
     if (p.kind === "board") return { p: new THREE.Vector3(0, 0, 20.2), r: 5.9, h: 4.6 };
     if (p.kind === "tray") return { p: this.tray.pos.clone().setY(0), r: 1.6, h: 3.3 };
@@ -320,7 +438,7 @@ export class MapScene {
     if (p.kind === "board" || p.kind === "instance") return 0;
     if (p.kind === "tray") return 0.25;
     if (p.kind === "exec") return 0.35;
-    if (p.kind === "task" || p.kind === "mission" || p.kind === "data" || p.kind === "connector" || p.kind === "place") return this.places.facing(p) ?? Math.atan2(this.plaza.x - at.x, this.plaza.z - at.z);
+    if (PLACE_KINDS.has(p.kind)) return this.places.facing(p) ?? Math.atan2(this.plaza.x - at.x, this.plaza.z - at.z);
     return null;
   }
 
@@ -356,6 +474,7 @@ export class MapScene {
   dispose(): void {
     this.dead = true;
     this.clearReplay();
+    this.dropFeed();
     this.stopLoop();
     this.offOrbit();
     disposeObject(this.scene);
@@ -374,7 +493,11 @@ export class MapScene {
     this.comps.clear(); this.homes.clear(); this.workers.clear(); this.pickables = []; this.park = null; this.bulbs = null;
     this.flyers = []; this.beams = []; this.pops = []; this.confetti = []; this.sparkV = [];
     this.staticGroup = new THREE.Group();
+    const R0 = this.R;
     this.buildWorld();
+    // the world grew (or shrank) and nothing is zoomed in on: frame the new one whole
+    const O = this.orbit;
+    if (!this.focusPick && !this.scaleSetting && this.R !== R0) { O.tr = this.R * HOME.r; O.tp = HOME.phi; O.goal.set(0, 0.5, this.R * HOME.z); }
     for (const r of runs) {
       const w = this.spawnWorker(r.key, r.agent, r.comp, "");
       if (w.comp) { w.pos.copy(w.comp.seat); w.path = []; w.mode = "work"; w.face = Math.PI; w.comp.users.add(w.key); }
@@ -547,6 +670,7 @@ export class MapScene {
     this.scale.set(R, this.scaleSetting);
     if (this.orbit && this.scaleSetting) this.orbit.maxR = Math.max(260, this.scale.maxR * 2.8);
     this.viewDist = 0;
+    this.placeFeed();
 
     // ── rim lamps (the atmosphere gauge)
     const NL = 48; const m4 = new THREE.Matrix4();
@@ -716,7 +840,8 @@ export class MapScene {
       return;
     }
     if (cat === "you") { this.ask(taskId); return; }
-    if (cat === "skill" || cat === "team") this.popBadge(f.g, cat === "skill" ? "skill" : "team", color, 2.9);
+    if (cat === "skill") { const to = this.places.ping("skills"); if (to) this.launch("skill", head, to); else this.popBadge(f.g, "skill", color, 2.9); return; }
+    if (cat === "team") this.popBadge(f.g, "team", color, 2.9);
   }
 
   private ask(taskId: string): void {
@@ -835,6 +960,10 @@ export class MapScene {
     for (const [k, w] of this.workers) if (w.mode === "gone") { this.scene.remove(w.g); disposeObject(w.g); this.workers.delete(k); this.refreshHomes(); }
     this.tickComps(dt, t); this.tickFx(dt);
     this.places.tick(dt, t);
+    this.tickFeed(t);
+    // at a screen the agents sitting there would stand in the way
+    for (const w of this.workers.values()) w.g.visible = !(this.screenId && w.comp?.id === this.screenId);
+    if (this.replay) { const sc = this.screenId ? this.comps.get(this.screenId) : undefined; this.replay.f.g.visible = !(sc && this.replay.f.pos.distanceTo(sc.pos) < 2); }
     this.fitDepth();
     if (this.scaleSetting) this.scale.tick(this.orbit.rad);
     this.atmos(dt, t);
@@ -844,6 +973,7 @@ export class MapScene {
     this.halo.update(hp, fa, t, dt);
     this.renderer.tick(dt);
     stepOrbit(this.orbit, this.camera, dt);
+    this.tickScreen();
     this.renderer.r.render(this.scene, this.camera);
   };
 

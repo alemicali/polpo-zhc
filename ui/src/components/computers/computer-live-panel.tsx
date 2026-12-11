@@ -192,7 +192,17 @@ function applyRole(client: VncClient, viewOnly: boolean): void {
   client.compressionLevel = q.compression;
 }
 
-export function ComputerLivePanel({ computerId, className }: { computerId: string; className?: string }) {
+export function ComputerLivePanel({ computerId, className, variant = "panel", onScreen }: {
+  computerId: string;
+  className?: string;
+  /** "screen": the desktop fills the element (the 3D map's monitor), the controls float above it. */
+  variant?: "panel" | "screen";
+  /** The canvas the desktop is drawn on while connected (null when it goes away), e.g. to show it elsewhere. */
+  onScreen?: (canvas: HTMLCanvasElement | null) => void;
+}) {
+  const onScreenRef = useRef(onScreen);
+  useEffect(() => { onScreenRef.current = onScreen; });
+  const onMonitor = variant === "screen";
   const { view, isLoading, error, start, stop, takeover, release } = useDesktopView(computerId);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -246,12 +256,13 @@ export function ComputerLivePanel({ computerId, className }: { computerId: strin
       client.resizeSession = false;
       client.background = "var(--muted)";
       applyRole(client, viewOnlyRef.current);
-      client.addEventListener("connect", () => { if (!disposed) { attempt = 0; setStream("live"); } });
+      client.addEventListener("connect", () => { if (!disposed) { attempt = 0; setStream("live"); onScreenRef.current?.(screen.querySelector("canvas")); } });
       client.addEventListener("securityfailure", () => { if (!disposed) setStream("error"); });
       // what is copied on the desktop (ServerCutText: every viewer gets it)
       client.addEventListener("clipboard", (e) => { if (!disposed) setDesktopClipboard(e.detail.text); });
       client.addEventListener("disconnect", () => {
         if (disposed) return;
+        onScreenRef.current?.(null);
         clientRef.current = null;
         attempt += 1;
         if (attempt > 5) { setStream("error"); return; }
@@ -265,6 +276,7 @@ export function ComputerLivePanel({ computerId, className }: { computerId: strin
       if (retry !== null) window.clearTimeout(retry);
       client?.disconnect();
       clientRef.current = null;
+      onScreenRef.current?.(null);
       screen.replaceChildren();
     };
   }, [running, path]);
@@ -285,7 +297,7 @@ export function ComputerLivePanel({ computerId, className }: { computerId: strin
     return <p className={cn("flex items-center gap-2 text-xs text-muted-foreground", className)}><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading the live view…</p>;
   }
   if (desktop?.state === "unsupported") {
-    return <p className={cn("text-xs text-muted-foreground", className)}>{desktop.note ?? "This computer has no live view."}</p>;
+    return <p className={cn("text-xs text-muted-foreground", onMonitor && "flex h-full items-center justify-center bg-card/90 p-4 text-center", className)}>{desktop.note ?? "This computer has no live view."}</p>;
   }
 
   const holderText = control?.holder === "person"
@@ -293,13 +305,14 @@ export function ComputerLivePanel({ computerId, className }: { computerId: strin
     : "The agent has control: you watch, view-only.";
 
   return (
-    <div className={cn("flex min-w-0 flex-col gap-3", className)} data-testid="computer-live">
+    <div className={cn(onMonitor ? "relative h-full w-full" : "flex min-w-0 flex-col gap-3", className)} data-testid="computer-live">
+      <div className={onMonitor ? "absolute bottom-full left-0 right-0 mb-2 flex flex-col gap-2" : "contents"}>
       <TakeoverRequestBanner requests={control?.open ?? []} />
 
-      <div className="flex flex-wrap items-center gap-2 text-xs">
+      <div className={cn("flex flex-wrap items-center gap-2 text-xs", onMonitor && "rounded-pill border bg-card/95 px-2 py-1 shadow-raised backdrop-blur-surface")}>
         <span className={cn("h-2 w-2 shrink-0 rounded-pill", stream === "live" ? "bg-success" : stream === "connecting" || stream === "reconnecting" ? "animate-pulse bg-warning" : "bg-muted-foreground/40")}
           title={stream === "live" ? "Connected" : stream === "error" ? "Not connected" : "Connecting"} />
-        <span className="min-w-0 flex-1 text-muted-foreground" data-testid="computer-control-holder">{running ? holderText : desktop?.state === "machine-off" ? "Its machine is off: starting the live view starts it." : desktop?.note ?? "The live view is off."}</span>
+        <span className={cn("min-w-0 flex-1 text-muted-foreground", onMonitor && "truncate")} data-testid="computer-control-holder">{running ? holderText : desktop?.state === "machine-off" ? "Its machine is off: starting the live view starts it." : desktop?.note ?? "The live view is off."}</span>
         {running ? (
           <>
             {mine ? (
@@ -331,6 +344,8 @@ export function ComputerLivePanel({ computerId, className }: { computerId: strin
         )}
       </div>
 
+      </div>
+      <div className={cn(onMonitor ? "absolute left-0 right-0 top-full mt-2 flex flex-col gap-2 [&>*]:rounded-control [&>*]:bg-card/95" : "contents")}>
       {mine && (
         <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} className="h-8 text-xs"
           placeholder="Note for the agent when you give it back (what you did; never a password)" aria-label="Note for the agent" />
@@ -344,14 +359,17 @@ export function ComputerLivePanel({ computerId, className }: { computerId: strin
         <p className="flex items-start gap-1.5 text-xs text-destructive" role="alert"><TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />{actionError ?? error?.message ?? desktop?.error}</p>
       )}
 
+      {running && onMonitor && <p className="px-2 py-1 text-micro text-muted-foreground">Type passwords and codes here, in the live view: the agent never sees them.</p>}
+      </div>
       {running && (
         <div
           ref={viewerRef}
           className={cn(
             "relative w-full overflow-hidden bg-muted",
-            fullscreen ? "h-full" : cn("rounded-control ring-1 ring-inset", aspect ? "" : "aspect-[16/10]", mine ? "ring-primary" : "ring-border"),
+            fullscreen ? "h-full" : onMonitor ? cn("h-full ring-2 ring-inset", mine ? "ring-primary" : "ring-transparent")
+              : cn("rounded-control ring-1 ring-inset", aspect ? "" : "aspect-[16/10]", mine ? "ring-primary" : "ring-border"),
           )}
-          style={!fullscreen && aspect ? { aspectRatio: aspect } : undefined}
+          style={!fullscreen && !onMonitor && aspect ? { aspectRatio: aspect } : undefined}
           data-size={desktop?.size}
           role="application"
           aria-label={mine ? "Computer desktop (you have control)" : "Computer desktop (view-only)"}
@@ -373,7 +391,7 @@ export function ComputerLivePanel({ computerId, className }: { computerId: strin
           )}
         </div>
       )}
-      {running && <p className="text-micro text-muted-foreground">Type passwords and codes here, in the live view: the agent never sees them.</p>}
+      {running && !onMonitor && <p className="text-micro text-muted-foreground">Type passwords and codes here, in the live view: the agent never sees them.</p>}
     </div>
   );
 }

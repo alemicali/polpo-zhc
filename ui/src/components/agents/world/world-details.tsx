@@ -7,7 +7,7 @@
  */
 import { Suspense, lazy, useEffect, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Boxes, Coins, Cpu, Database, Flag, History, ListChecks, Loader2, Monitor, PackageCheck, Plug, RefreshCw, Stamp, Users, X, type LucideIcon } from "lucide-react";
+import { AlarmClock, ArrowUpRight, BookOpen, Boxes, Coins, Cpu, Database, Flag, FolderOpen, History, ListChecks, Loader2, Monitor, PackageCheck, Plug, RefreshCw, Stamp, Users, Webhook, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { ACTION_META, PRIMARY_ACTIONS, actionLabel } from "@/components/computers/computer-actions";
@@ -22,7 +22,7 @@ import { CAT_TOKEN } from "./map-scene";
 import { PLACE_MAX, TASK_COLUMNS, columnOf, formatBytes, type PlaceKey } from "./places";
 import { CATEGORY_LABEL, PACE_LABEL, formatTokens, type RunView, type StepRow } from "./world-model";
 import {
-  agentState, ago, allRuns, connectorRows, duration, execId, missionTasks, parseExec, plural, runsNewestFirst, runsOf, statusLabel, statusTone, teamOf,
+  agentState, ago, allRuns, connectorRows, duration, execId, missionTasks, parseExec, plural, runsNewestFirst, runsOf, scheduleName, statusLabel, statusTone, teamOf,
   useFullTask, type WorldCtx,
 } from "./world-describe";
 
@@ -30,13 +30,17 @@ const LazyLivePanel = lazy(() => import("@/components/computers/computer-live-pa
 
 // ── panel ──
 
-export function DetailPanel({ ctx, pick, onSelect, onClose, computerStore, panelRef }: {
+export function DetailPanel({ ctx, pick, onSelect, onClose, computerStore, panelRef, onLiveScreen, onGoToScreen }: {
   ctx: WorldCtx;
   pick: WorldPick;
   onSelect: (p: WorldPick) => void;
   onClose: () => void;
   computerStore: Pick<UseComputersReturn, "upsert" | "drop" | "refresh">;
   panelRef?: Ref<HTMLElement>;
+  /** The live desktop's canvas of a computer (null: gone), to draw it on the 3D monitor too. */
+  onLiveScreen?: (computerId: string, canvas: HTMLCanvasElement | null) => void;
+  /** Zoom in to the computer's screen. */
+  onGoToScreen?: (computerId: string) => void;
 }) {
   const wide = pick.kind === "computer" || pick.kind === "data";
   return (
@@ -56,12 +60,15 @@ export function DetailPanel({ ctx, pick, onSelect, onClose, computerStore, panel
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 text-xs">
         {pick.kind === "agent" && <AgentDetail ctx={ctx} name={pick.id} onSelect={onSelect} />}
         {pick.kind === "run" && <RunDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
-        {pick.kind === "computer" && <ComputerDetail ctx={ctx} id={pick.id} onSelect={onSelect} store={computerStore} />}
+        {pick.kind === "computer" && <ComputerDetail ctx={ctx} id={pick.id} onSelect={onSelect} store={computerStore} onLiveScreen={onLiveScreen} onGoToScreen={onGoToScreen} />}
         {pick.kind === "task" && <TaskDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
         {pick.kind === "exec" && <ExecDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
         {pick.kind === "mission" && <MissionDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
         {pick.kind === "data" && <DataDetail ctx={ctx} id={pick.id} />}
         {pick.kind === "connector" && <ConnectorDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
+        {pick.kind === "files" && <FilesDetail ctx={ctx} id={pick.id} />}
+        {pick.kind === "schedule" && <ScheduleDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
+        {pick.kind === "trigger" && <TriggerDetail ctx={ctx} id={pick.id} />}
         {pick.kind === "place" && <PlaceDetail ctx={ctx} k={pick.id as PlaceKey} onSelect={onSelect} />}
         {pick.kind === "instance" && <InstanceDetail ctx={ctx} />}
         {pick.kind === "board" && <BoardDetail ctx={ctx} />}
@@ -190,7 +197,10 @@ function RunDetail({ ctx, id, onSelect }: { ctx: WorldCtx; id: string; onSelect:
   );
 }
 
-function ComputerDetail({ ctx, id, onSelect, store }: { ctx: WorldCtx; id: string; onSelect: (p: WorldPick) => void; store: Pick<UseComputersReturn, "upsert" | "drop" | "refresh"> }) {
+function ComputerDetail({ ctx, id, onSelect, store, onLiveScreen, onGoToScreen }: {
+  ctx: WorldCtx; id: string; onSelect: (p: WorldPick) => void; store: Pick<UseComputersReturn, "upsert" | "drop" | "refresh">;
+  onLiveScreen?: (computerId: string, canvas: HTMLCanvasElement | null) => void; onGoToScreen?: (computerId: string) => void;
+}) {
   const { busy, pending, setPending, run, confirm } = useComputerActions(store);
   // the confirmation opens over the page: leave full screen so it can be seen
   useEffect(() => { if (pending && document.fullscreenElement) void document.exitFullscreen().catch(() => {}); }, [pending]);
@@ -235,9 +245,11 @@ function ComputerDetail({ ctx, id, onSelect, store }: { ctx: WorldCtx; id: strin
         ) : <Empty>No agent is working on it now.</Empty>}
       </Section>
       {live && (
-        <Section title="Live" action={<span>watch, take control</span>}>
+        <Section title="Live" action={onGoToScreen
+          ? <button type="button" onClick={() => onGoToScreen(c.id)} className="inline-flex items-center gap-1 rounded-pill px-1.5 font-medium text-primary hover:bg-accent"><Monitor className="h-3 w-3" />On its screen</button>
+          : <span>watch, take control</span>}>
           <Suspense fallback={<div className="flex h-40 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-primary" /></div>}>
-            <LazyLivePanel computerId={c.id} />
+            <LazyLivePanel computerId={c.id} onScreen={onLiveScreen ? (cv) => onLiveScreen(c.id, cv) : undefined} />
           </Suspense>
         </Section>
       )}
@@ -447,6 +459,63 @@ function ConnectorDetail({ ctx, id, onSelect }: { ctx: WorldCtx; id: string; onS
   );
 }
 
+function FilesDetail({ ctx, id }: { ctx: WorldCtx; id: string }) {
+  const r = ctx.files.find((x) => x.id === id);
+  if (!r) return <><Head icon={FolderOpen} title="Files" sub={id} /><Empty>This folder is not available.</Empty></>;
+  return (
+    <>
+      <Head icon={FolderOpen} title={r.name} sub={r.description ?? r.path} />
+      <div className="grid grid-cols-2 gap-1.5">
+        <Stat label="Weight" value={formatBytes(r.totalSize)} tone="text-primary" />
+        <Stat label="Files" value={r.totalFiles !== undefined ? r.totalFiles.toLocaleString("en-US") : "—"} />
+      </div>
+      {r.absolutePath && <p className="break-all font-mono text-muted-foreground">{r.absolutePath}</p>}
+      {r.kind === "volume" && <p className="text-muted-foreground">Storage volume{r.volumeKind ? ` · ${r.volumeKind}` : ""}{r.browsable === false ? " · not browsable from this server" : ""}</p>}
+      <div><OpenLink to={`/files?path=${encodeURIComponent(r.path)}`}>Open in Files</OpenLink></div>
+    </>
+  );
+}
+
+function ScheduleDetail({ ctx, id, onSelect }: { ctx: WorldCtx; id: string; onSelect: (p: WorldPick) => void }) {
+  const sc = ctx.schedules.find((x) => x.id === id);
+  if (!sc) return <><Head icon={AlarmClock} title="Schedule" sub={id} /><Empty>This schedule is not available.</Empty></>;
+  const m = ctx.missions.find((x) => x.id === sc.missionId);
+  return (
+    <>
+      <Head icon={AlarmClock} title={scheduleName(ctx, sc)} sub={`${sc.expression} · ${sc.recurring ? "recurring" : "once"}${sc.enabled ? "" : " · paused"}`} />
+      <div className="grid grid-cols-2 gap-1.5">
+        <Stat label="Next run" value={sc.nextRunAt && sc.enabled ? `in ${ago(Date.parse(sc.nextRunAt) - ctx.now)}` : "—"} />
+        <Stat label="Last run" value={sc.lastRunAt ? `${ago(ctx.now - Date.parse(sc.lastRunAt))} ago` : "never"} tone={sc.lastOutcome === "failed" ? "text-destructive" : sc.lastOutcome === "completed" ? "text-success" : undefined} />
+      </div>
+      {sc.lastOutcome && <p className="text-muted-foreground">Last outcome: {sc.lastOutcome}{sc.lastError ? ` · ${sc.lastError}` : ""}</p>}
+      {sc.missedRuns ? <p className="text-muted-foreground">{plural(sc.missedRuns, "run")} missed while the server was down.</p> : null}
+      <div className="flex flex-wrap gap-1.5">
+        {m && <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onSelect({ kind: "mission", id: m.id })}>Its mission</Button>}
+        <OpenLink to="/schedules">Open schedules</OpenLink>
+      </div>
+    </>
+  );
+}
+
+function TriggerDetail({ ctx, id }: { ctx: WorldCtx; id: string }) {
+  const t = ctx.triggers.find((x) => x.id === id);
+  if (!t) return <><Head icon={Webhook} title="Trigger" sub={id} /><Empty>This trigger is not available.</Empty></>;
+  const c = t.stats.counts;
+  return (
+    <>
+      <Head icon={Webhook} title={t.name} sub={`${t.enabled ? "on" : "off"}${t.description ? ` · ${t.description}` : ""}`} />
+      <div className="grid grid-cols-3 gap-1.5">
+        <Stat label="Deliveries" value={String(t.stats.total)} />
+        <Stat label="Accepted" value={String(c.accepted ?? 0)} tone="text-success" />
+        <Stat label="Rejected" value={String(c.rejected ?? 0)} tone={c.rejected ? "text-destructive" : undefined} />
+      </div>
+      <p className="text-muted-foreground">{t.stats.lastDeliveryAt ? `Last delivery ${ago(ctx.now - Date.parse(t.stats.lastDeliveryAt))} ago (${t.stats.lastStatus})` : "No delivery yet"} · {plural(t.actions?.length ?? 0, "action")}</p>
+      <p className="break-all font-mono text-muted-foreground">{t.path}</p>
+      <div><OpenLink to="/triggers">Open triggers</OpenLink></div>
+    </>
+  );
+}
+
 function PlaceDetail({ ctx, k, onSelect }: { ctx: WorldCtx; k: PlaceKey; onSelect: (p: WorldPick) => void }) {
   if (k === "tasks") {
     const sorted = [...ctx.tasks].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -491,6 +560,59 @@ function PlaceDetail({ ctx, k, onSelect }: { ctx: WorldCtx; k: PlaceKey; onSelec
       </Section>
       {ctx.data.length > PLACE_MAX.data && <p className="text-muted-foreground">The map shows the first {PLACE_MAX.data}.</p>}
       <div><OpenLink to="/data">Open data</OpenLink></div>
+    </>
+  );
+  if (k === "files") return (
+    <>
+      <Head icon={FolderOpen} title="Files" sub={`${plural(ctx.files.reduce((s, r) => s + (r.totalFiles ?? 0), 0), "file")} · ${formatBytes(ctx.files.reduce((s, r) => s + (r.totalSize ?? 0), 0))}`} />
+      <Section title="Roots">
+        {ctx.files.map((r) => (
+          <button key={r.id} type="button" onClick={() => onSelect({ kind: "files", id: r.id })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
+            <FolderOpen className="h-3.5 w-3.5 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">{r.name}</span>
+            <span className="text-muted-foreground">{r.totalSize !== undefined ? `${plural(r.totalFiles ?? 0, "file")} · ${formatBytes(r.totalSize)}` : r.description}</span>
+          </button>
+        ))}
+      </Section>
+      <div><OpenLink to="/files">Open files</OpenLink></div>
+    </>
+  );
+  if (k === "skills") {
+    const sorted = [...ctx.skills].sort((a, b) => b.assignedTo.length - a.assignedTo.length || a.name.localeCompare(b.name));
+    return (
+      <>
+        <Head icon={BookOpen} title="Skills" sub={`${plural(ctx.skills.length, "skill")} · ${ctx.skills.filter((x) => x.assignedTo.length).length} in use`} />
+        <Section title="By how many agents use them">
+          {sorted.map((x) => (
+            <Link key={x.name} to={`/skills/${encodeURIComponent(x.name)}`} className="flex items-center gap-2 rounded-lg border p-2 hover:bg-accent/60">
+              <BookOpen className="h-3.5 w-3.5 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">{x.name}</span>
+              <span className="truncate text-muted-foreground">{x.assignedTo.length ? x.assignedTo.slice(0, 3).join(", ") + (x.assignedTo.length > 3 ? ` +${x.assignedTo.length - 3}` : "") : "no agent"}</span>
+            </Link>
+          ))}
+        </Section>
+        <div><OpenLink to="/skills">Open skills</OpenLink></div>
+      </>
+    );
+  }
+  if (k === "automations") return (
+    <>
+      <Head icon={AlarmClock} title="Automations" sub={`${plural(ctx.schedules.length, "schedule")} · ${plural(ctx.triggers.length, "trigger")}`} />
+      <Section title="Schedules">
+        {ctx.schedules.length ? ctx.schedules.map((sc) => (
+          <button key={sc.id} type="button" onClick={() => onSelect({ kind: "schedule", id: sc.id })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
+            <AlarmClock className="h-3.5 w-3.5 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">{scheduleName(ctx, sc)}</span>
+            <span className="text-muted-foreground">{sc.enabled ? sc.expression : "paused"}</span>
+          </button>
+        )) : <Empty>No schedule.</Empty>}
+      </Section>
+      <Section title="Triggers">
+        {ctx.triggers.length ? ctx.triggers.map((t) => (
+          <button key={t.id} type="button" onClick={() => onSelect({ kind: "trigger", id: t.id })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
+            <Webhook className="h-3.5 w-3.5 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">{t.name}</span>
+            <span className="text-muted-foreground">{t.enabled ? plural(t.stats.total, "delivery", "deliveries") : "off"}</span>
+          </button>
+        )) : <Empty>No trigger.</Empty>}
+      </Section>
+      <div className="flex gap-1.5"><OpenLink to="/schedules">Open schedules</OpenLink><OpenLink to="/triggers">Open triggers</OpenLink></div>
     </>
   );
   if (k === "connectors") return (

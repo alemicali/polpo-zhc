@@ -32,6 +32,29 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-activity-map-screen-files",
+    date: "2026-12-11",
+    kind: "new",
+    title: "Mappa attività: entri nello schermo del computer, e ci sono Files, Skills e Automazioni",
+    summary: "Nella Mappa attività un secondo clic su un computer porta la telecamera sul suo monitor, con la live view e Take control lì dentro. In più Files, Skills e Automazioni (schedule e trigger) sono sulla mappa.",
+    body: [
+      "Nella **Mappa attività** lo zoom su un computer ha due livelli:",
+      "",
+      "- **Primo clic**: come prima, il computer in primo piano e il pannello a lato. Se apri la live view nel pannello, il desktop compare anche sul monitor 3D.",
+      "- **Secondo clic** sul computer (o **On its screen** nel pannello): la telecamera va dritta sul monitor e la live view si apre lì, con **Take control**, Clipboard e Full screen come nella finestra. Esc, la rotella o **Back to the computer** riportano al primo livello.",
+      "",
+      "Nuove primitive sulla mappa, sull'arco davanti al disco:",
+      "",
+      "- **Files**: le cartelle dell'istanza (workspace, .polpo, i volumi) come pile che crescono col numero di file, con peso e link alla pagina Files.",
+      "- **Skills**: una libreria, un libro per skill, più spesso se la usano più agenti; il pannello elenca chi usa cosa.",
+      "- **Automations**: un orologio per ogni schedule e un gancio per ogni trigger, rossi se l'ultima esecuzione è fallita; dal pannello si va alla missione, a Schedules e a Triggers.",
+      "",
+      "La vista d'insieme ora inquadra tutto il disco, Data compresa, anche quando l'istanza cresce. La ricerca della mappa trova anche cartelle, skill, schedule e trigger.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri la mappa", to: "/agents" },
+  },
+  {
     id: "2026-12-11-activity-map-company-scale",
     date: "2026-12-11",
     kind: "new",

@@ -6,9 +6,9 @@
  * the agent back on the computer it used. Loaded lazily (three.js stays out of the main bundle). The scenes take their colours from
  * the theme tokens and are redrawn when the look changes.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useApprovals, useConnectors, useEvents, useCostSummary, useMissions, useTasks, type AgentConfig, type Task, type TaskStatus } from "@polpo-ai/react";
-import { Activity, Gauge, MessagesSquare, PackageCheck, Sparkles, Hand, Coins, Maximize2, Minimize2, MousePointerClick } from "lucide-react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useApprovals, useConnectors, useEvents, useCostSummary, useMissions, useSchedules, useSkills, useTasks, useTriggers, type AgentConfig, type Task, type TaskStatus } from "@polpo-ai/react";
+import { Activity, ArrowLeft, Gauge, MessagesSquare, PackageCheck, Sparkles, Hand, Coins, Maximize2, Minimize2, MousePointerClick } from "lucide-react";
 import { useAgentsPage } from "@/components/agents/agents-page-context";
 import { useComputers } from "@/hooks/use-computers";
 import { useDataSources, useDataSourceStats } from "@/hooks/use-data";
@@ -31,7 +31,9 @@ import { readScale, writeScale, type ScaleState } from "./company-scale";
 import { OfficeScene, type DeskStatus, type OfficeTeam } from "./office-scene";
 import { pickKey, type WorldPick } from "./kit";
 import { DetailPanel, RunCard } from "./world-details";
-import { ago, describePick, execId, parseExec, useFullTask, type WorldCtx } from "./world-describe";
+
+const LivePanel = lazy(() => import("@/components/computers/computer-live-panel").then((m) => ({ default: m.ComputerLivePanel })));
+import { ago, describePick, execId, parseExec, scheduleName, useFileRoots, useFullTask, type WorldCtx } from "./world-describe";
 
 export type WorldMode = "office" | "map";
 
@@ -115,6 +117,10 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   const [scaleOpt, setScaleOptState] = useState<ScaleState>(readScale);
   const setScaleOpt = useCallback((s: ScaleState) => { setScaleOptState(s); writeScale(s); }, []);
   const { pending: approvals } = useApprovals("pending");
+  const fileRoots = useFileRoots(onMap);
+  const { skills } = useSkills();
+  const { schedules } = useSchedules();
+  const { triggers } = useTriggers();
 
   const rootRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -124,6 +130,11 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   const worldRef = useRef<WorldState>(emptyWorld());
   const [snap, setSnap] = useState<WorldSnapshot>(() => snapshot(emptyWorld()));
   const [picked, setPicked] = useState<WorldPick | null>(null);
+  const pickedRef = useRef<WorldPick | null>(null);
+  useEffect(() => { pickedRef.current = picked; }, [picked]);
+  // the second zoom level on a computer: right at its screen, with its live desktop in place
+  const [screenId, setScreenId] = useState<string | null>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<WorldPick | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const hoverKey = useRef("");
@@ -164,8 +175,14 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     data: data.map((d) => ({ id: d.id, name: d.name, kind: d.kind, sizeBytes: d.stats?.sizeBytes, tables: d.stats?.tables })),
     connectors: connectors.map((c) => ({ id: c.id, name: c.name, enabled: c.enabled })),
     approvals: approvals.length,
+    files: fileRoots.map((r) => ({ id: r.id, name: r.name, files: r.totalFiles, size: r.totalSize, volume: r.kind === "volume" })),
+    skills: skills.map((k) => ({ name: k.name, agents: k.assignedTo.length })),
+    automations: [
+      ...schedules.map((sc) => ({ kind: "schedule" as const, id: sc.id, name: scheduleName({ missions: allMissions }, sc), enabled: sc.enabled, failed: sc.lastOutcome === "failed" })),
+      ...triggers.map((t) => ({ kind: "trigger" as const, id: t.id, name: t.name, enabled: t.enabled, failed: t.stats.lastStatus === "rejected" })),
+    ].sort((a, b) => Number(b.enabled) - Number(a.enabled)),
     period,
-  }), [tasks, missions, data, connectors, approvals.length, period]);
+  }), [tasks, missions, data, connectors, approvals.length, fileRoots, skills, schedules, triggers, allMissions, period]);
   const defaultComputer = useMemo(() => new Map(agents.map((a) => [a.name, (a as AgentConfig & { defaultComputer?: string }).defaultComputer])), [agents]);
 
   // mount the scene (again when the mode or the look changes)
@@ -174,7 +191,17 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     if (!host || !cv || !theme) return;
     const sub = `Polpo instance · ${agents.length} agent${agents.length === 1 ? "" : "s"}`;
     const events: SceneEvents = {
-      onPick: (p) => setPicked((cur) => (p && pickKey(p) !== pickKey(cur) ? p : null)),
+      onPick: (p) => {
+        // a second click on the computer zoomed in on: to its screen
+        if (p?.kind === "computer" && pickKey(p) === pickKey(pickedRef.current)) { setScreenId(p.id); return; }
+        setPicked((cur) => (p && pickKey(p) !== pickKey(cur) ? p : null));
+      },
+      onScreenRect: (r) => {
+        const el = overlayRef.current; if (!el) return;
+        if (!r) { el.style.visibility = "hidden"; return; }
+        Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px`, visibility: "visible" });
+      },
+      onScreenLeave: () => setScreenId(null),
       onHover: (p, x, y) => {
         const tip = tipRef.current;
         if (tip) { tip.style.transform = `translate(${Math.round(x + 14)}px, ${Math.round(y + 16)}px)`; }
@@ -213,6 +240,16 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     if (mode === "map" && picked.kind === "team") return null;
     return picked;
   }, [picked, mode]);
+  const screenOn = mode === "map" && screenId && selected?.kind === "computer" && selected.id === screenId ? screenId : null;
+  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setScreen(screenOn); }, [screenOn, mode, theme]);
+  // the live desktop on the 3D monitor: the one at the screen if open, else the panel's
+  const feeds = useRef(new Map<"panel" | "screen", { id: string; canvas: HTMLCanvasElement }>());
+  const feed = useCallback((owner: "panel" | "screen", id: string, canvas: HTMLCanvasElement | null) => {
+    if (canvas) feeds.current.set(owner, { id, canvas }); else feeds.current.delete(owner);
+    const f = feeds.current.get("screen") ?? feeds.current.get("panel");
+    const s = sceneRef.current; if (s instanceof MapScene) s.setScreenFeed(f?.id ?? null, f?.canvas ?? null);
+  }, []);
+  const panelFeed = useCallback((id: string, canvas: HTMLCanvasElement | null) => feed("panel", id, canvas), [feed]);
   const runAgent = selected?.kind === "run" ? [...snap.runs, ...snap.recent].find((r) => r.taskId === selected.id)?.agent : undefined;
 
   // where a task or one of its executions happened: a ghost of its agent on that computer
@@ -243,10 +280,10 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   useEffect(() => { sceneRef.current?.focus(sceneFocus); }, [focusKey, mode, theme, replay?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!picked) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { if (screenOn) setScreenId(null); else setPicked(null); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [picked]);
+  }, [picked, screenOn]);
   const select = useCallback((p: WorldPick) => setPicked(p), []);
 
   // full screen: the button, or F
@@ -268,7 +305,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
 
   // keep what is zoomed in on in the middle of the free part of the view, beside (or above) the panel
   const panelRef = useRef<HTMLElement>(null);
-  const hasPanel = !!selected;
+  const hasPanel = !!selected && !screenOn;
   useEffect(() => {
     const scene = sceneRef.current, host = hostRef.current, panel = panelRef.current;
     if (!scene || !host) return;
@@ -335,7 +372,8 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     computerOf: (r: RunView) => computerOfRun(r, computers, defaultComputer.get(r.agent)),
     instanceName: name, instanceSub: mode === "map" ? `Polpo instance · ${tagline}` : tagline,
     costs: board ? { columns: board.columns.map(({ label, value, sub }) => ({ label, value, sub })), foot: board.foot } : null,
-    todayLabel, tasks, missions, data, connectors, approvals, period,
+    todayLabel, tasks, missions: allMissions.filter((m) => missions.includes(m) || schedules.some((sc) => sc.missionId === m.id)), data, connectors, approvals, period,
+    files: fileRoots, skills, schedules, triggers,
   };
   const tip = hover && pickKey(hover) !== pickKey(selected) ? describePick(ctx, hover) : null;
 
@@ -386,9 +424,22 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
         {tip && (<><div className="truncate font-medium">{tip.title}</div><div className="truncate text-muted-foreground">{tip.sub}</div></>)}
       </div>
 
-      {selected ? (
-        <DetailPanel ctx={ctx} pick={selected} onSelect={select} onClose={() => setPicked(null)} computerStore={computerStore} panelRef={panelRef} />
-      ) : (
+      {screenOn && (
+        <>
+          <div ref={overlayRef} className="absolute z-20" style={{ visibility: "hidden" }} data-testid="world-screen">
+            <Suspense fallback={null}>
+              <LivePanel computerId={screenOn} variant="screen" onScreen={(cv) => feed("screen", screenOn, cv)} />
+            </Suspense>
+          </div>
+          <button type="button" onClick={() => setScreenId(null)} className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-pill border bg-card/95 px-3 py-1.5 text-xs shadow-raised backdrop-blur-surface hover:bg-accent">
+            <ArrowLeft className="h-3.5 w-3.5" />Back to the computer <span className="text-muted-foreground">· Esc, or scroll out</span>
+          </button>
+        </>
+      )}
+      {selected && !screenOn ? (
+        <DetailPanel ctx={ctx} pick={selected} onSelect={select} onClose={() => setPicked(null)} computerStore={computerStore} panelRef={panelRef}
+          onLiveScreen={onMap ? panelFeed : undefined} onGoToScreen={onMap ? setScreenId : undefined} />
+      ) : screenOn ? null : (
         <div className="absolute bottom-3 right-3 top-14 hidden w-72 flex-col gap-2 overflow-y-auto md:flex">
           {runs.slice(0, 8).map((r) => <RunCard key={r.taskId} run={r} now={now} onClick={() => setPicked({ kind: "run", id: r.taskId })} />)}
           {runs.length === 0 && (
