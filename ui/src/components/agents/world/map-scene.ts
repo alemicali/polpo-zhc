@@ -360,6 +360,11 @@ export class MapScene {
     if (this.camera.far !== far || this.camera.near !== near) { this.camera.far = far; this.camera.near = near; this.camera.updateProjectionMatrix(); }
   }
 
+  /** Jump the camera to where it is gliding (no glide): for the first frame shown, once the world has settled. */
+  settleCamera(): void {
+    const O = this.orbit; O.theta = O.tt; O.phi = O.tp; O.rad = O.tr; O.target.copy(O.goal);
+  }
+
   /** Show where a run happened (a ghost of its agent on its computer), or nothing (null). */
   setReplay(r: Replay | null): void {
     this.replayWanted = r;

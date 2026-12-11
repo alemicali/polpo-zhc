@@ -32,6 +32,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-activity-map-steady-start",
+    date: "2026-12-11",
+    kind: "fixed",
+    title: "Mappa attività: niente scatto all'apertura",
+    summary: "La Mappa attività compare quando file, skill, automazioni e computer sono arrivati, già inquadrata, invece di partire e poi ingrandirsi con uno scatto.",
+    body: [
+      "- **Prima**: la mappa partiva subito; un attimo dopo arrivavano file, skill e automazioni, il mondo si allargava e la telecamera si riassestava con uno scatto.",
+      "- **Ora**: la mappa resta nascosta finché non smette di cambiare (al massimo un paio di secondi), poi compare con una dissolvenza già nella posizione giusta.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-11-scale-tech-highlight",
     date: "2026-12-11",
     kind: "improved",

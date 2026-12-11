@@ -54,6 +54,8 @@ type RangeKey = (typeof RANGES)[number]["key"];
 const RANGE_KEY = "polpo.agents.world.range";
 const ACTIVE: TaskStatus[] = ["pending", "assigned", "in_progress", "review", "awaiting_approval", "paused"];
 const MISSION_LIVE = new Set(["active", "paused", "scheduled", "recurring"]);
+/** The canvas shows once the world has been still this long (ms), or this long after mounting at the latest. */
+const REVEAL_QUIET = 450, REVEAL_MAX = 2500;
 
 function readRange(): RangeKey {
   try { const v = localStorage.getItem(RANGE_KEY); return RANGES.some((r) => r.key === v) ? (v as RangeKey) : "24h"; } catch { return "24h"; }
@@ -186,6 +188,20 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   }), [tasks, missions, data, connectors, approvals.length, fileRoots, skills, schedules, triggers, allMissions, period]);
   const defaultComputer = useMemo(() => new Map(agents.map((a) => [a.name, (a as AgentConfig & { defaultComputer?: string }).defaultComputer])), [agents]);
 
+  // show the canvas once nothing has changed the world for a moment (at most REVEAL_MAX after mounting)
+  const reveal = useRef({ t0: 0, timer: 0, done: true });
+  const nudgeReveal = useCallback(() => {
+    const r = reveal.current; if (r.done) return;
+    window.clearTimeout(r.timer);
+    const wait = Math.max(0, Math.min(REVEAL_QUIET, REVEAL_MAX - (performance.now() - r.t0)));
+    r.timer = window.setTimeout(() => {
+      r.done = true;
+      const s = sceneRef.current, cv = canvasRef.current;
+      if (s instanceof MapScene) s.settleCamera();
+      if (cv) { cv.style.transition = "opacity 0.3s ease-out"; cv.style.opacity = "1"; }
+    }, wait);
+  }, []);
+
   // mount the scene (again when the mode or the look changes)
   useEffect(() => {
     const host = hostRef.current, cv = canvasRef.current;
@@ -216,14 +232,19 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
       : new OfficeScene(cv, host, { theme, teams: officeTeams, instanceName: name, instanceSub: tagline, logoUrl }, events);
     sceneRef.current = scene;
     worldRef.current.cues = [];
-    return () => { scene.dispose(); sceneRef.current = null; };
+    // hidden until the world settles (places, computers and agents arrive a beat after the first frame
+    // and can grow the map): then shown at once, already framed, instead of a jump in front of the user
+    cv.style.transition = "none"; cv.style.opacity = "0";
+    reveal.current = { t0: performance.now(), timer: 0, done: false };
+    nudgeReveal();
+    return () => { window.clearTimeout(reveal.current.timer); scene.dispose(); sceneRef.current = null; };
     // the scene is fed below; it is rebuilt only for the mode and the look
   }, [mode, theme]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setAgents(mapAgents); }, [mapAgents]);
-  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setComputers(mapComputers); }, [mapComputers]);
+  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setAgents(mapAgents); nudgeReveal(); }, [mapAgents, nudgeReveal]);
+  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setComputers(mapComputers); nudgeReveal(); }, [mapComputers, nudgeReveal]);
   useEffect(() => { const s = sceneRef.current; if (s instanceof OfficeScene) s.setTeams(officeTeams); }, [officeTeams]);
-  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setPlaces(places); }, [places]);
+  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setPlaces(places); nudgeReveal(); }, [places, nudgeReveal]);
   // real companies' circles: one agent = one person
   const scaleMine = Math.max(1, agents.length);
   useEffect(() => {
