@@ -183,6 +183,8 @@ export default defineConfig({
         manualChunks: {
           "vendor-react": ["react", "react-dom", "react-router-dom"],
           "vendor-ui": ["radix-ui"],
+          // the 3D views' engine, cached apart from the app (it changes only with its version)
+          "vendor-three": ["three"],
         },
       },
       // Emit a treemap report at dist/stats.html on every build so we can

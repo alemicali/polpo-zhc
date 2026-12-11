@@ -291,16 +291,23 @@ export interface Orbit {
   theta: number; phi: number; rad: number; tt: number; tp: number; tr: number;
   target: THREE.Vector3; goal: THREE.Vector3; auto: boolean;
   minR: number; maxR: number;
+  /** True while the camera is still travelling (the loop keeps full quality and the hover off). */
+  moving: boolean;
 }
 
 export function makeOrbit(theta: number, phi: number, rad: number, target: THREE.Vector3, minR: number, maxR: number): Orbit {
-  return { theta, phi, rad, tt: theta, tp: phi, tr: rad, target: target.clone(), goal: target.clone(), auto: false, minR, maxR };
+  return { theta, phi, rad, tt: theta, tp: phi, tr: rad, target: target.clone(), goal: target.clone(), auto: false, minR, maxR, moving: false };
 }
 
-export function stepOrbit(O: Orbit, camera: THREE.PerspectiveCamera): void {
-  if (O.auto) O.tt += 0.0025;
-  O.target.lerp(O.goal, 0.08);
-  O.theta += (O.tt - O.theta) * 0.12; O.phi += (O.tp - O.phi) * 0.12; O.rad += (O.tr - O.rad) * 0.12;
+/** Frame-rate independent easing: the same glide at 30, 60 or 120 fps. */
+const ease = (k: number, dt: number) => 1 - Math.pow(1 - k, dt * 60);
+
+export function stepOrbit(O: Orbit, camera: THREE.PerspectiveCamera, dt = 1 / 60): void {
+  if (O.auto) O.tt += 0.15 * dt;
+  const a = ease(0.075, dt), b = ease(0.11, dt);
+  O.target.lerp(O.goal, a);
+  O.theta += (O.tt - O.theta) * b; O.phi += (O.tp - O.phi) * b; O.rad += (O.tr - O.rad) * b;
+  O.moving = O.target.distanceToSquared(O.goal) > 0.004 || Math.abs(O.tt - O.theta) > 0.002 || Math.abs(O.tr - O.rad) > 0.02;
   camera.position.set(
     O.target.x + O.rad * Math.sin(O.phi) * Math.sin(O.theta),
     O.target.y + O.rad * Math.cos(O.phi),
@@ -309,22 +316,79 @@ export function stepOrbit(O: Orbit, camera: THREE.PerspectiveCamera): void {
   camera.lookAt(O.target);
 }
 
+/** The angle closest to `cur` that points the same way as `target` (no spinning the long way round). */
+export function nearAngle(cur: number, target: number): number {
+  let d = (target - cur) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2; else if (d < -Math.PI) d += Math.PI * 2;
+  return cur + d;
+}
+
+// ── Picking ──
+
+/** What can be pointed at in a scene. */
+export type PickKind = "agent" | "run" | "computer" | "station" | "instance" | "board" | "tray" | "team";
+export interface WorldPick { kind: PickKind; id: string }
+export const pickKey = (p: WorldPick | null | undefined): string => (p ? `${p.kind}:${p.id}` : "");
+
+/** Tag an object as pickable. */
+export function tag<T extends THREE.Object3D>(o: T, kind: PickKind, id: string): T { o.userData.pick = { kind, id } satisfies WorldPick; return o; }
+
 /**
- * Drag to orbit (the grabbed point follows the pointer, like OrbitControls), wheel or pinch to zoom,
- * click to pick. Returns the function that removes the listeners.
+ * The thing under the pointer: the nearest hit whose object (or a parent) is tagged. An instanced
+ * mesh tags its instances with `userData.pickIds[instanceId]`.
  */
-export function attachOrbit(
-  cv: HTMLCanvasElement,
-  O: Orbit,
-  pick: (e: PointerEvent) => string | null,
-  onPick: (id: string | null) => void,
-  onDragStart?: () => void,
-): () => void {
+export function makePicker(cv: HTMLCanvasElement, camera: THREE.Camera, targets: () => THREE.Object3D[]): (x: number, y: number) => WorldPick | null {
+  const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
+  return (x, y) => {
+    const rc = cv.getBoundingClientRect();
+    ndc.set(((x - rc.left) / rc.width) * 2 - 1, -((y - rc.top) / rc.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    for (const h of ray.intersectObjects(targets(), true)) {
+      let o: THREE.Object3D | null = h.object;
+      if (!isShown(o)) continue;
+      const ids = o.userData?.pickIds as WorldPick[] | undefined;
+      if (ids && h.instanceId !== undefined && ids[h.instanceId]) return ids[h.instanceId];
+      while (o) { if (o.userData?.pick) return o.userData.pick as WorldPick; o = o.parent; }
+    }
+    return null;
+  };
+}
+
+function isShown(o: THREE.Object3D): boolean {
+  for (let x: THREE.Object3D | null = o; x; x = x.parent) if (!x.visible && !x.userData?.pickProxy) return false;
+  return true;
+}
+
+export interface PointerHandlers {
+  pick: (x: number, y: number) => WorldPick | null;
+  /** A click (not a drag) on something, or on nothing (null). */
+  onPick: (p: WorldPick | null) => void;
+  /** The thing under the pointer changed, or the pointer moved over it (local x, y in the canvas). */
+  onHover?: (p: WorldPick | null, x: number, y: number) => void;
+  onDragStart?: () => void;
+}
+
+/**
+ * Drag to orbit, wheel or pinch to zoom, hover to highlight, click to pick, double-click to zoom
+ * in on a point. The hover ray is cast at most once a frame. Returns the function that removes the
+ * listeners.
+ */
+export function attachOrbit(cv: HTMLCanvasElement, O: Orbit, h: PointerHandlers): () => void {
   const pts = new Map<number, { x: number; y: number }>();
   let drag: { lx: number; ly: number; sx: number; sy: number; moved: boolean } | null = null;
   let pinch: { d: number; r: number } | null = null;
+  let hoverRaf = 0; let last: { x: number; y: number } | null = null; let hoverKey = "";
   const clampP = (p: number) => Math.max(0.08, Math.min(1.38, p));
   const clampR = (v: number) => Math.max(O.minR, Math.min(O.maxR, v));
+  const hover = () => {
+    hoverRaf = 0; if (!last || drag?.moved) return;
+    const p = h.pick(last.x, last.y);
+    const k = pickKey(p);
+    cv.style.cursor = p ? "pointer" : "grab";
+    const rc = cv.getBoundingClientRect();
+    if (k !== hoverKey || p) h.onHover?.(p, last.x - rc.left, last.y - rc.top);
+    hoverKey = k;
+  };
   const down = (e: PointerEvent) => {
     cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 2) { const v = [...pts.values()]; pinch = { d: Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y), r: O.tr }; }
@@ -338,53 +402,165 @@ export function attachOrbit(
       if (drag) drag.moved = true;
       return;
     }
-    if (!drag) { cv.style.cursor = pick(e) ? "pointer" : "grab"; return; }
+    if (!drag) { if (e.pointerType === "mouse") { last = { x: e.clientX, y: e.clientY }; if (!hoverRaf) hoverRaf = requestAnimationFrame(hover); } return; }
     const dx = e.clientX - drag.lx, dy = e.clientY - drag.ly; drag.lx = e.clientX; drag.ly = e.clientY;
-    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) { drag.moved = true; cv.style.cursor = "grabbing"; O.auto = false; onDragStart?.(); }
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) {
+      drag.moved = true; cv.style.cursor = "grabbing"; O.auto = false; h.onDragStart?.();
+      if (hoverKey) { hoverKey = ""; h.onHover?.(null, 0, 0); }
+    }
     if (drag.moved) { const k = (2 * Math.PI) / Math.max(300, cv.clientHeight); O.tt -= dx * k; O.tp = clampP(O.tp - dy * k); }
   };
   const up = (e: PointerEvent) => {
     pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
-    if (drag && !drag.moved) onPick(pick(e));
+    if (drag && !drag.moved) h.onPick(h.pick(e.clientX, e.clientY));
     if (pts.size === 0) { drag = null; cv.style.cursor = "grab"; }
   };
-  const wheel = (e: WheelEvent) => { e.preventDefault(); O.tr = clampR(O.tr * (e.deltaY > 0 ? 1.1 : 0.9)); };
+  const leave = () => { last = null; if (hoverKey) { hoverKey = ""; h.onHover?.(null, 0, 0); } };
+  const wheel = (e: WheelEvent) => { e.preventDefault(); O.tr = clampR(O.tr * Math.pow(1.0015, Math.max(-120, Math.min(120, e.deltaY)))); };
   cv.addEventListener("pointerdown", down); cv.addEventListener("pointermove", move);
-  cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+  cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up); cv.addEventListener("pointerleave", leave);
   cv.addEventListener("wheel", wheel, { passive: false });
   cv.style.cursor = "grab"; cv.style.touchAction = "none";
   return () => {
+    cancelAnimationFrame(hoverRaf);
     cv.removeEventListener("pointerdown", down); cv.removeEventListener("pointermove", move);
-    cv.removeEventListener("pointerup", up); cv.removeEventListener("pointercancel", up);
+    cv.removeEventListener("pointerup", up); cv.removeEventListener("pointercancel", up); cv.removeEventListener("pointerleave", leave);
     cv.removeEventListener("wheel", wheel);
   };
 }
 
-/** The agent id under the pointer (objects tagged with userData.agentId). */
-export function makePicker(cv: HTMLCanvasElement, camera: THREE.Camera, targets: () => THREE.Object3D[]): (e: PointerEvent) => string | null {
-  const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
-  return (e) => {
-    const rc = cv.getBoundingClientRect();
-    ndc.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
-    for (const h of ray.intersectObjects(targets(), true)) {
-      let o: THREE.Object3D | null = h.object;
-      while (o) { if (typeof o.userData?.agentId === "string") return o.userData.agentId as string; o = o.parent; }
+// ── Highlight ──
+
+/**
+ * The marks on the floor: a thin ring under what the pointer is on, and for the selected thing a
+ * turning dashed ring with a marker bobbing above it.
+ */
+export class Halo {
+  group = new THREE.Group();
+  private hover: THREE.Mesh;
+  private sel: THREE.Mesh;
+  private pin: THREE.Mesh;
+  private hoverMat: THREE.MeshBasicMaterial;
+  private selMat: THREE.MeshBasicMaterial;
+  private hk = 0; private sk = 0;
+  private hAt = { p: new THREE.Vector3(), r: 1, h: 2 };
+  private sAt = { p: new THREE.Vector3(), r: 1, h: 2 };
+  hovered = false; selected = false;
+
+  constructor(theme: SceneTheme) {
+    this.hoverMat = new THREE.MeshBasicMaterial({ color: col(theme.rgb.foreground), transparent: true, opacity: 0, depthWrite: false });
+    this.hover = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 64).rotateX(-Math.PI / 2), this.hoverMat);
+    this.selMat = new THREE.MeshBasicMaterial({ color: col(theme.rgb.primary), transparent: true, opacity: 0, depthWrite: false });
+    const dashes: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 12; i++) dashes.push(new THREE.RingGeometry(1.04, 1.16, 6, 1, (i / 12) * Math.PI * 2, (Math.PI * 2) / 12 * 0.62));
+    this.sel = new THREE.Mesh(mergeFlat(dashes).rotateX(-Math.PI / 2), this.selMat);
+    this.pin = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.42, 4).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: col(theme.rgb.primary), transparent: true, opacity: 0 }));
+    for (const m of [this.hover, this.sel, this.pin]) { m.renderOrder = 5; m.frustumCulled = false; this.group.add(m); }
+  }
+
+  /** Where the hovered / selected thing stands now (null: nothing). Called every frame. */
+  update(hover: { p: THREE.Vector3; r: number; h: number } | null, sel: { p: THREE.Vector3; r: number; h: number } | null, t: number, dt: number): void {
+    if (hover) { this.hAt.p.copy(hover.p); this.hAt.r = hover.r; this.hAt.h = hover.h; }
+    if (sel) { this.sAt.p.copy(sel.p); this.sAt.r = sel.r; this.sAt.h = sel.h; }
+    this.hovered = !!hover; this.selected = !!sel;
+    const k = ease(0.18, dt);
+    this.hk += ((hover ? 1 : 0) - this.hk) * k; this.sk += ((sel ? 1 : 0) - this.sk) * k;
+    this.hover.visible = this.hk > 0.01; this.sel.visible = this.pin.visible = this.sk > 0.01;
+    if (this.hover.visible) {
+      const r = this.hAt.r * (1.02 + (1 - this.hk) * 0.25);
+      this.hover.position.set(this.hAt.p.x, 0.035, this.hAt.p.z); this.hover.scale.set(r, 1, r);
+      this.hoverMat.opacity = 0.55 * this.hk;
     }
-    return null;
+    if (this.sel.visible) {
+      const r = this.sAt.r * (1.06 + Math.sin(t * 2.6) * 0.03 + (1 - this.sk) * 0.4);
+      this.sel.position.set(this.sAt.p.x, 0.04, this.sAt.p.z); this.sel.scale.set(r, 1, r); this.sel.rotation.y = t * 0.5;
+      this.selMat.opacity = 0.95 * this.sk;
+      this.pin.position.set(this.sAt.p.x, this.sAt.h + 0.55 + Math.sin(t * 3) * 0.12, this.sAt.p.z); this.pin.rotation.y = t * 1.6;
+      (this.pin.material as THREE.MeshBasicMaterial).opacity = this.sk;
+    }
+  }
+}
+
+/** Merge non-indexed-compatible flat geometries (position + uv) into one. */
+function mergeFlat(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const pos: number[] = []; const idx: number[] = []; let base = 0;
+  for (const g of list) {
+    const p = g.getAttribute("position"); const ix = g.getIndex();
+    for (let i = 0; i < p.count; i++) pos.push(p.getX(i), p.getY(i), p.getZ(i));
+    if (ix) for (let i = 0; i < ix.count; i++) idx.push(ix.getX(i) + base); else for (let i = 0; i < p.count; i++) idx.push(i + base);
+    base += p.count; g.dispose();
+  }
+  const out = new THREE.BufferGeometry(); out.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); out.setIndex(idx);
+  return out;
+}
+
+// ── Renderer and frame loop ──
+
+/**
+ * A renderer that follows its container's size. `inset` keeps the camera's target in the middle of
+ * the part of the canvas a panel does not cover (right or bottom edge, in pixels), gliding there.
+ */
+export function makeRenderer(cv: HTMLCanvasElement, host: HTMLElement, camera: THREE.PerspectiveCamera): {
+  r: THREE.WebGLRenderer; dispose: () => void; inset: (right: number, bottom: number) => void; tick: (dt: number) => void;
+} {
+  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, powerPreference: "high-performance", stencil: false });
+  r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+  let w = 800, h = 600; const goal = { r: 0, b: 0 }; const cur = { r: 0, b: 0 };
+  const project = () => {
+    const fw = w + cur.r, fh = h + cur.b;
+    camera.aspect = fw / fh;
+    if (cur.r > 0.5 || cur.b > 0.5) camera.setViewOffset(fw, fh, cur.r, cur.b, w, h); else camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+  };
+  const resize = () => { w = host.clientWidth || 800; h = host.clientHeight || 600; r.setSize(w, h, false); project(); };
+  resize();
+  const ro = new ResizeObserver(resize); ro.observe(host);
+  return {
+    r,
+    dispose: () => { ro.disconnect(); r.dispose(); },
+    inset: (right, bottom) => { goal.r = Math.max(0, Math.min(right, w * 0.7)); goal.b = Math.max(0, Math.min(bottom, h * 0.7)); },
+    tick: (dt) => {
+      if (Math.abs(goal.r - cur.r) < 0.5 && Math.abs(goal.b - cur.b) < 0.5) return;
+      const k = ease(0.12, dt); cur.r += (goal.r - cur.r) * k; cur.b += (goal.b - cur.b) * k;
+      if (Math.abs(goal.r - cur.r) < 0.5) cur.r = goal.r; if (Math.abs(goal.b - cur.b) < 0.5) cur.b = goal.b;
+      project();
+    },
   };
 }
 
-/** A renderer that follows its container's size. */
-export function makeRenderer(cv: HTMLCanvasElement, host: HTMLElement, camera: THREE.PerspectiveCamera): { r: THREE.WebGLRenderer; dispose: () => void } {
-  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
-  r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-  r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
-  const resize = () => {
-    const w = host.clientWidth || 800, h = host.clientHeight || 600;
-    r.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+/**
+ * The frame loop. It sleeps while the tab is hidden or the canvas is off screen, and keeps the
+ * frame rate smooth by lowering the resolution (then the shadows) when frames run long, raising it
+ * again when there is room.
+ */
+export function startLoop(cv: HTMLCanvasElement, r: THREE.WebGLRenderer, frame: (dt: number, t: number) => void): () => void {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const levels = [dpr, Math.min(dpr, 1.5), Math.min(dpr, 1.15), 0.9].filter((v, i, a) => a.indexOf(v) === i);
+  let level = 0; let slow = 0; let fast = 0; let avg = 1 / 60;
+  let raf = 0; let prev = 0; let t = 0; let onScreen = true; let stopped = false;
+  const io = new IntersectionObserver((es) => { onScreen = es.some((e) => e.isIntersecting); if (onScreen) kick(); }, { threshold: 0 });
+  io.observe(cv);
+  const vis = () => { if (!document.hidden) kick(); };
+  document.addEventListener("visibilitychange", vis);
+  const apply = () => {
+    r.setPixelRatio(levels[Math.min(level, levels.length - 1)]);
+    const shadows = level < levels.length; // the last step also turns the shadows off
+    if (r.shadowMap.enabled !== shadows) { r.shadowMap.enabled = shadows; r.shadowMap.needsUpdate = true; }
   };
-  resize();
-  const ro = new ResizeObserver(resize); ro.observe(host);
-  return { r, dispose: () => { ro.disconnect(); r.dispose(); } };
+  const tick = (now: number) => {
+    raf = 0;
+    if (stopped || document.hidden || !onScreen) { prev = 0; return; }
+    raf = requestAnimationFrame(tick);
+    const raw = prev ? (now - prev) / 1000 : 1 / 60; prev = now;
+    const dt = Math.min(0.05, raw); t += dt;
+    avg += (raw - avg) * 0.05;
+    if (avg > 1 / 42) { slow += raw; fast = 0; } else if (avg < 1 / 57) { fast += raw; slow = 0; } else { slow = 0; fast = 0; }
+    if (slow > 1.5 && level < levels.length) { level++; slow = 0; avg = 1 / 60; apply(); }
+    if (fast > 6 && level > 0) { level--; fast = 0; apply(); }
+    frame(dt, t);
+  };
+  const kick = () => { if (!raf && !stopped) { prev = 0; raf = requestAnimationFrame(tick); } };
+  kick();
+  return () => { stopped = true; cancelAnimationFrame(raf); io.disconnect(); document.removeEventListener("visibilitychange", vis); };
 }

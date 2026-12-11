@@ -16,7 +16,19 @@ import type { SceneTheme, SceneToken, Rgb } from "./scene-theme";
 import { mixRgb } from "./scene-theme";
 import type { Pace, SceneCue, ToolCategory } from "./world-model";
 import { formatTokens } from "./world-model";
-import { Paint, attachOrbit, canvasTex, col, disposeObject, makeOrbit, makePicker, makeRenderer, medallionHead, loadImage, paintFace, rr, stepOrbit, type Orbit } from "./kit";
+import {
+  Halo, Paint, attachOrbit, canvasTex, col, disposeObject, loadImage, makeOrbit, makePicker, makeRenderer, medallionHead, nearAngle, paintFace, pickKey, rr,
+  startLoop, stepOrbit, tag, type Orbit, type WorldPick,
+} from "./kit";
+
+/** What a scene tells the page: a click (on something or on nothing) and what the pointer is on. */
+export interface SceneEvents {
+  onPick: (p: WorldPick | null) => void;
+  onHover: (p: WorldPick | null, x: number, y: number) => void;
+}
+
+/** Where a picked thing stands: its foot point, the radius of its floor ring, the height of its top. */
+export interface Anchor { p: THREE.Vector3; r: number; h: number }
 
 export interface MapAgent {
   name: string;
@@ -47,7 +59,15 @@ export const CAT_TOKEN: Record<ToolCategory, SceneToken> = {
   pc: "primary", web: "chart-2", site: "success", data: "info", vault: "warning", out: "primary", team: "chart-4", skill: "chart-3", you: "destructive",
 };
 
-type StationKey = "site" | "data" | "vault" | "web" | "llm" | "channel" | "mail" | "you";
+export type StationKey = "site" | "data" | "vault" | "web" | "llm" | "channel" | "mail" | "you";
+
+/** The connectors on the front arc, left to right. */
+export const STATIONS: ReadonlyArray<{ key: StationKey; title: string; sub: string; token: SceneToken }> = [
+  { key: "site", title: "Sites", sub: "previews · publishing", token: "success" }, { key: "data", title: "Data", sub: "databases · queries", token: "info" },
+  { key: "vault", title: "Vault", sub: "keys and secrets", token: "warning" }, { key: "web", title: "Internet", sub: "browser · downloads", token: "chart-2" },
+  { key: "llm", title: "Models", sub: "every agent's engine", token: "muted-foreground" }, { key: "channel", title: "Channels", sub: "Slack · WhatsApp · Telegram", token: "destructive" },
+  { key: "mail", title: "Mail & Drive", sub: "mailboxes · documents", token: "chart-4" }, { key: "you", title: "You", sub: "questions and blockers", token: "destructive" },
+];
 
 /** The station a tool call reaches (null: it stays on the computer). */
 export function stationFor(cat: ToolCategory, tool: string): StationKey | null {
@@ -65,11 +85,22 @@ export function computerFamily(id: string): string {
 }
 
 interface CompView {
-  id: string; g: THREE.Group; scr: THREE.MeshStandardMaterial; led: THREE.MeshBasicMaterial; glow: THREE.MeshBasicMaterial;
-  cone: THREE.MeshBasicMaterial; desk: THREE.MeshStandardMaterial; status: string; users: Set<string>;
-  pos: THREE.Vector3; seat: THREE.Vector3; lane: number; on: number; fx: number; userColor: Rgb | null;
+  id: string; i: number; g: THREE.Group; glow: THREE.Mesh; glowMat: THREE.MeshBasicMaterial; cone: THREE.Mesh; coneMat: THREE.MeshBasicMaterial;
+  status: string; users: Set<string>; pos: THREE.Vector3; seat: THREE.Vector3; lane: number; on: number; fx: number;
   lab: THREE.Sprite | null;
 }
+
+/** The computer park drawn with one instanced mesh per part: a few draw calls whatever the number of computers. */
+interface Park { desk: THREE.InstancedMesh; screen: THREE.InstancedMesh; led: THREE.InstancedMesh }
+
+/** How close the camera goes for each kind of thing, and from how high (polar angle). */
+const FOCUS: Record<WorldPick["kind"], { r: number; phi: number; lift: number }> = {
+  agent: { r: 13.5, phi: 1.0, lift: 1.2 }, run: { r: 13.5, phi: 1.0, lift: 1.2 }, computer: { r: 8.5, phi: 0.98, lift: 1.0 },
+  station: { r: 15, phi: 1.0, lift: 1.8 }, instance: { r: 17, phi: 1.0, lift: 2.6 }, board: { r: 15, phi: 1.12, lift: 2.4 },
+  tray: { r: 9.5, phi: 0.98, lift: 0.8 }, team: { r: 16, phi: 0.95, lift: 1 },
+};
+
+const setMix = (c: THREE.Color, a: Rgb, b: Rgb, t: number): THREE.Color => c.setRGB(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t);
 
 interface Station { key: StationKey; pos: THREE.Vector3; top: THREE.Vector3; hold: number; k: number; fx: (t: number, k: number, dt: number) => void }
 
@@ -93,17 +124,22 @@ export class MapScene {
   private renderer: ReturnType<typeof makeRenderer>;
   private orbit: Orbit;
   private offOrbit: () => void;
-  private raf = 0;
+  private stopLoop: () => void;
   private dead = false;
-  private clock = new THREE.Clock();
-  private t = 0;
+  private halo!: Halo;
+  private hoverPick: WorldPick | null = null;
+  private focusPick: WorldPick | null = null;
+  private park: Park | null = null;
+  private bulbs: THREE.InstancedMesh | null = null;
+  private pickables: THREE.Object3D[] = [];
+  private tmp = new THREE.Color();
+  private shade = { screenOff: { r: 0, g: 0, b: 0 }, deskOff: { r: 0, g: 0, b: 0 }, lampOff: { r: 0, g: 0, b: 0 }, white: { r: 1, g: 1, b: 1 } };
   private R = 30;
   private aisleZ = -0.8;
   private plaza = new THREE.Vector3(0, 0, 10);
   private hemi!: THREE.HemisphereLight;
   private sun!: THREE.DirectionalLight;
   private edge!: THREE.MeshStandardMaterial;
-  private lamps: THREE.MeshStandardMaterial[] = [];
   private spark!: THREE.Points;
   private sparkMat!: THREE.PointsMaterial;
   private sparkV: number[] = [];
@@ -121,25 +157,28 @@ export class MapScene {
   private boardData: Board | null = null;
   private pace: Pace = { energy: 0, efficacy: 1, level: "calm", callsPerMinute: 0 };
   private energy = 0;
-  private followId: string | null = null;
   private computersKey = "";
   private staticGroup = new THREE.Group();
   private streak = 0;
 
   private input: MapInput;
-  private onPick: (agent: string | null) => void;
+  private events: SceneEvents;
 
-  constructor(cv: HTMLCanvasElement, host: HTMLElement, input: MapInput, onPick: (agent: string | null) => void) {
-    this.input = input; this.onPick = onPick;
+  constructor(cv: HTMLCanvasElement, host: HTMLElement, input: MapInput, events: SceneEvents) {
+    this.input = input; this.events = events;
     this.theme = input.theme;
     this.paint = new Paint(this.theme);
     this.renderer = makeRenderer(cv, host, this.camera);
     for (const a of input.agents) this.agents.set(a.name, a);
     this.buildWorld();
     this.orbit = makeOrbit(0.3, 0.95, this.R * 1.9, new THREE.Vector3(0, 0.5, 0), 6, 260);
-    const picker = makePicker(cv, this.camera, () => [...this.homes.values(), ...this.workers.values()].map((f) => f.g));
-    this.offOrbit = attachOrbit(cv, this.orbit, picker, (id) => this.onPick(id));
-    this.loop();
+    const picker = makePicker(cv, this.camera, (): THREE.Object3D[] => [...[...this.homes.values(), ...this.workers.values()].map((f) => f.g), ...this.pickables]);
+    this.offOrbit = attachOrbit(cv, this.orbit, {
+      pick: picker,
+      onPick: (p) => this.events.onPick(p),
+      onHover: (p, x, y) => { this.hoverPick = p; this.events.onHover(p, x, y); },
+    });
+    this.stopLoop = startLoop(cv, this.renderer.r, this.frame);
   }
 
   // ── public ──
@@ -166,9 +205,41 @@ export class MapScene {
   setBoard(b: Board): void { this.boardData = b; this.drawBoard(); }
   setPace(p: Pace): void { this.pace = p; }
 
-  follow(name: string | null): void {
-    this.followId = name;
-    this.orbit.tr = name ? 16 : this.R * 1.9;
+  /** The part of the canvas a panel covers (pixels from the right and from the bottom). */
+  setInset(right: number, bottom: number): void { this.renderer.inset(right, bottom); }
+
+  /** Fly to a thing (and keep following it while it moves), or back to the whole map (null). */
+  focus(p: WorldPick | null): void {
+    this.focusPick = p;
+    const O = this.orbit;
+    if (!p) { O.tr = this.R * 1.9; O.tp = 0.95; O.goal.set(0, 0.5, 0); return; }
+    const a = this.anchorOf(p); if (!a) return;
+    const f = FOCUS[p.kind];
+    O.tr = f.r; O.tp = f.phi; O.auto = false;
+    O.goal.copy(a.p).setY(f.lift);
+    const face = this.faceAngle(p, a.p);
+    if (face !== null) O.tt = nearAngle(O.tt, face);
+  }
+
+  /** Where a picked thing is now (null when it is gone). */
+  anchorOf(p: WorldPick): Anchor | null {
+    if (p.kind === "agent") { const f = this.figureByAgent(p.id); return f ? { p: f.pos, r: 0.78, h: 2.7 } : null; }
+    if (p.kind === "run") { const w = this.workers.get(p.id); if (w && w.mode !== "gone") return { p: w.pos, r: 0.78, h: 2.7 }; return null; }
+    if (p.kind === "computer") { const c = this.comps.get(p.id); return c ? { p: new THREE.Vector3(c.pos.x, 0, c.pos.z + 0.35), r: 1.55, h: 2.3 } : null; }
+    if (p.kind === "station") { const st = this.st.get(p.id as StationKey); return st ? { p: st.pos, r: 2.95, h: 5.3 } : null; }
+    if (p.kind === "instance") return { p: this.plaza, r: 2.1, h: 7.2 };
+    if (p.kind === "board") return { p: new THREE.Vector3(0, 0, 20.2), r: 5.9, h: 4.6 };
+    if (p.kind === "tray") return { p: this.tray.pos.clone().setY(0), r: 1.6, h: 3.3 };
+    return null;
+  }
+
+  /** The side to look at a thing from (null: keep the current angle). */
+  private faceAngle(p: WorldPick, at: THREE.Vector3): number | null {
+    if (p.kind === "computer") return 0.35;
+    if (p.kind === "board" || p.kind === "instance") return 0;
+    if (p.kind === "tray") return 0.25;
+    if (p.kind === "station") return Math.atan2(this.plaza.x - at.x, this.plaza.z - at.z);
+    return null;
   }
 
   setTheme(theme: SceneTheme): void {
@@ -202,7 +273,7 @@ export class MapScene {
 
   dispose(): void {
     this.dead = true;
-    cancelAnimationFrame(this.raf);
+    this.stopLoop();
     this.offOrbit();
     disposeObject(this.scene);
     this.renderer.dispose();
@@ -214,7 +285,7 @@ export class MapScene {
     const runs = [...this.workers.values()].filter((w) => w.mode !== "gone" && w.mode !== "back").map((w) => ({ key: w.key, agent: w.agent, comp: w.comp?.id }));
     disposeObject(this.scene);
     this.scene.clear();
-    this.comps.clear(); this.st.clear(); this.homes.clear(); this.workers.clear(); this.lamps = [];
+    this.comps.clear(); this.st.clear(); this.homes.clear(); this.workers.clear(); this.pickables = []; this.park = null; this.bulbs = null;
     this.flyers = []; this.beams = []; this.pops = []; this.confetti = []; this.sparkV = [];
     this.staticGroup = new THREE.Group();
     this.buildWorld();
@@ -236,6 +307,10 @@ export class MapScene {
     const T = this.theme; const scene = this.scene; scene.add(this.staticGroup);
     const S = this.staticGroup;
     this.computersKey = this.input.computers.map((c) => c.id).sort().join("|");
+    this.halo = new Halo(T); scene.add(this.halo.group);
+    this.shade.screenOff = T.dark ? mixRgb(this.tok("background"), { r: 0, g: 0, b: 0 }, 0.5) : this.surface(0.9);
+    this.shade.deskOff = this.surface(0.1);
+    this.shade.lampOff = mixRgb(this.tok("card"), this.tok("foreground"), 0.08);
     scene.background = col(this.surface(0.06));
     scene.fog = new THREE.Fog(col(this.surface(0.06)), 110, 240);
     this.hemi = new THREE.HemisphereLight(col({ r: 1, g: 1, b: 1 }), col(this.surface(0.15)), T.dark ? 0.7 : 1.1); scene.add(this.hemi);
@@ -273,7 +348,8 @@ export class MapScene {
     this.R = R;
     const G = {
       desk: new THREE.BoxGeometry(1.5, 0.07, 0.85), leg: new THREE.BoxGeometry(0.07, 0.72, 0.07), mon: new THREE.BoxGeometry(1.06, 0.64, 0.035),
-      neck: new THREE.BoxGeometry(0.1, 0.34, 0.04), foot: new THREE.BoxGeometry(0.34, 0.02, 0.24), mini: miniPcGeometry(), badge: new THREE.PlaneGeometry(0.4, 0.4),
+      neck: new THREE.BoxGeometry(0.1, 0.34, 0.04), foot: new THREE.BoxGeometry(0.34, 0.02, 0.24), mini: miniPcGeometry(), badge: new THREE.PlaneGeometry(0.4, 0.4).rotateX(-Math.PI / 2),
+      screen: new THREE.PlaneGeometry(0.98, 0.56),
       seat: new THREE.BoxGeometry(0.6, 0.08, 0.6), back: new THREE.BoxGeometry(0.6, 0.6, 0.08), led: new THREE.SphereGeometry(0.07, 10, 10),
       glow: new THREE.CircleGeometry(1.25, 32).rotateX(-Math.PI / 2), cone: new THREE.CylinderGeometry(0.15, 1.1, 4.5, 24, 1, true),
     };
@@ -298,6 +374,7 @@ export class MapScene {
       }) });
       badges.set(kind, m); return m;
     };
+    const placed: Array<{ c: MapComputer; x: number; z: number }> = [];
     const vendorName = (k: string) => (k === "daytona" ? "Daytona" : k === "e2b" ? "E2B" : k === "host" ? "this server" : k);
     for (const rw of rows ?? []) {
       const tw = rw.row.reduce((s, q) => s + q.w, 0) + GAPX * (rw.row.length - 1); let x0 = -tw / 2;
@@ -310,24 +387,16 @@ export class MapScene {
         list.forEach((c, i) => {
           const x = x0 + SX / 2 + (i % q.cols) * SX, z = rw.z - SZ / 2 - Math.floor(i / q.cols) * SZ - 0.2;
           const g = new THREE.Group(); g.position.set(x, 0, z); S.add(g);
-          const desk = this.mat(card);
-          mesh(G.desk, desk, 0, 0.74, 0, g);
-          for (const [px, pz] of [[-0.68, -0.36], [0.68, -0.36], [-0.68, 0.36], [0.68, 0.36]]) mesh(G.leg, MT.leg, px, 0.37, pz, g);
-          const mini = new THREE.Mesh(G.mini, MT.alu); mini.position.set(-0.42, 0.775, 0.12); mini.castShadow = true; g.add(mini);
-          const bd = new THREE.Mesh(G.badge, badge(c.kind)); bd.rotation.x = -Math.PI / 2; bd.position.set(-0.42, 0.932, 0.12); g.add(bd);
-          mesh(G.neck, MT.frame, 0.12, 0.95, -0.3, g); mesh(G.foot, MT.frame, 0.12, 0.79, -0.26, g);
-          const scr = new THREE.MeshStandardMaterial({ color: col(this.surface(0.85)), emissive: col(this.tok("primary")), emissiveIntensity: 0 });
-          const mon = new THREE.Mesh(G.mon, [MT.frame, MT.frame, MT.frame, MT.frame, scr, MT.frame]); mon.position.set(0.12, 1.3, -0.28); mon.castShadow = true; g.add(mon);
-          const chair = new THREE.Group(); chair.position.set(0, 0, 0.95); g.add(chair);
-          mesh(G.seat, MT.chair, 0, 0.46, 0, chair); mesh(G.back, MT.chair, 0, 0.78, 0.3, chair);
-          const led = new THREE.MeshBasicMaterial({ color: col(this.tok("muted-foreground")) }); const ledM = new THREE.Mesh(G.led, led); ledM.position.set(-0.42, 0.85, 0.42); ledM.scale.setScalar(0.55); g.add(ledM);
-          const glow = new THREE.MeshBasicMaterial({ color: col(this.tok("success")), transparent: true, opacity: 0, depthWrite: false }); const gl = new THREE.Mesh(G.glow, glow); gl.position.set(0, 0.02, 0.3); g.add(gl);
-          const cone = new THREE.MeshBasicMaterial({ color: col(this.tok("primary")), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }); const cn = new THREE.Mesh(G.cone, cone); cn.position.set(0, 2.6, 0.1); g.add(cn);
-          this.comps.set(c.id, { id: c.id, g, scr, led, glow, cone, desk, status: c.status, users: new Set(), pos: new THREE.Vector3(x, 0, z), seat: new THREE.Vector3(x, 0, z + 0.95), lane: x + SX / 2, on: 0, fx: 0, userColor: null, lab: null });
+          const glowMat = new THREE.MeshBasicMaterial({ color: col(this.tok("success")), transparent: true, opacity: 0, depthWrite: false }); const glow = new THREE.Mesh(G.glow, glowMat); glow.position.set(0, 0.02, 0.3); glow.visible = false; g.add(glow);
+          const coneMat = new THREE.MeshBasicMaterial({ color: col(this.tok("primary")), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }); const cone = new THREE.Mesh(G.cone, coneMat); cone.position.set(0, 2.6, 0.1); cone.visible = false; g.add(cone);
+          this.comps.set(c.id, { id: c.id, i: placed.length, g, glow, glowMat, cone, coneMat, status: c.status, users: new Set(), pos: new THREE.Vector3(x, 0, z), seat: new THREE.Vector3(x, 0, z + 0.95), lane: x + SX / 2, on: 0, fx: 0, lab: null });
+          placed.push({ c, x, z });
         });
         x0 += q.w + GAPX;
       }
     }
+
+    this.buildPark(placed, G, MT, badge);
 
     // ── the disc, the aisle, the office ring
     flat(new THREE.CircleGeometry(R, 128), this.mat(card), 0, 0, 0);
@@ -337,7 +406,7 @@ export class MapScene {
     flat(new THREE.PlaneGeometry(2 * Math.sqrt(R * R - 1) - 6, 1.6), this.mat(this.surface(0.04)), 0, 0.008, this.aisleZ);
     flat(new THREE.CircleGeometry(7.2, 64), this.mat(mixRgb(card, this.tok("primary"), 0.08)), 0, 0.01, 10);
     flat(new THREE.RingGeometry(7.0, 7.2, 64), this.mat(mixRgb(card, this.tok("primary"), 0.3)), 0, 0.012, 10);
-    const plinth = new THREE.Group(); plinth.position.set(0, 0, 10); S.add(plinth);
+    const plinth = new THREE.Group(); plinth.position.set(0, 0, 10); S.add(plinth); tag(plinth, "instance", "instance"); this.pickables.push(plinth);
     mesh(new THREE.CylinderGeometry(1.7, 1.85, 0.5, 48), this.mat(card), 0, 0.25, 0, plinth);
     mesh(new THREE.CylinderGeometry(0.12, 0.16, 1.4, 16), MT.leg, 0, 1.2, 0, plinth);
     const logoM = new THREE.MeshStandardMaterial({ color: col(card), roughness: 0.45, side: THREE.DoubleSide });
@@ -361,7 +430,7 @@ export class MapScene {
     const office = this.paint.card("Office", "agents between runs", this.css("primary"), 1.1); office.position.set(-6.5, 3.2, 13.5); S.add(office);
 
     // ── deliveries tray
-    const tray = new THREE.Group(); tray.position.set(3.3, 0, 12.6); tray.rotation.y = -0.6; S.add(tray);
+    const tray = new THREE.Group(); tray.position.set(3.3, 0, 12.6); tray.rotation.y = -0.6; S.add(tray); tag(tray, "tray", "tray"); this.pickables.push(tray);
     mesh(new THREE.BoxGeometry(1.9, 0.6, 1.2), this.mat(card), 0, 0.3, 0, tray);
     mesh(new THREE.BoxGeometry(1.9, 0.08, 1.2), this.mat(mixRgb(card, this.tok("primary"), 0.12)), 0, 0.64, 0, tray);
     const tl = this.paint.card("Deliveries", "files, images, links", this.css("success"), 1.0); tl.position.set(0, 2.6, 0); tray.add(tl);
@@ -370,7 +439,7 @@ export class MapScene {
     // ── scoreboard
     const bw = 1800, bh = 560; const bc = document.createElement("canvas"); bc.width = bw; bc.height = bh;
     const bTex = new THREE.CanvasTexture(bc); bTex.colorSpace = THREE.SRGBColorSpace; bTex.anisotropy = 8;
-    const board = new THREE.Group(); board.position.set(0, 0, 20.2); S.add(board);
+    const board = new THREE.Group(); board.position.set(0, 0, 20.2); S.add(board); tag(board, "board", "board"); this.pickables.push(board);
     mesh(new THREE.BoxGeometry(0.16, 2.6, 0.16), MT.leg, -4.6, 1.3, -0.4, board); mesh(new THREE.BoxGeometry(0.16, 2.6, 0.16), MT.leg, 4.6, 1.3, -0.4, board);
     const panel = new THREE.Mesh(new THREE.PlaneGeometry(11, (11 * bh) / bw), new THREE.MeshBasicMaterial({ map: bTex })); panel.position.set(0, 2.55, 0); panel.rotation.x = -0.55; board.add(panel);
     const back = new THREE.Mesh(new THREE.BoxGeometry(11.3, (11.3 * bh) / bw + 0.25, 0.1), this.mat(this.surface(0.12))); back.position.set(0, 2.55, -0.07); back.rotation.x = -0.55; board.add(back);
@@ -378,12 +447,7 @@ export class MapScene {
     this.drawBoard();
 
     // ── connector stations on the front arc
-    const ST: Array<[StationKey, string, string, SceneToken]> = [
-      ["site", "Sites", "previews · publishing", "success"], ["data", "Data", "databases · queries", "info"],
-      ["vault", "Vault", "keys and secrets", "warning"], ["web", "Internet", "browser · downloads", "chart-2"],
-      ["llm", "Models", "every agent's engine", "muted-foreground"], ["channel", "Channels", "Slack · WhatsApp · Telegram", "destructive"],
-      ["mail", "Mail & Drive", "mailboxes · documents", "chart-4"], ["you", "You", "questions and blockers", "destructive"],
-    ];
+    const ST = STATIONS.map((x) => [x.key, x.title, x.sub, x.token] as const);
     const RS = R - 5.5;
     ST.forEach(([key, title, sub, token], i) => {
       const ang = Math.PI * (0.13 + (0.74 * i) / (ST.length - 1));
@@ -395,17 +459,21 @@ export class MapScene {
       flat(new THREE.CircleGeometry(2.8, 48), this.mat(mixRgb(card, this.tok(token), 0.12)), pos.x, 0.012, pos.z);
       const g = new THREE.Group(); g.position.copy(pos); g.rotation.y = Math.atan2(this.plaza.x - pos.x, this.plaza.z - pos.z); S.add(g);
       const cd = this.paint.card(title, sub, this.css(token), 1.25); cd.position.set(pos.x, 4.6, pos.z); S.add(cd);
+      // the whole spot answers the pointer: an invisible column over the station and its sign
+      const hit = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 5.2, 16), new THREE.MeshBasicMaterial({ visible: false })); hit.position.set(pos.x, 2.6, pos.z); S.add(hit);
+      tag(hit, "station", key); tag(cd, "station", key); this.pickables.push(hit, cd);
       this.st.set(key, { key, pos, top: pos.clone().setY(2.2), hold: 0, k: 0, fx: this.makeStation(key, g, token) });
     });
 
     // ── rim lamps (the atmosphere gauge)
-    const NL = 48;
+    const NL = 48; const m4 = new THREE.Matrix4();
+    const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.08, 1.6, 8), MT.leg, NL); posts.castShadow = true;
+    const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.22, 16, 12), new THREE.MeshBasicMaterial({ color: col(this.shade.white) }), NL);
     for (let i = 0; i < NL; i++) {
       const a = (i / NL) * Math.PI * 2; const x = Math.cos(a) * (R - 1.1), z = Math.sin(a) * (R - 1.1);
-      mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.6, 8), MT.leg, x, 0.8, z);
-      const lm = new THREE.MeshStandardMaterial({ color: col(card), emissive: col(this.surface(0.22)), emissiveIntensity: 0.1 });
-      mesh(new THREE.SphereGeometry(0.22, 16, 12), lm, x, 1.7, z); this.lamps.push(lm);
+      posts.setMatrixAt(i, m4.makeTranslation(x, 0.8, z)); bulbs.setMatrixAt(i, m4.makeTranslation(x, 1.7, z)); bulbs.setColorAt(i, col(this.shade.lampOff));
     }
+    posts.computeBoundingSphere(); bulbs.computeBoundingSphere(); S.add(posts, bulbs); this.bulbs = bulbs;
     // ── sparkles
     const NP = 600; const pp = new Float32Array(NP * 3);
     for (let i = 0; i < NP; i++) {
@@ -417,6 +485,48 @@ export class MapScene {
     this.spark = new THREE.Points(pg, this.sparkMat); scene.add(this.spark);
 
     this.placeHomes();
+  }
+
+  private buildPark(
+    placed: Array<{ c: MapComputer; x: number; z: number }>,
+    G: Record<"desk" | "leg" | "mon" | "neck" | "foot" | "mini" | "badge" | "screen" | "seat" | "back" | "led", THREE.BufferGeometry>,
+    MT: Record<"leg" | "alu" | "frame" | "chair", THREE.Material>,
+    badge: (kind: string) => THREE.Material,
+  ): void {
+    const n = placed.length; if (!n) return;
+    const S = this.staticGroup; const m4 = new THREE.Matrix4(); const white = col(this.shade.white);
+    const all: THREE.InstancedMesh[] = [];
+    const inst = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number, casts = true) => {
+      const m = new THREE.InstancedMesh(geo, mat, count); m.castShadow = casts; m.receiveShadow = true; S.add(m); all.push(m); return m;
+    };
+    const desk = inst(G.desk, new THREE.MeshStandardMaterial({ color: white, roughness: 0.8 }), n);
+    const legs = inst(G.leg, MT.leg, n * 4);
+    const mini = inst(G.mini, MT.alu, n);
+    const neck = inst(G.neck, MT.frame, n); const foot = inst(G.foot, MT.frame, n, false);
+    const mon = inst(G.mon, MT.frame, n);
+    const screen = inst(G.screen, new THREE.MeshBasicMaterial({ color: white }), n, false);
+    const seat = inst(G.seat, MT.chair, n); const back = inst(G.back, MT.chair, n);
+    const led = inst(G.led, new THREE.MeshBasicMaterial({ color: white }), n, false);
+    const proxy = inst(new THREE.BoxGeometry(2.3, 2.4, 2.6), new THREE.MeshBasicMaterial({ visible: false }), n, false);
+    const kinds = new Map<string, number[]>();
+    placed.forEach(({ c }, i) => kinds.set(c.kind, [...(kinds.get(c.kind) ?? []), i]));
+    const badges = new Map<string, { m: THREE.InstancedMesh; j: number }>();
+    for (const [k, ids] of kinds) badges.set(k, { m: inst(G.badge, badge(k), ids.length, false), j: 0 });
+    const pickIds: WorldPick[] = [];
+    const LEGS = [[-0.68, -0.36], [0.68, -0.36], [-0.68, 0.36], [0.68, 0.36]];
+    placed.forEach(({ c, x, z }, i) => {
+      const at = (m: THREE.InstancedMesh, j: number, dx: number, dy: number, dz: number, s = 1) => { m4.makeScale(s, s, s).setPosition(x + dx, dy, z + dz); m.setMatrixAt(j, m4); };
+      at(desk, i, 0, 0.74, 0); LEGS.forEach(([px, pz], k) => at(legs, i * 4 + k, px, 0.37, pz));
+      at(mini, i, -0.42, 0.775, 0.12); at(neck, i, 0.12, 0.95, -0.3); at(foot, i, 0.12, 0.79, -0.26);
+      at(mon, i, 0.12, 1.3, -0.28); at(screen, i, 0.12, 1.3, -0.28 + 0.0185);
+      at(seat, i, 0, 0.46, 0.95); at(back, i, 0, 0.78, 1.25); at(led, i, -0.42, 0.85, 0.42, 0.55); at(proxy, i, 0, 1.2, 0.4);
+      const b = badges.get(c.kind); if (b) at(b.m, b.j++, -0.42, 0.932, 0.12);
+      desk.setColorAt(i, col(this.shade.deskOff)); screen.setColorAt(i, col(this.shade.screenOff)); led.setColorAt(i, col(this.tok("muted-foreground")));
+      pickIds[i] = { kind: "computer", id: c.id };
+    });
+    for (const m of all) { m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); }
+    proxy.userData.pickIds = pickIds; this.pickables.push(proxy);
+    this.park = { desk, screen, led };
   }
 
   private makeStation(key: StationKey, g: THREE.Group, token: SceneToken): (t: number, k: number, dt: number) => void {
@@ -485,7 +595,7 @@ export class MapScene {
 
   private makeFigure(key: string, agentName: string, home: THREE.Vector3, label: string): Figure {
     const a = this.agents.get(agentName) ?? { name: agentName, color: this.tok("primary") };
-    const g = new THREE.Group(); g.userData.agentId = agentName;
+    const g = new THREE.Group(); tag(g, key.startsWith("home:") ? "agent" : "run", key.startsWith("home:") ? agentName : key);
     const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.48, 6, 16), this.mat(a.color)); body.position.y = 0.72; body.castShadow = true; g.add(body);
     const head = new THREE.Group(); head.position.y = 1.5; g.add(head);
     const H = medallionHead(0.92); head.add(H.g);
@@ -692,10 +802,8 @@ export class MapScene {
 
   // ── frame ──
 
-  private loop = (): void => {
+  private frame = (dt: number, t: number): void => {
     if (this.dead) return;
-    this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, this.clock.getDelta()); this.t += dt; const t = this.t;
     for (const w of [...this.homes.values(), ...this.workers.values()]) this.tickFigure(w, dt, t);
     for (const [k, w] of this.workers) if (w.mode === "gone") { this.scene.remove(w.g); disposeObject(w.g); this.workers.delete(k); this.refreshHomes(); }
     this.tickComps(dt, t); this.tickFx(dt);
@@ -708,9 +816,12 @@ export class MapScene {
       s.k += (target - s.k) * Math.min(1, dt * 3); s.fx(t, s.k, dt);
     }
     this.atmos(dt, t);
-    const fa = this.followId ? this.figureByAgent(this.followId) : undefined;
-    this.orbit.goal.copy(fa ? fa.pos : new THREE.Vector3(0, 0.5, 0)); if (fa) this.orbit.goal.y = 1;
-    stepOrbit(this.orbit, this.camera);
+    const fp = this.focusPick; const fa = fp ? this.anchorOf(fp) : null;
+    if (fp && fa && (fp.kind === "agent" || fp.kind === "run")) this.orbit.goal.copy(fa.p).setY(FOCUS[fp.kind].lift);
+    const hp = this.hoverPick && pickKey(this.hoverPick) !== pickKey(fp) ? this.anchorOf(this.hoverPick) : null;
+    this.halo.update(hp, fa, t, dt);
+    this.renderer.tick(dt);
+    stepOrbit(this.orbit, this.camera, dt);
     this.renderer.r.render(this.scene, this.camera);
   };
 
@@ -745,30 +856,36 @@ export class MapScene {
     let df = a.face - a.g.rotation.y; while (df > Math.PI) df -= 2 * Math.PI; while (df < -Math.PI) df += 2 * Math.PI; a.g.rotation.y += df * 0.15;
     a.body.rotation.x = walking ? 0.12 : a.mode === "work" ? 0.15 : 0;
     if (a.heard <= 0) a.head.rotation.x = a.mode === "work" ? Math.sin(t * 5) * 0.06 + 0.1 : 0;
-    const followed = this.followId === a.agent;
-    const ringRgb = followed ? this.tok("primary") : a.asking ? this.tok("destructive") : a.mode === "work" && a.lastCat ? this.tok(CAT_TOKEN[a.lastCat]) : this.surface(0.2);
-    a.ring.color = col(ringRgb);
+    const fp = this.focusPick;
+    const followed = !!fp && ((fp.kind === "agent" && fp.id === a.agent) || (fp.kind === "run" && fp.id === a.key));
+    const ringRgb = followed ? this.tok("primary") : a.asking ? this.tok("destructive") : a.mode === "work" && a.lastCat ? this.tok(CAT_TOKEN[a.lastCat]) : this.shade.lampOff;
+    a.ring.color.setRGB(ringRgb.r, ringRgb.g, ringRgb.b);
     const rs = followed || a.asking ? 1.3 + Math.sin(t * 4) * 0.08 : 1; a.ring.opacity = 0.85;
     a.ringMesh.scale.setScalar(rs);
   }
 
   private tickComps(dt: number, t: number): void {
+    const P = this.park; const tmp = this.tmp;
     for (const c of this.comps.values()) {
-      const users = [...c.users].map((k) => this.workers.get(k)).filter((w): w is Figure => !!w);
-      const seated = users.find((w) => w.mode === "work");
+      let seated: Figure | undefined;
+      for (const k of c.users) { const w = this.workers.get(k); if (w && w.mode === "work") { seated = w; break; } }
       const on = c.status === "running" || !!seated;
-      c.fx = Math.max(0, c.fx - dt * 2.5); c.on += ((on ? 1 : 0) - c.on) * 0.08;
-      const userRgb = seated ? (this.agents.get(seated.agent)?.color ?? this.tok("primary")) : this.tok("primary");
-      c.scr.emissive = col(userRgb);
-      c.scr.emissiveIntensity = c.on * (0.55 + c.fx * 0.7 + (seated ? Math.sin(t * 18) * 0.05 : 0));
-      c.scr.color = col(on ? this.surface(0.8) : this.surface(0.97));
-      c.led.color = col(on ? this.tok("success") : c.status === "paused" ? this.tok("warning") : c.status === "error" ? this.tok("destructive") : this.tok("muted-foreground"));
-      c.glow.opacity = c.on * 0.35; c.cone.opacity = c.on * (0.08 + c.fx * 0.12);
-      c.desk.color = col(on ? this.tok("card") : this.surface(0.1));
+      c.fx = Math.max(0, c.fx - dt * 2.5); c.on += ((on ? 1 : 0) - c.on) * Math.min(1, dt * 5);
+      if (P) {
+        const userRgb = seated ? (this.agents.get(seated.agent)?.color ?? this.tok("primary")) : this.tok("primary");
+        const k = c.on * (seated ? 0.72 + c.fx * 0.25 + Math.sin(t * 18) * 0.03 : 0.42 + c.fx * 0.3);
+        P.screen.setColorAt(c.i, setMix(tmp, this.shade.screenOff, userRgb, Math.min(1, k)));
+        const led = on ? this.tok("success") : c.status === "paused" ? this.tok("warning") : c.status === "error" ? this.tok("destructive") : this.tok("muted-foreground");
+        P.led.setColorAt(c.i, tmp.setRGB(led.r, led.g, led.b));
+        P.desk.setColorAt(c.i, setMix(tmp, this.shade.deskOff, this.tok("card"), c.on));
+      }
+      c.glow.visible = c.cone.visible = c.on > 0.02;
+      c.glowMat.opacity = c.on * 0.35; c.coneMat.opacity = c.on * (0.08 + c.fx * 0.12);
       const showLab = on && !seated;
       if (showLab && !c.lab) { c.lab = this.paint.pill(c.id, this.css("success"), 0.42); c.lab.position.set(0, 2.05, 0); c.g.add(c.lab); }
       if (!showLab && c.lab) { c.g.remove(c.lab); disposeObject(c.lab); c.lab = null; }
     }
+    if (P) for (const m of [P.screen, P.led, P.desk]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   }
 
   private tickFx(dt: number): void {
@@ -807,19 +924,23 @@ export class MapScene {
     const mid = mixRgb(this.surface(0.05), this.tok("primary"), 0.1);
     const hot = mixRgb(this.surface(0.05), this.tok("warning"), 0.22);
     const bg = E < 0.5 ? mixRgb(calm, mid, E * 2) : mixRgb(mid, hot, (E - 0.5) * 2);
-    (this.scene.background as THREE.Color).copy(col(bg)); (this.scene.fog as THREE.Fog).color.copy(col(bg));
+    (this.scene.background as THREE.Color).setRGB(bg.r, bg.g, bg.b); (this.scene.fog as THREE.Fog).color.setRGB(bg.r, bg.g, bg.b);
     const base = this.theme.dark ? 0.7 : 0.95;
     this.hemi.intensity = base + E * 0.5; this.sun.intensity = base + E * 0.75; this.sun.color.setRGB(1, 1 - E * 0.07, 1 - E * 0.18);
-    const lit = Math.round(E * this.lamps.length);
     const lc = F > 0.75 ? this.tok("success") : F > 0.45 ? this.tok("warning") : this.tok("destructive");
-    this.lamps.forEach((m, i) => {
-      const on = i < lit;
-      m.color = col(on ? lc : this.tok("card")); m.emissive = col(on ? lc : this.surface(0.22));
-      m.emissiveIntensity = on ? 1.1 + Math.sin(t * 3 + i * 0.4) * 0.3 * E : 0.05;
-    });
-    this.edge.emissive = col(lc); this.edge.color = col(lc); this.edge.emissiveIntensity = 0.2 + E * 1.2;
+    const B = this.bulbs;
+    if (B) {
+      const lit = Math.round(E * B.count);
+      for (let i = 0; i < B.count; i++) {
+        if (i < lit) setMix(this.tmp, lc, this.shade.white, 0.12 + Math.sin(t * 3 + i * 0.4) * 0.12 * E); else this.tmp.setRGB(this.shade.lampOff.r, this.shade.lampOff.g, this.shade.lampOff.b);
+        B.setColorAt(i, this.tmp);
+      }
+      if (B.instanceColor) B.instanceColor.needsUpdate = true;
+    }
+    this.edge.emissive.setRGB(lc.r, lc.g, lc.b); this.edge.color.setRGB(lc.r, lc.g, lc.b); this.edge.emissiveIntensity = 0.2 + E * 1.2;
     this.sparkMat.opacity = Math.max(0, E - 0.15) * 0.9;
-    this.sparkMat.color = col(F > 0.6 ? this.tok("warning") : this.tok("destructive"));
+    const sc = F > 0.6 ? this.tok("warning") : this.tok("destructive"); this.sparkMat.color.setRGB(sc.r, sc.g, sc.b);
+    this.spark.visible = this.sparkMat.opacity > 0.01;
     const pa = this.spark.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pa.count; i++) { let y = pa.getY(i) + dt * this.sparkV[i] * (0.3 + E); if (y > 9) y = 0.5; pa.setY(i, y); }
     pa.needsUpdate = true;

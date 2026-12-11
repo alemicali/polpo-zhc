@@ -4,11 +4,10 @@
  * events. Loaded lazily (three.js stays out of the main bundle). The scenes take their colours from
  * the theme tokens and are redrawn when the look changes.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEvents, useCostSummary, type AgentConfig } from "@polpo-ai/react";
-import { Activity, Gauge, MessagesSquare, PackageCheck, Sparkles, Hand, Coins } from "lucide-react";
+import { Activity, Gauge, MessagesSquare, PackageCheck, Sparkles, Hand, Coins, Maximize2, Minimize2, MousePointerClick } from "lucide-react";
 import { useAgentsPage } from "@/components/agents/agents-page-context";
-import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { useComputers } from "@/hooks/use-computers";
 import { useInstanceBranding, productName, productTagline } from "@/lib/branding";
 import { brandLogoCandidates } from "@/lib/brand-logo";
@@ -18,11 +17,14 @@ import { config } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import { readSceneTheme, watchTheme, agentToken, type SceneTheme } from "./scene-theme";
 import {
-  CATEGORY_LABEL, PACE_LABEL, applyEvents, computerOfRun, emptyWorld, formatTokens, pace, seedFromProcesses, snapshot, syncTokens,
+  PACE_LABEL, applyEvents, computerOfRun, emptyWorld, formatTokens, pace, seedFromProcesses, snapshot, syncTokens,
   type RunView, type WorldSnapshot, type WorldState,
 } from "./world-model";
-import { MapScene, CAT_TOKEN, type Board, type MapAgent, type MapComputer } from "./map-scene";
+import { MapScene, type Board, type MapAgent, type MapComputer, type SceneEvents } from "./map-scene";
 import { OfficeScene, type DeskStatus, type OfficeTeam } from "./office-scene";
+import { pickKey, type WorldPick } from "./kit";
+import { DetailPanel, RunCard } from "./world-details";
+import { describePick, type WorldCtx } from "./world-describe";
 
 export type WorldMode = "office" | "map";
 
@@ -57,7 +59,8 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   const { teams, agents, processes } = state;
   const theme = useSceneTheme();
   const { events } = useEvents(WORLD_EVENTS, 300);
-  const { computers } = useComputers({ live: false });
+  const { computers, upsert, drop, refresh } = useComputers({ live: false });
+  const computerStore = useMemo(() => ({ upsert, drop, refresh }), [upsert, drop, refresh]);
   const { summary } = useCostSummary({ range: "today" });
   const branding = useInstanceBranding();
   const { dark } = useResolvedAppearance();
@@ -65,12 +68,17 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   const name = productName(branding);
   const tagline = productTagline(branding);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<MapScene | OfficeScene | null>(null);
   const worldRef = useRef<WorldState>(emptyWorld());
   const [snap, setSnap] = useState<WorldSnapshot>(() => snapshot(emptyWorld()));
-  const [selected, setSelected] = useState<string | null>(null);
+  const [picked, setPicked] = useState<WorldPick | null>(null);
+  const [hover, setHover] = useState<WorldPick | null>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const hoverKey = useRef("");
   const [now, setNow] = useState(() => Date.now());
 
   // the live model: processes on open, then the events
@@ -109,9 +117,18 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     const host = hostRef.current, cv = canvasRef.current;
     if (!host || !cv || !theme) return;
     const sub = `Polpo instance · ${agents.length} agent${agents.length === 1 ? "" : "s"}`;
+    const events: SceneEvents = {
+      onPick: (p) => setPicked((cur) => (p && pickKey(p) !== pickKey(cur) ? p : null)),
+      onHover: (p, x, y) => {
+        const tip = tipRef.current;
+        if (tip) { tip.style.transform = `translate(${Math.round(x + 14)}px, ${Math.round(y + 16)}px)`; }
+        const k = pickKey(p);
+        if (k !== hoverKey.current) { hoverKey.current = k; setHover(p); }
+      },
+    };
     const scene = mode === "map"
-      ? new MapScene(cv, host, { theme, agents: mapAgents, computers: mapComputers, instanceName: name, instanceSub: sub, logoUrl }, (id) => setSelected((s) => (id && s !== id ? id : null)))
-      : new OfficeScene(cv, host, { theme, teams: officeTeams, instanceName: name, instanceSub: tagline, logoUrl }, (id) => setSelected((s) => (id && s !== id ? id : null)));
+      ? new MapScene(cv, host, { theme, agents: mapAgents, computers: mapComputers, instanceName: name, instanceSub: sub, logoUrl }, events)
+      : new OfficeScene(cv, host, { theme, teams: officeTeams, instanceName: name, instanceSub: tagline, logoUrl }, events);
     sceneRef.current = scene;
     worldRef.current.cues = [];
     return () => { scene.dispose(); sceneRef.current = null; };
@@ -121,7 +138,61 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setAgents(mapAgents); }, [mapAgents]);
   useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setComputers(mapComputers); }, [mapComputers]);
   useEffect(() => { const s = sceneRef.current; if (s instanceof OfficeScene) s.setTeams(officeTeams); }, [officeTeams]);
-  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.follow(selected); else if (s instanceof OfficeScene) s.select(selected); }, [selected, mode]);
+  // what is selected in this view: the office has no computers, connectors, board or tray; a run there is its agent's desk
+  const selected = useMemo<WorldPick | null>(() => {
+    if (!picked) return null;
+    if (mode === "office" && !["agent", "run", "team", "instance"].includes(picked.kind)) return null;
+    if (mode === "map" && picked.kind === "team") return null;
+    return picked;
+  }, [picked, mode]);
+  const runAgent = selected?.kind === "run" ? [...snap.runs, ...snap.recent].find((r) => r.taskId === selected.id)?.agent : undefined;
+  const sceneFocus = useMemo<WorldPick | null>(
+    () => (mode === "office" && selected?.kind === "run" ? (runAgent ? { kind: "agent", id: runAgent } : null) : selected),
+    [mode, selected, runAgent],
+  );
+  const focusKey = pickKey(sceneFocus);
+  useEffect(() => { sceneRef.current?.focus(sceneFocus); }, [focusKey, mode, theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!picked) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picked]);
+  const select = useCallback((p: WorldPick) => setPicked(p), []);
+
+  // full screen: the button, or F
+  const toggleFullscreen = useCallback(() => {
+    const el = rootRef.current; if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void el.requestFullscreen?.().catch(() => {});
+  }, []);
+  useEffect(() => {
+    const onChange = () => setFullscreen(document.fullscreenElement === rootRef.current);
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key.toLowerCase() !== "f" || e.metaKey || e.ctrlKey || e.altKey || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
+      e.preventDefault(); toggleFullscreen();
+    };
+    document.addEventListener("fullscreenchange", onChange); window.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("fullscreenchange", onChange); window.removeEventListener("keydown", onKey); };
+  }, [toggleFullscreen]);
+
+  // keep what is zoomed in on in the middle of the free part of the view, beside (or above) the panel
+  const panelRef = useRef<HTMLElement>(null);
+  const hasPanel = !!selected;
+  useEffect(() => {
+    const scene = sceneRef.current, host = hostRef.current, panel = panelRef.current;
+    if (!scene || !host) return;
+    if (!hasPanel || !panel) { scene.setInset(0, 0); return; }
+    const measure = () => {
+      const h = host.getBoundingClientRect(), r = panel.getBoundingClientRect();
+      if (r.left > h.left + h.width * 0.3) scene.setInset(h.right - r.left + 12, 0);
+      else scene.setInset(0, h.bottom - r.top + 12);
+    };
+    measure();
+    const ro = new ResizeObserver(measure); ro.observe(panel); ro.observe(host);
+    return () => ro.disconnect();
+  }, [hasPanel, mode, theme, focusKey]);
 
   // feed the scene: runs, statuses, cues
   useEffect(() => {
@@ -149,11 +220,10 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   }, [snap, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the scoreboard: today's real numbers from the costs page
-  useEffect(() => {
-    const s = sceneRef.current;
-    if (!(s instanceof MapScene) || !summary) return;
+  const board = useMemo<Board | null>(() => {
+    if (!summary) return null;
     const t = summary.totals;
-    const board: Board = {
+    return {
       title: "Costs and tokens", subtitle: "today · live from the Costs page",
       columns: [
         { label: "Tokens", value: formatTokens(t.tokens + t.subscription.tokens), sub: "read and written by the models", token: "foreground" },
@@ -163,47 +233,73 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
       ],
       foot: summary.budget ? `monthly budget: ${usd(summary.budget.spentUsd)} of ${usd(summary.budget.budgetUsd)}` : "subscriptions are not billed spend; computers are an estimate",
     };
-    s.setBoard(board);
-  }, [summary, mode, theme]);
+  }, [summary]);
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (s instanceof MapScene && board) s.setBoard(board);
+  }, [board, mode, theme]);
 
-  const selectedRun = selected ? runs.find((r) => r.agent === selected) : undefined;
-  const selectedAgent = selected ? agents.find((a) => a.name === selected) : undefined;
   const t = summary?.totals;
+  const todayLabel = t ? `${formatTokens(t.tokens + t.subscription.tokens)} tokens · ${usd(t.meteredUsd + t.computeEstimateUsd)}` : null;
+  const ctx: WorldCtx = {
+    mode, snap, now, pace: p, agents, teams: officeTeams, computers: computers.filter((c) => c.status !== "deleted" && c.status !== "archived"),
+    computerOf: (r: RunView) => computerOfRun(r, computers, defaultComputer.get(r.agent)),
+    instanceName: name, instanceSub: mode === "map" ? `Polpo instance · ${tagline}` : tagline,
+    costs: board ? { columns: board.columns.map(({ label, value, sub }) => ({ label, value, sub })), foot: board.foot } : null,
+    todayLabel,
+  };
+  const tip = hover && pickKey(hover) !== pickKey(selected) ? describePick(ctx, hover) : null;
 
   return (
-    <div className="relative flex min-h-[28rem] flex-1 overflow-hidden rounded-card border bg-card">
+    <div ref={rootRef} className={cn("relative flex min-h-[28rem] flex-1 overflow-hidden bg-card", fullscreen ? "rounded-none" : "rounded-card border")}>
       <div ref={hostRef} className="absolute inset-0">
         <canvas ref={canvasRef} className="block h-full w-full" aria-label={mode === "map" ? "Activity map" : "Office"} />
       </div>
 
       {/* pace */}
-      <div className="pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap gap-2">
+      <button
+        type="button"
+        onClick={toggleFullscreen}
+        aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+        title={fullscreen ? "Exit full screen (F)" : "Full screen (F)"}
+        className="absolute right-3 top-3 z-20 flex h-7 w-7 items-center justify-center rounded-pill border bg-card/90 text-muted-foreground backdrop-blur-surface transition-colors hover:bg-accent hover:text-foreground"
+      >
+        {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+      </button>
+
+      <div className="pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-4rem)] flex-wrap gap-2">
         <Chip icon={Gauge} label="Pace" value={`${PACE_LABEL[p.level]} · ${Math.round(p.energy * 100)}%`} tone={p.level === "turbo" ? "warning" : p.level === "calm" ? "muted" : "primary"} />
         <Chip icon={Sparkles} label="Efficacy" value={`${Math.round(p.efficacy * 100)}%`} tone={p.efficacy > 0.75 ? "success" : p.efficacy > 0.45 ? "warning" : "destructive"} />
         <Chip icon={Activity} label="Working" value={`${runs.length} · ${p.callsPerMinute}/min`} tone="primary" />
         <Chip icon={MessagesSquare} label="Talking" value={String(world.talks)} tone="muted" />
         <Chip icon={PackageCheck} label="Delivered" value={world.streak > 2 ? `${world.deliveries} · streak ×${world.streak}` : String(world.deliveries)} tone="success" />
         {world.asks > 0 && <Chip icon={Hand} label="Asked you" value={String(world.asks)} tone="destructive" />}
-        {t && <Chip icon={Coins} label="Today" value={`${formatTokens(t.tokens + t.subscription.tokens)} tokens · ${usd(t.meteredUsd + t.computeEstimateUsd)}`} tone="muted" />}
+        {todayLabel && <Chip icon={Coins} label="Today" value={todayLabel} tone="muted" />}
       </div>
 
-      {/* live runs */}
-      <div className="absolute bottom-3 right-3 top-14 hidden w-72 flex-col gap-2 overflow-y-auto md:flex">
-        {(selectedAgent ? runs.filter((r) => r.agent === selectedAgent.name) : runs).slice(0, 8).map((r) => <RunCard key={r.taskId} run={r} now={now} onClick={() => setSelected(r.agent)} active={r.agent === selected} />)}
-        {runs.length === 0 && (
-          <div className="rounded-card border bg-card/90 p-3 text-xs text-muted-foreground backdrop-blur-surface">
-            No agent is working right now. Runs appear here as they start.
-          </div>
-        )}
-        {world.recent.slice(0, 4).map((r) => <RunCard key={`done-${r.taskId}`} run={r} now={now} onClick={() => setSelected(r.agent)} active={false} />)}
+      {/* the pointer's tooltip (moved by the scene without re-rendering) */}
+      <div ref={tipRef} className={cn("pointer-events-none absolute left-0 top-0 z-20 max-w-64 rounded-lg border bg-popover/95 px-2.5 py-1.5 text-xs shadow-raised backdrop-blur-surface transition-opacity duration-150", tip ? "opacity-100" : "opacity-0")}>
+        {tip && (<><div className="truncate font-medium">{tip.title}</div><div className="truncate text-muted-foreground">{tip.sub}</div></>)}
       </div>
 
-      {selected && (
-        <div className="absolute bottom-3 left-3 flex items-center gap-2 rounded-card border bg-card/90 px-3 py-2 text-xs backdrop-blur-surface">
-          <AgentAvatar name={selected} avatar={selectedAgent?.identity?.avatar} size="sm" />
-          <span className="font-medium">{selected}</span>
-          <span className="text-muted-foreground">{selectedRun ? selectedRun.rows[0]?.text ?? "working" : "in the office"}</span>
-          <button type="button" className="ml-1 text-muted-foreground hover:text-foreground" onClick={() => setSelected(null)}>Close</button>
+      {selected ? (
+        <DetailPanel ctx={ctx} pick={selected} onSelect={select} onClose={() => setPicked(null)} computerStore={computerStore} panelRef={panelRef} />
+      ) : (
+        <div className="absolute bottom-3 right-3 top-14 hidden w-72 flex-col gap-2 overflow-y-auto md:flex">
+          {runs.slice(0, 8).map((r) => <RunCard key={r.taskId} run={r} now={now} onClick={() => setPicked({ kind: "run", id: r.taskId })} />)}
+          {runs.length === 0 && (
+            <div className="rounded-card border bg-card/90 p-3 text-xs text-muted-foreground backdrop-blur-surface">
+              No agent is working right now. Runs appear here as they start.
+            </div>
+          )}
+          {world.recent.slice(0, 4).map((r) => <RunCard key={`done-${r.taskId}`} run={r} now={now} onClick={() => setPicked({ kind: "run", id: r.taskId })} />)}
+        </div>
+      )}
+
+      {!selected && (
+        <div className="pointer-events-none absolute bottom-3 left-3 hidden items-center gap-1.5 rounded-pill border bg-card/80 px-2.5 py-1 text-xs text-muted-foreground backdrop-blur-surface sm:flex">
+          <MousePointerClick className="h-3.5 w-3.5" />
+          {mode === "map" ? "Click an agent, a computer or a connector to zoom in" : "Click a desk or a team to zoom in"} · drag to turn · scroll to zoom
         </div>
       )}
     </div>
@@ -222,44 +318,5 @@ function Chip({ icon: Icon, label, value, tone }: { icon: typeof Gauge; label: s
       <span className="text-muted-foreground">{label}</span>
       <span className="font-medium tabular-nums">{value}</span>
     </div>
-  );
-}
-
-function ago(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.round(s / 60);
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-
-function RunCard({ run, now, onClick, active }: { run: RunView; now: number; onClick: () => void; active: boolean }) {
-  const done = run.endedAt !== undefined;
-  const mix = Object.entries(run.mix).sort((a, b) => b[1] - a[1]).slice(0, 4);
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn("w-full rounded-card border bg-card/90 p-2.5 text-left text-xs backdrop-blur-surface transition-colors hover:bg-accent/60", active && "border-primary", done && "opacity-70")}
-    >
-      <div className="flex items-center gap-2">
-        <AgentAvatar name={run.agent} size="xs" />
-        <span className="font-medium">{run.agent}</span>
-        <span className={cn("ml-auto tabular-nums", run.asking ? "text-destructive" : done ? (run.outcome === "ok" ? "text-success" : "text-destructive") : "text-muted-foreground")}>
-          {run.asking ? "asks you" : done ? (run.outcome === "ok" ? "done" : "failed") : ago(now - run.startedAt)}
-        </span>
-      </div>
-      {run.title && <div className="mt-1 truncate text-muted-foreground">{run.title}</div>}
-      {!done && run.rows.slice(0, 3).map((row) => (
-        <div key={row.id} className="mt-1 flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 shrink-0 rounded-pill" style={{ background: `var(--${CAT_TOKEN[row.cat]})` }} />
-          <span className="truncate">{row.text}</span>
-          {row.count > 1 && <span className="text-muted-foreground">×{row.count}</span>}
-        </div>
-      ))}
-      <div className="mt-1.5 flex flex-wrap gap-x-2 text-muted-foreground">
-        {mix.map(([cat, n]) => <span key={cat}>{CATEGORY_LABEL[cat as keyof typeof CATEGORY_LABEL]} {n}</span>)}
-        {run.tokens > 0 && <span>{formatTokens(run.tokens)} tokens</span>}
-      </div>
-    </button>
   );
 }
