@@ -1,14 +1,17 @@
 /**
  * The Agents page's 3D views — "Office" (every agent at its desk, by team) and "Activity map" (the
- * whole instance as one world: computers, connectors, deliveries, costs) — driven by the live
- * events. Loaded lazily (three.js stays out of the main bundle). The scenes take their colours from
+ * whole instance as one world, built from what it has: computers, the task board of the chosen
+ * period, missions, data sources, connectors, approvals, deliveries, costs) — driven by the live
+ * events and navigable: search, click to zoom and read, pick a task or one of its executions to see
+ * the agent back on the computer it used. Loaded lazily (three.js stays out of the main bundle). The scenes take their colours from
  * the theme tokens and are redrawn when the look changes.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useEvents, useCostSummary, type AgentConfig } from "@polpo-ai/react";
+import { useApprovals, useConnectors, useEvents, useCostSummary, useMissions, useTasks, type AgentConfig, type Task, type TaskStatus } from "@polpo-ai/react";
 import { Activity, Gauge, MessagesSquare, PackageCheck, Sparkles, Hand, Coins, Maximize2, Minimize2, MousePointerClick } from "lucide-react";
 import { useAgentsPage } from "@/components/agents/agents-page-context";
 import { useComputers } from "@/hooks/use-computers";
+import { useDataSources, useDataSourceStats } from "@/hooks/use-data";
 import { useInstanceBranding, productName, productTagline } from "@/lib/branding";
 import { brandLogoCandidates } from "@/lib/brand-logo";
 import { useResolvedAppearance } from "@/lib/appearance";
@@ -20,11 +23,13 @@ import {
   PACE_LABEL, applyEvents, computerOfRun, emptyWorld, formatTokens, pace, seedFromProcesses, snapshot, syncTokens,
   type RunView, type WorldSnapshot, type WorldState,
 } from "./world-model";
-import { MapScene, type Board, type MapAgent, type MapComputer, type SceneEvents } from "./map-scene";
+import { MapScene, type Board, type MapAgent, type MapComputer, type Replay, type SceneEvents } from "./map-scene";
+import { PLACE_MAX, type PlacesInput } from "./places";
+import { WorldSearch } from "./world-search";
 import { OfficeScene, type DeskStatus, type OfficeTeam } from "./office-scene";
 import { pickKey, type WorldPick } from "./kit";
 import { DetailPanel, RunCard } from "./world-details";
-import { describePick, type WorldCtx } from "./world-describe";
+import { ago, describePick, execId, parseExec, useFullTask, type WorldCtx } from "./world-describe";
 
 export type WorldMode = "office" | "map";
 
@@ -33,6 +38,21 @@ const WORLD_EVENTS = ["agent:spawned", "agent:activity", "agent:finished", "agen
 
 function avatarUrl(path: string | undefined): string | undefined {
   return path ? `${config.baseUrl || ""}/api/v1/files/read?path=${encodeURIComponent(path)}` : undefined;
+}
+
+/** The periods the task board can show. */
+const RANGES = [
+  { key: "24h", label: "24h", period: "last 24 hours" },
+  { key: "7d", label: "7d", period: "last 7 days" },
+  { key: "30d", label: "30d", period: "last 30 days" },
+] as const;
+type RangeKey = (typeof RANGES)[number]["key"];
+const RANGE_KEY = "polpo.agents.world.range";
+const ACTIVE: TaskStatus[] = ["pending", "assigned", "in_progress", "review", "awaiting_approval", "paused"];
+const MISSION_LIVE = new Set(["active", "paused", "scheduled", "recurring"]);
+
+function readRange(): RangeKey {
+  try { const v = localStorage.getItem(RANGE_KEY); return RANGES.some((r) => r.key === v) ? (v as RangeKey) : "24h"; } catch { return "24h"; }
 }
 
 function usd(x: number, digits = 2): string {
@@ -67,6 +87,30 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   const logoUrl = brandLogoCandidates(branding, dark)[0];
   const name = productName(branding);
   const tagline = productTagline(branding);
+
+  // the instance's own things (the map only)
+  const onMap = mode === "map";
+  const [range, setRangeState] = useState<RangeKey>(readRange);
+  const setRange = useCallback((r: RangeKey) => { setRangeState(r); try { localStorage.setItem(RANGE_KEY, r); } catch { /* private mode */ } }, []);
+  const period = RANGES.find((r) => r.key === range)!.period;
+  const activeTasks = useTasks({ status: ACTIVE }, { limit: 200, enabled: onMap });
+  const periodTasks = useTasks(undefined, { updatedSince: range, limit: 400, enabled: onMap });
+  const tasks = useMemo<Task[]>(() => {
+    const by = new Map<string, Task>();
+    for (const t of [...periodTasks.tasks, ...activeTasks.tasks]) by.set(t.id, t);
+    return [...by.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  }, [activeTasks.tasks, periodTasks.tasks]);
+  const { missions: allMissions } = useMissions();
+  const missions = useMemo(() => {
+    const withTasks = new Set(tasks.map((t) => t.missionId).filter(Boolean));
+    return allMissions.filter((m) => MISSION_LIVE.has(m.status) || withTasks.has(m.id))
+      .sort((a, b) => Number(b.status === "active") - Number(a.status === "active") || Date.parse(b.updatedAt ?? "") - Date.parse(a.updatedAt ?? ""));
+  }, [allMissions, tasks]);
+  const { sources } = useDataSources();
+  const stats = useDataSourceStats(onMap ? sources.map((s) => s.id) : []);
+  const data = useMemo(() => sources.map((s) => ({ ...s, stats: stats[s.id] })), [sources, stats]);
+  const { connectors } = useConnectors();
+  const { pending: approvals } = useApprovals("pending");
 
   const rootRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -110,6 +154,14 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     if (rest.length) out.push({ name: "No team", agents: rest.map((a) => ({ name: a.name, color: agentRgb(theme, a), avatarUrl: avatarUrl(a.identity?.avatar) })) });
     return out;
   }, [teams, agents, theme]);
+  const places = useMemo<PlacesInput>(() => ({
+    tasks: tasks.map((t) => ({ id: t.id, title: t.title, status: t.status, agent: t.assignTo, missionId: t.missionId, at: Date.parse(t.updatedAt) })),
+    missions: missions.slice(0, PLACE_MAX.missions).map((m) => ({ id: m.id, name: m.name, status: m.status, tasks: tasks.filter((t) => t.missionId === m.id).map((t) => ({ status: t.status })) })),
+    data: data.map((d) => ({ id: d.id, name: d.name, kind: d.kind, sizeBytes: d.stats?.sizeBytes, tables: d.stats?.tables })),
+    connectors: connectors.map((c) => ({ id: c.id, name: c.name, enabled: c.enabled })),
+    approvals: approvals.length,
+    period,
+  }), [tasks, missions, data, connectors, approvals.length, period]);
   const defaultComputer = useMemo(() => new Map(agents.map((a) => [a.name, (a as AgentConfig & { defaultComputer?: string }).defaultComputer])), [agents]);
 
   // mount the scene (again when the mode or the look changes)
@@ -127,7 +179,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
       },
     };
     const scene = mode === "map"
-      ? new MapScene(cv, host, { theme, agents: mapAgents, computers: mapComputers, instanceName: name, instanceSub: sub, logoUrl }, events)
+      ? new MapScene(cv, host, { theme, agents: mapAgents, computers: mapComputers, instanceName: name, instanceSub: sub, logoUrl, places }, events)
       : new OfficeScene(cv, host, { theme, teams: officeTeams, instanceName: name, instanceSub: tagline, logoUrl }, events);
     sceneRef.current = scene;
     worldRef.current.cues = [];
@@ -138,6 +190,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
   useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setAgents(mapAgents); }, [mapAgents]);
   useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setComputers(mapComputers); }, [mapComputers]);
   useEffect(() => { const s = sceneRef.current; if (s instanceof OfficeScene) s.setTeams(officeTeams); }, [officeTeams]);
+  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setPlaces(places); }, [places]);
   // what is selected in this view: the office has no computers, connectors, board or tray; a run there is its agent's desk
   const selected = useMemo<WorldPick | null>(() => {
     if (!picked) return null;
@@ -146,12 +199,33 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     return picked;
   }, [picked, mode]);
   const runAgent = selected?.kind === "run" ? [...snap.runs, ...snap.recent].find((r) => r.taskId === selected.id)?.agent : undefined;
-  const sceneFocus = useMemo<WorldPick | null>(
-    () => (mode === "office" && selected?.kind === "run" ? (runAgent ? { kind: "agent", id: runAgent } : null) : selected),
-    [mode, selected, runAgent],
-  );
+
+  // where a task or one of its executions happened: a ghost of its agent on that computer
+  const replayTaskId = selected?.kind === "task" ? selected.id : selected?.kind === "exec" ? parseExec(selected.id).taskId : undefined;
+  const { task: replayTask } = useFullTask(onMap ? replayTaskId : undefined, tasks.find((t) => t.id === replayTaskId)?.updatedAt);
+  const liveRun = replayTaskId ? snap.runs.find((r) => r.taskId === replayTaskId) : undefined;
+  const replay = useMemo<Replay | null>(() => {
+    if (!onMap || !replayTask || !selected) return null;
+    const runs = replayTask.runs ?? [];
+    const run = selected.kind === "exec" ? runs.find((r) => r.runId === parseExec(selected.id).runId) : runs.at(-1);
+    if (!run || (selected.kind === "task" && liveRun)) return null; // running now: the live figure is the one to look at
+    const start = Date.parse(run.startedAt);
+    return {
+      key: execId(replayTask.id, run.runId), agent: run.agent ?? replayTask.assignTo, computerId: run.computer.id,
+      label: replayTask.title, when: `${ago(now - start)} ago`, taskId: replayTask.id,
+    };
+  }, [onMap, replayTask, selected, liveRun, now]);
+  useEffect(() => { const s = sceneRef.current; if (s instanceof MapScene) s.setReplay(replay); }, [replay, mode, theme]);
+
+  const onBoard = selected?.kind === "task" && tasks.some((t) => t.id === selected.id);
+  const sceneFocus = useMemo<WorldPick | null>(() => {
+    if (mode === "office" && selected?.kind === "run") return runAgent ? { kind: "agent", id: runAgent } : null;
+    // a task off the board (found by the search): look at where it ran
+    if (selected?.kind === "task" && !onBoard) return liveRun ? { kind: "run", id: liveRun.taskId } : replay ? { kind: "exec", id: replay.key } : null;
+    return selected;
+  }, [mode, selected, runAgent, onBoard, liveRun, replay]);
   const focusKey = pickKey(sceneFocus);
-  useEffect(() => { sceneRef.current?.focus(sceneFocus); }, [focusKey, mode, theme]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { sceneRef.current?.focus(sceneFocus); }, [focusKey, mode, theme, replay?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!picked) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(null); };
@@ -246,7 +320,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
     computerOf: (r: RunView) => computerOfRun(r, computers, defaultComputer.get(r.agent)),
     instanceName: name, instanceSub: mode === "map" ? `Polpo instance · ${tagline}` : tagline,
     costs: board ? { columns: board.columns.map(({ label, value, sub }) => ({ label, value, sub })), foot: board.foot } : null,
-    todayLabel,
+    todayLabel, tasks, missions, data, connectors, approvals, period,
   };
   const tip = hover && pickKey(hover) !== pickKey(selected) ? describePick(ctx, hover) : null;
 
@@ -267,7 +341,21 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
         {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
       </button>
 
-      <div className="pointer-events-none absolute left-3 top-3 flex max-w-[calc(100%-4rem)] flex-wrap gap-2">
+      {onMap && (
+        <div className="absolute right-12 top-3 z-20 flex items-center gap-2">
+          <WorldSearch ctx={ctx} onSelect={select} />
+          <div role="radiogroup" aria-label="Tasks of the" className="flex h-7 items-center rounded-pill border bg-card/90 p-0.5 text-xs backdrop-blur-surface">
+            {RANGES.map((r) => (
+              <button key={r.key} type="button" role="radio" aria-checked={range === r.key} title={`Tasks of the ${r.period}`} onClick={() => setRange(r.key)}
+                className={cn("h-6 rounded-pill px-2 tabular-nums transition-colors", range === r.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className={cn("pointer-events-none absolute left-3 top-3 flex flex-wrap gap-2", onMap ? "max-w-[calc(100%-4rem)] lg:max-w-[calc(100%-26rem)]" : "max-w-[calc(100%-4rem)]")}>
         <Chip icon={Gauge} label="Pace" value={`${PACE_LABEL[p.level]} · ${Math.round(p.energy * 100)}%`} tone={p.level === "turbo" ? "warning" : p.level === "calm" ? "muted" : "primary"} />
         <Chip icon={Sparkles} label="Efficacy" value={`${Math.round(p.efficacy * 100)}%`} tone={p.efficacy > 0.75 ? "success" : p.efficacy > 0.45 ? "warning" : "destructive"} />
         <Chip icon={Activity} label="Working" value={`${runs.length} · ${p.callsPerMinute}/min`} tone="primary" />
@@ -299,7 +387,7 @@ export default function AgentsWorldView({ mode }: { mode: WorldMode }) {
       {!selected && (
         <div className="pointer-events-none absolute bottom-3 left-3 hidden items-center gap-1.5 rounded-pill border bg-card/80 px-2.5 py-1 text-xs text-muted-foreground backdrop-blur-surface sm:flex">
           <MousePointerClick className="h-3.5 w-3.5" />
-          {mode === "map" ? "Click an agent, a computer or a connector to zoom in" : "Click a desk or a team to zoom in"} · drag to turn · scroll to zoom
+          {mode === "map" ? "Click a task, an agent, a computer or a place to zoom in" : "Click a desk or a team to zoom in"} · drag to turn · scroll to zoom
         </div>
       )}
     </div>

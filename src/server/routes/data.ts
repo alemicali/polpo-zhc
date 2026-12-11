@@ -104,6 +104,38 @@ const transactionRoute = createRoute({
   },
 });
 
+const StatsSchema = oz.object({
+  sourceId: oz.string(),
+  kind: oz.enum(["sqlite", "postgres", "rest", "json", "csv"]),
+  sizeBytes: oz.number().optional().openapi({ description: "Bytes on disk: the database (PostgreSQL), the file plus its -wal (SQLite), the file (JSON, CSV); absent for REST" }),
+  schemas: oz.number().int(),
+  tables: oz.number().int(),
+  views: oz.number().int(),
+  rows: oz.number().optional().openapi({ description: "Rows across the tables: exact for SQLite (files up to 64 MB) and JSON/CSV, the planner's estimate for PostgreSQL; absent when unknown" }),
+  largest: oz.array(oz.object({
+    name: oz.string().openapi({ description: "Dataset name, as queries take it (schema.table on PostgreSQL)" }),
+    namespace: oz.string().optional(),
+    rows: oz.number().optional(),
+    sizeBytes: oz.number().optional().openapi({ description: "Table with its indexes (and TOAST on PostgreSQL)" }),
+  })).openapi({ description: "Up to 10 tables, largest first (by size, then rows)" }),
+  measuredAt: oz.string(),
+}).openapi("DataSourceStats");
+
+const statsRoute = createRoute({
+  method: "get",
+  path: "/{id}/stats",
+  tags: ["Data"],
+  summary: "How heavy a data source is",
+  description: "Size on disk, schemas, tables, views, rows and the 10 largest tables. Cheap: PostgreSQL reads the catalog "
+    + "(pg_database_size, row estimates, pg_total_relation_size; 10 s timeout); SQLite counts rows exactly and sizes tables with dbstat "
+    + "only for files up to 64 MB; JSON/CSV files are parsed to count rows; a REST API is never called.",
+  request: { params: oz.object({ id: oz.string().openapi({ description: "Data source ID or slug" }) }) },
+  responses: {
+    200: { content: { "application/json": { schema: oz.object({ ok: oz.boolean(), data: StatsSchema }) } }, description: "The source's weight" },
+    400: { content: { "application/json": { schema: oz.object({ ok: oz.boolean(), error: oz.string() }) } }, description: "Unknown source or measuring failed" },
+  },
+});
+
 export function dataRoutes(getDeps: () => { runtime: DataRuntime; store: DataRegistryStore; vaultStore?: VaultStore }): OpenAPIHono {
   const app = new OpenAPIHono();
 
@@ -200,6 +232,11 @@ export function dataRoutes(getDeps: () => { runtime: DataRuntime; store: DataReg
 
   app.get("/:id/schema", async (c) => {
     try { return c.json({ ok: true, data: await getDeps().runtime.discover(c.req.param("id")) }); }
+    catch (error) { return failure(c, error); }
+  });
+
+  app.openapi(statsRoute, async (c) => {
+    try { return c.json({ ok: true, data: await getDeps().runtime.stats(c.req.valid("param").id) }, 200); }
     catch (error) { return failure(c, error); }
   });
 

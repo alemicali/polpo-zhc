@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { nanoid } from "nanoid";
@@ -97,6 +97,36 @@ export interface DataTransactionResult {
   failed?: { index: number; reason: "error" | "expect_rows" | "timeout"; message: string };
 }
 
+/** How heavy a data source is: its size, how many schemas, tables and views, rows, its largest tables. */
+export interface DataSourceStats {
+  sourceId: string;
+  kind: DataSource["kind"];
+  /** Bytes on disk: the database (PostgreSQL), the file plus its -wal (SQLite), the file (JSON, CSV); absent for REST. */
+  sizeBytes?: number;
+  schemas: number;
+  tables: number;
+  views: number;
+  /** Rows across the tables: exact for SQLite (small files) and JSON/CSV, the planner's estimate for PostgreSQL; absent when unknown. */
+  rows?: number;
+  /** Up to 10 tables, largest first (by size, then rows). name is the dataset name as data queries take it. */
+  largest: Array<{ name: string; namespace?: string; rows?: number; sizeBytes?: number }>;
+  measuredAt: string;
+}
+
+/** A table or view as stats measured it (dataset: the name a query takes). */
+interface MeasuredRelation { dataset: string; name: string; namespace?: string; kind: "table" | "view"; rows?: number; sizeBytes?: number }
+interface MeasuredSource { sizeBytes?: number; schemas: number; relations: MeasuredRelation[]; rowsKnown: boolean }
+
+/** Longest stats may take on PostgreSQL (each catalog query, and the whole measurement). */
+const STATS_TIMEOUT_MS = 10_000;
+/** SQLite files up to this size get exact row counts and per-table sizes (dbstat); larger ones only the file size and counts. */
+const SQLITE_EXACT_STATS_MAX_BYTES = 64 * 1024 * 1024;
+/** JSON/CSV files up to this size are parsed to count their rows. */
+const FILE_STATS_MAX_BYTES = 64 * 1024 * 1024;
+/** Most tables counted row by row on SQLite. */
+const SQLITE_STATS_MAX_TABLES = 500;
+const STATS_LARGEST = 10;
+
 /** A failure inside the transaction that rolls it back (thrown to make the driver roll back). */
 class TransactionAbort extends Error {
   constructor(readonly index: number, readonly reason: "error" | "expect_rows" | "timeout", message: string) { super(message); }
@@ -156,6 +186,89 @@ export class DataRuntime {
       await this.record(source.id, principal, "discover", "failed", started, { error: errorMessage(error) });
       throw error;
     }
+  }
+
+  /**
+   * How heavy a source is: size on disk, schemas, tables, views, rows and its largest tables.
+   * Needs the read grant; a grant limited to some datasets counts only those (the size stays the
+   * whole database's). Cheap by design: PostgreSQL reads the catalog (row estimates, bounded by
+   * STATS_TIMEOUT_MS), large SQLite files skip exact counts, a REST API is never called.
+   */
+  async stats(sourceId: string, principal: DataPrincipal = { admin: true }): Promise<DataSourceStats> {
+    const source = await this.requireSource(sourceId, principal, "read");
+    const measured = await this.measureSource(source);
+    const grant = this.grantFor(source, principal);
+    const restricted = !!grant && grant.datasets.length > 0 && !grant.datasets.includes("*");
+    const relations = restricted ? measured.relations.filter((relation) => matchesDataset(grant!, relation.dataset)) : measured.relations;
+    const tables = relations.filter((relation) => relation.kind === "table");
+    const largest = relations
+      .filter((relation) => relation.kind === "table" || relation.sizeBytes !== undefined)
+      .sort((left, right) => (right.sizeBytes ?? -1) - (left.sizeBytes ?? -1) || (right.rows ?? -1) - (left.rows ?? -1) || left.dataset.localeCompare(right.dataset))
+      .slice(0, STATS_LARGEST)
+      .map((relation) => ({
+        name: relation.dataset,
+        ...(relation.namespace ? { namespace: relation.namespace } : {}),
+        ...(relation.rows !== undefined ? { rows: relation.rows } : {}),
+        ...(relation.sizeBytes !== undefined ? { sizeBytes: relation.sizeBytes } : {}),
+      }));
+    const rows = measured.rowsKnown && tables.every((table) => table.rows !== undefined)
+      ? tables.reduce((sum, table) => sum + (table.rows ?? 0), 0)
+      : undefined;
+    const schemas = restricted && source.kind === "postgres"
+      ? new Set(relations.map((relation) => relation.namespace)).size
+      : measured.schemas;
+    return {
+      sourceId: source.id,
+      kind: source.kind,
+      ...(measured.sizeBytes !== undefined ? { sizeBytes: measured.sizeBytes } : {}),
+      schemas,
+      tables: tables.length,
+      views: relations.length - tables.length,
+      ...(rows !== undefined ? { rows } : {}),
+      largest,
+      measuredAt: new Date().toISOString(),
+    };
+  }
+
+  private async measureSource(source: DataSource): Promise<MeasuredSource> {
+    if (source.kind === "sqlite") return this.measureSqlite(source);
+    if (source.kind === "postgres") {
+      return withTimeout(this.withPostgres(source, (sql) => measurePostgres(sql)), STATS_TIMEOUT_MS + 2_000, `Measuring ${source.name} took longer than ${STATS_TIMEOUT_MS} ms`);
+    }
+    const dataset = source.kind === "rest" ? source.config.defaultDataset ?? "/" : source.config.defaultDataset ?? basename(source.config.location);
+    // A REST API has no size and is never called just to measure it
+    if (source.kind === "rest") return { schemas: 1, relations: [{ dataset, name: dataset, kind: "table" }], rowsKnown: false };
+    const path = this.resolveLocation(source.config.location);
+    const sizeBytes = (await stat(path)).size;
+    let rows: number | undefined;
+    if (sizeBytes <= FILE_STATS_MAX_BYTES) {
+      const text = await readFile(path, "utf8");
+      rows = (source.kind === "csv" ? parseCsv(text) : normalizeRows(JSON.parse(text))).length;
+    }
+    return { sizeBytes, schemas: 1, relations: [{ dataset, name: dataset, kind: "table", rows, sizeBytes }], rowsKnown: rows !== undefined };
+  }
+
+  private async measureSqlite(source: DataSource): Promise<MeasuredSource> {
+    const path = this.resolveLocation(source.config.location);
+    const sizeBytes = (await stat(path)).size + (await stat(`${path}-wal`).then((wal) => wal.size, () => 0));
+    return this.withSqlite(source, (db) => {
+      const objects = db.prepare("SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string; type: string }>;
+      // Exact counts and per-table sizes read the whole file: only when it is small enough to be quick
+      const exact = sizeBytes <= SQLITE_EXACT_STATS_MAX_BYTES && objects.length <= SQLITE_STATS_MAX_TABLES;
+      const sizes = exact ? sqliteTableSizes(db) : undefined;
+      let rowsKnown = exact;
+      const relations = objects.map((object): MeasuredRelation => {
+        if (object.type === "view") return { dataset: object.name, name: object.name, kind: "view" };
+        let rows: number | undefined;
+        if (exact) {
+          try { rows = Number((db.prepare(`SELECT COUNT(*) AS total FROM ${quoteSqliteName(object.name)}`).get() as { total: number | bigint }).total); }
+          catch { rowsKnown = false; /* unreadable table (virtual, missing module): no count */ }
+        }
+        const size = sizes?.get(object.name);
+        return { dataset: object.name, name: object.name, kind: "table", ...(rows !== undefined ? { rows } : {}), ...(size !== undefined ? { sizeBytes: size } : {}) };
+      });
+      return { sizeBytes, schemas: 1, relations, rowsKnown };
+    }, { readonly: true });
   }
 
   async query(query: DataQuery, principal: DataPrincipal = { admin: true }): Promise<DataFrame> {
@@ -682,6 +795,60 @@ function discoverSqlite(db: any, source: DataSource): DataDataset[] {
 /** A SQLite name in a PRAGMA or FROM (any name the database holds, quotes doubled). */
 function quoteSqliteName(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
+}
+
+/** Bytes per table, its indexes included, from the dbstat virtual table; undefined when SQLite lacks it. */
+function sqliteTableSizes(db: any): Map<string, number> | undefined {
+  const queries = [
+    // aggregate mode: one row per b-tree, much faster
+    "SELECT m.tbl_name AS name, SUM(s.pgsize) AS size FROM dbstat('main', 1) AS s JOIN sqlite_master AS m ON m.name = s.name GROUP BY m.tbl_name",
+    "SELECT m.tbl_name AS name, SUM(s.pgsize) AS size FROM dbstat AS s JOIN sqlite_master AS m ON m.name = s.name GROUP BY m.tbl_name",
+  ];
+  for (const text of queries) {
+    try {
+      const rows = db.prepare(text).all() as Array<{ name: string; size: number | bigint | null }>;
+      return new Map(rows.map((row) => [row.name, Number(row.size ?? 0)]));
+    } catch { /* no dbstat (or no aggregate mode): try the next, then none */ }
+  }
+  return undefined;
+}
+
+/** Size, schemas and relations of a PostgreSQL database from its catalog (row counts are the planner's estimates). */
+async function measurePostgres(sql: any): Promise<MeasuredSource> {
+  // One connection (max: 1): the session's statement timeout bounds every catalog query below
+  await sql.unsafe("SELECT set_config('statement_timeout', $1, false)", [`${STATS_TIMEOUT_MS}ms`]);
+  const userSchemas = "n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp)'";
+  const size = await sql.unsafe("SELECT pg_database_size(current_database())::bigint AS size")
+    .catch(() => []) as Array<{ size: string | number }>;
+  const schemas = await sql.unsafe(`SELECT count(*)::int AS total FROM pg_namespace n WHERE ${userSchemas}`) as Array<{ total: number }>;
+  const relations = await sql.unsafe(`
+    SELECT n.nspname AS namespace, c.relname AS name, c.relkind AS kind, GREATEST(c.reltuples, 0)::bigint AS estimate,
+      CASE WHEN c.relkind IN ('r', 'p', 'm') THEN pg_total_relation_size(c.oid) END AS size
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'p', 'f', 'v', 'm') AND ${userSchemas}
+  `) as Array<{ namespace: string; name: string; kind: string; estimate: string | number; size: string | number | null }>;
+  return {
+    ...(size[0]?.size != null ? { sizeBytes: Number(size[0].size) } : {}),
+    schemas: Number(schemas[0]?.total ?? 0),
+    relations: relations.map((relation) => {
+      const view = relation.kind === "v" || relation.kind === "m";
+      return {
+        dataset: `${relation.namespace}.${relation.name}`, name: relation.name, namespace: relation.namespace,
+        kind: view ? "view" : "table",
+        // a view holds no rows of its own; a materialized view's are kept but not counted among the tables'
+        ...(relation.kind !== "v" ? { rows: Number(relation.estimate) } : {}),
+        ...(relation.size != null ? { sizeBytes: Number(relation.size) } : {}),
+      } satisfies MeasuredRelation;
+    }),
+    rowsKnown: true,
+  };
+}
+
+/** The promise, or a rejection after ms. */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function discoverPostgres(sql: any, source: DataSource): Promise<DataDataset[]> {

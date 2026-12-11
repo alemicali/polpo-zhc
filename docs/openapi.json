@@ -4574,6 +4574,79 @@
           "inBucket"
         ]
       },
+      "DataSourceStats": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sqlite",
+              "postgres",
+              "rest",
+              "json",
+              "csv"
+            ]
+          },
+          "sizeBytes": {
+            "type": "number",
+            "description": "Bytes on disk: the database (PostgreSQL), the file plus its -wal (SQLite), the file (JSON, CSV); absent for REST"
+          },
+          "schemas": {
+            "type": "integer"
+          },
+          "tables": {
+            "type": "integer"
+          },
+          "views": {
+            "type": "integer"
+          },
+          "rows": {
+            "type": "number",
+            "description": "Rows across the tables: exact for SQLite (files up to 64 MB) and JSON/CSV, the planner's estimate for PostgreSQL; absent when unknown"
+          },
+          "largest": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Dataset name, as queries take it (schema.table on PostgreSQL)"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "rows": {
+                  "type": "number"
+                },
+                "sizeBytes": {
+                  "type": "number",
+                  "description": "Table with its indexes (and TOAST on PostgreSQL)"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            },
+            "description": "Up to 10 tables, largest first (by size, then rows)"
+          },
+          "measuredAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceId",
+          "kind",
+          "schemas",
+          "tables",
+          "views",
+          "largest",
+          "measuredAt"
+        ]
+      },
       "SearchAskResult": {
         "type": "object",
         "properties": {
@@ -52829,6 +52902,73 @@
           },
           "400": {
             "description": "Invalid or refused transaction",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/data/{id}/stats": {
+      "get": {
+        "tags": [
+          "Data"
+        ],
+        "summary": "How heavy a data source is",
+        "description": "Size on disk, schemas, tables, views, rows and the 10 largest tables. Cheap: PostgreSQL reads the catalog (pg_database_size, row estimates, pg_total_relation_size; 10 s timeout); SQLite counts rows exactly and sizes tables with dbstat only for files up to 64 MB; JSON/CSV files are parsed to count rows; a REST API is never called.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Data source ID or slug"
+            },
+            "required": true,
+            "description": "Data source ID or slug",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The source's weight",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DataSourceStats"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown source or measuring failed",
             "content": {
               "application/json": {
                 "schema": {

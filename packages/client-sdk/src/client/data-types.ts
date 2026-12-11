@@ -39,3 +39,27 @@ export interface DataTransactionResult {
   /** When rolled back: the failing statement (0-based) and why. */
   failed?: { index: number; reason: "error" | "expect_rows" | "timeout"; message: string };
 }
+
+/** How heavy a data source is (GET /data/:id/stats). */
+export interface DataSourceStats {
+  sourceId: string;
+  kind: "sqlite" | "postgres" | "rest" | "json" | "csv";
+  /** Bytes on disk: the database (PostgreSQL), the file plus its -wal (SQLite), the file (JSON, CSV); absent for REST. */
+  sizeBytes?: number;
+  schemas: number;
+  tables: number;
+  views: number;
+  /** Rows across the tables: exact for SQLite (files up to 256 MB) and JSON/CSV, the planner's estimate for PostgreSQL; absent when unknown. */
+  rows?: number;
+  /** Up to 10 tables, largest first (by size, then rows). name is the dataset name as queries take it (schema.table on PostgreSQL). */
+  largest: DataSourceStatsTable[];
+  measuredAt: string;
+}
+
+export interface DataSourceStatsTable {
+  name: string;
+  namespace?: string;
+  rows?: number;
+  /** The table with its indexes (and TOAST on PostgreSQL). */
+  sizeBytes?: number;
+}

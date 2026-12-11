@@ -379,6 +379,24 @@ describe.skipIf(!PG_URL)("data_transaction on PostgreSQL", () => {
     expect((await runtime.transaction({ sourceId, statements: [{ sql: `SELECT count(*)::int AS n FROM ${t("pratiche")}` }] }, { agent: "scoped" })).status).toBe("committed");
   });
 
+  it("stats: database size, schemas, tables, estimated rows and largest tables; a scoped grant sees only its datasets", async () => {
+    await admin.unsafe(`ANALYZE ${t("pratiche")}`);
+    const stats = await runtime.stats(sourceId, { agent: "reader" });
+    expect(stats.kind).toBe("postgres");
+    expect(stats.sizeBytes).toBeGreaterThan(0);
+    expect(stats.schemas).toBeGreaterThanOrEqual(1);
+    expect(stats.tables).toBeGreaterThanOrEqual(3);
+    expect(stats.rows).toBeGreaterThanOrEqual(0);
+    expect(stats.largest.length).toBeGreaterThan(0);
+    expect(stats.largest.length).toBeLessThanOrEqual(10);
+    for (const table of stats.largest) expect(table.rows).toBeGreaterThanOrEqual(0);
+    const scoped = await runtime.stats(sourceId, { agent: "scoped" });
+    expect(scoped).toMatchObject({ schemas: 1, tables: 2, views: 0 });
+    expect(scoped.largest.map((table) => table.name).sort()).toEqual([t("eventi"), t("pratiche")]);
+    expect(scoped.largest.find((table) => table.name === t("pratiche"))).toMatchObject({ namespace: schema });
+    expect(scoped.largest.every((table) => (table.sizeBytes ?? 0) > 0)).toBe(true);
+  });
+
   it("cancels a statement that runs past timeoutMs and rolls back", async () => {
     const result = await runtime.transaction({
       sourceId,

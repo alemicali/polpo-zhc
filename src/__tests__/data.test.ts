@@ -276,6 +276,72 @@ describe("structured data runtime", () => {
     expect(view.indexes).toBeUndefined();
   });
 
+  it("measures how heavy a source is: SQLite, JSON, CSV and REST (runtime, REST route, agent tool, grants)", async () => {
+    const root = await mkdtemp(join(tmpdir(), "polpo-data-stats-"));
+    roots.push(root);
+    const path = join(root, "shop.sqlite");
+    const db = new Database(path);
+    db.exec(`
+      CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
+      CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, note TEXT);
+      CREATE VIEW big_orders AS SELECT * FROM orders WHERE id > 1;
+      INSERT INTO customers (email) VALUES ('a@x.io'), ('b@x.io');
+    `);
+    const insert = db.prepare("INSERT INTO orders (customer_id, note) VALUES (?, ?)");
+    for (let i = 0; i < 200; i++) insert.run(1 + (i % 2), "x".repeat(200));
+    db.close();
+    const runtime = new DataRuntime(join(root, ".polpo"));
+    const source = await runtime.store.createSource({
+      name: "Shop", slug: "shop", kind: "sqlite", environment: "development", config: { location: path }, tags: [],
+      grants: [{ id: "g", agent: "analyst", capabilities: ["read"], datasets: ["customers"] }],
+    });
+
+    const stats = await runtime.stats(source.id);
+    expect(stats).toMatchObject({ sourceId: source.id, kind: "sqlite", schemas: 1, tables: 2, views: 1, rows: 202 });
+    expect(stats.sizeBytes).toBeGreaterThan(0);
+    expect(new Date(stats.measuredAt).getTime()).not.toBeNaN();
+    // largest first: orders holds the 200 long rows
+    expect(stats.largest.map((table) => table.name)).toEqual(["orders", "customers"]);
+    expect(stats.largest[0]).toMatchObject({ rows: 200 });
+    if (stats.largest[0]!.sizeBytes !== undefined) expect(stats.largest[0]!.sizeBytes).toBeGreaterThan(stats.largest[1]!.sizeBytes ?? 0);
+
+    // a grant limited to some datasets counts only those; no grant, no stats
+    expect(await runtime.stats(source.id, { agent: "analyst" })).toMatchObject({ tables: 1, views: 0, rows: 2, largest: [{ name: "customers", rows: 2 }] });
+    await expect(runtime.stats(source.id, { agent: "stranger" })).rejects.toThrow("Access denied");
+
+    // REST route
+    const app = new OpenAPIHono();
+    app.route("/data", dataRoutes(() => ({ runtime, store: runtime.store })));
+    const response = await app.request(`/data/${source.id}/stats`);
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ tables: 2, views: 1, rows: 202 });
+    const missing = await app.request("/data/nope/stats");
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).error).toMatch(/not found/);
+
+    // the agent / chat tool data_describe carries the same stats
+    const described = JSON.parse(await executeDataTool("data_describe", { sourceId: source.id }, runtime.polpoDir, { admin: true })) as { datasets: Array<{ name: string }>; stats: { tables: number; rows: number } };
+    expect(described.datasets.map((d) => d.name)).toContain("orders");
+    expect(described.stats).toMatchObject({ tables: 2, rows: 202 });
+    expect(Array.isArray(JSON.parse(await executeDataTool("data_describe", { sourceId: source.id, stats: false }, runtime.polpoDir, { admin: true })))).toBe(true);
+
+    // files: size and parsed rows; REST: one table, no size, never called
+    const jsonPath = join(root, "orders.json");
+    await writeFile(jsonPath, JSON.stringify([{ id: 1 }, { id: 2 }, { id: 3 }]));
+    const csvPath = join(root, "people.csv");
+    await writeFile(csvPath, "name,age\nAda,36\nLinus,28\n");
+    const jsonSource = await runtime.store.createSource({ name: "Orders", slug: "orders", kind: "json", environment: "development", config: { location: jsonPath }, tags: [], grants: [] });
+    const csvSource = await runtime.store.createSource({ name: "People", slug: "people", kind: "csv", environment: "development", config: { location: csvPath }, tags: [], grants: [] });
+    const restSource = await runtime.store.createSource({ name: "Api", slug: "api", kind: "rest", environment: "development", config: { location: "http://127.0.0.1:9/" }, tags: [], grants: [] });
+    expect(await runtime.stats(jsonSource.id)).toMatchObject({ kind: "json", tables: 1, views: 0, rows: 3, largest: [{ name: "orders.json", rows: 3 }] });
+    expect((await runtime.stats(jsonSource.id)).sizeBytes).toBeGreaterThan(0);
+    expect(await runtime.stats(csvSource.id)).toMatchObject({ kind: "csv", tables: 1, rows: 2 });
+    const rest = await runtime.stats(restSource.id);
+    expect(rest).toMatchObject({ kind: "rest", tables: 1, views: 0 });
+    expect(rest.sizeBytes).toBeUndefined();
+    expect(rest.rows).toBeUndefined();
+  });
+
   it("saves views bound to a read-only SQL statement (REST and agent tools)", async () => {
     const { runtime, source } = await fixture();
     const app = new OpenAPIHono();

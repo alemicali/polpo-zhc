@@ -32,6 +32,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-activity-map-primitives",
+    date: "2026-12-11",
+    kind: "improved",
+    title: "Mappa attività: task, esecuzioni, missioni e dati",
+    summary: "La Mappa attività ora è costruita con le cose vere dell'istanza: la lavagna dei task del periodo scelto, le missioni, le fonti dati con il loro peso, i connettori e le approvazioni. Scegli un task o una sua esecuzione e vedi l'agente sul computer dove ha lavorato.",
+    body: [
+      "- **Lavagna dei task**: i task delle ultime 24 ore, 7 o 30 giorni (scegli in alto) in colonne per stato, una tessera per task nel colore del suo agente; quando un task cambia stato la tessera scivola nella nuova colonna.",
+      "- **Esecuzioni**: cliccando un task si vedono tutte le sue esecuzioni (agente, computer, modello, durata, token); scegliendone una, un'ombra dell'agente torna sul computer dove è successa, collegata alla tessera.",
+      "- **Missioni**: una torre per missione, un piano per task, colorato come lo stato del task.",
+      "- **Dati**: un edificio per fonte dati, alto quanto pesa; nel pannello peso, schemi, tabelle, viste, righe, le tabelle più grandi e chi può usarla.",
+      "- **Connettori e approvazioni**: un pilone per connettore che si accende quando un agente lo usa; la pila delle approvazioni in attesa.",
+      "- **Cerca**: trova task (anche quelli fuori dalla lavagna), agenti, computer, missioni, dati e connettori e ci porta la camera.",
+      "- Al posto delle stazioni fisse (Sites, Mail & Drive, Internet…) ci sono solo le cose che l'istanza ha davvero.",
+      "- **Peso dei dati anche altrove**: `GET /data/{id}/stats`, il tool MCP `polpo_data_source_get` e il tool degli agenti `data_describe` dicono dimensione, schemi, tabelle, viste e righe.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri la mappa", to: "/agents" },
+  },
+  {
     id: "2026-12-11-agents-3d-interactive",
     date: "2026-12-11",
     kind: "improved",

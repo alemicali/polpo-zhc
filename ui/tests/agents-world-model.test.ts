@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   applyEvents, computerOfRun, emptyWorld, formatTokens, pace, seedFromProcesses, toolCategory, toolSentence,
 } from "../src/components/agents/world/world-model";
-import { computerFamily, stationFor } from "../src/components/agents/world/map-scene";
+import { computerFamily } from "../src/components/agents/world/map-scene";
+import { columnOf, emptyPlaces, formatBytes, placesRadius } from "../src/components/agents/world/places";
+import { execId, parseExec } from "../src/components/agents/world/world-describe";
 
 const ev = (id: string, event: string, data: unknown, at = "2026-12-11T10:00:00Z") => ({ id, event, data, timestamp: at });
 
@@ -90,10 +92,29 @@ describe("agents world model", () => {
     expect(computerOfRun({ agent: "kimi" }, comps, "host")).toBe("host");
     expect(computerFamily("fy-nina-03")).toBe("fy-nina");
     expect(computerFamily("host")).toBe("host");
-    expect(stationFor("web", "browser_click")).toBe("web");
-    expect(stationFor("pc", "slack_send")).toBe("channel");
-    expect(stationFor("pc", "bash")).toBeNull();
     expect(formatTokens(23_452_988)).toBe("23.5M");
     expect(formatTokens(4200)).toBe("4k");
+  });
+
+  it("builds the map's places from the instance's own things", () => {
+    expect(columnOf("in_progress")).toBe("running");
+    expect(columnOf("awaiting_approval")).toBe("queue");
+    expect(columnOf("cancelled")).toBe("failed");
+    expect(columnOf("something-new")).toBe("queue");
+    expect(formatBytes(undefined)).toBe("—");
+    expect(formatBytes(512)).toBe("512 B");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(3 * 1024 ** 3)).toBe("3.0 GB");
+    // more places need a wider disc
+    const few = placesRadius(emptyPlaces());
+    const many = placesRadius({
+      ...emptyPlaces(),
+      missions: Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, name: "m", status: "active", tasks: [] })),
+      data: Array.from({ length: 6 }, (_, i) => ({ id: `d${i}`, name: "d", kind: "sqlite" })),
+      connectors: Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, name: "c", enabled: true })),
+    });
+    expect(many).toBeGreaterThan(few);
+    expect(parseExec(execId("task-1", "run#2"))).toEqual({ taskId: "task-1", runId: "run#2" });
+    expect(parseExec(execId("task-1", "r2"))).toEqual({ taskId: "task-1", runId: "r2" });
   });
 });
