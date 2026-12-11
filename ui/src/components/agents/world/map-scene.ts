@@ -19,6 +19,7 @@ import { mixRgb } from "./scene-theme";
 import type { Pace, SceneCue, ToolCategory } from "./world-model";
 import { formatTokens } from "./world-model";
 import { Places, emptyPlaces, placesRadius, type PlacesInput } from "./places";
+import { ScaleRings, scaleRadius, type ScaleSetting } from "./company-scale";
 import {
   Halo, Paint, attachOrbit, canvasTex, col, disposeObject, loadImage, makeOrbit, makePicker, makeRenderer, medallionHead, nearAngle, paintFace, pickKey, rr,
   startLoop, stepOrbit, tag, type Orbit, type WorldPick,
@@ -135,6 +136,10 @@ export class MapScene {
   private sparkV: number[] = [];
   private comps = new Map<string, CompView>();
   private places!: Places;
+  private scale!: ScaleRings;
+  private floor: THREE.Mesh | null = null;
+  private scaleSetting: ScaleSetting | null = null;
+  private viewDist = 0;
   private replay: { key: string; taskId?: string; f: Figure; link: THREE.Mesh | null } | null = null;
   private replayWanted: Replay | null = null;
   private agents = new Map<string, MapAgent>();
@@ -203,6 +208,37 @@ export class MapScene {
     this.input = { ...this.input, places: p };
     if (placesRadius(p) > this.R + 0.01) { this.rebuild(); return; }
     this.places.update(p);
+  }
+
+  /** Circles of real companies around the disc (one agent = one person), or none (null). */
+  setScale(s: ScaleSetting | null): void {
+    const had = !!this.scaleSetting;
+    this.scaleSetting = s;
+    this.scale.set(this.R, s);
+    if (this.floor) this.floor.visible = !s;
+    this.orbit.maxR = s ? Math.max(260, this.scale.maxR * 2.8) : 260;
+    if (!s && had && this.orbit.tr > 260) { this.orbit.tr = this.R * 1.9; this.orbit.tp = 0.95; this.orbit.goal.set(0, 0.5, 0); }
+    this.viewDist = 0; // re-fit fog and clip planes on the next frame
+  }
+
+  /** Back the camera off until the circle of n people fills the view. */
+  showScale(n: number): void {
+    if (!this.scaleSetting) return;
+    const r = scaleRadius(this.R, Math.max(1, this.scaleSetting.mine), n);
+    this.focusPick = null; this.places.setFocus(null);
+    const O = this.orbit; O.goal.set(0, 0.5, -r * 0.1); O.tp = 0.5; O.tt = nearAngle(O.tt, 0); O.tr = Math.min(O.maxR, Math.max(this.R * 1.9, r * 2.5));
+  }
+
+  /** Fog and clip planes follow the distance, so far circles fade into the background and close ones stay sharp. */
+  private fitDepth(): void {
+    const d = this.orbit.rad;
+    if (Math.abs(d - this.viewDist) < this.viewDist * 0.04) return;
+    this.viewDist = d;
+    const fog = this.scene.fog as THREE.Fog | null;
+    const far = this.scaleSetting ? Math.max(600, d * 12) : 600;
+    const near = this.scaleSetting ? Math.max(0.1, d / 500) : 0.1;
+    if (fog) { fog.near = this.scaleSetting ? Math.max(110, d * 0.9) : 110; fog.far = this.scaleSetting ? Math.max(240, d * 3.5) : 240; }
+    if (this.camera.far !== far || this.camera.near !== near) { this.camera.far = far; this.camera.near = near; this.camera.updateProjectionMatrix(); }
   }
 
   /** Show where a run happened (a ghost of its agent on its computer), or nothing (null). */
@@ -332,6 +368,7 @@ export class MapScene {
     const runs = [...this.workers.values()].filter((w) => w.mode !== "gone" && w.mode !== "back").map((w) => ({ key: w.key, agent: w.agent, comp: w.comp?.id }));
     this.clearReplay();
     this.places.dispose();
+    this.scale.dispose();
     disposeObject(this.scene);
     this.scene.clear();
     this.comps.clear(); this.homes.clear(); this.workers.clear(); this.pickables = []; this.park = null; this.bulbs = null;
@@ -454,7 +491,8 @@ export class MapScene {
     flat(new THREE.CircleGeometry(R, 128), this.mat(card), 0, 0, 0);
     this.edge = new THREE.MeshStandardMaterial({ color: col(this.surface(0.2)), emissive: col(this.tok("primary")), emissiveIntensity: 0 });
     flat(new THREE.RingGeometry(R - 0.35, R, 128), this.edge, 0, 0.006, 0);
-    flat(new THREE.PlaneGeometry(600, 600), this.mat(this.surface(0.1), { roughness: 1 }), 0, -0.3, 0);
+    this.floor = flat(new THREE.PlaneGeometry(600, 600), this.mat(this.surface(0.1), { roughness: 1 }), 0, -0.3, 0);
+    this.floor.visible = !this.scaleSetting; // with the companies' circles the floor would be a grey sheet under them
     flat(new THREE.PlaneGeometry(2 * Math.sqrt(R * R - 1) - 6, 1.6), this.mat(this.surface(0.04)), 0, 0.008, this.aisleZ);
     flat(new THREE.CircleGeometry(7.2, 64), this.mat(mixRgb(card, this.tok("primary"), 0.08)), 0, 0.01, 10);
     flat(new THREE.RingGeometry(7.0, 7.2, 64), this.mat(mixRgb(card, this.tok("primary"), 0.3)), 0, 0.012, 10);
@@ -502,6 +540,13 @@ export class MapScene {
     this.places = new Places(this.theme, this.paint, (name) => this.agents.get(name)?.color ?? this.tok("primary"));
     scene.add(this.places.group);
     this.places.build(R, places);
+
+    // ── real companies' circles (off unless asked for)
+    this.scale = new ScaleRings(this.theme, this.paint);
+    scene.add(this.scale.group);
+    this.scale.set(R, this.scaleSetting);
+    if (this.orbit && this.scaleSetting) this.orbit.maxR = Math.max(260, this.scale.maxR * 2.8);
+    this.viewDist = 0;
 
     // ── rim lamps (the atmosphere gauge)
     const NL = 48; const m4 = new THREE.Matrix4();
@@ -790,6 +835,8 @@ export class MapScene {
     for (const [k, w] of this.workers) if (w.mode === "gone") { this.scene.remove(w.g); disposeObject(w.g); this.workers.delete(k); this.refreshHomes(); }
     this.tickComps(dt, t); this.tickFx(dt);
     this.places.tick(dt, t);
+    this.fitDepth();
+    if (this.scaleSetting) this.scale.tick(this.orbit.rad);
     this.atmos(dt, t);
     const fp = this.focusPick; const fa = fp ? this.anchorOf(fp) : null;
     if (fp && fa && (fp.kind === "agent" || fp.kind === "run")) this.orbit.goal.copy(fa.p).setY(FOCUS[fp.kind].lift);

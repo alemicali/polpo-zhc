@@ -60,7 +60,7 @@ export function WorldSearch({ ctx, onSelect }: { ctx: WorldCtx; onSelect: (p: Wo
   const choose = (h: Hit) => { onSelect(h.pick); setOpen(false); };
 
   return (
-    <div ref={boxRef} className="relative w-56">
+    <div ref={boxRef} className="relative w-36 sm:w-56">
       <div className="flex h-7 items-center gap-1.5 rounded-pill border bg-card/90 px-2.5 text-xs backdrop-blur-surface focus-within:ring-1 focus-within:ring-ring">
         <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <input
