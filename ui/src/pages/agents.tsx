@@ -21,6 +21,8 @@ import {
   Search,
   LayoutList,
   Network,
+  Armchair,
+  Globe2,
 } from "lucide-react";
 import { AgentsPageProvider } from "@/components/agents/agents-page-provider";
 import { useAgentsPage } from "@/components/agents/agents-page-context";
@@ -30,6 +32,10 @@ import { ListView } from "@/components/agents/agents-list-view";
 import { OrgChartView } from "@/components/agents/agents-org-chart";
 import { cn } from "@/lib/utils";
 import { PageFill } from "@/components/layout/page-scroll";
+import { Suspense, lazy } from "react";
+
+/** The 3D views (three.js) load only when opened. */
+const AgentsWorldView = lazy(() => import("@/components/agents/world/agents-world-view"));
 
 // ─── Toolbar ─────────────────────────────────────────────
 
@@ -56,6 +62,24 @@ function ViewToggle() {
           </ToggleGroupItem>
         </TooltipTrigger>
         <TooltipContent className="text-xs">Grouped list view by team</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <ToggleGroupItem value="office" aria-label="Office">
+            <Armchair className="h-4 w-4" />
+            <span className="hidden sm:inline">Office</span>
+          </ToggleGroupItem>
+        </TooltipTrigger>
+        <TooltipContent className="text-xs">3D office: every agent at its desk, live</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <ToggleGroupItem value="map" aria-label="Activity map">
+            <Globe2 className="h-4 w-4" />
+            <span className="hidden sm:inline">Activity map</span>
+          </ToggleGroupItem>
+        </TooltipTrigger>
+        <TooltipContent className="text-xs">The whole instance in 3D: computers, connectors, deliveries, costs, live</TooltipContent>
       </Tooltip>
     </SegmentedControl>
   );
@@ -131,6 +155,13 @@ function AgentsContent() {
     return <EmptyState />;
   }
 
+  if (view === "office" || view === "map") {
+    return (
+      <Suspense fallback={<LoadingState />}>
+        <AgentsWorldView mode={view} />
+      </Suspense>
+    );
+  }
   return view === "chart" ? <OrgChartView /> : <ListView />;
 }
 

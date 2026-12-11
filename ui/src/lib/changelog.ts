@@ -32,6 +32,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-11-agents-3d-views",
+    date: "2026-12-11",
+    kind: "new",
+    title: "Agenti in 3D: Ufficio e Mappa attività, dal vivo",
+    summary: "Nella pagina Agenti due viste nuove: l'ufficio con ogni agente alla sua scrivania e la mappa di tutta l'istanza, con computer, connettori, consegne e costi, mossi dagli eventi in tempo reale.",
+    body: [
+      "- **Ufficio**: ogni agente alla sua scrivania, per team. Mentre lavora scrive al portatile e la nuvoletta dice quale strumento usa e cosa significa; quando ti fa una domanda alza la mano; quando due agenti si parlano un arco unisce le scrivanie.",
+      "- **Mappa attività**: tutta l'istanza come un unico mondo. I computer veri (lo schermo si accende nel colore dell'agente che ci lavora, nero quando dorme), l'ufficio con il logo dell'istanza, i connettori (Siti, Dati, Vault, Internet, Modelli, Canali, Mail e Drive, Tu), il vassoio delle consegne e il tabellone con token e costi di oggi.",
+      "- **Atmosfera**: sfondo, lampade e scintille cambiano con quanto lavora il team e con come sono finiti gli ultimi run.",
+      "- **Colori del tema**: i vestiti hanno il colore di ogni agente; tutto segue l'aspetto scelto, chiaro o scuro.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri Agenti", to: "/agents" },
+  },
+  {
     id: "2026-12-09-chat-delete-files",
     date: "2026-12-09",
     kind: "new",
