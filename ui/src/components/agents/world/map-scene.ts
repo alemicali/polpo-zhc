@@ -1,21 +1,24 @@
 /**
- * Activity map: the whole instance as one world. A round platform; the computer park in the back
- * (one desk per computer, a mini PC with its vendor's badge, the screen lit in the colour of the
- * agent working on it, black when the computer sleeps); the office ring in front with the
- * instance's logo; the connectors on the front arc (Sites, Data, Vault, Internet, Models,
- * Channels, Mail & Drive, You); a deliveries tray and a scoreboard with tokens and costs.
+ * Activity map: the whole instance as one world, built from what it really has. A round platform;
+ * the computer park in the back (one desk per computer, a mini PC with its vendor's badge, the
+ * screen lit in the colour of the agent working on it, black when the computer sleeps); the office
+ * ring in front with the instance's logo; on the front arc its own things (places.ts): the task
+ * board, the missions, the data sources, the connectors, the approvals; a deliveries tray and a
+ * scoreboard with tokens and costs.
  *
- * Driven by the live model (world-model.ts): every run is a figure that walks from the office to
- * its computer and back, every tool call lights the station it reaches, agents talking draw a
- * beam between them, questions to you fly to "You", deliveries land on the tray. The atmosphere
- * (background, rim lamps, sparkles) follows how busy the team is and how the last runs ended.
- * All colours come from the theme tokens.
+ * Driven by the live model (world-model.ts): every run is a figure that picks its task off the
+ * board and walks to its computer and back; a tool call on a data source or a connector draws a
+ * beam to it; agents talking draw a beam between them; questions go to the approvals; deliveries
+ * land on the tray. Consulting the past puts a ghost of the agent back on the computer a run used.
+ * The atmosphere (background, rim lamps, sparkles) follows how busy the team is and how the last
+ * runs ended. All colours come from the theme tokens.
  */
 import * as THREE from "three";
 import type { SceneTheme, SceneToken, Rgb } from "./scene-theme";
 import { mixRgb } from "./scene-theme";
 import type { Pace, SceneCue, ToolCategory } from "./world-model";
 import { formatTokens } from "./world-model";
+import { Places, emptyPlaces, placesRadius, type PlacesInput } from "./places";
 import {
   Halo, Paint, attachOrbit, canvasTex, col, disposeObject, loadImage, makeOrbit, makePicker, makeRenderer, medallionHead, nearAngle, paintFace, pickKey, rr,
   startLoop, stepOrbit, tag, type Orbit, type WorldPick,
@@ -53,30 +56,15 @@ export interface MapInput {
   instanceName: string;
   instanceSub: string;
   logoUrl?: string;
+  places?: PlacesInput;
 }
+
+/** A past (or current) run shown on the map: a ghost of its agent on the computer it used. */
+export interface Replay { key: string; agent: string; computerId?: string; label: string; when: string; taskId?: string }
 
 export const CAT_TOKEN: Record<ToolCategory, SceneToken> = {
   pc: "primary", web: "chart-2", site: "success", data: "info", vault: "warning", out: "primary", team: "chart-4", skill: "chart-3", you: "destructive",
 };
-
-export type StationKey = "site" | "data" | "vault" | "web" | "llm" | "channel" | "mail" | "you";
-
-/** The connectors on the front arc, left to right. */
-export const STATIONS: ReadonlyArray<{ key: StationKey; title: string; sub: string; token: SceneToken }> = [
-  { key: "site", title: "Sites", sub: "previews · publishing", token: "success" }, { key: "data", title: "Data", sub: "databases · queries", token: "info" },
-  { key: "vault", title: "Vault", sub: "keys and secrets", token: "warning" }, { key: "web", title: "Internet", sub: "browser · downloads", token: "chart-2" },
-  { key: "llm", title: "Models", sub: "every agent's engine", token: "muted-foreground" }, { key: "channel", title: "Channels", sub: "Slack · WhatsApp · Telegram", token: "destructive" },
-  { key: "mail", title: "Mail & Drive", sub: "mailboxes · documents", token: "chart-4" }, { key: "you", title: "You", sub: "questions and blockers", token: "destructive" },
-];
-
-/** The station a tool call reaches (null: it stays on the computer). */
-export function stationFor(cat: ToolCategory, tool: string): StationKey | null {
-  const x = tool.toLowerCase();
-  if (/slack|whatsapp|telegram|channel|wabiz/.test(x)) return "channel";
-  if (/mail|gmail|drive|inkbox|calendar/.test(x)) return "mail";
-  if (cat === "web" || cat === "site" || cat === "data" || cat === "vault" || cat === "you") return cat;
-  return null;
-}
 
 /** The family of a computer id ("fy-nina-03" → "fy-nina"). */
 export function computerFamily(id: string): string {
@@ -96,13 +84,15 @@ interface Park { desk: THREE.InstancedMesh; screen: THREE.InstancedMesh; led: TH
 /** How close the camera goes for each kind of thing, and from how high (polar angle). */
 const FOCUS: Record<WorldPick["kind"], { r: number; phi: number; lift: number }> = {
   agent: { r: 13.5, phi: 1.0, lift: 1.2 }, run: { r: 13.5, phi: 1.0, lift: 1.2 }, computer: { r: 8.5, phi: 0.98, lift: 1.0 },
-  station: { r: 15, phi: 1.0, lift: 1.8 }, instance: { r: 17, phi: 1.0, lift: 2.6 }, board: { r: 15, phi: 1.12, lift: 2.4 },
+  instance: { r: 17, phi: 1.0, lift: 2.6 }, board: { r: 15, phi: 1.12, lift: 2.4 },
   tray: { r: 9.5, phi: 0.98, lift: 0.8 }, team: { r: 16, phi: 0.95, lift: 1 },
+  // a task is a tile on the board: close and level with it (lift: the tile's own height)
+  task: { r: 11, phi: 1.22, lift: -1 }, exec: { r: 12.5, phi: 1.0, lift: 1.2 },
+  mission: { r: 11, phi: 1.05, lift: 2 }, data: { r: 11, phi: 1.05, lift: 2 }, connector: { r: 9, phi: 1.05, lift: 1.8 },
+  place: { r: 20, phi: 1.05, lift: 2.6 },
 };
 
 const setMix = (c: THREE.Color, a: Rgb, b: Rgb, t: number): THREE.Color => c.setRGB(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t);
-
-interface Station { key: StationKey; pos: THREE.Vector3; top: THREE.Vector3; hold: number; k: number; fx: (t: number, k: number, dt: number) => void }
 
 interface Figure {
   key: string; agent: string; g: THREE.Group; body: THREE.Mesh; head: THREE.Group; ring: THREE.MeshBasicMaterial; ringMesh: THREE.Mesh; pill: THREE.Sprite;
@@ -144,7 +134,9 @@ export class MapScene {
   private sparkMat!: THREE.PointsMaterial;
   private sparkV: number[] = [];
   private comps = new Map<string, CompView>();
-  private st = new Map<StationKey, Station>();
+  private places!: Places;
+  private replay: { key: string; taskId?: string; f: Figure; link: THREE.Mesh | null } | null = null;
+  private replayWanted: Replay | null = null;
   private agents = new Map<string, MapAgent>();
   private homes = new Map<string, Figure>();
   private workers = new Map<string, Figure>();
@@ -172,11 +164,13 @@ export class MapScene {
     for (const a of input.agents) this.agents.set(a.name, a);
     this.buildWorld();
     this.orbit = makeOrbit(0.3, 0.95, this.R * 1.9, new THREE.Vector3(0, 0.5, 0), 6, 260);
-    const picker = makePicker(cv, this.camera, (): THREE.Object3D[] => [...[...this.homes.values(), ...this.workers.values()].map((f) => f.g), ...this.pickables]);
+    const picker = makePicker(cv, this.camera, (): THREE.Object3D[] => [
+      ...[...this.homes.values(), ...this.workers.values()].map((f) => f.g), ...(this.replay ? [this.replay.f.g] : []), ...this.pickables, this.places.group,
+    ]);
     this.offOrbit = attachOrbit(cv, this.orbit, {
       pick: picker,
       onPick: (p) => this.events.onPick(p),
-      onHover: (p, x, y) => { this.hoverPick = p; this.events.onHover(p, x, y); },
+      onHover: (p, x, y) => { this.hoverPick = p; this.places.setHover(p); this.events.onHover(p, x, y); },
     });
     this.stopLoop = startLoop(cv, this.renderer.r, this.frame);
   }
@@ -203,6 +197,50 @@ export class MapScene {
   }
 
   setBoard(b: Board): void { this.boardData = b; this.drawBoard(); }
+
+  /** The instance's tasks, missions, data, connectors and approvals (a bigger set may widen the disc). */
+  setPlaces(p: PlacesInput): void {
+    this.input = { ...this.input, places: p };
+    if (placesRadius(p) > this.R + 0.01) { this.rebuild(); return; }
+    this.places.update(p);
+  }
+
+  /** Show where a run happened (a ghost of its agent on its computer), or nothing (null). */
+  setReplay(r: Replay | null): void {
+    this.replayWanted = r;
+    if (this.replay && r && this.replay.key === r.key) return;
+    this.clearReplay();
+    if (r) this.placeReplay(r);
+  }
+
+  private clearReplay(): void {
+    const rp = this.replay; if (!rp) return;
+    this.scene.remove(rp.f.g); disposeObject(rp.f.g);
+    if (rp.link) { this.scene.remove(rp.link); disposeObject(rp.link); }
+    this.replay = null;
+  }
+
+  private placeReplay(r: Replay): void {
+    const c = r.computerId ? this.comps.get(r.computerId) : undefined;
+    const at = c ? c.seat.clone().add(new THREE.Vector3(0.55, 0, 0.1)) : new THREE.Vector3(0, 0, 15.6);
+    const f = this.makeFigure(`replay:${r.key}`, r.agent, at, r.agent);
+    tag(f.g, "exec", r.key);
+    f.mode = "work"; f.face = c ? Math.PI : 0;
+    f.g.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      for (const x of Array.isArray(m) ? m : m ? [m] : []) { x.transparent = true; x.opacity = Math.min(x.opacity, 0.62); x.depthWrite = false; }
+    });
+    this.setBubble(f, r.when, c ? `on ${c.id}` : r.computerId ? `on ${r.computerId}` : "where it ran", this.css("muted-foreground"));
+    let link: THREE.Mesh | null = null;
+    const tp = r.taskId ? this.places.tileFor(r.taskId) : null;
+    if (tp) {
+      const to = at.clone().setY(1.8); const mid = tp.clone().add(to).multiplyScalar(0.5); mid.y = Math.max(tp.y, to.y) + 3 + tp.distanceTo(to) * 0.12;
+      link = new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(tp, mid, to), 48, 0.04, 6, false),
+        new THREE.MeshBasicMaterial({ color: col(this.tok("primary")), transparent: true, opacity: 0.55, depthWrite: false }));
+      this.scene.add(link);
+    }
+    this.replay = { key: r.key, taskId: r.taskId, f, link };
+  }
   setPace(p: Pace): void { this.pace = p; }
 
   /** The part of the canvas a panel covers (pixels from the right and from the bottom). */
@@ -212,11 +250,17 @@ export class MapScene {
   focus(p: WorldPick | null): void {
     this.focusPick = p;
     const O = this.orbit;
-    if (!p) { O.tr = this.R * 1.9; O.tp = 0.95; O.goal.set(0, 0.5, 0); return; }
+    if (!p) { this.places.setFocus(null); O.tr = this.R * 1.9; O.tp = 0.95; O.goal.set(0, 0.5, 0); return; }
+    this.places.setFocus(p);
+    // a task whose tile is not drawn (its column is full): where it ran, else the board
+    if (p.kind === "task" && !this.places.tileFor(p.id)) {
+      const rp = this.replay;
+      p = rp && rp.taskId === p.id ? { kind: "exec", id: rp.key } : { kind: "place", id: "tasks" };
+    }
     const a = this.anchorOf(p); if (!a) return;
     const f = FOCUS[p.kind];
     O.tr = f.r; O.tp = f.phi; O.auto = false;
-    O.goal.copy(a.p).setY(f.lift);
+    O.goal.copy(a.p).setY(f.lift < 0 ? a.h - 0.2 : f.lift);
     const face = this.faceAngle(p, a.p);
     if (face !== null) O.tt = nearAngle(O.tt, face);
   }
@@ -226,7 +270,8 @@ export class MapScene {
     if (p.kind === "agent") { const f = this.figureByAgent(p.id); return f ? { p: f.pos, r: 0.78, h: 2.7 } : null; }
     if (p.kind === "run") { const w = this.workers.get(p.id); if (w && w.mode !== "gone") return { p: w.pos, r: 0.78, h: 2.7 }; return null; }
     if (p.kind === "computer") { const c = this.comps.get(p.id); return c ? { p: new THREE.Vector3(c.pos.x, 0, c.pos.z + 0.35), r: 1.55, h: 2.3 } : null; }
-    if (p.kind === "station") { const st = this.st.get(p.id as StationKey); return st ? { p: st.pos, r: 2.95, h: 5.3 } : null; }
+    if (p.kind === "exec") { const rp = this.replay; return rp && rp.key === p.id ? { p: rp.f.pos, r: 0.78, h: 2.7 } : null; }
+    if (p.kind === "task" || p.kind === "mission" || p.kind === "data" || p.kind === "connector" || p.kind === "place") return this.places.anchorOf(p);
     if (p.kind === "instance") return { p: this.plaza, r: 2.1, h: 7.2 };
     if (p.kind === "board") return { p: new THREE.Vector3(0, 0, 20.2), r: 5.9, h: 4.6 };
     if (p.kind === "tray") return { p: this.tray.pos.clone().setY(0), r: 1.6, h: 3.3 };
@@ -238,7 +283,8 @@ export class MapScene {
     if (p.kind === "computer") return 0.35;
     if (p.kind === "board" || p.kind === "instance") return 0;
     if (p.kind === "tray") return 0.25;
-    if (p.kind === "station") return Math.atan2(this.plaza.x - at.x, this.plaza.z - at.z);
+    if (p.kind === "exec") return 0.35;
+    if (p.kind === "task" || p.kind === "mission" || p.kind === "data" || p.kind === "connector" || p.kind === "place") return this.places.facing(p) ?? Math.atan2(this.plaza.x - at.x, this.plaza.z - at.z);
     return null;
   }
 
@@ -273,6 +319,7 @@ export class MapScene {
 
   dispose(): void {
     this.dead = true;
+    this.clearReplay();
     this.stopLoop();
     this.offOrbit();
     disposeObject(this.scene);
@@ -283,9 +330,11 @@ export class MapScene {
 
   private rebuild(): void {
     const runs = [...this.workers.values()].filter((w) => w.mode !== "gone" && w.mode !== "back").map((w) => ({ key: w.key, agent: w.agent, comp: w.comp?.id }));
+    this.clearReplay();
+    this.places.dispose();
     disposeObject(this.scene);
     this.scene.clear();
-    this.comps.clear(); this.st.clear(); this.homes.clear(); this.workers.clear(); this.pickables = []; this.park = null; this.bulbs = null;
+    this.comps.clear(); this.homes.clear(); this.workers.clear(); this.pickables = []; this.park = null; this.bulbs = null;
     this.flyers = []; this.beams = []; this.pops = []; this.confetti = []; this.sparkV = [];
     this.staticGroup = new THREE.Group();
     this.buildWorld();
@@ -295,6 +344,8 @@ export class MapScene {
     }
     this.refreshHomes();
     this.drawBoard();
+    if (this.replayWanted) this.placeReplay(this.replayWanted);
+    if (this.focusPick) this.places.setFocus(this.focusPick);
   }
 
   private mat(c: Rgb, o: THREE.MeshStandardMaterialParameters = {}) { return new THREE.MeshStandardMaterial({ color: col(c), roughness: 0.8, ...o }); }
@@ -344,7 +395,8 @@ export class MapScene {
       if (row.length) rows.push({ row, z, depth });
       return rows;
     };
-    let R = 24; let rows = pack(R); while (!rows && R < 120) { R += 2; rows = pack(R); }
+    const places = this.input.places ?? emptyPlaces();
+    let R = Math.max(26, Math.ceil(placesRadius(places))); let rows = pack(R); while (!rows && R < 120) { R += 2; rows = pack(R); }
     this.R = R;
     const G = {
       desk: new THREE.BoxGeometry(1.5, 0.07, 0.85), leg: new THREE.BoxGeometry(0.07, 0.72, 0.07), mon: new THREE.BoxGeometry(1.06, 0.64, 0.035),
@@ -446,24 +498,10 @@ export class MapScene {
     this.board = { c: bc, tex: bTex };
     this.drawBoard();
 
-    // ── connector stations on the front arc
-    const ST = STATIONS.map((x) => [x.key, x.title, x.sub, x.token] as const);
-    const RS = R - 5.5;
-    ST.forEach(([key, title, sub, token], i) => {
-      const ang = Math.PI * (0.13 + (0.74 * i) / (ST.length - 1));
-      const pos = new THREE.Vector3(Math.cos(ang) * RS, 0, Math.sin(ang) * RS);
-      const dir = pos.clone().sub(this.plaza); const len = dir.length(); const mid = this.plaza.clone().add(pos).multiplyScalar(0.5);
-      const rg = new THREE.PlaneGeometry(1.3, Math.max(1, len - 9.6)); rg.rotateX(-Math.PI / 2);
-      const road = new THREE.Mesh(rg, this.mat(this.surface(0.04))); road.rotation.y = Math.atan2(dir.x, dir.z);
-      road.position.set(mid.x + (dir.x / len) * 0.9, 0.009, mid.z + (dir.z / len) * 0.9); road.receiveShadow = true; S.add(road);
-      flat(new THREE.CircleGeometry(2.8, 48), this.mat(mixRgb(card, this.tok(token), 0.12)), pos.x, 0.012, pos.z);
-      const g = new THREE.Group(); g.position.copy(pos); g.rotation.y = Math.atan2(this.plaza.x - pos.x, this.plaza.z - pos.z); S.add(g);
-      const cd = this.paint.card(title, sub, this.css(token), 1.25); cd.position.set(pos.x, 4.6, pos.z); S.add(cd);
-      // the whole spot answers the pointer: an invisible column over the station and its sign
-      const hit = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 5.2, 16), new THREE.MeshBasicMaterial({ visible: false })); hit.position.set(pos.x, 2.6, pos.z); S.add(hit);
-      tag(hit, "station", key); tag(cd, "station", key); this.pickables.push(hit, cd);
-      this.st.set(key, { key, pos, top: pos.clone().setY(2.2), hold: 0, k: 0, fx: this.makeStation(key, g, token) });
-    });
+    // ── the instance's own things on the front arc
+    this.places = new Places(this.theme, this.paint, (name) => this.agents.get(name)?.color ?? this.tok("primary"));
+    scene.add(this.places.group);
+    this.places.build(R, places);
 
     // ── rim lamps (the atmosphere gauge)
     const NL = 48; const m4 = new THREE.Matrix4();
@@ -529,68 +567,6 @@ export class MapScene {
     this.park = { desk, screen, led };
   }
 
-  private makeStation(key: StationKey, g: THREE.Group, token: SceneToken): (t: number, k: number, dt: number) => void {
-    const c = this.tok(token); const card = this.tok("card");
-    const box = (w: number, h: number, d: number, m: THREE.Material, x: number, y: number, z: number) => {
-      const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o;
-    };
-    const glowMat = (rgb: Rgb, i = 0.3) => this.mat(rgb, { emissive: col(rgb), emissiveIntensity: i });
-    if (key === "data") {
-      [0, 1, 2].forEach((i) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.55, 40), this.mat(mixRgb(c, card, i * 0.3))); m.position.y = 0.3 + i * 0.62; m.castShadow = true; g.add(m); });
-      const rings = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.05, 8, 48), new THREE.MeshBasicMaterial({ color: col(c), transparent: true, opacity: 0 })); m.rotation.x = Math.PI / 2; g.add(m); return m; });
-      return (t, k) => rings.forEach((m, i) => { const f = (t * 0.8 + i * 0.5) % 1; m.position.y = 0.2 + f * 2.6; (m.material as THREE.MeshBasicMaterial).opacity = k * (1 - f); });
-    }
-    if (key === "vault") {
-      box(2.0, 2.0, 1.6, this.mat(this.surface(0.4), { metalness: 0.4, roughness: 0.4 }), 0, 1.0, 0);
-      const hinge = new THREE.Group(); hinge.position.set(-0.9, 1.0, 0.82); g.add(hinge);
-      const door = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.12, 40), this.mat(c, { metalness: 0.6, roughness: 0.35 })); door.rotation.x = Math.PI / 2; door.position.x = 0.9; door.castShadow = true; hinge.add(door);
-      const key3 = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.07, 8, 20), glowMat(c, 0.5)); key3.position.set(0, 2.6, 0.6); g.add(key3);
-      return (t, k) => { hinge.rotation.y = -k * 1.6; key3.visible = k > 0.1; key3.position.y = 2.3 + k * 0.6 + Math.sin(t * 3) * 0.1; key3.rotation.y = t * 3; };
-    }
-    if (key === "web") {
-      box(0.3, 1.2, 0.3, this.mat(this.surface(0.22)), 0, 0.6, 0);
-      const globe = new THREE.Mesh(new THREE.SphereGeometry(1.0, 24, 16), this.mat(c, { flatShading: true, emissive: col(c), emissiveIntensity: 0.05 })); globe.position.y = 2.1; globe.castShadow = true; g.add(globe);
-      globe.add(new THREE.Mesh(new THREE.SphereGeometry(1.03, 16, 10), new THREE.MeshBasicMaterial({ color: col(card), wireframe: true, transparent: true, opacity: 0.5 })));
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), new THREE.MeshBasicMaterial({ color: col(this.tok("warning")) })); g.add(dot);
-      return (t, k, d) => { globe.rotation.y += d * (0.2 + k * 3); (globe.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.05 + k * 0.4; dot.visible = k > 0.1; dot.position.set(Math.cos(t * 3) * 1.5, 2.1 + Math.sin(t * 2) * 0.4, Math.sin(t * 3) * 1.5); };
-    }
-    if (key === "channel") {
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.2, 3.2, 12), this.mat(this.surface(0.35))); mast.position.y = 1.6; mast.castShadow = true; g.add(mast);
-      const top = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 16), glowMat(c, 0.4)); top.position.y = 3.3; g.add(top);
-      const waves = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.04, 8, 40), new THREE.MeshBasicMaterial({ color: col(c), transparent: true, opacity: 0 })); m.position.y = 3.3; m.rotation.x = Math.PI / 2; g.add(m); return m; });
-      return (t, k) => { waves.forEach((m, i) => { const f = (t * 1.2 + i / 3) % 1; m.scale.setScalar(1 + f * 4); (m.material as THREE.MeshBasicMaterial).opacity = k * (1 - f); }); (top.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.3 + k * Math.abs(Math.sin(t * 6)); };
-    }
-    if (key === "mail") {
-      box(0.2, 1.4, 0.2, this.mat(this.surface(0.35)), 0, 0.7, 0); box(1.2, 0.8, 0.8, this.mat(c), 0, 1.7, 0);
-      const flag = box(0.08, 0.5, 0.06, this.mat(this.tok("destructive")), 0.65, 1.9, 0);
-      const env = box(0.7, 0.45, 0.04, glowMat(card, 0.2), 0, 2.4, 0.2); env.visible = false;
-      return (_t, k) => { flag.rotation.z = -k * 1.2; env.visible = k > 0.1; env.position.y = 2.3 + k * 0.6; };
-    }
-    if (key === "site") {
-      const wins: THREE.MeshStandardMaterial[] = [];
-      [[-1, -0.5], [0.2, -0.8], [1.2, -0.3], [-0.6, 0.7], [0.8, 0.8]].forEach(([x, z], i) => {
-        const h = 0.7 + (i % 3) * 0.35; box(0.8, h, 0.8, this.mat(card), x, h / 2, z);
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(0.65, 0.5, 4), this.mat(mixRgb(c, card, (i % 3) * 0.25))); roof.rotation.y = Math.PI / 4; roof.position.set(x, h + 0.25, z); roof.castShadow = true; g.add(roof);
-        const wm = new THREE.MeshStandardMaterial({ color: col(this.surface(0.1)), emissive: col(this.tok("warning")), emissiveIntensity: 0 });
-        const wi = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.25), wm); wi.position.set(x, h * 0.55, z + 0.41); g.add(wi); wins.push(wm);
-      });
-      box(0.05, 1.4, 0.05, this.mat(this.surface(0.35)), 1.6, 0.7, 0.6); const flag = box(0.5, 0.3, 0.03, glowMat(c), 1.85, 0.3, 0.6);
-      return (t, k) => { wins.forEach((m, i) => { m.emissiveIntensity = k * (0.6 + 0.4 * Math.sin(t * 4 + i)); }); flag.position.y = 0.3 + k * 1.0; };
-    }
-    if (key === "llm") {
-      box(1.6, 0.5, 1.6, this.mat(card), 0, 0.25, 0);
-      const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(0.6, 0.18, 96, 12), this.mat(this.tok("primary"), { emissive: col(this.tok("primary")), emissiveIntensity: 0.1, metalness: 0.3, roughness: 0.4 })); knot.position.y = 1.9; knot.castShadow = true; g.add(knot);
-      return (_t, k, d) => { knot.rotation.y += d * (0.3 + k * 4); knot.rotation.x += d * k * 2; (knot.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.1 + k * 0.8; };
-    }
-    // you
-    const pd = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.1, 0.4, 32), this.mat(card)); pd.position.y = 0.2; pd.castShadow = true; g.add(pd);
-    const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 0.7, 6, 16), this.mat(this.tok("foreground"))); b.position.y = 1.15; b.castShadow = true; g.add(b);
-    const h = new THREE.Mesh(new THREE.SphereGeometry(0.36, 24, 24), this.mat(this.tok("foreground"))); h.position.y = 2.05; g.add(h);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.05, 8, 48), new THREE.MeshBasicMaterial({ color: col(c), transparent: true, opacity: 0 })); ring.rotation.x = Math.PI / 2; ring.position.y = 0.45; g.add(ring);
-    const q = this.paint.pill("Asking you", this.css(token), 0.38); q.position.y = 3.0; g.add(q);
-    return (t, k) => { const f = (t * 0.9) % 1; ring.scale.setScalar(1 + f * 1.5); (ring.material as THREE.MeshBasicMaterial).opacity = k * (1 - f); q.visible = k > 0.2; };
-  }
-
   // ── figures ──
 
   private makeFigure(key: string, agentName: string, home: THREE.Vector3, label: string): Figure {
@@ -639,6 +615,9 @@ export class MapScene {
     const w = this.makeFigure(taskId, agent, home, label);
     const c = computerId ? this.comps.get(computerId) : undefined;
     this.workers.set(taskId, w);
+    // the agent takes its task off the board
+    const tile = this.places.tileFor(taskId);
+    if (tile) this.launch("out", tile, home.clone().setY(1.8));
     if (c) {
       w.comp = c; c.users.add(taskId);
       const seat = c.seat.clone(); const n = c.users.size - 1; seat.x += n * 0.55 - (n > 0 ? 0.25 : 0);
@@ -684,19 +663,21 @@ export class MapScene {
     if (f.heard <= 0) this.setBubble(f, tool, text, color);
     if (f.comp) f.comp.fx = 1;
     const head = this.headOf(f); const from = f.comp ? f.comp.pos.clone().setY(1.4) : head;
-    const sk = stationFor(cat, tool); const st = sk ? this.st.get(sk) : undefined;
-    if (!st) {
-      if (cat === "skill" || cat === "team") this.popBadge(f.g, cat === "skill" ? "skill" : "team", color, 2.9);
+    const conn = this.places.connectorOf(tool);
+    if (conn) { const to = this.places.ping("connector", conn); if (to) this.beam(from, to, this.css("chart-2"), 1.3, 2); return; }
+    if (cat === "data") {
+      const to = this.places.ping("data");
+      if (to) this.launch("data", head, to, () => { this.places.ping("data"); this.launch("data", to, this.headOf(f)); });
       return;
     }
-    if (sk === "web" || sk === "site" || sk === "channel" || sk === "mail") { this.beam(from, st.top, color, 1.3, 2); st.hold = 1.5; return; }
-    if (sk === "data" || sk === "vault") { st.hold = 2; this.launch(cat, head, st.top, () => { st.hold = 1.5; this.launch(cat, st.top, this.headOf(f)); }); return; }
-    if (sk === "you") this.ask(taskId);
+    if (cat === "you") { this.ask(taskId); return; }
+    if (cat === "skill" || cat === "team") this.popBadge(f.g, cat === "skill" ? "skill" : "team", color, 2.9);
   }
 
   private ask(taskId: string): void {
-    const f = this.figureOf(taskId); const st = this.st.get("you"); if (!f || !st) return;
-    st.hold = 6; this.launch("you", this.headOf(f), st.top, () => { st.hold = 6; });
+    const f = this.figureOf(taskId); if (!f) return;
+    const to = this.places.ping("approvals");
+    if (to) this.launch("you", this.headOf(f), to, () => { this.places.ping("approvals"); });
     this.pop(f.g, "asks you", this.css("destructive"), 3.9);
   }
 
@@ -805,16 +786,10 @@ export class MapScene {
   private frame = (dt: number, t: number): void => {
     if (this.dead) return;
     for (const w of [...this.homes.values(), ...this.workers.values()]) this.tickFigure(w, dt, t);
+    if (this.replay) this.tickFigure(this.replay.f, dt, t);
     for (const [k, w] of this.workers) if (w.mode === "gone") { this.scene.remove(w.g); disposeObject(w.g); this.workers.delete(k); this.refreshHomes(); }
     this.tickComps(dt, t); this.tickFx(dt);
-    const working = [...this.workers.values()].filter((w) => w.mode === "work").length;
-    for (const s of this.st.values()) {
-      s.hold = Math.max(0, s.hold - dt);
-      let target = s.hold > 0 ? 1 : 0;
-      if (s.key === "llm") target = Math.min(1, working / 6);
-      if (s.key === "you" && [...this.workers.values()].some((w) => w.asking)) target = 1;
-      s.k += (target - s.k) * Math.min(1, dt * 3); s.fx(t, s.k, dt);
-    }
+    this.places.tick(dt, t);
     this.atmos(dt, t);
     const fp = this.focusPick; const fa = fp ? this.anchorOf(fp) : null;
     if (fp && fa && (fp.kind === "agent" || fp.kind === "run")) this.orbit.goal.copy(fa.p).setY(FOCUS[fp.kind].lift);
@@ -839,10 +814,6 @@ export class MapScene {
           a.mode = "work"; a.face = Math.PI;
           if (a.comp) {
             this.setBubble(a, a.comp.id, a.comp.status === "running" ? "sits at the computer" : "wakes the computer", this.css("foreground"));
-            const m = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), new THREE.MeshBasicMaterial({ color: col(this.tok("muted-foreground")) })); this.scene.add(m);
-            const from = a.comp.pos.clone().setY(1.5), to = this.st.get("llm")?.top ?? new THREE.Vector3(0, 2, 20);
-            const mid = from.clone().add(to).multiplyScalar(0.5); mid.y = 9;
-            a.token = { m, curve: new THREE.QuadraticBezierCurve3(from, mid, to), p: Math.random() };
           }
         } else a.mode = "gone";
       }
@@ -857,7 +828,7 @@ export class MapScene {
     a.body.rotation.x = walking ? 0.12 : a.mode === "work" ? 0.15 : 0;
     if (a.heard <= 0) a.head.rotation.x = a.mode === "work" ? Math.sin(t * 5) * 0.06 + 0.1 : 0;
     const fp = this.focusPick;
-    const followed = !!fp && ((fp.kind === "agent" && fp.id === a.agent) || (fp.kind === "run" && fp.id === a.key));
+    const followed = !!fp && ((fp.kind === "agent" && fp.id === a.agent) || (fp.kind === "run" && fp.id === a.key) || (fp.kind === "exec" && a.key === `replay:${fp.id}`));
     const ringRgb = followed ? this.tok("primary") : a.asking ? this.tok("destructive") : a.mode === "work" && a.lastCat ? this.tok(CAT_TOKEN[a.lastCat]) : this.shade.lampOff;
     a.ring.color.setRGB(ringRgb.r, ringRgb.g, ringRgb.b);
     const rs = followed || a.asking ? 1.3 + Math.sin(t * 4) * 0.08 : 1; a.ring.opacity = 0.85;

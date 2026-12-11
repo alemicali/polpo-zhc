@@ -54,6 +54,11 @@ export type DataView = {
 };
 export type DataViewInput = Omit<DataView, "id" | "createdAt" | "updatedAt">;
 export type DataSourceDetail = DataSource & { credentialKeys: string[] };
+/** How heavy a source is: GET /data/{id}/stats (sizes absent where the source cannot tell). */
+export type DataSourceStats = {
+  sourceId: string; kind: DataSourceKind; sizeBytes?: number; schemas: number; tables: number; views: number; rows?: number;
+  largest: Array<{ name: string; namespace?: string; rows?: number; sizeBytes?: number }>; measuredAt: string;
+};
 export type DataActivity = { id: string; sourceId: string; agent?: string; action: string; dataset?: string; status: "succeeded" | "failed"; rowCount?: number; durationMs: number; error?: string; createdAt: string };
 
 async function apiRequest<T>(resource: "data" | "views", path: string, init?: RequestInit): Promise<T> {
@@ -115,6 +120,20 @@ export function useDataSources() {
   const mutate = useCallback((input: DataMutationInput) => request<{ affectedRows: number }>("/mutate", { method: "POST", body: JSON.stringify(input) }), []);
   const getSource = useCallback((id: string) => request<DataSourceDetail>(`/${encodeURIComponent(id)}`), []);
   return { sources, loading, error, refetch, createSource, updateSource, deleteSource, testSource, describeSource, sourceActivity, query, rawSql, mutate, getSource };
+}
+
+/** The stats of several sources, measured once each (and again when `refresh` changes). */
+export function useDataSourceStats(ids: readonly string[], refresh = 0): Record<string, DataSourceStats | undefined> {
+  const [stats, setStats] = useState<Record<string, DataSourceStats | undefined>>({});
+  const key = [...ids].sort().join("|");
+  useEffect(() => {
+    let live = true;
+    const list = key ? key.split("|") : [];
+    void Promise.all(list.map(async (id) => [id, await request<DataSourceStats>(`/${encodeURIComponent(id)}/stats`).catch(() => undefined)] as const))
+      .then((pairs) => { if (live) setStats(Object.fromEntries(pairs)); });
+    return () => { live = false; };
+  }, [key, refresh]);
+  return stats;
 }
 
 export function useDataViews() {

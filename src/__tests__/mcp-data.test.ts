@@ -128,6 +128,16 @@ describe("the Data area through MCP", () => {
     expect(got.structuredContent.source).toMatchObject({ id, grants: [expect.objectContaining({ agent: "analyst", capabilities: ["read"] })], credentials: { stored: [] } });
     expect(got.structuredContent.schema.datasets.map((d: { name: string }) => d.name)).toContain("customers");
     expect(text(got)).toContain("analyst [read]");
+    // and how heavy it is (stats, default on): size, tables, views, rows, largest tables
+    expect(got.structuredContent.stats).toMatchObject({ sourceId: id, kind: "sqlite", schemas: 1, tables: 1, views: 0, rows: 3, largest: [{ name: "customers", rows: 3 }] });
+    expect(got.structuredContent.stats.sizeBytes).toBeGreaterThan(0);
+    expect(got.structuredContent.stats_error).toBeUndefined();
+    expect(text(got)).toMatch(/Weight: [\d.]+ (B|KB|MB), 1 schema\(s\), 1 table\(s\), 0 view\(s\), 3 rows/);
+    const lean = await tool("polpo_data_source_get", { id, schema: false, stats: false });
+    expect(lean.structuredContent.stats).toBeUndefined();
+    expect(lean.structuredContent.schema).toBeUndefined();
+    const restStats = await rest("GET", `/data/${id}/stats`);
+    expect((await restStats.json()).data).toMatchObject({ tables: 1, rows: 3 });
 
     // partial update keeps the rest
     const changed = await tool("polpo_data_source_save", { id, description: "All customers", environment: "staging" });

@@ -116,8 +116,12 @@ export const DATA_ORCHESTRATOR_TOOLS: Tool[] = [
   },
   {
     name: "data_describe",
-    description: "Discover datasets in a registered data source: typed columns (primary keys, native types, defaults), row counts, and for SQL sources indexes and foreign keys.",
-    parameters: Type.Object({ sourceId: Type.String() }),
+    description: "Discover datasets in a registered data source: typed columns (primary keys, native types, defaults), row counts, and for SQL sources indexes and foreign keys. "
+      + "Returns { datasets, stats }: stats is how heavy the source is (sizeBytes, schemas, tables, views, rows — PostgreSQL: estimates — and the 10 largest tables).",
+    parameters: Type.Object({
+      sourceId: Type.String(),
+      stats: Type.Optional(Type.Boolean({ description: "Include the source's weight (default true); false returns only the datasets array" })),
+    }),
   },
   {
     name: "data_query",
@@ -259,7 +263,15 @@ export async function executeDataTool(
     });
     return json(await runtime.store.updateSource(current.id, { grants }));
   }
-  if (name === "data_describe") return json(await runtime.discover(String(args.sourceId), principal));
+  if (name === "data_describe") {
+    const datasets = await runtime.discover(String(args.sourceId), principal);
+    if (args.stats === false) return json(datasets);
+    try {
+      return json({ datasets, stats: await runtime.stats(String(args.sourceId), principal) });
+    } catch (error) {
+      return json({ datasets, stats_error: error instanceof Error ? error.message : String(error) });
+    }
+  }
   if (name === "data_query") return json(await runtime.query(args as unknown as DataQuery, principal));
   if (name === "data_sql") return json(await runtime.rawSql(String(args.sourceId), String(args.sql), principal));
   if (name === "data_mutate") return json(await runtime.mutate(args as any, principal));

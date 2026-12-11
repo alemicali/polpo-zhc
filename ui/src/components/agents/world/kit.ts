@@ -326,7 +326,7 @@ export function nearAngle(cur: number, target: number): number {
 // ── Picking ──
 
 /** What can be pointed at in a scene. */
-export type PickKind = "agent" | "run" | "computer" | "station" | "instance" | "board" | "tray" | "team";
+export type PickKind = "agent" | "run" | "computer" | "instance" | "board" | "tray" | "team" | "task" | "exec" | "mission" | "data" | "connector" | "place";
 export interface WorldPick { kind: PickKind; id: string }
 export const pickKey = (p: WorldPick | null | undefined): string => (p ? `${p.kind}:${p.id}` : "");
 

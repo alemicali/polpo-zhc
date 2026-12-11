@@ -401,6 +401,7 @@ export type { TaskFilter } from "./store/selectors.js";
 // Structured data
 export type {
   DataTransactionExpectRows, DataTransactionStatement, DataTransactionRequest, DataTransactionStatementResult, DataTransactionResult,
+  DataSourceStats, DataSourceStatsTable,
 } from "./client/data-types.js";
 
 // Agent suites (tests and evals with mocks)

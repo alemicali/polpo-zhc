@@ -13,7 +13,7 @@ import type {
   ProfileSwitchResult, ProfileView, SaveGatewayResult, SaveProfileResult, SecretMigrationResult,
 } from "./engine-types.js";
 import type { ResetCreditUseResult, UsageAccount, UsageRule } from "./usage-types.js";
-import type { DataTransactionRequest, DataTransactionResult } from "./data-types.js";
+import type { DataSourceStats, DataTransactionRequest, DataTransactionResult } from "./data-types.js";
 import type {
   AgentDeployGate, AgentSuite, AgentSuiteInput, CaseGenerationRequest, GeneratedCaseProposal, SuiteBaselineComparison, SuiteCase, SuiteCassette, SuiteCassetteEdit,
   SuiteCassetteSummary, SuiteDataset, SuiteRole, SuiteRun, SuiteRunRequest, SuiteDatasetImport, SuiteTargetKind, SuiteTrend,
@@ -2385,6 +2385,14 @@ export class PolpoClient {
    */
   runDataTransaction(sourceId: string, req: DataTransactionRequest): Promise<DataTransactionResult> {
     return this.post<DataTransactionResult>(`/data/${encodeURIComponent(sourceId)}/transaction`, req);
+  }
+
+  /**
+   * How heavy a data source is: size on disk, schemas, tables, views, rows (PostgreSQL: estimates)
+   * and its 10 largest tables.
+   */
+  getDataSourceStats(sourceId: string): Promise<DataSourceStats> {
+    return this.get<DataSourceStats>(`/data/${encodeURIComponent(sourceId)}/stats`);
   }
 
   /** Import a dataset from CSV or JSON into a suite. */

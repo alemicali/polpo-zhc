@@ -1,12 +1,13 @@
 /**
- * What the 3D views show about the thing you clicked: a side panel with its context (an agent's
- * runs, a run's steps, a computer with the same controls as its page — start, stop, watch and take
- * control —, a connector's recent calls, the instance, today's costs, the deliveries, a team) and
- * the one-line tooltip shown while the pointer is on it.
+ * What the 3D views show about the thing you clicked: a side panel with its context — an agent's
+ * runs, a run's steps, a computer with the same controls as its page (start, stop, watch and take
+ * control), a task and its executions (each one puts its agent back on the computer it used), a
+ * mission's tasks, a data source's weight (size, schemas, tables, rows), a connector's calls, the
+ * approvals waiting, the instance, today's costs, the deliveries, a team.
  */
 import { Suspense, lazy, useEffect, type ReactNode, type Ref } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Boxes, Coins, Cpu, Loader2, Monitor, PackageCheck, Plug, RefreshCw, Users, X, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, Boxes, Coins, Cpu, Database, Flag, History, ListChecks, Loader2, Monitor, PackageCheck, Plug, RefreshCw, Stamp, Users, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { ACTION_META, PRIMARY_ACTIONS, actionLabel } from "@/components/computers/computer-actions";
@@ -17,9 +18,13 @@ import type { UseComputersReturn } from "@/hooks/use-computers";
 import { availableActions, kindLabel } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
 import type { WorldPick } from "./kit";
-import { CAT_TOKEN, stationFor, type StationKey } from "./map-scene";
+import { CAT_TOKEN } from "./map-scene";
+import { PLACE_MAX, TASK_COLUMNS, columnOf, formatBytes, type PlaceKey } from "./places";
 import { CATEGORY_LABEL, PACE_LABEL, formatTokens, type RunView, type StepRow } from "./world-model";
-import { agentState, ago, allRuns, plural, runsOf, station, stationRows, teamOf, type WorldCtx } from "./world-describe";
+import {
+  agentState, ago, allRuns, connectorRows, duration, execId, missionTasks, parseExec, plural, runsNewestFirst, runsOf, statusLabel, statusTone, teamOf,
+  useFullTask, type WorldCtx,
+} from "./world-describe";
 
 const LazyLivePanel = lazy(() => import("@/components/computers/computer-live-panel").then((m) => ({ default: m.ComputerLivePanel })));
 
@@ -33,7 +38,7 @@ export function DetailPanel({ ctx, pick, onSelect, onClose, computerStore, panel
   computerStore: Pick<UseComputersReturn, "upsert" | "drop" | "refresh">;
   panelRef?: Ref<HTMLElement>;
 }) {
-  const wide = pick.kind === "computer";
+  const wide = pick.kind === "computer" || pick.kind === "data";
   return (
     <aside
       ref={panelRef}
@@ -52,7 +57,12 @@ export function DetailPanel({ ctx, pick, onSelect, onClose, computerStore, panel
         {pick.kind === "agent" && <AgentDetail ctx={ctx} name={pick.id} onSelect={onSelect} />}
         {pick.kind === "run" && <RunDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
         {pick.kind === "computer" && <ComputerDetail ctx={ctx} id={pick.id} onSelect={onSelect} store={computerStore} />}
-        {pick.kind === "station" && <StationDetail ctx={ctx} k={pick.id as StationKey} onSelect={onSelect} />}
+        {pick.kind === "task" && <TaskDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
+        {pick.kind === "exec" && <ExecDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
+        {pick.kind === "mission" && <MissionDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
+        {pick.kind === "data" && <DataDetail ctx={ctx} id={pick.id} />}
+        {pick.kind === "connector" && <ConnectorDetail ctx={ctx} id={pick.id} onSelect={onSelect} />}
+        {pick.kind === "place" && <PlaceDetail ctx={ctx} k={pick.id as PlaceKey} onSelect={onSelect} />}
         {pick.kind === "instance" && <InstanceDetail ctx={ctx} />}
         {pick.kind === "board" && <BoardDetail ctx={ctx} />}
         {pick.kind === "tray" && <TrayDetail ctx={ctx} onSelect={onSelect} />}
@@ -241,51 +251,274 @@ function ComputerDetail({ ctx, id, onSelect, store }: { ctx: WorldCtx; id: strin
   );
 }
 
-function StationDetail({ ctx, k, onSelect }: { ctx: WorldCtx; k: StationKey; onSelect: (p: WorldPick) => void }) {
-  const s = station(k);
-  if (!s) return null;
-  if (k === "llm") {
-    return (
-      <>
-        <Head icon={Plug} title={s.title} sub={s.sub} />
-        <Section title="Thinking now">
-          {ctx.snap.runs.length ? ctx.snap.runs.map((r) => {
-            const a = ctx.agents.find((x) => x.name === r.agent);
-            return (
-              <button key={r.taskId} type="button" onClick={() => onSelect({ kind: "run", id: r.taskId })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
-                <AgentAvatar name={r.agent} avatar={a?.identity?.avatar} size="xs" /><span className="font-medium">{r.agent}</span>
-                <span className="ml-auto truncate text-muted-foreground">{a?.model ?? "default model"}</span>
-              </button>
-            );
-          }) : <Empty>No agent is running.</Empty>}
-        </Section>
-      </>
-    );
-  }
-  const rows = stationRows(ctx, k);
-  const users = [...new Set(ctx.snap.runs.filter((r) => r.rows[0] && stationFor(r.rows[0].cat, r.rows[0].tool) === k).map((r) => r.agent))];
-  const calls = rows.reduce((sum, r) => sum + r.count, 0);
+function TaskRow({ ctx, t, onSelect }: { ctx: WorldCtx; t: { id: string; title: string; status: string; assignTo: string; updatedAt: string }; onSelect: (p: WorldPick) => void }) {
+  return (
+    <button type="button" onClick={() => onSelect({ kind: "task", id: t.id })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
+      <AgentAvatar name={t.assignTo} size="xs" />
+      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      <span className={cn("shrink-0", statusTone(t.status))}>{statusLabel(t.status)}</span>
+      <span className="shrink-0 tabular-nums text-muted-foreground">{ago(ctx.now - Date.parse(t.updatedAt))}</span>
+    </button>
+  );
+}
+
+function TaskDetail({ ctx, id, onSelect }: { ctx: WorldCtx; id: string; onSelect: (p: WorldPick) => void }) {
+  const listed = ctx.tasks.find((x) => x.id === id);
+  const { task: full, loading } = useFullTask(id, listed?.updatedAt);
+  const t = full ?? listed;
+  if (!t) return <><Head icon={ListChecks} title="Task" sub={id} />{loading ? <Empty>Loading…</Empty> : <Empty>This task is not available.</Empty>}</>;
+  const runs = runsNewestFirst(full);
+  const live = ctx.snap.runs.find((r) => r.taskId === t.id);
+  const mission = t.missionId ? ctx.missions.find((m) => m.id === t.missionId) : undefined;
+  const tokens = runs.reduce((s, r) => s + (r.cost?.tokens ?? 0), 0);
+  const usd = runs.reduce((s, r) => s + (r.cost?.modelUsd ?? 0) + (r.cost?.harnessUsd ?? 0), 0);
   return (
     <>
-      <Head icon={Plug} title={s.title} sub={s.sub} />
+      <Head icon={ListChecks} title={t.title} sub={`${t.assignTo} · ${statusLabel(t.status)} · updated ${ago(ctx.now - Date.parse(t.updatedAt))} ago`} />
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onSelect({ kind: "agent", id: t.assignTo })}><AgentAvatar name={t.assignTo} size="xs" />{t.assignTo}</Button>
+        {mission && <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onSelect({ kind: "mission", id: mission.id })}><Flag className="h-3.5 w-3.5" />{mission.name}</Button>}
+        {live && <Button size="sm" className="h-7 px-2 text-xs" onClick={() => onSelect({ kind: "run", id: live.taskId })}>Watch it live</Button>}
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <Stat label="Runs" value={full ? String(runs.length) : "…"} />
+        <Stat label="Tokens" value={tokens ? formatTokens(tokens) : "—"} />
+        <Stat label="Cost" value={usd ? `$${usd.toFixed(2)}` : "—"} />
+      </div>
+      {t.failure && <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-destructive">{t.failure.reason}</p>}
+      <Section title="Executions" action={<span>click one to see where it ran</span>}>
+        {runs.length ? runs.slice(0, 12).map((r, i) => <ExecRow key={r.runId} ctx={ctx} taskId={t.id} run={r} n={runs.length - i} onSelect={onSelect} />)
+          : loading ? <Empty>Loading…</Empty> : <Empty>It has not run yet.</Empty>}
+      </Section>
+      {t.description && <Section title="What it asks"><p className="line-clamp-6 whitespace-pre-wrap text-muted-foreground">{t.description}</p></Section>}
+      <div><OpenLink to={`/tasks/${encodeURIComponent(t.id)}`}>Open task</OpenLink></div>
+    </>
+  );
+}
+
+type RunCtx = NonNullable<ReturnType<typeof runsNewestFirst>>[number];
+
+const runUsd = (r: RunCtx) => (r.cost?.modelUsd ?? 0) + (r.cost?.harnessUsd ?? 0);
+
+function runTone(status: RunCtx["status"]): string {
+  return status === "completed" ? "text-success" : status === "running" ? "text-primary" : status === "failed" || status === "killed" ? "text-destructive" : "text-muted-foreground";
+}
+
+function ExecRow({ ctx, taskId, run, n, onSelect }: { ctx: WorldCtx; taskId: string; run: RunCtx; n: number; onSelect: (p: WorldPick) => void }) {
+  const start = Date.parse(run.startedAt); const end = run.endedAt ? Date.parse(run.endedAt) : ctx.now;
+  return (
+    <button type="button" onClick={() => onSelect({ kind: "exec", id: execId(taskId, run.runId) })} className="flex flex-col gap-0.5 rounded-lg border p-2 text-left hover:bg-accent/60">
+      <div className="flex items-center gap-2">
+        <History className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <span className="font-medium">#{n}{run.continuation ? " · continued" : ""}</span>
+        <span className={cn("ml-auto", runTone(run.status))}>{run.status}</span>
+        <span className="tabular-nums text-muted-foreground">{ago(ctx.now - start)} ago</span>
+      </div>
+      <div className="flex flex-wrap gap-x-2 text-muted-foreground">
+        <span>{run.agent ?? "—"}</span>
+        <span className="flex items-center gap-1"><Monitor className="h-3 w-3" />{run.computer.name ?? run.computer.id}</span>
+        {run.model && <span className="truncate">{run.model}</span>}
+        <span>{duration(end - start)}</span>
+        {run.cost?.tokens ? <span>{formatTokens(run.cost.tokens)} tokens</span> : null}
+      </div>
+    </button>
+  );
+}
+
+function ExecDetail({ ctx, id, onSelect }: { ctx: WorldCtx; id: string; onSelect: (p: WorldPick) => void }) {
+  const { taskId, runId } = parseExec(id);
+  const listed = ctx.tasks.find((x) => x.id === taskId);
+  const { task, loading } = useFullTask(taskId, listed?.updatedAt);
+  const runs = runsNewestFirst(task);
+  const i = runs.findIndex((r) => r.runId === runId);
+  const run = runs[i];
+  if (!run) return <><Head icon={History} title="Execution" sub={taskId} />{loading ? <Empty>Loading…</Empty> : <Empty>This execution is not available.</Empty>}</>;
+  const start = Date.parse(run.startedAt); const end = run.endedAt ? Date.parse(run.endedAt) : ctx.now;
+  const comp = ctx.computers.find((c) => c.id === run.computer.id);
+  const agent = run.agent ?? task?.assignTo ?? "";
+  return (
+    <>
+      <Head avatar={{ name: agent, avatar: ctx.agents.find((a) => a.name === agent)?.identity?.avatar }} title={`Execution #${runs.length - i}`}
+        sub={`${task?.title ?? taskId}`} right={<span className={runTone(run.status)}>{run.status}</span>} />
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onSelect({ kind: "task", id: taskId })}><ListChecks className="h-3.5 w-3.5" />Task</Button>
+        {comp && <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onSelect({ kind: "computer", id: comp.id })}><Monitor className="h-3.5 w-3.5" />{comp.name}</Button>}
+        {agent && <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onSelect({ kind: "agent", id: agent })}>{agent}</Button>}
+      </div>
       <div className="grid grid-cols-2 gap-1.5">
-        <Stat label="Calls" value={String(calls)} />
+        <Stat label="Started" value={new Date(start).toLocaleString()} />
+        <Stat label="Lasted" value={duration(end - start)} />
+        <Stat label="Computer" value={run.computer.name ?? run.computer.id} />
+        <Stat label="Engine" value={[run.engine, run.model].filter(Boolean).join(" · ") || "—"} />
+        <Stat label="Tokens" value={run.cost?.tokens ? formatTokens(run.cost.tokens) : "—"} />
+        <Stat label="Cost" value={runUsd(run) > 0 ? `$${runUsd(run).toFixed(2)}` : "—"} />
+      </div>
+      {runs.length > 1 && (
+        <Section title="Other executions">
+          {runs.map((r, k) => k === i ? null : <ExecRow key={r.runId} ctx={ctx} taskId={taskId} run={r} n={runs.length - k} onSelect={onSelect} />)}
+        </Section>
+      )}
+      <div><OpenLink to={`/tasks/${encodeURIComponent(taskId)}`}>Open task</OpenLink></div>
+    </>
+  );
+}
+
+function MissionDetail({ ctx, id, onSelect }: { ctx: WorldCtx; id: string; onSelect: (p: WorldPick) => void }) {
+  const m = ctx.missions.find((x) => x.id === id);
+  if (!m) return <><Head icon={Flag} title="Mission" sub={id} /><Empty>This mission is not available.</Empty></>;
+  const ts = missionTasks(ctx, id).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const by = (k: string) => ts.filter((t) => columnOf(t.status) === k).length;
+  return (
+    <>
+      <Head icon={Flag} title={m.name} sub={`${m.status}${m.schedule ? ` · ${m.schedule}` : ""}`} />
+      <div className="grid grid-cols-5 gap-1">
+        {TASK_COLUMNS.map((c) => <Stat key={c.key} label={c.title} value={String(by(c.key))} tone={by(c.key) ? statusTone(c.statuses[0]) : undefined} />)}
+      </div>
+      <Section title="Tasks">
+        {ts.length ? ts.slice(0, 30).map((t) => <TaskRow key={t.id} ctx={ctx} t={t} onSelect={onSelect} />) : <Empty>No task of this mission in the period.</Empty>}
+      </Section>
+      <div><OpenLink to={`/missions/${encodeURIComponent(m.id)}`}>Open mission</OpenLink></div>
+    </>
+  );
+}
+
+function DataDetail({ ctx, id }: { ctx: WorldCtx; id: string }) {
+  const d = ctx.data.find((x) => x.id === id);
+  if (!d) return <><Head icon={Database} title="Data source" sub={id} /><Empty>This source is not available.</Empty></>;
+  const s = d.stats;
+  return (
+    <>
+      <Head icon={Database} title={d.name} sub={`${d.kind} · ${d.environment}${d.description ? ` · ${d.description}` : ""}`} />
+      {s ? (
+        <div className="grid grid-cols-3 gap-1.5">
+          <Stat label="Weight" value={formatBytes(s.sizeBytes)} tone="text-info" />
+          <Stat label="Schemas" value={String(s.schemas)} />
+          <Stat label="Tables" value={String(s.tables)} />
+          <Stat label="Views" value={String(s.views)} />
+          <Stat label="Rows" value={s.rows !== undefined ? s.rows.toLocaleString() : "—"} />
+          <Stat label="Agents" value={String(d.grants.length)} />
+        </div>
+      ) : <Empty>Measuring…</Empty>}
+      {s && s.largest.length > 0 && (
+        <Section title="Largest tables">
+          {s.largest.slice(0, 10).map((t) => (
+            <div key={`${t.namespace ?? ""}.${t.name}`} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate font-mono">{t.name}</span>
+              {t.rows !== undefined && <span className="tabular-nums text-muted-foreground">{t.rows.toLocaleString()} rows</span>}
+              <span className="w-16 text-right tabular-nums">{formatBytes(t.sizeBytes)}</span>
+            </div>
+          ))}
+        </Section>
+      )}
+      {d.grants.length > 0 && (
+        <Section title="Who may use it">
+          <div className="flex flex-wrap gap-1">{d.grants.map((g) => <span key={g.id} className="rounded-pill border px-2 py-0.5">{g.agent} · {g.capabilities.join("/")}</span>)}</div>
+        </Section>
+      )}
+      <div><OpenLink to={`/data?source=${encodeURIComponent(d.id)}`}>Open data</OpenLink></div>
+    </>
+  );
+}
+
+function ConnectorDetail({ ctx, id, onSelect }: { ctx: WorldCtx; id: string; onSelect: (p: WorldPick) => void }) {
+  const c = ctx.connectors.find((x) => x.id === id);
+  if (!c) return <><Head icon={Plug} title="Connector" sub={id} /><Empty>This connector is not available.</Empty></>;
+  const rows = connectorRows(ctx, c.id);
+  const users = [...new Set(rows.filter((r) => ctx.snap.runs.some((x) => x.taskId === r.taskId)).map((r) => r.agent))];
+  const access = c.access.agents === "*" ? "every agent" : plural(c.access.agents.length, "agent");
+  return (
+    <>
+      <Head icon={Plug} title={c.name} sub={`${c.enabled ? "on" : "off"} · ${access}${c.description ? ` · ${c.description}` : ""}`} />
+      <div className="grid grid-cols-2 gap-1.5">
+        <Stat label="Calls" value={String(rows.reduce((s, r) => s + r.count, 0))} />
         <Stat label="Using it now" value={String(users.length)} tone={users.length ? "text-primary" : undefined} />
       </div>
-      {users.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {users.map((u) => <Button key={u} size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onSelect({ kind: "agent", id: u })}><AgentAvatar name={u} size="xs" />{u}</Button>)}
-        </div>
-      )}
       <Section title="Recent calls">
         {rows.length ? rows.slice(0, 16).map((row) => (
-          <button key={`${row.taskId}-${row.id}`} type="button" onClick={() => onSelect({ kind: "run", id: row.taskId })} className="flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-accent/60">
-            <Dot cat={row.cat} /><span className="shrink-0 font-medium">{row.agent}</span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">{row.text}</span>
+          <button key={`${row.taskId}-${row.id}`} type="button" onClick={() => onSelect({ kind: "task", id: row.taskId })} className="flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-accent/60">
+            <span className="shrink-0 font-medium">{row.agent}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{row.tool.replace(`mcp__${c.id}__`, "")}</span>
             <span className="shrink-0 tabular-nums text-muted-foreground">{ago(ctx.now - row.at)}</span>
           </button>
         )) : <Empty>No calls since the page opened. They appear here as agents use it.</Empty>}
       </Section>
+      <div><OpenLink to="/connectors">Open connectors</OpenLink></div>
+    </>
+  );
+}
+
+function PlaceDetail({ ctx, k, onSelect }: { ctx: WorldCtx; k: PlaceKey; onSelect: (p: WorldPick) => void }) {
+  if (k === "tasks") {
+    const sorted = [...ctx.tasks].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    return (
+      <>
+        <Head icon={ListChecks} title="Tasks" sub={`${ctx.tasks.length} · ${ctx.period}`} />
+        <div className="grid grid-cols-5 gap-1">
+          {TASK_COLUMNS.map((c) => { const n = ctx.tasks.filter((t) => columnOf(t.status) === c.key).length; return <Stat key={c.key} label={c.title} value={String(n)} tone={n ? statusTone(c.statuses[0]) : undefined} />; })}
+        </div>
+        <Section title="Latest">{sorted.slice(0, 30).map((t) => <TaskRow key={t.id} ctx={ctx} t={t} onSelect={onSelect} />)}</Section>
+        <div><OpenLink to="/tasks">Open tasks</OpenLink></div>
+      </>
+    );
+  }
+  if (k === "missions") return (
+    <>
+      <Head icon={Flag} title="Missions" sub={plural(ctx.missions.length, "mission")} />
+      <Section title="Active">
+        {ctx.missions.length ? ctx.missions.map((m) => {
+          const ts = missionTasks(ctx, m.id); const done = ts.filter((t) => t.status === "done").length;
+          return (
+            <button key={m.id} type="button" onClick={() => onSelect({ kind: "mission", id: m.id })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
+              <Flag className="h-3.5 w-3.5 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">{m.name}</span>
+              <span className="text-muted-foreground">{m.status} · {done}/{ts.length}</span>
+            </button>
+          );
+        }) : <Empty>No active mission.</Empty>}
+      </Section>
+      <div><OpenLink to="/missions">Open missions</OpenLink></div>
+    </>
+  );
+  if (k === "data") return (
+    <>
+      <Head icon={Database} title="Data" sub={`${plural(ctx.data.length, "source")} · ${formatBytes(ctx.data.reduce((s, d) => s + (d.stats?.sizeBytes ?? 0), 0))}`} />
+      <Section title="Sources">
+        {ctx.data.map((d) => (
+          <button key={d.id} type="button" onClick={() => onSelect({ kind: "data", id: d.id })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
+            <Database className="h-3.5 w-3.5 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">{d.name}</span>
+            <span className="text-muted-foreground">{d.stats ? `${formatBytes(d.stats.sizeBytes)} · ${plural(d.stats.tables, "table")}` : d.kind}</span>
+          </button>
+        ))}
+      </Section>
+      {ctx.data.length > PLACE_MAX.data && <p className="text-muted-foreground">The map shows the first {PLACE_MAX.data}.</p>}
+      <div><OpenLink to="/data">Open data</OpenLink></div>
+    </>
+  );
+  if (k === "connectors") return (
+    <>
+      <Head icon={Plug} title="Connectors" sub={`${ctx.connectors.filter((c) => c.enabled).length} on of ${ctx.connectors.length}`} />
+      <Section title="All">
+        {ctx.connectors.map((c) => (
+          <button key={c.id} type="button" onClick={() => onSelect({ kind: "connector", id: c.id })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
+            <Plug className="h-3.5 w-3.5 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>
+            <span className={c.enabled ? "text-success" : "text-muted-foreground"}>{c.enabled ? "on" : "off"}</span>
+          </button>
+        ))}
+      </Section>
+      <div><OpenLink to="/connectors">Open connectors</OpenLink></div>
+    </>
+  );
+  return (
+    <>
+      <Head icon={Stamp} title="Approvals" sub={ctx.approvals.length ? `${ctx.approvals.length} waiting for you` : "nothing waiting"} />
+      <Section title="Waiting">
+        {ctx.approvals.length ? ctx.approvals.map((a) => (
+          <button key={a.id} type="button" onClick={() => a.taskId && onSelect({ kind: "task", id: a.taskId })} className="flex items-center gap-2 rounded-lg border p-2 text-left hover:bg-accent/60">
+            <Stamp className="h-3.5 w-3.5 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">{a.gateName}</span>
+            <span className="tabular-nums text-muted-foreground">{ago(ctx.now - Date.parse(a.requestedAt))}</span>
+          </button>
+        )) : <Empty>Nothing is waiting for a decision.</Empty>}
+      </Section>
+      <div><OpenLink to="/approvals">Open approvals</OpenLink></div>
     </>
   );
 }

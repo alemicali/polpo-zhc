@@ -110,6 +110,15 @@ async function findSource(deps: McpDeps, ref: string): Promise<{ ok: true; sourc
   return full.ok ? { ok: true, source: full.data as Source } : { ok: false, result: apiError(full, `Reading data source ${ref}`) };
 }
 
+/** 1536 → "1.5 KB". */
+function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return `${unit === 0 ? value : value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
 /** Rows kept within MAX_DATA_ROWS / max and MAX_DATA_CHARS. */
 function capRows(rows: Array<Record<string, unknown>>, max: number): { rows: Array<Record<string, unknown>>; cut: boolean } {
   const out: Array<Record<string, unknown>> = [];
@@ -213,21 +222,29 @@ export function registerDataTools(tool: Register, deps: McpDeps): void {
     title: "Get a data source",
     description: "One data source: its connection settings (any password or token in the location masked), which credentials are stored "
       + "(field names, never values), which agents may use it (grants), and its schema: datasets with their columns (types, primary keys, defaults), "
-      + "row counts and, for SQL sources, indexes and foreign keys. "
+      + "row counts and, for SQL sources, indexes and foreign keys; and its weight (stats): size on disk, schemas, tables, views, rows "
+      + "(PostgreSQL: planner estimates) and the 10 largest tables. "
       + "When a secret is missing it returns setup_url for the person.",
     inputSchema: {
       id: z.string().min(1).describe("The source's id, slug or name"),
       schema: z.boolean().optional().describe("Include the datasets and columns (default true; it connects to the source)"),
       schema_limit: z.number().int().min(1).max(MAX_SCHEMA_DATASETS).optional().describe(`Most datasets to list (default 50, max ${MAX_SCHEMA_DATASETS})`),
+      stats: z.boolean().optional().describe("Include how heavy it is: size, schemas, tables, views, rows, largest tables (default true; it connects to the source)"),
     },
     outputSchema: {
       source: sourceOutput,
       schema: z.object({ datasets: z.array(looseObject), total: z.number().int(), truncated: z.boolean() }).passthrough().optional(),
       schema_error: z.string().optional(),
+      stats: z.object({
+        sizeBytes: z.number().optional(), schemas: z.number().int(), tables: z.number().int(), views: z.number().int(), rows: z.number().optional(),
+        largest: z.array(z.object({ name: z.string(), namespace: z.string().optional(), rows: z.number().optional(), sizeBytes: z.number().optional() }).passthrough()),
+        measuredAt: z.string(),
+      }).passthrough().optional().describe("Size on disk (bytes), schemas, tables, views, rows (PostgreSQL: estimates) and the 10 largest tables"),
+      stats_error: z.string().optional(),
       setup_url: z.string().optional(), setup_id: z.string().optional(), next_step: z.string().optional(),
     },
     annotations: { ...READ, openWorldHint: true },
-  }, async ({ id, schema, schema_limit }) => {
+  }, async ({ id, schema, schema_limit, stats }) => {
     const found = await findSource(deps, id);
     if (!found.ok) return found.result;
     const s = found.source;
@@ -244,6 +261,20 @@ export function registerDataTools(tool: Register, deps: McpDeps): void {
       } else {
         out.schema_error = maskSecretsInText(r.error);
         lines.push(`Schema unavailable: ${maskSecretsInText(r.error)}`);
+      }
+    }
+    if (stats !== false) {
+      const r = await apiGet(deps, `/data/${enc(s.id)}/stats`);
+      if (r.ok) {
+        const st = r.data as { sizeBytes?: number; schemas: number; tables: number; views: number; rows?: number; largest?: Array<{ name: string; rows?: number; sizeBytes?: number }> };
+        out.stats = st;
+        const rowsLabel = st.rows === undefined ? "" : `, ${s.kind === "postgres" ? "~" : ""}${st.rows} rows`;
+        lines.push(`Weight: ${st.sizeBytes === undefined ? "size unknown" : formatBytes(st.sizeBytes)}, ${st.schemas} schema(s), ${st.tables} table(s), ${st.views} view(s)${rowsLabel}`);
+        const top = (st.largest ?? []).slice(0, 5);
+        if (top.length) lines.push(`Largest: ${top.map((t) => `${t.name}${t.sizeBytes !== undefined ? ` ${formatBytes(t.sizeBytes)}` : ""}${t.rows !== undefined ? ` (${t.rows} rows)` : ""}`).join(", ")}`);
+      } else {
+        out.stats_error = maskSecretsInText(r.error);
+        lines.push(`Stats unavailable: ${maskSecretsInText(r.error)}`);
       }
     }
     const handoff = missingSecret(deps, s);
