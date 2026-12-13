@@ -17,6 +17,14 @@ Connectors link a Polpo workspace to the apps people already use (Linear, Notion
 - A connector that cannot connect never breaks a chat or a task: it is skipped, its status records why, and the agent's prompt says it is unavailable.
 - Status (`connected`, `needs_auth`, `needs_reauth`, `error`, `disabled`, …) is announced as the `connector:changed` event (SSE, hooks).
 
+## Gmail attachments and files into connector tools
+
+Google's Gmail MCP reads messages but cannot fetch their attachments. Polpo adds one tool of its own to every Gmail connector, listed and governed like the server's (tool policy, `connectorTools`, `allowedTools`, a task's connector scope):
+
+- `mcp__<gmail connector>__download_attachment { message_id, filename?, attachment_index? }`: Polpo calls the Gmail REST API with the connector's own OAuth token (`gmail.readonly` is among the catalog's scopes; refreshed when expired) and saves the attachment, up to 20 MB, under the agent's tool output dir (`<output>/tool-output/attachments/…`; Polpo's chat: `.polpo/tmp/connector-files/…`). With no name and several attachments it lists them.
+
+To hand a file to a connector tool that takes base64 (a printer's `data_base64`, an upload), the agent passes the string `$file:<path>`: Polpo replaces it with the file's content before the call. The path is resolved like the agent's file tools and must be inside its allowed paths (Polpo's chat: only its own connector files); 20 MB in all per call. Example, printing a Vinted label: `download_attachment { message_id }` → `print_document { source: { data_base64: "$file:/…/Vinted-Label.pdf" }, … }`.
+
 ## Adding a connector
 
 From the dashboard (**Connectors** in the sidebar: browse the catalog, connect, choose who can use each connector and set per-tool policy; an agent's **Tools & Skills** tab grants or revokes its connectors), from Polpo's chat ("connect Linear", "give Marco access to Notion"), or with the API:

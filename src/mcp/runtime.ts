@@ -9,6 +9,7 @@ import {
 import { getConnectorManager, type ConnectorManager } from "./manager.js";
 import { currentEventOrigin } from "../core/events.js";
 import { connectorLabel } from "./view.js";
+import { isGmailConnector } from "./extensions.js";
 
 import { CONNECTOR_OAUTH_CALLBACK_PATH } from "./paths.js";
 export { CONNECTOR_OAUTH_CALLBACK_PATH, CONNECTOR_CLIENT_METADATA_PATH, clientMetadataDocument, clientMetadataUrlFor } from "./paths.js";
@@ -132,6 +133,8 @@ export function connectorsPromptSection(connectors: ConnectorConfig[], agent: st
       return `- ${connectorLabel(c)} (mcp__${c.id}__*): ${state}`;
     }),
     ...notes.map((n) => `- Note: ${n}`),
+    ...(granted.some(isGmailConnector) ? ["- Gmail attachments: mcp__<gmail connector>__download_attachment saves one as a file and returns its path."] : []),
+    "- Files into a connector tool: where a tool takes a file's content in base64, pass the string \"$file:<path>\" (one of your files, e.g. a saved attachment): Polpo sends the file's content in its place.",
   ];
   // several accounts of one app (gmail, gmail-2…): say how to pick
   const byApp = new Map<string, ConnectorConfig[]>();

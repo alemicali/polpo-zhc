@@ -52,10 +52,14 @@ export function createActivity(): AgentActivity {
 import { Agent } from "@earendil-works/pi-agent-core";
 import { cleanupSessionResources } from "@earendil-works/pi-ai";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
-import { join, sep } from "node:path";
+import { join, resolve as resolvePath, sep } from "node:path";
+import { randomBytes } from "node:crypto";
 import { resolveModel, resolveSummaryModel, streamSimpleWithAuth, completeSimpleWithAuth, enforceModelAllowlist } from "../llm/pi-client.js";
 import { createSystemTools, createAllTools, expandToolWildcards, ALL_EXTENDED_TOOL_NAMES } from "../tools/system-tools.js";
-import { canonicalPath, isRemoteRoots, remoteAllowedRoots, withAllowedPaths } from "../tools/path-sandbox.js";
+import { assertPathAllowed, canonicalPath, isRemoteRoots, remoteAllowedRoots, withAllowedPaths } from "../tools/path-sandbox.js";
+import { readBytes, toolFs, writeBytes } from "../tools/tool-fs.js";
+import { resolveToolOutputDir } from "../tools/tool-output.js";
+import type { ConnectorFiles } from "../mcp/extensions.js";
 import { getGlobalPolpoDir } from "../core/constants.js";
 import { createInkTools as createInkToolsFn } from "../tools/ink-tools.js";
 import { loadAgentSkills, buildSkillPrompt } from "../llm/skills.js";
@@ -1245,7 +1249,9 @@ export async function buildAgentToolset(o: {
         settings: () => (loadPolpoConfig(polpoDir)?.settings ?? undefined) as any,
         log: (line) => o.log?.(line),
       });
-      const { tools: connectorTools, notes } = await connectorManager.toolsFor(agentConfig.name, agentConfig.allowedTools, agentConfig.connectorTools);
+      const { tools: connectorTools, notes } = await connectorManager.toolsFor(agentConfig.name, agentConfig.allowedTools, agentConfig.connectorTools, {
+        files: agentConnectorFiles({ cwd, outputDir, polpoDir, agentName: agentConfig.name, allowedPaths: effectiveAllowedPaths, fs: remoteFs }),
+      });
       const taken = new Set(allTools.map((tool) => tool.name));
       allTools.push(...connectorTools.filter((tool) => !taken.has(tool.name)));
       connectorNote = connectorsPromptSection(connectorManager.store.list(), agentConfig.name, notes, agentConfig.connectorTools);
@@ -1380,4 +1386,26 @@ export function sandboxPromptNote(sandbox: EffectiveSandbox | undefined, volumes
       + "set them again with env_from_vault in every command that needs them.",
     "If a command fails because of these limits, do not try to work around them: say what you needed in your result so a person can grant it.",
   ].join("\n");
+}
+
+/**
+ * The files an agent's connector calls use (see src/mcp/extensions.ts): attachments a connector
+ * extension downloads go to `<tool output dir>/attachments/` (readable by the agent's file tools), and
+ * `$file:<path>` arguments read the agent's own files, checked against its allowed paths.
+ */
+export function agentConnectorFiles(o: { cwd: string; outputDir?: string; polpoDir?: string; agentName: string; allowedPaths?: string[]; fs?: WorkspaceFileSystem }): ConnectorFiles {
+  const fs = toolFs(o.fs);
+  const saveDir = join(resolveToolOutputDir({ ...(o.outputDir ? { outputDir: o.outputDir } : {}), ...(o.polpoDir ? { polpoDir: o.polpoDir } : {}), agentName: o.agentName }), "attachments");
+  return {
+    async save(name, bytes) {
+      const path = join(saveDir, randomBytes(4).toString("hex"), name);
+      await writeBytes(fs, path, bytes);
+      return path;
+    },
+    async read(path) {
+      const full = resolvePath(o.cwd, path);
+      if (o.allowedPaths) assertPathAllowed(full, withAllowedPaths(o.allowedPaths, saveDir), "$file");
+      return readBytes(fs, full);
+    },
+  };
 }
