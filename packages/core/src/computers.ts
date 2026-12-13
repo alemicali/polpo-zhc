@@ -570,9 +570,28 @@ export class TaskComputerError extends Error {
   constructor(message: string, readonly allowed: string[] = []) { super(message); this.name = "TaskComputerError"; }
 }
 
-/** The computers a task assigned to this agent may name: the agent's (with "host") and "ephemeral". */
-export function taskComputerChoices(agent: { computers?: string[]; defaultComputer?: string }): string[] {
-  return [...agentComputerIds(agent), EPHEMERAL_COMPUTER];
+/** What of an agent the task-computer checks read. */
+export interface TaskComputerAgent {
+  name: string;
+  computers?: string[];
+  defaultComputer?: string;
+  sandbox?: { provider?: string };
+}
+
+/**
+ * The remote provider an agent's own sandbox setting puts its runs on ("daytona", "e2b"), if any.
+ * Such an agent's runs on "host" still go to a fresh machine of that provider (the cascade keeps
+ * the agent's isolation), so a task cannot name "host" for it.
+ */
+export function agentRemoteSandboxProvider(agent: { sandbox?: { provider?: string } } | undefined): string | undefined {
+  const provider = agent?.sandbox?.provider;
+  return provider === "daytona" || provider === "e2b" ? provider : undefined;
+}
+
+/** The computers a task assigned to this agent may name: the agent's (with "host", unless its sandbox is remote) and "ephemeral". */
+export function taskComputerChoices(agent: TaskComputerAgent): string[] {
+  const remote = agentRemoteSandboxProvider(agent);
+  return [...agentComputerIds(agent).filter((id) => !(remote && id === HOST_COMPUTER_ID)), EPHEMERAL_COMPUTER];
 }
 
 /**
@@ -580,7 +599,7 @@ export function taskComputerChoices(agent: { computers?: string[]; defaultComput
  * agent's computers (agent.computers, defaultComputer, "host") or "ephemeral".
  */
 export function taskComputerProblem(
-  agent: { name: string; computers?: string[]; defaultComputer?: string } | undefined,
+  agent: TaskComputerAgent | undefined,
   computer: unknown,
   agentName?: string,
 ): string | null {
@@ -588,6 +607,11 @@ export function taskComputerProblem(
   if (typeof computer !== "string" || !COMPUTER_ID_PATTERN.test(computer)) return `sandbox.computer must be a computer id (lowercase letters, digits and dashes), got ${JSON.stringify(computer)}`;
   if (computer === EPHEMERAL_COMPUTER) return null;
   if (!agent) return `Agent "${agentName ?? "?"}" not found: cannot check computer "${computer}"`;
+  const remote = agentRemoteSandboxProvider(agent);
+  if (computer === HOST_COMPUTER_ID && remote) {
+    return `Agent "${agent.name}" runs in a ${remote} sandbox (its sandbox.provider): its runs are not on this server, and a task cannot take it out of that isolation. `
+      + `Leave the computer out (or "ephemeral") for a fresh ${remote} machine, name one of its computers, or change the agent's sandbox (a person) to run it here.`;
+  }
   const allowed = agentComputerIds(agent);
   if (allowed.includes(computer)) return null;
   return `Computer "${computer}" is not one agent "${agent.name}" may use (its computers: ${allowed.join(", ")}; "ephemeral" for a fresh sandbox). Add it to the agent's computers first.`;
@@ -598,7 +622,7 @@ export function taskComputerProblem(
  * Throws TaskComputerError when it names a computer the agent may not use.
  */
 export function requireTaskSandbox(
-  agent: { name: string; computers?: string[]; defaultComputer?: string } | undefined,
+  agent: TaskComputerAgent | undefined,
   raw: unknown,
   agentName?: string,
 ): SandboxSettings | undefined {

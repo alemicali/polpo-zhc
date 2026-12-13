@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  COMPUTER_LABEL, agentEgressName, computerContext, normalizeSandboxSettings, parseComputer, parseComputers, resolveSandbox,
+  COMPUTER_LABEL, TaskComputerError, agentEgressName, computerContext, normalizeSandboxSettings, parseComputer, parseComputers, requireTaskSandbox, resolveSandbox, taskComputerChoices,
   type ComputerConfig, type EffectiveSandbox,
 } from "@polpo-ai/core/sandbox";
 import { ComputerManager, ComputerUpkeep, RECREATED_NOTICE, computerStatusOf, uptimeMinutes } from "../sandbox/computers.js";
@@ -191,6 +191,22 @@ describe("which machine a run uses", () => {
     const out = resolveSandbox({ instance: { provider: "bwrap" } }, { scope: "task", available: new Set(["local", "bwrap"]), computers: ctx });
     expect(out.provider).toBe("bwrap");
     expect(out.computer).toBeUndefined();
+  });
+
+  test("an agent whose own sandbox is remote: a task cannot take it to this server", () => {
+    // agent pa on Lumea: sandbox { provider: "daytona" }, no computers; a task named "host"
+    const pa = { name: "pa", sandbox: { provider: "daytona" } };
+    expect(() => requireTaskSandbox(pa, { computer: "host" })).toThrow(TaskComputerError);
+    expect(() => requireTaskSandbox(pa, { computer: "host" })).toThrow(/daytona sandbox/);
+    expect(taskComputerChoices(pa)).toEqual(["ephemeral"]);
+    expect(requireTaskSandbox(pa, { computer: "ephemeral" })).toEqual({ computer: "ephemeral" });
+    // a local agent sandbox: "host" stays a valid choice
+    expect(requireTaskSandbox({ name: "a", sandbox: { provider: "bwrap" } }, { computer: "host" })).toEqual({ computer: "host" });
+    expect(taskComputerChoices({ name: "a" })).toEqual(["host", "ephemeral"]);
+    // a task stored before the check: the run stays remote and says so
+    const out = resolveSandbox({ agent: { provider: "daytona" }, task: { computer: "host" } }, { scope: "task", available: all, computers: computerContext({}, settings) });
+    expect(out.provider).toBe("daytona");
+    expect(out.denied).toContainEqual({ level: "task", field: "computer", requested: "host", applied: "ephemeral daytona (the agent's sandbox.provider)" });
   });
 
   test("a host computer keeps the cascade's provider and brings its network", () => {
