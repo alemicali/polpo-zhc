@@ -153,7 +153,7 @@ default one. The choice is the task level of the sandbox cascade, `sandbox.compu
 |---|---|
 | absent | the agent's `defaultComputer` (else this server) |
 | one of the agent's `computers` or its `defaultComputer` | that computer |
-| `"host"` | this server |
+| `"host"` | this server — refused (400 `INVALID_COMPUTER`) when the agent's own `sandbox.provider` is remote (`daytona`, `e2b`): its runs never leave that isolation, so a task cannot move them here; a person changes the agent's sandbox for that |
 | `"ephemeral"` | a fresh sandbox from the cascade (with `provider: "daytona"`: a Daytona VM made for the run and deleted at its end, where agent harnesses run too — see [harnesses.md](harnesses.md#ephemeral-machines-a-daytona-v2-vm-per-run)); without a provider, for an agent whose default computer is remote, a fresh machine of that provider |
 
 Any other id is **refused when the task is created or changed** (400 `INVALID_COMPUTER`, with the

@@ -537,6 +537,13 @@ export function resolveSandbox(
     const remote = remoteComputerSandbox(selection.computer, cascade, context);
     if (remote) return { ...remote, denied: [...denied, ...remote.denied] };
   }
+  // a task or mission that named "host" while the agent's own sandbox is remote: the cascade keeps
+  // the agent's isolation (a fresh remote machine), never this server; said, not hidden
+  const namedHost = (["task", "mission"] as const).find((l) => cascade[l]?.computer === HOST_COMPUTER_ID);
+  const agentProvider = cascade.agent?.provider;
+  if (namedHost && selection.computer?.id === HOST_COMPUTER_ID && agentProvider && !LOCAL_PROVIDERS.has(agentProvider)) {
+    denied.push({ level: namedHost, field: "computer", requested: HOST_COMPUTER_ID, applied: `ephemeral ${agentProvider} (the agent's sandbox.provider)` });
+  }
   // a host computer is this server: its network (if it has one) stands for the agent level's
   const hostComputer = selection.computer?.kind === "host" && selection.computer.id !== HOST_COMPUTER_ID ? selection.computer : undefined;
   if (hostComputer?.network) cascade = { ...cascade, agent: { ...(cascade.agent ?? {}), network: hostComputer.network } };

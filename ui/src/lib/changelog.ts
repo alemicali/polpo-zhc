@@ -32,6 +32,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-13-task-host-remote-agent",
+    date: "2026-12-13",
+    kind: "fixed",
+    title: "Un task non chiede più «questo server» per un agente che lavora su Daytona",
+    summary: "Se l'agente è impostato per lavorare su macchine Daytona o E2B, un task che chiede di girare sul server viene rifiutato con il motivo, invece di finire comunque su una macchina usa-e-getta.",
+    body: [
+      "- Prima il task veniva accettato e poi girava lo stesso su Daytona, senza dirlo.",
+      "- Ora la creazione risponde con l'errore e le scelte possibili: una macchina nuova (ephemeral) o i computer dell'agente.",
+      "- Per far lavorare l'agente sul server si cambia il suo sandbox nella pagina dell'agente.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-13-gmail-attachments",
     date: "2026-12-13",
     kind: "new",
