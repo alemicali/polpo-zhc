@@ -404,6 +404,21 @@ describe("connection manager", () => {
     await expect(manager.callTool("fake", "image", {})).rejects.toThrow(/turned off/);
   });
 
+  it("expands $file:<path> arguments into the file's base64, only inside the caller's files", async () => {
+    const { manager } = setup();
+    await add(manager, { id: "fake", name: "Fake", url: `${base}/mcp`, access: { agents: "*", polpo: true } });
+    const files = manager.localFiles("alice");
+    const saved = await files.save("label.pdf", Buffer.from("%PDF-1.4 label"));
+    const { tools } = await manager.toolsFor("alice");
+    const echo = tools.find((t) => t.name === "mcp__fake__echo")!;
+    const result = await echo.execute("1", { text: `$file:${saved}` });
+    expect(result.content[0]).toEqual({ type: "text", text: `echo: ${Buffer.from("%PDF-1.4 label").toString("base64")}` });
+    const secret = join(tmpdir(), `polpo-outside-${Date.now()}.txt`);
+    writeFileSync(secret, "not yours");
+    await expect(echo.execute("2", { text: `$file:${secret}` })).rejects.toThrow(/outside/);
+    rmSync(secret, { force: true });
+  });
+
   it("gives each agent (and Polpo) only the connectors granted to it, filtered by allowedTools", async () => {
     const { manager } = setup();
     await add(manager, { id: "only-alice", name: "A", url: `${base}/mcp`, access: { agents: ["alice"], polpo: false } });

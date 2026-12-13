@@ -12,7 +12,9 @@
  *
  * The server keeps one manager per .polpo dir (`getConnectorManager`); a task runner process makes its own.
  */
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
@@ -39,6 +41,8 @@ import { ConnectorStore } from "./store.js";
 import { ConnectorIcons } from "./icon-store.js";
 import type { IconFetcher } from "./icons.js";
 import { accountParamName, bridgeMcpTool, connectorToolAllowed, type McpToolInfo } from "./tools.js";
+import { connectorExtensions, expandFileArgs, findExtension, MAX_CONNECTOR_FILE_BYTES, type ConnectorFiles } from "./extensions.js";
+import { isPathAllowed } from "../tools/path-sandbox.js";
 import { clientMetadataUrlFor } from "./paths.js";
 import { catalogEntry } from "./catalog.js";
 import { accountFromIdToken, connectorLabel } from "./view.js";
@@ -93,6 +97,11 @@ export interface ConnectorTarget {
 /** Who calls a connector's tools: an agent (by name), else a person in the Polpo chat (email; none: the shared person). */
 export interface ConnectorCaller {
   person?: string | null;
+  /**
+   * The caller's files: where extensions (Gmail's download_attachment) save, and what `$file:<path>`
+   * arguments read. Default: a folder of this instance (`.polpo/tmp/connector-files/<agent>`).
+   */
+  files?: ConnectorFiles;
 }
 
 export interface ConnectorToolsResult {
@@ -473,8 +482,10 @@ export class ConnectorManager {
       this.setTargetStatus(target, "connected", { toolCount: tools.length });
       return tools;
     };
+    const extensions = connectorExtensions(target.connector).map((e) => e.tool);
+    const withExtensions = (tools: McpToolInfo[]) => extensions.length ? [...tools, ...extensions.filter((e) => !tools.some((t) => t.name === e.name))] : tools;
     try {
-      return await run();
+      return withExtensions(await run());
     } catch (err) {
       if (err instanceof ConnectorError) throw err;
       const connector = this.store.get(id)!;
@@ -485,7 +496,7 @@ export class ConnectorManager {
         throw this.recordFailure(target, failure);
       }
       await this.closeKey(target.key);
-      if (isSessionGone(err)) return run();
+      if (isSessionGone(err)) return withExtensions(await run());
       this.setTargetStatus(target, "error", { error: errorMessage(err) });
       throw new ConnectorError(errorMessage(err), "error");
     }
@@ -495,10 +506,20 @@ export class ConnectorManager {
    * Call a tool (the server's name, not the prefixed one). Returns the raw CallToolResult. A
    * per-identity connector needs `account` (the account's id, already resolved for the caller: see callAs).
    */
-  async callTool(id: string, toolName: string, args: Record<string, unknown>, signal?: AbortSignal, account?: string): Promise<Record<string, unknown>> {
+  async callTool(id: string, toolName: string, args: Record<string, unknown>, signal?: AbortSignal, account?: string, files?: ConnectorFiles): Promise<Record<string, unknown>> {
     const target = this.target(id, account);
     const { connector } = target;
     if (connector.toolPolicy?.[toolName] === "off") throw new ConnectorError(`The tool "${toolName}" is turned off for ${connector.name}`, "connected");
+    const extension = findExtension(connector, toolName);
+    if (extension) {
+      if (!connector.enabled) throw new ConnectorError(`Connector "${connector.name}" is disabled`, "disabled");
+      return extension.run(args, {
+        accessToken: (opts) => this.accessToken(id, { ...(account ? { account } : {}), ...(opts?.refresh ? { refresh: true } : {}) }),
+        files: files ?? this.localFiles(),
+        ...(signal ? { signal } : {}),
+      });
+    }
+    args = await expandFileArgs(args, files ?? this.localFiles());
     const timeout = this.timeoutFor(connector);
     const run = async () => {
       const connection = await this.connect(id, account);
@@ -529,14 +550,14 @@ export class ConnectorManager {
    * every call from the current configuration: an identity never reaches another identity's account,
    * whatever label it passes. No account: a clear error naming the connector.
    */
-  async callAs(id: string, identity: ConnectorIdentity, toolName: string, args: Record<string, unknown>, label?: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async callAs(id: string, identity: ConnectorIdentity, toolName: string, args: Record<string, unknown>, label?: unknown, signal?: AbortSignal, files?: ConnectorFiles): Promise<Record<string, unknown>> {
     const connector = this.store.get(id);
     if (!connector) throw new ConnectorError(`No connector "${id}"`, "error");
-    if (!isIdentityConnector(connector)) return this.callTool(id, toolName, args, signal);
+    if (!isIdentityConnector(connector)) return this.callTool(id, toolName, args, signal, undefined, files);
     if (label !== undefined && label !== null && typeof label !== "string") throw new ConnectorError("account must be the label of one of your accounts (a string)", "error");
     const resolved = resolveConnectorAccount(connector, identity, label as string | undefined);
     if (!resolved.ok) throw new ConnectorError(resolved.error, "needs_auth");
-    return this.callTool(id, toolName, args, signal, resolved.account.id);
+    return this.callTool(id, toolName, args, signal, resolved.account.id, files);
   }
 
   /**
@@ -612,6 +633,7 @@ export class ConnectorManager {
     const notes: string[] = [];
     // per-identity connectors: the caller's own accounts (an agent's, else the person's in the Polpo chat)
     const identity = callerConnectorIdentity(agent, caller.person);
+    const files = caller.files ?? this.localFiles(agent);
     const lists = await Promise.all(connectors.map(async (connector) => {
       let account: string | undefined;
       if (isIdentityConnector(connector)) {
@@ -645,8 +667,8 @@ export class ConnectorManager {
         if (policy === "off") continue;
         // TODO(connectors): "ask" should pause for the person's approval in chat; treated as "allow" until an approval hook exists.
         const bridged = isIdentityConnector(connector)
-          ? this.bridgeIdentityTool(connector, tool, identity)
-          : bridgeMcpTool(connector.id, connectorLabel(connector), tool, (name, args, signal) => this.callTool(connector.id, name, args, signal));
+          ? this.bridgeIdentityTool(connector, tool, identity, files)
+          : bridgeMcpTool(connector.id, connectorLabel(connector), tool, (name, args, signal) => this.callTool(connector.id, name, args, signal, undefined, files));
         if (agent !== undefined && !connectorToolSelected(connectorTools, connector.id, tool.name)) continue;
         if (agent !== undefined && !connectorToolAllowed(allowedTools, bridged.name)) continue;
         if (seen.has(bridged.name)) continue;
@@ -662,15 +684,69 @@ export class ConnectorManager {
    * (mcp__<connector>__<tool>), with an optional `account` argument (one of the caller's account
    * labels); the account is resolved on each call (callAs), never from the model's say-so alone.
    */
-  private bridgeIdentityTool(connector: ConnectorConfig, tool: McpToolInfo, identity: ConnectorIdentity): AgentTool<any> {
+  private bridgeIdentityTool(connector: ConnectorConfig, tool: McpToolInfo, identity: ConnectorIdentity, files?: ConnectorFiles): AgentTool<any> {
     const param = accountParamName(tool.inputSchema);
     const labels = [...connectorAccountsOf(connector, identity), ...(connector.scope?.kind === "identity" && connector.scope.fallback ? connectorAccountsOf(connector, ORG_CONNECTOR_IDENTITY) : [])]
       .map((a) => `"${a.label}"${a.default ? " (default)" : ""}${a.identity === ORG_CONNECTOR_IDENTITY ? " (shared)" : ""}`);
     const describeAccount = `Which of your ${connector.name} accounts to use: its label${labels.length ? ` (${labels.join(", ")})` : ""}. Omit for your default account.`;
     return bridgeMcpTool(connector.id, connectorLabel(connector), tool, (name, args, signal) => {
       const { [param]: label, ...rest } = args;
-      return this.callAs(connector.id, identity, name, rest, label, signal);
+      return this.callAs(connector.id, identity, name, rest, label, signal, files);
     }, { name: param, description: describeAccount });
+  }
+
+  /**
+   * The default files of a caller without its own (Polpo's chat, the API): a folder of this instance,
+   * `.polpo/tmp/connector-files/<agent>`. `$file:` reads only inside it.
+   */
+  localFiles(agent?: string): ConnectorFiles {
+    const dir = join(this.options.polpoDir, "tmp", "connector-files", (agent ?? "polpo").replace(/[^a-zA-Z0-9_-]/g, "_") || "polpo");
+    return {
+      async save(name, bytes) {
+        const folder = join(dir, randomBytes(4).toString("hex"));
+        await mkdir(folder, { recursive: true });
+        const path = join(folder, name);
+        await writeFile(path, bytes);
+        return path;
+      },
+      async read(path) {
+        const full = resolve(dir, path);
+        if (!isPathAllowed(full, [dir])) throw new Error(`"${path}" is outside the files this caller can pass (${dir})`);
+        const bytes = await readFile(full);
+        if (bytes.byteLength > MAX_CONNECTOR_FILE_BYTES) throw new Error(`${path} is over ${MAX_CONNECTOR_FILE_BYTES} bytes`);
+        return bytes;
+      },
+    };
+  }
+
+  /**
+   * A valid OAuth access token for a connector (an account of a per-identity one), for the calls
+   * Polpo makes itself with the connector's credentials (extensions): the stored one while it lasts,
+   * else refreshed (`refresh`: always). A refresh that fails marks the connector needs_reauth.
+   */
+  async accessToken(id: string, opts: { account?: string; refresh?: boolean } = {}): Promise<string> {
+    const target = this.target(id, opts.account);
+    const { connector } = target;
+    if (connector.auth.type !== "oauth" || !connector.transport.url) throw new ConnectorError(`${connector.name} does not use OAuth`, "error");
+    const provider = await new VaultOAuthProvider(connector, this.secrets, {
+      interactive: false, preregistered: await this.preregisteredClient(connector), service: target.service,
+    }).init();
+    const stored = await provider.tokens() as ({ access_token?: string; expires_in?: number; refresh_token?: string; obtained_at?: number }) | undefined;
+    if (!stored?.access_token) throw this.recordFailure(target, new ConnectorError("Not authorized yet: connect it (OAuth) first", "needs_auth"));
+    const expiresAt = stored.obtained_at && stored.expires_in ? stored.obtained_at + stored.expires_in * 1000 : undefined;
+    if (!opts.refresh && (expiresAt === undefined || expiresAt - 60_000 > Date.now())) return stored.access_token;
+    if (!stored.refresh_token) throw this.recordFailure(target, new ConnectorError("The authorization expired: reconnect it (OAuth)", "needs_reauth"));
+    try {
+      const url = await checkConnectorUrl(connector.transport.url, this.urlPolicy());
+      const scopes = connector.auth.oauth?.scopes;
+      const result = await auth(provider, { serverUrl: url, fetchFn: provider.fetch, ...(scopes?.length ? { scope: scopes.join(" ") } : {}) });
+      if (result !== "AUTHORIZED") throw this.unauthorized(connector, provider);
+    } catch (err) {
+      throw this.recordFailure(target, err instanceof ConnectorError ? err : this.oauthFailure(connector, err, provider) ?? new ConnectorError(errorMessage(err), "error"));
+    }
+    const fresh = (await provider.tokens())?.access_token;
+    if (!fresh) throw this.recordFailure(target, this.unauthorized(connector, provider));
+    return fresh;
   }
 
   // ── OAuth ──

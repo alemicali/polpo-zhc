@@ -32,6 +32,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-13-gmail-attachments",
+    date: "2026-12-13",
+    kind: "new",
+    title: "Gli agenti scaricano gli allegati Gmail e li passano ad altri connettori",
+    summary: "Il connettore Gmail ha un nuovo strumento, download_attachment: un agente salva l'allegato di una email e può passarlo, per esempio, alla stampante di casa.",
+    body: [
+      "- **download_attachment** (Gmail): dato l'id del messaggio e il nome del file, salva l'allegato tra i file dell'agente e ne restituisce il percorso. Usa l'accesso Google già collegato; nessuna nuova autorizzazione.",
+      "- **File verso un connettore**: dove uno strumento vuole il contenuto di un file in base64 (la stampante, un upload), l'agente scrive `$file:<percorso>` e Polpo manda il file al suo posto, solo dai file che l'agente può leggere.",
+      "- Lo strumento compare nella lista degli strumenti del connettore: si può spegnere o escludere per agente come gli altri.",
+    ].join("\n"),
+    highlight: true,
+  },
+  {
     id: "2026-12-11-3d-view-page",
     date: "2026-12-11",
     kind: "improved",
