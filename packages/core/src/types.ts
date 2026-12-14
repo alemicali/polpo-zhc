@@ -323,7 +323,24 @@ export interface Task {
  * it: today a trigger's delivery (POST /hooks/{id}) through one of the trigger's actions. Optional
  * everywhere: work started by a person has none.
  */
-export interface WorkOrigin {
+/** What started a task or mission when not a person: a trigger's delivery or an agent endpoint's run. */
+export type WorkOrigin = TriggerWorkOrigin | EndpointWorkOrigin;
+
+/** Work an agent endpoint's run started (POST /a/{id}/runs, task mode): see docs/agent-endpoints.md. */
+export interface EndpointWorkOrigin {
+  kind: "endpoint";
+  endpointId: string;
+  runId: string;
+  /** The endpoint's name when the run started (for lists; the id is what links). */
+  endpointName?: string;
+  /** The endpoint key (customer) the call came with: its id, never the secret. */
+  keyId?: string;
+  /** The caller's user (the app's own id for its user), when given. */
+  user?: string;
+  depth?: number;
+}
+
+export interface TriggerWorkOrigin {
   kind: "trigger";
   triggerId: string;
   deliveryId: string;

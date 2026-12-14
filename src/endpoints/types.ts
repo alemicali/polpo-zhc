@@ -1,0 +1,255 @@
+/**
+ * Agent endpoints: a public API for one agent (docs/agent-endpoints.md).
+ *
+ * An app's backend (or its users' browsers, with a short-lived user token) calls
+ * `POST /a/{id}/runs`; the endpoint runs its agent in a **user context** — the run sees only that
+ * user's conversation, memory and files, never the instance's — either as one chat **turn**
+ * (answered in the same request, streamed) or as a Polpo **task** on a fresh remote machine
+ * (answered with a run to watch). Runs are watched reactively: `GET /a/{id}/runs/{run}/watch` is
+ * a snapshot followed by versioned JSON Patch operations.
+ */
+
+/** How an endpoint runs its agent: one chat turn, or a task on a fresh remote machine. */
+export type EndpointMode = "turn" | "task";
+export const ENDPOINT_MODES: readonly EndpointMode[] = ["turn", "task"];
+
+export type EndpointRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export const TERMINAL_RUN_STATUSES: readonly EndpointRunStatus[] = ["completed", "failed", "cancelled"];
+export const isTerminalRunStatus = (s: EndpointRunStatus): boolean => TERMINAL_RUN_STATUSES.includes(s);
+
+export const ENDPOINT_LIMITS = {
+  /** Turn mode: how long POST /runs waits for the answer before replying 202 (seconds). */
+  defaultSyncTimeoutSeconds: 60,
+  maxSyncTimeoutSeconds: 300,
+  /** Turn mode: tool-loop steps. */
+  defaultMaxSteps: 10,
+  maxMaxSteps: 50,
+  /** Per key (customer), and per user of a key. */
+  defaultRateLimitPerMinute: 60,
+  maxRateLimitPerMinute: 6000,
+  defaultUserRateLimitPerMinute: 20,
+  /** Runs not yet ended, per user. */
+  defaultMaxActiveRunsPerUser: 3,
+  maxMaxActiveRunsPerUser: 50,
+  /** The request body of POST /runs. */
+  defaultMaxInputBytes: 64 * 1024,
+  maxMaxInputBytes: 1024 * 1024,
+  /** Runs kept per endpoint (newest first). */
+  defaultRunRetention: 2000,
+  maxRunRetention: 50_000,
+  /** Task mode: the task's time limit. */
+  defaultTaskTimeoutMinutes: 30,
+  maxTaskTimeoutMinutes: 24 * 60,
+  /** User tokens. */
+  defaultTokenTtlSeconds: 15 * 60,
+  maxTokenTtlSeconds: 24 * 60 * 60,
+  /** Key rotation: how long the previous secret keeps working. */
+  defaultOverlapSeconds: 24 * 60 * 60,
+  maxOverlapSeconds: 7 * 24 * 60 * 60,
+  /** What a run keeps (the live state stays small enough to watch). */
+  maxTextChars: 100_000,
+  maxSteps: 200,
+  maxStoredInputBytes: 64 * 1024,
+  maxKeys: 200,
+  maxAllowedOrigins: 20,
+  maxInstructionsChars: 20_000,
+  /** Output schema: how many times the agent is asked again for an answer that does not match. */
+  outputRepairs: 1,
+} as const;
+
+/** The app's id for its user, and a conversation id: what reaches paths, scopes and logs. */
+export const USER_ID_PATTERN = /^[A-Za-z0-9._:@+-]{1,200}$/;
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,120}$/;
+/** Runs without a user (a backend that has none): one shared "user". */
+export const ANONYMOUS_USER = "_";
+export const DEFAULT_SESSION = "default";
+
+export interface EndpointBudget {
+  /** USD per UTC day; absent: no cap. */
+  dailyUsd?: number;
+  /** USD per UTC month; absent: no cap. */
+  monthlyUsd?: number;
+}
+
+/** An app (customer) that may call the endpoint. The secret is shown once; only its hash is kept. */
+export interface EndpointKey {
+  id: string;
+  name: string;
+  /** SHA-256 of the secret (hex). */
+  hash: string;
+  /** "pak_Ab12…": enough to recognise it. */
+  hint: string;
+  /** After a rotation: the previous secret works until previousUntil. */
+  previousHash?: string;
+  previousUntil?: string;
+  budget?: EndpointBudget;
+  createdAt: string;
+  createdBy?: string;
+  lastUsedAt?: string;
+  revokedAt?: string;
+}
+
+export interface EndpointTaskOptions {
+  /** The provider of the fresh machine every task run gets (one VM per run: users never share files). */
+  provider: "daytona" | "e2b";
+  /** The task's reasoning effort over the agent's. */
+  effort?: "low" | "medium" | "high" | "xhigh";
+  timeoutMinutes: number;
+}
+
+export interface EndpointLimits {
+  syncTimeoutSeconds: number;
+  maxSteps: number;
+  rateLimitPerMinute: number;
+  userRateLimitPerMinute: number;
+  maxActiveRunsPerUser: number;
+  maxInputBytes: number;
+  runRetention: number;
+}
+
+export interface AgentEndpoint {
+  /** Slug with a random suffix: not guessable. */
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  /** The agent that answers. */
+  agent: string;
+  /** A published version of it (absent: its production version at each run). */
+  agentVersion?: string;
+  mode: EndpointMode;
+  /** What the agent is told for this endpoint, before the caller's data. */
+  instructions?: string;
+  /** JSON Schema the caller's `input` must match (400 otherwise). */
+  inputSchema?: Record<string, unknown>;
+  /** JSON Schema the agent's answer must match: the run's `output` is that JSON. */
+  outputSchema?: Record<string, unknown>;
+  /**
+   * Turn mode: the tools the agent may use for a user (names, "prefix*"), only among the ones that
+   * are safe in a user context (USER_CONTEXT_TOOLS) and connectors' tools (mcp__<id>__*). [] = none.
+   */
+  tools: string[];
+  /** Task mode: the connectors the task may use (they only narrow what the agent has). */
+  connectors?: string[];
+  task?: EndpointTaskOptions;
+  limits: EndpointLimits;
+  /** Browser origins allowed to call with a user token (CORS). Empty: none (server to server only). */
+  allowedOrigins: string[];
+  keys: EndpointKey[];
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+
+/** What an endpoint shows: never a key's hash. */
+export type EndpointKeyView = Omit<EndpointKey, "hash" | "previousHash"> & { status: "active" | "revoked" };
+export type AgentEndpointView = Omit<AgentEndpoint, "keys"> & {
+  keys: EndpointKeyView[];
+  /** POST <url>/runs. */
+  url: string;
+  stats: EndpointStats;
+};
+
+export interface EndpointStats {
+  runs: number;
+  active: number;
+  users: number;
+  todayUsd: number;
+  monthUsd: number;
+  lastRunAt?: string;
+}
+
+export interface EndpointRunStep {
+  at: string;
+  kind: "tool" | "status" | "note" | "file";
+  label: string;
+  state?: "running" | "done" | "error";
+  /** Tool call id (turn mode): its "running" step becomes "done" / "error". */
+  ref?: string;
+}
+
+export interface EndpointRunFile {
+  id: string;
+  name: string;
+  mimeType?: string;
+  size?: number;
+}
+
+/**
+ * One call. Its live state is what watchers see: every change bumps `version`.
+ * `text` is the agent's reply so far (turn mode: streamed); `output` the JSON answer when the
+ * endpoint has an output schema.
+ */
+export interface EndpointRun {
+  id: string;
+  endpointId: string;
+  keyId: string;
+  user: string;
+  session: string;
+  mode: EndpointMode;
+  status: EndpointRunStatus;
+  input: unknown;
+  /** The stored input was cut (over ENDPOINT_LIMITS.maxStoredInputBytes). */
+  inputTruncated?: boolean;
+  text: string;
+  output?: unknown;
+  /** Why the answer did not match the output schema (the run failed, `text` has the answer). */
+  outputErrors?: string[];
+  error?: string;
+  steps: EndpointRunStep[];
+  files: EndpointRunFile[];
+  taskId?: string;
+  chatSessionId?: string;
+  agentVersion?: string;
+  costUsd?: number;
+  idempotencyKey?: string;
+  version: number;
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  /** Dashboard test runs (no key). */
+  test?: boolean;
+}
+
+export type EndpointRunSummary = Omit<EndpointRun, "input" | "text" | "output" | "steps" | "files"> & {
+  /** The first characters of the reply. */
+  preview?: string;
+  files: number;
+};
+
+export interface EndpointRunPage {
+  runs: EndpointRunSummary[];
+  nextCursor?: string;
+  hasMore: boolean;
+}
+
+/** A conversation of a user (a chat session in user context). */
+export interface EndpointSession {
+  keyId: string;
+  user: string;
+  session: string;
+  chatSessionId?: string;
+  runs: number;
+  costUsd: number;
+  createdAt: string;
+  lastRunAt: string;
+}
+
+export interface EndpointUserSummary {
+  keyId: string;
+  user: string;
+  sessions: number;
+  runs: number;
+  costUsd: number;
+  lastRunAt: string;
+}
+
+/**
+ * Tools an agent may use for a user (turn mode): they reach nothing of the instance. Memory tools
+ * write the user's memory there; files, shell, browser, messaging, other agents and the vault are
+ * not here (task mode runs them on a machine of the run's own).
+ */
+export const USER_CONTEXT_TOOLS: readonly string[] = [
+  "memory_get", "memory_save", "memory_append", "memory_update",
+  "http_fetch", "search_web", "search_find_similar",
+];

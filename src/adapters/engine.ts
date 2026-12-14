@@ -397,6 +397,18 @@ export function globalSkillPoolReadable(cwd: string, polpoDir: string, agent: Ag
   return skills.some((s) => s.dir && (s.dir === pool || s.dir.startsWith(pool + sep))) ? pool : undefined;
 }
 
+/**
+ * The prompt of a turn for a user of an app (an agent endpoint): who the agent is, its rules and
+ * skills, nothing about this machine (tools, folders, mailboxes, computers).
+ */
+export function buildUserContextPrompt(agent: AgentConfig, cwd: string, polpoDir?: string): string {
+  // the skills' instructions only: no folder paths or bundled files (a user's turn has no file tools,
+  // and this machine's paths are not for an app's users)
+  const skills = (polpoDir ? loadAgentSkills(cwd, polpoDir, agent.name, agent.skills) : [])
+    .map((skill) => ({ ...skill, dir: undefined, files: undefined, filesTruncated: undefined }) as typeof skill);
+  return buildAgentSystemPrompt(agent, { skills });
+}
+
 export function buildSystemPrompt(agent: AgentConfig, cwd: string, polpoDir?: string, outputDir?: string, allowedPaths?: string[], mailboxes?: MailboxPromptInfo[]): string {
   // Load skills (sync, Node.js filesystem)
   const skills = polpoDir

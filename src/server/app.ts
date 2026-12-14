@@ -8,7 +8,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
 import { streamSimpleWithAuth, completeSimpleWithAuth, resolveSummaryModel } from "../llm/pi-client.js";
 import { validateToolArguments } from "@earendil-works/pi-ai";
-import { buildSystemPrompt, sandboxPromptNote } from "../adapters/engine.js";
+import { buildSystemPrompt, buildUserContextPrompt, sandboxPromptNote } from "../adapters/engine.js";
 import { NodeFileSystem } from "../adapters/node-filesystem.js";
 import type { Orchestrator } from "../core/orchestrator.js";
 import type { SSEBridge } from "./sse-bridge.js";
@@ -132,6 +132,9 @@ import {
 } from "../mcp/runtime.js";
 import { triggerServiceFor, TRIGGER_PUBLIC_PATH } from "../triggers/service.js";
 import { triggerAdminRoutes, triggerInboundRoutes } from "./routes/triggers.js";
+import { ENDPOINT_PUBLIC_PATH, endpointAdminRoutes, endpointPublicRoutes } from "./routes/endpoints.js";
+import { endpointServiceFor, type EndpointRunner } from "../endpoints/service.js";
+import { createEndpointHost } from "./endpoint-host.js";
 import { createTriggerActionHost } from "./trigger-action-host.js";
 import type { TriggerActionHost } from "../triggers/actions.js";
 import { isMcpToolName, toolResultText } from "../mcp/tools.js";
@@ -392,6 +395,43 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   };
   app.route(TRIGGER_PUBLIC_PATH, triggerInboundRoutes({ service: triggerService }));
 
+  // Agent endpoints: /a/:id/…, public (outside /api and the auth gate), authenticated by the
+  // endpoint's keys (pak_…) or the user tokens they mint (put_…). A public API for one agent that
+  // runs in its users' context (docs/agent-endpoints.md). Behind Tailscale Funnel publish /<instance>/a/.
+  let endpointHost: EndpointRunner | undefined;
+  const sessionCostOf = async (sessionId: string) => {
+    const store = databaseStoresFor(activePolpoDir())?.tokenUsageStore ?? new FileTokenUsageStore(activePolpoDir());
+    return (await store.list("30d")).filter((r) => r.sessionId === sessionId).reduce((sum, r) => sum + (r.cost || 0), 0);
+  };
+  const endpointService = () => {
+    if (!orchestrator?.isInitialized) return undefined;
+    const polpoDir = orchestrator.getPolpoDir();
+    return endpointServiceFor(polpoDir, {
+      polpoDir: () => polpoDir,
+      vault: () => orchestrator.getVaultStore?.(),
+      publicBase: () => knownPublicOrigin(),
+      runner: () => {
+        if (!orchestrator?.isInitialized) return undefined;
+        endpointHost ??= createEndpointHost({
+          orchestrator,
+          completions: completionApp,
+          app: { request: (input, init) => app.request(input, init) },
+          apiKey: () => opts?.apiKeys?.[0],
+          sessionCost: sessionCostOf,
+        });
+        return endpointHost;
+      },
+      emit: (kind, payload) => orchestrator.emit(kind === "changed" ? "endpoint:changed" : "endpoint:run", payload as never),
+      log: (level, message) => orchestrator.emit("log", { level, message }),
+    });
+  };
+  const endpointRouteDeps = {
+    service: endpointService,
+    messages: async (chatSessionId: string) => ((await orchestrator?.getSessionStore()?.getMessages(chatSessionId)) ?? [])
+      .map((m) => ({ id: m.id, role: m.role, content: m.content, ts: m.ts })),
+  };
+  app.route(ENDPOINT_PUBLIC_PATH, endpointPublicRoutes(endpointRouteDeps));
+
   // Config status + initialize — always available so setup wizard works
   if (opts?.workDir) {
     app.route("/api/v1/config", publicConfigRoutes(orchestrator, opts.workDir, opts.onInitialize));
@@ -578,7 +618,9 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const { drivePrompt } = await import("../core/drive.js");
       return drivePrompt(agentConfig, drive.getSelf(agentConfig.name), await drive.intentions(agentConfig.name), drive.listPlan(agentConfig.name));
     },
-    buildAgentPrompt: async (agentConfig: any) => {
+    buildAgentPrompt: async (agentConfig: any, promptOpts?: { userContext?: boolean }) => {
+      // a user's turn (agent endpoint): who the agent is, nothing of this instance (mailboxes, computers, connectors)
+      if (promptOpts?.userContext) return buildUserContextPrompt(agentConfig, o.getAgentWorkDir(), o.getPolpoDir());
       // Pull the agent's mailboxes from vault so the prompt enumerates
       // them (drives the `account` selector in email_* tools). Failures
       // here degrade gracefully: prompt is rendered without the section.
@@ -612,10 +654,46 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
           remote ? { outputDir: o.chatOutputDir(agentConfig.name) } : {})
         + connectorsNote + browserNote;
     },
-    resolveAgentTools: async (agentConfig: any, context?: { sessionId: () => string | undefined; origin?: import("@polpo-ai/core").ConversationCheckTarget; chain?: string[] }) => {
+    resolveAgentTools: async (agentConfig: any, context?: { sessionId: () => string | undefined; origin?: import("@polpo-ai/core").ConversationCheckTarget; chain?: string[]; memoryScope?: string }) => {
       // a suite role's turn (judge, simulated user, generator, reviewer): text only, no tools
       const role = currentSuiteCase()?.role;
       if (role) return { tools: [], executor: async (name: string) => `Error: ${name} is not available: this turn plays a test suite's ${role}, without tools.`, isInteractive: () => false };
+      // a turn for an app's user (agent endpoint): only the user-safe tools are even built — the
+      // user's memory, public-internet http_fetch, web search, the agent's connectors (the endpoint's
+      // allowlist narrows them further). No files, shell, browser, vault, messaging, drive, other agents.
+      if (context?.memoryScope) {
+        const { createMemoryTools } = await import("../tools/memory-tools.js");
+        const { createPublicHttpFetchTool } = await import("../tools/http-tools.js");
+        const { createSearchTools } = await import("../tools/search-tools.js");
+        const { loadAgentVaultEntries, resolveAgentVault } = await import("../vault/index.js");
+        const userTools: any[] = [];
+        const memoryStore = o.getMemoryStore();
+        if (memoryStore) userTools.push(...createMemoryTools(memoryStore, agentConfig.name, context.memoryScope));
+        userTools.push(createPublicHttpFetchTool());
+        // the agent's search key is used, never shown
+        const searchVault = resolveAgentVault(await loadAgentVaultEntries(o.getVaultStore(), agentConfig.name));
+        userTools.push(...createSearchTools(searchVault, ["search_web", "search_find_similar"]));
+        try {
+          const { tools: connectorTools } = await connectorManagerFor(o).toolsFor(agentConfig.name, agentConfig.allowedTools, agentConfig.connectorTools);
+          const taken = new Set(userTools.map((t) => t.name));
+          userTools.push(...connectorTools.filter((t: any) => !taken.has(t.name)));
+        } catch (err) {
+          console.warn(`[connectors] ${agentConfig.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        const byName = new Map(userTools.map((t) => [t.name, t]));
+        const { nanoid } = await import("nanoid");
+        const userExecutor = async (name: string, args: Record<string, unknown>): Promise<string> => {
+          const tool = byName.get(name);
+          if (!tool) return `Error: the tool "${name}" is not available.`;
+          try {
+            const result = await tool.execute(nanoid(), args as any);
+            return isMcpToolName(name) ? toolResultText(result) : result.content.map((c: any) => c.text ?? "").join("");
+          } catch (err: any) {
+            return `Error: ${err?.message ?? String(err)}`;
+          }
+        };
+        return { tools: userTools, executor: userExecutor, isInteractive: () => false };
+      }
       const { createAllTools } = await import("../tools/system-tools.js");
       const { createMemoryTools } = await import("../tools/memory-tools.js");
       const { createDataAgentTools } = await import("../tools/data-tools.js");
@@ -721,7 +799,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         ...(chatComputer && isRemoteComputer(chatComputer) ? { browserDesktop: { size: computerDesktopSize(chatComputer), label: agentConfig.identity?.displayName?.trim() || agentConfig.name } } : {}),
       });
       const memoryStore = o.getMemoryStore();
-      if (memoryStore) tools.push(...createMemoryTools(memoryStore, agentConfig.name));
+      // a user's turn (agent endpoint): the memory tools read and write that user's memory
+      if (memoryStore) tools.push(...createMemoryTools(memoryStore, agentConfig.name, context?.memoryScope));
       tools.push(...createDataAgentTools(polpoDir, agentConfig.name, agentConfig.allowedTools, o.getVaultStore(), (event) => {
         if (event.type === "source") {
           const { type: _type, ...payload } = event;
@@ -2486,6 +2565,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   authed.route("/computer-webhooks", computerWebhookAdminRoutes({ webhooks: computerWebhooks }));
   // Triggers: definitions, secrets (rotation, the HMAC secret in the vault), deliveries, test tools (no actions yet)
   authed.route("/triggers", triggerAdminRoutes({ service: triggerService }));
+  authed.route("/endpoints", endpointAdminRoutes(endpointRouteDeps));
   // WhatsApp Business channels: status, secrets (vault, write-only), events, contacts, sends, templates, approvals
   authed.route("/whatsapp-business", waBusinessAdminRoutes({ service: waBusiness }));
   // Slack channels (Socket Mode inbound): status, tokens (vault, write-only), test

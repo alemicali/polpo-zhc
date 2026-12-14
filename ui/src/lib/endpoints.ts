@@ -1,0 +1,203 @@
+/**
+ * Agent endpoints in the dashboard: run status tones, the curl examples, which tools are safe for
+ * a user, and the form ⇄ AgentEndpointInput conversion the create dialog and Settings share.
+ */
+import type { AgentEndpoint, AgentEndpointInput, EndpointLimits, EndpointMode, EndpointRunStatus, EndpointTaskOptions } from "@polpo-ai/react";
+
+export const RUN_STATUSES: EndpointRunStatus[] = ["queued", "running", "completed", "failed", "cancelled"];
+
+export const RUN_STATUS_LABEL: Record<EndpointRunStatus, string> = {
+  queued: "Queued", running: "Running", completed: "Completed", failed: "Failed", cancelled: "Cancelled",
+};
+
+/** Badge classes per status (tokens only). */
+export const RUN_STATUS_CLASS: Record<EndpointRunStatus, string> = {
+  queued: "border-border bg-muted/40 text-muted-foreground",
+  running: "border-info/30 bg-info/10 text-info",
+  completed: "border-success/30 bg-success/10 text-success",
+  failed: "border-destructive/30 bg-destructive/10 text-destructive",
+  cancelled: "border-warning/30 bg-warning/10 text-warning",
+};
+
+export const isRunEnded = (s: EndpointRunStatus | undefined) => s === "completed" || s === "failed" || s === "cancelled";
+
+export const MODES: Array<{ id: EndpointMode; label: string; hint: string; available: boolean }> = [
+  { id: "turn", label: "Turn", hint: "One chat turn in the user's context (their memory, only the listed tools), answered in the request and streamed.", available: true },
+  { id: "task", label: "Task — coming soon", hint: "A Polpo task on a fresh remote machine per run.", available: false },
+];
+
+/** Why task mode cannot be picked (the server refuses it: 400 on create / change, 503 task_mode_unavailable on runs). */
+export const TASK_MODE_REASON = "Not available yet: a task would reach the agent's own memory, vault and tools, so it needs an isolation profile for app users first.";
+
+/**
+ * The built-in tools an agent may use for a user (turn mode): exactly these, no patterns. Besides
+ * them, one named connector's tools (mcp__<id>__<tool> or mcp__<id>__*); never every connector.
+ * Mirrors isUserContextTool in src/endpoints/service.ts.
+ */
+export const USER_TOOLS: Array<{ id: string; label: string }> = [
+  { id: "memory_get", label: "Read the user's memory" },
+  { id: "memory_save", label: "Save to the user's memory" },
+  { id: "memory_append", label: "Append to the user's memory" },
+  { id: "memory_update", label: "Update the user's memory" },
+  { id: "http_fetch", label: "HTTP requests (public internet only)" },
+  { id: "search_web", label: "Web search" },
+  { id: "search_find_similar", label: "Find similar pages" },
+];
+
+/** One named connector's tools: mcp__<id>__<tool> or mcp__<id>__* (not mcp__*: every connector). */
+export const CONNECTOR_TOOL = /^mcp__[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)*__(?:\*|[A-Za-z0-9][A-Za-z0-9_.-]*)$/;
+
+export const USER_TOOLS_HINT = "memory_get, memory_save, memory_append, memory_update, http_fetch, search_web, search_find_similar, or one connector's tools (mcp__<connector>__<tool> or mcp__<connector>__*)";
+
+/** A tool name an endpoint may give its agent in a user context. */
+export function isUserSafeTool(name: string): boolean {
+  if (name.startsWith("mcp__")) return CONNECTOR_TOOL.test(name);
+  return USER_TOOLS.some((t) => t.id === name);
+}
+
+const WHOLE_CONNECTOR = /^mcp__.+__\*$/;
+
+export const connectorTools = (connectorId: string) => `mcp__${connectorId}__*`;
+
+/** A shell-quoted single-quoted string. */
+const sq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
+/** A curl that starts a run with a server key (and, turn mode, waits for the answer). */
+export function curlRunExample(e: Pick<AgentEndpoint, "url" | "mode" | "inputSchema">): string {
+  const body = e.inputSchema ? { input: {}, user: "user-123" } : { message: "Hello!", user: "user-123" };
+  return [
+    `curl -X POST ${sq(`${e.url}/runs`)}`,
+    "  -H 'Authorization: Bearer <pak_ key>'",
+    "  -H 'content-type: application/json'",
+    `  -d ${sq(JSON.stringify(body))}`,
+  ].join(" \\\n");
+}
+
+/** A curl that mints a short-lived user token for a browser (server keys only). */
+export function curlTokenExample(e: Pick<AgentEndpoint, "url">): string {
+  return [
+    `curl -X POST ${sq(`${e.url}/tokens`)}`,
+    "  -H 'Authorization: Bearer <pak_ key>'",
+    "  -H 'content-type: application/json'",
+    `  -d ${sq(JSON.stringify({ user: "user-123", ttlSeconds: 900 }))}`,
+  ].join(" \\\n");
+}
+
+export const usd = (n: number | undefined) => (n === undefined ? "—" : n < 0.01 && n > 0 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
+
+export const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—");
+
+export const ago = (iso?: string) => {
+  if (!iso) return "no runs yet";
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  return s < 60 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
+};
+
+// ── The form ──
+
+export const LIMIT_FIELDS: Array<{ key: keyof EndpointLimits; label: string; hint: string }> = [
+  { key: "syncTimeoutSeconds", label: "Wait for the answer (s)", hint: "Turn mode: then the request answers 202 with the run to watch (max 300)" },
+  { key: "maxSteps", label: "Tool steps", hint: "Turn mode: tool-loop steps per run (max 50)" },
+  { key: "rateLimitPerMinute", label: "Runs per minute, per key", hint: "Each app (key)" },
+  { key: "userRateLimitPerMinute", label: "Runs per minute, per user", hint: "Each user of an app" },
+  { key: "maxActiveRunsPerUser", label: "Active runs per user", hint: "Runs not yet ended (max 50)" },
+  { key: "maxInputBytes", label: "Max request body (bytes)", hint: "POST /runs (max 1 MB)" },
+  { key: "runRetention", label: "Runs kept", hint: "Newest first" },
+];
+
+export interface EndpointFormState {
+  name: string;
+  description: string;
+  agent: string;
+  /** "" = the agent's production version at each run. */
+  agentVersion: string;
+  mode: EndpointMode;
+  instructions: string;
+  inputSchema: string;
+  outputSchema: string;
+  tools: string[];
+  /** Extra tool patterns, one per line. */
+  extraTools: string;
+  connectors: string[];
+  provider: EndpointTaskOptions["provider"];
+  effort: "" | NonNullable<EndpointTaskOptions["effort"]>;
+  timeoutMinutes: string;
+  limits: Partial<Record<keyof EndpointLimits, string>>;
+  allowedOrigins: string;
+}
+
+const pretty = (v: unknown) => (v === undefined ? "" : JSON.stringify(v, null, 2));
+
+export function formOf(e?: AgentEndpoint): EndpointFormState {
+  const known = new Set(USER_TOOLS.map((t) => t.id));
+  return {
+    name: e?.name ?? "",
+    description: e?.description ?? "",
+    agent: e?.agent ?? "",
+    agentVersion: e?.agentVersion ?? "",
+    mode: e?.mode ?? "turn",
+    instructions: e?.instructions ?? "",
+    inputSchema: pretty(e?.inputSchema),
+    outputSchema: pretty(e?.outputSchema),
+    // the checkboxes: the built-in tools and whole connectors (mcp__<id>__*); single connector tools go in "Other tools"
+    tools: (e?.tools ?? []).filter((t) => known.has(t) || WHOLE_CONNECTOR.test(t)),
+    extraTools: (e?.tools ?? []).filter((t) => !known.has(t) && !WHOLE_CONNECTOR.test(t)).join("\n"),
+    connectors: e?.connectors ?? [],
+    provider: e?.task?.provider ?? "daytona",
+    effort: e?.task?.effort ?? "",
+    timeoutMinutes: e?.task?.timeoutMinutes ? String(e.task.timeoutMinutes) : "",
+    limits: Object.fromEntries(LIMIT_FIELDS.map((f) => [f.key, e?.limits?.[f.key] !== undefined ? String(e.limits[f.key]) : ""])),
+    allowedOrigins: (e?.allowedOrigins ?? []).join("\n"),
+  };
+}
+
+const lines = (s: string) => s.split(/\n|,/).map((x) => x.trim()).filter(Boolean);
+
+function schemaOf(text: string, what: string, errors: string[]): Record<string, unknown> | null {
+  if (!text.trim()) return null;
+  try {
+    const v = JSON.parse(text) as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) { errors.push(`${what}: a JSON object`); return null; }
+    return v as Record<string, unknown>;
+  } catch (err) {
+    errors.push(`${what}: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+/** The input for create / change, or what is wrong with the form. */
+export function inputOf(f: EndpointFormState): { input: AgentEndpointInput & { name: string; agent: string }; errors: string[] } {
+  const errors: string[] = [];
+  if (!f.name.trim()) errors.push("Name: required");
+  if (!f.agent) errors.push("Agent: pick one");
+  const inputSchema = schemaOf(f.inputSchema, "Input schema", errors);
+  const outputSchema = schemaOf(f.outputSchema, "Output schema", errors);
+  const extra = lines(f.extraTools);
+  for (const t of extra) if (!isUserSafeTool(t)) errors.push(`Tool "${t}": not available to an app's users (allowed: ${USER_TOOLS_HINT})`);
+  const origins = lines(f.allowedOrigins);
+  for (const o of origins) if (!/^https?:\/\/[^/\s]+$/.test(o)) errors.push(`Origin "${o}": scheme and host only (https://app.example.com)`);
+  const limits: Partial<EndpointLimits> = {};
+  for (const { key, label } of LIMIT_FIELDS) {
+    const raw = f.limits[key]?.trim();
+    if (!raw) continue;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1) errors.push(`${label}: a whole number from 1`);
+    else limits[key] = n;
+  }
+  // task mode is off on the server: an endpoint that already is "task" keeps its mode and task
+  // settings untouched (sending mode "task" is refused); every other change still saves
+  const task = f.mode === "task";
+  const input: AgentEndpointInput & { name: string; agent: string } = {
+    name: f.name.trim(),
+    description: f.description.trim() ? f.description.trim() : null,
+    agent: f.agent,
+    agentVersion: f.agentVersion || null,
+    ...(task ? {} : { mode: f.mode, tools: [...new Set([...f.tools, ...extra])], connectors: null, task: null }),
+    instructions: f.instructions.trim() ? f.instructions : null,
+    inputSchema,
+    outputSchema,
+    limits,
+    allowedOrigins: origins,
+  };
+  return { input, errors };
+}

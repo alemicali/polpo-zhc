@@ -32,6 +32,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-14-agent-endpoints",
+    date: "2026-12-14",
+    kind: "new",
+    title: "Endpoint degli agenti: un'API pubblica per un agente, nel contesto di ogni utente",
+    summary: "Un'app chiama POST /a/{id}/runs e l'agente risponde a quel suo utente con la sua memoria e la sua conversazione: niente dell'istanza, niente degli altri utenti.",
+    body: [
+      "- Ogni app ha la sua chiave (pak_…), mostrata una volta, con budget giornaliero e mensile; i token brevi per utente (put_…) servono a browser e telefoni.",
+      "- L'agente vede solo la memoria e la conversazione di quell'utente e solo gli strumenti scelti: memoria, ricerca web, http_fetch verso internet pubblico, i connettori indicati.",
+      "- I run si seguono dal vivo (prima lo stato completo, poi solo le modifiche), con schemi JSON per input e output e la cancellazione di un utente (GDPR).",
+      "- La modalità task arriverà con un profilo di isolamento suo: per ora c'è il turno di chat.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli endpoint", to: "/endpoints" },
+  },
+  {
     id: "2026-12-13-task-host-remote-agent",
     date: "2026-12-13",
     kind: "fixed",

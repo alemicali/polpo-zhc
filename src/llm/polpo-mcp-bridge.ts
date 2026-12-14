@@ -32,6 +32,7 @@ import { registerRoomTools } from "../server/mcp-server/rooms.js";
 import { registerChatTools } from "../server/mcp-server/chat.js";
 import { registerAutomationTools } from "../server/mcp-server/automation.js";
 import { registerTriggerTools } from "../server/mcp-server/triggers.js";
+import { registerEndpointTools } from "../server/mcp-server/endpoints.js";
 import { registerDecisionTools } from "../server/mcp-server/decisions.js";
 import { registerMediaTools } from "../server/mcp-server/media.js";
 import { registerBackupTools } from "../server/mcp-server/backup.js";
@@ -248,6 +249,23 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_trigger_test", name: "trigger_test", group: "triggers" },
   { mcp: "polpo_trigger_run_actions", name: "trigger_run_actions", group: "triggers" },
   { mcp: "polpo_trigger_auth", name: "trigger_auth", group: "triggers" },
+  // Agent endpoints: a public API for one agent (turn / task mode, in a user context), keys and user tokens, runs, users and their erasure
+  { mcp: "polpo_endpoints_list", name: "endpoints_list", group: "endpoints" },
+  { mcp: "polpo_endpoint_get", name: "endpoint_get", group: "endpoints" },
+  { mcp: "polpo_endpoint_create", name: "endpoint_create", group: "endpoints" },
+  { mcp: "polpo_endpoint_update", name: "endpoint_update", group: "endpoints" },
+  { mcp: "polpo_endpoint_delete", name: "endpoint_delete", group: "endpoints" },
+  { mcp: "polpo_endpoint_key_create", name: "endpoint_key_create", group: "endpoints" },
+  { mcp: "polpo_endpoint_key_update", name: "endpoint_key_update", group: "endpoints" },
+  { mcp: "polpo_endpoint_key_rotate", name: "endpoint_key_rotate", group: "endpoints" },
+  { mcp: "polpo_endpoint_key_revoke", name: "endpoint_key_revoke", group: "endpoints" },
+  { mcp: "polpo_endpoint_tokens_revoke", name: "endpoint_tokens_revoke", group: "endpoints" },
+  { mcp: "polpo_endpoint_runs", name: "endpoint_runs", group: "endpoints" },
+  { mcp: "polpo_endpoint_run_get", name: "endpoint_run_get", group: "endpoints" },
+  { mcp: "polpo_endpoint_run_cancel", name: "endpoint_run_cancel", group: "endpoints" },
+  { mcp: "polpo_endpoint_test", name: "endpoint_test", group: "endpoints" },
+  { mcp: "polpo_endpoint_users", name: "endpoint_users", group: "endpoints" },
+  { mcp: "polpo_endpoint_user_erase", name: "endpoint_user_erase", group: "endpoints" },
   // Decisions: typed judgments with probabilities from the decision model (decide), the log, mission nodes waiting for a person
   { mcp: "polpo_decide", name: "decide", group: "decisions" },
   { mcp: "polpo_decisions", name: "decisions", group: "decisions" },
@@ -382,6 +400,8 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_benchmark_show: "benchmark_get",
   // the trigger card (an MCP App): trigger_get and trigger_deliveries have the same
   polpo_trigger_show: "trigger_get",
+  // the endpoint card (an MCP App): endpoint_get and endpoint_runs have the same (URL, keys, stats, last runs)
+  polpo_endpoint_show: "endpoint_get",
   // the computer image card (an MCP App): computer_images_list and computer_image_get have the same (layers, versions, builds)
   polpo_computer_image_show: "computer_image_get",
   // the decision card (an MCP App): decide and decisions answer with the same (answers, probabilities)
@@ -554,7 +574,7 @@ function capture(): Map<string, Captured> {
   };
   for (const register of [
     registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerUsageTools, registerComputerTools, registerComputerOperatorTools, registerComputerImageTools, registerConfigTools,
-    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerDecisionTools, registerMediaTools, registerBackupTools, registerCostTools, registerExternalWorkTools,
+    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerEndpointTools, registerDecisionTools, registerMediaTools, registerBackupTools, registerCostTools, registerExternalWorkTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,
   ]) register(tool, deps);

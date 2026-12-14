@@ -164,6 +164,10 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     prefixes: ["trigger_"], names: ["triggers_list"],
   },
   {
+    id: "endpoints", label: "Agent endpoints: a public API for one agent so an app (website, mobile app, backend) can use it — POST {url}/runs; turn mode (one chat turn answered in the request, streamed) or task mode (a task on a fresh remote machine); every run in a user context (only that user's conversation and memory, user-safe tools); server keys pak_… per app and user tokens put_… — create, change, delete, keys (create / rotate: secret shown once; budgets; revoke), revoke every user token, runs (list, read, cancel), test run, users and conversations, erase a user (GDPR)",
+    prefixes: ["endpoint_"], names: ["endpoints_list"],
+  },
+  {
     id: "decisions", label: "Decisions: typed judgments with probabilities from the decision model (yes/no, choice, score, rank), the decision log, mission decision nodes waiting for a person",
     prefixes: ["decision_"], names: ["decide", "decisions"],
   },

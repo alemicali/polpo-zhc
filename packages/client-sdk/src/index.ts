@@ -9,6 +9,19 @@ export { PolpoApiError } from "./client/errors.js";
 export { taskSkip, taskSkipText, taskSkipLabel, isTaskNotReached, countTaskOutcomes } from "./client/task-skip.js";
 export type { TaskSkip } from "./client/task-skip.js";
 
+export { AgentEndpointClient, endpointBaseOf } from "./client/endpoint-client.js";
+export type { AgentEndpointClientConfig, WatchHandlers } from "./client/endpoint-client.js";
+export {
+  applyPatch, parseJsonPointer, JsonPatchError, reduceLive, initialLiveState, parseSSEFrame, SSEParser, liveMessageOf, watchLive, apiErrorOf,
+} from "./client/live.js";
+export type { JsonPatchOp, LiveMessage, LiveState, SSEFrame, LiveConnectionStatus, WatchLiveOptions, LiveWatch } from "./client/live.js";
+export { ENDPOINT_TERMINAL_STATUSES, ENDPOINT_USER_TOOLS, ENDPOINT_CONNECTOR_TOOL, isEndpointUserTool, isEndpointRunEnded } from "./client/endpoint-types.js";
+export type {
+  EndpointMode, EndpointRunStatus, EndpointBudget, EndpointKeyView, EndpointTaskOptions, EndpointLimits, EndpointStats, AgentEndpoint, AgentEndpointInput,
+  EndpointRunStep, EndpointRunFile, EndpointRun, EndpointRunSummary, EndpointRunPage, EndpointRunFilters, EndpointSession, EndpointUserSummary,
+  EndpointRunRequest, EndpointUserToken, EndpointMessage, EndpointChangedEvent, EndpointRunEvent,
+} from "./client/endpoint-types.js";
+
 // ── Store ─────────────────────────────────────────────────────
 export { PolpoStore } from "./store/polpo-store.js";
 export { reduceEvent } from "./store/event-reducer.js";

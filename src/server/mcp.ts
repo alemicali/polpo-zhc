@@ -50,6 +50,8 @@ import { registerChannelSetupTools } from "./mcp-server/channel-setup.js";
 import { registerSetupTools } from "./mcp-server/setup.js";
 import { registerTriggerTools } from "./mcp-server/triggers.js";
 import { registerTriggerCards } from "./mcp-server/trigger-cards.js";
+import { registerEndpointTools } from "./mcp-server/endpoints.js";
+import { registerEndpointCards } from "./mcp-server/endpoint-cards.js";
 import { registerComputerCards } from "./mcp-server/computer-cards.js";
 import { registerComputerImageTools } from "./mcp-server/computer-images.js";
 import { registerComputerImageCards } from "./mcp-server/computer-image-cards.js";
@@ -113,6 +115,8 @@ const declareAll: Declare = (tool, app, deps) => {
   registerAutomationTools(tool, deps);
   registerTriggerTools(tool, deps);
   registerTriggerCards(app, deps);
+  registerEndpointTools(tool, deps);
+  registerEndpointCards(app, deps);
   registerComputerCards(app, deps);
   registerDecisionTools(tool, deps);
   registerDecisionCards(app, deps);

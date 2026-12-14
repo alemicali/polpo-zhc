@@ -50,8 +50,10 @@ const MemoryUpdateSchema = Type.Object({
 export function createMemoryTools(
   store: MemoryStore,
   agent: string,
+  /** Another memory than the agent's own (a user's, for an agent endpoint's turns). */
+  scopeOverride?: string,
 ): AgentTool<any>[] {
-  const scope = agentMemoryScope(agent);
+  const scope = scopeOverride ?? agentMemoryScope(agent);
 
   const memoryGet: AgentTool<typeof MemoryGetSchema> = {
     name: "memory_get",

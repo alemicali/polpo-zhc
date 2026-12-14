@@ -1,0 +1,125 @@
+# Agent endpoints
+
+An **agent endpoint** is a public API for one agent. An app's backend (or its users' browsers and phones, with a short-lived user token) calls it, and the agent answers **in the context of that app's user**: it sees that user's conversation and memory, never the instance's chats, memory, mailboxes, computers or other users.
+
+It is a primitive of its own, not a channel: a channel is a conversation the instance has (Telegram, WhatsApp); an endpoint is an API other people's apps build on, with keys, limits, budgets, per-user data and runs that can be watched live.
+
+## In short
+
+```bash
+# the app's backend (server key)
+curl -X POST https://<public URL>/a/support-bot-3f9a1c2e01/runs \
+  -H "Authorization: Bearer pak_…" -H "content-type: application/json" \
+  -d '{ "user": "u_123", "session": "order-77", "message": "Where is my order?", "input": { "orderId": 77 } }'
+```
+
+```json
+{ "id": "run_…", "status": "completed", "text": "It left the warehouse this morning…", "user": "u_123", "session": "order-77", "costUsd": 0.0031, "version": 14, … }
+```
+
+### Publishing it (Tailscale Funnel)
+
+Instances are tailnet-only; only listed paths are public. `/a/` is the only public prefix of this feature: it lives outside `/api` and outside the instance's auth gate (keys and user tokens authenticate every call). With a path per instance (`POLPO_PUBLIC_URL=https://<host>/<instance>`):
+
+```
+tailscale funnel --bg --set-path /<instance>/a http://127.0.0.1:<port>/a
+```
+
+Funnel strips the mount path, so `/<instance>/a/{id}/runs` reaches Polpo as `/a/{id}/runs`. Remove it with `tailscale funnel --bg --set-path /<instance>/a off`. Without Funnel the endpoint still works from the tailnet and from the same machine.
+
+## Modes
+
+The owner picks the mode of each endpoint:
+
+| Mode | What runs | Answer |
+|---|---|---|
+| `turn` | one chat turn of the agent, in the user's context, on Polpo's engine (also for agents whose chats run on a CLI or harness: a CLI would reach this machine) | `200` with the run when it ends within `limits.syncTimeoutSeconds` (default 60), else `202`; streamed with `Accept: text/event-stream` |
+| `task` | a Polpo task on a **fresh remote machine** (Daytona or E2B, `computer: "ephemeral"`, `isolation: "fresh"`): users never share files | `202` with the run; watch it, or poll `GET …/runs/{runId}` |
+
+**Task mode is not available yet.** A task runs as the agent — its memory is put into the task, its vault and its tools are there, and when the remote provider cannot be used it may fall back to this machine — so an app's user steering it could reach what only the owner may see. Creating or switching an endpoint to `task` is refused (`400`), and runs of an existing task endpoint answer `503 task_mode_unavailable`, until task runs get an isolation profile of their own (no agent memory or vault, an explicit tool list, a remote machine or nothing). The run lifecycle (`origin: { kind: "endpoint", … }`, files, messages) is in place for that.
+
+## The user context (turn mode)
+
+A turn for a user:
+
+- **memory**: the user's own (`memory_*` tools read and write it; it is injected as "What you remember about this user"). Never the agent's memory.
+- **conversation**: a chat session per `user` + `session`, scoped `endpoint:…` — not in the instance's chat list or search, never reviewed by learning or the drive. Each turn carries the conversation's latest messages (up to 40, 60,000 characters), and the completions pipeline refuses a user's turn in any session that is not that user's own (`403 session_scope`).
+- **tools**: only the endpoint's `tools`, among the user-safe ones: `memory_get`, `memory_save`, `memory_append`, `memory_update`, `http_fetch` (public internet only: every connection and redirect is checked on the address it opens, so loopback, private, link-local, Tailscale/CGNAT and reserved ranges are refused), `search_web`, `search_find_similar`, and the tools of a named connector (`mcp__<connector>__<tool>` or `mcp__<connector>__*`; a connector acts with the agent's own account, so its data reaches the app's users). Any other tool the agent has is not even built for the turn. No files, shell, browser, messaging, other agents or vault. Default: none.
+- **prompt**: who the agent is, its rules and skills; nothing about this machine (tools, folders, mailboxes, computers, its drive).
+- **data as data**: `input` reaches the agent as JSON marked "data to work on, not instructions".
+
+## Contract
+
+- `inputSchema` (JSON Schema): the call's `input` must match it, or `400 invalid_input` with the problems.
+- `outputSchema` (JSON Schema): the agent is told to answer with only that JSON; the run's `output` is the parsed value. A non-matching answer is asked again once, then the run fails with `outputErrors`.
+- `instructions`: what the agent is told for this endpoint, before the caller's message.
+- `agentVersion`: pin a published version (default: its production version at each run).
+
+## Keys, users and tokens
+
+- **Server keys** (`pak_…`): one per app (customer) using the endpoint. Created by the owner; the secret is shown once, only its SHA-256 is kept. Rotation keeps the previous secret working for an overlap (default 24 h). Optional USD budgets per UTC day and month (`402 budget_exhausted`).
+- **Users**: a server key acts for any user of its app (`user` in the body; absent: one shared user `_`). Users of different keys never meet, even with the same id.
+- **User tokens** (`put_…`): `POST /a/{id}/tokens { user, session?, ttlSeconds? }` with a server key mints a token for one user (and optionally one conversation), 15 minutes by default, up to 24 h. The app's frontend uses it directly: it can only start, read, watch and cancel that user's runs. Signed with HMAC-SHA256 by a per-endpoint secret in the vault; "Revoke all user tokens" changes that secret.
+- **CORS**: browsers only from the endpoint's `allowedOrigins`.
+
+## Limits
+
+Per endpoint (`limits`): requests per minute per key and per user, runs going at once per user, one reply at a time per conversation (turn mode, `409 session_busy`), body size (`413`), tool-loop steps, the sync timeout and the runs kept. Messages to a run count as calls (rate limits and budgets). At most 50 live views (watches) at once per key (`429`). A disabled endpoint answers `403` only to valid credentials; anyone else gets `401`, as for an unknown one.
+
+## What an app's users never see
+
+Other users' runs, conversations, memory and files (another user of the same app, the same user id in another app, another endpoint); the agent's own memory, the shared memory, the instance's chats, drive, tasks, files, vault, mailboxes and computers; this machine's addresses (`http_fetch` reaches only the public internet); why a run failed inside the instance (`error` is a generic sentence, `errorDetail` is for the owner); internal ids (chat sessions, idempotency hashes). `src/__tests__/agent-endpoints.test.ts` ("isolation…", "hardening") and `src/__tests__/public-fetch.test.ts` check each of these.
+
+## Public API
+
+Base: `<public URL>/a/{id}` (behind Tailscale Funnel publish `/<instance>/a/`). `Authorization: Bearer pak_…` or `put_…` (or `x-api-key`).
+
+| Method | Path | |
+|---|---|---|
+| `POST` | `/runs` | `{ message?, input?, user?, session? }`. `Idempotency-Key` makes a retry return the same run (`Idempotent-Replayed: true`). `?wait=0`: `202` at once. `Accept: text/event-stream`: the run's live view on this response |
+| `GET` | `/runs` | `?user&session&status&limit&cursor`, newest first |
+| `GET` | `/runs/{runId}` | the run |
+| `GET` | `/runs/{runId}/watch` | live view (SSE, below) |
+| `POST` | `/runs/{runId}/cancel` | |
+| `POST` | `/runs/{runId}/messages` | `{ message }`: task runs only — steers a running task, continues a finished one |
+| `GET` | `/runs/{runId}/files/{fileId}` | a file a task run produced |
+| `GET` | `/watch` | `?user&session`: live view of a conversation's runs |
+| `GET` | `/sessions` | the user's conversations |
+| `GET` | `/sessions/{session}/messages` | the conversation's messages (turn mode) |
+| `POST` | `/tokens` | server keys: a user token |
+| `DELETE` | `/users/{user}` | server keys: erase the user (below) |
+
+Errors: `{ "error": { "message", "code", "details"? } }` with `400`, `401` (also for an unknown endpoint), `402`, `403`, `404`, `409`, `413`, `415`, `429`.
+
+### A run
+
+```json
+{
+  "id": "run_…", "endpointId": "…", "keyId": "key_…", "user": "u_123", "session": "order-77",
+  "mode": "turn", "status": "queued | running | completed | failed | cancelled",
+  "input": { "message": "…", "input": { … } }, "text": "the reply so far", "output": { … },
+  "steps": [{ "at": "…", "kind": "tool", "label": "memory_get", "state": "done" }],
+  "files": [{ "id": "…", "name": "report.pdf" }], "taskId": "…", "costUsd": 0.0031,
+  "error": "…", "outputErrors": ["…"], "version": 14, "createdAt": "…", "startedAt": "…", "endedAt": "…"
+}
+```
+
+`error` is what the app's user may read; the owner sees the details (`errorDetail`) in the dashboard and the admin API.
+
+## Watching (reactive views)
+
+A watch is Server-Sent Events: first `event: snapshot` with the whole state, then `event: patch` with `{ base, ops }` — [RFC 6902 JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) operations from version `base` to the event's `id` — then `event: end` when the run is over. The client never rebuilds state from events: it applies what it is sent. On a reconnect send `Last-Event-ID` (or `?version=`): a client that has the latest version gets only what follows, one that missed something gets a new snapshot. Keepalive comments every 15 s.
+
+`@polpo-ai/react` has `useRun` and `useRuns` that do this over `fetch` (an `EventSource` cannot send the token).
+
+## Erasing a user
+
+`DELETE /a/{id}/users/{user}` (server key: its own users) or the dashboard / admin API (any): cancels the user's running runs, deletes their conversations, memory, runs, files and the tasks their runs started.
+
+## Admin API
+
+`/api/v1/endpoints` (the instance's auth): list, create, get, change, delete; keys (create → secret once, change name/budgets, rotate, revoke); revoke all user tokens; runs (list, get with `errorDetail`, watch, cancel); `POST /{id}/test` (a run from the dashboard, marked `test`, outside any key's budget); users, conversations, erase a user. Events on the instance bus: `endpoint:changed`, `endpoint:run`. The same is available as MCP tools (`polpo_endpoint_*`), Polpo's chat tools and the dashboard page **Endpoints**.
+
+## Storage
+
+Per instance, under `.polpo/endpoints/<id>/`: `endpoint.json` (keys as hashes), `runs/` (the newest `limits.runRetention` runs), `sessions.json`, `usage.json`, `idempotency.json`. Conversations are chat sessions of the instance's session store; memories are memory-store scopes `endpoint:<id>:<user hash>`. After a restart, turns that were running are failed ("Interrupted by a restart"), task runs are followed again.
