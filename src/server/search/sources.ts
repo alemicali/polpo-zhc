@@ -11,6 +11,7 @@
 import { readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { Message, MessageSearchHit, Session, SessionStore } from "@polpo-ai/core/session-store";
+import { isEndpointScope } from "@polpo-ai/core/session-store";
 import type { RoomMessage, RoomStore } from "@polpo-ai/core/room-store";
 import type { ArtifactStore } from "@polpo-ai/core/artifacts";
 import { highlightRanges, maskSecrets, matchScore, snippet, words, type ParsedQuery } from "./text.js";
@@ -180,7 +181,8 @@ export function buildSearchSources(deps: SearchSourceDeps): SearchSource[] {
     const store = deps.sessions();
     if (!store) return [];
     if (sessionList && Date.now() - sessionList.at < 5_000) return sessionList.sessions;
-    const sessions = await store.listSessions();
+    // users' conversations with agent endpoints are theirs: not searchable from the instance
+    const sessions = (await store.listSessions()).filter((s) => !isEndpointScope(s.scope));
     sessionList = { at: Date.now(), sessions };
     return sessions;
   };
@@ -231,7 +233,8 @@ export function buildSearchSources(deps: SearchSourceDeps): SearchSource[] {
           const seen = new Set(hits.map((h) => h.messageId));
           for (const h of await scanRecentMessages(store, sessions, q, ctx.signal)) if (!seen.has(h.messageId)) hits.push(h);
         }
-        return conversationResults(q, hits.filter((h) => h.role === "user" || h.role === "assistant"),
+        // only the instance's chats (byId leaves out agent endpoints' users)
+        return conversationResults(q, hits.filter((h) => (h.role === "user" || h.role === "assistant") && byId.has(h.sessionId)),
           (h) => {
             const s = byId.get(h.sessionId);
             return { key: h.sessionId, text: h.content, ts: h.ts, messageId: h.messageId, role: h.role, author: h.role === "user" ? "You" : (s?.agent ?? "Polpo") };

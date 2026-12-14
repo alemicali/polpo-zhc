@@ -1,0 +1,405 @@
+/**
+ * Agent endpoints (docs/agent-endpoints.md): a public API for one agent.
+ *
+ * Public (mounted before the instance auth gate, at /a: a server key `pak_…` or a user token
+ * `put_…` in Authorization: Bearer authenticates; behind Tailscale Funnel publish /<instance>/a/):
+ *   POST   /a/:id/runs                       { message?, input?, user?, session? } → the run
+ *                                            turn mode: 200 with the answer when it ends within the
+ *                                            endpoint's sync timeout, else 202; task mode: 202.
+ *                                            ?wait=0: 202 at once. Accept: text/event-stream: the
+ *                                            run's live view on this response. Idempotency-Key.
+ *   GET    /a/:id/runs                       ?user&session&status&limit&cursor (newest first)
+ *   GET    /a/:id/runs/:runId
+ *   GET    /a/:id/runs/:runId/watch          SSE: snapshot, then JSON Patch (Last-Event-ID resumes)
+ *   POST   /a/:id/runs/:runId/cancel
+ *   POST   /a/:id/runs/:runId/messages       { message } (task runs: steer, or continue a finished one)
+ *   GET    /a/:id/runs/:runId/files/:fileId  a file the run produced
+ *   GET    /a/:id/watch                      ?user&session: SSE of a conversation's runs
+ *   GET    /a/:id/sessions                   ?user: the user's conversations
+ *   GET    /a/:id/sessions/:session/messages ?user: the conversation (turn mode)
+ *   POST   /a/:id/tokens                     { user, session?, ttlSeconds? } → a user token (server keys)
+ *   DELETE /a/:id/users/:user                erase the user: conversations, memory, runs, files (server keys)
+ *
+ * Authenticated (/api/v1/endpoints): definitions, keys, runs, users, test runs.
+ */
+import { Hono, type Context } from "hono";
+import { streamSSE } from "hono/streaming";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { currentEventOrigin } from "../../core/events.js";
+import { readCapped } from "./triggers.js";
+import { EndpointError, publicRun, type Caller, type EndpointService } from "../../endpoints/service.js";
+import type { LiveMessage } from "../../endpoints/live.js";
+import type { AgentEndpoint } from "../../endpoints/types.js";
+
+export interface EndpointRouteDeps {
+  service: () => EndpointService | undefined;
+  /** The messages of a chat session (a user's conversation). */
+  messages?: (chatSessionId: string) => Promise<Array<{ id: string; role: string; content: string; ts: string }>>;
+}
+
+export const ENDPOINT_PUBLIC_PATH = "/a";
+const KEEPALIVE_MS = 15_000;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- each route's own response union
+const fail = (c: Context, err: unknown): any => {
+  if (err instanceof EndpointError) return c.json({ error: { message: err.message, code: err.code, ...(err.details ? { details: err.details } : {}) } }, err.status as 400);
+  throw err;
+};
+
+const bearerOf = (c: Context): string | undefined => {
+  const h = c.req.header("authorization");
+  if (h && /^bearer\s+/i.test(h)) return h.replace(/^bearer\s+/i, "").trim();
+  return c.req.header("x-api-key")?.trim() || undefined;
+};
+
+/** Stream live messages as SSE until the view ends or the client goes. */
+function sseOf(c: Context, subscribe: (send: (m: LiveMessage) => void) => () => void) {
+  return streamSSE(c, async (stream) => {
+    let stop: (() => void) | undefined;
+    let ended = false;
+    const queue: LiveMessage[] = [];
+    let wake: (() => void) | undefined;
+    stop = subscribe((m) => { queue.push(m); wake?.(); });
+    stream.onAbort(() => { ended = true; wake?.(); });
+    const keepalive = setInterval(() => { stream.write(": keepalive\n\n").catch(() => { ended = true; wake?.(); }); }, KEEPALIVE_MS);
+    try {
+      while (!ended) {
+        while (queue.length) {
+          const m = queue.shift()!;
+          await stream.writeSSE({ event: m.type, id: String(m.version), data: JSON.stringify(m.type === "snapshot" ? m.data : m.type === "patch" ? { base: m.base, ops: m.ops } : {}) });
+          if (m.type === "end") { ended = true; break; }
+        }
+        if (ended) break;
+        await new Promise<void>((r) => { wake = r; });
+        wake = undefined;
+      }
+    } finally {
+      clearInterval(keepalive);
+      stop?.();
+    }
+  });
+}
+
+const lastEventVersion = (c: Context): number | undefined => {
+  const v = Number(c.req.header("last-event-id") ?? c.req.query("version"));
+  return Number.isInteger(v) && v > 0 ? v : undefined;
+};
+
+type PublicEnv = { Variables: { endpoint: AgentEndpoint; caller: Caller; svc: EndpointService } };
+
+export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
+  const app = new Hono<PublicEnv>();
+
+  // CORS: browsers of the endpoint's allowed origins (user tokens); never credentials (cookies).
+  const corsFor = async (c: Context, id: string) => {
+    const origin = c.req.header("origin");
+    if (!origin) return;
+    const e = deps.service()?.store.get(id);
+    if (!e?.allowedOrigins.includes(origin)) return;
+    c.header("Access-Control-Allow-Origin", origin);
+    c.header("Vary", "Origin");
+    c.header("Access-Control-Expose-Headers", "x-run-id, Location");
+  };
+  app.options("/:id/*", async (c) => {
+    await corsFor(c, c.req.param("id"));
+    c.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    c.header("Access-Control-Allow-Headers", "authorization, content-type, idempotency-key, last-event-id");
+    c.header("Access-Control-Max-Age", "600");
+    return c.body(null, 204);
+  });
+
+  app.use("/:id/*", async (c, next) => {
+    const svc = deps.service();
+    if (!svc) return c.json({ error: { message: "Not found", code: "not_found" } }, 404);
+    await corsFor(c, c.req.param("id"));
+    try {
+      const { endpoint, caller } = await svc.authenticate(c.req.param("id"), bearerOf(c));
+      c.set("endpoint", endpoint); c.set("caller", caller); c.set("svc", svc);
+    } catch (err) { return fail(c, err); }
+    c.header("Cache-Control", "no-store");
+    await next();
+  });
+
+  app.post("/:id/runs", async (c) => {
+    const svc = c.get("svc"), e = c.get("endpoint"), caller = c.get("caller");
+    try {
+      const ct = c.req.header("content-type") ?? "";
+      if (!/^application\/json\b/i.test(ct)) throw new EndpointError("Send JSON (content-type: application/json)", 415, "unsupported_media_type");
+      const raw = await readCapped(c.req.raw, e.limits.maxInputBytes);
+      if (!raw) throw new EndpointError(`The body is over ${e.limits.maxInputBytes} bytes`, 413, "too_large");
+      let body: Record<string, unknown>;
+      try { body = JSON.parse(raw.toString("utf-8") || "{}"); } catch { throw new EndpointError("The body is not valid JSON", 400, "invalid_json"); }
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new EndpointError("The body is a JSON object: { message?, input?, user?, session? }", 400);
+      const { run, replayed } = await svc.startRun(e, caller, {
+        ...(body.message !== undefined ? { message: body.message as string } : {}),
+        ...("input" in body ? { input: body.input } : {}),
+        ...(body.user !== undefined ? { user: body.user as string } : {}),
+        ...(body.session !== undefined ? { session: body.session as string } : {}),
+      }, { idempotencyKey: c.req.header("idempotency-key") ?? undefined });
+      c.header("x-run-id", run.id);
+      c.header("Location", `${ENDPOINT_PUBLIC_PATH}/${e.id}/runs/${run.id}`);
+      if (replayed) c.header("Idempotent-Replayed", "true");
+      if ((c.req.header("accept") ?? "").includes("text/event-stream")) {
+        return sseOf(c, (send) => svc.watchRun(caller, run.id, send));
+      }
+      const wait = c.req.query("wait") !== "0" && run.mode === "turn";
+      const now = wait ? await svc.waitRun(e.id, run.id, e.limits.syncTimeoutSeconds * 1000) : run;
+      const done = !!now && ["completed", "failed", "cancelled"].includes(now.status);
+      return c.json(publicRun(now ?? run), done ? 200 : 202);
+    } catch (err) { return fail(c, err); }
+  });
+
+  app.get("/:id/runs", (c) => {
+    try {
+      const q = c.req.query();
+      const limit = q.limit ? Number(q.limit) : undefined;
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) throw new EndpointError("limit: 1–200", 400);
+      return c.json(c.get("svc").listRunsFor(c.get("caller"), { user: q.user, session: q.session, status: q.status, limit, cursor: q.cursor }));
+    } catch (err) { return fail(c, err); }
+  });
+
+  app.get("/:id/runs/:runId", (c) => {
+    try { return c.json(publicRun(c.get("svc").getRunFor(c.get("caller"), c.req.param("runId")))); } catch (err) { return fail(c, err); }
+  });
+
+  app.get("/:id/runs/:runId/watch", (c) => {
+    const svc = c.get("svc"), caller = c.get("caller"), runId = c.req.param("runId");
+    try { svc.getRunFor(caller, runId); } catch (err) { return fail(c, err); }
+    const have = lastEventVersion(c);
+    return sseOf(c, (send) => svc.watchRun(caller, runId, send, have));
+  });
+
+  app.post("/:id/runs/:runId/cancel", async (c) => {
+    try { return c.json(publicRun(await c.get("svc").cancelFor(c.get("caller"), c.req.param("runId")))); } catch (err) { return fail(c, err); }
+  });
+
+  app.post("/:id/runs/:runId/messages", async (c) => {
+    try {
+      const body = await c.req.json().catch(() => ({})) as { message?: string };
+      return c.json(publicRun(await c.get("svc").message(c.get("caller"), c.req.param("runId"), body.message as string)));
+    } catch (err) { return fail(c, err); }
+  });
+
+  app.get("/:id/runs/:runId/files/:fileId", async (c) => {
+    try {
+      const res = await c.get("svc").runFile(c.get("caller"), c.req.param("runId"), c.req.param("fileId"));
+      const headers = new Headers();
+      for (const h of ["content-type", "content-length", "content-disposition"]) { const v = res.headers.get(h); if (v) headers.set(h, v); }
+      headers.set("cache-control", "private, no-store");
+      const allow = c.res.headers.get("access-control-allow-origin");
+      if (allow) { headers.set("access-control-allow-origin", allow); headers.set("vary", "Origin"); }
+      return new Response(res.body, { status: 200, headers });
+    } catch (err) { return fail(c, err); }
+  });
+
+  app.get("/:id/watch", (c) => {
+    const svc = c.get("svc"), caller = c.get("caller");
+    const q = c.req.query();
+    // resolve now so a bad user/session is a 400, not a broken stream
+    try { svc.chatSessionOf(caller, q.user, q.session); } catch (err) { return fail(c, err); }
+    const have = lastEventVersion(c);
+    return sseOf(c, (send) => svc.watchSession(caller, { user: q.user, session: q.session }, send, have));
+  });
+
+  app.get("/:id/sessions", (c) => {
+    try { return c.json({ sessions: c.get("svc").sessionsFor(c.get("caller"), { user: c.req.query("user") }) }); } catch (err) { return fail(c, err); }
+  });
+
+  app.get("/:id/sessions/:session/messages", async (c) => {
+    try {
+      const chat = c.get("svc").chatSessionOf(c.get("caller"), c.req.query("user"), c.req.param("session"));
+      const all = chat && deps.messages ? await deps.messages(chat) : [];
+      const messages = all.filter((m) => m.role === "user" || m.role === "assistant").map((m) => ({ id: m.id, role: m.role, content: m.content, ts: m.ts }));
+      return c.json({ messages });
+    } catch (err) { return fail(c, err); }
+  });
+
+  app.post("/:id/tokens", async (c) => {
+    try {
+      const body = await c.req.json().catch(() => ({})) as { user?: string; session?: string; ttlSeconds?: number };
+      return c.json(await c.get("svc").mintToken(c.get("caller"), { user: body.user as string, ...(body.session !== undefined ? { session: body.session } : {}), ...(body.ttlSeconds !== undefined ? { ttlSeconds: body.ttlSeconds } : {}) }), 201);
+    } catch (err) { return fail(c, err); }
+  });
+
+  app.delete("/:id/users/:user", async (c) => {
+    try { return c.json({ erased: true, ...(await c.get("svc").eraseUser(c.get("caller"), decodeURIComponent(c.req.param("user")))) }); } catch (err) { return fail(c, err); }
+  });
+
+  return app;
+}
+
+// ── Admin (/api/v1/endpoints) ─────────────────────────────────────────
+
+const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({ description, content: { "application/json": { schema } } });
+const okOf = <T extends z.ZodTypeAny>(schema: T) => z.object({ ok: z.literal(true), data: schema });
+const body = <T extends z.ZodTypeAny>(schema: T) => ({ body: { content: { "application/json": { schema } } } });
+const errorSchema = z.object({ ok: z.literal(false), error: z.string(), code: z.string().optional(), details: z.array(z.string()).optional() });
+const errors = { 400: json(errorSchema, "Invalid input"), 404: json(errorSchema, "No such endpoint (or key, run)") };
+const idParam = z.object({ id: z.string().openapi({ param: { name: "id", in: "path" } }) });
+const keyParams = idParam.extend({ keyId: z.string().openapi({ param: { name: "keyId", in: "path" } }) });
+const runParams = idParam.extend({ runId: z.string().openapi({ param: { name: "runId", in: "path" } }) });
+const userParams = idParam.extend({ user: z.string().openapi({ param: { name: "user", in: "path" } }) });
+const by = () => currentEventOrigin()?.by;
+const any = z.record(z.string(), z.unknown());
+
+const limitsSchema = z.object({
+  syncTimeoutSeconds: z.number().int(), maxSteps: z.number().int(), rateLimitPerMinute: z.number().int(),
+  userRateLimitPerMinute: z.number().int(), maxActiveRunsPerUser: z.number().int(), maxInputBytes: z.number().int(), runRetention: z.number().int(),
+}).partial();
+const inputSchema = z.object({
+  name: z.string(),
+  description: z.string().nullable(),
+  enabled: z.boolean(),
+  agent: z.string(),
+  agentVersion: z.string().nullable().openapi({ description: "A published version (absent: production at each run)" }),
+  mode: z.enum(["turn", "task"]).openapi({ description: "turn: one chat turn in the user's context (answered in the request, streamed); task: a Polpo task on a fresh remote machine" }),
+  instructions: z.string().nullable(),
+  inputSchema: any.nullable(),
+  outputSchema: any.nullable(),
+  tools: z.array(z.string()).openapi({ description: "Turn mode: user-safe tools only (memory_*, http_fetch, search_*, web_search, web_fetch, mcp__<connector>__*)" }),
+  connectors: z.array(z.string()).nullable().openapi({ description: "Task mode: connectors the task may use (default none)" }),
+  task: z.object({ provider: z.enum(["daytona", "e2b"]), effort: z.enum(["low", "medium", "high", "xhigh"]).optional(), timeoutMinutes: z.number().int() }).partial().nullable(),
+  limits: limitsSchema,
+  allowedOrigins: z.array(z.string()),
+}).partial().openapi("AgentEndpointInput");
+const keySchema = z.object({
+  id: z.string(), name: z.string(), hint: z.string(), status: z.enum(["active", "revoked"]),
+  budget: z.object({ dailyUsd: z.number().optional(), monthlyUsd: z.number().optional() }).optional(),
+  createdAt: z.string(), lastUsedAt: z.string().optional(), revokedAt: z.string().optional(), previousUntil: z.string().optional(),
+}).openapi("AgentEndpointKey");
+const endpointSchema = inputSchema.extend({ id: z.string(), url: z.string(), keys: z.array(keySchema), stats: any, createdAt: z.string(), updatedAt: z.string() }).openapi("AgentEndpoint");
+
+export function endpointAdminRoutes(deps: EndpointRouteDeps): OpenAPIHono {
+  const app = new OpenAPIHono();
+  const need = () => {
+    const s = deps.service();
+    if (!s) throw new EndpointError("Polpo is not initialized", 503);
+    return s;
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each route's own response union
+  const guard = async (c: any, fn: () => Promise<Response> | Response): Promise<any> => {
+    try { return await fn(); } catch (err) {
+      if (err instanceof EndpointError) return c.json({ ok: false, error: err.message, code: err.code, ...(err.details ? { details: err.details } : {}) }, err.status);
+      throw err;
+    }
+  };
+  const admin = (id: string, keyId = "_dashboard"): Caller => { need().require(id); return { endpointId: id, keyId, kind: "admin" }; };
+  const T = ["Agent endpoints"];
+
+  app.openapi(createRoute({ method: "get", path: "/", tags: T, summary: "List agent endpoints",
+    description: "Every endpoint with its public URL (POLPO_PUBLIC_URL + /a/{id}), keys (hints only), limits and stats.",
+    responses: { 200: json(okOf(z.array(endpointSchema)), "Endpoints") } }),
+  (c) => guard(c, () => c.json({ ok: true as const, data: need().list() as never }, 200)));
+
+  app.openapi(createRoute({ method: "post", path: "/", tags: T, summary: "Create an agent endpoint",
+    description: "A public API for one agent. Callers need a key (POST /{id}/keys). Turn mode answers in the request in the user's context (their memory, only the listed tools); task mode starts a task on a fresh remote machine.",
+    request: body(inputSchema.extend({ name: z.string(), agent: z.string() })), responses: { 201: json(okOf(endpointSchema), "Created"), ...errors } }),
+  (c) => guard(c, async () => c.json({ ok: true as const, data: await need().create(c.req.valid("json") as never, by()) as never }, 201)));
+
+  app.openapi(createRoute({ method: "get", path: "/{id}", tags: T, summary: "Get an agent endpoint",
+    request: { params: idParam }, responses: { 200: json(okOf(endpointSchema), "The endpoint"), 404: errors[404] } }),
+  (c) => guard(c, () => {
+    const e = need().get(c.req.valid("param").id);
+    if (!e) throw new EndpointError("No such endpoint", 404, "not_found");
+    return c.json({ ok: true as const, data: e as never }, 200);
+  }));
+
+  app.openapi(createRoute({ method: "patch", path: "/{id}", tags: T, summary: "Change an agent endpoint",
+    description: "Only the fields given change; null clears description, agentVersion, instructions, inputSchema, outputSchema, connectors, task.",
+    request: { params: idParam, ...body(inputSchema) }, responses: { 200: json(okOf(endpointSchema), "Changed"), ...errors } }),
+  (c) => guard(c, async () => c.json({ ok: true as const, data: await need().update(c.req.valid("param").id, c.req.valid("json") as never) as never }, 200)));
+
+  app.openapi(createRoute({ method: "delete", path: "/{id}", tags: T, summary: "Delete an agent endpoint",
+    description: "The endpoint, its keys, runs and its users' conversations and memories.",
+    request: { params: idParam }, responses: { 200: json(okOf(z.object({ deleted: z.boolean() })), "Deleted"), 404: errors[404] } }),
+  (c) => guard(c, async () => {
+    if (!(await need().remove(c.req.valid("param").id))) throw new EndpointError("No such endpoint", 404, "not_found");
+    return c.json({ ok: true as const, data: { deleted: true } }, 200);
+  }));
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/keys", tags: T, summary: "Create a key",
+    description: "A key for one app (customer). `secret` (pak_…) is returned this once: only its hash is kept. Optional USD budgets per UTC day/month.",
+    request: { params: idParam, ...body(z.object({ name: z.string(), dailyUsd: z.number().optional(), monthlyUsd: z.number().optional() })) },
+    responses: { 201: json(okOf(z.object({ key: keySchema, secret: z.string() })), "Created"), ...errors } }),
+  (c) => guard(c, () => c.json({ ok: true as const, data: need().createKey(c.req.valid("param").id, c.req.valid("json"), by()) as never }, 201)));
+
+  app.openapi(createRoute({ method: "patch", path: "/{id}/keys/{keyId}", tags: T, summary: "Change a key",
+    request: { params: keyParams, ...body(z.object({ name: z.string().optional(), dailyUsd: z.number().nullable().optional(), monthlyUsd: z.number().nullable().optional() })) },
+    responses: { 200: json(okOf(keySchema), "Changed"), ...errors } }),
+  (c) => guard(c, () => { const p = c.req.valid("param"); return c.json({ ok: true as const, data: need().updateKey(p.id, p.keyId, c.req.valid("json")) as never }, 200); }));
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/keys/{keyId}/rotate", tags: T, summary: "Rotate a key",
+    description: "A new secret, returned this once; the previous one keeps working for overlapSeconds (default 86400; 0 stops it now).",
+    request: { params: keyParams, ...body(z.object({ overlapSeconds: z.number().int().optional() })) },
+    responses: { 200: json(okOf(z.object({ key: keySchema, secret: z.string() })), "Rotated"), ...errors } }),
+  (c) => guard(c, () => { const p = c.req.valid("param"); return c.json({ ok: true as const, data: need().rotateKey(p.id, p.keyId, c.req.valid("json").overlapSeconds) as never }, 200); }));
+
+  app.openapi(createRoute({ method: "delete", path: "/{id}/keys/{keyId}", tags: T, summary: "Revoke a key",
+    description: "The key stops working at once (its users' data stays until erased).",
+    request: { params: keyParams }, responses: { 200: json(okOf(keySchema), "Revoked"), ...errors } }),
+  (c) => guard(c, () => { const p = c.req.valid("param"); return c.json({ ok: true as const, data: need().revokeKey(p.id, p.keyId) as never }, 200); }));
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/revoke-tokens", tags: T, summary: "Revoke every user token",
+    description: "A new signing secret: user tokens issued so far stop working (apps mint new ones with their key).",
+    request: { params: idParam }, responses: { 200: json(okOf(z.object({ revoked: z.boolean() })), "Revoked"), ...errors } }),
+  (c) => guard(c, async () => { await need().rotateSigningSecret(c.req.valid("param").id); return c.json({ ok: true as const, data: { revoked: true } }, 200); }));
+
+  app.openapi(createRoute({ method: "get", path: "/{id}/runs", tags: T, summary: "List runs",
+    request: { params: idParam, query: z.object({ user: z.string().optional(), session: z.string().optional(), status: z.string().optional(), limit: z.string().optional(), cursor: z.string().optional() }) },
+    responses: { 200: json(okOf(any), "{ runs, nextCursor?, hasMore }"), ...errors } }),
+  (c) => guard(c, () => {
+    const q = c.req.valid("query");
+    return c.json({ ok: true as const, data: need().listRunsFor(admin(c.req.valid("param").id), { ...q, limit: q.limit ? Number(q.limit) : undefined }) as never }, 200);
+  }));
+
+  app.openapi(createRoute({ method: "get", path: "/{id}/runs/{runId}", tags: T, summary: "Get a run",
+    description: "The whole run, with the failure's details (errorDetail) callers do not see.",
+    request: { params: runParams }, responses: { 200: json(okOf(any), "The run"), ...errors } }),
+  (c) => guard(c, () => { const p = c.req.valid("param"); return c.json({ ok: true as const, data: need().getRunFor(admin(p.id), p.runId) as never }, 200); }));
+
+  app.get("/:id/runs/:runId/watch", (c) => {
+    try {
+      const svc = need(), caller = admin(c.req.param("id")), runId = c.req.param("runId");
+      svc.getRunFor(caller, runId);
+      return sseOf(c, (send) => svc.watchRun(caller, runId, send, lastEventVersion(c)));
+    } catch (err) {
+      if (err instanceof EndpointError) return c.json({ ok: false, error: err.message, code: err.code }, err.status as 404);
+      throw err;
+    }
+  });
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/runs/{runId}/cancel", tags: T, summary: "Cancel a run",
+    request: { params: runParams }, responses: { 200: json(okOf(any), "The run"), ...errors } }),
+  (c) => guard(c, async () => { const p = c.req.valid("param"); return c.json({ ok: true as const, data: await need().cancelFor(admin(p.id), p.runId) as never }, 200); }));
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/test", tags: T, summary: "Test the endpoint",
+    description: "A run from the dashboard (no key; marked test, not counted in a key's budget). Waits for a turn up to the sync timeout.",
+    request: { params: idParam, ...body(z.object({ message: z.string().optional(), input: z.unknown().optional(), user: z.string().optional(), session: z.string().optional() })) },
+    responses: { 200: json(okOf(any), "The run"), ...errors } }),
+  (c) => guard(c, async () => {
+    const id = c.req.valid("param").id, svc = need();
+    const e = svc.require(id);
+    const b = c.req.valid("json");
+    const { run } = await svc.startRun(e, admin(id), { ...b, user: b.user ?? "dashboard" } as never);
+    const now = run.mode === "turn" ? await svc.waitRun(id, run.id, e.limits.syncTimeoutSeconds * 1000) : run;
+    return c.json({ ok: true as const, data: (now ?? run) as never }, 200);
+  }));
+
+  app.openapi(createRoute({ method: "get", path: "/{id}/users", tags: T, summary: "List the endpoint's users",
+    request: { params: idParam, query: z.object({ keyId: z.string().optional() }) }, responses: { 200: json(okOf(z.array(any)), "Users"), ...errors } }),
+  (c) => guard(c, () => c.json({ ok: true as const, data: need().users(c.req.valid("param").id, c.req.valid("query")) as never }, 200)));
+
+  app.openapi(createRoute({ method: "get", path: "/{id}/sessions", tags: T, summary: "List users' conversations",
+    request: { params: idParam, query: z.object({ user: z.string().optional() }) }, responses: { 200: json(okOf(z.array(any)), "Conversations"), ...errors } }),
+  (c) => guard(c, () => c.json({ ok: true as const, data: need().sessionsFor(admin(c.req.valid("param").id), c.req.valid("query")) as never }, 200)));
+
+  app.openapi(createRoute({ method: "delete", path: "/{id}/users/{user}", tags: T, summary: "Erase a user",
+    description: "Their conversations, memory, runs, files and the tasks their runs started (GDPR erasure). keyId: the app (key) the user belongs to.",
+    request: { params: userParams, query: z.object({ keyId: z.string() }) }, responses: { 200: json(okOf(any), "Erased"), ...errors } }),
+  (c) => guard(c, async () => {
+    const p = c.req.valid("param");
+    return c.json({ ok: true as const, data: await need().eraseUser(admin(p.id), p.user, c.req.valid("query").keyId) as never }, 200);
+  }));
+
+  return app;
+}

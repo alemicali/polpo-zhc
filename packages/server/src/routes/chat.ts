@@ -3,6 +3,7 @@ import { buildETag, contentFingerprint, handleConditional } from "../etag.js";
 import { InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, wantsPage } from "../pagination.js";
 import { nanoid } from "nanoid";
 import type { AttachmentStore, ChatQueueStore } from "@polpo-ai/core";
+import { isEndpointScope } from "@polpo-ai/core";
 import { streamRegistry } from "../stream-registry.js";
 import { withAttachmentLock } from "../attachment-lock.js";
 import type { TurnScheduler } from "../turn-scheduler.js";
@@ -173,7 +174,8 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
     if (!sessionStore) {
       return c.json({ ok: true, data: { sessions: [] } });
     }
-    const sessions = await sessionStore.listSessions();
+    // users' conversations with agent endpoints are theirs: never in the instance's chat list
+    const sessions = (await sessionStore.listSessions()).filter((s: any) => !isEndpointScope(s.scope));
     const query = c.req.valid("query");
     let data: Record<string, unknown> = { sessions };
     if (wantsPage(query)) {

@@ -404,6 +404,14 @@ export interface PolpoEventMap {
     status?: "queued" | "building" | "ready" | "failed";
   } & EventOrigin;
 
+  /** An agent endpoint (POST /a/{id}/runs) was created, changed or deleted; a key or its users changed. */
+  "endpoint:changed": {
+    id: string;
+    action: "created" | "updated" | "deleted" | "key-created" | "key-updated" | "key-rotated" | "key-revoked" | "tokens-revoked" | "user-erased";
+    keyId?: string;
+  } & EventOrigin;
+  /** A run of an agent endpoint started or ended (never its content: the run's own watch has it). */
+  "endpoint:run": { id: string; runId: string; status: string; keyId: string; user: string };
   /** A trigger (POST /hooks/{id}) was created, changed, deleted, or its secret rotated / HMAC secret set. */
   "trigger:changed": {
     id: string;

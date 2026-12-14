@@ -58,6 +58,10 @@ export interface Session {
   forkMessageId?: string;
 }
 
+/** Sessions of agent endpoints' users (docs/agent-endpoints.md): theirs, not the instance's chats. */
+export const ENDPOINT_SCOPE_PREFIX = "endpoint:";
+export const isEndpointScope = (scope: string | undefined | null): boolean => !!scope && scope.startsWith(ENDPOINT_SCOPE_PREFIX);
+
 export interface CreateSessionOptions {
   scope?: string;
 }
