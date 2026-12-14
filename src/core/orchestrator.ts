@@ -130,7 +130,7 @@ import { TelegramGatewayAdapter } from "../notifications/telegram-gateway-adapte
 import { WebhookGatewayAdapter } from "../notifications/webhook-gateway-adapter.js";
 import { WhatsAppBridge, WhatsAppChannel } from "../notifications/channels/whatsapp.js";
 import { WhatsAppGatewayAdapter } from "../notifications/whatsapp-gateway-adapter.js";
-import { WaBusinessService, registerWaBusinessService } from "../notifications/whatsapp-business-service.js";
+import { WaBusinessService, registerWaBusinessService, waBizHasAnswerer } from "../notifications/whatsapp-business-service.js";
 import { WaBusinessGatewayAdapter } from "../notifications/whatsapp-business-gateway-adapter.js";
 import { SlackService, registerSlackService, type SlackClientFactory } from "../notifications/slack-service.js";
 import { FileWaBusinessStore } from "../stores/file-whatsapp-business-store.js";
@@ -3576,7 +3576,7 @@ export class Orchestrator extends TypedEmitter {
         this.channelGateways.set(key, gateway);
         if (isPrimary) this.channelGateway = gateway;
 
-        const target = channelConfig.gateway.agent ? `agent: ${channelConfig.gateway.agent}` : "orchestrator";
+        const target = channelConfig.gateway.endpoint ? `endpoint: ${channelConfig.gateway.endpoint}` : channelConfig.gateway.agent ? `agent: ${channelConfig.gateway.agent}` : "orchestrator";
         this.emit("log", {
           level: "info",
           message: `Telegram channel gateway "${key}" started (dmPolicy: ${channelConfig.gateway.dmPolicy ?? "allowlist"}, ${target})`,
@@ -3778,7 +3778,7 @@ export class Orchestrator extends TypedEmitter {
       });
       gateway.setReplyRouter((target, event) => this.routeChannelReply(target, event));
       this.webhookGateways.set(key, { gateway, adapter: new WebhookGatewayAdapter(gateway) });
-      const target = channelConfig.gateway.agent ? `agent: ${channelConfig.gateway.agent}` : "orchestrator";
+      const target = channelConfig.gateway.endpoint ? `endpoint: ${channelConfig.gateway.endpoint}` : channelConfig.gateway.agent ? `agent: ${channelConfig.gateway.agent}` : "orchestrator";
       this.emit("log", { level: "info", message: `Webhook channel gateway "${key}" ready (${target})` });
     }
   }
@@ -3818,8 +3818,8 @@ export class Orchestrator extends TypedEmitter {
       if (channelConfig?.type !== "whatsapp-business" || !channelConfig.gateway?.enableInbound) continue;
       const business = resolveWaBusinessSettings(channelConfig.business);
       const customers = business.audience === "customers";
-      if (customers && !channelConfig.gateway.agent) {
-        this.emit("log", { level: "warn", message: `WhatsApp Business "${key}": inbound is on but gateway.agent is not set: customers' messages are stored, not answered` });
+      if (customers && !waBizHasAnswerer(channelConfig.gateway)) {
+        this.emit("log", { level: "warn", message: `WhatsApp Business "${key}": inbound is on but neither gateway.agent nor gateway.endpoint is set: customers' messages are stored, not answered` });
         continue;
       }
       this.peerStore = this.peerStore ?? this.drizzleStores?.peerStore ?? new FilePeerStore(this.polpoDir);
@@ -3887,7 +3887,7 @@ export class Orchestrator extends TypedEmitter {
       gateway.setReplyRouter((target, event) => this.routeChannelReply(target, event));
       service.setGateway(key, gateway);
       this.slackGateways.set(key, gateway);
-      const target = channelConfig.gateway.agent ? `agent: ${channelConfig.gateway.agent}` : "orchestrator";
+      const target = channelConfig.gateway.endpoint ? `endpoint: ${channelConfig.gateway.endpoint}` : channelConfig.gateway.agent ? `agent: ${channelConfig.gateway.agent}` : "orchestrator";
       this.emit("log", { level: "info", message: `Slack channel gateway "${key}" ready (dmPolicy: ${channelConfig.gateway.dmPolicy ?? "pairing"}, ${target})` });
     }
     void service.sync();
