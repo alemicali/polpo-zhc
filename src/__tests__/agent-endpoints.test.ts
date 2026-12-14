@@ -713,7 +713,9 @@ describe("isolation between users, apps and endpoints", () => {
     for (const user of ["../alice", "a/b", "a b", "", "x".repeat(201)]) await denied(svc.startRun(e, k, { message: "hi", user }), 400);
     for (const session of ["../s", "s/1", "s 1"]) await denied(svc.startRun(e, k, { message: "hi", session }), 400);
     expect(userMemoryScope(e.id, k.keyId, "alice")).not.toBe(userMemoryScope(e.id, k.keyId, "Alice"));
-    expect(userMemoryScope(e.id, k.keyId, "a:b")).not.toContain("a:b");
+    // The user part is hashed: no raw ":" from the user id may survive after the endpoint prefix.
+    // (Checking the whole scope for "a:b" was flaky: an endpoint id ending in "a" followed by a hash starting with "b".)
+    expect(userMemoryScope(e.id, k.keyId, "a:b").slice(`endpoint:${e.id}:`.length)).not.toContain(":");
     expect(userMemoryScope(e.id, k.keyId, "..")).toMatch(/^endpoint:[^/]+:[0-9a-f]+$/);
   });
 
