@@ -1376,6 +1376,110 @@ export interface SlackStatus {
   received: number;
 }
 
+// === Mobile push: the Expo app and the native iOS app (APNs) ===
+
+/** APNs environment a device token was issued for: sandbox for development builds, production for TestFlight / App Store. */
+export type ApnsEnvironment = "sandbox" | "production";
+
+/** GET /apns/status: whether APNs is set up (never the key), the registered native iOS devices and the Live Activity tokens. */
+export interface ApnsStatus {
+  /** Key, key id and team id are set and the key is readable. */
+  configured: boolean;
+  /** What is missing (environment variable names), empty when configured. */
+  missing: string[];
+  /** The native iOS app's bundle id (the APNs topic). */
+  bundleId: string;
+  /** The Expo app's bundle id (its Live Activities go through APNs too). */
+  expoBundleId: string;
+  keyId?: string;
+  teamId?: string;
+  /** Registered devices, and the ones still active. */
+  tokens: number;
+  active: number;
+  environments: Record<ApnsEnvironment, number>;
+  liveActivities: {
+    /** Devices that gave a push-to-start token. */
+    start: number;
+    /** Tokens of running activities. */
+    update: number;
+    /** Tasks with at least one activity token. */
+    followedTasks: number;
+  };
+}
+
+/** A native iOS device registered for APNs. */
+export interface ApnsDevice {
+  deviceId: string;
+  token: string;
+  environment: ApnsEnvironment;
+  bundleId: string;
+  platform: "ios";
+  lastSeenAt: string;
+}
+
+export interface ApnsRegisterTokenRequest {
+  /** The device token as hex. */
+  token: string;
+  environment: ApnsEnvironment;
+  deviceId: string;
+  /** Default: the configured native app (zhc.polpo.ios). */
+  bundleId?: string;
+}
+
+/** POST /apns/test: every active device, or one token; `event` sends it as that event (badge, category, buttons). */
+export interface ApnsTestRequest {
+  token?: string;
+  title?: string;
+  body?: string;
+  event?: string;
+  data?: Record<string, unknown>;
+}
+
+/** What APNs answered per device; dead tokens are removed. */
+export interface ApnsTestReport {
+  sent: number;
+  failed: number;
+  removed: number;
+  results: Array<{
+    /** Masked token. */
+    token: string;
+    deviceId: string;
+    environment: string;
+    status: number;
+    ok: boolean;
+    reason?: string;
+  }>;
+}
+
+/** POST /apns/live-activity (native app) or /expo-push/live-activity (Expo app). */
+export interface LiveActivityTokenRequest {
+  deviceId: string;
+  /** update: one running activity's token (taskId required); start: the device's push-to-start token. */
+  kind: "start" | "update";
+  token: string;
+  environment?: ApnsEnvironment;
+  activityId?: string;
+  taskId?: string;
+  bundleId?: string;
+}
+
+export interface LiveActivityToken {
+  kind: "start" | "update";
+  deviceId: string;
+  environment: ApnsEnvironment;
+  bundleId: string;
+  taskId?: string;
+  activityId?: string;
+}
+
+/** GET /expo-push/status: the Expo app's registered devices. */
+export interface ExpoPushStatus {
+  tokens: number;
+  active: number;
+  /** expo-server-sdk is installed on the server (without it the Expo devices get nothing). */
+  expoSdkAvailable: boolean;
+}
+
 // === Peers (people on the channels) ===
 
 export interface ChannelPeer {

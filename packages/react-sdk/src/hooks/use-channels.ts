@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
-import type { ChannelPeer, PeerPresence, SlackSecretKind, SlackStatus } from "@polpo-ai/sdk";
+import type {
+  ApnsDevice, ApnsRegisterTokenRequest, ApnsStatus, ApnsTestReport, ApnsTestRequest, ChannelPeer, ExpoPushStatus, PeerPresence, SlackSecretKind, SlackStatus,
+} from "@polpo-ai/sdk";
 
 export interface UseSlackStatusReturn {
   /** Every Slack channel (or only `channel`). */
@@ -105,4 +107,68 @@ export function usePeers(channel?: string, pollMs = 15_000): UsePeersReturn {
     await refetch();
   }, [client, refetch]);
   return { peers, presence, isLoading, unavailable, refetch, link };
+}
+
+export interface UseApnsStatusReturn {
+  /** APNs set up or not (never the key), the native iOS devices, the Live Activity tokens. */
+  status: ApnsStatus | undefined;
+  /** The Expo app's devices (the same Mobile app channel). */
+  expo: ExpoPushStatus | undefined;
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  /** A test push through APNs (every active device, or req.token); the per-device report. */
+  test: (req?: ApnsTestRequest) => Promise<ApnsTestReport>;
+  /** Register this device's APNs token (a native iOS client). */
+  register: (req: ApnsRegisterTokenRequest) => Promise<ApnsDevice>;
+  unregister: (token: string) => Promise<boolean>;
+}
+
+/**
+ * Native iOS push (APNs) for the Mobile app channel: configured or what is missing, bundle id, key id,
+ * devices by environment, Live Activity tokens, plus the Expo app's devices. Polled every `pollMs`
+ * (default 30 s; 0: once) while mounted.
+ */
+export function useApnsStatus(pollMs = 30_000): UseApnsStatusReturn {
+  const { client } = usePolpoContext();
+  const [status, setStatus] = useState<ApnsStatus | undefined>(undefined);
+  const [expo, setExpo] = useState<ExpoPushStatus | undefined>(undefined);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const refetch = useCallback(async () => {
+    const [a, e] = await Promise.allSettled([client.getApnsStatus(), client.getExpoPushStatus()]);
+    if (a.status === "fulfilled") {
+      setStatus(a.value);
+      setError(null);
+    } else {
+      setError(a.reason as Error);
+    }
+    if (e.status === "fulfilled") setExpo(e.value);
+  }, [client]);
+  useEffect(() => {
+    setIsLoading(true);
+    refetch().finally(() => setIsLoading(false));
+    if (!pollMs) return;
+    const timer = setInterval(() => { void refetch(); }, pollMs);
+    return () => clearInterval(timer);
+  }, [refetch, pollMs]);
+  const test = useCallback(async (req?: ApnsTestRequest) => {
+    try {
+      return await client.testApns(req ?? {});
+    } finally {
+      // dead tokens are removed by a test: the counts change
+      void refetch();
+    }
+  }, [client, refetch]);
+  const register = useCallback(async (req: ApnsRegisterTokenRequest) => {
+    const device = await client.registerApnsToken(req);
+    await refetch();
+    return device;
+  }, [client, refetch]);
+  const unregister = useCallback(async (token: string) => {
+    const r = await client.unregisterApnsToken(token);
+    await refetch();
+    return r.removed;
+  }, [client, refetch]);
+  return { status, expo, isLoading, error, refetch, test, register, unregister };
 }

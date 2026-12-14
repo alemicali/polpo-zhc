@@ -215,6 +215,14 @@ import type {
   WaBusinessEventPage,
   WaBusinessContact,
   SlackStatus,
+  ApnsStatus,
+  ApnsDevice,
+  ApnsRegisterTokenRequest,
+  ApnsTestRequest,
+  ApnsTestReport,
+  LiveActivityTokenRequest,
+  LiveActivityToken,
+  ExpoPushStatus,
   SlackSecretKind,
   ChannelPeer,
   PeerPresence,
@@ -2287,6 +2295,37 @@ export class PolpoClient {
   /** auth.test with the bot token. */
   testSlack(channel: string): Promise<{ ok: boolean; status: SlackStatus }> {
     return this.post(`/slack/${encodeURIComponent(channel)}/test`);
+  }
+
+  // ── Mobile push: the Expo app and the native iOS app (APNs) ──
+
+  /** Whether APNs is set up (never the key), the native iOS devices by environment and the Live Activity tokens. */
+  getApnsStatus(): Promise<ApnsStatus> {
+    return this.get<ApnsStatus>("/apns/status");
+  }
+
+  /** A test push through APNs to every active native iOS device (or one token); the per-device report. */
+  testApns(req: ApnsTestRequest = {}): Promise<ApnsTestReport> {
+    return this.post<ApnsTestReport>("/apns/test", req);
+  }
+
+  /** Register this native iOS device's APNs token (one per install: a new token replaces the old one). */
+  registerApnsToken(req: ApnsRegisterTokenRequest): Promise<ApnsDevice> {
+    return this.post<ApnsDevice>("/apns/register-token", { ...req, platform: "ios" });
+  }
+
+  unregisterApnsToken(token: string): Promise<{ removed: boolean }> {
+    return this.post<{ removed: boolean }>("/apns/unregister-token", { token });
+  }
+
+  /** Store a Live Activity token: `app` "native" (default) or "expo" picks the app's defaults (bundle id). */
+  registerLiveActivityToken(req: LiveActivityTokenRequest, app: "native" | "expo" = "native"): Promise<LiveActivityToken> {
+    return this.post<LiveActivityToken>(app === "expo" ? "/expo-push/live-activity" : "/apns/live-activity", { ...req, platform: "ios" });
+  }
+
+  /** The Expo app's registered devices. */
+  getExpoPushStatus(): Promise<ExpoPushStatus> {
+    return this.get<ExpoPushStatus>("/expo-push/status");
   }
 
   // ── Peers: the people on the channels ──────────────────────

@@ -193,6 +193,16 @@ curl -X POST "$POLPO_URL/api/v1/apns/test" -H "Authorization: Bearer $POLPO_API_
   -H 'content-type: application/json' -d '{"title":"Polpo","body":"Hello from APNs"}'
 ```
 
+The same on the other surfaces:
+
+- **Dashboard**: Configuration → Channels → the Mobile app channel's sheet, section *Native iOS
+  (APNs)*: configured or missing settings, bundle ids, key id and team id, devices by environment,
+  Live Activity tokens, the Expo app's devices, and **Send test** with the per-device answer.
+- **MCP**: `polpo_apns_status` (read) and `polpo_apns_test` (`polpo:messages`), text and structured.
+- **Polpo in chat**: `channel_apns_status` and `channel_apns_test` (group `channels`).
+- **SDK**: `client.getApnsStatus()`, `testApns()`, `registerApnsToken()`, `unregisterApnsToken()`,
+  `registerLiveActivityToken(req, "native" | "expo")`, `getExpoPushStatus()`; React `useApnsStatus()`.
+
 ## What's new for the apps
 
 `GET /api/v1/changelog?limit=&since=YYYY-MM-DD` returns the entries of the web UI's Novità page,
