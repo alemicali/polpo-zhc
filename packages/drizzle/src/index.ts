@@ -50,6 +50,7 @@ import { playbooksPg, playbooksSqlite } from "./schema/playbooks.js";
 import { attachmentsPg, attachmentsSqlite } from "./schema/attachments.js";
 import { codingSessionsPg, codingSessionsSqlite } from "./schema/coding-sessions.js";
 import { expoTokensPg, expoTokensSqlite } from "./schema/expo-tokens.js";
+import { apnsTokensPg, apnsTokensSqlite, liveActivityTokensPg, liveActivityTokensSqlite } from "./schema/apns-tokens.js";
 import {
   pushSubscriptionsPg, pushSubscriptionsSqlite,
   pushVapidPg, pushVapidSqlite,
@@ -101,6 +102,7 @@ import {
   type CodingSessionStoreLike,
 } from "./stores/coding-session-store.js";
 import { DrizzleExpoTokenStore } from "./stores/expo-token-store.js";
+import { DrizzleApnsTokenStore, DrizzleLiveActivityTokenStore } from "./stores/apns-token-store.js";
 import { DrizzlePushSubscriptionStore } from "./stores/push-subscription-store.js";
 import { DrizzleTokenUsageStore } from "./stores/token-usage-store.js";
 import { DrizzleContextCheckpointStore } from "./stores/context-checkpoint-store.js";
@@ -169,6 +171,8 @@ export interface DrizzleStores {
   attachmentStore: AttachmentStore;
   codingSessionStore: CodingSessionStoreLike;
   expoTokenStore: DrizzleExpoTokenStore;
+  apnsTokenStore: DrizzleApnsTokenStore;
+  liveActivityTokenStore: DrizzleLiveActivityTokenStore;
   pushSubscriptionStore: DrizzlePushSubscriptionStore;
   tokenUsageStore: DrizzleTokenUsageStore & TokenUsageStore;
   contextCheckpointStore: ContextCheckpointStore;
@@ -221,6 +225,8 @@ export function createPgStores(db: any): DrizzleStores {
     attachmentStore: new DrizzleAttachmentStore(db, attachmentsPg, "pg"),
     codingSessionStore: new DrizzleCodingSessionStore(db, codingSessionsPg, "pg"),
     expoTokenStore: new DrizzleExpoTokenStore(db, expoTokensPg, "pg"),
+    apnsTokenStore: new DrizzleApnsTokenStore(db, apnsTokensPg, "pg"),
+    liveActivityTokenStore: new DrizzleLiveActivityTokenStore(db, liveActivityTokensPg, "pg"),
     pushSubscriptionStore: new DrizzlePushSubscriptionStore(db, pushSubscriptionsPg, pushVapidPg, "pg"),
     tokenUsageStore: new DrizzleTokenUsageStore(db, tokenUsagePg, "pg"),
     contextCheckpointStore: new DrizzleContextCheckpointStore(db, contextCheckpointsPg, "pg"),
@@ -274,6 +280,8 @@ export function createSqliteStores(db: any): DrizzleStores {
     attachmentStore: new DrizzleAttachmentStore(db, attachmentsSqlite, "sqlite"),
     codingSessionStore: new DrizzleCodingSessionStore(db, codingSessionsSqlite, "sqlite"),
     expoTokenStore: new DrizzleExpoTokenStore(db, expoTokensSqlite, "sqlite"),
+    apnsTokenStore: new DrizzleApnsTokenStore(db, apnsTokensSqlite, "sqlite"),
+    liveActivityTokenStore: new DrizzleLiveActivityTokenStore(db, liveActivityTokensSqlite, "sqlite"),
     pushSubscriptionStore: new DrizzlePushSubscriptionStore(db, pushSubscriptionsSqlite, pushVapidSqlite, "sqlite"),
     tokenUsageStore: new DrizzleTokenUsageStore(db, tokenUsageSqlite, "sqlite"),
     contextCheckpointStore: new DrizzleContextCheckpointStore(db, contextCheckpointsSqlite, "sqlite"),
@@ -320,6 +328,8 @@ export const pgSchema = {
   attachments: attachmentsPg,
   codingSessions: codingSessionsPg,
   expoTokens: expoTokensPg,
+  apnsTokens: apnsTokensPg,
+  liveActivityTokens: liveActivityTokensPg,
   pushSubscriptions: pushSubscriptionsPg,
   pushVapid: pushVapidPg,
   tokenUsage: tokenUsagePg,
@@ -375,6 +385,8 @@ export const sqliteSchema = {
   attachments: attachmentsSqlite,
   codingSessions: codingSessionsSqlite,
   expoTokens: expoTokensSqlite,
+  apnsTokens: apnsTokensSqlite,
+  liveActivityTokens: liveActivityTokensSqlite,
   pushSubscriptions: pushSubscriptionsSqlite,
   pushVapid: pushVapidSqlite,
   tokenUsage: tokenUsageSqlite,

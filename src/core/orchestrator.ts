@@ -1478,6 +1478,7 @@ export class Orchestrator extends TypedEmitter {
       const notifStore = ctx.notificationStore ?? new FileNotificationStore(this.polpoDir);
       this.notificationRouter.setStore(notifStore);
       this.notificationRouter.setPushHintsResolver((event, data) => this.pushHints(event, data));
+      this.notificationRouter.setApnsSettingsResolver(() => this.config?.settings?.apns);
       this.notificationRouter.start();
 
       // Set scope resolver so the router can resolve task/mission-level notification rules
@@ -3339,6 +3340,7 @@ export class Orchestrator extends TypedEmitter {
       const notifStore = this.drizzleStores?.notificationStore ?? new FileNotificationStore(this.polpoDir);
       this.notificationRouter.setStore(notifStore);
       this.notificationRouter.setPushHintsResolver((event, data) => this.pushHints(event, data));
+      this.notificationRouter.setApnsSettingsResolver(() => this.config?.settings?.apns);
       this.notificationRouter.start();
 
       // Restore scope resolver

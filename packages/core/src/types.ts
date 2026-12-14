@@ -1346,6 +1346,12 @@ export interface PolpoSettings {
   approvalGates?: ApprovalGate[];
   /** Notification system — routes events to external channels (Slack, email, Telegram). */
   notifications?: NotificationsConfig;
+  /**
+   * Native iOS push through APNs (token-based auth). Every field falls back to its environment
+   * variable (APNS_KEY_PATH, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_EXPO_BUNDLE_ID);
+   * the environment wins when both are set. See docs/mobile-push.md.
+   */
+  apns?: ApnsSettings;
   /** Default escalation policy — defines escalation chain when tasks fail repeatedly. */
   escalationPolicy?: EscalationPolicy;
   /** SLA monitoring configuration. */
@@ -1854,6 +1860,20 @@ export interface SendNotificationAction extends NotificationActionBase {
 }
 
 export type NotificationAction = CreateTaskAction | ExecuteMissionAction | RunScriptAction | SendNotificationAction;
+
+/** APNs credentials for native iOS push (settings.apns). The .p8 key itself never goes in the config. */
+export interface ApnsSettings {
+  /** Path of the .p8 signing key (absolute, or relative to .polpo/). */
+  keyPath?: string;
+  /** The key's id (10 characters, from the Apple Developer account). */
+  keyId?: string;
+  /** The Apple team id. */
+  teamId?: string;
+  /** Bundle id of the native iOS app (the APNs topic). Default "zhc.polpo.ios". */
+  bundleId?: string;
+  /** Bundle id of the Expo app, for its Live Activity tokens. Default "zhc.polpo.sh". */
+  expoBundleId?: string;
+}
 
 export interface NotificationsConfig {
   channels: Record<string, NotificationChannelConfig>;

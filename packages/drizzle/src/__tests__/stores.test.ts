@@ -2007,6 +2007,54 @@ describe.each(DIALECTS)("%s", (dialect) => {
   // Factory function
   // ═══════════════════════════════════════════════════════════════════════
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // APNs device tokens + Live Activity tokens
+  // ═══════════════════════════════════════════════════════════════════════
+
+  describe("DrizzleApnsTokenStore", () => {
+    it("keeps one token per install, prunes and disables", async () => {
+      const s = stores.apnsTokenStore;
+      await s.saveToken({ token: "aa01", environment: "sandbox", deviceId: "d1", bundleId: "zhc.polpo.ios" });
+      await s.saveToken({ token: "bb02", environment: "production", deviceId: "d2", bundleId: "zhc.polpo.ios" });
+      // d1 got a new token: the old one goes
+      await s.saveToken({ token: "aa03", environment: "production", deviceId: "d1", bundleId: "zhc.polpo.ios" });
+      expect((await s.listAll()).map((r) => r.token).sort()).toEqual(["aa03", "bb02"]);
+      const again = await s.saveToken({ token: "aa03", environment: "sandbox", deviceId: "d1", bundleId: "zhc.polpo.ios" });
+      expect(again.environment).toBe("sandbox");
+      expect(await s.count()).toBe(2);
+
+      await s.markFailed("bb02");
+      await s.markFailed("bb02");
+      await s.markFailed("bb02");
+      expect(await s.countActive()).toBe(1);
+      await s.markSuccess("bb02");
+      expect(await s.countActive()).toBe(2);
+      expect(await s.removeToken("bb02")).toBe(true);
+      expect(await s.removeToken("bb02")).toBe(false);
+      expect(await s.removeByDevice("d1")).toBe(1);
+      expect(await s.count()).toBe(0);
+    });
+  });
+
+  describe("DrizzleLiveActivityTokenStore", () => {
+    it("rotates activity tokens, keeps one start token per device, drops a task's tokens", async () => {
+      const s = stores.liveActivityTokenStore;
+      const base = { deviceId: "d1", bundleId: "zhc.polpo.ios", environment: "production" as const };
+      await s.save({ ...base, kind: "update", token: "u1", activityId: "a1", taskId: "t1" });
+      await s.save({ ...base, kind: "update", token: "u2", activityId: "a1", taskId: "t1" }); // rotated
+      await s.save({ ...base, deviceId: "d2", kind: "update", token: "u3", activityId: "a2", taskId: "t1" });
+      await s.save({ ...base, kind: "start", token: "s1" });
+      await s.save({ ...base, kind: "start", token: "s2" }); // replaces s1
+      expect((await s.listForTask("t1")).map((r) => r.token).sort()).toEqual(["u2", "u3"]);
+      expect((await s.listStart()).map((r) => r.token)).toEqual(["s2"]);
+      expect(await s.followedTaskIds()).toEqual(["t1"]);
+      expect(await s.removeToken("u3")).toBe(true);
+      expect(await s.removeForTask("t1")).toBe(1);
+      expect(await s.listForTask("t1")).toEqual([]);
+      expect((await s.listAll()).map((r) => r.token)).toEqual(["s2"]);
+    });
+  });
+
   describe("createStores", () => {
     it("returns all 16 stores", () => {
       expect(stores.taskStore).toBeDefined();

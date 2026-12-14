@@ -8396,6 +8396,419 @@
           "received"
         ]
       },
+      "ApnsDevice": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "sandbox",
+              "production"
+            ],
+            "description": "APNs environment the token was issued for: sandbox for development builds, production for TestFlight / App Store."
+          },
+          "bundleId": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "ios"
+            ]
+          },
+          "lastSeenAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId",
+          "token",
+          "environment",
+          "bundleId",
+          "platform",
+          "lastSeenAt"
+        ]
+      },
+      "ApnsRegisterTokenRequest": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "example": "a1b2c3d4e5f6…"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "sandbox",
+              "production"
+            ],
+            "description": "APNs environment the token was issued for: sandbox for development builds, production for TestFlight / App Store."
+          },
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "bundleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$",
+            "description": "The app's bundle id (the APNs topic). Default: the configured APNS_BUNDLE_ID (zhc.polpo.ios)."
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "ios"
+            ]
+          }
+        },
+        "required": [
+          "token",
+          "environment",
+          "deviceId"
+        ]
+      },
+      "ApnsUnregisterTokenRequest": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "example": "a1b2c3d4e5f6…"
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "ApnsStatus": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "Key, key id and team id are set and the key is readable."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What is missing (environment variable names), empty when configured."
+          },
+          "bundleId": {
+            "type": "string"
+          },
+          "expoBundleId": {
+            "type": "string"
+          },
+          "keyId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "number"
+          },
+          "active": {
+            "type": "number"
+          },
+          "environments": {
+            "type": "object",
+            "properties": {
+              "sandbox": {
+                "type": "number"
+              },
+              "production": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "sandbox",
+              "production"
+            ]
+          },
+          "liveActivities": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "number",
+                "description": "Devices that gave a push-to-start token."
+              },
+              "update": {
+                "type": "number",
+                "description": "Live Activity tokens of running activities."
+              },
+              "followedTasks": {
+                "type": "number",
+                "description": "Tasks with at least one activity token."
+              }
+            },
+            "required": [
+              "start",
+              "update",
+              "followedTasks"
+            ]
+          }
+        },
+        "required": [
+          "configured",
+          "missing",
+          "bundleId",
+          "expoBundleId",
+          "tokens",
+          "active",
+          "environments",
+          "liveActivities"
+        ]
+      },
+      "ApnsTestReport": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "number"
+          },
+          "failed": {
+            "type": "number"
+          },
+          "removed": {
+            "type": "number",
+            "description": "Tokens APNs called dead, removed from the registry."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string",
+                  "description": "Masked token."
+                },
+                "deviceId": {
+                  "type": "string"
+                },
+                "environment": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "number"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token",
+                "deviceId",
+                "environment",
+                "status",
+                "ok"
+              ]
+            }
+          }
+        },
+        "required": [
+          "sent",
+          "failed",
+          "removed",
+          "results"
+        ]
+      },
+      "ApnsTestRequest": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "example": "a1b2c3d4e5f6…",
+            "description": "Send only to this registered token; default: every active device."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": {
+              "nullable": true
+            },
+            "description": "The event payload (e.g. { requestId } with event approval:requested)."
+          },
+          "event": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Send the test as this event (e.g. approval:requested) to try links and buttons."
+          }
+        }
+      },
+      "LiveActivityToken": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "start",
+              "update"
+            ]
+          },
+          "deviceId": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "sandbox",
+              "production"
+            ],
+            "description": "APNs environment the token was issued for: sandbox for development builds, production for TestFlight / App Store."
+          },
+          "bundleId": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "activityId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "deviceId",
+          "environment",
+          "bundleId"
+        ]
+      },
+      "LiveActivityTokenRequest": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "start",
+              "update"
+            ],
+            "description": "update: the token of one running activity; start: the device's push-to-start token."
+          },
+          "token": {
+            "type": "string",
+            "example": "a1b2c3d4e5f6…"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "sandbox",
+              "production"
+            ],
+            "description": "Default: production (sandbox for development builds)."
+          },
+          "activityId": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "kind update: the activity (a newer token for the same activity replaces the old one)."
+          },
+          "taskId": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "kind update (required): the task the activity follows."
+          },
+          "bundleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$",
+            "description": "The app's bundle id. Default: the app the route belongs to."
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "ios"
+            ]
+          }
+        },
+        "required": [
+          "deviceId",
+          "kind",
+          "token"
+        ]
+      },
+      "ChangelogEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable id (remember what the person has seen by it)."
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "publishedAt": {
+            "type": "string",
+            "description": "ISO datetime the entry went online, when known."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "new",
+              "improved",
+              "fixed"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "highlight": {
+            "type": "boolean",
+            "description": "Promoted until seen."
+          },
+          "cta": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string",
+                "description": "A web UI path."
+              }
+            },
+            "required": [
+              "label",
+              "to"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "kind",
+          "title",
+          "summary",
+          "body"
+        ]
+      },
       "CodingChatSummary": {
         "type": "object",
         "properties": {
@@ -73010,6 +73423,530 @@
                   "required": [
                     "ok",
                     "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apns/register-token": {
+      "post": {
+        "tags": [
+          "Mobile push"
+        ],
+        "summary": "Register a native iOS device for APNs",
+        "description": "Stores the APNs device token of the native iOS app. One token per install (deviceId + bundleId): a new token replaces the previous one.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApnsRegisterTokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Registered device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ApnsDevice"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apns/unregister-token": {
+      "post": {
+        "tags": [
+          "Mobile push"
+        ],
+        "summary": "Unregister a native iOS device",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApnsUnregisterTokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the token was registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "removed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "removed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apns/status": {
+      "get": {
+        "tags": [
+          "Mobile push"
+        ],
+        "summary": "APNs configuration and registered devices",
+        "responses": {
+          "200": {
+            "description": "Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ApnsStatus"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apns/test": {
+      "post": {
+        "tags": [
+          "Mobile push"
+        ],
+        "summary": "Send a test push through APNs",
+        "description": "Sends a test alert to every active native iOS device, or to one token. With `event` the test goes out as that event, with the instance's badge and options, to try links and buttons.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApnsTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What happened per device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ApnsTestReport"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such token / no device registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "APNs is not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apns/live-activity": {
+      "post": {
+        "tags": [
+          "Mobile push"
+        ],
+        "summary": "Store a Live Activity token (native iOS app)",
+        "description": "Stores a Live Activity push token. kind \"update\": one per running activity, by task; Polpo pushes the task's state to it (event update, at most every 15 s, and end when the task is over). kind \"start\": the device's push-to-start token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveActivityTokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/LiveActivityToken"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/expo-push/live-activity": {
+      "post": {
+        "tags": [
+          "Mobile push"
+        ],
+        "summary": "Store a Live Activity token (Expo app)",
+        "description": "Stores a Live Activity push token. kind \"update\": one per running activity, by task; Polpo pushes the task's state to it (event update, at most every 15 s, and end when the task is over). kind \"start\": the device's push-to-start token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveActivityTokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/LiveActivityToken"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/changelog": {
+      "get": {
+        "tags": [
+          "Changelog"
+        ],
+        "summary": "What's new in Polpo",
+        "description": "The entries of the web UI's Novità page (newest first): title, one-line summary, Markdown body.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "At most this many entries (newest first). Default: all."
+            },
+            "required": false,
+            "description": "At most this many entries (newest first). Default: all.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Only entries dated on or after this day (YYYY-MM-DD)."
+            },
+            "required": false,
+            "description": "Only entries dated on or after this day (YYYY-MM-DD).",
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "entries": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ChangelogEntry"
+                          }
+                        },
+                        "total": {
+                          "type": "number",
+                          "description": "All entries, before limit/since."
+                        }
+                      },
+                      "required": [
+                        "entries",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
                   ]
                 }
               }

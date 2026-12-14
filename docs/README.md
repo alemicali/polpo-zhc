@@ -40,7 +40,7 @@ The official WhatsApp Business channel (Meta Cloud API: setup, the 24-hour windo
 
 Slack (an app over Socket Mode: DMs, mentions and threads as conversations with Polpo or an agent, files, buttons, `/polpo`; no public URL needed) is documented in [slack.md](slack.md).
 
-Native push to the Polpo mobile app (`expo-push`): the deep link every push carries, the app-icon badge, Android channels and the actionable categories (approve / reject an approval or pick a decision's branch from the lock screen) are documented in [mobile-push.md](mobile-push.md).
+Native push to the Polpo mobile app (`expo-push`): the deep link every push carries, the app-icon badge, Android channels and the actionable categories (approve / reject an approval or pick a decision's branch from the lock screen) are documented in [mobile-push.md](mobile-push.md); the same file covers the native iOS app over APNs (`APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `/api/v1/apns/*`), its task Live Activity pushes and `GET /api/v1/changelog`.
 
 Agents posting to notification channels (`send_notification`: Slack as the Polpo bot, Telegram, email, webhook, push), restricted per agent to the channels and targets its owner allows (`notifyChannels`, `notifyRateLimit`), on every engine, are documented in [agent-notifications.md](agent-notifications.md).
 

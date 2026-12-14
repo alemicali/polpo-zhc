@@ -21,6 +21,8 @@ export { DrizzleCodingSessionStore } from "./coding-session-store.js";
 export type { CodingSessionState, CodingSessionStoreLike } from "./coding-session-store.js";
 export { DrizzleExpoTokenStore } from "./expo-token-store.js";
 export type { ExpoTokenRecord } from "./expo-token-store.js";
+export { DrizzleApnsTokenStore, DrizzleLiveActivityTokenStore } from "./apns-token-store.js";
+export type { ApnsTokenRecord, LiveActivityTokenRecord, ApnsEnvironment } from "./apns-token-store.js";
 export { DrizzlePushSubscriptionStore } from "./push-subscription-store.js";
 export type { PushSubscriptionRecord, PushSubscriptionKeys, PushVapidConfig } from "./push-subscription-store.js";
 export { DrizzleTokenUsageStore } from "./token-usage-store.js";
