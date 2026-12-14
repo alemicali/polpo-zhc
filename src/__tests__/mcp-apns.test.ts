@@ -1,7 +1,8 @@
 /**
  * Native iOS push (APNs) on every surface but the dashboard: the MCP tools polpo_apns_status and
- * polpo_apns_test over the real routes (a fake APNs client, never Apple), their scopes, and Polpo's
- * own chat tools (channel_apns_status, channel_apns_test) through the bridge.
+ * polpo_apns_test over the real routes (a fake APNs client, never Apple), the card (polpo_apns_show,
+ * an MCP App that polpo_apns_test renders in too), their scopes, and Polpo's own chat tools
+ * (channel_apns_status, channel_apns_test) through the bridge.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
@@ -64,7 +65,7 @@ function instance(configured: boolean) {
   };
   const register = (token: string, environment: "sandbox" | "production", deviceId: string) =>
     api("POST", "/api/v1/apns/register-token", { token, environment, deviceId });
-  return { api, call, register, ...fake };
+  return { api, rpc, call, register, ...fake };
 }
 const text = (r: { content: Array<{ text?: string }> }) => r.content.map((c) => c.text ?? "").join("\n");
 
@@ -134,11 +135,47 @@ describe("MCP: polpo_apns_test", () => {
   });
 });
 
+describe("MCP: the APNs card (polpo_apns_show)", () => {
+  it("returns the card for the UI and the status as text; the test tool renders in the same card", async () => {
+    const { call, rpc, register } = instance(true);
+    await register(TOKEN_A, "sandbox", "d1");
+    await register(TOKEN_B, "production", "d2");
+    const r = await call("polpo_apns_show");
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent).toMatchObject({
+      kind: "apns", bundleId: "zhc.polpo.ios", expoBundleId: "zhc.polpo.sh",
+      devices: { total: 2, active: 2, sandbox: 1, production: 1 }, expo: { total: 0, active: 0 },
+    });
+    expect(r.structuredContent.link).toContain("/config?section=channels");
+    expect(text(r)).toContain("Native iOS devices: 2 active of 2 (sandbox 1, production 1).");
+
+    const tools = (await rpc("tools/list")).tools as Array<{ name: string; _meta?: { ui?: { resourceUri?: string }; "ui/resourceUri"?: string } }>;
+    const show = tools.find((t) => t.name === "polpo_apns_show")!;
+    const test = tools.find((t) => t.name === "polpo_apns_test")!;
+    expect(show._meta?.ui?.resourceUri).toBe("ui://polpo/apns-card.html");
+    expect(test._meta?.ui?.resourceUri).toBe("ui://polpo/apns-card.html");
+    expect(test._meta?.["ui/resourceUri"]).toBe("ui://polpo/apns-card.html");
+    const resources = (await rpc("resources/list")).resources as Array<{ uri: string; mimeType: string }>;
+    expect(resources).toContainEqual(expect.objectContaining({ uri: "ui://polpo/apns-card.html", mimeType: "text/html;profile=mcp-app" }));
+    const html = (await rpc("resources/read", { uri: "ui://polpo/apns-card.html" })).contents[0].text as string;
+    expect(html).toContain("<!doctype html>");
+    expect(html).toContain("polpo-apns-card");
+  });
+
+  it("says what is missing on a server without the key", async () => {
+    const r = await instance(false).call("polpo_apns_show");
+    expect(r.structuredContent).toMatchObject({ kind: "apns", configured: false, devices: { total: 0 } });
+    expect(r.structuredContent.missing.length).toBeGreaterThan(0);
+    expect(text(r)).toMatch(/APNs: not configured, missing APNS_/);
+  });
+});
+
 describe("scopes and Polpo's chat tools", () => {
   it("status needs read, a test push needs messages", () => {
     const m = Object.fromEntries(toolScopeMatrix().map((t) => [t.name, t]));
     expect(m.polpo_apns_status).toMatchObject({ toolset: "channels", scope: "polpo:read", readOnly: true });
     expect(m.polpo_apns_test).toMatchObject({ toolset: "channels", scope: "polpo:messages", readOnly: false });
+    expect(m.polpo_apns_show).toMatchObject({ toolset: "channels", scope: "polpo:read", readOnly: true });
   });
 
   it("Polpo runs the same tools in chat (channel_apns_status / channel_apns_test)", async () => {

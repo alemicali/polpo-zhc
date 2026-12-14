@@ -416,6 +416,8 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_engines_show: "engines_list",
   // the subscription usage card (an MCP App): usage_list answers with the same (windows, resets, rules)
   polpo_usage_show: "usage_list",
+  // the native iOS push card (an MCP App): channel_apns_status answers with the same (devices, Live Activities, Expo app)
+  polpo_apns_show: "channel_apns_status",
   // the backup card (an MCP App): backup_status answers with the same (ages, alerts, runs)
   polpo_backup_show: "backup_status",
   // the costs card (an MCP App): costs_summary answers with the same (totals, trend, top rows, budget)
