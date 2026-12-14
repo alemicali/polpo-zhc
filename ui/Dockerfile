@@ -18,6 +18,8 @@ COPY packages/core/ packages/core/
 COPY packages/client-sdk/ packages/client-sdk/
 COPY packages/react-sdk/ packages/react-sdk/
 COPY ui/ ui/
+# the changelog entries are shared with the server (ui/src/lib/changelog.ts imports them)
+COPY src/changelog/ src/changelog/
 
 ARG VITE_POLPO_API_URL=""
 RUN pnpm --filter @polpo-ai/core build \

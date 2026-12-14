@@ -77,6 +77,11 @@ import { mobileDiagnosticsRoutes } from "./routes/mobile-diagnostics.js";
 import { preferencesRoutes } from "./routes/preferences.js";
 import { pushRoutes } from "./routes/push.js";
 import { expoPushRoutes } from "./routes/expo-push.js";
+import { apnsRoutes, expoLiveActivityRoutes, type ApnsRouteDeps } from "./routes/apns.js";
+import { changelogRoutes } from "./routes/changelog.js";
+import { LiveActivityPusher } from "../notifications/apns/live-activities.js";
+import { apnsClientFor } from "../notifications/apns/client.js";
+import { liveActivityTokenStoreFor } from "../stores/notification-device-stores.js";
 import { agentEgressName, computerContext, computerDesktopSize, isRemoteComputer, tailnetEgressFor } from "@polpo-ai/core/sandbox";
 import { computerControlStore } from "../sandbox/computer-control.js";
 import { computerDesktopsFor } from "../sandbox/desktop.js";
@@ -238,6 +243,8 @@ function waBusinessTurnPrompt(): string {
 const suiteCleanupWired = new WeakSet<Orchestrator>();
 /** Orchestrators whose finished tasks feed the outputs mover (settings.outputs). */
 const outputsWired = new WeakSet<Orchestrator>();
+/** One Live Activity pusher per orchestrator (createApp can run more than once in a process). */
+const liveActivityPushers = new WeakMap<Orchestrator, LiveActivityPusher>();
 
 export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts?: AppOptions): OpenAPIHono {
   const app = new OpenAPIHono();
@@ -2674,6 +2681,37 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     polpoDir: o.getPolpoDir(),
     pushHints: (event: string, data: unknown) => o.pushHints(event, data),
   })));
+
+  // Native iOS push (APNs) and the task Live Activity (docs/mobile-push.md)
+  {
+    let pusher = liveActivityPushers.get(o);
+    if (!pusher) {
+      const apnsSettings = () => o.getConfig()?.settings?.apns;
+      const p = new LiveActivityPusher({
+        store: () => liveActivityTokenStoreFor(o.getPolpoDir()),
+        client: () => (o.isInitialized ? apnsClientFor(apnsSettings(), o.getPolpoDir()) : undefined),
+        activity: async (taskId) => (await o.getRunStore().getRunByTaskId(taskId))?.activity,
+        taskStatus: async (taskId) => (await o.getStore().getTask(taskId))?.status,
+        log: (level, message) => o.emit("log", { level, message }),
+      });
+      o.on("agent:activity", (e) => { if (o.isInitialized) p.onActivity(e); });
+      o.on("task:transition", (e) => { if (o.isInitialized) p.onTransition(e); });
+      liveActivityPushers.set(o, p);
+      pusher = p;
+    }
+    const livePusher = pusher;
+    const apnsDeps: ApnsRouteDeps = {
+      polpoDir: () => o.getPolpoDir(),
+      settings: () => o.getConfig()?.settings?.apns,
+      pushHints: (event: string, data: unknown) => o.pushHints(event, data),
+      onLiveActivityToken: (taskId) => livePusher.noteFollowed(taskId),
+    };
+    authed.route("/apns", apnsRoutes(apnsDeps));
+    // the Expo app's Live Activity hand-off (same store; it used to 404)
+    authed.route("/expo-push", expoLiveActivityRoutes(apnsDeps));
+  }
+
+  authed.route("/changelog", changelogRoutes());
 
   authed.route("/whatsapp", whatsappRoutes(() => ({
     polpoDir: o.getPolpoDir(),

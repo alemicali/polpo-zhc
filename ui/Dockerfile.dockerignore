@@ -16,6 +16,10 @@
 
 !ui/
 !ui/**
+
+!src/
+!src/changelog/
+!src/changelog/**
 ui/node_modules
 ui/dist
 ui/dev-dist

@@ -104,7 +104,7 @@ export async function isExpoPushTokenSafe(token: unknown): Promise<boolean> {
  * unknown punctuation alone, only handles the constructs the templates
  * actually emit (bold, italic, code, links, headers, blockquotes).
  */
-function stripMarkdown(s: string | undefined): string | undefined {
+export function stripMarkdown(s: string | undefined): string | undefined {
   if (!s) return s;
   let out = s;
   // Code fences and inline code → drop the backticks, keep content.

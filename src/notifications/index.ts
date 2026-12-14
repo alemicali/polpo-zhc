@@ -2,7 +2,7 @@ import { nanoid } from "nanoid";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { POLPO_EVENT_NAMES, HIGH_FREQUENCY_EVENTS } from "@polpo-ai/core";
 import type { TypedEmitter, PolpoEvent, PolpoEventMap } from "../core/events.js";
-import type { NotificationsConfig, NotificationRule, NotificationChannelConfig, NotificationCondition, TaskOutcome, OutcomeType, ScopedNotificationRules, NotificationAction } from "../core/types.js";
+import type { NotificationsConfig, NotificationRule, NotificationChannelConfig, NotificationCondition, TaskOutcome, OutcomeType, ScopedNotificationRules, NotificationAction, ApnsSettings } from "../core/types.js";
 import type { NotificationChannel, Notification, OutcomeAttachment } from "./types.js";
 import type { NotificationStore, NotificationRecord } from "../core/notification-store.js";
 import type { NotificationOrigin } from "@polpo-ai/core";
@@ -14,11 +14,14 @@ import { WebhookChannel } from "./channels/webhook.js";
 import { WhatsAppChannel } from "./channels/whatsapp.js";
 import { PushChannel } from "./channels/push.js";
 import { ExpoPushChannel } from "./channels/expo-push.js";
+import { ApnsPushChannel } from "./channels/apns-push.js";
+import { MobilePushChannel } from "./channels/mobile-push.js";
+import { apnsClientFor } from "./apns/client.js";
 import type { PushHints } from "./push-payload.js";
 import { WaBusinessChannel } from "./channels/whatsapp-business.js";
 import { waBusinessServiceFor } from "./whatsapp-business-service.js";
 import { slackPosterFor } from "./slack-service.js";
-import { expoTokenStoreFor } from "../stores/notification-device-stores.js";
+import { apnsTokenStoreFor, expoTokenStoreFor } from "../stores/notification-device-stores.js";
 
 export type { NotificationChannel, Notification, OutcomeAttachment } from "./types.js";
 export type { NotificationStore, NotificationRecord, NotificationStatus } from "../core/notification-store.js";
@@ -58,7 +61,15 @@ export class NotificationRouter {
   /** Optional callback giving native pushes their badge (pending count) and the options of what is asked. */
   private pushHintsResolver?: (event: string, data: unknown) => PushHints | undefined | Promise<PushHints | undefined>;
 
+  /** Optional callback giving the APNs settings (settings.apns; the environment wins). */
+  private apnsSettingsResolver?: () => ApnsSettings | undefined;
+
   constructor(private emitter: TypedEmitter) {}
+
+  /** Set a callback that reads settings.apns, for the native iOS side of the mobile push channel. */
+  setApnsSettingsResolver(resolver: () => ApnsSettings | undefined): void {
+    this.apnsSettingsResolver = resolver;
+  }
 
   /** Set a callback that resolves push hints (app-icon badge, choices) for native push channels. */
   setPushHintsResolver(resolver: (event: string, data: unknown) => PushHints | undefined | Promise<PushHints | undefined>): void {
@@ -773,12 +784,19 @@ export class NotificationRouter {
       case "push":
         if (!this.polpoDir) throw new Error("Push channel requires polpoDir (pass it via init())");
         return new PushChannel(config, this.polpoDir);
-      case "expo-push":
-        if (!this.polpoDir) throw new Error("Expo push channel requires polpoDir (pass it via init())");
+      case "expo-push": {
+        const polpoDir = this.polpoDir;
+        if (!polpoDir) throw new Error("Expo push channel requires polpoDir (pass it via init())");
         // hints read lazily: the resolver is set after the channels are created
-        return new ExpoPushChannel(expoTokenStoreFor(this.polpoDir), {
-          hints: (n) => this.pushHintsResolver?.(n.sourceEvent, n.sourceData),
-        });
+        const hints = (n: Notification) => this.pushHintsResolver?.(n.sourceEvent, n.sourceData);
+        const expoStore = expoTokenStoreFor(polpoDir);
+        // the Expo app's devices, plus the native iOS app's through APNs when it is configured
+        return new MobilePushChannel(
+          new ExpoPushChannel(expoStore, { hints }),
+          expoStore,
+          new ApnsPushChannel(apnsTokenStoreFor(polpoDir), () => apnsClientFor(this.apnsSettingsResolver?.(), polpoDir), { hints }),
+        );
+      }
       default:
         throw new Error(`Unknown channel type: ${config.type}`);
     }

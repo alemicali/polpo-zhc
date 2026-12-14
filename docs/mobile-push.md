@@ -1,4 +1,4 @@
-# Mobile push: deep links, badge and actions
+# Mobile push: deep links, badge, actions, APNs and Live Activities
 
 The `expo-push` notification channel delivers notifications to the Polpo mobile app (one Expo push
 token per device, registered with `POST /api/v1/expo-push/register-token`). Besides the title and
@@ -90,3 +90,112 @@ curl -X POST "$POLPO_URL/api/v1/expo-push/test" -H "Authorization: Bearer $POLPO
 For real ones, add a notification rule on `approval:requested` (and `decision:node`) that sends to
 the `expo-push` channel, or list it in a gate's `notifyChannels`. Long-press the notification for
 the buttons.
+
+## Native iOS app: APNs
+
+The native iOS app (bundle `zhc.polpo.ios`) receives its pushes straight from Apple, without Expo's
+push service. The `expo-push` channel ("Mobile app") sends to both: the Expo app's devices through
+Expo, the native app's devices through APNs. Rules and gates keep naming the same channel; without
+APNs configured (or with no native device registered) the channel behaves exactly as before. With
+both, it succeeds when either side delivered.
+
+### Configuring APNs
+
+APNs uses token-based auth: the team's `.p8` signing key (Apple Developer → Keys, with "Apple Push
+Notifications service" enabled), its key id and the team id. One key works for every app of the
+team. Set them in the server's environment:
+
+| Variable | What | Default |
+|---|---|---|
+| `APNS_KEY_PATH` | Path of the `.p8` file (absolute, or relative to `.polpo/`). | — |
+| `APNS_KEY` | The PEM itself, instead of a path (`\n` escapes accepted). | — |
+| `APNS_KEY_ID` | The key's id (10 characters). | — |
+| `APNS_TEAM_ID` | The Apple team id. | — |
+| `APNS_BUNDLE_ID` | The native app's bundle id, the topic of its alerts. | `zhc.polpo.ios` |
+| `APNS_EXPO_BUNDLE_ID` | The Expo app's bundle id, for its Live Activity tokens. | `zhc.polpo.sh` |
+
+The same values can go in the configuration under `settings.apns` (`keyPath`, `keyId`, `teamId`,
+`bundleId`, `expoBundleId`); the environment wins when both are set. The key file never goes in the
+configuration or the repository: keep it next to the instance (e.g. a systemd `EnvironmentFile=`
+pointing at a protected `apns.env`). `GET /api/v1/apns/status` says whether APNs is configured and
+what is missing (`missing: ["APNS_KEY_ID", …]`), without ever returning the key.
+
+The server signs an ES256 provider token (JWT, header `{ alg, kid }`, claims `{ iss: team, iat }`)
+and reuses it for 50 minutes; it talks HTTP/2 to `api.push.apple.com`, or
+`api.sandbox.push.apple.com` for tokens registered as `sandbox` (development builds).
+
+### Devices
+
+| Route | Body | What |
+|---|---|---|
+| `POST /api/v1/apns/register-token` | `{ token, environment: "sandbox" \| "production", deviceId, bundleId?, platform: "ios" }` | Stores the device token (hex). One token per install (`deviceId` + `bundleId`): a new token replaces the old one. |
+| `POST /api/v1/apns/unregister-token` | `{ token }` | Removes it. |
+| `GET /api/v1/apns/status` | — | `configured`, `missing`, bundle ids, key id / team id, device counts (per environment), Live Activity token counts. |
+| `POST /api/v1/apns/test` | `{ token?, title?, body?, event?, data? }` | A test alert to every active device (or one token), with a per-device report (`sent`, `failed`, `removed`, `results`). `event` works as for the Expo test. |
+
+Tokens live in the project's database (`apns_tokens`), or in `.polpo/apns-tokens.json` on file
+storage. A token APNs calls dead (`410`, `BadDeviceToken`, `DeviceTokenNotForTopic`) is removed at
+once; three other failures in a row disable it until the device registers again.
+
+### What an APNs push carries
+
+The same contract as the Expo push, mapped to APNs:
+
+| APNs | From |
+|---|---|
+| `aps.alert { title, body }` | The notification's title and body (Markdown stripped; the lettered options of a choice appended; shortened to stay under 4 KB). |
+| `aps.badge` | The pending count (`badge`). |
+| `aps.sound` | `default`. |
+| `aps.category` | `categoryId` (`approval`, `approval-choice-2/3`, `decision`, `decision-2/3`). |
+| `aps.thread-id` | `approvals`, `decisions`, or the target (`task/<id>`, `mission/<id>`, …). |
+| `aps.interruption-level` | `time-sensitive` for approvals and decisions, `active` otherwise. |
+| `aps.mutable-content` | `1` (the app's notification service extension may enrich it). |
+| top level | `link`, `event`, `kind`, `approvalId`, `group`, `node`, `suggested`, `choices`, `notificationId`, `severity`, `ruleId`, `timestamp`. No `sourceData`. |
+
+Headers: `apns-push-type: alert`, `apns-topic: <bundle id>`, `apns-priority: 10`, `apns-expiration`
+one day later.
+
+### Live Activities
+
+The app hands over Live Activity push tokens (the task it follows, see the mobile repository's
+`docs/mobile-live-activities.md`):
+
+```json
+POST /api/v1/apns/live-activity
+{ "deviceId": "…", "kind": "update", "activityId": "…", "taskId": "t_123", "token": "<hex>", "environment": "production" }
+{ "deviceId": "…", "kind": "start", "token": "<hex>" }
+```
+
+`POST /api/v1/expo-push/live-activity` takes the same body for the Expo app (its tokens default to
+`APNS_EXPO_BUNDLE_ID` and `production`); both use one store (`live_activity_tokens`, or
+`.polpo/live-activity-tokens.json`). `kind: "update"` is required to carry `taskId`; a newer token
+for the same `activityId` replaces the old one. `kind: "start"` keeps one push-to-start token per
+device and app (stored for later: the server does not start activities by itself yet).
+
+When a followed task changes, every token of that task gets a push on
+`<bundle id>.push-type.liveactivity` with `apns-push-type: liveactivity`:
+
+- `agent:activity` → `event: "update"`, priority 5, at most one per task every 15 seconds (the
+  latest state wins), `stale-date` five minutes later;
+- `task:transition` to another live status (review, paused…) → an update at once;
+- the task ends (`done`, `failed`, `cancelled`) → `event: "end"` at priority 10 with the final state
+  and `dismissal-date` 15 minutes later; the task's tokens are then dropped.
+
+`content-state` is exactly the app's `ContentState`: `{ status, line, toolCalls, updatedAt, endedAt? }`
+(`status`: `running | review | paused | done | failed`; `line`: the agent's last message, else its
+last tool and file; times in seconds since 1970).
+
+### Trying it
+
+```bash
+curl "$POLPO_URL/api/v1/apns/status" -H "Authorization: Bearer $POLPO_API_KEY"
+curl -X POST "$POLPO_URL/api/v1/apns/test" -H "Authorization: Bearer $POLPO_API_KEY" \
+  -H 'content-type: application/json' -d '{"title":"Polpo","body":"Hello from APNs"}'
+```
+
+## What's new for the apps
+
+`GET /api/v1/changelog?limit=&since=YYYY-MM-DD` returns the entries of the web UI's Novità page,
+newest first (`{ entries: [{ id, date, kind, title, summary, body, highlight?, cta? }], total }`).
+The entries live in `src/changelog/entries.ts`, shared by the server and the UI
+(`ui/src/lib/changelog.ts` re-exports them): add new entries there.
