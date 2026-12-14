@@ -4,6 +4,9 @@
  */
 import type { AgentEndpoint, AgentEndpointInput, EndpointLimits, EndpointMode, EndpointRunStatus, EndpointTaskOptions } from "@polpo-ai/react";
 
+export type EndpointTab = "overview" | "settings" | "keys" | "runs" | "test" | "users";
+export const ENDPOINT_TABS: EndpointTab[] = ["overview", "settings", "keys", "runs", "test", "users"];
+
 export const RUN_STATUSES: EndpointRunStatus[] = ["queued", "running", "completed", "failed", "cancelled"];
 
 export const RUN_STATUS_LABEL: Record<EndpointRunStatus, string> = {
@@ -21,18 +24,15 @@ export const RUN_STATUS_CLASS: Record<EndpointRunStatus, string> = {
 
 export const isRunEnded = (s: EndpointRunStatus | undefined) => s === "completed" || s === "failed" || s === "cancelled";
 
-export const MODES: Array<{ id: EndpointMode; label: string; hint: string; available: boolean }> = [
-  { id: "turn", label: "Turn", hint: "One chat turn in the user's context (their memory, only the listed tools), answered in the request and streamed.", available: true },
-  { id: "task", label: "Task — coming soon", hint: "A Polpo task on a fresh remote machine per run.", available: false },
+export const MODES: Array<{ id: EndpointMode; label: string; hint: string }> = [
+  { id: "turn", label: "Turn", hint: "One chat turn in the user's context (their memory, only the listed tools), answered in the request and streamed." },
+  { id: "task", label: "Task", hint: "A Polpo task for that user alone, on a fresh remote machine per run (202: watch the run). Isolated: their memory only, no vault, only the listed tools." },
 ];
 
-/** Why task mode cannot be picked (the server refuses it: 400 on create / change, 503 task_mode_unavailable on runs). */
-export const TASK_MODE_REASON = "Not available yet: a task would reach the agent's own memory, vault and tools, so it needs an isolation profile for app users first.";
-
 /**
- * The built-in tools an agent may use for a user (turn mode): exactly these, no patterns. Besides
+ * The built-in tools an agent may use for a user, per mode: exactly these, no patterns. Besides
  * them, one named connector's tools (mcp__<id>__<tool> or mcp__<id>__*); never every connector.
- * Mirrors isUserContextTool in src/endpoints/service.ts.
+ * Mirrors isUserContextTool (turn) and isUserTaskTool (task) on the server.
  */
 export const USER_TOOLS: Array<{ id: string; label: string }> = [
   { id: "memory_get", label: "Read the user's memory" },
@@ -44,15 +44,31 @@ export const USER_TOOLS: Array<{ id: string; label: string }> = [
   { id: "search_find_similar", label: "Find similar pages" },
 ];
 
+export const TASK_TOOLS: Array<{ id: string; label: string }> = [
+  { id: "read", label: "Read files (its own machine)" },
+  { id: "write", label: "Write files (its own machine)" },
+  { id: "edit", label: "Edit files (its own machine)" },
+  { id: "bash", label: "Run commands (its own machine)" },
+  { id: "glob", label: "Find files" },
+  { id: "grep", label: "Search in files" },
+  { id: "ls", label: "List folders" },
+  { id: "http_fetch", label: "HTTP requests (public internet only)" },
+  { id: "search_web", label: "Web search" },
+  { id: "search_find_similar", label: "Find similar pages" },
+];
+
+export const toolsFor = (mode: EndpointMode) => (mode === "task" ? TASK_TOOLS : USER_TOOLS);
+
 /** One named connector's tools: mcp__<id>__<tool> or mcp__<id>__* (not mcp__*: every connector). */
 export const CONNECTOR_TOOL = /^mcp__[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)*__(?:\*|[A-Za-z0-9][A-Za-z0-9_.-]*)$/;
 
-export const USER_TOOLS_HINT = "memory_get, memory_save, memory_append, memory_update, http_fetch, search_web, search_find_similar, or one connector's tools (mcp__<connector>__<tool> or mcp__<connector>__*)";
+export const toolsHint = (mode: EndpointMode) => `${toolsFor(mode).map((t) => t.id).join(", ")}, or one connector's tools (mcp__<connector>__<tool> or mcp__<connector>__*)`;
+export const USER_TOOLS_HINT = toolsHint("turn");
 
-/** A tool name an endpoint may give its agent in a user context. */
-export function isUserSafeTool(name: string): boolean {
+/** A tool name an endpoint may give its agent in a user context (in that mode). */
+export function isUserSafeTool(name: string, mode: EndpointMode = "turn"): boolean {
   if (name.startsWith("mcp__")) return CONNECTOR_TOOL.test(name);
-  return USER_TOOLS.some((t) => t.id === name);
+  return toolsFor(mode).some((t) => t.id === name);
 }
 
 const WHOLE_CONNECTOR = /^mcp__.+__\*$/;
@@ -129,7 +145,7 @@ export interface EndpointFormState {
 const pretty = (v: unknown) => (v === undefined ? "" : JSON.stringify(v, null, 2));
 
 export function formOf(e?: AgentEndpoint): EndpointFormState {
-  const known = new Set(USER_TOOLS.map((t) => t.id));
+  const known = new Set([...USER_TOOLS, ...TASK_TOOLS].map((t) => t.id));
   return {
     name: e?.name ?? "",
     description: e?.description ?? "",
@@ -173,7 +189,7 @@ export function inputOf(f: EndpointFormState): { input: AgentEndpointInput & { n
   const inputSchema = schemaOf(f.inputSchema, "Input schema", errors);
   const outputSchema = schemaOf(f.outputSchema, "Output schema", errors);
   const extra = lines(f.extraTools);
-  for (const t of extra) if (!isUserSafeTool(t)) errors.push(`Tool "${t}": not available to an app's users (allowed: ${USER_TOOLS_HINT})`);
+  for (const t of extra) if (!isUserSafeTool(t, f.mode)) errors.push(`Tool "${t}": not available to an app's users in ${f.mode} mode (allowed: ${toolsHint(f.mode)})`);
   const origins = lines(f.allowedOrigins);
   for (const o of origins) if (!/^https?:\/\/[^/\s]+$/.test(o)) errors.push(`Origin "${o}": scheme and host only (https://app.example.com)`);
   const limits: Partial<EndpointLimits> = {};
@@ -184,15 +200,20 @@ export function inputOf(f: EndpointFormState): { input: AgentEndpointInput & { n
     if (!Number.isInteger(n) || n < 1) errors.push(`${label}: a whole number from 1`);
     else limits[key] = n;
   }
-  // task mode is off on the server: an endpoint that already is "task" keeps its mode and task
-  // settings untouched (sending mode "task" is refused); every other change still saves
   const task = f.mode === "task";
+  const minutes = f.timeoutMinutes.trim() ? Number(f.timeoutMinutes) : undefined;
+  if (task && minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1)) errors.push("Time limit: a whole number of minutes from 1");
+  // only the tools of the chosen mode (a switch of mode drops the others)
+  const tools = [...new Set([...f.tools, ...extra])].filter((t) => isUserSafeTool(t, f.mode));
   const input: AgentEndpointInput & { name: string; agent: string } = {
     name: f.name.trim(),
     description: f.description.trim() ? f.description.trim() : null,
     agent: f.agent,
     agentVersion: f.agentVersion || null,
-    ...(task ? {} : { mode: f.mode, tools: [...new Set([...f.tools, ...extra])], connectors: null, task: null }),
+    mode: f.mode,
+    tools,
+    connectors: null,
+    task: task ? { provider: f.provider, ...(f.effort ? { effort: f.effort } : {}), ...(minutes ? { timeoutMinutes: minutes } : {}) } : null,
     instructions: f.instructions.trim() ? f.instructions : null,
     inputSchema,
     outputSchema,

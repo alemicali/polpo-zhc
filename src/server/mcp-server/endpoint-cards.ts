@@ -45,7 +45,7 @@ const output = z.object({
 }).passthrough();
 
 export function registerEndpointCards(app: AppRegister, deps: McpDeps): void {
-  const card = app.gate("automation", READ, ["polpo_endpoint_show"]);
+  const card = app.gate("endpoints", READ, ["polpo_endpoint_show"]);
 
   registerAppResource(card, "Endpoint card", ENDPOINT_CARD_URI, {
     description: "The agent endpoints (public APIs of agents) or one endpoint with its URL, keys, stats and last runs.",

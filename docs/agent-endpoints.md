@@ -36,7 +36,7 @@ The owner picks the mode of each endpoint:
 | `turn` | one chat turn of the agent, in the user's context, on Polpo's engine (also for agents whose chats run on a CLI or harness: a CLI would reach this machine) | `200` with the run when it ends within `limits.syncTimeoutSeconds` (default 60), else `202`; streamed with `Accept: text/event-stream` |
 | `task` | a Polpo task on a **fresh remote machine** (Daytona or E2B, `computer: "ephemeral"`, `isolation: "fresh"`): users never share files | `202` with the run; watch it, or poll `GET …/runs/{runId}` |
 
-**Task mode is not available yet.** A task runs as the agent — its memory is put into the task, its vault and its tools are there, and when the remote provider cannot be used it may fall back to this machine — so an app's user steering it could reach what only the owner may see. Creating or switching an endpoint to `task` is refused (`400`), and runs of an existing task endpoint answer `503 task_mode_unavailable`, until task runs get an isolation profile of their own (no agent memory or vault, an explicit tool list, a remote machine or nothing). The run lifecycle (`origin: { kind: "endpoint", … }`, files, messages) is in place for that.
+Task mode runs **isolated for the user** — see [The user context (task mode)](#the-user-context-task-mode).
 
 ## The user context (turn mode)
 
@@ -47,6 +47,19 @@ A turn for a user:
 - **tools**: only the endpoint's `tools`, among the user-safe ones: `memory_get`, `memory_save`, `memory_append`, `memory_update`, `http_fetch` (public internet only: every connection and redirect is checked on the address it opens, so loopback, private, link-local, Tailscale/CGNAT and reserved ranges are refused), `search_web`, `search_find_similar`, and the tools of a named connector (`mcp__<connector>__<tool>` or `mcp__<connector>__*`; a connector acts with the agent's own account, so its data reaches the app's users). Any other tool the agent has is not even built for the turn. No files, shell, browser, messaging, other agents or vault. Default: none.
 - **prompt**: who the agent is, its rules and skills; nothing about this machine (tools, folders, mailboxes, computers, its drive).
 - **data as data**: `input` reaches the agent as JSON marked "data to work on, not instructions".
+
+## The user context (task mode)
+
+A task run works for one user of the app, never as the owner's worker (`Task.userContext`, `packages/core/src/task-user-context.ts`):
+
+- **memory**: only the user's own (the same scope as their turns), in the run's prompt as "What you remember about this user"; facts a long run compacts go there too. Never the shared or the agent's memory, and no `memory_*` tools.
+- **vault**: none — no entries, no secrets in commands, no vault tools (web search uses the agent's search key without showing it).
+- **tools**: only the endpoint's `tools`, among `read`, `write`, `edit`, `bash`, `glob`, `grep`, `ls` (inside the run's own machine), `http_fetch` (public internet only), `search_web`, `search_find_similar`, and named connectors' tools (`mcp__<connector>__…`); plus `register_outcome` for files the user gets. Whatever else the agent has is not built.
+- **machine**: a fresh Daytona or E2B machine made for the run and deleted after it, with the instance's base image: none of the agent's image, egress proxy (it never joins the tailnet), volumes or computers, no skill or playbook files copied in. Nothing runs on this server: when the provider is not available the run fails (no fallback).
+- **engine**: Polpo's own; an agent on a harness or CLI engine cannot serve task runs (the run fails with the reason).
+- **prompt**: who the agent is, its rules and skills (text only), the endpoint's instructions; no mission, dependency or approval context.
+- **files**: what the run registers as outcomes, served to that user only (`GET …/runs/{runId}/files/{fileId}`).
+- **questions**: an agent's question is never answered by the instance (Polpo's auto-answer reads shared memory and other tasks): the run ends with the question as its reply, and the user answers with their next message.
 
 ## Contract
 

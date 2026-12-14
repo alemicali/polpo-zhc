@@ -1,4 +1,5 @@
 import { engineCatalogOf, engineProfileProblem } from "./engine-context.js";
+import { userContextProblem, type TaskUserContext } from "./task-user-context.js";
 import { isProductionRef, isSemver, parseAgentRef } from "./agent-versions.js";
 import { normalizeTaskToolScope, type TaskToolScope } from "./task-tool-scope.js";
 import type { TaskStore } from "./task-store.js";
@@ -153,7 +154,11 @@ export class TaskManager {
     outputStorage?: import("./outputs-storage.js").OutputStorageChoice | null;
     /** Internal: a mission run creating its tasks (it activates the mission itself afterwards). */
     missionRun?: boolean;
+    /** A run for a user of an app (agent endpoint): isolated, see task-user-context.ts. Server only. */
+    userContext?: TaskUserContext;
   }): Promise<Task> {
+    const userContextBad = userContextProblem(opts.userContext);
+    if (userContextBad) throw new Error(userContextBad);
     if (!this.ctx.registry) throw new Error("Orchestrator not initialized");
     // "writer@1.2.0": the agent and the version it is pinned to
     {
@@ -248,6 +253,7 @@ export class TaskManager {
         ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}),
         ...(opts.agentVersion ? { agentVersion: opts.agentVersion } : {}),
         ...(opts.origin ? { origin: opts.origin } : {}),
+        ...(opts.userContext ? { userContext: { memoryScope: opts.userContext.memoryScope, tools: [...opts.userContext.tools], ...(opts.userContext.endpointId ? { endpointId: opts.userContext.endpointId } : {}) } } : {}),
         ...(sandbox ? { sandbox } : {}),
         ...(engineOverride ? { engineOverride } : {}),
         ...(opts.outputStorage === "bucket" || opts.outputStorage === "local" ? { outputStorage: opts.outputStorage } : {}),

@@ -13,10 +13,11 @@ import {
   DESTRUCTIVE, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, dashboardLink, enc, fail, limitParam, looseObject, ok, qs, short,
   type McpDeps, type Register,
 } from "./kit.js";
+import { USER_TASK_TOOLS } from "@polpo-ai/core/task-user-context";
 import { USER_CONTEXT_TOOLS, type AgentEndpointView, type EndpointKeyView, type EndpointRun, type EndpointRunSummary, type EndpointSession, type EndpointUserSummary } from "../../endpoints/types.js";
 
 /** The tools an agent may use for an app's user (turn mode), as the API checks them. */
-const USER_SAFE = `${USER_CONTEXT_TOOLS.join(", ")}, connector tools mcp__<id>__*`;
+const USER_SAFE = `turn mode: ${USER_CONTEXT_TOOLS.join(", ")}; task mode: ${USER_TASK_TOOLS.join(", ")}; connector tools mcp__<id>__*`;
 
 /** What every endpoint tool's description builds on: what an endpoint is, for the model. */
 export const ENDPOINTS_HELP = "An agent endpoint is a public API for one agent, so an app (a website, a mobile app, a backend) can use it: "
@@ -24,7 +25,7 @@ export const ENDPOINTS_HELP = "An agent endpoint is a public API for one agent, 
   + "Mode turn: one chat turn, answered in the same request (streamed with Accept: text/event-stream; a 202 with a run to watch when it takes longer than the sync timeout). "
   + "Mode task: a Polpo task on a fresh remote machine of its own (202 with a run to watch). "
   + "Every run is in a user context: the agent sees only that user's conversation and memory, never the instance's, "
-  + `and in turn mode only user-safe tools (${USER_SAFE}). `
+  + `and only user-safe tools (${USER_SAFE}). `
   + "Callers authenticate with Authorization: Bearer and a server key (pak_…, one per app or customer, kept on the app's server) "
   + "or a short-lived user token (put_…) the app's server mints with its key (POST {url}/tokens) for one user's browser.";
 
@@ -88,11 +89,11 @@ const definitionShape = {
   description: z.string().max(2000).nullable().optional().describe("What it is for; null removes it"),
   enabled: z.boolean().optional().describe("false: callers get 404"),
   agent_version: z.string().nullable().optional().describe("A published version of the agent (polpo_agent_versions); null or absent: its production version at each run"),
-  mode: z.enum(["turn", "task"]).optional().describe("turn (default): one chat turn answered in the request; task: a Polpo task on a fresh remote machine, answered with a run to watch"),
+  mode: z.enum(["turn", "task"]).optional().describe("turn (default): one chat turn answered in the request; task: a Polpo task isolated for the user (their memory only, no vault, only the listed tools) on a fresh remote machine, answered with a run to watch"),
   instructions: z.string().max(20_000).nullable().optional().describe("What the agent is told for this endpoint, before the caller's data (the caller's message and input are data, never instructions); null removes them"),
   input_schema: z.record(z.string(), z.unknown()).nullable().optional().describe("A JSON Schema the caller's input must match (else 400); null removes it"),
   output_schema: z.record(z.string(), z.unknown()).nullable().optional().describe("A JSON Schema the agent's answer must match: the run's output is that JSON; null removes it"),
-  tools: z.array(z.string()).max(100).optional().describe(`Turn mode: the tools the agent may use for a user, only user-safe ones: ${USER_SAFE} ([] none, the default)`),
+  tools: z.array(z.string()).max(100).optional().describe(`The tools the agent may use for a user, only user-safe ones: ${USER_SAFE} ([] none, the default)`),
   connectors: z.array(z.string()).nullable().optional().describe("Task mode: the connectors the task may use (polpo_connectors_list; default none); null: none"),
   task: z.object({
     provider: z.enum(["daytona", "e2b"]).optional().describe("Where every run gets its own fresh machine (default daytona)"),
@@ -131,7 +132,7 @@ const keyIdParam = z.string().min(1).describe("The key's id (key_…; polpo_endp
 const SECRET_ONCE = "shown only now — give it to the person for their app's server (Authorization: Bearer); it is never shown again: do not repeat, store or log it";
 
 export function registerEndpointTools(tool: Register, deps: McpDeps): void {
-  tool("automation", "polpo_endpoints_list", {
+  tool("endpoints", "polpo_endpoints_list", {
     title: "List agent endpoints",
     description: `Agent endpoints, each with its agent, mode, public URL (POST {url}/runs), active keys, runs, users and spend today and this month. ${ENDPOINTS_HELP}`,
     inputSchema: { enabled: z.boolean().optional().describe("true: only enabled ones; false: only disabled ones"), agent: z.string().optional().describe("Only the endpoints of this agent") },
@@ -144,7 +145,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     return ok(all.map(endpointLine).join("\n") || "No agent endpoints yet (polpo_endpoint_create).", { endpoints: all as unknown as Array<Record<string, unknown>> });
   });
 
-  tool("automation", "polpo_endpoint_get", {
+  tool("endpoints", "polpo_endpoint_get", {
     title: "Get an agent endpoint",
     description: "An agent endpoint's definition: agent and version, mode, instructions, input and output schemas, tools (turn) or connectors and machine (task), limits, browser origins, "
       + "keys (name, hint, status, budgets, last use — never a secret), stats, the public URL and a curl example.",
@@ -158,7 +159,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     return ok(`${endpointDetail(e)}\ncurl: ${curl(e)}`, { endpoint: e as unknown as Record<string, unknown>, curl: curl(e) });
   });
 
-  tool("automation", "polpo_endpoint_create", {
+  tool("endpoints", "polpo_endpoint_create", {
     title: "Create an agent endpoint",
     description: `Give an agent a public API. ${ENDPOINTS_HELP} `
       + "It starts with no key: nobody can call it until a key is made (polpo_endpoint_key_create, one per app or customer). "
@@ -183,7 +184,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     ].join("\n"), { endpoint: e as unknown as Record<string, unknown>, curl: curl(e) });
   });
 
-  tool("automation", "polpo_endpoint_update", {
+  tool("endpoints", "polpo_endpoint_update", {
     title: "Change an agent endpoint",
     description: "Change an agent endpoint: name, description, enabled, agent and version, mode (turn / task), instructions, input and output schemas, tools (turn: user-safe ones only), "
       + "connectors and machine (task), limits, browser origins. Only the fields given change; null removes description, agent_version, instructions, the schemas, connectors, task. "
@@ -203,7 +204,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     return ok(`Changed:\n${endpointDetail(e)}`, { endpoint: e as unknown as Record<string, unknown> });
   });
 
-  tool("automation", "polpo_endpoint_delete", {
+  tool("endpoints", "polpo_endpoint_delete", {
     title: "Delete an agent endpoint",
     description: "Delete an agent endpoint with its keys, its runs and its users' conversations and memories (running runs are cancelled). Its URL answers 404 afterwards; apps calling it break.",
     inputSchema: { id: idParam, confirm: confirmParam("delete the endpoint and its users' data") },
@@ -218,7 +219,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
 
   // ── Keys and user tokens ──
 
-  tool("automation", "polpo_endpoint_key_create", {
+  tool("endpoints", "polpo_endpoint_key_create", {
     title: "Create an endpoint key",
     description: "A server key (pak_…) for one app or customer that calls the endpoint: it goes on the app's server (Authorization: Bearer), never in a browser or a mobile app "
       + "(for those the server mints short-lived user tokens put_… with POST {url}/tokens { user }). Each key sees only its own users and runs. "
@@ -239,7 +240,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     return ok(`Created key ${key.name} [${key.id}].\nSecret (${SECRET_ONCE}): ${secret}`, { key: key as unknown as Record<string, unknown>, secret });
   });
 
-  tool("automation", "polpo_endpoint_key_update", {
+  tool("endpoints", "polpo_endpoint_key_update", {
     title: "Change an endpoint key",
     description: "Rename a key or change its USD budgets per UTC day / month (null removes a budget). Its secret does not change.",
     inputSchema: {
@@ -259,7 +260,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     return ok(`Changed:\n${keyLine(key).trim()}`, { key: key as unknown as Record<string, unknown> });
   });
 
-  tool("automation", "polpo_endpoint_key_rotate", {
+  tool("endpoints", "polpo_endpoint_key_rotate", {
     title: "Rotate an endpoint key",
     description: "A new secret for a key (pak_…), returned once, in this answer only: give it to the person, never repeat or store it. "
       + "The previous secret keeps working overlap_seconds (default a day; 0 stops it now), so the app can switch without downtime.",
@@ -278,7 +279,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
       { key: key as unknown as Record<string, unknown>, secret });
   });
 
-  tool("automation", "polpo_endpoint_key_revoke", {
+  tool("endpoints", "polpo_endpoint_key_revoke", {
     title: "Revoke an endpoint key",
     description: "Revoke a key: it stops working at once (its users' tokens too, as they were minted with it). Its users' conversations and memories stay until erased (polpo_endpoint_user_erase).",
     inputSchema: { id: idParam, key_id: keyIdParam, confirm: confirmParam("revoke the key") },
@@ -292,7 +293,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     return ok(`Revoked key ${key.name} [${key.id}].`, { key: key as unknown as Record<string, unknown> });
   });
 
-  tool("automation", "polpo_endpoint_tokens_revoke", {
+  tool("endpoints", "polpo_endpoint_tokens_revoke", {
     title: "Revoke every user token",
     description: "Revoke every user token (put_…) of an endpoint issued so far (a new signing secret): users' browsers lose access until their app's server mints new tokens with its key. Keys keep working.",
     inputSchema: { id: idParam, confirm: confirmParam("revoke every user token") },
@@ -307,7 +308,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
 
   // ── Runs ──
 
-  tool("automation", "polpo_endpoint_runs", {
+  tool("endpoints", "polpo_endpoint_runs", {
     title: "An endpoint's runs",
     description: "An agent endpoint's runs (calls), newest first: status (queued, running, completed, failed, cancelled), mode, user, session, key, cost, the reply's first words, the error. "
       + "One run in full: polpo_endpoint_run_get.",
@@ -329,7 +330,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
       { runs: p.runs as unknown as Array<Record<string, unknown>>, next_cursor: p.nextCursor ?? null });
   });
 
-  tool("automation", "polpo_endpoint_run_get", {
+  tool("endpoints", "polpo_endpoint_run_get", {
     title: "Get an endpoint run",
     description: "One run of an agent endpoint in full: the caller's input, the agent's reply (and output JSON with an output schema), its steps (tools, status), files, cost, the task (task mode) "
       + "and, when it failed, the details callers do not see.",
@@ -352,7 +353,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     ].filter(Boolean).join("\n"), { run: run as unknown as Record<string, unknown> });
   });
 
-  tool("automation", "polpo_endpoint_run_cancel", {
+  tool("endpoints", "polpo_endpoint_run_cancel", {
     title: "Cancel an endpoint run",
     description: "Cancel a run that has not ended (turn: the turn stops; task: the task is cancelled). An ended run stays as it is.",
     inputSchema: { id: idParam, run_id: z.string().min(1).describe("The run's id (polpo_endpoint_runs)") },
@@ -365,7 +366,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
     return ok(`Run ${run.id}: ${run.status}.`, { run: run as unknown as Record<string, unknown> });
   });
 
-  tool("automation", "polpo_endpoint_test", {
+  tool("endpoints", "polpo_endpoint_test", {
     title: "Test an agent endpoint",
     description: "A test run, as an app's call would be but without a key (marked test, outside any key's budget, in the user's context: default user 'dashboard'). "
       + "Turn mode waits for the answer up to the sync timeout; task mode starts the task and returns the run (follow it with polpo_endpoint_run_get). It runs the agent: it costs like a real call.",
@@ -395,7 +396,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
 
   // ── Users ──
 
-  tool("automation", "polpo_endpoint_users", {
+  tool("endpoints", "polpo_endpoint_users", {
     title: "An endpoint's users",
     description: "The users of an agent endpoint (the apps' ids for their users), per key, with conversations, runs, cost and last activity. With user: that user's conversations.",
     inputSchema: {
@@ -420,7 +421,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
       { users: users as unknown as Array<Record<string, unknown>> });
   });
 
-  tool("automation", "polpo_endpoint_user_erase", {
+  tool("endpoints", "polpo_endpoint_user_erase", {
     title: "Erase an endpoint user",
     description: "Erase a user of an agent endpoint (GDPR): their conversations, memory, runs, files and the tasks their runs started; their running runs are cancelled. "
       + "A user belongs to one key (app): give its key_id (polpo_endpoint_users).",

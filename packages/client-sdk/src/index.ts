@@ -15,7 +15,7 @@ export {
   applyPatch, parseJsonPointer, JsonPatchError, reduceLive, initialLiveState, parseSSEFrame, SSEParser, liveMessageOf, watchLive, apiErrorOf,
 } from "./client/live.js";
 export type { JsonPatchOp, LiveMessage, LiveState, SSEFrame, LiveConnectionStatus, WatchLiveOptions, LiveWatch } from "./client/live.js";
-export { ENDPOINT_TERMINAL_STATUSES, ENDPOINT_USER_TOOLS, ENDPOINT_CONNECTOR_TOOL, isEndpointUserTool, isEndpointRunEnded } from "./client/endpoint-types.js";
+export { ENDPOINT_TERMINAL_STATUSES, ENDPOINT_USER_TOOLS, ENDPOINT_TASK_TOOLS, ENDPOINT_CONNECTOR_TOOL, isEndpointUserTool, isEndpointRunEnded } from "./client/endpoint-types.js";
 export type {
   EndpointMode, EndpointRunStatus, EndpointBudget, EndpointKeyView, EndpointTaskOptions, EndpointLimits, EndpointStats, AgentEndpoint, AgentEndpointInput,
   EndpointRunStep, EndpointRunFile, EndpointRun, EndpointRunSummary, EndpointRunPage, EndpointRunFilters, EndpointSession, EndpointUserSummary,

@@ -3,6 +3,7 @@
  * users' conversations and their erasure. What runs the agent is the host (EndpointRunner):
  * one chat turn of the completions pipeline in user context, or a Polpo task on a fresh machine.
  */
+import { isUserTaskTool, USER_TASK_TOOLS, type TaskUserContext } from "@polpo-ai/core/task-user-context";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { validateJsonSchema } from "@polpo-ai/core";
 import type { VaultStore } from "@polpo-ai/core";
@@ -61,6 +62,7 @@ export interface EndpointRunner {
   startTask(o: {
     title: string; description: string; agent: string; agentVersion?: string; origin: Record<string, unknown>;
     task: EndpointTaskOptions; connectors: string[];
+    userContext: TaskUserContext;
   }): Promise<{ taskId: string }>;
   taskSnapshot(taskId: string): Promise<TaskSnapshot | undefined>;
   watchTask(taskId: string, onUpdate: (u: TaskUpdate) => void): () => void;
@@ -88,6 +90,7 @@ export interface EndpointServiceDeps {
    * their own: a task runs as the agent (its memory, vault and tools), which an app's user must
    * never reach. Tests turn it on to exercise the run lifecycle.
    */
+  /** Task mode (runs isolated for the user, task-user-context.ts); false turns it off. Default: on. */
   taskMode?: boolean;
 }
 
@@ -148,6 +151,17 @@ const TEST_KEY = "_dashboard";
 export const userMemoryScope = (endpointId: string, keyId: string, user: string) => `endpoint:${endpointId}:${userDirName(endpointId, keyId, user)}`;
 const chatScope = (endpointId: string, keyId: string, user: string, session: string) =>
   `endpoint:${endpointId}:${userDirName(endpointId, keyId, user)}:${createHash("sha256").update(session).digest("hex").slice(0, 16)}`;
+
+/** The connector a connector tool belongs to (mcp__<id>__<tool>). */
+const connectorOfTool = (t: string) => /^mcp__([A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)*)__/.exec(t)?.[1];
+
+/** A task run's connectors: the endpoint's connectors and those its tools name. */
+export const taskConnectors = (e: Pick<AgentEndpoint, "connectors" | "tools">): string[] =>
+  [...new Set([...(e.connectors ?? []), ...e.tools.flatMap((t) => connectorOfTool(t) ?? [])])];
+
+/** A task run's tools: the endpoint's user-safe ones, plus every tool of its listed connectors. */
+export const taskTools = (e: Pick<AgentEndpoint, "connectors" | "tools">): string[] =>
+  [...new Set([...e.tools, ...(e.connectors ?? []).map((c) => `mcp__${c}__*`)])].filter((t) => isUserTaskTool(t));
 
 /** Is a tool name allowed for a user's turn: the user-safe built-ins and connector tools. */
 export function isUserContextTool(pattern: string): boolean {
@@ -347,7 +361,7 @@ export class EndpointService {
     }
     if (input.mode !== undefined) {
       if (!ENDPOINT_MODES.includes(input.mode)) problems.push(`mode: one of ${ENDPOINT_MODES.join(", ")}`);
-      else if (input.mode === "task" && !this.deps.taskMode) problems.push(`mode: ${TASK_MODE_UNAVAILABLE}`);
+      else if (input.mode === "task" && this.deps.taskMode === false) problems.push(`mode: ${TASK_MODE_UNAVAILABLE}`);
       else next.mode = input.mode;
     }
     if (input.instructions !== undefined) {
@@ -366,10 +380,16 @@ export class EndpointService {
     if (input.tools !== undefined) {
       if (!Array.isArray(input.tools) || input.tools.length > 100) problems.push("tools: a list of at most 100 tool names");
       else {
-        const bad = input.tools.filter((t) => typeof t !== "string" || !TOOL_PATTERN.test(t) || !isUserContextTool(t));
-        if (bad.length) problems.push(`tools: not available to an app's users: ${bad.join(", ")} (allowed: ${USER_CONTEXT_TOOLS.join(", ")}, connector tools mcp__<id>__*)`);
+        const bad = input.tools.filter((t) => typeof t !== "string" || !TOOL_PATTERN.test(t) || !(isUserContextTool(t) || isUserTaskTool(t)));
+        if (bad.length) problems.push(`tools: not available to an app's users: ${bad.join(", ")} (turn mode: ${USER_CONTEXT_TOOLS.join(", ")}; task mode: ${USER_TASK_TOOLS.join(", ")}; connector tools mcp__<id>__*)`);
         else next.tools = [...new Set(input.tools)];
       }
+    }
+    {
+      // every tool must fit the endpoint's mode (a switch of mode checks the tools it keeps)
+      const fit = (t: string) => next.mode === "task" ? isUserTaskTool(t) : isUserContextTool(t);
+      const misfit = (next.tools ?? []).filter((t) => !fit(t));
+      if (misfit.length) problems.push(`tools: not available in ${next.mode} mode: ${misfit.join(", ")} (${next.mode === "task" ? `task mode: ${USER_TASK_TOOLS.join(", ")}; the user's memory is in the run's prompt` : `turn mode: ${USER_CONTEXT_TOOLS.join(", ")}`}; connector tools mcp__<id>__*)`);
     }
     if (input.connectors !== undefined) {
       if (input.connectors === null) delete next.connectors;
@@ -647,7 +667,7 @@ export class EndpointService {
    */
   async startRun(endpoint: AgentEndpoint, caller: Caller, req: RunRequest, o: { idempotencyKey?: string } = {}): Promise<{ run: EndpointRun; replayed: boolean }> {
     const e = endpoint;
-    if (e.mode === "task" && !this.deps.taskMode) throw new EndpointError(TASK_MODE_UNAVAILABLE, 503, "task_mode_unavailable");
+    if (e.mode === "task" && this.deps.taskMode === false) throw new EndpointError(TASK_MODE_UNAVAILABLE, 503, "task_mode_unavailable");
     const { user, session } = this.resolveUser(caller, req);
     if (req.message !== undefined && typeof req.message !== "string") throw new EndpointError("message: a string", 400);
     if (!req.message?.trim() && req.input === undefined) throw new EndpointError("Send a message or an input", 400);
@@ -793,7 +813,7 @@ export class EndpointService {
     if (run.mode !== "task" || !run.taskId) throw new EndpointError("Only task runs take messages: send a new run in the same session", 409, "not_a_task");
     if (run.status === "cancelled") throw new EndpointError("This run was cancelled", 409, "cancelled");
     const e = this.require(caller.endpointId);
-    if (!this.deps.taskMode) throw new EndpointError(TASK_MODE_UNAVAILABLE, 503, "task_mode_unavailable");
+    if (this.deps.taskMode === false) throw new EndpointError(TASK_MODE_UNAVAILABLE, 503, "task_mode_unavailable");
     // a message makes the agent work again: the same limits as a new run
     this.checkLimits(e, caller, run.user);
     if (isTerminalRunStatus(run.status)) {
@@ -1013,7 +1033,9 @@ export class EndpointService {
       ...(e.agentVersion ? { agentVersion: e.agentVersion } : {}),
       origin: { kind: "endpoint", endpointId: e.id, runId: run.id, endpointName: e.name, keyId: run.keyId, ...(run.user !== ANONYMOUS_USER ? { user: run.user } : {}), depth: 1 },
       task: e.task ?? { provider: "daytona", timeoutMinutes: ENDPOINT_LIMITS.defaultTaskTimeoutMinutes },
-      connectors: e.connectors ?? [],
+      connectors: taskConnectors(e),
+      // isolated for this user: their memory only, no vault, only these tools, a fresh machine
+      userContext: { memoryScope: userMemoryScope(e.id, run.keyId, run.user), tools: taskTools(e), endpointId: e.id },
     });
     run.taskId = taskId;
     run.status = "running";

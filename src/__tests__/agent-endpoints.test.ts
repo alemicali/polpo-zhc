@@ -33,6 +33,7 @@ function fakeRunner(o: FakeOpts = {}) {
   const erased: string[] = [];
   const deletedSessions: string[] = [];
   const deletedTasks: string[] = [];
+  const startedTasks: any[] = [];
   let taskWatcher: ((u: TaskUpdate) => void) | undefined;
   let taskStatus = "in_progress";
   const runner: EndpointRunner = {
@@ -59,7 +60,7 @@ function fakeRunner(o: FakeOpts = {}) {
     abortTurn: async () => {},
     sessionCost: async () => 0,
     eraseMemory: async (scope) => { erased.push(scope); },
-    startTask: async () => ({ taskId: "task-1" }),
+    startTask: async (t) => { startedTasks.push(t); return { taskId: "task-1" }; },
     taskSnapshot: async () => ({
       status: taskStatus, text: taskStatus === "done" ? "{\"ok\":true}" : "",
       files: taskStatus === "done" ? [{ id: "f1", name: "report.pdf" }] : [], costUsd: taskStatus === "done" ? 0.12 : 0,
@@ -71,7 +72,7 @@ function fakeRunner(o: FakeOpts = {}) {
     taskFile: async () => new Response("pdf", { headers: { "content-type": "application/pdf" } }),
   };
   return {
-    runner, calls, sessions, erased, deletedSessions, deletedTasks,
+    runner, calls, sessions, erased, deletedSessions, deletedTasks, startedTasks,
     finishTask: () => { taskStatus = "done"; taskWatcher?.({ type: "status", status: "done" }); },
     reopenTask: () => { taskStatus = "in_progress"; taskWatcher?.({ type: "status", status: "in_progress" }); },
     activity: (label: string) => taskWatcher?.({ type: "activity", label }),
@@ -136,7 +137,7 @@ describe("live views (snapshot + JSON Patch)", () => {
 
 describe("definitions", () => {
   it("refuses tools that reach the instance and unknown agents", async () => {
-    await expect(svc.create({ name: "x", agent: "helper", tools: ["bash"] })).rejects.toThrow(/not available to an app's users: bash/);
+    await expect(svc.create({ name: "x", agent: "helper", tools: ["bash"] })).rejects.toThrow(/not available in turn mode: bash/);
     await expect(svc.create({ name: "x", agent: "nobody" })).rejects.toThrow(/no agent "nobody"/);
     const e = await svc.create({ name: "x", agent: "helper", tools: ["memory_get", "search_web", "mcp__gmail__send"] });
     expect(e.tools).toEqual(["memory_get", "search_web", "mcp__gmail__send"]);
@@ -314,6 +315,31 @@ describe("turn runs", () => {
 });
 
 describe("task runs", () => {
+  it("each run is a task isolated for its user: their memory scope, the endpoint's user-safe tools, its connectors", async () => {
+    const { e, secret } = await endpointWithKey({ mode: "task", tools: ["read", "bash", "http_fetch", "mcp__gmail__search"] });
+    const { endpoint, caller } = await svc.authenticate(e.id, secret);
+    await svc.startRun(endpoint, caller, { message: "Do it", user: "alice" });
+    await svc.startRun(endpoint, caller, { message: "Do it", user: "bob" });
+    await vi.waitFor(() => expect(fake.startedTasks).toHaveLength(2));
+    const [a, b] = fake.startedTasks;
+    expect(a.userContext.memoryScope).toMatch(new RegExp(`^endpoint:${e.id}:[0-9a-f]{32}$`));
+    expect(a.userContext.memoryScope).not.toBe(b.userContext.memoryScope);
+    expect(a.userContext.tools).toEqual(["read", "bash", "http_fetch", "mcp__gmail__search"]);
+    expect(a.connectors).toEqual(["gmail"]);
+    // the same memory as that user's turns (one person, one memory per app)
+    expect(a.userContext.memoryScope).toBe(userMemoryScope(e.id, caller.keyId, "alice"));
+  });
+
+  it("tools must fit the mode: files and shell only for tasks, memory tools only for turns", async () => {
+    await expect(svc.create({ name: "T", agent: "helper", mode: "turn", tools: ["bash"] })).rejects.toMatchObject({ status: 400 });
+    await expect(svc.create({ name: "T", agent: "helper", mode: "task", tools: ["memory_save"] })).rejects.toMatchObject({ status: 400 });
+    await expect(svc.create({ name: "T", agent: "helper", mode: "task", tools: ["vault_get"] })).rejects.toMatchObject({ status: 400 });
+    const t = await svc.create({ name: "T", agent: "helper", mode: "task", tools: ["bash", "write"] });
+    // switching to turn keeps tools that do not fit: refused
+    await expect(svc.update(t.id, { mode: "turn" })).rejects.toMatchObject({ status: 400 });
+    expect((await svc.update(t.id, { mode: "turn", tools: ["memory_get"] })).mode).toBe("turn");
+  });
+
   it("follows the task to its answer and files", async () => {
     const { e, secret } = await endpointWithKey({ mode: "task", outputSchema: { type: "object" } });
     const { endpoint, caller } = await svc.authenticate(e.id, secret);

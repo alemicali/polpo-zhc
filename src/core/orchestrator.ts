@@ -1877,6 +1877,8 @@ export class Orchestrator extends TypedEmitter {
     engineOverride?: TaskEngineOverride | null;
     /** The task level of the outputs cascade ("bucket" | "local"); absent: inherit (its mission, agent, instance). */
     outputStorage?: OutputStorageChoice | null;
+    /** A run for a user of an app (agent endpoint): isolated (task-user-context.ts). Server only. */
+    userContext?: import("@polpo-ai/core/task-user-context").TaskUserContext;
   }): Promise<Task> {
     const { toolScope, ...given } = opts;
     // the member this work is for: given, or the person whose call (dashboard, API, Polpo's chat) created it

@@ -3,12 +3,10 @@
  * src/endpoints/types.ts (views only: a key's hash never leaves the server).
  */
 
-/** How an endpoint runs its agent: one chat turn, or a task on a fresh remote machine. */
 /**
- * How an endpoint answers. Only "turn" is available: "task" is kept in the types for later, but
- * the server refuses it today — creating or switching an endpoint to "task" is a 400, and runs of
- * an existing task endpoint answer 503 with code "task_mode_unavailable" (a task would reach the
- * agent's own memory, vault and tools, so it needs an isolation profile for app users first).
+ * How an endpoint answers: "turn" (one chat turn in the user's context, answered in the request)
+ * or "task" (a Polpo task for that user alone, isolated: their memory only, no vault, only the
+ * endpoint's tools, on a fresh Daytona/E2B machine per run; the run answers 202 to watch).
  */
 export type EndpointMode = "turn" | "task";
 export type EndpointRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
@@ -27,12 +25,22 @@ export const ENDPOINT_USER_TOOLS: readonly string[] = [
   "http_fetch", "search_web", "search_find_similar",
 ];
 
+/**
+ * Tools a task-mode run may use for a user: files and shell inside its own fresh machine, the
+ * public internet, web search (the user's memory is in the run's prompt). Besides them, one named
+ * connector's tools (ENDPOINT_CONNECTOR_TOOL).
+ */
+export const ENDPOINT_TASK_TOOLS: readonly string[] = [
+  "read", "write", "edit", "bash", "glob", "grep", "ls",
+  "http_fetch", "search_web", "search_find_similar",
+];
+
 /** One named connector's tools (the server's check, isUserContextTool). */
 export const ENDPOINT_CONNECTOR_TOOL = /^mcp__[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)*__(?:\*|[A-Za-z0-9][A-Za-z0-9_.-]*)$/;
 
-/** A tool an endpoint may give its agent in a user context (turn mode). */
-export const isEndpointUserTool = (name: string): boolean =>
-  name.startsWith("mcp__") ? ENDPOINT_CONNECTOR_TOOL.test(name) : ENDPOINT_USER_TOOLS.includes(name);
+/** A tool an endpoint may give its agent in a user context, in that mode (default turn). */
+export const isEndpointUserTool = (name: string, mode: EndpointMode = "turn"): boolean =>
+  name.startsWith("mcp__") ? ENDPOINT_CONNECTOR_TOOL.test(name) : (mode === "task" ? ENDPOINT_TASK_TOOLS : ENDPOINT_USER_TOOLS).includes(name);
 
 export interface EndpointBudget {
   /** USD per UTC day; absent: no cap. */
@@ -95,9 +103,9 @@ export interface AgentEndpoint {
   instructions?: string;
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
-  /** Turn mode: user-safe tools only (ENDPOINT_USER_TOOLS, and one named connector's: mcp__<id>__<tool> or mcp__<id>__*). */
+  /** User-safe tools only, per mode (ENDPOINT_USER_TOOLS / ENDPOINT_TASK_TOOLS, and one named connector's: mcp__<id>__<tool> or mcp__<id>__*). */
   tools: string[];
-  /** Task mode (not available yet: see EndpointMode): the connectors the task may use. */
+  /** Task mode: connectors the task may use (also given as mcp__<id>__* in tools). */
   connectors?: string[];
   task?: EndpointTaskOptions;
   limits: EndpointLimits;

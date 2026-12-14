@@ -152,8 +152,7 @@ describe("Polpo MCP server", () => {
       "polpo_schedules_list", "polpo_schedule_create", "polpo_schedule_update", "polpo_schedule_delete", "polpo_schedule_run",
       "polpo_checks_list", "polpo_check_create", "polpo_check_update", "polpo_check_cancel", "polpo_check_delete",
       "polpo_triggers_list", "polpo_trigger_get", "polpo_trigger_deliveries", "polpo_trigger_create", "polpo_trigger_update", "polpo_trigger_delete", "polpo_trigger_test", "polpo_trigger_run_actions", "polpo_trigger_auth", "polpo_trigger_show",
-      "polpo_endpoints_list", "polpo_endpoint_get", "polpo_endpoint_create", "polpo_endpoint_update", "polpo_endpoint_delete", "polpo_endpoint_key_create", "polpo_endpoint_key_update", "polpo_endpoint_key_rotate", "polpo_endpoint_key_revoke", "polpo_endpoint_tokens_revoke",
-      "polpo_endpoint_runs", "polpo_endpoint_run_get", "polpo_endpoint_run_cancel", "polpo_endpoint_test", "polpo_endpoint_users", "polpo_endpoint_user_erase", "polpo_endpoint_show", "polpo_computer_show",
+      "polpo_computer_show",
       "polpo_decide", "polpo_decisions", "polpo_decision_resolve", "polpo_decision_show",
       "polpo_image_generate", "polpo_image_edit", "polpo_media_log", "polpo_media_delete", "polpo_media_status", "polpo_image_show",
       "polpo_backup_status", "polpo_backup_configure", "polpo_backup_run", "polpo_backup_snapshots", "polpo_backup_show",
@@ -346,7 +345,7 @@ describe("toolsets and scopes", () => {
     const defaults = ["core", "tasks", "missions", "artifacts", "data", "files", "team", "config", "rooms", "chat", "memory", "skills", "automation", "connectors", "channels", "computers", "coding", "settings"];
     expect(resolveToolsets()).toEqual(defaults);
     expect(resolveToolsets("core, admin")).toEqual(["core", "admin"]);
-    expect(resolveToolsets(undefined, ["all"])).toEqual([...defaults, "brain", "learning", "watchers", "vault", "apps", "whatsapp-business", "admin"]);
+    expect(resolveToolsets(undefined, ["all"])).toEqual([...defaults, "endpoints", "brain", "learning", "watchers", "vault", "apps", "whatsapp-business", "admin"]);
     expect(resolveToolsets("default,admin")).toEqual([...defaults, "admin"]);
     expect(resolveToolsets("default,brain,vault")).toEqual([...defaults, "brain", "vault"]);
     expect(resolveToolsets("nonsense")).toEqual(resolveToolsets());

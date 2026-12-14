@@ -32,6 +32,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-14-endpoint-task-mode",
+    date: "2026-12-14",
+    kind: "new",
+    title: "Endpoint degli agenti: arriva la modalità task, isolata per ogni utente",
+    summary: "Un endpoint può far lavorare l'agente su un compito vero per un utente di un'app, su una macchina nuova che non sa niente dell'istanza.",
+    body: [
+      "- Ogni run è un task su una macchina Daytona o E2B nuova, senza l'immagine, i volumi, i computer o la rete privata dell'agente; se la macchina non c'è, il run fallisce invece di girare sul server.",
+      "- L'agente vede solo la memoria di quell'utente: niente memoria condivisa o dell'agente, niente cassaforte, niente missioni o altri task.",
+      "- Strumenti scelti per endpoint: file e shell nella sua macchina, ricerca web, http_fetch solo verso internet pubblico, i connettori indicati.",
+      "- Una domanda dell'agente non riceve risposta dall'istanza: diventa la risposta del run e l'utente risponde col messaggio successivo.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli endpoint", to: "/endpoints" },
+  },
+  {
     id: "2026-12-14-agent-endpoints",
     date: "2026-12-14",
     kind: "new",
@@ -41,7 +56,6 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- Ogni app ha la sua chiave (pak_…), mostrata una volta, con budget giornaliero e mensile; i token brevi per utente (put_…) servono a browser e telefoni.",
       "- L'agente vede solo la memoria e la conversazione di quell'utente e solo gli strumenti scelti: memoria, ricerca web, http_fetch verso internet pubblico, i connettori indicati.",
       "- I run si seguono dal vivo (prima lo stato completo, poi solo le modifiche), con schemi JSON per input e output e la cancellazione di un utente (GDPR).",
-      "- La modalità task arriverà con un profilo di isolamento suo: per ora c'è il turno di chat.",
     ].join("\n"),
     highlight: true,
     cta: { label: "Apri gli endpoint", to: "/endpoints" },

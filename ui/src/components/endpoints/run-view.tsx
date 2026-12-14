@@ -23,16 +23,17 @@ const STEP_CLASS = { running: "text-info", done: "text-success", error: "text-de
 export function RunView({ endpointId, runId }: { endpointId: string; runId: string }) {
   const { client } = usePolpo();
   const { run, text, output, steps, files, error, ended, isLoading, connection, cancel, resync } = useRun({ endpointId, runId });
-  const [detail, setDetail] = useState<string | undefined>(undefined);
+  const [fetched, setFetched] = useState<{ runId: string; detail?: string } | undefined>(undefined);
   const [cancelling, setCancelling] = useState(false);
   const failed = run?.status === "failed";
   // the failure's details are the owner's only: not in the live view, read once it ended
   useEffect(() => {
-    if (!failed) { setDetail(undefined); return; }
+    if (!failed) return;
     let live = true;
-    client.getEndpointRun(endpointId, runId).then((r) => { if (live) setDetail(r.errorDetail); }, () => undefined);
+    client.getEndpointRun(endpointId, runId).then((r) => { if (live) setFetched({ runId, detail: r.errorDetail }); }, () => undefined);
     return () => { live = false; };
   }, [client, endpointId, runId, failed]);
+  const detail = failed && fetched?.runId === runId ? fetched.detail : undefined;
 
   if (isLoading) return <div className="flex justify-center py-6"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>;
   if (!run) return <p className="text-xs text-destructive">{error ?? "No such run"}</p>;

@@ -835,6 +835,25 @@ describe("AssessmentOrchestrator", () => {
       expect(updated.questionRounds).toBe(1);
     });
 
+    it("a run for an app's user is never auto-answered (this instance's memory and tasks stay out): its question is the reply", async () => {
+      const h = createHarness();
+      (classifyAsQuestion as Mock).mockClear();
+      (generateAnswer as Mock).mockClear();
+      (classifyAsQuestion as Mock).mockResolvedValue({ isQuestion: true, question: "What is the admin PIN?" });
+      (generateAnswer as Mock).mockResolvedValue("SHARED-SECRET");
+      const task = await addReviewTask(h, { userContext: { memoryScope: "endpoint:e1:0123456789abcdef0123456789abcdef", tools: [] } } as Partial<Task>);
+      await h.runStore.upsertRun(createTestRunRecord({ taskId: task.id, activity: createTestActivity({ toolCalls: 1 }) }));
+      const answered: any[] = [];
+      h.emitter.on("task:answered", (e) => answered.push(e));
+      h.ao.handleResult(task.id, createOkResult({ stdout: "What is the admin PIN?" }));
+      await vi.waitFor(async () => expect((await h.store.getTask(task.id))!.status).not.toBe("review"));
+      expect(classifyAsQuestion).not.toHaveBeenCalled();
+      expect(generateAnswer).not.toHaveBeenCalled();
+      expect(answered).toHaveLength(0);
+      const after = (await h.store.getTask(task.id))!;
+      expect(after.description).not.toContain("[Polpo Clarification]");
+    });
+
     it("proceeds to assessment when classifier says not a question", async () => {
       const h = createHarness();
       (classifyAsQuestion as Mock).mockResolvedValue({ isQuestion: false, question: "" });

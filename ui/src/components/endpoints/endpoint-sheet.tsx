@@ -21,13 +21,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { CopyBox } from "@/components/triggers/trigger-sheet";
 import { parseJson } from "@/lib/triggers";
-import { RUN_STATUSES, RUN_STATUS_LABEL, TASK_MODE_REASON, ago, curlRunExample, curlTokenExample, formOf, inputOf, usd, when } from "@/lib/endpoints";
+import { type EndpointTab, RUN_STATUSES, RUN_STATUS_LABEL, ago, curlRunExample, curlTokenExample, formOf, inputOf, usd, when } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 import { EndpointForm, Field } from "./endpoint-form";
 import { RunStatusBadge, RunView } from "./run-view";
 
-export type EndpointTab = "overview" | "settings" | "keys" | "runs" | "test" | "users";
-export const ENDPOINT_TABS: EndpointTab[] = ["overview", "settings", "keys", "runs", "test", "users"];
 
 type Save = (input: AgentEndpointInput, done?: string) => Promise<AgentEndpoint | undefined>;
 
@@ -66,8 +64,8 @@ function OverviewTab({ e, save, onDelete }: { e: AgentEndpoint; save: Save; onDe
         </p>
       </Section>
       {e.mode === "task" && (
-        <p className="rounded-md border border-warning/30 bg-warning/10 p-3 text-xs text-warning" data-testid="task-mode-notice">
-          Task mode is not available yet, so callers' runs are refused (503 task_mode_unavailable). {TASK_MODE_REASON} Switch it to Turn in Settings.
+        <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground" data-testid="task-mode-notice">
+          Task mode: each run is a task for that user alone, on a fresh {e.task?.provider === "e2b" ? "E2B" : "Daytona"} machine made for it — their memory only, no vault, only the endpoint's tools. A run answers 202: watch it (live view or GET the run).
         </p>
       )}
       <Section title="Status" actions={<Switch checked={e.enabled} onCheckedChange={(v) => void save({ enabled: v }, v ? "Endpoint enabled" : "Endpoint disabled")} aria-label="Enabled" />}>
@@ -308,7 +306,7 @@ function TestTab({ e }: { e: AgentEndpoint }) {
   const input = parseJson(inputText);
   return (
     <div className="space-y-5">
-      <Section title="Test run" description={`A run from the dashboard, marked test (no key, not counted in budgets).${e.mode === "turn" ? " A turn is awaited up to the sync timeout." : " Task mode is not available yet: the run is refused."}`}>
+      <Section title="Test run" description={`A run from the dashboard, marked test (no key, not counted in budgets).${e.mode === "turn" ? " A turn is awaited up to the sync timeout." : " A task run starts a fresh machine: follow it under Runs."}`}>
         <Field label="Message"><Textarea rows={3} value={message} onChange={(ev) => setMessage(ev.target.value)} aria-label="Test message" placeholder="Hello!" /></Field>
         <Field label="Input (JSON)" hint={e.inputSchema ? "Checked against the input schema." : "Optional structured data."}>
           <Textarea rows={3} className="font-mono text-caption" value={inputText} onChange={(ev) => setInputText(ev.target.value)} aria-label="Test input" spellCheck={false} />
