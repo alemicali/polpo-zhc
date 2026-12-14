@@ -300,6 +300,13 @@ export interface Task {
   /** What started it, when it was not a person: a trigger's delivery (open the delivery from the task). */
   origin?: WorkOrigin;
   /**
+   * Set: the run works for one user of an app (an agent endpoint, endpoints/), not for the owner. It
+   * runs isolated (task-user-context.ts): only that user's memory, no vault, no agent or shared
+   * memory, only the listed tools, on a fresh remote machine with no egress, image or volumes of the
+   * agent's. Set by the server only.
+   */
+  userContext?: import("./task-user-context.js").TaskUserContext;
+  /**
    * Where this task's output files go once it finishes (the outputs cascade: instance
    * settings.outputs → agent → mission → task, the most specific wins): "bucket" (the instance's
    * bucket), "local" (this server's disk), absent = inherit. See outputs-storage.ts.

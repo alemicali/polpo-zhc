@@ -35,7 +35,7 @@ export { useRun, useRuns } from "./hooks/use-run.js";
 export type { UseRunOptions, UseRunReturn, UseRunsOptions, UseRunsReturn } from "./hooks/use-run.js";
 export {
   AgentEndpointClient, endpointBaseOf, applyPatch, parseJsonPointer, JsonPatchError, reduceLive, initialLiveState, parseSSEFrame, SSEParser, liveMessageOf,
-  watchLive, ENDPOINT_TERMINAL_STATUSES, ENDPOINT_USER_TOOLS, ENDPOINT_CONNECTOR_TOOL, isEndpointUserTool, isEndpointRunEnded,
+  watchLive, ENDPOINT_TERMINAL_STATUSES, ENDPOINT_USER_TOOLS, ENDPOINT_TASK_TOOLS, ENDPOINT_CONNECTOR_TOOL, isEndpointUserTool, isEndpointRunEnded,
 } from "@polpo-ai/sdk";
 export type {
   AgentEndpointClientConfig, WatchHandlers, JsonPatchOp, LiveMessage, LiveState, SSEFrame, LiveConnectionStatus, WatchLiveOptions, LiveWatch,

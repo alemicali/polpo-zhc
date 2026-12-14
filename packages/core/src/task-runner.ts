@@ -4,6 +4,7 @@ import type { AgentConfig, Task, TaskResult, RunnerConfig } from "./types.js";
 import { agentMemoryScope } from "./memory-store.js";
 import { reachableAgents, resolveAgentLines } from "./agent-lines.js";
 import { remoteEgressProblem, tailnetEgressFor } from "./tailnet.js";
+import { userContextProblem, userContextSandbox } from "./task-user-context.js";
 import { agentEgressName, computerBrokenOf, computerContext, ephemeralMachineId, isEphemeralRemoteSandbox, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type EffectiveSandbox, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
 import type { RunRecord } from "./run-store.js";
 import { buildRunContext, finishRunContext, mergeRunContext, upsertTaskRun } from "./run-context.js";
@@ -92,6 +93,13 @@ export class TaskRunner {
   }
 
   /** Fail a task that cannot start (before its run): the reason is its result. */
+  /** A user's run that cannot start after it was set in progress (sandbox): it fails with the reason. */
+  private async failRunForUser(task: Task, message: string): Promise<void> {
+    this.ctx.emitter.emit("log", { level: "error", message: `[${task.id}] ${message}` });
+    await this.ctx.registry.updateTask(task.id, { result: { exitCode: 1, stdout: "", stderr: message, duration: 0 } }).catch(() => undefined);
+    await this.ctx.registry.transition(task.id, "failed").catch(() => undefined);
+  }
+
   private async failBeforeRun(task: Task, message: string): Promise<void> {
     this.ctx.emitter.emit("log", { level: "error", message: `[${task.id}] ${message}` });
     await this.ctx.registry.transition(task.id, "assigned");
@@ -633,7 +641,9 @@ export class TaskRunner {
       const { at: _at, durableFacts, ...info } = r.activity.lastCompaction;
       let savedFacts = 0;
       if (durableFacts?.length) {
-        const scope = agentMemoryScope(r.agentName);
+        // a user's run (agent endpoint): its facts are that user's, never the agent's
+        const userScope = (await this.ctx.registry.getTask(r.taskId).catch(() => undefined))?.userContext?.memoryScope;
+        const scope = userScope ?? agentMemoryScope(r.agentName);
         // incremental summaries repeat earlier facts: only new ones, a few per compaction
         const known = ((await this.ctx.memoryStore.get(scope).catch(() => "")) ?? "").toLowerCase();
         for (const fact of durableFacts.slice(0, 10)) {
@@ -862,6 +872,15 @@ export class TaskRunner {
       agent = applyTaskEngineOverride(agent, engineOverride);
     }
 
+    // A run for a user of an app (agent endpoint): a well-formed context, on Polpo's own engine (a
+    // harness or CLI engine brings its own credentials and host access)
+    if (task.userContext) {
+      const engine = agent.engine;
+      const why = userContextProblem(task.userContext)
+        ?? (engine && engine !== "polpo" ? "a user's task runs on Polpo's own engine only, and this agent runs on another one" : undefined);
+      if (why) { await this.failBeforeRun(task, `This run cannot start: ${why}.`); return; }
+    }
+
     // Fail fast if the agent's model provider has no API key
     if (agent.model && this.ctx.validateProviderKeys) {
       const missing = this.ctx.validateProviderKeys([agent.model]);
@@ -930,14 +949,22 @@ export class TaskRunner {
     const taskWithContext = { ...task };
     const contextParts: string[] = [];
 
+    // A run for a user of an app (agent endpoint, task-user-context.ts): that user's memory only;
+    // nothing of the owner's work (shared or agent memory, mission, dependencies, approvals)
+    const userCtx = task.userContext;
+    if (userCtx) {
+      const userMemory = (await this.ctx.memoryStore?.get(userCtx.memoryScope).catch(() => "")) ?? "";
+      if (userMemory) contextParts.push(`<user-memory>\nWhat you remember about this user (theirs only):\n${userMemory}\n</user-memory>`);
+    }
+
     // 1. Shared memory (persistent cross-session knowledge, visible to all agents)
-    const sharedMemory = (await this.ctx.memoryStore?.get()) ?? "";
+    const sharedMemory = userCtx ? "" : (await this.ctx.memoryStore?.get()) ?? "";
     if (sharedMemory) {
       contextParts.push(`<shared-memory>\n${sharedMemory}\n</shared-memory>`);
     }
 
     // 1b. Agent-specific memory (private knowledge for the assigned agent)
-    if (task.assignTo) {
+    if (task.assignTo && !userCtx) {
       const agentMem = (await this.ctx.memoryStore?.get(agentMemoryScope(task.assignTo))) ?? "";
       if (agentMem) {
         contextParts.push(`<agent-memory agent="${task.assignTo}">\n${agentMem}\n</agent-memory>`);
@@ -945,7 +972,7 @@ export class TaskRunner {
     }
 
     // 2. Mission context — if this task belongs to a mission, include the mission goal and sibling tasks
-    if (task.group) {
+    if (task.group && !userCtx) {
       try {
         // Resolve mission via direct ID (preferred) or group name (legacy fallback)
         const mission = task.missionId
@@ -980,7 +1007,7 @@ export class TaskRunner {
 
     // 3. The results of the tasks this one depends on (missions and standalone tasks, every
     // engine, every run: first, retry, fix, continuation), within the configured budget
-    if (task.dependsOn?.length) {
+    if (task.dependsOn?.length && !userCtx) {
       try {
         const { tasks: deps, missing } = resolveDependencies(task, await this.ctx.registry.getAllTasks());
         const budget = normalizeDependencyResultsSettings(this.ctx.config.settings.dependencyResults);
@@ -994,7 +1021,7 @@ export class TaskRunner {
     // 4. This task's own approval gate, approved with a note (a gate before its run, or a re-run
     // after approval): the person's decision reaches the run. Rejections already reach it as
     // feedback appended to the description.
-    try {
+    if (!userCtx) try {
       const own = latestApprovalResolution((await this.loadApprovals([task.id])).get(task.id));
       if (own?.status === "approved" && own.note) {
         contextParts.push(`<approval>\nA person resolved an approval gate on this task.\n${describeApproval(own)}\n</approval>`);
@@ -1022,7 +1049,14 @@ export class TaskRunner {
     let sandbox: ReturnType<typeof resolveSandbox>;
     let volumes: ResolvedSandboxVolume[] = [];
     try {
-      sandbox = resolveSandbox(
+      sandbox = userCtx
+        // a user's run: the instance's providers and the task's fresh machine only (no image,
+        // egress, volumes or computers of the agent's); no machine of that kind → it fails below
+        ? resolveSandbox(
+          { instance: normalizeSandboxSettings(this.ctx.config.settings.sandbox), task: taskSandbox },
+          { scope: "task", agentTools: [], available: this.ctx.sandboxProviders?.() },
+        )
+        : resolveSandbox(
         {
           instance: normalizeSandboxSettings(this.ctx.config.settings.sandbox),
           agent: normalizeSandboxSettings(agent.sandbox),
@@ -1035,7 +1069,14 @@ export class TaskRunner {
       );
       // temporary bucket keys (remote sandboxes) live as long as the task may run, plus a margin
       const ttlSeconds = task.maxDuration ? Math.ceil(task.maxDuration / 1000) + 300 : undefined;
-      if (sandbox.volumes?.length && this.ctx.sandboxVolumes) {
+      if (userCtx) {
+        const fit = userContextSandbox(sandbox);
+        if ("problem" in fit) {
+          await this.failRunForUser(task, `This run cannot start: ${fit.problem}.`);
+          return;
+        }
+        sandbox = fit.sandbox;
+      } else if (sandbox.volumes?.length && this.ctx.sandboxVolumes) {
         volumes = await this.ctx.sandboxVolumes(agent.name, sandbox.volumes, sandbox.provider === "daytona" || sandbox.provider === "e2b" ? "remote" : "host", { ttlSeconds });
       }
     } catch (err) {
@@ -1070,9 +1111,10 @@ export class TaskRunner {
     // remote machine's (the task's, mission's or agent's sandbox.egress, else the agent's
     // browserEgress: its VM joins the tailnet the same way), else the agent's own, else its host
     // computer's
-    const remoteEgress = tailnetEgressFor(sandbox.computer, this.ctx.config.settings, this.ctx.config.project)
+    // (a user's run: none — its machine never joins the tailnet nor goes out through the agent's proxy)
+    const remoteEgress = userCtx ? undefined : tailnetEgressFor(sandbox.computer, this.ctx.config.settings, this.ctx.config.project)
       ?? this.ephemeralEgress(sandbox, agent, runId, task.id);
-    const egressName = remoteEgress ? undefined : agentEgressName(agent, this.ctx.config.settings);
+    const egressName = remoteEgress || userCtx ? undefined : agentEgressName(agent, this.ctx.config.settings);
     const runnerConfig: RunnerConfig = {
       runId,
       taskId: task.id,

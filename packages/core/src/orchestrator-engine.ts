@@ -779,6 +779,7 @@ export class OrchestratorEngine {
     sandbox?: import("./sandbox.js").SandboxSettings | null;
     engineOverride?: import("./task-engine-override.js").TaskEngineOverride | null;
     outputStorage?: import("./outputs-storage.js").OutputStorageChoice | null;
+    userContext?: import("./task-user-context.js").TaskUserContext;
   }): Promise<Task> { return this.taskMgr.addTask(opts); }
 
   async updateTaskDescription(taskId: string, description: string): Promise<void> { return this.taskMgr.updateTaskDescription(taskId, description); }

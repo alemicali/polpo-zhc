@@ -394,6 +394,10 @@
       "types": "./dist/sandbox.d.ts",
       "import": "./dist/sandbox.js"
     },
+    "./task-user-context": {
+      "types": "./dist/task-user-context.d.ts",
+      "import": "./dist/task-user-context.js"
+    },
     "./vault-ref": {
       "types": "./dist/vault-ref.d.ts",
       "import": "./dist/vault-ref.js"

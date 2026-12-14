@@ -17,7 +17,8 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/shared/page-header";
 import { PageScroll } from "@/components/layout/page-scroll";
 import { EndpointForm } from "@/components/endpoints/endpoint-form";
-import { ENDPOINT_TABS, EndpointSheet, type EndpointTab } from "@/components/endpoints/endpoint-sheet";
+import { EndpointSheet } from "@/components/endpoints/endpoint-sheet";
+import { ENDPOINT_TABS, type EndpointTab } from "@/lib/endpoints";
 import { ago, formOf, inputOf, usd } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 
@@ -34,7 +35,7 @@ function EndpointRow({ e, onOpen }: { e: AgentEndpoint; onOpen: () => void }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="truncate text-sm font-medium">{e.name}</span>
           <Badge variant="outline" className={cn("text-micro font-normal", e.enabled ? "text-success" : "text-warning")}>{e.enabled ? "Enabled" : "Disabled"}</Badge>
-          <Badge variant="outline" className={cn("text-micro font-normal", e.mode === "task" && "text-warning")}>{e.mode === "turn" ? "Turn" : "Task — unavailable"}</Badge>
+          <Badge variant="outline" className="text-micro font-normal">{e.mode === "turn" ? "Turn" : "Task"}</Badge>
           <Badge variant="outline" className="text-micro font-normal">{e.agent}{e.agentVersion ? ` v${e.agentVersion}` : ""}</Badge>
           <Badge variant="outline" className={cn("text-micro font-normal", !activeKeys && "text-warning")} data-testid="row-keys">
             {activeKeys ? `${activeKeys} key${activeKeys === 1 ? "" : "s"}` : "No keys"}

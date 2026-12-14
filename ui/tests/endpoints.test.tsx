@@ -264,32 +264,21 @@ test("an endpoint's sheet: URL and curl, keys (create → secret once, rotate wi
   expect(state.calls.find((c) => c.fn === "eraseUser")!.args).toEqual(["support-9f8e7d6c", "u-42", "key_1"]);
 });
 
-test("task mode is not available: turn is the only choice; an existing task endpoint shows its settings read-only and saves without them", async () => {
-  // a new endpoint: the task option is listed as coming soon, disabled, with the reason
-  await render();
-  await click(buttons(/New endpoint/)[0]!);
-  expect($('[data-testid="task-mode-reason"]')!.textContent).toMatch(/coming soon.*memory, vault/s);
-  const trigger = $<HTMLElement>('[data-testid="create-endpoint"] [aria-label="Mode"]')!;
-  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-  const task = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => /Task/.test(o.textContent ?? ""))!;
-  expect(task.textContent).toBe("Task — coming soon");
-  expect(task.getAttribute("aria-disabled") ?? task.dataset.disabled).toBeDefined();
-  expect($('[data-testid="task-fields"]')).toBeNull();
-  await act(async () => { root.unmount(); });
-  root = createRoot(container);
-
-  // an endpoint already in task mode
-  state.endpoints = [endpoint({ mode: "task", tools: [], connectors: ["crm"], task: { provider: "daytona", timeoutMinutes: 30 } })];
+test("task mode: picked like turn, with its own tools and machine settings, saved with them", async () => {
+  // an endpoint in task mode
+  state.endpoints = [endpoint({ mode: "task", tools: ["bash", "mcp__crm__*"], task: { provider: "daytona", timeoutMinutes: 30 } })];
   await render("/endpoints?endpoint=support-9f8e7d6c");
-  expect($('[data-endpoint="support-9f8e7d6c"]')!.textContent).toContain("Task — unavailable");
-  expect($('[data-testid="task-mode-notice"]')!.textContent).toMatch(/503 task_mode_unavailable/);
+  expect($('[data-endpoint="support-9f8e7d6c"]')!.textContent).toContain("Task");
+  expect($('[data-testid="task-mode-notice"]')!.textContent).toMatch(/their memory only, no vault/);
   await tab("Settings");
-  const fields = $<HTMLFieldSetElement>('[data-testid="task-fields"]')!;
-  expect(fields.disabled).toBe(true);
-  expect(fields.querySelector('[aria-label="Machine provider"]')!.hasAttribute("disabled")).toBe(true);
-  await type($<HTMLInputElement>('[data-testid="endpoint-sheet"] input[aria-label="Name"]')!, "Support v2");
+  // the task's tools (files and shell in its own machine), not the turn's memory tools
+  const tools = $('[data-testid="endpoint-tools"]')!;
+  expect(tools.querySelector('[aria-label="bash"]')).not.toBeNull();
+  expect(tools.querySelector('[aria-label="memory_save"]')).toBeNull();
+  const fields = $('[data-testid="task-fields"]')!;
+  expect(fields.querySelector('[aria-label="Machine provider"]')!.hasAttribute("disabled")).toBe(false);
+  await type($<HTMLInputElement>('[data-testid="task-fields"] input[aria-label="Time limit"]')!, "45");
   await click(buttons("Save").at(-1)!);
   const [, input] = state.calls.find((c) => c.fn === "updateEndpoint")!.args as [string, Record<string, unknown>];
-  expect(input.name).toBe("Support v2");
-  for (const k of ["mode", "task", "connectors", "tools"]) expect(k in input, k).toBe(false);
+  expect(input).toMatchObject({ mode: "task", tools: ["bash", "mcp__crm__*"], task: { provider: "daytona", timeoutMinutes: 45 } });
 });

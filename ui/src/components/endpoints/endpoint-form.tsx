@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { parseJson } from "@/lib/triggers";
-import { LIMIT_FIELDS, MODES, TASK_MODE_REASON, USER_TOOLS, connectorTools, type EndpointFormState } from "@/lib/endpoints";
+import { LIMIT_FIELDS, MODES, connectorTools, toolsFor, type EndpointFormState } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 
 const PRODUCTION = "__production__";
@@ -69,12 +69,11 @@ export function EndpointForm({ form, onChange, errors }: { form: EndpointFormSta
           <Field label="Mode">
             <Select value={form.mode} onValueChange={(v) => set("mode", v as EndpointFormState["mode"])}>
               <SelectTrigger className="h-8" aria-label="Mode"><SelectValue /></SelectTrigger>
-              <SelectContent>{MODES.map((m) => <SelectItem key={m.id} value={m.id} disabled={!m.available && form.mode !== m.id}>{m.label}</SelectItem>)}</SelectContent>
+              <SelectContent>{MODES.map((m) => <SelectItem key={m.id} value={m.id} >{m.label}</SelectItem>)}</SelectContent>
             </Select>
           </Field>
         </div>
         <p className="text-caption text-muted-foreground">{MODES.find((m) => m.id === form.mode)?.hint}</p>
-        {form.mode === "turn" && <p className="text-caption text-muted-foreground" data-testid="task-mode-reason">Task mode — coming soon. {TASK_MODE_REASON}</p>}
         <Field label="Description"><Textarea rows={2} value={form.description} onChange={(e) => set("description", e.target.value)} aria-label="Description" /></Field>
       </FormSection>
 
@@ -107,52 +106,50 @@ export function EndpointForm({ form, onChange, errors }: { form: EndpointFormSta
         <SchemaEditor label="Output schema" hint="Optional: the shape of the run's `output`." value={form.outputSchema} onChange={(v) => set("outputSchema", v)} />
       </FormSection>
 
-      {form.mode === "turn" ? (
-        <FormSection title="Tools" description="Only tools that are safe for an app's users: they reach nothing of this instance. Memory tools work on the user's own memory; http_fetch reaches the public internet only. Files, shell, browser, messaging, other agents and the vault are never available here (use task mode).">
-          <div className="grid gap-2 sm:grid-cols-2" data-testid="endpoint-tools">
-            {USER_TOOLS.map((t) => (
-              <label key={t.id} className="flex items-center gap-2 text-xs">
-                <Checkbox checked={form.tools.includes(t.id)} onCheckedChange={(v) => set("tools", toggle(form.tools, t.id, v === true))} aria-label={t.id} />
-                <code className="text-caption">{t.id}</code><span className="text-muted-foreground">{t.label}</span>
-              </label>
-            ))}
-          </div>
-          {connectors.length > 0 && (
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium">Connectors</span>
-              <p className="flex items-start gap-1.5 text-caption text-warning" data-testid="connector-warning">
-                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                A connector uses the agent's own account: what it can read reaches the app's users. Give one only if every user may see that data.
-              </p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {connectors.map((c) => (
-                  <label key={c.id} className="flex items-center gap-2 text-xs">
-                    <Checkbox checked={form.tools.includes(connectorTools(c.id))} onCheckedChange={(v) => set("tools", toggle(form.tools, connectorTools(c.id), v === true))} aria-label={`Connector ${c.id}`} />
-                    {connectorLabel(c)} <code className="text-caption text-muted-foreground">{connectorTools(c.id)}</code>
-                  </label>
-                ))}
-              </div>
+      <FormSection title="Tools" description={form.mode === "turn"
+        ? "Only tools that are safe for an app's users: they reach nothing of this instance. Memory tools work on the user's own memory; http_fetch reaches the public internet only. Files, shell, browser, messaging, other agents and the vault are never available here."
+        : "Only tools that are safe for an app's users. Files and shell work inside the run's own fresh machine (nothing of this server, no vault, no tailnet); http_fetch reaches the public internet only. The user's memory is in the run's prompt."}>
+        <div className="grid gap-2 sm:grid-cols-2" data-testid="endpoint-tools">
+          {toolsFor(form.mode).map((t) => (
+            <label key={t.id} className="flex items-center gap-2 text-xs">
+              <Checkbox checked={form.tools.includes(t.id)} onCheckedChange={(v) => set("tools", toggle(form.tools, t.id, v === true))} aria-label={t.id} />
+              <code className="text-caption">{t.id}</code><span className="text-muted-foreground">{t.label}</span>
+            </label>
+          ))}
+        </div>
+        {connectors.length > 0 && (
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium">Connectors</span>
+            <p className="flex items-start gap-1.5 text-caption text-warning" data-testid="connector-warning">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+              A connector uses the agent's own account: what it can read reaches the app's users. Give one only if every user may see that data.
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {connectors.map((c) => (
+                <label key={c.id} className="flex items-center gap-2 text-xs">
+                  <Checkbox checked={form.tools.includes(connectorTools(c.id))} onCheckedChange={(v) => set("tools", toggle(form.tools, connectorTools(c.id), v === true))} aria-label={`Connector ${c.id}`} />
+                  {connectorLabel(c)} <code className="text-caption text-muted-foreground">{connectorTools(c.id)}</code>
+                </label>
+              ))}
             </div>
-          )}
-          <Field label="Other tools" hint="One per line: one connector tool (mcp__<connector>__<tool>). Patterns such as search_* or mcp__* are refused.">
-            <Textarea rows={2} className="font-mono text-caption" value={form.extraTools} onChange={(e) => set("extraTools", e.target.value)} aria-label="Other tools" />
-          </Field>
-        </FormSection>
-      ) : (
-        <FormSection title="Task" description="This endpoint is in task mode, which is not available yet: its runs are refused (503 task_mode_unavailable). Switch it to Turn to serve callers again.">
-          <p className="flex items-start gap-1.5 text-caption text-warning" data-testid="task-mode-notice">
-            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />{TASK_MODE_REASON}
-          </p>
-          <fieldset disabled className="space-y-3 opacity-60" data-testid="task-fields">
-          <div className="grid gap-3 sm:grid-cols-3">
+          </div>
+        )}
+        <Field label="Other tools" hint="One per line: one connector tool (mcp__<connector>__<tool>). Patterns such as search_* or mcp__* are refused.">
+          <Textarea rows={2} className="font-mono text-caption" value={form.extraTools} onChange={(e) => set("extraTools", e.target.value)} aria-label="Other tools" />
+        </Field>
+      </FormSection>
+
+      {form.mode === "task" && (
+        <FormSection title="Task" description="Each run is a Polpo task for that user alone: their memory only, no vault, no agent or shared memory, only the tools above, on a fresh machine made for the run and deleted after it (no image, egress or volumes of the agent's). The agent must run on Polpo's own engine.">
+          <div className="grid gap-3 sm:grid-cols-3" data-testid="task-fields">
             <Field label="Machine provider">
-              <Select disabled value={form.provider} onValueChange={(v) => set("provider", v as EndpointFormState["provider"])}>
+              <Select value={form.provider} onValueChange={(v) => set("provider", v as EndpointFormState["provider"])}>
                 <SelectTrigger className="h-8" aria-label="Machine provider"><SelectValue /></SelectTrigger>
                 <SelectContent><SelectItem value="daytona">Daytona</SelectItem><SelectItem value="e2b">E2B</SelectItem></SelectContent>
               </Select>
             </Field>
             <Field label="Reasoning effort">
-              <Select disabled value={form.effort || NO_EFFORT} onValueChange={(v) => set("effort", v === NO_EFFORT ? "" : v as EndpointFormState["effort"])}>
+              <Select value={form.effort || NO_EFFORT} onValueChange={(v) => set("effort", v === NO_EFFORT ? "" : v as EndpointFormState["effort"])}>
                 <SelectTrigger className="h-8" aria-label="Reasoning effort"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NO_EFFORT}>The agent's</SelectItem>
@@ -160,24 +157,8 @@ export function EndpointForm({ form, onChange, errors }: { form: EndpointFormSta
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Time limit (min)"><Input disabled className="h-8" inputMode="numeric" placeholder="30" value={form.timeoutMinutes} onChange={(e) => set("timeoutMinutes", e.target.value.replace(/\D/g, ""))} aria-label="Time limit" /></Field>
+            <Field label="Time limit (min)"><Input className="h-8" inputMode="numeric" placeholder="30" value={form.timeoutMinutes} onChange={(e) => set("timeoutMinutes", e.target.value.replace(/\D/g, ""))} aria-label="Time limit" /></Field>
           </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium">Connectors the task may use</span>
-            {connectors.length === 0
-              ? <p className="text-caption text-muted-foreground">{form.agent ? "This agent has no connectors." : "Pick an agent first."}</p>
-              : (
-                <div className="grid gap-2 sm:grid-cols-2" data-testid="endpoint-connectors">
-                  {connectors.map((c) => (
-                    <label key={c.id} className="flex items-center gap-2 text-xs">
-                      <Checkbox disabled checked={form.connectors.includes(c.id)} onCheckedChange={(v) => set("connectors", toggle(form.connectors, c.id, v === true))} aria-label={`Task connector ${c.id}`} />
-                      {connectorLabel(c)}
-                    </label>
-                  ))}
-                </div>
-              )}
-          </div>
-          </fieldset>
         </FormSection>
       )}
 

@@ -96,6 +96,7 @@ export const TOOLSETS = {
   computers: { default: true, description: "Computers (persistent machines agents work on): live status, create, start, stop, reset, delete (changes need computers scope)" },
   coding: { default: true, description: "Coding chats: Claude Code and Codex sessions in a git worktree on the person's own CLI account (list, start, send, stop, approve or deny risky actions, the transcript card)" },
   settings: { default: true, description: "The rest of Configuration: sandbox, policies (approval gates, escalation, SLA), members, MCP access, cloud sync, custom LLM providers, channels end to end (setup with write-only secrets, routes, Telegram invites, pairings and allowlist, WhatsApp sign-in) (changes need admin scope)" },
+  endpoints: { default: false, description: "Agent endpoints: a public API for an agent in each app user's context — define, keys, user tokens, runs, users, test (changes need admin scope)" },
   brain: { default: false, description: "The company brain: search, read, save and delete entities, relations and claims" },
   learning: { default: false, description: "What agents learned: changes, review now, revert (needs admin scope)" },
   watchers: { default: false, description: "Watchers that act when a task reaches a status" },

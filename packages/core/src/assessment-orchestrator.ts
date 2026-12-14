@@ -193,10 +193,12 @@ export class AssessmentOrchestrator {
       await this.ctx.registry.updateTask(taskId, { phase: "review" });
     }
 
-    // Question detection: intercept before assessment
+    // Question detection: intercept before assessment. Never for a run for an app's user (agent
+    // endpoint task mode): the answer would come from this instance (its shared memory, other
+    // tasks); the question is the run's reply and that user answers it with their next message.
     const maxQRounds = this.ctx.config.settings.maxQuestionRounds ?? 2;
     const questionRounds = task.questionRounds ?? 0;
-    if (result.exitCode === 0 && questionRounds < maxQRounds) {
+    if (result.exitCode === 0 && questionRounds < maxQRounds && !task.userContext) {
       // Get activity from RunStore for richer heuristic
       const run = await this.ctx.runStore.getRunByTaskId(taskId);
       const activity = run?.activity;

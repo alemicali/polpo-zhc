@@ -178,6 +178,8 @@ export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
         maxDuration: t.task.timeoutMinutes * 60_000,
         ...(t.task.effort ? { engineOverride: { effort: t.task.effort } } : {}),
         toolScope: { connectors: t.connectors.length ? t.connectors : "none" },
+        // isolated for the app's user (task-user-context.ts)
+        userContext: t.userContext,
       });
       return { taskId: task.id };
     },
