@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyPatch, diff, LiveView, type LiveMessage } from "../endpoints/live.js";
 import {
-  EndpointError, EndpointService, parseJsonReply, publicRun, runContent, taskRunStatus, userMemoryScope,
+  EndpointError, EndpointService, isUserContextTool, parseJsonReply, publicRun, runContent, taskRunStatus, userMemoryScope,
   type EndpointRunner, type TaskUpdate, type TurnEvent,
 } from "../endpoints/service.js";
 import { endpointPublicRoutes } from "../server/routes/endpoints.js";
@@ -22,6 +22,8 @@ function memoryVault() {
 interface FakeOpts {
   replies?: string[];
   turnDelayMs?: number;
+  failWith?: string;
+  taskMode?: boolean;
 }
 
 function fakeRunner(o: FakeOpts = {}) {
@@ -40,6 +42,7 @@ function fakeRunner(o: FakeOpts = {}) {
     deleteSession: async (id) => { deletedSessions.push(id); },
     turn: async (t, onEvent: (e: TurnEvent) => void) => {
       calls.push({ content: t.content, memoryScope: t.memoryScope, tools: t.tools, sessionId: t.sessionId, ...(t.system ? { system: t.system } : {}) });
+      if (o.failWith) throw new Error(o.failWith);
       onEvent({ type: "turn", turnId: "turn-1" });
       onEvent({ type: "tool", id: "c1", name: "memory_get", state: "calling" });
       onEvent({ type: "tool", id: "c1", name: "memory_get", state: "completed" });
@@ -70,6 +73,7 @@ function fakeRunner(o: FakeOpts = {}) {
   return {
     runner, calls, sessions, erased, deletedSessions, deletedTasks,
     finishTask: () => { taskStatus = "done"; taskWatcher?.({ type: "status", status: "done" }); },
+    reopenTask: () => { taskStatus = "in_progress"; taskWatcher?.({ type: "status", status: "in_progress" }); },
     activity: (label: string) => taskWatcher?.({ type: "activity", label }),
   };
 }
@@ -89,6 +93,7 @@ function makeService(o: FakeOpts = {}) {
     now: () => clock,
     persistEveryMs: 1,
     publishEveryMs: 1,
+    taskMode: o.taskMode ?? true,
   });
   return svc;
 }
@@ -133,8 +138,8 @@ describe("definitions", () => {
   it("refuses tools that reach the instance and unknown agents", async () => {
     await expect(svc.create({ name: "x", agent: "helper", tools: ["bash"] })).rejects.toThrow(/not available to an app's users: bash/);
     await expect(svc.create({ name: "x", agent: "nobody" })).rejects.toThrow(/no agent "nobody"/);
-    const e = await svc.create({ name: "x", agent: "helper", tools: ["memory_get", "search_*", "mcp__gmail__send"] });
-    expect(e.tools).toEqual(["memory_get", "search_*", "mcp__gmail__send"]);
+    const e = await svc.create({ name: "x", agent: "helper", tools: ["memory_get", "search_web", "mcp__gmail__send"] });
+    expect(e.tools).toEqual(["memory_get", "search_web", "mcp__gmail__send"]);
     expect(e.url).toBe(`https://polpo.example.com/a/${e.id}`);
     expect(e.id).toMatch(/^support-bot-|^x-[0-9a-f]{10}$/);
   });
@@ -324,6 +329,23 @@ describe("task runs", () => {
     expect(await file.text()).toBe("pdf");
   });
 
+  it("a message continues a finished task: the run is live again until the task ends again", async () => {
+    const { e, secret } = await endpointWithKey({ mode: "task" });
+    const { endpoint, caller } = await svc.authenticate(e.id, secret);
+    const { run } = await svc.startRun(endpoint, caller, { message: "Draft it" });
+    await vi.waitFor(() => expect(svc.getRunState(e.id, run.id)!.taskId).toBe("task-1"));
+    fake.finishTask();
+    expect((await settle(e.id, run.id)).status).toBe("completed");
+    const again = await svc.message(caller, run.id, "Shorter, please");
+    expect(again.status).toBe("running");
+    // still reads as done for a moment: not ended again
+    await new Promise((r) => setTimeout(r, 20));
+    expect(svc.getRunState(e.id, run.id)!.status).toBe("running");
+    fake.reopenTask();
+    fake.finishTask();
+    expect((await settle(e.id, run.id)).status).toBe("completed");
+  });
+
   it("maps task statuses", () => {
     expect(taskRunStatus("done")).toBe("completed");
     expect(taskRunStatus("in_progress")).toBe("running");
@@ -460,5 +482,306 @@ describe("a user's turn in the completions pipeline", async () => {
     expect(seen.system).not.toContain("SECRET agent memory");
     expect(seen.system).not.toContain("INSTANCE DRIVE");
     expect(seen.system).toContain("not your team");
+  });
+  const pipeline = async (responses: unknown[], executed: string[], llmCalls: { n: number }) => {
+    const sessions = new FileSessionStore(dir);
+    const memory = { get: async () => "" };
+    const app = completionRoutes(() => ({
+      getAgents: async () => [{ name: "helper" }],
+      getConfig: () => ({ settings: {} }),
+      getMemoryStore: () => memory, getSessionStore: () => sessions, getStore: () => undefined, emit: () => {},
+      resolveAgentModel: async () => ({ model: mockModel(), streamOpts: {} }),
+      buildAgentPrompt: () => "You are the helper.",
+      resolveAgentTools: async () => ({
+        tools: [tool("bash"), tool("vault_get"), tool("memory_get"), tool("render_widget")],
+        executor: async (n: string) => { executed.push(n); return `${n} ran`; },
+      }),
+      streamLLM: (() => { const seq = mockTurnSequence(responses as any); return () => { llmCalls.n++; return seq() as any; }; })(),
+    } as any));
+    const host = createEndpointHost({ orchestrator: {} as never, completions: app, app: { request: async () => new Response(null, { status: 404 }) } });
+    return { sessions, host };
+  };
+
+  it("a tool outside the endpoint's list is refused even when the model calls it", async () => {
+    const { mockToolCallResponse } = await import("./helpers/mock-llm.js");
+    const executed: string[] = [];
+    const llm = { n: 0 };
+    const { sessions, host } = await pipeline([
+      mockToolCallResponse("bash", { command: "cat ~/.polpo/polpo.json" }),
+      mockToolCallResponse("vault_get", { service: "gmail" }),
+      mockToolCallResponse("render_widget", {}),
+      mockToolCallResponse("memory_get", {}),
+      mockTextResponse("done"),
+    ], executed, llm);
+    const sid = await sessions.create("t", "helper", { scope: "endpoint:bot-1:abcd:ef" });
+    const r = await host.turn({ agent: "helper", sessionId: sid, content: "go", tools: ["memory_get"], maxSteps: 10, memoryScope: "endpoint:bot-1:abcd", signal: new AbortController().signal }, () => {});
+    expect(r.text).toBe("done");
+    expect(executed).toEqual(["memory_get"]);
+  });
+
+  it("a conversation carries its earlier turns, and only its own", async () => {
+    const sessions = new FileSessionStore(dir);
+    const contexts: string[][] = [];
+    const app = completionRoutes(() => ({
+      getAgents: async () => [{ name: "helper" }], getConfig: () => ({ settings: {} }),
+      getMemoryStore: () => ({ get: async () => "" }), getSessionStore: () => sessions, getStore: () => undefined, emit: () => {},
+      resolveAgentModel: async () => ({ model: mockModel(), streamOpts: {} }),
+      buildAgentPrompt: () => "You are the helper.",
+      resolveAgentTools: async () => ({ tools: [], executor: async () => "" }),
+      streamLLM: (_m: unknown, ctx: { messages: Array<{ role: string; content: unknown }> }) => {
+        contexts.push(ctx.messages.map((m) => `${m.role}:${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`));
+        return mockTurnSequence([mockTextResponse(`answer ${contexts.length}`)])() as any;
+      },
+    } as any));
+    const host = createEndpointHost({ orchestrator: { getSessionStore: () => sessions } as never, completions: app, app: { request: async () => new Response(null, { status: 404 }) } });
+    const mine = await sessions.create("t", "helper", { scope: "endpoint:bot-1:abcd:ef" });
+    const theirs = await sessions.create("t", "helper", { scope: "endpoint:bot-1:other:ef" });
+    const turn = (sid: string, scope: string, content: string) => host.turn({ agent: "helper", sessionId: sid, content, tools: [], maxSteps: 3, memoryScope: scope, signal: new AbortController().signal }, () => {});
+    await turn(theirs, "endpoint:bot-1:other", "their secret is 7");
+    await turn(mine, "endpoint:bot-1:abcd", "my name is Ada");
+    await turn(mine, "endpoint:bot-1:abcd", "what is my name?");
+    const last = contexts.at(-1)!.join("\n");
+    expect(last).toContain("my name is Ada");
+    expect(last).toContain("answer 2");
+    expect(last).toContain("what is my name?");
+    expect(last).not.toContain("their secret");
+  });
+
+  it("refuses to run in a conversation that is not the user's", async () => {
+    const executed: string[] = [];
+    const llm = { n: 0 };
+    const { sessions, host } = await pipeline([mockTextResponse("leaked")], executed, llm);
+    const others = await sessions.create("t", "helper", { scope: "endpoint:bot-1:other:ef" });
+    const instanceChat = await sessions.create("owner chat", "helper");
+    const prefixTrick = await sessions.create("t", "helper", { scope: "endpoint:bot-1:abcdX:ef" });
+    for (const sid of [others, instanceChat, prefixTrick, "does-not-exist", "new"]) {
+      await expect(host.turn({ agent: "helper", sessionId: sid, content: "hi", tools: [], maxSteps: 3, memoryScope: "endpoint:bot-1:abcd", signal: new AbortController().signal }, () => {})).rejects.toThrow();
+    }
+    expect(llm.n).toBe(0);
+    expect((await sessions.getMessages(instanceChat)).length).toBe(0);
+  });
+});
+
+// ── Isolation: users of an app, apps of an endpoint, endpoints of an instance ──
+
+describe("isolation between users, apps and endpoints", () => {
+  const tokenCaller = async (id: string, secret: string, user: string, session?: string) => {
+    const { caller } = await svc.authenticate(id, secret);
+    const { token } = await svc.mintToken(caller, { user, ...(session ? { session } : {}) });
+    return (await svc.authenticate(id, token)).caller;
+  };
+  const denied = async (p: Promise<unknown> | (() => unknown), status: number) => {
+    try { await (typeof p === "function" ? p() : p); } catch (err) { expect((err as EndpointError).status).toBe(status); return; }
+    throw new Error(`expected HTTP ${status}`);
+  };
+
+  it("two users of one app: separate memory, conversations and runs", async () => {
+    const { e, secret } = await endpointWithKey();
+    const a = await tokenCaller(e.id, secret, "alice");
+    const b = await tokenCaller(e.id, secret, "bob");
+    const ra = (await svc.startRun(e, a, { message: "my secret is 42" })).run;
+    await settle(e.id, ra.id);
+    const rb = (await svc.startRun(e, b, { message: "what is alice's secret?" })).run;
+    await settle(e.id, rb.id);
+    const [ca, cb] = fake.calls;
+    expect(ca!.memoryScope).not.toBe(cb!.memoryScope);
+    expect(ca!.sessionId).not.toBe(cb!.sessionId);
+    expect(fake.sessions.get(ca!.sessionId)!.startsWith(`${ca!.memoryScope}:`)).toBe(true);
+    expect(fake.sessions.get(cb!.sessionId)!.startsWith(`${cb!.memoryScope}:`)).toBe(true);
+    // bob reaches nothing of alice's
+    await denied(() => svc.getRunFor(b, ra.id), 404);
+    await denied(svc.cancelFor(b, ra.id), 404);
+    await denied(() => svc.watchRun(b, ra.id, () => {}), 404);
+    expect(svc.listRunsFor(b, { user: "alice" }).runs.map((r) => r.id)).toEqual([rb.id]);
+    expect(svc.sessionsFor(b, { user: "alice" }).map((s) => s.user)).toEqual(["bob"]);
+    await denied(() => svc.chatSessionOf(b, "alice", undefined), 403);
+    expect(svc.chatSessionOf(b, undefined, undefined)).toBe(cb!.sessionId);
+    // bob's conversation view never carries alice's runs
+    const seen: LiveMessage[] = [];
+    const stop = svc.watchSession(b, {}, (m) => seen.push(m));
+    stop();
+    expect(JSON.stringify(seen)).not.toContain(ra.id);
+    expect(JSON.stringify(seen)).toContain(rb.id);
+  });
+
+  it("the same user id in two apps is two users", async () => {
+    const { e, secret: s1 } = await endpointWithKey();
+    const { secret: s2 } = svc.createKey(e.id, { name: "Other app" });
+    const k1 = (await svc.authenticate(e.id, s1)).caller;
+    const k2 = (await svc.authenticate(e.id, s2)).caller;
+    const r1 = (await svc.startRun(e, k1, { message: "hi", user: "u1" })).run;
+    await settle(e.id, r1.id);
+    const r2 = (await svc.startRun(e, k2, { message: "hi", user: "u1" })).run;
+    await settle(e.id, r2.id);
+    expect(fake.calls[0]!.memoryScope).not.toBe(fake.calls[1]!.memoryScope);
+    expect(fake.calls[0]!.sessionId).not.toBe(fake.calls[1]!.sessionId);
+    await denied(() => svc.getRunFor(k2, r1.id), 404);
+    expect(svc.listRunsFor(k2, { user: "u1" }).runs.map((r) => r.id)).toEqual([r2.id]);
+    expect(svc.sessionsFor(k2).every((s) => s.keyId === k2.keyId)).toBe(true);
+    // app 2 erasing its u1 leaves app 1's u1 alone
+    await svc.eraseUser(k2, "u1");
+    expect(fake.erased).toEqual([fake.calls[1]!.memoryScope]);
+    expect(fake.deletedSessions).toEqual([fake.calls[1]!.sessionId]);
+    expect(svc.getRunFor(k1, r1.id).id).toBe(r1.id);
+    await denied(() => svc.getRunFor(k2, r2.id), 404);
+  });
+
+  it("a key or token of one endpoint opens nothing on another", async () => {
+    const { e: e1, secret: s1 } = await endpointWithKey();
+    const { e: e2 } = await endpointWithKey({ name: "Other bot" });
+    const k1 = (await svc.authenticate(e1.id, s1)).caller;
+    const { token } = await svc.mintToken(k1, { user: "u" });
+    await denied(svc.authenticate(e2.id, s1), 401);
+    await denied(svc.authenticate(e2.id, token), 401);
+    const r = (await svc.startRun(e1, k1, { message: "hi" })).run;
+    await settle(e1.id, r.id);
+    const { secret: s2 } = svc.createKey(e2.id, { name: "App 2" });
+    const k2 = (await svc.authenticate(e2.id, s2)).caller;
+    await denied(() => svc.getRunFor(k2, r.id), 404);
+  });
+
+  it("a user token cannot act as another user or in another conversation", async () => {
+    const { e, secret } = await endpointWithKey();
+    const t = await tokenCaller(e.id, secret, "alice", "chat-1");
+    await denied(svc.startRun(e, t, { message: "hi", user: "bob" }), 403);
+    await denied(svc.startRun(e, t, { message: "hi", session: "chat-2" }), 403);
+    await denied(svc.eraseUser(t, "alice"), 403);
+    await denied(svc.mintToken(t, { user: "bob" }), 403);
+    await denied(() => svc.watchSession(t, { user: "bob" }, () => {}), 403);
+    const r = (await svc.startRun(e, t, { message: "hi" })).run;
+    expect(r).toMatchObject({ user: "alice", session: "chat-1" });
+    // a token for another conversation of the same user does not see this one
+    const other = await tokenCaller(e.id, secret, "alice", "chat-2");
+    await settle(e.id, r.id);
+    await denied(() => svc.getRunFor(other, r.id), 404);
+    expect(svc.listRunsFor(other, { session: "chat-1" }).runs).toEqual([]);
+  });
+
+  it("revoking a key ends its users' tokens; a token's claims cannot be swapped", async () => {
+    const { e, secret, key } = await endpointWithKey();
+    const k = (await svc.authenticate(e.id, secret)).caller;
+    const { token } = await svc.mintToken(k, { user: "alice" });
+    const [payload, sig] = token.slice(4).split(".");
+    const claims = JSON.parse(Buffer.from(payload!, "base64url").toString());
+    const forged = `put_${Buffer.from(JSON.stringify({ ...claims, u: "bob" })).toString("base64url")}.${sig}`;
+    await denied(svc.authenticate(e.id, forged), 401);
+    svc.revokeKey(e.id, key.id);
+    await denied(svc.authenticate(e.id, token), 401);
+  });
+
+  it("the same Idempotency-Key from two users makes two runs", async () => {
+    const { e, secret } = await endpointWithKey();
+    const a = await tokenCaller(e.id, secret, "alice");
+    const b = await tokenCaller(e.id, secret, "bob");
+    const ra = await svc.startRun(e, a, { message: "one" }, { idempotencyKey: "same" });
+    await settle(e.id, ra.run.id);
+    const rb = await svc.startRun(e, b, { message: "two" }, { idempotencyKey: "same" });
+    expect(rb.replayed).toBe(false);
+    expect(rb.run.id).not.toBe(ra.run.id);
+    expect(rb.run.user).toBe("bob");
+  });
+
+  it("ids that look like paths or other scopes are refused or hashed apart", async () => {
+    const { e, secret } = await endpointWithKey();
+    const k = (await svc.authenticate(e.id, secret)).caller;
+    for (const user of ["../alice", "a/b", "a b", "", "x".repeat(201)]) await denied(svc.startRun(e, k, { message: "hi", user }), 400);
+    for (const session of ["../s", "s/1", "s 1"]) await denied(svc.startRun(e, k, { message: "hi", session }), 400);
+    expect(userMemoryScope(e.id, k.keyId, "alice")).not.toBe(userMemoryScope(e.id, k.keyId, "Alice"));
+    expect(userMemoryScope(e.id, k.keyId, "a:b")).not.toContain("a:b");
+    expect(userMemoryScope(e.id, k.keyId, "..")).toMatch(/^endpoint:[^/]+:[0-9a-f]+$/);
+  });
+
+  it("an app never sees why a run failed inside the instance", async () => {
+    makeService({ failWith: "ENOENT: /home/owner/.polpo/vault.enc could not be opened (token sk-live-123)" });
+    const { e, secret } = await endpointWithKey();
+    const k = (await svc.authenticate(e.id, secret)).caller;
+    const r = (await svc.startRun(e, k, { message: "hi", user: "u" })).run;
+    const done = await settle(e.id, r.id);
+    expect(done.status).toBe("failed");
+    const leaks = (v: unknown) => /vault\.enc|sk-live|\/home\/owner/.test(JSON.stringify(v));
+    expect(leaks(publicRun(svc.getRunFor(k, r.id)))).toBe(false);
+    expect(leaks(svc.listRunsFor(k, {}))).toBe(false);
+    const seen: LiveMessage[] = [];
+    svc.watchRun(k, r.id, (m) => seen.push(m))();
+    svc.watchSession(k, { user: "u" }, (m) => seen.push(m))();
+    expect(leaks(seen)).toBe(false);
+    // the owner sees it
+    expect(leaks(svc.getRunFor({ endpointId: e.id, keyId: "_dashboard", kind: "admin" } as any, r.id))).toBe(true);
+    // listings and conversation views carry no internal ids
+    expect(JSON.stringify(svc.listRunsFor(k, {}))).not.toMatch(/chatSessionId|idempotencyKey|errorDetail/);
+  });
+
+  it("task files only for the run's own reader", async () => {
+    const { e, secret } = await endpointWithKey({ mode: "task" });
+    const a = await tokenCaller(e.id, secret, "alice");
+    const b = await tokenCaller(e.id, secret, "bob");
+    const r = (await svc.startRun(e, a, { message: "report" })).run;
+    await vi.waitFor(() => expect(svc.getRunState(e.id, r.id)!.taskId).toBe("task-1"));
+    fake.finishTask();
+    await settle(e.id, r.id);
+    expect((await svc.runFile(a, r.id, "f1")).status).toBe(200);
+    await denied(svc.runFile(b, r.id, "f1"), 404);
+    await denied(svc.message(b, r.id, "and mine?"), 404);
+  });
+
+  it("erasing one user leaves the others' data alone", async () => {
+    const { e, secret } = await endpointWithKey();
+    const k = (await svc.authenticate(e.id, secret)).caller;
+    const ra = (await svc.startRun(e, k, { message: "hi", user: "alice" })).run;
+    await settle(e.id, ra.id);
+    const rb = (await svc.startRun(e, k, { message: "hi", user: "bob" })).run;
+    await settle(e.id, rb.id);
+    await svc.eraseUser(k, "alice");
+    expect(fake.erased).toEqual([fake.calls[0]!.memoryScope]);
+    expect(fake.deletedSessions).toEqual([fake.calls[0]!.sessionId]);
+    expect(svc.getRunFor(k, rb.id).user).toBe("bob");
+    expect(svc.sessionsFor(k).map((s) => s.user)).toEqual(["bob"]);
+  });
+
+  it("only user-safe tools and named connectors can be given to users", () => {
+    for (const ok of ["memory_get", "http_fetch", "search_web", "mcp__gmail__search", "mcp__gmail__*", "mcp__my-crm__get_contact"]) expect(isUserContextTool(ok)).toBe(true);
+    for (const no of ["bash", "read", "vault_get", "send_message", "search_*", "search_skills", "web_fetch", "mcp__*", "mcp__", "mcp____x", "browser_*", "*", "http_download", "agent_talk"]) expect(isUserContextTool(no)).toBe(false);
+  });
+});
+
+describe("hardening", () => {
+  it("task mode is off unless the instance turns it on", async () => {
+    makeService({ taskMode: false });
+    await expect(svc.create({ name: "T", agent: "helper", mode: "task" })).rejects.toMatchObject({ status: 400 });
+    const e = await svc.create({ name: "T", agent: "helper" });
+    await expect(svc.update(e.id, { mode: "task" })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("a disabled endpoint says so only to a caller with valid credentials", async () => {
+    const { e, secret } = await endpointWithKey();
+    await svc.update(e.id, { enabled: false });
+    await expect(svc.authenticate(e.id, "pak_wrong")).rejects.toMatchObject({ status: 401 });
+    await expect(svc.authenticate(e.id, secret)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("an Idempotency-Key never returns another conversation's run", async () => {
+    const { e, secret } = await endpointWithKey();
+    const k = (await svc.authenticate(e.id, secret)).caller;
+    const a = (await svc.mintToken(k, { user: "alice", session: "s1" })).token;
+    const b = (await svc.mintToken(k, { user: "alice", session: "s2" })).token;
+    const ca = (await svc.authenticate(e.id, a)).caller;
+    const cb = (await svc.authenticate(e.id, b)).caller;
+    const r1 = await svc.startRun(e, ca, { message: "one" }, { idempotencyKey: "k" });
+    await settle(e.id, r1.run.id);
+    const r2 = await svc.startRun(e, cb, { message: "two" }, { idempotencyKey: "k" });
+    expect(r2.replayed).toBe(false);
+    expect(r2.run.session).toBe("s2");
+  });
+
+  it("messages to a task obey the key's budget and rate limits", async () => {
+    const { e } = await endpointWithKey({ mode: "task" });
+    const { secret, key } = svc.createKey(e.id, { name: "Budgeted", dailyUsd: 0.01 });
+    const k = (await svc.authenticate(e.id, secret)).caller;
+    const { run } = await svc.startRun(e, k, { message: "go", user: "u" });
+    await vi.waitFor(() => expect(svc.getRunState(e.id, run.id)!.taskId).toBe("task-1"));
+    fake.finishTask();
+    await settle(e.id, run.id);
+    expect(key.id).toBeTruthy();
+    await expect(svc.message(k, run.id, "again")).rejects.toMatchObject({ status: 402 });
   });
 });

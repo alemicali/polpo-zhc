@@ -56,6 +56,27 @@ async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string
   }
 }
 
+/** How much of a conversation a turn carries: the latest messages within these limits. */
+const HISTORY_MAX_MESSAGES = 40;
+const HISTORY_MAX_CHARS = 60_000;
+
+/** A conversation's earlier user and assistant messages, for the next turn. */
+export async function historyOf(o: Pick<Orchestrator, "getSessionStore">, sessionId: string): Promise<Array<{ role: "user" | "assistant"; content: string }>> {
+  const all = await o.getSessionStore?.()?.getMessages(sessionId).catch(() => []) ?? [];
+  const out: Array<{ role: "user" | "assistant"; content: string }> = [];
+  let chars = 0;
+  for (let i = all.length - 1; i >= 0 && out.length < HISTORY_MAX_MESSAGES; i--) {
+    const m = all[i]!;
+    if ((m.role !== "user" && m.role !== "assistant") || !m.content?.trim()) continue;
+    chars += m.content.length;
+    if (chars > HISTORY_MAX_CHARS) break;
+    out.unshift({ role: m.role, content: m.content });
+  }
+  // a conversation the model reads starts with the user
+  while (out.length && out[0]!.role !== "user") out.shift();
+  return out;
+}
+
 export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
   const o = deps.orchestrator;
   const auth = (): Record<string, string> => {
@@ -89,6 +110,8 @@ export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
     async turn(t, onEvent: (e: TurnEvent) => void) {
       const messages: Array<{ role: string; content: string }> = [];
       if (t.system) messages.push({ role: "system", content: t.system });
+      // the conversation so far (this user's own session only), newest kept within a budget
+      messages.push(...await historyOf(o, t.sessionId));
       messages.push({ role: "user", content: t.content });
       const res = await deps.completions.request(new Request("http://polpo.internal/", {
         method: "POST",

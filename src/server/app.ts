@@ -658,6 +658,42 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // a suite role's turn (judge, simulated user, generator, reviewer): text only, no tools
       const role = currentSuiteCase()?.role;
       if (role) return { tools: [], executor: async (name: string) => `Error: ${name} is not available: this turn plays a test suite's ${role}, without tools.`, isInteractive: () => false };
+      // a turn for an app's user (agent endpoint): only the user-safe tools are even built — the
+      // user's memory, public-internet http_fetch, web search, the agent's connectors (the endpoint's
+      // allowlist narrows them further). No files, shell, browser, vault, messaging, drive, other agents.
+      if (context?.memoryScope) {
+        const { createMemoryTools } = await import("../tools/memory-tools.js");
+        const { createPublicHttpFetchTool } = await import("../tools/http-tools.js");
+        const { createSearchTools } = await import("../tools/search-tools.js");
+        const { loadAgentVaultEntries, resolveAgentVault } = await import("../vault/index.js");
+        const userTools: any[] = [];
+        const memoryStore = o.getMemoryStore();
+        if (memoryStore) userTools.push(...createMemoryTools(memoryStore, agentConfig.name, context.memoryScope));
+        userTools.push(createPublicHttpFetchTool());
+        // the agent's search key is used, never shown
+        const searchVault = resolveAgentVault(await loadAgentVaultEntries(o.getVaultStore(), agentConfig.name));
+        userTools.push(...createSearchTools(searchVault, ["search_web", "search_find_similar"]));
+        try {
+          const { tools: connectorTools } = await connectorManagerFor(o).toolsFor(agentConfig.name, agentConfig.allowedTools, agentConfig.connectorTools);
+          const taken = new Set(userTools.map((t) => t.name));
+          userTools.push(...connectorTools.filter((t: any) => !taken.has(t.name)));
+        } catch (err) {
+          console.warn(`[connectors] ${agentConfig.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        const byName = new Map(userTools.map((t) => [t.name, t]));
+        const { nanoid } = await import("nanoid");
+        const userExecutor = async (name: string, args: Record<string, unknown>): Promise<string> => {
+          const tool = byName.get(name);
+          if (!tool) return `Error: the tool "${name}" is not available.`;
+          try {
+            const result = await tool.execute(nanoid(), args as any);
+            return isMcpToolName(name) ? toolResultText(result) : result.content.map((c: any) => c.text ?? "").join("");
+          } catch (err: any) {
+            return `Error: ${err?.message ?? String(err)}`;
+          }
+        };
+        return { tools: userTools, executor: userExecutor, isInteractive: () => false };
+      }
       const { createAllTools } = await import("../tools/system-tools.js");
       const { createMemoryTools } = await import("../tools/memory-tools.js");
       const { createDataAgentTools } = await import("../tools/data-tools.js");

@@ -38,6 +38,7 @@ const SkillsPage = lazy(() => import("@/pages/skills").then(m => ({ default: m.S
 const SkillDetailPage = lazy(() => import("@/pages/skill-detail").then(m => ({ default: m.SkillDetailPage })));
 const SchedulesPage = lazy(() => import("@/pages/schedules").then(m => ({ default: m.SchedulesPage })));
 const TriggersPage = lazy(() => import("@/pages/triggers").then(m => ({ default: m.TriggersPage })));
+const EndpointsPage = lazy(() => import("@/pages/endpoints").then(m => ({ default: m.EndpointsPage })));
 const DecisionsPage = lazy(() => import("@/pages/decisions").then(m => ({ default: m.DecisionsPage })));
 const MediaPage = lazy(() => import("@/pages/media").then(m => ({ default: m.MediaPage })));
 const CostsPage = lazy(() => import("@/pages/costs").then(m => ({ default: m.CostsPage })));
@@ -232,6 +233,7 @@ export function App() {
           <Route path="playbooks/:name" element={<Suspense fallback={<PageLoader />}><PlaybookDetailPage /></Suspense>} />
           <Route path="schedules" element={<Suspense fallback={<PageLoader />}><SchedulesPage /></Suspense>} />
           <Route path="triggers" element={<Suspense fallback={<PageLoader />}><TriggersPage /></Suspense>} />
+          <Route path="endpoints" element={<Suspense fallback={<PageLoader />}><EndpointsPage /></Suspense>} />
           <Route path="decisions" element={<Suspense fallback={<PageLoader />}><DecisionsPage /></Suspense>} />
           <Route path="media" element={<Suspense fallback={<PageLoader />}><MediaPage /></Suspense>} />
           <Route path="costs" element={<Suspense fallback={<PageLoader />}><CostsPage /></Suspense>} />

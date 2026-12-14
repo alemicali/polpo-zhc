@@ -4,3 +4,7 @@ export { EventSourceManager } from "./event-source.js";
 export type { ConnectionStatus, EventSourceConfig } from "./event-source.js";
 export { PolpoApiError } from "./errors.js";
 export type * from "./types.js";
+export { AgentEndpointClient, endpointBaseOf } from "./endpoint-client.js";
+export type { AgentEndpointClientConfig, WatchHandlers } from "./endpoint-client.js";
+export * from "./live.js";
+export * from "./endpoint-types.js";

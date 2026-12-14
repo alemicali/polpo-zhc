@@ -251,5 +251,5 @@ export interface EndpointUserSummary {
  */
 export const USER_CONTEXT_TOOLS: readonly string[] = [
   "memory_get", "memory_save", "memory_append", "memory_update",
-  "http_fetch", "search_*", "web_search", "web_fetch",
+  "http_fetch", "search_web", "search_find_similar",
 ];

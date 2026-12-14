@@ -29,6 +29,20 @@ export { useSlackStatus, usePeers } from "./hooks/use-channels.js";
 export type { UseSlackStatusReturn, UsePeersReturn } from "./hooks/use-channels.js";
 export { useTriggers, useTriggerDeliveries, useTriggerDelivery } from "./hooks/use-triggers.js";
 export type { UseTriggersReturn, UseTriggerDeliveriesReturn, UseTriggerDeliveryReturn } from "./hooks/use-triggers.js";
+export { useEndpoints, useEndpoint, useEndpointRuns, useEndpointUsers, useEndpointSessions } from "./hooks/use-endpoints.js";
+export type { UseEndpointsReturn, UseEndpointReturn, UseEndpointRunsReturn, UseEndpointUsersReturn, UseEndpointSessionsReturn } from "./hooks/use-endpoints.js";
+export { useRun, useRuns } from "./hooks/use-run.js";
+export type { UseRunOptions, UseRunReturn, UseRunsOptions, UseRunsReturn } from "./hooks/use-run.js";
+export {
+  AgentEndpointClient, endpointBaseOf, applyPatch, parseJsonPointer, JsonPatchError, reduceLive, initialLiveState, parseSSEFrame, SSEParser, liveMessageOf,
+  watchLive, ENDPOINT_TERMINAL_STATUSES, ENDPOINT_USER_TOOLS, ENDPOINT_CONNECTOR_TOOL, isEndpointUserTool, isEndpointRunEnded,
+} from "@polpo-ai/sdk";
+export type {
+  AgentEndpointClientConfig, WatchHandlers, JsonPatchOp, LiveMessage, LiveState, SSEFrame, LiveConnectionStatus, WatchLiveOptions, LiveWatch,
+  EndpointMode, EndpointRunStatus, EndpointBudget, EndpointKeyView, EndpointTaskOptions, EndpointLimits, EndpointStats, AgentEndpoint, AgentEndpointInput,
+  EndpointRunStep, EndpointRunFile, EndpointRun, EndpointRunSummary, EndpointRunPage, EndpointRunFilters, EndpointSession, EndpointUserSummary,
+  EndpointRunRequest, EndpointUserToken, EndpointMessage, EndpointChangedEvent, EndpointRunEvent,
+} from "@polpo-ai/sdk";
 export { useComputerDesktop, useComputerTakeovers } from "./hooks/use-computer-desktop.js";
 export { useComputerEgress } from "./hooks/use-computer-egress.js";
 export type { UseComputerEgressReturn } from "./hooks/use-computer-egress.js";

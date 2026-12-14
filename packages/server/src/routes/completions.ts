@@ -737,6 +737,14 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       error: { message: "Another response is running in this chat", type: "invalid_request_error", code: "session_busy" },
     }, 409);
     const requestedSession = c.req.header("x-session-id");
+    // a user's turn runs only in that user's own conversation: an existing session whose scope is
+    // the user's (endpoint:<id>:<user>:<conversation>) — never a new, reused or anybody else's one
+    if (userScope) {
+      const refuse = () => c.json({ error: { message: "This conversation is not the user's", type: "invalid_request_error", code: "session_scope" } }, 403);
+      if (!requestedSession || requestedSession === "new") return refuse();
+      const own = await Promise.resolve(getDeps().getSessionStore()?.getSession(requestedSession)).catch(() => undefined);
+      if (!own || typeof own.scope !== "string" || !own.scope.startsWith(`${userScope}:`)) return refuse();
+    }
     if (requestedSession && requestedSession !== "new" && !(await claimLease(requestedSession))) {
       return sessionBusy();
     }

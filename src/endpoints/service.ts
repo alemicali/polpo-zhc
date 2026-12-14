@@ -83,7 +83,15 @@ export interface EndpointServiceDeps {
   /** How often a streamed reply is persisted (ms; watchers get every change sooner). */
   persistEveryMs?: number;
   publishEveryMs?: number;
+  /**
+   * Task mode (a Polpo task per run). Off on instances until task runs have an isolation profile of
+   * their own: a task runs as the agent (its memory, vault and tools), which an app's user must
+   * never reach. Tests turn it on to exercise the run lifecycle.
+   */
+  taskMode?: boolean;
 }
+
+export const TASK_MODE_UNAVAILABLE = "Task mode is not available yet: task runs need an isolation profile of their own (the agent's memory, vault and tools must not reach an app's users). Use turn mode.";
 
 // ── Inputs ──
 
@@ -143,8 +151,9 @@ const chatScope = (endpointId: string, keyId: string, user: string, session: str
 
 /** Is a tool name allowed for a user's turn: the user-safe built-ins and connector tools. */
 export function isUserContextTool(pattern: string): boolean {
-  if (/^mcp__/.test(pattern)) return true;
-  return USER_CONTEXT_TOOLS.some((t) => (t.endsWith("*") ? pattern.startsWith(t.slice(0, -1)) : pattern === t));
+  // a connector's tools: one named connector (mcp__<id>__<tool> or mcp__<id>__*), never every connector
+  if (pattern.startsWith("mcp__")) return /^mcp__[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)*__(?:\*|[A-Za-z0-9][A-Za-z0-9_.-]*)$/.test(pattern);
+  return USER_CONTEXT_TOOLS.includes(pattern);
 }
 
 /** The JSON a reply holds: the whole reply, or its fenced block. */
@@ -338,6 +347,7 @@ export class EndpointService {
     }
     if (input.mode !== undefined) {
       if (!ENDPOINT_MODES.includes(input.mode)) problems.push(`mode: one of ${ENDPOINT_MODES.join(", ")}`);
+      else if (input.mode === "task" && !this.deps.taskMode) problems.push(`mode: ${TASK_MODE_UNAVAILABLE}`);
       else next.mode = input.mode;
     }
     if (input.instructions !== undefined) {
@@ -500,13 +510,15 @@ export class EndpointService {
     // an unknown endpoint and a wrong secret look the same from outside
     const deny = () => new EndpointError("Invalid or missing credentials", 401, "unauthorized");
     if (!e || !bearer) throw deny();
-    if (!e.enabled) throw new EndpointError("This endpoint is disabled", 403, "disabled");
+    // a disabled endpoint says so only to a caller with valid credentials
+    const disabled = () => new EndpointError("This endpoint is disabled", 403, "disabled");
     if (bearer.startsWith("pak_")) {
       const h = sha256(bearer);
       const now = this.now();
       const key = e.keys.find((k) => !k.revokedAt && (sameHex(k.hash, h)
         || (!!k.previousHash && !!k.previousUntil && Date.parse(k.previousUntil) > now && sameHex(k.previousHash, h))));
       if (!key) throw deny();
+      if (!e.enabled) throw disabled();
       this.touchKey(e, key);
       return { endpoint: e, caller: { endpointId: id, keyId: key.id, kind: "key" } };
     }
@@ -515,6 +527,7 @@ export class EndpointService {
       if (!claims) throw deny();
       const key = e.keys.find((k) => k.id === claims.k && !k.revokedAt);
       if (!key) throw deny();
+      if (!e.enabled) throw disabled();
       return { endpoint: e, caller: { endpointId: id, keyId: key.id, kind: "token", user: claims.u, ...(claims.s ? { session: claims.s } : {}) } };
     }
     throw deny();
@@ -634,6 +647,7 @@ export class EndpointService {
    */
   async startRun(endpoint: AgentEndpoint, caller: Caller, req: RunRequest, o: { idempotencyKey?: string } = {}): Promise<{ run: EndpointRun; replayed: boolean }> {
     const e = endpoint;
+    if (e.mode === "task" && !this.deps.taskMode) throw new EndpointError(TASK_MODE_UNAVAILABLE, 503, "task_mode_unavailable");
     const { user, session } = this.resolveUser(caller, req);
     if (req.message !== undefined && typeof req.message !== "string") throw new EndpointError("message: a string", 400);
     if (!req.message?.trim() && req.input === undefined) throw new EndpointError("Send a message or an input", 400);
@@ -646,23 +660,16 @@ export class EndpointService {
     let idemHash: string | undefined;
     if (o.idempotencyKey !== undefined) {
       if (!/^[\x21-\x7e]{1,200}$/.test(o.idempotencyKey)) throw new EndpointError("Idempotency-Key: 1–200 visible ASCII characters", 400);
-      idemHash = sha256(`${caller.keyId}\0${user}\0${o.idempotencyKey}`);
+      idemHash = sha256(`${caller.keyId}\0${user}\0${session}\0${o.idempotencyKey}`);
       const map = this.store.idempotency(e.id);
       const hit = map[idemHash];
       if (hit && Date.parse(hit.until) > this.now()) {
         const prev = this.getRunState(e.id, hit.runId);
-        if (prev) return { run: prev, replayed: true };
+        if (prev && this.mayRead(caller, prev)) return { run: prev, replayed: true };
       }
     }
 
-    if (caller.kind !== "admin") {
-      if (!this.allow(`k:${e.id}:${caller.keyId}`, e.limits.rateLimitPerMinute)) throw new EndpointError("Too many requests for this key: try again in a minute", 429, "rate_limited");
-      if (!this.allow(`u:${e.id}:${caller.keyId}:${user}`, e.limits.userRateLimitPerMinute)) throw new EndpointError("Too many requests for this user: try again in a minute", 429, "rate_limited");
-      const key = e.keys.find((k) => k.id === caller.keyId);
-      const spent = this.usageNow(e.id).keys[caller.keyId];
-      if (key?.budget?.dailyUsd !== undefined && (spent?.dayUsd ?? 0) >= key.budget.dailyUsd) throw new EndpointError("This key's daily budget is used up", 402, "budget_exhausted");
-      if (key?.budget?.monthlyUsd !== undefined && (spent?.monthUsd ?? 0) >= key.budget.monthlyUsd) throw new EndpointError("This key's monthly budget is used up", 402, "budget_exhausted");
-    }
+    this.checkLimits(e, caller, user);
     const mine = [...this.live.values()].filter((r) => r.endpointId === e.id && r.keyId === caller.keyId && r.user === user);
     if (mine.length >= e.limits.maxActiveRunsPerUser) throw new EndpointError(`This user has ${mine.length} runs going: wait for one to end`, 429, "too_many_active_runs");
     if (e.mode === "turn" && mine.some((r) => r.session === session)) throw new EndpointError("A reply is being written in this conversation: wait for it, or use another session", 409, "session_busy");
@@ -725,6 +732,17 @@ export class EndpointService {
     return this.store.getRun(id, runId);
   }
 
+  /** Rate limits (per key, per user) and the key's budgets: every call that makes the agent work. */
+  private checkLimits(e: AgentEndpoint, caller: Caller, user: string) {
+    if (caller.kind === "admin") return;
+    if (!this.allow(`k:${e.id}:${caller.keyId}`, e.limits.rateLimitPerMinute)) throw new EndpointError("Too many requests for this key: try again in a minute", 429, "rate_limited");
+    if (!this.allow(`u:${e.id}:${caller.keyId}:${user}`, e.limits.userRateLimitPerMinute)) throw new EndpointError("Too many requests for this user: try again in a minute", 429, "rate_limited");
+    const key = e.keys.find((k) => k.id === caller.keyId);
+    const spent = this.usageNow(e.id).keys[caller.keyId];
+    if (key?.budget?.dailyUsd !== undefined && (spent?.dayUsd ?? 0) >= key.budget.dailyUsd) throw new EndpointError("This key's daily budget is used up", 402, "budget_exhausted");
+    if (key?.budget?.monthlyUsd !== undefined && (spent?.monthUsd ?? 0) >= key.budget.monthlyUsd) throw new EndpointError("This key's monthly budget is used up", 402, "budget_exhausted");
+  }
+
   /** A run as its caller may see it (404 for anyone else's). */
   getRunFor(caller: Caller, runId: string): EndpointRun {
     const r = this.getRunState(caller.endpointId, runId);
@@ -746,7 +764,7 @@ export class EndpointService {
     const session = caller.session ?? o.session;
     const page = this.store.runs(caller.endpointId, { keyId: caller.keyId, ...(user !== undefined ? { user } : {}), ...(session !== undefined ? { session } : {}), statuses, limit: o.limit, cursor: o.cursor, test: false });
     // the live state of running ones
-    return { ...page, runs: page.runs.map((r) => { const l = this.live.get(r.id); return l ? summarizeRun(l) : r; }) };
+    return { ...page, runs: page.runs.map((r) => { const l = this.live.get(r.id); return publicSummary(l ? summarizeRun(l) : r); }) };
   }
 
   async cancel(id: string, runId: string): Promise<EndpointRun | undefined> {
@@ -775,6 +793,13 @@ export class EndpointService {
     if (run.mode !== "task" || !run.taskId) throw new EndpointError("Only task runs take messages: send a new run in the same session", 409, "not_a_task");
     if (run.status === "cancelled") throw new EndpointError("This run was cancelled", 409, "cancelled");
     const e = this.require(caller.endpointId);
+    if (!this.deps.taskMode) throw new EndpointError(TASK_MODE_UNAVAILABLE, 503, "task_mode_unavailable");
+    // a message makes the agent work again: the same limits as a new run
+    this.checkLimits(e, caller, run.user);
+    if (isTerminalRunStatus(run.status)) {
+      const going = [...this.live.values()].filter((r) => r.endpointId === e.id && r.keyId === run.keyId && r.user === run.user).length;
+      if (going >= e.limits.maxActiveRunsPerUser) throw new EndpointError(`This user has ${going} runs going: wait for one to end`, 429, "too_many_active_runs");
+    }
     await this.runner().directTask(run.taskId, message.trim());
     const live = this.live.get(run.id) ?? run;
     live.steps = [...live.steps, { at: iso(this.now()), kind: "note", label: "Message from the user" } as EndpointRunStep].slice(-ENDPOINT_LIMITS.maxSteps);
@@ -788,7 +813,7 @@ export class EndpointService {
         const done = new Promise<void>((r) => { resolveDone = r; });
         const a: ActiveRun = { abort: new AbortController(), done, resolveDone };
         this.active.set(live.id, a);
-        this.followTask(e, live, a).catch((err) => this.finish(e, live, "failed", { error: "The agent could not answer", detail: errText(err) }))
+        this.followTask(e, live, a, { resumed: true }).catch((err) => this.finish(e, live, "failed", { error: "The agent could not answer", detail: errText(err) }))
           .finally(() => { this.active.delete(live.id); resolveDone(); });
       }
     }
@@ -827,7 +852,7 @@ export class EndpointService {
   private sessionRuns(id: string, keyId: string, user: string, session: string) {
     return this.store.runs(id, { keyId, user, session, limit: 50 }).runs.map((r) => {
       const l = this.live.get(r.id);
-      return l ? summarizeRun(l) : r;
+      return publicSummary(l ? summarizeRun(l) : r);
     });
   }
 
@@ -998,18 +1023,26 @@ export class EndpointService {
   }
 
   /** Follow a task until it ends (events, plus a poll so nothing is missed). */
-  private async followTask(e: AgentEndpoint, run: EndpointRun, a: ActiveRun) {
+  private async followTask(e: AgentEndpoint, run: EndpointRun, a: ActiveRun, o: { resumed?: boolean } = {}) {
     const runner = this.runner();
     const taskId = run.taskId!;
+    const since = this.now();
+    // a finished task that was just told to continue still reads as ended for a moment: wait for it to start again
+    let sawActive = !o.resumed;
     await new Promise<void>((resolve) => {
       let settled = false;
-      const settle = async () => {
+      // one check at a time (events and the poll may arrive together): the cost is added once
+      let chain = Promise.resolve();
+      const settle = () => { chain = chain.then(check, check); return chain; };
+      const check = async () => {
         if (settled) return;
         const snap = await runner.taskSnapshot(taskId).catch(() => undefined);
+        if (settled) return;
         if (!snap) { settled = true; cleanup(); this.finish(e, run, "failed", { error: "The task is gone" }); return resolve(); }
         const status = taskRunStatus(snap.status);
         if (snap.files.length !== run.files.length) { run.files = snap.files.slice(0, 200); this.changed(e, run, true); }
-        if (!status || !isTerminalRunStatus(status)) return;
+        if (!status || !isTerminalRunStatus(status)) { sawActive = true; return; }
+        if (!sawActive && this.now() - since < 120_000) return;
         settled = true;
         cleanup();
         run.text = clip(snap.text ?? "", ENDPOINT_LIMITS.maxTextChars);
@@ -1033,7 +1066,12 @@ export class EndpointService {
         } else if (u.type === "files") {
           run.files = u.files.slice(0, 200);
           this.changed(e, run, true);
-        } else void settle();
+        } else {
+          // the task moving again proves the continuation started
+          const st = taskRunStatus(u.status);
+          if (st && !isTerminalRunStatus(st)) sawActive = true;
+          void settle();
+        }
       });
       const timer = setInterval(() => void settle(), 15_000);
       const onAbort = () => { settled = true; cleanup(); resolve(); };
@@ -1211,6 +1249,12 @@ export function taskRunStatus(status: string): EndpointRunStatus | undefined {
 }
 
 /** A run as its caller sees it: never internal fields. */
+/** A run summary as an app sees it: no internal ids, no error details. */
+export function publicSummary<T extends object>(summary: T): T {
+  const { chatSessionId: _c, idempotencyKey: _i, errorDetail: _d, ...rest } = summary as T & { chatSessionId?: string; idempotencyKey?: string; errorDetail?: string };
+  return rest as T;
+}
+
 export function publicRun(run: EndpointRun): Omit<EndpointRun, "chatSessionId" | "idempotencyKey"> {
   const { chatSessionId: _c, idempotencyKey: _i, ...rest } = run as EndpointRun & { errorDetail?: string };
   delete (rest as { errorDetail?: string }).errorDetail;

@@ -402,7 +402,10 @@ export function globalSkillPoolReadable(cwd: string, polpoDir: string, agent: Ag
  * skills, nothing about this machine (tools, folders, mailboxes, computers).
  */
 export function buildUserContextPrompt(agent: AgentConfig, cwd: string, polpoDir?: string): string {
-  const skills = polpoDir ? loadAgentSkills(cwd, polpoDir, agent.name, agent.skills) : [];
+  // the skills' instructions only: no folder paths or bundled files (a user's turn has no file tools,
+  // and this machine's paths are not for an app's users)
+  const skills = (polpoDir ? loadAgentSkills(cwd, polpoDir, agent.name, agent.skills) : [])
+    .map((skill) => ({ ...skill, dir: undefined, files: undefined, filesTruncated: undefined }) as typeof skill);
   return buildAgentSystemPrompt(agent, { skills });
 }
 

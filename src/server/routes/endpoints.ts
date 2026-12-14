@@ -52,8 +52,32 @@ const bearerOf = (c: Context): string | undefined => {
   return c.req.header("x-api-key")?.trim() || undefined;
 };
 
+/** Live views open at once per key (each holds a connection): a key cannot exhaust the server. */
+const MAX_WATCHERS_PER_KEY = 50;
+const watchers = new Map<string, number>();
+
+/** A small JSON body (messages, tokens): capped, an object. */
+async function smallJson(c: Context, max = 64 * 1024): Promise<Record<string, unknown>> {
+  const raw = await readCapped(c.req.raw, max);
+  if (!raw) throw new EndpointError(`The body is over ${max} bytes`, 413, "too_large");
+  let body: unknown;
+  try { body = JSON.parse(raw.toString("utf-8") || "{}"); } catch { throw new EndpointError("The body is not valid JSON", 400, "invalid_json"); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new EndpointError("The body is a JSON object", 400);
+  return body as Record<string, unknown>;
+}
+
 /** Stream live messages as SSE until the view ends or the client goes. */
-function sseOf(c: Context, subscribe: (send: (m: LiveMessage) => void) => () => void) {
+function sseOf(c: Context, subscribe: (send: (m: LiveMessage) => void) => () => void, watcherKey?: string) {
+  if (watcherKey) {
+    const open = watchers.get(watcherKey) ?? 0;
+    if (open >= MAX_WATCHERS_PER_KEY) return c.json({ error: { message: `At most ${MAX_WATCHERS_PER_KEY} live views at once per key`, code: "too_many_watchers" } }, 429);
+    watchers.set(watcherKey, open + 1);
+  }
+  const release = () => {
+    if (!watcherKey) return;
+    const n = (watchers.get(watcherKey) ?? 1) - 1;
+    if (n <= 0) watchers.delete(watcherKey); else watchers.set(watcherKey, n);
+  };
   return streamSSE(c, async (stream) => {
     let stop: (() => void) | undefined;
     let ended = false;
@@ -76,6 +100,7 @@ function sseOf(c: Context, subscribe: (send: (m: LiveMessage) => void) => () => 
     } finally {
       clearInterval(keepalive);
       stop?.();
+      release();
     }
   });
 }
@@ -166,7 +191,7 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
     const svc = c.get("svc"), caller = c.get("caller"), runId = c.req.param("runId");
     try { svc.getRunFor(caller, runId); } catch (err) { return fail(c, err); }
     const have = lastEventVersion(c);
-    return sseOf(c, (send) => svc.watchRun(caller, runId, send, have));
+    return sseOf(c, (send) => svc.watchRun(caller, runId, send, have), `${caller.endpointId}:${caller.keyId}`);
   });
 
   app.post("/:id/runs/:runId/cancel", async (c) => {
@@ -175,7 +200,7 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
 
   app.post("/:id/runs/:runId/messages", async (c) => {
     try {
-      const body = await c.req.json().catch(() => ({})) as { message?: string };
+      const body = await smallJson(c) as { message?: string };
       return c.json(publicRun(await c.get("svc").message(c.get("caller"), c.req.param("runId"), body.message as string)));
     } catch (err) { return fail(c, err); }
   });
@@ -198,7 +223,7 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
     // resolve now so a bad user/session is a 400, not a broken stream
     try { svc.chatSessionOf(caller, q.user, q.session); } catch (err) { return fail(c, err); }
     const have = lastEventVersion(c);
-    return sseOf(c, (send) => svc.watchSession(caller, { user: q.user, session: q.session }, send, have));
+    return sseOf(c, (send) => svc.watchSession(caller, { user: q.user, session: q.session }, send, have), `${caller.endpointId}:${caller.keyId}`);
   });
 
   app.get("/:id/sessions", (c) => {
@@ -216,13 +241,13 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
 
   app.post("/:id/tokens", async (c) => {
     try {
-      const body = await c.req.json().catch(() => ({})) as { user?: string; session?: string; ttlSeconds?: number };
+      const body = await smallJson(c, 4096) as { user?: string; session?: string; ttlSeconds?: number };
       return c.json(await c.get("svc").mintToken(c.get("caller"), { user: body.user as string, ...(body.session !== undefined ? { session: body.session } : {}), ...(body.ttlSeconds !== undefined ? { ttlSeconds: body.ttlSeconds } : {}) }), 201);
     } catch (err) { return fail(c, err); }
   });
 
   app.delete("/:id/users/:user", async (c) => {
-    try { return c.json({ erased: true, ...(await c.get("svc").eraseUser(c.get("caller"), decodeURIComponent(c.req.param("user")))) }); } catch (err) { return fail(c, err); }
+    try { return c.json({ erased: true, ...(await c.get("svc").eraseUser(c.get("caller"), c.req.param("user"))) }); } catch (err) { return fail(c, err); }
   });
 
   return app;
@@ -256,7 +281,7 @@ const inputSchema = z.object({
   instructions: z.string().nullable(),
   inputSchema: any.nullable(),
   outputSchema: any.nullable(),
-  tools: z.array(z.string()).openapi({ description: "Turn mode: user-safe tools only (memory_*, http_fetch, search_*, web_search, web_fetch, mcp__<connector>__*)" }),
+  tools: z.array(z.string()).openapi({ description: "Turn mode: user-safe tools only (memory_get, memory_save, memory_append, memory_update, http_fetch (public internet only), search_web, search_find_similar, mcp__<connector>__<tool> or mcp__<connector>__*)" }),
   connectors: z.array(z.string()).nullable().openapi({ description: "Task mode: connectors the task may use (default none)" }),
   task: z.object({ provider: z.enum(["daytona", "e2b"]), effort: z.enum(["low", "medium", "high", "xhigh"]).optional(), timeoutMinutes: z.number().int() }).partial().nullable(),
   limits: limitsSchema,

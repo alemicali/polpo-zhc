@@ -23,6 +23,45 @@ import { toolFs, writeBytes } from "./tool-fs.js";
 const MAX_RESPONSE_BYTES = 30_000;
 const DEFAULT_TIMEOUT = 30_000;
 
+// ─── Tool: http_fetch (public internet only: an agent endpoint's user turn) ───
+
+/**
+ * http_fetch for a turn run for an app's user: same parameters, but only public addresses (checked
+ * on the connection itself and on every redirect), no proxies, nothing written to disk.
+ */
+export function createPublicHttpFetchTool(): AgentTool<typeof HttpFetchSchema> {
+  return {
+    name: "http_fetch",
+    label: "HTTP Fetch",
+    description: "Make an HTTP request to a public URL (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS) with optional headers and body. " +
+      "Returns status code, response headers and body (text up to 30,000 characters). Private and internal addresses are not reachable.",
+    parameters: HttpFetchSchema,
+    async execute(_id, params, signal) {
+      try {
+        const { publicFetch } = await import("./public-fetch.js");
+        const res = await publicFetch(params.url, {
+          method: params.method ?? "GET", ...(params.headers ? { headers: params.headers } : {}),
+          ...(params.body !== undefined ? { body: params.body } : {}),
+          timeoutMs: Math.min(Math.max(params.timeout ?? DEFAULT_TIMEOUT, 1000), 60_000),
+          ...(signal ? { signal } : {}), maxBytes: 2_000_000,
+        });
+        const contentType = String(res.headers["content-type"] ?? "");
+        const isText = /text|json|xml|javascript|html|css|svg/.test(contentType);
+        let body = isText ? res.body.toString("utf8") : `[Binary response: ${res.body.length} bytes, content-type: ${contentType}]`;
+        if (isText && body.length > MAX_RESPONSE_BYTES) body = body.slice(0, MAX_RESPONSE_BYTES) + `\n… [truncated: ${body.length} characters in all]`;
+        const keep = ["content-type", "content-length", "location", "cache-control", "x-ratelimit-remaining", "retry-after"];
+        const headers = Object.fromEntries(Object.entries(res.headers).filter(([k]) => keep.includes(k)));
+        return {
+          content: [{ type: "text", text: [`Status: ${res.status} ${res.statusText}`, `Headers: ${JSON.stringify(headers)}`, "", body].join("\n") }],
+          details: { status: res.status, url: res.url, ...(res.truncated ? { truncated: true } : {}) },
+        };
+      } catch (err: any) {
+        return { content: [{ type: "text", text: `Error: ${err?.message ?? String(err)}` }], details: { error: "fetch_failed" } };
+      }
+    },
+  };
+}
+
 // ─── Tool: http_fetch ───
 
 const HttpFetchSchema = Type.Object({

@@ -8,6 +8,10 @@ import type {
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
 import { PolpoApiError } from "./errors.js";
+import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
+import type {
+  AgentEndpoint, AgentEndpointInput, EndpointKeyView, EndpointRun, EndpointRunFilters, EndpointRunPage, EndpointRunRequest, EndpointSession, EndpointUserSummary,
+} from "./endpoint-types.js";
 import type {
   CloneMigrationResult, EngineConfigChange, EngineProfile, EngineResolution, EngineSelection, EnginesView, GatewayBudgetStatus, GatewayView, ModelGateway,
   ProfileSwitchResult, ProfileView, SaveGatewayResult, SaveProfileResult, SecretMigrationResult,
@@ -592,6 +596,11 @@ export class PolpoClient {
   }
 
   // ── Helpers ──────────────────────────────────────────────
+
+  /** The instance's base URL (the public endpoints live at `<base>/a/{id}`). */
+  getBaseUrl(): string {
+    return this.baseUrl;
+  }
 
   private apiUrl(path: string): string {
     return `${this.baseUrl}${this.apiPrefix}${path}`;
@@ -1964,6 +1973,101 @@ export class PolpoClient {
   inferTriggerSchema(o: { sample?: unknown; triggerId?: string; deliveryId?: string }): Promise<{ schema: Record<string, unknown> }> {
     if (o.triggerId) return this.post(`/triggers/${encodeURIComponent(o.triggerId)}/infer-schema`, o.deliveryId ? { deliveryId: o.deliveryId } : { sample: o.sample });
     return this.post("/triggers/infer-schema", { sample: o.sample });
+  }
+
+  // ── Agent endpoints (a public API per agent: /a/{id}; managed here at /endpoints) ──
+
+  getEndpoints(): Promise<AgentEndpoint[]> {
+    return this.get("/endpoints");
+  }
+
+  getEndpoint(id: string): Promise<AgentEndpoint> {
+    return this.get(`/endpoints/${encodeURIComponent(id)}`);
+  }
+
+  createEndpoint(input: AgentEndpointInput & { name: string; agent: string }): Promise<AgentEndpoint> {
+    return this.post("/endpoints", input);
+  }
+
+  /** Only the fields given change; null clears an optional one. */
+  updateEndpoint(id: string, input: AgentEndpointInput): Promise<AgentEndpoint> {
+    return this.patch(`/endpoints/${encodeURIComponent(id)}`, input);
+  }
+
+  /** The endpoint, its keys, runs and its users' conversations and memories. */
+  deleteEndpoint(id: string): Promise<{ deleted: boolean }> {
+    return this.del(`/endpoints/${encodeURIComponent(id)}`);
+  }
+
+  /** A key for one app: `secret` (pak_…) is returned this once. */
+  createEndpointKey(id: string, o: { name: string; dailyUsd?: number; monthlyUsd?: number }): Promise<{ key: EndpointKeyView; secret: string }> {
+    return this.post(`/endpoints/${encodeURIComponent(id)}/keys`, o);
+  }
+
+  /** Rename a key or change its budgets (null: no cap). */
+  updateEndpointKey(id: string, keyId: string, o: { name?: string; dailyUsd?: number | null; monthlyUsd?: number | null }): Promise<EndpointKeyView> {
+    return this.patch(`/endpoints/${encodeURIComponent(id)}/keys/${encodeURIComponent(keyId)}`, o);
+  }
+
+  /** A new secret (returned this once); the previous one works for overlapSeconds (0: stops now). */
+  rotateEndpointKey(id: string, keyId: string, overlapSeconds?: number): Promise<{ key: EndpointKeyView; secret: string }> {
+    return this.post(`/endpoints/${encodeURIComponent(id)}/keys/${encodeURIComponent(keyId)}/rotate`, overlapSeconds !== undefined ? { overlapSeconds } : {});
+  }
+
+  revokeEndpointKey(id: string, keyId: string): Promise<EndpointKeyView> {
+    return this.del(`/endpoints/${encodeURIComponent(id)}/keys/${encodeURIComponent(keyId)}`);
+  }
+
+  /** Every user token issued so far stops working (apps mint new ones with their key). */
+  revokeEndpointTokens(id: string): Promise<{ revoked: boolean }> {
+    return this.post(`/endpoints/${encodeURIComponent(id)}/revoke-tokens`);
+  }
+
+  /** Runs, newest first (every key's, test runs included). */
+  getEndpointRuns(id: string, filters: EndpointRunFilters = {}): Promise<EndpointRunPage> {
+    const q = new URLSearchParams();
+    if (filters.user) q.set("user", filters.user);
+    if (filters.session) q.set("session", filters.session);
+    if (filters.status) q.set("status", Array.isArray(filters.status) ? filters.status.join(",") : filters.status);
+    if (filters.limit) q.set("limit", String(filters.limit));
+    if (filters.cursor) q.set("cursor", filters.cursor);
+    const qs = q.toString();
+    return this.get(`/endpoints/${encodeURIComponent(id)}/runs${qs ? `?${qs}` : ""}`);
+  }
+
+  /** The whole run, with the failure's details (errorDetail) callers do not see. */
+  getEndpointRun(id: string, runId: string): Promise<EndpointRun> {
+    return this.get(`/endpoints/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`);
+  }
+
+  cancelEndpointRun(id: string, runId: string): Promise<EndpointRun> {
+    return this.post(`/endpoints/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/cancel`);
+  }
+
+  /** A run from the dashboard (no key, marked test): a turn is awaited up to the sync timeout. */
+  testEndpoint(id: string, req: EndpointRunRequest): Promise<EndpointRun> {
+    return this.post(`/endpoints/${encodeURIComponent(id)}/test`, req);
+  }
+
+  getEndpointUsers(id: string, o: { keyId?: string } = {}): Promise<EndpointUserSummary[]> {
+    return this.get(`/endpoints/${encodeURIComponent(id)}/users${o.keyId ? `?keyId=${encodeURIComponent(o.keyId)}` : ""}`);
+  }
+
+  getEndpointSessions(id: string, o: { user?: string } = {}): Promise<EndpointSession[]> {
+    return this.get(`/endpoints/${encodeURIComponent(id)}/sessions${o.user ? `?user=${encodeURIComponent(o.user)}` : ""}`);
+  }
+
+  /** Erase a user of an app (key): conversations, memory, runs, files, the tasks their runs started. */
+  eraseEndpointUser(id: string, user: string, keyId: string): Promise<{ runs: number; sessions: number }> {
+    return this.del(`/endpoints/${encodeURIComponent(id)}/users/${encodeURIComponent(user)}?keyId=${encodeURIComponent(keyId)}`);
+  }
+
+  /** Watch a run live (the owner's view, any key's run): snapshot, then patches until it ends. */
+  watchEndpointRun(id: string, runId: string, handlers: { onState: (state: LiveState<EndpointRun>) => void; onStatus?: (status: LiveConnectionStatus, error?: Error) => void }): LiveWatch {
+    return watchLive<EndpointRun>({
+      url: this.apiUrl(`/endpoints/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}/watch`),
+      headers: this.headers, fetch: this.fetchFn, credentials: "include", ...handlers,
+    });
   }
 
   // ── WhatsApp Business (Meta Cloud API) ─────────────────────
