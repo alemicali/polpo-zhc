@@ -13,7 +13,7 @@ function harness() {
   const ctx = {
     emitter,
     runStore: { getActiveRuns: async () => runs },
-    registry: { getState: async () => ({ processes: [] }), setState: async () => undefined },
+    registry: { getState: async () => ({ processes: [] }), setState: async () => undefined, getTask: async () => undefined },
     memoryStore: {
       get: async (scope?: string) => memory.get(scope ?? "shared") ?? "",
       append: async (line: string, scope?: string) => { memory.set(scope ?? "shared", `${memory.get(scope ?? "shared") ?? ""}\n${line}`); },
