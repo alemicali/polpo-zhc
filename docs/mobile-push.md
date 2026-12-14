@@ -198,7 +198,9 @@ The same on the other surfaces:
 - **Dashboard**: Configuration → Channels → the Mobile app channel's sheet, section *Native iOS
   (APNs)*: configured or missing settings, bundle ids, key id and team id, devices by environment,
   Live Activity tokens, the Expo app's devices, and **Send test** with the per-device answer.
-- **MCP**: `polpo_apns_status` (read) and `polpo_apns_test` (`polpo:messages`), text and structured.
+- **MCP**: `polpo_apns_status` (read) and `polpo_apns_test` (`polpo:messages`), text and structured;
+  the card `polpo_apns_show` (an MCP App in Claude, ChatGPT…) with the status, **Send a test push**
+  and Apple's answer per device (a test sent with `polpo_apns_test` renders in it too).
 - **Polpo in chat**: `channel_apns_status` and `channel_apns_test` (group `channels`).
 - **SDK**: `client.getApnsStatus()`, `testApns()`, `registerApnsToken()`, `unregisterApnsToken()`,
   `registerLiveActivityToken(req, "native" | "expo")`, `getExpoPushStatus()`; React `useApnsStatus()`.

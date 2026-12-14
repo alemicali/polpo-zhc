@@ -7,51 +7,18 @@
  *
  * In the channels toolset: the status needs polpo:read, a test push polpo:messages (as
  * polpo_channel_test). Devices register themselves from the app (POST /api/v1/apns/register-token).
+ * The card (polpo_apns_show, mobile-push-cards.ts) shows the same; a test push renders in it too.
  */
 import { z } from "zod";
+import { RESOURCE_URI_META_KEY } from "@modelcontextprotocol/ext-apps/server";
+import { apnsStatusText, apnsTestText, type ApnsStatusView, type ApnsTestReportView, type ExpoStatusView } from "../mcp-apns-card.js";
+import { APNS_CARD_URI } from "./mobile-push-cards.js";
 import { READ, apiError, apiGet, apiSend, dashboardLink, fail, ok, type McpDeps, type Register } from "./kit.js";
 
-/** GET /api/v1/apns/status. */
-export interface ApnsStatusView {
-  configured: boolean;
-  missing: string[];
-  bundleId: string;
-  expoBundleId: string;
-  keyId?: string;
-  teamId?: string;
-  tokens: number;
-  active: number;
-  environments: { sandbox: number; production: number };
-  liveActivities: { start: number; update: number; followedTasks: number };
-}
-
-/** POST /api/v1/apns/test. */
-export interface ApnsTestReportView {
-  sent: number;
-  failed: number;
-  removed: number;
-  results: Array<{ token: string; deviceId: string; environment: string; status: number; ok: boolean; reason?: string }>;
-}
-
-/** GET /api/v1/expo-push/status. */
-interface ExpoStatusView { tokens: number; active: number; expoSdkAvailable: boolean }
+export type { ApnsStatusView, ApnsTestReportView } from "../mcp-apns-card.js";
+export { apnsStatusText };
 
 const EVENT_NAME = /^[a-z][a-z-]*(?::[a-z][a-z-]*)+$/;
-
-/** The status in a few lines (shared with tests). */
-export function apnsStatusText(s: ApnsStatusView, expo?: ExpoStatusView): string {
-  const lines = [
-    s.configured
-      ? `APNs: configured (key ${s.keyId ?? "?"}, team ${s.teamId ?? "?"}); native app ${s.bundleId}, Expo app ${s.expoBundleId}.`
-      : `APNs: not configured, missing ${s.missing.join(", ") || "the key"}; native app ${s.bundleId}, Expo app ${s.expoBundleId}.`,
-    `Native iOS devices: ${s.active} active of ${s.tokens} (sandbox ${s.environments.sandbox}, production ${s.environments.production}).`,
-    `Live Activities: ${s.liveActivities.update} running activit${s.liveActivities.update === 1 ? "y" : "ies"} on ${s.liveActivities.followedTasks} task${s.liveActivities.followedTasks === 1 ? "" : "s"}, ${s.liveActivities.start} push-to-start token${s.liveActivities.start === 1 ? "" : "s"}.`,
-  ];
-  if (expo) lines.push(`Expo app devices: ${expo.active} active of ${expo.tokens}${expo.expoSdkAvailable ? "" : " (the Expo SDK is not installed on the server: they get nothing)"}.`);
-  if (!s.configured) lines.push("To turn APNs on, the server needs APNS_KEY_PATH (or APNS_KEY), APNS_KEY_ID and APNS_TEAM_ID in its environment (or settings.apns); see docs/mobile-push.md.");
-  else if (s.active === 0) lines.push("No native iOS device yet: sign in to this instance from the iOS app and allow notifications.");
-  return lines.join("\n");
-}
 
 const statusOutput = {
   configured: z.boolean(),
@@ -84,7 +51,7 @@ export function registerMobilePushTools(tool: Register, deps: McpDeps): void {
       + "(APNS_KEY_PATH / APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID — only whether they are set, never the key), the bundle ids (native app and Expo app), "
       + "key id and team id, the registered iOS devices by environment (sandbox for development builds, production for TestFlight / App Store), "
       + "the Live Activity tokens (running activities, tasks followed, push-to-start tokens) and the Expo app's devices. "
-      + "Send a test push with polpo_apns_test.",
+      + "Send a test push with polpo_apns_test; polpo_apns_show shows the same as a card.",
     inputSchema: {},
     outputSchema: statusOutput,
     annotations: READ,
@@ -122,6 +89,8 @@ export function registerMobilePushTools(tool: Register, deps: McpDeps): void {
     outputSchema: testOutput,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     scope: "polpo:messages",
+    // hosts with MCP Apps show the result in the APNs card: what Apple answered for each device, with the status
+    _meta: { ui: { resourceUri: APNS_CARD_URI }, [RESOURCE_URI_META_KEY]: APNS_CARD_URI },
   }, async ({ device, title, body, event, data }) => {
     const r = await apiSend(deps, "POST", "/apns/test", {
       ...(device ? { token: device } : {}), ...(title ? { title } : {}), ...(body ? { body } : {}), ...(event ? { event } : {}), ...(data ? { data } : {}),
@@ -132,13 +101,12 @@ export function registerMobilePushTools(tool: Register, deps: McpDeps): void {
       return apiError(r, "Sending the APNs test");
     }
     const d = r.data as ApnsTestReportView;
-    const lines = [`APNs test: ${d.sent} sent, ${d.failed} failed${d.removed ? `, ${d.removed} dead token${d.removed === 1 ? "" : "s"} removed` : ""}.`];
-    for (const x of d.results) lines.push(`- ${x.deviceId} (${x.environment}, ${x.token}): ${x.ok ? "delivered to APNs" : `${x.status}${x.reason ? ` ${x.reason}` : ""}`}`);
-    return ok(lines.join("\n"), {
+    const out = {
       sent: d.sent,
       failed: d.failed,
       removed: d.removed,
       results: d.results.map((x) => ({ token: x.token, device_id: x.deviceId, environment: x.environment, status: x.status, ok: x.ok, ...(x.reason ? { reason: x.reason } : {}) })),
-    });
+    };
+    return ok(apnsTestText(out), out);
   });
 }

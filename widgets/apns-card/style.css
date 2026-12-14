@@ -1,0 +1,7 @@
+/* The native iOS push card: on top of the cards' common look (agent-card/style.css); tokens only. */
+.danger-text { color: var(--w-danger); }
+.warning-text { color: var(--w-warning); }
+.section-title { font-size: var(--t-xs); font-weight: var(--w-medium); color: var(--fg2); margin-bottom: 4px; }
+.mono { font-family: var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+.results { display: flex; flex-direction: column; }
+.facts dd .chip-sm, .row-main .chip-sm { margin-inline-start: 6px; }

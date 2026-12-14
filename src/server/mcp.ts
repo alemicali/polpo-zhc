@@ -48,6 +48,7 @@ import { registerHarnessTools } from "./mcp-server/harnesses.js";
 import { registerSettingsTools } from "./mcp-server/settings.js";
 import { registerChannelSetupTools } from "./mcp-server/channel-setup.js";
 import { registerMobilePushTools } from "./mcp-server/mobile-push.js";
+import { registerMobilePushCards } from "./mcp-server/mobile-push-cards.js";
 import { registerSetupTools } from "./mcp-server/setup.js";
 import { registerTriggerTools } from "./mcp-server/triggers.js";
 import { registerTriggerCards } from "./mcp-server/trigger-cards.js";
@@ -134,6 +135,7 @@ const declareAll: Declare = (tool, app, deps) => {
   registerMcpServerTools(tool, deps);
   registerChannelTools(tool, deps);
   registerMobilePushTools(tool, deps);
+  registerMobilePushCards(app, deps);
   registerBrainTools(tool, deps);
   registerLearningTools(tool, deps);
   registerWatcherTools(tool, deps);

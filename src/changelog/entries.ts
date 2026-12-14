@@ -33,6 +33,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-14-apns-mcp-card",
+    date: "2026-12-14",
+    kind: "improved",
+    title: "Notifiche iOS native come scheda in Claude e ChatGPT",
+    summary: "Da Claude o ChatGPT vedi lo stato di APNs in una scheda, mandi una notifica di prova e leggi cosa ha risposto Apple per ogni iPhone.",
+    body: [
+      "- La scheda (polpo_apns_show) mostra se APNs è configurato o cosa manca, bundle id, key id e team id, gli iPhone registrati per ambiente (sviluppo e produzione), le Live Activity e i dispositivi dell'app Expo.",
+      "- \"Invia una notifica di prova\" la manda a tutti gli iPhone attivi e mostra la risposta di Apple dispositivo per dispositivo, con una spiegazione per gli errori più comuni; i token non più validi vengono tolti.",
+      "- Anche una prova chiesta al modello (polpo_apns_test) compare nella stessa scheda.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-14-apns-everywhere",
     date: "2026-12-14",
     kind: "improved",
