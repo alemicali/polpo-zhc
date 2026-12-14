@@ -1211,6 +1211,13 @@ export interface ChannelGatewayConfig {
   agentSessions?: Record<string, { sessionMode?: "per-peer" | "shared"; sessionIdleMinutes?: number }>;
   /** Dedicate the channel to one agent (no /agent switching). */
   agent?: string;
+  /**
+   * Answer through an agent endpoint (its id) instead of an agent: each person (a group: the group) is
+   * one of its users, with their own memory and conversation, the endpoint's tools and no vault.
+   */
+  endpoint?: string;
+  /** Endpoint in task mode: what the person reads while the task runs (its result follows). */
+  endpointAck?: string;
   /** Conversation pipe: deliver chat replies through another channel (e.g. in from a webhook, out on Telegram). */
   replyTo?: { channel: string; chatId?: string; echoInbound?: boolean };
   /** "mentions" (default) or "intent": also answer group messages a classifier judges are for this agent. */

@@ -47,6 +47,7 @@ vi.mock("@polpo-ai/react", () => ({
   useWaAccountEvents: () => ({ events: [], isLoading: false, error: null, refetch: vi.fn() }),
   useWaPhone: () => ({ webhook: undefined, isLoading: false, error: null, refetch: vi.fn(), setOverride: vi.fn(), action: vi.fn() }),
   useWaMedia: () => ({ url: undefined, isLoading: false, error: null }),
+  useEndpoints: () => ({ endpoints: [{ id: "leo-ab12", name: "Leo", agent: "leo", mode: "task" }], isLoading: false, error: null }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -277,16 +278,16 @@ describe("Channels section", () => {
   const REACHABLE: Record<string, string[]> = {
     // common: overview, test, remove, save
     "*": ["Overview", "Send test", "Remove", "Save changes", "Cancel", "Settings"],
-    ops: ["Setup", "Bot Token", "Verify token", "Chat ID", "Routing", "DM Policy", "Idle Timeout", "Dedicated agent", "Replies go to", "Conversation", "Allow From", "Bot", "Menu", "Groups"],
+    ops: ["Setup", "Bot Token", "Verify token", "Chat ID", "Routing", "DM Policy", "Idle Timeout", "Answered by", "Replies go to", "Conversation", "Allow From", "Bot", "Menu", "Groups"],
     team: ["Setup", "WhatsApp profile", "Profile Directory", "Connect WhatsApp", "Logout", "Refresh", "Notification Chat ID", "Routing", "DM Policy", "Allow From", "Replies go to"],
     shop: ["Setup", "Phone number ID", "WhatsApp Business Account ID", "Who writes to it", "Graph API version", "Operators", "Business-initiated a day", "Keep messages (days)",
       "Template categories agents may send", "Templates from agents and Polpo", "Notifications outside 24 h", "Meta Cloud API", "Access token", "App secret", "Verify token",
-      "Generate", "Test", "Callback URL", "Expose it (Tailscale Funnel)", "Events", "Routing", "Agent that answers customers (required)", "DM Policy", "Allow From",
+      "Generate", "Test", "Callback URL", "Expose it (Tailscale Funnel)", "Events", "Routing", "Who answers customers (required)", "DM Policy", "Allow From",
       "Read receipts", "Typing indicator", "Download inbound media", "Largest file kept (MB)", "Catalog ID", "Meta app ID", "Payments in WhatsApp", "Marketing Messages API",
       "Shared Meta app", "WhatsApp Business account", "Templates", "Profile", "Phone number", "Analytics", "Account updates", "Blocked", "New template"],
     eng: ["Setup", "Channel ID", "Webhook URL", "API Key", "Slack app", "Routing"],
     mail: ["Setup", "Provider", "API Key", "From Address", "Recipients"],
-    hook: ["Setup", "Notification URL", "Headers", "Routing", "Endpoint", "Secret", "New", "iOS Shortcuts", "Dedicated agent", "Replies go to", "DM Policy"],
+    hook: ["Setup", "Notification URL", "Headers", "Routing", "Endpoint", "Secret", "New", "iOS Shortcuts", "Answered by", "Replies go to", "DM Policy"],
     browser: ["Setup", "VAPID Subject", "TTL Seconds", "Urgency", "This browser", "Enable"],
     speaker: ["set up in polpo.json"],
   };
@@ -385,7 +386,7 @@ describe("Channels: Slack, parity controls and cleanup", () => {
 
     const routing = sheet()!.querySelector('[data-testid="section-routing"]')!;
     expect(routing.textContent).toContain("In Slack channels");
-    expect(routing.textContent).toContain("Dedicated agent");
+    expect(routing.textContent).toContain("Answered by");
     await pick(routing.querySelector('[aria-label="In Slack channels"]'), /Every message/);
     await pick(routing.querySelector('[aria-label="Group replies"]'), /intent/);
     const threshold = routing.querySelector<HTMLInputElement>('input[aria-label="Intent threshold"]')!;
@@ -408,6 +409,19 @@ describe("Channels: Slack, parity controls and cleanup", () => {
     await pick(routing.querySelector('[aria-label="Commands"]'), /Nobody/);
     await click(byText("Save changes", sheet()!));
     expect(actions.at(-1)!.body).toMatchObject({ gateway: { groupReplies: "intent", commands: "none" } });
+  });
+
+  it("answers a channel through an agent endpoint: each person a user, with the task acknowledgement", async () => {
+    await render("/config?section=channels&channel=ops");
+    const routing = () => sheet()!.querySelector('[data-testid="section-routing"]')!;
+    expect(routing().querySelector('input[placeholder^="On it"]')).toBeNull();
+    await pick(routing().querySelector('[aria-label="Answered by"]'), /Endpoint · Leo/);
+    const ack = routing().querySelector('input[placeholder^="On it"]') as HTMLInputElement;
+    expect(ack).toBeTruthy();
+    expect(routing().textContent).toContain("each person who writes is one of its users");
+    await click(byText("Save changes", sheet()!));
+    expect(actions.at(-1)!.body).toMatchObject({ gateway: { endpoint: "leo-ab12" } });
+    expect((actions.at(-1)!.body as { gateway: Record<string, unknown> }).gateway.agent).toBeUndefined();
   });
 
   it("records a WhatsApp Business contact's opt-out and erases a contact after confirming", async () => {

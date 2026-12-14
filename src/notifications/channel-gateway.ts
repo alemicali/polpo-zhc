@@ -33,6 +33,7 @@ import { effectiveOrchestratorModel } from "../llm/orchestrator-model.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { nanoid } from "nanoid";
+import { createHash } from "node:crypto";
 import { EMPTY_REPLY_NUDGE, STEP_LIMIT_NUDGE, sessionLeases } from "@polpo-ai/server";
 import type { Orchestrator } from "../core/orchestrator.js";
 import type { PeerStore } from "../core/peer-store.js";
@@ -227,6 +228,32 @@ export interface ChannelChatRequest {
 /** A file the turn produced for the user (e.g. via open_file), already resolved and checked by the host. */
 export interface ChannelOutboundFile { path: string; filename: string }
 
+/**
+ * A channel answered by an agent endpoint (gateway.endpoint): each person, or group, is one of the
+ * endpoint's users. Provided by the server host (the endpoint service).
+ */
+export interface ChannelEndpointRunner {
+  /**
+   * One message as a run of the endpoint, for the channel's own caller. `onStarted` is called once
+   * the run is accepted, with its mode: a task run is acknowledged then, its result comes later.
+   */
+  run(request: {
+    endpoint: string; channel: string; user: string; session: string; message: string;
+    media?: ChannelContentPart[];
+    onStarted?: (mode: "turn" | "task") => void;
+  }): Promise<ChannelEndpointResult>;
+  /** Erase a user: conversations, memory, runs and files (a person's "delete my data"). */
+  erase(request: { endpoint: string; channel: string; user: string }): Promise<void>;
+  /** Who customers talk to (the endpoint's agent), for the channel's own messages. */
+  label(endpoint: string): string | undefined;
+}
+
+/** An endpoint's answer on a channel; `steered`: the message joined a task already working for them. */
+export interface ChannelEndpointResult { text: string; files?: ChannelOutboundFile[]; failed?: string; steered?: boolean }
+
+/** A person's own words for "delete my data" on a channel answered by an endpoint. */
+const ERASE_REQUEST = /^\/?(?:cancella i miei dati|elimina i miei dati|delete my data|forget me|forget)\s*[.!]?$/i;
+
 /** Runs one chat turn and returns the reply. The host persists both messages. */
 export type ChannelChatRunner = (request: ChannelChatRequest) => Promise<{ text: string; files?: ChannelOutboundFile[] }>;
 
@@ -325,6 +352,7 @@ export class ChannelGateway {
   private recentMessageIds = new Set<string>(); // dedup guard for duplicate polls
   private onTyping?: (chatId: string, target?: ChannelSendTarget) => Promise<void>;
   private onPartialResponse?: (chatId: string, text: string, target?: ChannelSendTarget) => Promise<void>;
+  private onLateReply?: (chatId: string, reply: GatewayReply, target?: ChannelSendTarget) => Promise<void>;
   private groupContext = new Map<string, GroupLine[]>(); // group conversation → recent unaddressed messages
   private invites = new Map<string, ChannelInvite>(); // token → invite (in-memory, short-lived)
   private pendingSuggestion = new Map<string, SuggestionCommand>(); // chatId → suggestion awaiting its placeholder
@@ -447,6 +475,11 @@ export class ChannelGateway {
     return msg.replyTo ?? this.gatewayConfig.replyTo;
   }
 
+  /** Set how a reply that comes later (an endpoint's task result) is sent; default: its text as a partial. */
+  setLateReplyHandler(handler: (chatId: string, reply: GatewayReply, target?: ChannelSendTarget) => Promise<void>): void {
+    this.onLateReply = handler;
+  }
+
   /** Set a callback to send partial responses as separate messages (e.g. Telegram messages). */
   setPartialResponseHandler(handler: (chatId: string, text: string, target?: ChannelSendTarget) => Promise<void>): void {
     this.onPartialResponse = handler;
@@ -521,7 +554,7 @@ export class ChannelGateway {
     }
 
     // Customers only ever talk with the channel's agent, never with the orchestrator.
-    if (this.customerMode && !this.gatewayConfig.agent) {
+    if (this.customerMode && !this.gatewayConfig.agent && !this.gatewayConfig.endpoint) {
       this.log("warn", `${msg.channel}: a customer message was not answered: the channel has no gateway.agent`);
       return undefined;
     }
@@ -610,6 +643,8 @@ export class ChannelGateway {
     if (this.gatewayConfig.groupReplies !== "intent") return undefined;
     const groupId = conversation.replace(/:topic:.*$/, "");
     if (!await this.peerStore.isAllowed(groupId, this.gatewayConfig)) return undefined;
+    // an endpoint answers its users when asked, never unprompted
+    if (this.gatewayConfig.endpoint) return undefined;
     const name = this.gatewayConfig.agent;
     if (!name) {
       return {
@@ -694,7 +729,15 @@ export class ChannelGateway {
   }
 
   private interlocutorName(): string {
-    return this.gatewayConfig.agent ?? this.polpoName();
+    return this.dedicatedTo() ?? this.polpoName();
+  }
+
+  /** The one interlocutor of a dedicated channel: its agent, or the agent behind its endpoint. */
+  private dedicatedTo(): string | undefined {
+    if (this.gatewayConfig.agent) return this.gatewayConfig.agent;
+    const endpoint = this.gatewayConfig.endpoint;
+    if (!endpoint) return undefined;
+    return this.orchestrator.getChannelEndpointRunner?.()?.label(endpoint) ?? "the assistant";
   }
 
   /**
@@ -731,7 +774,7 @@ export class ChannelGateway {
       this.gatewayConfig.groupReplies === "intent"
         ? "Mention me or reply to one of my messages and I'll answer; I also join in when a message is for me, and read the rest as context."
         : "Mention me or reply to one of my messages and I'll answer; I read the rest of the conversation as context.",
-      this.gatewayConfig.agent ? "" : "/agent picks who answers in this group, /polpo goes back to the orchestrator.",
+      this.dedicatedTo() ? "" : "/agent picks who answers in this group, /polpo goes back to the orchestrator.",
       "/new starts a fresh conversation, /disable turns me off here.",
     ].filter(Boolean).join("\n");
   }
@@ -1022,7 +1065,7 @@ export class ChannelGateway {
     invite.displayName = msg.displayName;
     this.log("info", `Invite redeemed by ${peerId}`);
 
-    const dedicated = this.gatewayConfig.agent;
+    const dedicated = this.dedicatedTo();
     return dedicated
       ? `Connected${msg.displayName ? `, ${msg.displayName}` : ""}! You can now talk to ${dedicated} here.`
       : `Connected${msg.displayName ? `, ${msg.displayName}` : ""}! You can now talk to ${this.polpoName()} here.\n\nSend /help to see the commands, or /agent NAME to talk to a specific agent.`;
@@ -1119,13 +1162,13 @@ export class ChannelGateway {
       const commands = (await this.groupMenuCommands()).map(c => `/${c.command} — ${c.description}`);
       return { text: `Mention me or reply to my messages to talk to ${this.interlocutorName()} here; I read the rest of the conversation as context.\n\n${commands.join("\n")}` };
     }
-    if (this.gatewayConfig.agent) {
+    if (this.dedicatedTo()) {
       const suggestions = await this.agentSuggestions();
       const lines = [
         ...suggestions.map(s => `/${s.command} — ${s.title}`),
         `/new — ${COMMANDS["/new"]}`,
       ];
-      return { text: `You are talking to ${this.gatewayConfig.agent}. Write freely, or use:\n\n${lines.join("\n")}` };
+      return { text: `You are talking to ${this.dedicatedTo()}. Write freely, or use:\n\n${lines.join("\n")}` };
     }
     const lines = Object.entries(COMMANDS)
       .filter(([cmd]) => cmd !== "/enable" && cmd !== "/disable")
@@ -1259,6 +1302,11 @@ export class ChannelGateway {
   }
 
   private async cmdNewSession(conversation: string, inGroup = false): Promise<CommandResult> {
+    if (this.gatewayConfig.endpoint) {
+      await this.peerStore.setSessionId(await this.endpointSessionKey(conversation), `c${Date.now().toString(36)}`);
+      this.groupContext.delete(conversation);
+      return { text: `Session reset. ${inGroup ? "The next message here" : "Your next message"} starts a new conversation with ${this.interlocutorName()}.` };
+    }
     const agent = await this.getActiveAgent(conversation);
     const key = await this.sessionKey(conversation, agent);
     await this.peerStore.clearSession(key);
@@ -1290,11 +1338,11 @@ export class ChannelGateway {
   }
 
   private dedicatedMessage(): CommandResult {
-    return { text: `This bot is dedicated to ${this.gatewayConfig.agent}. Use the main bot to talk to ${this.polpoName()} or other agents.` };
+    return { text: `This bot is dedicated to ${this.dedicatedTo()}. Use the main bot to talk to ${this.polpoName()} or other agents.` };
   }
 
   private async cmdAgent(args: string[], conversation: string, inGroup = false): Promise<CommandResult> {
-    if (this.gatewayConfig.agent) return this.dedicatedMessage();
+    if (this.dedicatedTo()) return this.dedicatedMessage();
     const agents = await this.orchestrator.getAgents();
     if (args.length === 0) {
       const current = await this.getActiveAgent(conversation);
@@ -1325,7 +1373,7 @@ export class ChannelGateway {
   }
 
   private async cmdPolpo(conversation: string): Promise<CommandResult> {
-    if (this.gatewayConfig.agent) return this.dedicatedMessage();
+    if (this.dedicatedTo()) return this.dedicatedMessage();
     await this.peerStore.clearSession(await this.activeAgentKey(conversation));
     return { text: `Now talking to ${this.polpoName()} (orchestrator).` };
   }
@@ -1346,7 +1394,7 @@ export class ChannelGateway {
 
   /** Commands for the channel menu; a dedicated bot shows its agent's suggestions. */
   async menuCommands(): Promise<MenuCommand[]> {
-    const pick = this.gatewayConfig.agent
+    const pick = this.dedicatedTo()
       ? ["/new", "/help"]
       : ["/agent", "/polpo", "/new", "/status", "/tasks", "/missions", "/agents", "/approve", "/help"];
     const suggestions = (await this.agentSuggestions()).map(s => ({ command: s.command, description: s.title.slice(0, 256) }));
@@ -1355,7 +1403,7 @@ export class ChannelGateway {
 
   /** Commands for the menu inside groups. */
   async groupMenuCommands(): Promise<MenuCommand[]> {
-    const pick = this.gatewayConfig.agent
+    const pick = this.dedicatedTo()
       ? ["/new", "/help", "/enable", "/disable"]
       : ["/agent", "/polpo", "/new", "/status", "/help", "/enable", "/disable"];
     const suggestions = (await this.agentSuggestions()).map(s => ({ command: s.command, description: s.title.slice(0, 256) }));
@@ -1486,6 +1534,8 @@ export class ChannelGateway {
   private async runChat(msg: InboundMessage, conversation: string): Promise<string | GatewayReply | undefined> {
     /** Session lease held by this gateway's own loop (one turn per session, like every turn). */
     let leased: { sessionId: string; owner: string } | undefined;
+    // An endpoint answers: the person (or group) is one of its users, in the user's own context.
+    if (this.gatewayConfig.endpoint) return this.handleEndpointChat(msg, conversation, this.gatewayConfig.endpoint);
     try {
       const agent = await this.getActiveAgent(conversation);
       const attachments = msg.attachments ?? [];
@@ -1753,6 +1803,91 @@ export class ChannelGateway {
     }
     if (lines.length === 0) return { text, attachments };
     return { text: [...lines, text.trim()].filter(Boolean).join("\n"), attachments: kept };
+  }
+
+  // ── Channels answered by an agent endpoint ──
+
+  /** The endpoint user of a conversation: "<channel>:<id>" of the person (linked identities: one), or of the group. */
+  private async endpointUser(msg: InboundMessage, conversation: string): Promise<string> {
+    const id = msg.group ? conversation : await this.peerStore.resolveCanonicalId(conversation);
+    if (/^[A-Za-z0-9._:@+-]{1,200}$/.test(id)) return id;
+    // ids an endpoint does not take (webhooks name their senders freely): a stable digest
+    return `${msg.channel}:h${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+  }
+
+  private async endpointSessionKey(conversation: string): Promise<string> {
+    return `${await this.peerStore.resolveCanonicalId(conversation)}#endpoint:${this.gatewayConfig.endpoint}`;
+  }
+
+  /**
+   * One message to the channel's endpoint, as its user: their own memory and conversation, the
+   * endpoint's tools, no vault. A turn answers now; a task is acknowledged and its result (text
+   * and files) follows in the chat when it ends.
+   */
+  private async handleEndpointChat(msg: InboundMessage, conversation: string, endpoint: string): Promise<string | GatewayReply | undefined> {
+    const runner = this.orchestrator.getChannelEndpointRunner?.();
+    const channel = this.key;
+    if (!runner || !channel) {
+      this.log("warn", `${msg.channel}: the message was not answered: the endpoint "${endpoint}" is not available on this instance`);
+      return this.customerMode ? "" : "This channel answers through an agent endpoint that is not available on this instance.";
+    }
+    const user = await this.endpointUser(msg, conversation);
+
+    // "delete my data": the person's conversations, memory, runs and files with this endpoint
+    if (ERASE_REQUEST.test(msg.text.trim()) && !(msg.attachments?.length)) {
+      if (msg.group) return "Data is erased person by person: write this to me in a private chat.";
+      const italian = /cancella|elimina/i.test(msg.text);
+      try {
+        await runner.erase({ endpoint, channel, user });
+        await this.peerStore.clearSession(await this.endpointSessionKey(conversation));
+        return italian
+          ? "Fatto: ho cancellato le nostre conversazioni e quello che ricordavo di te. Se mi riscrivi, ricominciamo da zero."
+          : "Done: our conversations and what I remembered about you are erased. If you write again, we start from scratch.";
+      } catch (err) {
+        this.log("warn", `${msg.channel}: erasing ${user} on endpoint ${endpoint} failed: ${err instanceof Error ? err.message : String(err)}`);
+        return italian ? "Non sono riuscito a cancellare i tuoi dati ora: riprova tra poco." : "I could not erase your data right now: please try again shortly.";
+      }
+    }
+
+    const tooLarge = (msg.attachments ?? []).find(a => a.data.length > MAX_ATTACHMENT_BYTES);
+    if (tooLarge) return `${tooLarge.filename} is too large: attachments can be up to 15 MB.`;
+    // voice notes are heard on arrival (the instance's speech key, never an agent's vault)
+    const heard = await this.transcribeTurnAudio(msg.text, msg.attachments ?? [], undefined);
+    const attachments = heard.attachments.slice(0, 5);
+    const parts = attachments.length > 0 ? attachmentContent(heard.text, attachments) : [];
+    const message = (parts[0]?.type === "text" ? parts[0].text : heard.text).trim();
+    const media = parts.filter(p => p.type !== "text");
+    if (!message && media.length === 0) return undefined;
+    const session = (await this.peerStore.getSessionId(await this.endpointSessionKey(conversation))) ?? "default";
+
+    if (this.onTyping) await this.onTyping(msg.chatId, this.sendTarget(msg)).catch(() => undefined);
+    let accepted!: (mode: "turn" | "task") => void;
+    const started = new Promise<"turn" | "task">(r => { accepted = r; });
+    const result = runner.run({ endpoint, channel, user, session, message, ...(media.length ? { media } : {}), onStarted: mode => accepted(mode) });
+    const failed = (err: unknown): string => {
+      this.log("warn", `${msg.channel}: endpoint ${endpoint} did not answer ${user}: ${err instanceof Error ? err.message : String(err)}`);
+      return this.customerMode ? "" : `The assistant could not answer: ${err instanceof Error ? err.message : String(err)}`;
+    };
+    const asReply = (r: ChannelEndpointResult): string | GatewayReply => {
+      if (r.steered) return "Got it: I'm adding this to what I'm working on for you.";
+      if (r.failed && !r.text.trim()) return failed(r.failed);
+      const text = r.text.length > MAX_REPLY_CHARS ? r.text.slice(0, MAX_REPLY_CHARS - 10) + "\n\n... (truncated)" : r.text;
+      return r.files?.length ? { text, files: r.files } : text;
+    };
+
+    const first = await Promise.race([started, result.then(() => "done" as const, () => "done" as const)]);
+    if (first !== "task") {
+      try { return asReply(await result); } catch (err) { return failed(err); }
+    }
+    // A task: acknowledged now, the result follows in this chat (the channel handler is free meanwhile).
+    const target = this.sendTarget(msg);
+    void result.then(asReply, failed).then(async (reply) => {
+      const out: GatewayReply = typeof reply === "string" ? { text: reply } : reply;
+      if (!out.text.trim() && !out.files?.length) return;
+      if (this.onLateReply) await this.onLateReply(msg.chatId, out, target);
+      else if (this.onPartialResponse) await this.onPartialResponse(msg.chatId, [out.text, ...(out.files ?? []).map(f => `[${f.filename}]`)].filter(Boolean).join("\n"), target);
+    }).catch(err => this.log("warn", `${msg.channel}: the result for ${user} was not delivered: ${err instanceof Error ? err.message : String(err)}`));
+    return this.gatewayConfig.endpointAck ?? "On it: I'll send you the result here as soon as it's ready.";
   }
 
   /**

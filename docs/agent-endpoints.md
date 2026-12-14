@@ -129,6 +129,18 @@ A watch is Server-Sent Events: first `event: snapshot` with the whole state, the
 
 `DELETE /a/{id}/users/{user}` (server key: its own users) or the dashboard / admin API (any): cancels the user's running runs, deletes their conversations, memory, runs, files and the tasks their runs started.
 
+## Channels answered by an endpoint
+
+A messaging channel (WhatsApp Business, Telegram, Slack, a webhook, WhatsApp) can answer through an endpoint instead of an agent: set `gateway.endpoint` to the endpoint's id (Settings → Channels → Routing → "Answered by", MCP `polpo_channel_route_set { endpoint }`, `PUT /api/v1/config/channels/{name}`). `gateway.agent` and `gateway.endpoint` are exclusive: setting one removes the other.
+
+- **Each person is a user.** The endpoint user is `<channel type>:<id>` of the person (`whatsapp-business:393331234567`, `telegram:12345`; identities linked with `polpo_peer_link` are one user). In a group the group (and topic) is the user: its memory belongs to the group, not to the people in it. Every user has their own memory and conversation, only the endpoint's tools and no vault: the same context as the public API.
+- **The channel is the caller.** At its first message the channel gets a key of its own on the endpoint (`channel: "<name>"`, no secret, never valid as a bearer). Budgets, rate limits, usage and runs count per channel as per app; revoking that key keeps the channel out. The dashboard and `polpo_endpoint_get` show it as "channel <name>".
+- **Turn mode**: the reply comes in the chat. Photos and files go to the turn with the message (as an app's images would); voice notes are transcribed on arrival.
+- **Task mode**: the person reads `gateway.endpointAck` (default: "On it: I'll send you the result here as soon as it's ready."), then the result and its files arrive in the chat when the task ends (Telegram, WhatsApp Business, Slack; elsewhere the text only; a webhook answers in its HTTP response, so use turn mode there). A message while the task works joins it. Attachments do not reach tasks.
+- **"cancella i miei dati"** (or "elimina i miei dati", "delete my data", "forget me", `/forget`) in a private chat erases that person: conversations, memory, runs and files.
+- `/new` starts a new conversation (a new session of the same user: their memory stays).
+- **Stay with the channel**: who may write (`dmPolicy`, `allowFrom`, pairing), commands, operator takeover, WhatsApp's 24-hour window and templates. A channel answered by an endpoint is dedicated: no `/agent` or `/polpo`, no joining group conversations by intent.
+
 ## Admin API
 
 `/api/v1/endpoints` (the instance's auth): list, create, get, change, delete; keys (create → secret once, change name/budgets, rotate, revoke); revoke all user tokens; runs (list, get with `errorDetail`, watch, cancel); `POST /{id}/test` (a run from the dashboard, marked `test`, outside any key's budget); users, conversations, erase a user. Events on the instance bus: `endpoint:changed`, `endpoint:run`. The same is available as MCP tools (`polpo_endpoint_*`), Polpo's chat tools and the dashboard page **Endpoints**.

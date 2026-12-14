@@ -1615,6 +1615,50 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     return interpretChannelCompletion(payload?.choices?.[0], [o.getAgentWorkDir()]);
   });
 
+  // Channels answered by an agent endpoint (gateway.endpoint): each person is one of its users, as
+  // through the public API, with the channel as the caller (its own key, budgets and limits).
+  o?.setChannelEndpointRunner({
+    async run({ endpoint, channel, user, session, message, media, onStarted }) {
+      const svc = endpointService();
+      if (!svc) throw new Error("agent endpoints are not available yet (the instance is starting)");
+      const { run, caller, steered } = await svc.channelMessage(endpoint, channel, {
+        user, session, message, ...(media?.length ? { media: media as never } : {}),
+      }, onStarted);
+      if (steered) return { text: "", steered: true };
+      // a task's files: saved where the channel sends them from, kept an hour
+      const files: Array<{ path: string; filename: string }> = [];
+      if (run.files.length && run.taskId) {
+        const { mkdir, writeFile, rm } = await import("node:fs/promises");
+        const { tmpdir } = await import("node:os");
+        const dir = joinPath(tmpdir(), "polpo-endpoint-files", run.id);
+        await mkdir(dir, { recursive: true });
+        for (const f of run.files.slice(0, 10)) {
+          try {
+            const res = await svc.runFile(caller, run.id, f.id);
+            if (!res.ok) continue;
+            const filename = basename(f.name).replace(/[^\w.@+-]/g, "_").slice(0, 120) || f.id;
+            const path = joinPath(dir, filename);
+            await writeFile(path, Buffer.from(await res.arrayBuffer()));
+            files.push({ path, filename });
+          } catch { /* a file that cannot be read is left out */ }
+        }
+        setTimeout(() => { void rm(dir, { recursive: true, force: true }).catch(() => undefined); }, 3600_000).unref?.();
+      }
+      const failed = run.status === "failed" || run.status === "cancelled" ? (run.error ?? run.status)
+        : run.status === "completed" ? undefined : "the run did not end in time";
+      return { text: run.text, ...(files.length ? { files } : {}), ...(failed ? { failed } : {}) };
+    },
+    async erase({ endpoint, channel, user }) {
+      const svc = endpointService();
+      if (!svc) throw new Error("agent endpoints are not available yet (the instance is starting)");
+      const { caller } = svc.channelCaller(endpoint, channel);
+      await svc.eraseUser(caller, user);
+    },
+    label(endpoint) {
+      return endpointService()?.get(endpoint)?.agent;
+    },
+  });
+
   // /compact from a messaging channel: the same completion route, asked to compact instead of answering
   o?.setChannelCompactRunner(async ({ agent, sessionId, messages, focus }) => {
     const headers: Record<string, string> = {

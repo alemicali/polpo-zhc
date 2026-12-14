@@ -59,8 +59,8 @@ function ChannelRow({ name, ch, live, onManage }: { name: string; ch: Notificati
           {channelSupportsInbound(ch.type, ch) && (
             <Badge variant="outline" className="text-micro font-normal text-muted-foreground">Inbound {gateway?.enableInbound ? "on" : "off"}</Badge>
           )}
-          {gateway?.enableInbound && gateway.agent && (
-            <Badge variant="outline" className="gap-1 text-micro font-normal text-muted-foreground"><ArrowRightLeft className="h-2.5 w-2.5" /> {gateway.agent}</Badge>
+          {gateway?.enableInbound && (gateway.agent || gateway.endpoint) && (
+            <Badge variant="outline" className="gap-1 text-micro font-normal text-muted-foreground"><ArrowRightLeft className="h-2.5 w-2.5" /> {gateway.endpoint ? `endpoint ${gateway.endpoint}` : gateway.agent}</Badge>
           )}
           {live.lastEventAt && <span className="text-micro text-muted-foreground" title={new Date(live.lastEventAt).toLocaleString()}>Last activity {timeAgo(live.lastEventAt)}</span>}
         </span>

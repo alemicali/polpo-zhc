@@ -63,6 +63,8 @@ export interface EndpointKeyView {
   createdBy?: string;
   lastUsedAt?: string;
   revokedAt?: string;
+  /** A messaging channel answered by the endpoint (its own key, no secret): its people are users. */
+  channel?: string;
 }
 
 export interface EndpointTaskOptions {

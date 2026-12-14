@@ -32,6 +32,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-14-channel-endpoint",
+    date: "2026-12-14",
+    kind: "new",
+    title: "Un canale può rispondere con un endpoint: ogni persona ha il suo agente",
+    summary: "WhatsApp Business, Telegram o Slack possono passare i messaggi a un endpoint: ogni cliente parla con l'agente nel proprio contesto, con memoria e conversazione sue.",
+    body: [
+      "- Nelle impostazioni del canale, in \"Answered by\", oltre agli agenti ci sono gli endpoint.",
+      "- Ogni persona (in un gruppo, il gruppo) è un utente dell'endpoint: la sua memoria, la sua conversazione, solo gli strumenti dell'endpoint, niente cassaforte.",
+      "- Il canale ha una sua chiave sull'endpoint: budget e limiti contano per canale.",
+      "- In modalità task la persona riceve un \"ci lavoro\", poi il risultato e i file arrivano in chat.",
+      "- Scrivendo \"cancella i miei dati\" una persona cancella tutto quello che l'endpoint sa di lei.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-14-endpoint-task-mode",
     date: "2026-12-14",
     kind: "new",

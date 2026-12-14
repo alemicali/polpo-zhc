@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Bell, Copy, Link2, Loader2, LogIn, Monitor, RefreshCw, ToggleRight, Trash2, X } from "lucide-react";
-import { usePeers, useSlackStatus, type NotificationChannelConfig, type NotificationChannelType } from "@polpo-ai/react";
+import { useEndpoints, usePeers, useSlackStatus, type NotificationChannelConfig, type NotificationChannelType } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -160,7 +160,7 @@ export function ChannelFacts({ name, ch }: { name: string; ch: NotificationChann
       <Fact label="Type" value={channelLabel(ch.type)} />
       <Fact label="Notifications" value="on (rules choose what is sent)" />
       <Fact label="Inbound" value={inbound ? "on" : "off"} />
-      {inbound && <Fact label="Answered by" value={gateway?.agent ?? `${getOrchestratorName()} · /agent to switch`} />}
+      {inbound && <Fact label="Answered by" value={gateway?.endpoint ? `endpoint ${gateway.endpoint} · each person a user` : gateway?.agent ?? `${getOrchestratorName()} · /agent to switch`} />}
       {inbound && <Fact label="DM policy" value={gateway?.dmPolicy ?? "pairing"} />}
       {inbound && gateway?.replyTo && <Fact label="Replies" value={`→ ${gateway.replyTo.channel}`} mono />}
       {inbound && <Fact label="Conversation" value={describeSession(gateway?.sessionMode, gateway?.sessionIdleMinutes)} />}
@@ -181,7 +181,7 @@ export function ChannelFacts({ name, ch }: { name: string; ch: NotificationChann
         <>
           <Fact label="Number ID" value={ch.phoneNumberId || "—"} mono />
           <Fact label="Account" value={ch.wabaId || "—"} mono />
-          <Fact label="Talks to" value={(ch.business?.audience ?? "customers") === "customers" ? `customers → ${gateway?.agent ?? "—"}` : "operators"} />
+          <Fact label="Talks to" value={(ch.business?.audience ?? "customers") === "customers" ? `customers → ${gateway?.endpoint ? `endpoint ${gateway.endpoint}` : gateway?.agent ?? "—"}` : "operators"} />
           <Fact label="Templates" value={`${(ch.business?.allowedCategories ?? ["UTILITY"]).join(", ").toLowerCase()} · ${ch.business?.approveTemplates === false ? "sent at once" : "need approval"}`} />
           <Fact label="Daily cap" value={String(ch.business?.limits?.businessInitiatedPerDay ?? 50)} />
           <Fact label="Retention" value={`${ch.business?.retentionDays ?? 90} days`} />
@@ -798,7 +798,9 @@ export function InboundGatewayForm({ config, onChange, channelName, otherChannel
 }) {
   const product = productName(useInstanceBranding());
   const agentNames = useAgentNames(api);
+  const { endpoints } = useEndpoints();
   const gateway = config.gateway ?? {};
+  const answeredEndpoint = gateway.endpoint ? endpoints.find((e) => e.id === gateway.endpoint) : undefined;
   const enabled = gateway.enableInbound === true;
   const isWebhook = config.type === "webhook";
   const isWaBusiness = config.type === "whatsapp-business";
@@ -869,22 +871,42 @@ export function InboundGatewayForm({ config, onChange, channelName, otherChannel
             </Field>
           </div>
           {(config.type === "telegram" || isWebhook || isWaBusiness || isSlack) && (
-            <Field label={forCustomers ? "Agent that answers customers (required)" : "Dedicated agent"} hint={forCustomers
-              ? "Customers talk only with this agent, never with Polpo, and cannot use commands. Give it few tools: what customers write is untrusted."
+            <Field label={forCustomers ? "Who answers customers (required)" : "Answered by"} hint={gateway.endpoint
+              ? "An agent endpoint answers: each person who writes is one of its users, with their own memory and conversation, only the endpoint's tools and no vault. \"cancella i miei dati\" erases a person."
+              : forCustomers
+              ? "Customers talk only with this agent, never with Polpo, and cannot use commands. Give it few tools: what customers write is untrusted. For customers, an agent endpoint keeps each person apart."
               : isWebhook
               ? "Send every message to one agent, without /agent. Leave on Polpo to talk to the orchestrator and switch with /agent."
               : isSlack
               ? "Give an agent its own Slack app: every message goes to it, without /polpo agent. Leave on Polpo to talk to the orchestrator."
               : "Give an important agent its own bot: every message goes to it, without /agent. Leave on Polpo for the main bot."}>
-              <Select value={gateway.agent ?? "__polpo__"} onValueChange={(v) => updateGateway({ agent: v === "__polpo__" ? undefined : v })}>
-                <SelectTrigger className="h-8 text-xs w-full">
+              <Select
+                value={gateway.endpoint ? `endpoint:${gateway.endpoint}` : gateway.agent ? `agent:${gateway.agent}` : "__polpo__"}
+                onValueChange={(v) => updateGateway(v.startsWith("endpoint:")
+                  ? { endpoint: v.slice(9), agent: undefined }
+                  : { agent: v.startsWith("agent:") ? v.slice(6) : undefined, endpoint: undefined, endpointAck: undefined })}
+              >
+                <SelectTrigger className="h-8 text-xs w-full" aria-label="Answered by">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__polpo__" className="text-xs">Polpo (orchestrator, /agent to switch)</SelectItem>
-                  {agentNames.map((name) => <SelectItem key={name} value={name} className="text-xs">{name}</SelectItem>)}
+                  <SelectItem value="__polpo__" className="text-xs">{forCustomers ? "Nobody (choose one)" : "Polpo (orchestrator, /agent to switch)"}</SelectItem>
+                  {agentNames.map((name) => <SelectItem key={name} value={`agent:${name}`} className="text-xs">Agent · {name}</SelectItem>)}
+                  {endpoints.map((e) => <SelectItem key={e.id} value={`endpoint:${e.id}`} className="text-xs">Endpoint · {e.name} ({e.agent}, {e.mode}, each person a user)</SelectItem>)}
+                  {gateway.endpoint && !answeredEndpoint && <SelectItem value={`endpoint:${gateway.endpoint}`} className="text-xs">Endpoint · {gateway.endpoint}</SelectItem>}
                 </SelectContent>
               </Select>
+            </Field>
+          )}
+          {gateway.endpoint && answeredEndpoint?.mode === "task" && (
+            <Field label="While a task runs" hint="What the person reads when their request starts a task; the result (text and files) follows in the chat.">
+              <Input
+                className="h-8 text-xs"
+                maxLength={500}
+                placeholder="On it: I'll send you the result here as soon as it's ready."
+                value={gateway.endpointAck ?? ""}
+                onChange={(e) => updateGateway({ endpointAck: e.target.value || undefined })}
+              />
             </Field>
           )}
           {!forCustomers && <Field label="Replies go to" hint="Conversation pipe: answer here, or deliver replies through another channel (e.g. in from Shortcuts, out on Telegram).">

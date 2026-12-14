@@ -94,7 +94,7 @@ export const defaultSlackClients: SlackClientFactory = async ({ appToken, botTok
 };
 
 /** The gateway as the bridge uses it (a ChannelGateway in production). */
-export type SlackGatewayHandle = Pick<ChannelGateway, "handleMessageReply" | "joinsByIntent" | "handleMenuCallback" | "handleGroupJoined" | "setPartialResponseHandler">;
+export type SlackGatewayHandle = Pick<ChannelGateway, "handleMessageReply" | "joinsByIntent" | "handleMenuCallback" | "handleGroupJoined" | "setPartialResponseHandler"> & Partial<Pick<ChannelGateway, "setLateReplyHandler">>;
 
 export type SlackConnectionState = "not-configured" | "stopped" | "connecting" | "connected" | "reconnecting" | "error";
 
@@ -199,6 +199,12 @@ export class SlackBridge {
     gateway?.setPartialResponseHandler(async (chatId, text, target) => {
       const thread = decodeThreadTs(target?.threadId) ?? this.dmThread.get(chatId);
       await this.post(chatId, text, { threadTs: thread });
+    });
+    // a result that comes later (an endpoint's task): its text, then its files
+    gateway?.setLateReplyHandler?.(async (chatId, reply, target) => {
+      const thread = decodeThreadTs(target?.threadId) ?? this.dmThread.get(chatId);
+      if (reply.text.trim()) await this.post(chatId, reply.text, { threadTs: thread });
+      for (const f of reply.files ?? []) await this.upload(chatId, f, thread);
     });
   }
 
