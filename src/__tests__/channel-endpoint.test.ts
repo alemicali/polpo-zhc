@@ -216,3 +216,13 @@ describe("ChannelGateway — answered by an endpoint", () => {
     expect(await gateway.handleMessage({ channel: "telegram", externalId: "7", chatId: "7", text: "/polpo" })).toMatch(/dedicated to leo/);
   });
 });
+
+describe("WhatsApp Business: a customers' channel answered by an endpoint", () => {
+  it("counts the endpoint as the channel's answerer, like an agent", async () => {
+    const { waBizHasAnswerer } = await import("../notifications/whatsapp-business-service.js");
+    expect(waBizHasAnswerer({ endpoint: "leo-1" })).toBe(true);
+    expect(waBizHasAnswerer({ agent: "support" })).toBe(true);
+    expect(waBizHasAnswerer({})).toBe(false);
+    expect(waBizHasAnswerer(undefined)).toBe(false);
+  });
+});

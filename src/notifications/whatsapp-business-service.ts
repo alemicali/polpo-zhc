@@ -177,6 +177,11 @@ export class WaBizPolicyError extends Error {
   }
 }
 
+/** Whether a customers' channel has someone to answer: its agent, or an agent endpoint (gateway.endpoint). */
+export function waBizHasAnswerer(gateway: { agent?: string; endpoint?: string } | undefined): boolean {
+  return !!(gateway?.agent || gateway?.endpoint);
+}
+
 /** An inbound file handed to the agent (the gateway's attachment shape). */
 export interface WaBizAttachment {
   kind: "photo" | "document" | "voice" | "audio" | "video";
@@ -1428,7 +1433,7 @@ export class WaBusinessService implements WaBusinessNotifier {
     const missing = [
       ...(!cfg.phoneNumberId ? ["phoneNumberId"] : []), ...(!cfg.wabaId ? ["wabaId"] : []),
       ...WABIZ_SECRET_KINDS.filter((k) => !secrets[k]),
-      ...(s.audience === "customers" && cfg.gateway?.enableInbound && !cfg.gateway.agent && !cfg.gateway.endpoint ? ["gateway.agent"] : []),
+      ...(s.audience === "customers" && cfg.gateway?.enableInbound && !waBizHasAnswerer(cfg.gateway) ? ["gateway.agent"] : []),
     ];
     const all = this.log.all(name);
     const { counts } = this.log.counts(name);
