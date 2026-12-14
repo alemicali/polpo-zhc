@@ -1603,6 +1603,15 @@ export interface ChannelGatewayConfig {
    */
   agent?: string;
   /**
+   * Answer this channel through an agent endpoint (its id) instead of an agent: every person
+   * (a group: the group) is one of the endpoint's users, with their own memory and conversation,
+   * only the endpoint's tools and no vault: the isolation of the public API. Takes the place of
+   * agent; who may write, commands and operator takeover stay the channel's.
+   */
+  endpoint?: string;
+  /** With an endpoint in task mode: what the person reads while the task runs (its result follows). */
+  endpointAck?: string;
+  /**
    * Conversation pipe: deliver chat replies through another channel instead of this one
    * (e.g. messages in from a webhook, replies out on Telegram). Unset = reply here.
    */

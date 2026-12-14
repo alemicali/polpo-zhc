@@ -463,7 +463,7 @@ export function buildSearchSources(deps: SearchSourceDeps): SearchSource[] {
       docs: async () => {
         const config = (await deps.api("/config")) as { settings?: { notifications?: { channels?: Record<string, any> } } } | undefined;
         return Object.entries(config?.settings?.notifications?.channels ?? {}).map(([name, ch]) => ({
-          type: "channel" as const, id: name, title: name, subtitle: [ch?.type, ch?.gateway?.agent ? `for ${ch.gateway.agent}` : undefined].filter(Boolean).join(" · ") || undefined,
+          type: "channel" as const, id: name, title: name, subtitle: [ch?.type, ch?.gateway?.endpoint ? `endpoint ${ch.gateway.endpoint}` : ch?.gateway?.agent ? `for ${ch.gateway.agent}` : undefined].filter(Boolean).join(" · ") || undefined,
           keywords: `${ch?.type ?? ""} channel`, url: "/config?section=channels", meta: { channelType: ch?.type ?? null },
         }));
       },

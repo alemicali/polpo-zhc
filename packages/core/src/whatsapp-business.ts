@@ -658,10 +658,10 @@ export function validateWaBusinessChannel(name: string, c: Record<string, unknow
     try { ok = new URL(String(url)).protocol === "https:"; } catch { ok = false; }
     if (!ok) errors.push(`business.sharedApp.routes.${phone}: the owning instance's webhook URL (https)`);
   }
-  const g = (c.gateway ?? {}) as { agent?: unknown; enableInbound?: unknown };
+  const g = (c.gateway ?? {}) as { agent?: unknown; endpoint?: unknown; enableInbound?: unknown };
   const audience = b.audience ?? "customers";
-  if (audience === "customers" && g.enableInbound && !s(g.agent)) {
-    errors.push("gateway.agent: a channel facing customers needs the agent that answers them (customers never reach Polpo)");
+  if (audience === "customers" && g.enableInbound && !s(g.agent) && !s(g.endpoint)) {
+    errors.push("gateway.agent: a channel facing customers needs the agent (or the agent endpoint, gateway.endpoint) that answers them (customers never reach Polpo)");
   }
   return errors;
 }

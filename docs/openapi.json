@@ -50100,6 +50100,15 @@
                         "type": "string",
                         "minLength": 1
                       },
+                      "endpoint": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "endpointAck": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
                       "replyTo": {
                         "type": "object",
                         "properties": {

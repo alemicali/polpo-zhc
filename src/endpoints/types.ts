@@ -87,6 +87,12 @@ export interface EndpointKey {
   createdBy?: string;
   lastUsedAt?: string;
   revokedAt?: string;
+  /**
+   * A messaging channel answered by this endpoint (notifications.channels key): the key is the
+   * channel's, made at its first message; it has no secret (never valid as a bearer), its people are
+   * the endpoint's users. Budgets, usage and revoking work as for an app's key.
+   */
+  channel?: string;
 }
 
 export interface EndpointTaskOptions {

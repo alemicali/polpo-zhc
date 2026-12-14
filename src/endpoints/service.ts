@@ -53,7 +53,7 @@ export interface EndpointRunner {
   deleteSession(id: string): Promise<void>;
   /** One turn in user context; resolves with the reply (throws with a reason). */
   turn(o: {
-    agent: string; agentVersion?: string; sessionId: string; content: string; system?: string;
+    agent: string; agentVersion?: string; sessionId: string; content: string | Array<{ type: "text"; text: string } | TurnMediaPart>; system?: string;
     tools: string[]; maxSteps: number; memoryScope: string; signal: AbortSignal;
   }, onEvent: (e: TurnEvent) => void): Promise<{ text: string }>;
   abortTurn(turnId: string): Promise<void>;
@@ -124,7 +124,16 @@ export interface RunRequest {
   user?: string;
   /** The user's conversation (default: "default"). */
   session?: string;
+  /**
+   * Images and files with the message (a messaging channel's attachments): parts of the turn's
+   * content. Internal only: the public API never takes them.
+   */
+  media?: TurnMediaPart[];
 }
+
+export type TurnMediaPart =
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "file"; file: { filename: string; file_data: string } };
 
 /** Who calls: a server key (any user of that customer) or a user token (one user). */
 export interface Caller {
@@ -454,7 +463,7 @@ export class EndpointService {
   createKey(id: string, o: { name: string; dailyUsd?: number; monthlyUsd?: number }, by?: string): { key: EndpointKeyView; secret: string } {
     const e = this.require(id);
     if (!o.name?.trim() || o.name.length > 80) throw new EndpointError("name: 1–80 characters", 400);
-    if (e.keys.filter((k) => !k.revokedAt).length >= ENDPOINT_LIMITS.maxKeys) throw new EndpointError(`At most ${ENDPOINT_LIMITS.maxKeys} active keys`, 400);
+    if (e.keys.filter((k) => !k.revokedAt && !k.channel).length >= ENDPOINT_LIMITS.maxKeys) throw new EndpointError(`At most ${ENDPOINT_LIMITS.maxKeys} active keys`, 400);
     const budget = budgetOf({ dailyUsd: o.dailyUsd, monthlyUsd: o.monthlyUsd });
     const secret = `pak_${b64url(randomBytes(32))}`;
     const key: EndpointKey = {
@@ -499,6 +508,7 @@ export class EndpointService {
     const e = this.require(id);
     const k = e.keys.find((x) => x.id === keyId && !x.revokedAt);
     if (!k) throw new EndpointError(`No active key "${keyId}"`, 404, "not_found");
+    if (k.channel) throw new EndpointError("A channel's key has no secret to rotate", 400, "channel_key");
     if (!Number.isInteger(overlapSeconds) || overlapSeconds < 0 || overlapSeconds > ENDPOINT_LIMITS.maxOverlapSeconds) throw new EndpointError(`overlapSeconds: 0–${ENDPOINT_LIMITS.maxOverlapSeconds}`, 400);
     const secret = `pak_${b64url(randomBytes(32))}`;
     if (overlapSeconds > 0) { k.previousHash = k.hash; k.previousUntil = iso(this.now() + overlapSeconds * 1000); }
@@ -521,6 +531,75 @@ export class EndpointService {
     return keyView(k);
   }
 
+  // ── Channels ──
+
+  /**
+   * The caller for a messaging channel answered by this endpoint: the channel's own key, made at its
+   * first message (named after the channel, no secret). A revoked channel key keeps the channel out
+   * (no new one is made); a disabled endpoint says so.
+   */
+  channelCaller(id: string, channel: string): { endpoint: AgentEndpoint; caller: Caller } {
+    this.recover();
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(channel)) throw new EndpointError("channel: 1–80 characters among letters, digits and . _ -", 400);
+    const e = isEndpointId(id) ? this.store.get(id) : undefined;
+    if (!e) throw new EndpointError(`No endpoint "${id}"`, 404, "not_found");
+    const mine = e.keys.filter((k) => k.channel === channel);
+    let key = mine.find((k) => !k.revokedAt);
+    if (!key && mine.length) throw new EndpointError(`The channel "${channel}" was revoked on this endpoint`, 403, "revoked");
+    if (!e.enabled) throw new EndpointError("This endpoint is disabled", 403, "disabled");
+    if (!key) {
+      key = {
+        id: `key_${randomBytes(6).toString("hex")}`,
+        name: `Channel ${channel}`,
+        hash: "",
+        hint: "channel",
+        channel,
+        createdAt: iso(this.now()),
+        createdBy: `channel:${channel}`,
+      };
+      e.keys.push(key);
+      e.updatedAt = key.createdAt;
+      this.store.save(e);
+      this.deps.emit?.("changed", { id, action: "key-created", keyId: key.id });
+    }
+    this.touchKey(e, key);
+    return { endpoint: e, caller: { endpointId: id, keyId: key.id, kind: "key" } };
+  }
+
+  /** Wait (at most `ms`) until no turn is being written in this user's conversation. */
+  async waitSessionIdle(caller: Caller, user: string, session: string, ms: number): Promise<void> {
+    const until = this.now() + ms;
+    for (;;) {
+      const busy = [...this.live.values()].find((r) => r.endpointId === caller.endpointId && r.keyId === caller.keyId
+        && r.user === user && r.session === session && this.active.has(r.id));
+      if (!busy) return;
+      const left = until - this.now();
+      if (left <= 0) return;
+      await this.waitRun(caller.endpointId, busy.id, Math.min(left, 30_000));
+    }
+  }
+
+  /**
+   * A message from a person on a channel answered by this endpoint. A task already working for
+   * them takes it as a message (`steered`); otherwise it is a new run (a turn waits for the one
+   * being written in that conversation). `onStarted` says the run was accepted; the run comes back
+   * once it ends (or at the time limit).
+   */
+  async channelMessage(id: string, channel: string, req: { user: string; session: string; message: string; media?: TurnMediaPart[] },
+    onStarted?: (mode: EndpointMode) => void): Promise<{ run: EndpointRun; caller: Caller; steered?: boolean }> {
+    const { endpoint: e, caller } = this.channelCaller(id, channel);
+    const going = [...this.live.values()].find((r) => r.endpointId === e.id && r.keyId === caller.keyId && r.user === req.user
+      && r.session === req.session && r.mode === "task" && !!r.taskId && !isTerminalRunStatus(r.status));
+    if (going && req.message.trim()) return { run: await this.message(caller, going.id, req.message), caller, steered: true };
+    if (e.mode === "turn") await this.waitSessionIdle(caller, req.user, req.session, 10 * 60_000);
+    const { run } = await this.startRun(e, caller, {
+      message: req.message, user: req.user, session: req.session, ...(req.media?.length ? { media: req.media } : {}),
+    });
+    onStarted?.(e.mode);
+    const limit = e.mode === "task" ? ((e.task?.timeoutMinutes ?? ENDPOINT_LIMITS.defaultTaskTimeoutMinutes) + 5) * 60_000 : 15 * 60_000;
+    return { run: (await this.waitRun(e.id, run.id, limit)) ?? run, caller };
+  }
+
   // ── Authentication ──
 
   /** The caller of a public request, from its bearer secret: a server key or a user token. */
@@ -535,7 +614,7 @@ export class EndpointService {
     if (bearer.startsWith("pak_")) {
       const h = sha256(bearer);
       const now = this.now();
-      const key = e.keys.find((k) => !k.revokedAt && (sameHex(k.hash, h)
+      const key = e.keys.find((k) => !k.revokedAt && !k.channel && (sameHex(k.hash, h)
         || (!!k.previousHash && !!k.previousUntil && Date.parse(k.previousUntil) > now && sameHex(k.previousHash, h))));
       if (!key) throw deny();
       if (!e.enabled) throw disabled();
@@ -545,7 +624,7 @@ export class EndpointService {
     if (bearer.startsWith("put_")) {
       const claims = await this.verifyToken(e, bearer);
       if (!claims) throw deny();
-      const key = e.keys.find((k) => k.id === claims.k && !k.revokedAt);
+      const key = e.keys.find((k) => k.id === claims.k && !k.revokedAt && !k.channel);
       if (!key) throw deny();
       if (!e.enabled) throw disabled();
       return { endpoint: e, caller: { endpointId: id, keyId: key.id, kind: "token", user: claims.u, ...(claims.s ? { session: claims.s } : {}) } };
@@ -959,14 +1038,15 @@ export class EndpointService {
       else run.steps = [...run.steps, { at, kind: "tool", label: ev.name, state, ref: ev.id } as EndpointRunStep].slice(-ENDPOINT_LIMITS.maxSteps);
       this.changed(e, run, true);
     };
-    const turn = (content: string) => runner.turn({
+    const turn = (content: string | Array<{ type: "text"; text: string } | TurnMediaPart>) => runner.turn({
       agent: e.agent, ...(e.agentVersion ? { agentVersion: e.agentVersion } : {}), sessionId: chatSessionId!, content,
       ...(e.instructions ? { system: e.instructions } : {}),
       tools: e.tools, maxSteps: e.limits.maxSteps, memoryScope, signal: a.abort.signal,
     }, onEvent);
 
     try {
-      let reply = await turn(runContent(e, req));
+      const first = runContent(e, req);
+      let reply = await turn(req.media?.length ? [{ type: "text", text: first }, ...req.media] : first);
       if (a.abort.signal.aborted) return;
       run.text = clip(reply.text, ENDPOINT_LIMITS.maxTextChars);
       if (e.outputSchema) {
@@ -1025,6 +1105,8 @@ export class EndpointService {
       `A user of an application asked this through the API (endpoint "${e.name}"). Your final answer goes back to them: write it as your result.`,
       "Files you register as outcomes are given to the user.",
       content,
+      // a task's description is text: the user's images and files do not reach it
+      req.media?.length ? `[The user also sent ${req.media.map((m) => (m.type === "file" ? m.file.filename : "an image")).join(", ")}: attachments do not reach tasks, ask them to describe what you need.]` : "",
     ].filter(Boolean).join("\n\n");
     const { taskId } = await runner.startTask({
       title: `${e.name}: ${clip((req.message ?? "").trim().split("\n")[0] || "run", 60)}`,

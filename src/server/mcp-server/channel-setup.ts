@@ -16,7 +16,7 @@ import {
 } from "./kit.js";
 import { setupHandoff, setupHandoffs } from "./setup.js";
 
-type Gateway = Record<string, unknown> & { agent?: string; replyTo?: { channel: string; chatId?: string; echoInbound?: boolean } };
+type Gateway = Record<string, unknown> & { agent?: string; endpoint?: string; replyTo?: { channel: string; chatId?: string; echoInbound?: boolean } };
 type Channel = Record<string, unknown> & { type?: string; gateway?: Gateway };
 
 async function channelsNow(deps: McpDeps): Promise<{ ok: true; channels: Record<string, Channel> } | { ok: false; res: CallToolResult }> {
@@ -30,6 +30,7 @@ function routeView(name: string, c: Channel): Record<string, unknown> {
   const g = c.gateway ?? {};
   return {
     channel: name, type: c.type ?? "unknown", inbound: g.enableInbound === true, agent: g.agent ?? null,
+    ...(g.endpoint ? { endpoint: g.endpoint } : {}), ...(g.endpointAck ? { endpoint_ack: g.endpointAck } : {}),
     ...(g.replyTo ? { reply_to: g.replyTo } : {}),
     ...(g.groupReplies ? { group_replies: g.groupReplies } : {}), ...(g.intentThreshold !== undefined ? { intent_threshold: g.intentThreshold } : {}),
     ...(g.sessionMode ? { session_mode: g.sessionMode } : {}), ...(g.sessionIdleMinutes !== undefined ? { session_idle_minutes: g.sessionIdleMinutes } : {}),
@@ -38,6 +39,11 @@ function routeView(name: string, c: Channel): Record<string, unknown> {
     ...(Array.isArray(g.allowFrom) && g.allowFrom.length ? { allow_from: g.allowFrom } : {}),
     ...(g.commands ? { commands: g.commands } : {}),
   };
+}
+
+/** Who answers a route: its endpoint (each person one of its users), its agent, or Polpo. */
+function answeredBy(r: Record<string, unknown>, polpo: string): string {
+  return r.endpoint ? `endpoint ${String(r.endpoint)} (each person as its user)` : String(r.agent ?? polpo);
 }
 
 /** The DM policy a channel's gateway uses when none is set (as the orchestrator starts it). */
@@ -81,7 +87,8 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
 
   tool("settings", "polpo_channel_routes_list", {
     title: "List channel routes",
-    description: "Who answers on each channel: inbound on or off, the agent the channel is dedicated to (none: Polpo, with /agent to switch), "
+    description: "Who answers on each channel: inbound on or off, the agent the channel is dedicated to (none: Polpo, with /agent to switch) "
+      + "or the agent endpoint that answers its people as its users, "
       + "where replies go (reply_to), group replies (mentions or intent), session modes and per-agent session overrides, DM policy.",
     inputSchema: {},
     outputSchema: { routes: z.array(looseObject) },
@@ -91,20 +98,23 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     if (!c.ok) return c.res;
     const routes = Object.entries(c.channels).map(([name, ch]) => routeView(name, ch));
     const polpo = await orchestratorLabel(deps);
-    return ok(routes.map((r) => `- ${String(r.channel)} (${String(r.type)}): ${r.inbound ? `inbound on, answered by ${r.agent ?? polpo}` : "inbound off"}`
+    return ok(routes.map((r) => `- ${String(r.channel)} (${String(r.type)}): ${r.inbound ? `inbound on, answered by ${answeredBy(r, polpo)}` : "inbound off"}`
       + `${r.reply_to ? `, replies via ${(r.reply_to as { channel: string }).channel}` : ""}${r.group_replies ? `, groups: ${String(r.group_replies)}` : ""}`).join("\n") || "No channels.",
     { routes });
   });
 
   tool("settings", "polpo_channel_route_set", {
     title: "Set a channel's route",
-    description: "Choose who answers on a channel and how: dedicate it to an agent (null: Polpo, with /agent), send replies through another "
+    description: "Choose who answers on a channel and how: dedicate it to an agent (null: Polpo, with /agent) or answer through an agent endpoint "
+      + "(each person becomes one of its users: their own memory and conversation, the endpoint's tools, no vault; for customers), send replies through another "
       + "channel, answer in groups on mentions or by intent, session mode and idle time, per-agent session overrides (null removes one). "
       + "Only the fields given change; inbound turns on unless set. Needs the admin scope.",
     inputSchema: {
       channel: z.string().min(1).describe("The channel's name (polpo_channel_routes_list)"),
       inbound: z.boolean().optional().describe("Accept messages on this channel (default: on when anything else is set)"),
-      agent: z.string().min(1).nullable().optional().describe("The agent that answers every message here; null: Polpo"),
+      agent: z.string().min(1).nullable().optional().describe("The agent that answers every message here; null: Polpo. Setting it removes endpoint"),
+      endpoint: z.string().min(1).nullable().optional().describe("An agent endpoint's id (polpo_endpoints_list) that answers here, each person as one of its users; null: none. Setting it removes agent"),
+      endpoint_ack: z.string().min(1).max(500).nullable().optional().describe("Endpoint in task mode: what the person reads while the task runs; null: the default"),
       reply_to: z.object({
         channel: z.string().min(1).describe("Another channel"), chat_id: z.string().optional().describe("Its chat"), echo_inbound: z.boolean().optional().describe("Echo the incoming message there too"),
       }).nullable().optional().describe("Deliver replies through another channel; null: reply here"),
@@ -124,6 +134,11 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     const current = c.channels[a.channel];
     if (!current) return fail(`There is no channel "${a.channel}". List them with polpo_channel_routes_list; create one with polpo_channel_save.`);
     if (a.reply_to && !c.channels[a.reply_to.channel]) return fail(`There is no channel "${a.reply_to.channel}" (reply_to.channel).`);
+    if (a.agent && a.endpoint) return fail("Give agent or endpoint, not both: one of them answers the channel.");
+    if (a.endpoint) {
+      const ep = await apiGet(deps, `/endpoints/${enc(a.endpoint)}`);
+      if (!ep.ok) return fail(`There is no agent endpoint "${a.endpoint}". List them with polpo_endpoints_list.`);
+    }
     if (a.agent) {
       const agents = await apiGet(deps, "/agents");
       if (agents.ok && !((agents.data as Array<{ name: string }>) ?? []).some((x) => x.name === a.agent)) return fail(`There is no agent "${a.agent}". List them with polpo_agents_list.`);
@@ -131,9 +146,11 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     const before = current.gateway ?? {};
     const g: Gateway = { ...before };
     const touched = Object.entries(a).some(([k, v]) => k !== "channel" && v !== undefined);
-    if (!touched) return fail("Nothing to change: give inbound, agent, reply_to, group_replies, intent_threshold, session_mode, session_idle_minutes or agent_sessions.");
+    if (!touched) return fail("Nothing to change: give inbound, agent, endpoint, endpoint_ack, reply_to, group_replies, intent_threshold, session_mode, session_idle_minutes or agent_sessions.");
     g.enableInbound = a.inbound ?? true;
-    if (a.agent === null) delete g.agent; else if (a.agent !== undefined) g.agent = a.agent;
+    if (a.agent === null) delete g.agent; else if (a.agent !== undefined) { g.agent = a.agent; delete g.endpoint; }
+    if (a.endpoint === null) delete g.endpoint; else if (a.endpoint !== undefined) { g.endpoint = a.endpoint; delete g.agent; }
+    if (a.endpoint_ack === null) delete g.endpointAck; else if (a.endpoint_ack !== undefined) g.endpointAck = a.endpoint_ack;
     if (a.reply_to === null) delete g.replyTo;
     else if (a.reply_to) g.replyTo = { channel: a.reply_to.channel, ...(a.reply_to.chat_id ? { chatId: a.reply_to.chat_id } : {}), ...(a.reply_to.echo_inbound !== undefined ? { echoInbound: a.reply_to.echo_inbound } : {}) };
     if (a.group_replies !== undefined) g.groupReplies = a.group_replies;
@@ -150,7 +167,7 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     if (!r.ok) return apiError(r, `Saving the route of ${a.channel}`);
     const changed = [...new Set([...Object.keys(before), ...Object.keys(g)])].filter((k) => JSON.stringify(before[k]) !== JSON.stringify(g[k]));
     const route = routeView(a.channel, { ...current, gateway: g });
-    return ok(changed.length ? `Route of ${a.channel}: ${route.inbound ? `answered by ${route.agent ?? await orchestratorLabel(deps)}` : "inbound off"} (changed ${changed.join(", ")}).` : "Nothing changed (the values were the same).",
+    return ok(changed.length ? `Route of ${a.channel}: ${route.inbound ? `answered by ${answeredBy(route, await orchestratorLabel(deps))}` : "inbound off"} (changed ${changed.join(", ")}).` : "Nothing changed (the values were the same).",
       { route, changed });
   });
 

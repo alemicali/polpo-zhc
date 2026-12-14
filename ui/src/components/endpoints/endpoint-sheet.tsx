@@ -133,7 +133,9 @@ function KeyRow({ k, onRotate, onEdit, onRevoke }: { k: EndpointKeyView; onRotat
     <li className={cn("flex flex-wrap items-center gap-2 px-3 py-2 text-xs", revoked && "opacity-60")} data-key={k.id}>
       <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
       <span className="font-medium">{k.name}</span>
-      <code className="rounded-xs bg-muted/40 px-1.5">{k.hint}</code>
+      {k.channel
+        ? <Badge variant="outline" className="font-normal">channel {k.channel} · its people are users</Badge>
+        : <code className="rounded-xs bg-muted/40 px-1.5">{k.hint}</code>}
       <Badge variant="outline" className={cn("font-normal", revoked ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-success/30 bg-success/10 text-success")}>{revoked ? "Revoked" : "Active"}</Badge>
       {k.previousUntil && !revoked && <Badge variant="outline" className="border-warning/30 bg-warning/10 font-normal text-warning">previous secret works until {when(k.previousUntil)}</Badge>}
       {(k.budget?.dailyUsd !== undefined || k.budget?.monthlyUsd !== undefined) && (
@@ -143,7 +145,7 @@ function KeyRow({ k, onRotate, onEdit, onRevoke }: { k: EndpointKeyView; onRotat
       {!revoked && (
         <span className="ml-auto flex items-center gap-1">
           <Button size="sm" variant="ghost" className="h-7" onClick={onEdit}><Pencil className="h-3.5 w-3.5" /> Budget</Button>
-          <Button size="sm" variant="ghost" className="h-7" onClick={onRotate}><RotateCcw className="h-3.5 w-3.5" /> Rotate</Button>
+          {!k.channel && <Button size="sm" variant="ghost" className="h-7" onClick={onRotate}><RotateCcw className="h-3.5 w-3.5" /> Rotate</Button>}
           <Button size="sm" variant="ghost" className="h-7 text-destructive" onClick={onRevoke}><Ban className="h-3.5 w-3.5" /> Revoke</Button>
         </span>
       )}

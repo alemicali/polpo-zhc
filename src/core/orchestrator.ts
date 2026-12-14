@@ -122,7 +122,7 @@ import { FileNotificationStore } from "../stores/file-notification-store.js";
 import { TelegramCallbackPoller } from "../notifications/channels/telegram.js";
 import { syncTelegramBotProfile } from "../notifications/telegram-bot-profile.js";
 import type { ApprovalCallbackResolver } from "../notifications/channels/telegram.js";
-import { ChannelGateway, type ChannelChatRunner, type ChannelCompactRunner, type ReplyRouteEvent } from "../notifications/channel-gateway.js";
+import { ChannelGateway, type ChannelChatRunner, type ChannelCompactRunner, type ChannelEndpointRunner, type ReplyRouteEvent } from "../notifications/channel-gateway.js";
 import { GroupIntentArbiter } from "../notifications/group-intent.js";
 import { POLPO, RoomEngine } from "../rooms/room-engine.js";
 import { TelegramAgentRelay, type RelayBot } from "../rooms/telegram-relay.js";
@@ -327,6 +327,7 @@ export class Orchestrator extends TypedEmitter {
   private agentStore!: AgentStore;
   private channelGateway?: ChannelGateway;
   private channelChatRunner?: ChannelChatRunner;
+  private channelEndpointRunner?: ChannelEndpointRunner;
   private channelCompactRunner?: ChannelCompactRunner;
   private contextCheckpointStore?: ContextCheckpointStore;
   private configWatcher?: FSWatcher;
@@ -400,6 +401,9 @@ export class Orchestrator extends TypedEmitter {
   /** Agent-direct chat for messaging channels, provided by the server host. */
   getChannelChatRunner(): ChannelChatRunner | undefined { return this.channelChatRunner; }
   setChannelChatRunner(runner: ChannelChatRunner): void { this.channelChatRunner = runner; }
+  /** Channels answered by an agent endpoint (gateway.endpoint), provided by the server host. */
+  getChannelEndpointRunner(): ChannelEndpointRunner | undefined { return this.channelEndpointRunner; }
+  setChannelEndpointRunner(runner: ChannelEndpointRunner): void { this.channelEndpointRunner = runner; }
   /** Where chat sessions keep their compaction checkpoint (database when configured, files otherwise). */
   // ── Sandboxes for chats (Polpo and agents): one workspace per interlocutor, closed when idle ──
 
@@ -3552,10 +3556,15 @@ export class Orchestrator extends TypedEmitter {
         gateway.setIntentArbiter(intent);
         gateway.setAgentRelay(relay);
         gateway.setPartialResponseHandler((chatId, text, target) => poller.sendPartial(chatId, text, target));
+        gateway.setLateReplyHandler(async (chatId, reply, target) => {
+          const thread = target?.threadId !== undefined ? { threadId: target.threadId } : undefined;
+          if (reply.text.trim()) await poller.sendMarkdown(chatId, reply.text, undefined, undefined, thread);
+          for (const f of reply.files ?? []) await poller.sendDocument(chatId, f.path, f.filename, thread);
+        });
         gateway.setReplyRouter((target, event) => this.routeChannelReply(target, event));
         poller.setGateway(new TelegramGatewayAdapter(gateway));
         // The main bot's menu is static; dedicated bots get theirs (agent suggestions) once agents are loaded.
-        if (!channelConfig.gateway.agent) {
+        if (!channelConfig.gateway.agent && !channelConfig.gateway.endpoint) {
           void Promise.all([gateway.menuCommands(), gateway.groupMenuCommands()])
             .then(([commands, groupCommands]) => poller.setMenuCommands(commands, groupCommands)).catch(() => {});
         }
@@ -3830,9 +3839,12 @@ export class Orchestrator extends TypedEmitter {
         isOperator: (externalId) => operators.has(externalId),
       });
       gateway.setPartialResponseHandler(async (chatId, text) => { await service.sendReply(key, chatId, text); });
+      gateway.setLateReplyHandler(async (chatId, reply) => {
+        await service.sendGatewayReply(key, chatId, { text: reply.text, ...(reply.files?.length ? { files: reply.files } : {}) });
+      });
       if (!customers) gateway.setReplyRouter((target, event) => this.routeChannelReply(target, event));
       service.setGateway(key, new WaBusinessGatewayAdapter(gateway));
-      this.emit("log", { level: "info", message: `WhatsApp Business channel "${key}" ready (${customers ? `customers → ${channelConfig.gateway.agent}` : "operators"})` });
+      this.emit("log", { level: "info", message: `WhatsApp Business channel "${key}" ready (${customers ? `customers → ${channelConfig.gateway.endpoint ? `endpoint ${channelConfig.gateway.endpoint}` : channelConfig.gateway.agent}` : "operators"})` });
     }
     void service.drain();
   }

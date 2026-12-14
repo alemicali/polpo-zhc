@@ -48,7 +48,7 @@ export const endpointLine = (e: AgentEndpointView) => {
 
 export const keyLine = (k: EndpointKeyView) => {
   const budget = [k.budget?.dailyUsd !== undefined ? `${usd(k.budget.dailyUsd)}/day` : "", k.budget?.monthlyUsd !== undefined ? `${usd(k.budget.monthlyUsd)}/month` : ""].filter(Boolean).join(", ");
-  return `  - ${k.name} [${k.id}] ${k.hint} ${k.status}${k.revokedAt ? ` ${at(k.revokedAt)}` : ""}${budget ? ` · budget ${budget}` : ""}`
+  return `  - ${k.name} [${k.id}] ${k.channel ? `channel ${k.channel} (no secret; its people are users)` : k.hint} ${k.status}${k.revokedAt ? ` ${at(k.revokedAt)}` : ""}${budget ? ` · budget ${budget}` : ""}`
     + `${k.lastUsedAt ? ` · last used ${at(k.lastUsedAt)}` : " · never used"}${k.previousUntil ? ` · previous secret works until ${at(k.previousUntil)}` : ""}`;
 };
 

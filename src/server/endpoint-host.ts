@@ -108,7 +108,7 @@ export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
     },
 
     async turn(t, onEvent: (e: TurnEvent) => void) {
-      const messages: Array<{ role: string; content: string }> = [];
+      const messages: Array<{ role: string; content: unknown }> = [];
       if (t.system) messages.push({ role: "system", content: t.system });
       // the conversation so far (this user's own session only), newest kept within a budget
       messages.push(...await historyOf(o, t.sessionId));

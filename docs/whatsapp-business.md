@@ -59,7 +59,7 @@ One Meta app can serve several numbers: several channels of one instance, and se
 | `phoneNumberId`, `wabaId` | — | The phone number's id and the WhatsApp Business Account id (WhatsApp Manager → API setup). |
 | `graphApiVersion` | `v23.0` | Graph API version. |
 | `accessTokenRef`, `appSecretRef`, `verifyTokenRef` | the channel's entries | Vault references, owner `$channels`, service `whatsapp-business:<channel>:<kind>`. Written by the dashboard; never a secret in the configuration. Other owners are refused. |
-| `business.audience` | `customers` | `customers`: anyone may write, `gateway.agent` (required) answers; `operators`: the team (allowlist). |
+| `business.audience` | `customers` | `customers`: anyone may write, `gateway.agent` or `gateway.endpoint` (one required) answers; `operators`: the team (allowlist). With `gateway.endpoint` each customer is a user of that [agent endpoint](agent-endpoints.md#channels-answered-by-an-endpoint): their own memory and conversation, the endpoint's tools, no vault. |
 | `business.operators` | `[]` | Operators' wa_ids (phone numbers with country code, digits). |
 | `business.markRead` / `typing` | `true` | Mark inbound messages read; show the typing indicator while the agent works. |
 | `business.outsideWindow` | `fail` | A notification for someone outside the window: `template` (`notificationTemplate`) or `fail`. |

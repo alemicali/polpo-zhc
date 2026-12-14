@@ -128,6 +128,8 @@ export interface WaBizChannelStatus {
   graphApiVersion: string;
   audience: "customers" | "operators";
   agent?: string;
+  /** The agent endpoint that answers instead of an agent (gateway.endpoint). */
+  endpoint?: string;
   inbound: boolean;
   secrets: Record<WaBizSecretKind, boolean>;
   state: "receiving" | "configured" | "not-configured";
@@ -1426,7 +1428,7 @@ export class WaBusinessService implements WaBusinessNotifier {
     const missing = [
       ...(!cfg.phoneNumberId ? ["phoneNumberId"] : []), ...(!cfg.wabaId ? ["wabaId"] : []),
       ...WABIZ_SECRET_KINDS.filter((k) => !secrets[k]),
-      ...(s.audience === "customers" && cfg.gateway?.enableInbound && !cfg.gateway.agent ? ["gateway.agent"] : []),
+      ...(s.audience === "customers" && cfg.gateway?.enableInbound && !cfg.gateway.agent && !cfg.gateway.endpoint ? ["gateway.agent"] : []),
     ];
     const all = this.log.all(name);
     const { counts } = this.log.counts(name);
@@ -1458,6 +1460,7 @@ export class WaBusinessService implements WaBusinessNotifier {
       graphApiVersion: cfg.graphApiVersion || "v23.0",
       audience: s.audience,
       ...(cfg.gateway?.agent ? { agent: cfg.gateway.agent } : {}),
+      ...(cfg.gateway?.endpoint ? { endpoint: cfg.gateway.endpoint } : {}),
       inbound: !!cfg.gateway?.enableInbound,
       secrets, state, missing,
       ...(url ? { callbackUrl: url } : {}),

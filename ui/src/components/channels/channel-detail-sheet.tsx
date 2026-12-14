@@ -141,8 +141,8 @@ function SheetBody({ target, channels, live, onOpenChange, onSave, onCreated, on
             {inbound && (
               <Badge variant="outline" className="text-caption font-normal text-muted-foreground">Inbound {gateway?.enableInbound ? "on" : "off"}</Badge>
             )}
-            {gateway?.enableInbound && gateway.agent && (
-              <Badge variant="outline" className="gap-1 text-caption font-normal text-muted-foreground"><ArrowRightLeft className="h-3 w-3" /> {gateway.agent}</Badge>
+            {gateway?.enableInbound && (gateway.agent || gateway.endpoint) && (
+              <Badge variant="outline" className="gap-1 text-caption font-normal text-muted-foreground"><ArrowRightLeft className="h-3 w-3" /> {gateway.endpoint ? `endpoint ${gateway.endpoint}` : gateway.agent}</Badge>
             )}
           </div>
         )}

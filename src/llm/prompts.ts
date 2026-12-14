@@ -97,6 +97,11 @@ export function buildReachabilitySection(
   const outboundOnly = entries.filter(([, ch]) => !inbound.some(([, i]) => i === ch));
 
   const describeInbound = ([name, ch]: [string, ReachabilityChannel]) => {
+    // answered by an agent endpoint: its people are the endpoint's users, never yours to talk to
+    const endpoint = (ch.gateway as { endpoint?: string } | undefined)?.endpoint;
+    if (endpoint) {
+      return `- ${ch.type} "${name}": answered by agent endpoint ${endpoint}; each person who writes is one of its users (their own memory and conversation, the endpoint's tools, no vault), never you.`;
+    }
     if (ch.type === "webhook") {
       const target = ch.gateway?.agent ? `dedicated to agent ${ch.gateway.agent}` : "talks to you; /agent NAME switches to an agent";
       return `- Webhook "${name}" (HTTP, e.g. iOS Shortcuts or scripts): \`POST /api/v1/channels/${name}/inbound\` with the channel secret; ${target}; the reply comes back in the HTTP response. Accepts text and files.`;
