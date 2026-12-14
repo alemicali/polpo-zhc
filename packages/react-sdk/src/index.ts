@@ -25,8 +25,8 @@ export {
   useWaBusinessStatus, useWaTemplates, useWaConversation, useWaContacts, useWaPending, useWaBusinessProfile, useWaBlocked, useWaAnalytics,
   useWaAccountEvents, useWaPhone, useWaBusinessEvents, useWaMedia,
 } from "./hooks/use-whatsapp-business.js";
-export { useSlackStatus, usePeers } from "./hooks/use-channels.js";
-export type { UseSlackStatusReturn, UsePeersReturn } from "./hooks/use-channels.js";
+export { useSlackStatus, usePeers, useApnsStatus } from "./hooks/use-channels.js";
+export type { UseSlackStatusReturn, UsePeersReturn, UseApnsStatusReturn } from "./hooks/use-channels.js";
 export { useTriggers, useTriggerDeliveries, useTriggerDelivery } from "./hooks/use-triggers.js";
 export type { UseTriggersReturn, UseTriggerDeliveriesReturn, UseTriggerDeliveryReturn } from "./hooks/use-triggers.js";
 export { useEndpoints, useEndpoint, useEndpointRuns, useEndpointUsers, useEndpointSessions } from "./hooks/use-endpoints.js";
@@ -439,6 +439,15 @@ export type {
   SlackStatus,
   SlackSecretKind,
   SlackConnectionState,
+  ApnsEnvironment,
+  ApnsStatus,
+  ApnsDevice,
+  ApnsRegisterTokenRequest,
+  ApnsTestRequest,
+  ApnsTestReport,
+  LiveActivityTokenRequest,
+  LiveActivityToken,
+  ExpoPushStatus,
   ChannelPeer,
   PeerPresence,
   WaBusinessMessage,

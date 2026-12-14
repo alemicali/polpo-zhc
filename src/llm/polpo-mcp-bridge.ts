@@ -26,6 +26,7 @@ import { registerConnectorTools } from "../server/mcp-server/connectors.js";
 import { registerMcpServerTools } from "../server/mcp-server/mcp-servers.js";
 import { registerChannelTools } from "../server/mcp-server/channels.js";
 import { registerChannelSetupTools } from "../server/mcp-server/channel-setup.js";
+import { registerMobilePushTools } from "../server/mcp-server/mobile-push.js";
 import { registerSettingsTools } from "../server/mcp-server/settings.js";
 import { registerConfigTools } from "../server/mcp-server/config.js";
 import { registerRoomTools } from "../server/mcp-server/rooms.js";
@@ -193,6 +194,9 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_peer_presence", name: "channel_peer_presence", group: "channels" },
   { mcp: "polpo_peer_link", name: "channel_peer_link", group: "channels" },
   { mcp: "polpo_slack_status", name: "channel_slack_status", group: "channels" },
+  // Mobile push: the native iOS app through APNs (status, test), next to the Expo app
+  { mcp: "polpo_apns_status", name: "channel_apns_status", group: "channels" },
+  { mcp: "polpo_apns_test", name: "channel_apns_test", group: "channels" },
   { mcp: "polpo_notifications_list", name: "channel_notifications_list", group: "channels" },
   { mcp: "polpo_notifications_stats", name: "channel_notifications_stats", group: "channels" },
   { mcp: "polpo_whatsapp_login", name: "channel_whatsapp_login", group: "channels" },
@@ -574,7 +578,7 @@ function capture(): Map<string, Captured> {
   };
   for (const register of [
     registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerUsageTools, registerComputerTools, registerComputerOperatorTools, registerComputerImageTools, registerConfigTools,
-    registerSettingsTools, registerChannelTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerEndpointTools, registerDecisionTools, registerMediaTools, registerBackupTools, registerCostTools, registerExternalWorkTools,
+    registerSettingsTools, registerChannelTools, registerMobilePushTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerEndpointTools, registerDecisionTools, registerMediaTools, registerBackupTools, registerCostTools, registerExternalWorkTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,
   ]) register(tool, deps);

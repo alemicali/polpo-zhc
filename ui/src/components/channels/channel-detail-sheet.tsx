@@ -2,12 +2,12 @@
  * A channel's sheet, like a connector's: the header (mark, name, status, inbound, agent), the
  * actions (Send test, Remove), then flat sections — overview, setup steps, settings, the Meta
  * connection (WhatsApp Business: secrets, callback URL, Funnel command, webhook events,
- * approvals, test at Meta), this browser's push, routing (inbound gateway, DM policy, allowlist,
+ * approvals, test at Meta), the native iOS app's APNs (Mobile app), this browser's push, routing (inbound gateway, DM policy, allowlist,
  * pairing, sessions) — and Save at the bottom. A new channel opens here too, from the catalog,
  * with its name first.
  */
 import { useState } from "react";
-import { AlertTriangle, Activity, ArrowRightLeft, BookOpen, Building2, CheckCircle2, CircleDashed, Contact, Info, KeyRound, Loader2, PlugZap, Radio, Settings2, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, Activity, ArrowRightLeft, BookOpen, Building2, CheckCircle2, CircleDashed, Contact, Info, KeyRound, Loader2, PlugZap, Radio, Settings2, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
 import type { NotificationChannelConfig, NotificationChannelType } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ChannelLogo } from "@/components/shared/channel-logo";
 import { WaBusinessContacts, WaBusinessLive, WaBusinessManage } from "@/components/config/whatsapp-business-section";
 import { SlackConnection } from "./slack-connection";
+import { ApnsSection } from "./apns-section";
 import { cn } from "@/lib/utils";
 import {
   CHANNEL_NAME_RE, CHANNEL_STATE_LABEL, channelEntry, channelState, channelSupportsInbound, defaultChannelConfig, nextChannelName,
@@ -223,6 +224,17 @@ function SheetBody({ target, channels, live, onOpenChange, onSave, onCreated, on
         {draft.type === "slack" && saved && savedName && (
           <SheetSection title="Slack app" icon={PlugZap} description="The Socket Mode connection (no public URL needed) and the app's tokens, stored in the vault." testId="section-slack">
             <SlackConnection channel={savedName} />
+          </SheetSection>
+        )}
+
+        {draft.type === "expo-push" && saved && (
+          <SheetSection
+            title="Native iOS (APNs)"
+            icon={Smartphone}
+            description="The native iOS app gets this channel's notifications straight from Apple (APNs), next to the Expo app: the server's key, the registered iPhones, Live Activities, and a test push."
+            testId="section-apns"
+          >
+            <ApnsSection />
           </SheetSection>
         )}
 

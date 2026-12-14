@@ -136,7 +136,7 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     prefixes: ["mcp_server"],
   },
   {
-    id: "channels", label: "Channels end to end: Telegram, WhatsApp, Slack, email… setup (secrets via setup link), test, routes, who may write (DM policy, allowFrom), Telegram verify, invites, pairing, peers, allowlist, presence and linked identities, Slack connection status, notification history and counts, WhatsApp QR sign-in",
+    id: "channels", label: "Channels end to end: Telegram, WhatsApp, Slack, email… setup (secrets via setup link), test, routes, who may write (DM policy, allowFrom), Telegram verify, invites, pairing, peers, allowlist, presence and linked identities, Slack connection status, mobile push (native iOS app through APNs: status, devices, Live Activities, test push), notification history and counts, WhatsApp QR sign-in",
     prefixes: ["channel_"], names: ["channels_list"],
   },
   {

@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-14-apns-everywhere",
+    date: "2026-12-14",
+    kind: "improved",
+    title: "Notifiche iOS native: stato e prova dalla dashboard, dalla chat e da MCP",
+    summary: "Nel canale \"Mobile app\" vedi se la chiave APNs è a posto, quanti iPhone sono registrati e le Live Activity, e mandi una notifica di prova.",
+    body: [
+      "- Configurazione → Canali → \"Mobile app\": la nuova sezione \"Native iOS (APNs)\" dice se il server ha la chiave del team Apple o cosa manca, mostra bundle id, key id e team id, gli iPhone registrati (sviluppo e produzione), le Live Activity attive e i dispositivi dell'app Expo.",
+      "- \"Send test\" manda una notifica di prova a tutti gli iPhone e mostra cosa ha risposto Apple per ciascuno; i token non più validi vengono tolti.",
+      "- Lo stesso puoi chiederlo a Polpo in chat (\"le notifiche iOS funzionano?\", \"manda una prova all'iPhone\") e dai client MCP (polpo_apns_status, polpo_apns_test).",
+      "- Per chi sviluppa: React SDK useApnsStatus, e nel client getApnsStatus, testApns, registerApnsToken, registerLiveActivityToken.",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-14-native-ios-push",
     date: "2026-12-14",
     kind: "new",

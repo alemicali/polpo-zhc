@@ -26,6 +26,8 @@ const live = vi.hoisted(() => ({
   contacts: [] as Array<Record<string, unknown>>,
   setOptIn: (() => {}) as (...a: unknown[]) => unknown,
   erase: (() => {}) as (...a: unknown[]) => unknown,
+  apns: undefined as Record<string, unknown> | undefined,
+  apnsTest: (() => {}) as (...a: unknown[]) => unknown,
 }));
 vi.mock("@polpo-ai/react", () => ({
   usePolpo: () => ({ client: { getWaBusinessPending: vi.fn(async () => []), testWaBusiness: vi.fn(), generateWaBusinessVerifyToken: vi.fn() } }),
@@ -47,6 +49,10 @@ vi.mock("@polpo-ai/react", () => ({
   useWaAccountEvents: () => ({ events: [], isLoading: false, error: null, refetch: vi.fn() }),
   useWaPhone: () => ({ webhook: undefined, isLoading: false, error: null, refetch: vi.fn(), setOverride: vi.fn(), action: vi.fn() }),
   useWaMedia: () => ({ url: undefined, isLoading: false, error: null }),
+  useApnsStatus: () => ({
+    status: live.apns, expo: { tokens: 2, active: 1, expoSdkAvailable: true }, isLoading: false, error: null,
+    refetch: vi.fn(async () => {}), test: live.apnsTest, register: vi.fn(), unregister: vi.fn(),
+  }),
   useEndpoints: () => ({ endpoints: [{ id: "leo-ab12", name: "Leo", agent: "leo", mode: "task" }], isLoading: false, error: null }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -457,5 +463,52 @@ describe("Channels: Slack, parity controls and cleanup", () => {
     expect(links.querySelector('[data-testid="peer-telegram:42"]')!.textContent).toContain("active · chatting");
     await pick(links.querySelector('[aria-label="Link telegram:42"]'), /Alice \(Slack\)/);
     expect(live.link).toHaveBeenCalledWith("telegram:42", "slack:UALICE");
+  });
+
+  it("the Mobile app channel shows the native iOS side (APNs): missing settings, devices, Live Activities and a test push", async () => {
+    const apns = {
+      configured: false, missing: ["APNS_KEY_PATH | APNS_KEY", "APNS_KEY_ID"], bundleId: "zhc.polpo.ios", expoBundleId: "zhc.polpo.sh",
+      tokens: 2, active: 2, environments: { sandbox: 1, production: 1 }, liveActivities: { start: 1, update: 2, followedTasks: 1 },
+    };
+    live.apns = apns;
+    live.apnsTest = vi.fn(async () => ({
+      sent: 1, failed: 1, removed: 1,
+      results: [
+        { token: "aaaaaaaa…aaaa", deviceId: "iphone-1", environment: "sandbox", status: 200, ok: true },
+        { token: "bbbbbbbb…bbbb", deviceId: "iphone-2", environment: "production", status: 410, ok: false, reason: "Unregistered" },
+      ],
+    }));
+    await render("/config?section=channels&channel=mobile", { ...SAVED, mobile: { type: "expo-push" } });
+    const section = sheet()!.querySelector<HTMLElement>('[data-testid="section-apns"]')!;
+    expect(section).toBeTruthy();
+    expect(section.querySelector('[data-testid="apns-state"]')!.textContent).toBe("Not configured");
+    expect(section.querySelector('[data-testid="apns-missing"]')!.textContent).toContain("APNS_KEY_ID");
+    const facts = section.querySelector('[data-testid="apns-facts"]')!.textContent!;
+    expect(facts).toContain("zhc.polpo.ios");
+    expect(facts).toContain("2 active of 2 · sandbox 1 · production 1");
+    expect(facts).toContain("2 running · 1 task followed · 1 push-to-start token");
+    expect(facts).toContain("1 active of 2");
+    // without the key there is nothing to send with
+    expect(byText("Send test", section)!.disabled).toBe(true);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+
+    live.apns = { ...apns, configured: true, missing: [], keyId: "ABC123DEFG", teamId: "49RNJ77FL6" };
+    await render("/config?section=channels&channel=mobile", { ...SAVED, mobile: { type: "expo-push" } });
+    const ready = sheet()!.querySelector<HTMLElement>('[data-testid="section-apns"]')!;
+    expect(ready.querySelector('[data-testid="apns-state"]')!.textContent).toBe("Configured");
+    expect(ready.querySelector('[data-testid="apns-missing"]')).toBeNull();
+    expect(ready.querySelector('[data-testid="apns-facts"]')!.textContent).toContain("ABC123DEFG");
+    await click(byText("Send test", ready));
+    expect(live.apnsTest).toHaveBeenCalled();
+    const report = ready.querySelector('[data-testid="apns-report"]')!.textContent!;
+    expect(report).toContain("1 sent · 1 failed · 1 dead token removed");
+    expect(report).toContain("iphone-2");
+    expect(report).toContain("410 Unregistered");
+  });
+
+  it("other channels have no APNs section", async () => {
+    await render("/config?section=channels&channel=browser");
+    expect(sheet()!.querySelector('[data-testid="section-apns"]')).toBeNull();
   });
 });

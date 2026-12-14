@@ -366,6 +366,7 @@ export function ChannelSetupSteps({ type }: { type: string }) {
       case "expo-push": return [
         <>Sign in to this instance from the Polpo mobile app: each phone registers itself.</>,
         <>Rules that send here reach every registered phone. Save, then Send test.</>,
+        <>The native iOS app is reached through Apple (APNs) once the server has the team's .p8 key: see Native iOS (APNs) below.</>,
       ];
       case "push": return [
         <>Save the channel, then <b>Enable</b> push in this browser below (HTTPS or localhost).</>,
