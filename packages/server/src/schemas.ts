@@ -801,6 +801,7 @@ export const AgentVoiceSchema = z.object({
   gender: z.enum(["male", "female"]).optional(),
   name: z.string().regex(/^[A-Za-z0-9_-]{2,64}$/).optional(),
   provider: z.enum(["openai", "elevenlabs", "edge"]).optional(),
+  model: z.string().regex(/^[A-Za-z0-9._-]{2,64}$/).optional(),
 }).strict();
 
 export const AddAgentSchema = z.object({

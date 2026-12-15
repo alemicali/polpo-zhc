@@ -9,7 +9,7 @@ export interface UseVoicesReturn {
   error: Error | null;
   refetch: () => Promise<void>;
   /** A short sample in a voice (base64 audio). */
-  preview: (provider: SpeechProvider, voice: string, text?: string) => Promise<SpeechVoicePreview>;
+  preview: (provider: SpeechProvider, voice: string, text?: string, model?: string) => Promise<SpeechVoicePreview>;
 }
 
 /** The voices an agent can speak with (its vault's keys, then the server's), narrowed by language. */
@@ -30,7 +30,7 @@ export function useVoices(agent?: string, language?: string): UseVoicesReturn {
     setIsLoading(true);
     refetch().finally(() => setIsLoading(false));
   }, [refetch]);
-  const preview = useCallback((provider: SpeechProvider, voice: string, text?: string) =>
-    client.previewVoice({ provider, voice, ...(agent ? { agent } : {}), ...(text ? { text } : {}), ...(language ? { language } : {}) }), [client, agent, language]);
+  const preview = useCallback((provider: SpeechProvider, voice: string, text?: string, model?: string) =>
+    client.previewVoice({ provider, voice, ...(agent ? { agent } : {}), ...(text ? { text } : {}), ...(language ? { language } : {}), ...(model ? { model } : {}) }), [client, agent, language]);
   return { voices, isLoading, error, refetch, preview };
 }

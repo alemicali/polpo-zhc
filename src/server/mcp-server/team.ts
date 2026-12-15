@@ -97,6 +97,7 @@ const agentFields = {
     gender: z.enum(["male", "female"]).optional().describe("Each provider's male or female voice"),
     name: z.string().regex(/^[A-Za-z0-9_-]{2,64}$/).optional().describe("A provider's own voice: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id), Edge (it-IT-DiegoNeural…)"),
     provider: z.enum(["openai", "elevenlabs", "edge"]).optional().describe("The text-to-speech service to use first when its key is set (ElevenLabs: its key in the agent's vault, service elevenlabs, or ELEVENLABS_API_KEY); default: the one the name belongs to"),
+    model: z.string().regex(/^[A-Za-z0-9._-]{2,64}$/).optional().describe("The first service's speech model: ElevenLabs eleven_v4, eleven_v4_turbo, eleven_v3, eleven_multilingual_v2 (default), eleven_flash_v2_5; OpenAI tts-1 (default), tts-1-hd, gpt-4o-mini-tts"),
   }).optional().describe("Its voice when it speaks (voice replies)"),
   imageModel: z.string().max(200).optional().describe("Its image model, 'gateway:provider/model' (e.g. 'codex-cli:gpt-image': the ChatGPT subscription; '' for Settings → Media): image_generate uses it, also on WhatsApp chats answered by its endpoint"),
   browserEgress: z.string().regex(/^[A-Za-z0-9_-]*$/, "the name of an egress proxy").optional()

@@ -19,6 +19,7 @@ const PreviewSchema = z.object({
   voice: z.string().regex(/^[A-Za-z0-9_-]{2,64}$/),
   text: z.string().max(300).optional(),
   language: z.string().max(16).optional(),
+  model: z.string().regex(/^[A-Za-z0-9._-]{2,64}$/).optional(),
 }).strict();
 
 export function voicesRoutes(getDeps: () => VoicesRoutesDeps): OpenAPIHono {
@@ -47,7 +48,7 @@ export function voicesRoutes(getDeps: () => VoicesRoutesDeps): OpenAPIHono {
     const v = await vaultOf(b.agent);
     if ("missing" in v) return fail(c, 404, "Agent not found");
     try {
-      const r = await previewSpeechVoice(v.vault, { provider: b.provider, voice: b.voice, ...(b.text ? { text: b.text } : {}), ...(b.language ? { language: b.language } : {}) });
+      const r = await previewSpeechVoice(v.vault, { provider: b.provider, voice: b.voice, ...(b.text ? { text: b.text } : {}), ...(b.language ? { language: b.language } : {}), ...(b.model ? { model: b.model } : {}) });
       return c.json({ ok: true, data: { provider: r.provider, mimeType: r.mimeType, audio: r.data.toString("base64") } });
     } catch (err) {
       return fail(c, 400, err instanceof Error ? err.message : String(err));

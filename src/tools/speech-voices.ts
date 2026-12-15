@@ -107,7 +107,7 @@ export async function listSpeechVoices(vault: KeyVault | undefined, opts: { prov
 /** A short sample in a voice, to choose by ear (the service must be available here). */
 export async function previewSpeechVoice(
   vault: KeyVault | undefined,
-  req: { provider: SpeechProvider; voice: string; text?: string; language?: string },
+  req: { provider: SpeechProvider; voice: string; text?: string; language?: string; model?: string },
 ): Promise<{ data: Buffer; mimeType: string; provider: string }> {
   const available = (await listSpeechVoices(vault, { provider: req.provider })).providers[req.provider];
   if (!available) {
@@ -115,7 +115,7 @@ export async function previewSpeechVoice(
       : `No ${req.provider === "openai" ? "OpenAI" : "ElevenLabs"} key: add it to the agent's vault (service ${req.provider}, field key)`);
   }
   const text = req.text?.trim().slice(0, 300) || (req.language?.startsWith("it") || /^it-/.test(req.voice) ? "Ciao! Questa è la mia voce: ti piace?" : "Hi! This is my voice: do you like it?");
-  const speech = await synthesizeSpeech(text, vault as never, undefined, req.language, { name: req.voice, provider: req.provider });
+  const speech = await synthesizeSpeech(text, vault as never, undefined, req.language, { name: req.voice, provider: req.provider, ...(req.model ? { model: req.model } : {}) });
   if (!speech || speech.provider !== req.provider) throw new Error(`${req.provider} could not speak in this voice`);
   return { data: speech.data, mimeType: speech.mimeType, provider: speech.provider };
 }
