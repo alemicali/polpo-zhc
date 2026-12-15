@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-telegram-manage-fixes",
+    date: "2026-12-15",
+    kind: "fixed",
+    title: "Telegram: errori più chiari e gruppi convertiti",
+    summary: "Se Telegram rifiuta di fissare un messaggio o di gestire un argomento, vedi solo il motivo vero. Un gruppo passato ai topic compare una volta sola.",
+    body: "Quando al bot mancano i permessi, l'errore spiega solo quello, senza i \"chat not found\" degli altri bot. E quando attivi gli argomenti in un gruppo, Telegram lo converte in supergruppo con un nuovo ID: nella lista delle chat ora resta solo quello nuovo.",
+  },
+  {
     id: "2026-12-15-telegram-manage",
     date: "2026-12-15",
     kind: "new",

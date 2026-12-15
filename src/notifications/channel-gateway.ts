@@ -869,6 +869,8 @@ export class ChannelGateway {
   /** A group became a supergroup: its activation follows the new chat id. */
   async handleGroupMigrated(channel: ChannelType, chatId: string, fromChatId: string, title?: string): Promise<void> {
     const from = this.groupId({ channel, chatId: fromChatId });
+    // the old group is gone: it points to the new one (the chat list shows the group once)
+    await this.peerStore.linkPeers(from, this.groupId({ channel, chatId })).catch(() => undefined);
     if (!await this.peerStore.isAllowed(from)) return;
     await this.activateGroup(channel, chatId, title, from);
     await this.peerStore.removeFromAllowlist(from);
