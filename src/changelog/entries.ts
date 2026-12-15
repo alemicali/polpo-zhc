@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-pi-1-10",
+    date: "2026-12-15",
+    kind: "improved",
+    title: "Modelli nuovi: GPT-6.3 Astra",
+    summary: "Polpo riconosce i modelli più recenti, tra cui GPT-6.3 Astra con l'abbonamento ChatGPT.",
+    body: "Li trovi nella scelta del modello di Polpo e degli agenti, per esempio **openai-codex:gpt-6.3-astra**.",
+  },
+  {
     id: "2026-12-15-connector-images",
     date: "2026-12-15",
     kind: "improved",
