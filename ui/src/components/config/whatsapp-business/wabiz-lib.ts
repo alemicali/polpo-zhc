@@ -397,12 +397,12 @@ export const WA_FLOW_STARTER = {
 
 /** What is plainly wrong with a Flow JSON (Meta's validation says the rest). */
 export function flowJsonProblem(json: string): string | undefined {
-  let f: any;
+  let f: { version?: unknown; screens?: Array<{ terminal?: unknown } | null> } | null;
   try { f = JSON.parse(json); } catch (e) { return `Not JSON: ${(e as Error).message}`; }
   if (!f || typeof f !== "object" || Array.isArray(f)) return "The Flow JSON is an object";
   if (typeof f.version !== "string" || !/^\d+\.\d+$/.test(f.version)) return 'version: like "7.3"';
   if (!Array.isArray(f.screens) || !f.screens.length) return "screens: at least one";
-  if (!f.screens.some((s: any) => s?.terminal === true)) return "At least one screen must be terminal";
+  if (!f.screens.some((s) => s?.terminal === true)) return "At least one screen must be terminal";
   return undefined;
 }
 

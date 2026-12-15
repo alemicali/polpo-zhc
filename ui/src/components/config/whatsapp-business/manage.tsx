@@ -7,7 +7,7 @@
  * updates, the blocked contacts, what people see when they open the chat (ice breakers, / commands,
  * welcome message), the QR codes / short links and the WhatsApp Flows (forms inside WhatsApp).
  */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Ban, Copy, ExternalLink, ImageUp, KeyRound, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -683,8 +683,7 @@ function WaGroupDetail({ channel, group, onClose }: { channel: string; group: Wa
   const [confirmReset, setConfirmReset] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const { busy, run } = useRun();
-  const loaded = useRef(false);
-  if (!loaded.current) { loaded.current = true; void get(group.id).then(setG, (e: Error) => toast.error(e.message)); }
+  useEffect(() => { void get(group.id).then(setG, (e: Error) => toast.error(e.message)); }, [get, group.id]);
   const copy = (url: string) => void navigator.clipboard?.writeText(url).then(() => toast.success("Link copied"), () => toast.error("Could not copy"));
   const who = (p: { waId?: string; userId?: string; username?: string }) => (p.username ? `@${p.username}` : p.waId ?? p.userId ?? "?");
   return (
@@ -791,11 +790,9 @@ function WaFlowEditor({ channel, flow, onClose }: { channel: string; flow: WaBus
   const [errors, setErrors] = useState<WaFlowValidationError[]>(flow.validationErrors);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const { busy, run } = useRun();
-  const loaded = useRef(false);
-  if (!loaded.current) {
-    loaded.current = true;
+  useEffect(() => {
     void get(flow.id).then((f) => { setDetail(f); setJsonText(f.flowJson ? prettyJson(f.flowJson) : prettyJson(WA_FLOW_STARTER)); setErrors(f.validationErrors); }, (e: Error) => toast.error(e.message));
-  }
+  }, [get, flow.id]);
   const f = detail ?? flow;
   const draft = f.status === "DRAFT";
   const problem = json ? flowJsonProblem(json) : undefined;
