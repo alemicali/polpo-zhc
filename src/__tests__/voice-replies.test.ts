@@ -137,3 +137,24 @@ describe("set_voice_replies", () => {
     expect(await executeOrchestratorTool("set_voice_replies", { mode: "loud" }, polpo as unknown as Orchestrator)).toMatch(/^Error: mode must be/);
   });
 });
+
+describe("an agent's voice", () => {
+  it("each provider's voice from a gender or the provider's own name", async () => {
+    const { speechVoice } = await import("../tools/audio-tools.js");
+    expect(speechVoice("openai")).toBe("alloy");
+    expect(speechVoice("openai", { gender: "male" })).toBe("onyx");
+    expect(speechVoice("openai", { gender: "female" })).toBe("nova");
+    expect(speechVoice("openai", { name: "Echo", gender: "female" })).toBe("echo");
+    expect(speechVoice("openai", { name: "it-IT-DiegoNeural", gender: "male" })).toBe("onyx");
+    expect(speechVoice("elevenlabs", { gender: "male" })).toBe("pNInz6obpgDQGcFmaJgB");
+    expect(speechVoice("elevenlabs", { name: "AbCdEfGhIjKlMnOpQrSt" })).toBe("AbCdEfGhIjKlMnOpQrSt");
+  });
+
+  it("Polpo sets an agent's voice and image model, and refuses a bad voice", async () => {
+    const polpo = { getAgents: vi.fn(async () => [{ name: "leo" }]), updateAgent: vi.fn(async () => {}), getConfig: () => ({ teams: [{ name: "t", agents: [{ name: "leo" }] }] }) };
+    const r = await executeOrchestratorTool("update_agent", { name: "leo", voice: { gender: "male" }, imageModel: "codex-cli:gpt-image" }, polpo as unknown as Orchestrator);
+    expect(r).not.toMatch(/^Error/);
+    expect(polpo.updateAgent).toHaveBeenCalledWith("leo", expect.objectContaining({ voice: { gender: "male" }, imageModel: "codex-cli:gpt-image" }));
+    expect(await executeOrchestratorTool("update_agent", { name: "leo", voice: { gender: "robot" } }, polpo as unknown as Orchestrator)).toMatch(/^Error: voice.gender/);
+  });
+});

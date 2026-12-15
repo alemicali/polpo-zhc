@@ -23,6 +23,7 @@ import { useAgentDetail } from "./agent-detail-context";
 import { categoryEnabled, getToolMeta, getSkillMeta, toolCategories } from "@/lib/agent-meta";
 import { AgentConnectorsSection } from "@/components/connectors/agent-connectors-section";
 import { AgentNotificationsSection } from "./agent-notifications-section";
+import { AgentVoiceImagesSection } from "./agent-voice-images-section";
 
 
 export function AgentToolsTab() {
@@ -180,6 +181,9 @@ export function AgentToolsTab() {
 
         {/* Notification channels it may post to (send_notification) */}
         <AgentNotificationsSection />
+
+        {/* Voice replies, its voice and its image model */}
+        <AgentVoiceImagesSection />
 
         {/* Allowed Paths */}
         {agent.allowedPaths && agent.allowedPaths.length > 0 && (

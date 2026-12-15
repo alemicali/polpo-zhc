@@ -23,7 +23,7 @@ and the compiler rejects it too):
 | Model and engine | `model`, `engine` (Polpo, a harness or a CLI with its options and CLI account), `reasoning`, `runtime`, `loops`, `pipeline` |
 | Tools and access | `allowedTools`, `allowedPaths`, `skills`, `connectorTools` (per-connector tool selection), `progressiveTools`, `emailAllowedDomains`, `notifyChannels` / `notifyRateLimit` (the notification channels it may post to, [agent-notifications.md](agent-notifications.md)) |
 | Limits | `maxTurns`, `maxConcurrency`, `compaction` |
-| Behaviour | `voiceReplies`, `learning`, `drive` |
+| Behaviour | `voiceReplies`, `voice`, `imageModel`, `learning`, `drive` |
 | Where it runs | `sandbox`, `computers`, `defaultComputer`, `browserProfile`, `browserEgress` |
 | Registry metadata | `author`, `tags` |
 

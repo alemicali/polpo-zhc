@@ -747,26 +747,41 @@ async function edgeTtsSpeech(bin: string, text: string, voice: string, ext: stri
  * Text to speech outside the tool (voice replies in chats): OpenAI (Ogg/Opus, what Telegram voice
  * messages use), else ElevenLabs, else the free edge-tts when installed (MP3); null when none works.
  */
+/** Each provider's voice for an agent's voice: its own name when it is that provider's, else by gender. */
+const OPENAI_VOICES = new Set(["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"]);
+export function speechVoice(provider: "openai" | "elevenlabs", voice?: { gender?: "male" | "female"; name?: string }): string {
+  const name = voice?.name?.trim();
+  if (provider === "openai") {
+    if (name && OPENAI_VOICES.has(name.toLowerCase())) return name.toLowerCase();
+    return voice?.gender === "male" ? "onyx" : voice?.gender === "female" ? "nova" : "alloy";
+  }
+  // ElevenLabs voice ids are 20 characters (Adam: male, Rachel: female and the default)
+  if (name && /^[A-Za-z0-9]{20}$/.test(name)) return name;
+  return voice?.gender === "male" ? "pNInz6obpgDQGcFmaJgB" : "21m00Tcm4TlvDq8ikWAM";
+}
+
 export async function synthesizeSpeech(
   text: string,
   vault?: ResolvedVault,
   signal?: AbortSignal,
   /** The text's language ("it", "en"…): edge-tts picks that language's native voice. */
   language?: string,
+  /** The agent's voice: a gender or a provider's voice name. */
+  voice?: { gender?: "male" | "female"; name?: string },
 ): Promise<{ data: Buffer; mimeType: string; filename: string; provider: string } | null> {
   const openai = vault?.getKey("openai", "key") ?? process.env.OPENAI_API_KEY;
   if (openai) {
-    const data = await openAISpeech(text, openai, { model: "tts-1", voice: "alloy", format: "opus" }, signal);
+    const data = await openAISpeech(text, openai, { model: "tts-1", voice: speechVoice("openai", voice), format: "opus" }, signal);
     return { data, mimeType: "audio/ogg", filename: "voice.ogg", provider: "openai" };
   }
   const elevenlabs = vault?.getKey("elevenlabs", "key") ?? process.env.ELEVENLABS_API_KEY;
   if (elevenlabs) {
-    const data = await elevenLabsSpeech(text, elevenlabs, { model: "eleven_multilingual_v2", voiceId: "21m00Tcm4TlvDq8ikWAM", outputFormat: "mp3_44100_128" }, signal);
+    const data = await elevenLabsSpeech(text, elevenlabs, { model: "eleven_multilingual_v2", voiceId: speechVoice("elevenlabs", voice), outputFormat: "mp3_44100_128" }, signal);
     return { data, mimeType: "audio/mpeg", filename: "voice.mp3", provider: "elevenlabs" };
   }
   const edge = resolveEdgeTtsBin();
   if (edge) {
-    const data = await edgeTtsSpeech(edge, text, resolveEdgeVoice(undefined, language), ".mp3", signal);
+    const data = await edgeTtsSpeech(edge, text, resolveEdgeVoice(voice?.name, language, voice?.gender), ".mp3", signal);
     return { data, mimeType: "audio/mpeg", filename: "voice.mp3", provider: "edge" };
   }
   return null;

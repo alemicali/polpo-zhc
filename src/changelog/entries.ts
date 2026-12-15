@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-agent-voice-images",
+    date: "2026-12-15",
+    kind: "new",
+    title: "Agenti: la loro voce, le loro immagini, una risposta sola su WhatsApp",
+    summary: "Scegli voce maschile o femminile per le risposte vocali e il modello con cui l'agente crea immagini, anche con l'abbonamento ChatGPT. Su WhatsApp le manda in chat e risponde una volta sola.",
+    body: "Nella scheda **Tools** dell'agente, **Voice and images**:\n\n- **Risposte vocali** su Telegram e WhatsApp: spente, a un vocale, sempre.\n- **La sua voce**: maschile o femminile su ogni servizio di sintesi, oppure il nome di una voce precisa.\n- **Modello immagini**: per esempio **ChatGPT plan** (`codex-cli:gpt-image`) usa l'abbonamento ChatGPT collegato al server.\n\nSu WhatsApp, se l'endpoint dell'agente ha `image_generate`, l'agente crea l'immagine e la manda come foto. Un vocale non è più seguito dallo stesso testo, e se l'agente ha già risposto con i suoi messaggi il testo finale non arriva una seconda volta.",
+  },
+  {
     id: "2026-12-15-wabiz-direct-send",
     date: "2026-12-15",
     kind: "new",

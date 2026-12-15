@@ -1579,10 +1579,17 @@ export class WaBusinessService implements WaBusinessNotifier {
     }
     const cfg = this.need(name);
     const chatId = wabizChatId(String(cfg.phoneNumberId), waId);
-    const reply = await gateway.handle({
+    const turnKey = `${name}|${chatId}`;
+    this.turnReplies.delete(turnKey);
+    let reply = await gateway.handle({
       waId, chatId, ...(displayName ? { name: displayName } : {}), text, messageId: wamid,
       ...(attachments.length ? { attachments } : {}), ...(voice ? { voice: true } : {}),
     });
+    // the agent already answered with its own messages (wabiz_send…): its final text is a report of
+    // that ("I replied on WhatsApp"), not something to send, and neither is its voice; files still go
+    if (reply && this.turnReplies.delete(turnKey)) {
+      reply = { text: "", ...(reply.files?.length ? { files: reply.files } : {}) };
+    }
     // done before the reply goes out: a crash while sending loses the reply rather than sending it twice
     await store.markProcessed(`done:${name}:${wamid}`, this.iso());
     if (reply) await this.sendGatewayReply(name, chatId, reply);
@@ -1592,17 +1599,27 @@ export class WaBusinessService implements WaBusinessNotifier {
    * The agent's answer: text; its reply buttons as interactive buttons (up to 3, 20 characters) or a
    * list (up to 10 rows); its files as media; a voice reply as audio. Inside the window by construction.
    */
+  /** Chats whose agent answered with its own tools during the running turn (name|chatId). */
+  private readonly turnReplies = new Set<string>();
+
+  /** An endpoint's turn answered with its own tools (wabiz_send…): its final text is not sent again. */
+  noteTurnReply(name: string, chatId: string): void {
+    this.turnReplies.add(`${name}|${chatId}`);
+  }
+
   async sendGatewayReply(name: string, chatId: string, reply: WaBizGatewayReply): Promise<void> {
     const sentBy = this.config(name)?.gateway?.agent ?? "polpo";
     const buttons = (reply.buttons ?? []).flat().filter((b) => b.text && b.data);
+    let spoken = false;
     if (reply.voice) {
       // a voice note (play bar and transcription in WhatsApp) when it converts; else a plain audio
       const note = await toVoiceNote(reply.voice.data);
       const audio = note
         ? { outbound: { type: "media" as const, kind: "audio" as const, voice: true }, file: { data: note, mimeType: "audio/ogg", filename: "voice.ogg" } }
         : { outbound: { type: "media" as const, kind: "audio" as const }, file: { data: reply.voice.data, mimeType: reply.voice.mimeType, filename: reply.voice.filename } };
-      await this.sendMessage(name, chatId, audio.outbound, { sentBy, file: audio.file }).catch((err) => {
+      spoken = await this.sendMessage(name, chatId, audio.outbound, { sentBy, file: audio.file }).then(() => true, (err) => {
         this.o.log?.("warn", `WhatsApp Business "${name}": the voice reply was not sent (${(err as Error).message}); sending the text`);
+        return false;
       });
     }
     if (buttons.length && reply.text.trim()) {
@@ -1612,8 +1629,8 @@ export class WaBusinessService implements WaBusinessNotifier {
       if (fitsButtons) await this.sendMessage(name, chatId, { type: "buttons", body, buttons: buttons.map((b) => ({ id: b.data.slice(0, 256), title: b.text })) }, { sentBy });
       else if (fitsList) await this.sendMessage(name, chatId, { type: "list", body, button: "Choose", sections: [{ rows: buttons.map((b) => ({ id: b.data.slice(0, 200), title: b.text })) }] }, { sentBy });
       else await this.sendText(name, chatId, `${body}\n\n${buttons.map((b) => `• ${b.text}`).join("\n")}`, { sentBy, initiated: "reply" });
-    } else if (reply.text.trim()) {
-      // with a voice reply the text follows it (WhatsApp audio has no caption)
+    } else if (reply.text.trim() && !spoken) {
+      // a voice reply says it: the same words again as text would be a second answer
       await this.sendReply(name, chatId, reply.text);
     }
     for (const f of reply.files ?? []) {

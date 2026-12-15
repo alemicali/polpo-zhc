@@ -53,7 +53,7 @@ import { describeTaskFailure, taskFailure } from "@polpo-ai/core/task-failure";
 import { RATE_LIMIT_MAX_RETRIES, rateLimitWaiting } from "@polpo-ai/core/rate-limit";
 import { countTaskOutcomes, taskSkip, taskSkipLabel } from "@polpo-ai/core/task-skip";
 import { parseSince } from "@polpo-ai/core/iso-duration";
-import { resolveDependencies, resolveOutputStorage } from "@polpo-ai/core";
+import { agentVoiceProblem, resolveDependencies, resolveOutputStorage } from "@polpo-ai/core";
 import { createCliStores } from "../cli/stores.js";
 import { detectProviders } from "../setup/providers.js";
 import { listModels, resolveModelSpec } from "./pi-client.js";
@@ -941,6 +941,13 @@ const agentLearningParam = Type.Optional(Type.Object({
   idleMinutes: Type.Optional(Type.Number({ minimum: 0, description: "Review after this many quiet minutes (default 30, 0 = never)" })),
   skills: Type.Optional(Type.Boolean({ description: "Also create and update its own skills, not only memory (default true)" })),
 }, { description: "Learning from its conversations: off by default. Changes apply directly and can be reverted (revert_agent_learning). Omit to keep current." }));
+const agentVoiceParam = Type.Optional(Type.Object({
+  gender: Type.Optional(Type.Union([Type.Literal("male"), Type.Literal("female")], { description: "Each provider's male or female voice" })),
+  name: Type.Optional(Type.String({ description: "A provider's own voice: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id), Edge (it-IT-DiegoNeural…)" })),
+}, { description: "Its voice when it speaks (voice replies). Omit to keep current." }));
+const agentImageModelParam = Type.Optional(Type.String({
+  description: "Its image model, 'gateway:provider/model' (e.g. 'codex-cli:gpt-image': the ChatGPT subscription); '' for Settings → Media. Omit to keep current.",
+}));
 const agentVoiceRepliesParam = Type.Optional(Type.Union([Type.Literal("off"), Type.Literal("voice"), Type.Literal("always")], {
   description: "Telegram voice replies: off (default), voice (answer voice messages with one), always. Omit to keep current.",
 }));
@@ -1173,6 +1180,8 @@ const addAgentTool: Tool = {
     progressiveTools: agentProgressiveToolsParam,
     learning: agentLearningParam,
     voiceReplies: agentVoiceRepliesParam,
+    voice: agentVoiceParam,
+    imageModel: agentImageModelParam,
     drive: agentDriveParam,
   }),
 };
@@ -1262,6 +1271,8 @@ const updateAgentTool: Tool = {
     sandbox: agentSandboxParam,
     learning: agentLearningParam,
     voiceReplies: agentVoiceRepliesParam,
+    voice: agentVoiceParam,
+    imageModel: agentImageModelParam,
     drive: agentDriveParam,
     publish: Type.Optional(Type.Boolean({ description: "Agents are versioned: false keeps the change in the draft (publish later: agent_publish); true publishes a new version. Default: the instance setting (normally publish and deploy)" })),
     deploy: Type.Optional(Type.Boolean({ description: "true: publish and deploy the new version to production now" })),
@@ -4850,6 +4861,8 @@ async function execAddAgent(polpo: Orchestrator, args: Record<string, unknown>):
     emailAllowedDomains: args.emailAllowedDomains as string[] | undefined,
     learning: args.learning as AgentConfig["learning"] | undefined,
     voiceReplies: args.voiceReplies as AgentConfig["voiceReplies"] | undefined,
+    ...(args.voice ? { voice: args.voice as AgentConfig["voice"] } : {}),
+    ...(typeof args.imageModel === "string" && args.imageModel.trim() ? { imageModel: args.imageModel.trim() } : {}),
     drive: args.drive as AgentConfig["drive"] | undefined,
   };
   const platform = agentPlatformFields(polpo, args, false);
@@ -4922,6 +4935,12 @@ async function execUpdateAgent(polpo: Orchestrator, args: Record<string, unknown
   if (args.learning !== undefined) updates.learning = args.learning as AgentConfig["learning"];
   if (args.drive !== undefined) updates.drive = { ...(existing.drive ?? {}), ...(args.drive as AgentConfig["drive"]) };
   if (args.voiceReplies !== undefined) updates.voiceReplies = args.voiceReplies as AgentConfig["voiceReplies"];
+  if (args.voice !== undefined) {
+    const bad = agentVoiceProblem(args.voice);
+    if (bad) return `Error: ${bad}`;
+    updates.voice = args.voice as AgentConfig["voice"];
+  }
+  if (typeof args.imageModel === "string") updates.imageModel = args.imageModel.trim() || undefined;
   let sandboxNote = "";
   if (args.sandbox !== undefined) {
     const requested = (args.sandbox ?? {}) as Record<string, any>;

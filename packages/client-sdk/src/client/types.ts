@@ -795,8 +795,17 @@ export interface Pipeline {
   steps: PipelineStep[];
 }
 
+/** An agent's speaking voice: a gender or a provider's voice name. */
+export interface AgentVoice { gender?: "male" | "female"; name?: string }
+
 export interface AgentConfig {
   name: string;
+  /** Voice replies in Telegram / WhatsApp chats. */
+  voiceReplies?: "off" | "voice" | "always";
+  /** Its voice when it speaks (voice replies). */
+  voice?: AgentVoice;
+  /** Its image model, "gateway:provider/model" (e.g. "codex-cli:gpt-image": the ChatGPT subscription). */
+  imageModel?: string;
   /** The agent level of the outputs cascade for its tasks (absent: inherit the instance's). */
   outputStorage?: import("./outputs-types.js").OutputStorageChoice;
   /** ISO timestamp of when this agent was created / added to the team. */
@@ -2201,6 +2210,11 @@ export interface AddAgentRequest {
 }
 
 export interface UpdateAgentRequest {
+  voiceReplies?: "off" | "voice" | "always";
+  /** null clears it. */
+  voice?: AgentVoice | null;
+  /** null or "" clears it (Settings → Media). */
+  imageModel?: string | null;
   /** The agent level of the outputs cascade; null: inherit again. */
   outputStorage?: import("./outputs-types.js").OutputStorageChoice | null;
   role?: string;

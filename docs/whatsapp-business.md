@@ -162,7 +162,13 @@ The channel shows the exact command. Nothing else of the instance is exposed by 
   buttons** (up to 3, 20 characters) or a **list** (up to 10 rows); its files as media (image,
   audio, video or document by type and size); a voice reply (the agent's `voiceReplies`) as a real
   **voice note** (converted with ffmpeg to OGG/Opus mono up to 512 KB and sent with
-  `audio.voice: true`; a plain audio when it does not convert). A question the agent asks with 2–10
+  `audio.voice: true`; a plain audio when it does not convert), in the agent's `voice` (male / female
+  or a provider's voice name); a voice reply is the answer, so its text is not sent again (only when
+  the voice note fails). When the agent answered during its turn with its own tools (`wabiz_send`,
+  buttons, a list…), its final text is not sent (it would be a second answer or a report of the
+  first); its files still go. With `image_generate` among its endpoint's tools an agent makes an
+  image with its image model (`imageModel`, e.g. `codex-cli:gpt-image`, the ChatGPT subscription;
+  default Settings → Media) and sends it to that person as a photo. A question the agent asks with 2–10
   choices (`ask_user`) arrives as reply buttons or a list; a tap answers with the option. Read
   receipts and the typing indicator use the contact's last message.
 - **While the agent works** the typing indicator is renewed (Meta shows it up to 25 s; it is sent
