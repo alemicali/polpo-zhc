@@ -111,6 +111,11 @@ export interface WaBusinessSettings {
    * answers: INIT opens the first screen, data_exchange completes the flow with the data.
    */
   flowEndpoints?: Record<string, string>;
+  /** The WhatsApp Business app on the same number (coexistence). */
+  coexistence?: {
+    /** After someone writes from the app, the agent stays quiet in that chat for this long (default 30, 0: never). */
+    pauseAgentMinutes?: number;
+  };
   /** Voice calls (Calling API): what happens when someone calls the number. */
   calling?: {
     /**
@@ -148,6 +153,7 @@ export interface ResolvedWaBusinessSettings {
   flowEndpoints: Record<string, string>;
   groups: { agentReplies: boolean };
   calling: { onIncoming: "ring" | "reject" | "forward"; forwardUrl?: string };
+  coexistence: { pauseAgentMinutes: number };
 }
 
 export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): ResolvedWaBusinessSettings {
@@ -173,6 +179,7 @@ export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): Re
     sharedRoutes: { ...(b?.sharedApp?.routes ?? {}) },
     flowEndpoints: { ...(b?.flowEndpoints ?? {}) },
     groups: { agentReplies: b?.groups?.agentReplies !== false },
+    coexistence: { pauseAgentMinutes: Number.isFinite(b?.coexistence?.pauseAgentMinutes) && b!.coexistence!.pauseAgentMinutes! >= 0 ? Math.min(b!.coexistence!.pauseAgentMinutes!, 7 * 24 * 60) : 30 },
     calling: {
       onIncoming: b?.calling?.onIncoming === "reject" || (b?.calling?.onIncoming === "forward" && b.calling.forwardUrl) ? b.calling.onIncoming : "ring",
       ...(b?.calling?.forwardUrl ? { forwardUrl: b.calling.forwardUrl } : {}),
@@ -425,6 +432,13 @@ export interface WaBizContact {
   aliasOf?: string;
   /** A WhatsApp group the business created (Groups API): the conversation is the group's. */
   group?: WaBizGroupInfo;
+  /**
+   * Who answers this conversation when the number is shared (conversation routing / thread control):
+   * "other" — another app or the business's people (the agent stays quiet), "us", or "idle".
+   */
+  thread?: { owner: "us" | "other" | "idle"; role?: string; at: string; summary?: string };
+  /** When someone last wrote from the WhatsApp Business app on the same number (coexistence). */
+  appReplyAt?: string;
   name?: string;
   /** The last message the contact wrote (opens the 24-hour window). */
   lastInboundAt?: string;
@@ -488,6 +502,8 @@ export interface WaBizMessage {
   initiated?: "reply" | "business";
   /** Who sent it (an agent's name, "polpo", "notification", "operator"). */
   sentBy?: string;
+  /** Imported from the WhatsApp Business app's chat history (coexistence). */
+  imported?: boolean;
   template?: { name: string; language: string; category?: string };
   /** In a group: who wrote it (phone number or BSUID, and their name). */
   participant?: { id: string; name?: string };
@@ -723,6 +739,7 @@ export function validateWaBusinessChannel(name: string, c: Record<string, unknow
   }
   if (b.catalogId !== undefined && !ID.test(s(b.catalogId))) errors.push("business.catalogId: the catalog's id (digits)");
   if (b.appId !== undefined && !ID.test(s(b.appId))) errors.push("business.appId: the Meta app's id (digits)");
+  if (b.coexistence?.pauseAgentMinutes !== undefined && !(Number.isInteger(b.coexistence.pauseAgentMinutes) && b.coexistence.pauseAgentMinutes >= 0 && b.coexistence.pauseAgentMinutes <= 7 * 24 * 60)) errors.push("business.coexistence.pauseAgentMinutes: 0 to 10080 minutes");
   if (b.calling?.onIncoming !== undefined && !["ring", "reject", "forward"].includes(b.calling.onIncoming)) errors.push("business.calling.onIncoming: ring, reject or forward");
   if (b.calling?.onIncoming === "forward" && !/^https:\/\/\S+$/.test(String(b.calling.forwardUrl ?? ""))) errors.push("business.calling.forwardUrl: an https URL (needed to forward calls)");
   for (const [flow, url] of Object.entries(b.flowEndpoints ?? {})) {

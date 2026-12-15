@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-wabiz-coexistence",
+    date: "2026-12-15",
+    kind: "new",
+    title: "WhatsApp: app Business e agente sullo stesso numero",
+    summary: "Se rispondi dall'app WhatsApp Business, il messaggio compare nella conversazione e l'agente si fa da parte per un po'. Puoi anche passare una chat a una persona e riprenderla.",
+    body: [
+      "- I messaggi scritti dall'app sul telefono si vedono nella conversazione; l'agente non risponde in quella chat per 30 minuti.",
+      "- Importi rubrica e cronologia (fino a 6 mesi) dall'app: compaiono nelle conversazioni senza che l'agente risponda.",
+      "- «Passa alle persone» mette in pausa l'agente in quella chat; «L'agente risponde di nuovo» lo riattiva.",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-15-wabiz-calls",
     date: "2026-12-15",
     kind: "new",

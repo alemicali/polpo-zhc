@@ -605,6 +605,33 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
     responses: { 200: json(anyData, "Sent"), ...errors },
   }), async (c) => run(c, (s) => { const p = c.req.valid("param"); const b = c.req.valid("json"); return s.pinGroupMessage(p.name, p.groupId, b.messageId, b.pin, b.days); }));
 
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/coexistence", tags, summary: "Whether the number is also on the WhatsApp Business app, and what its sync has done",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "Coexistence status and sync progress"), ...errors },
+  }), async (c) => run(c, (s) => s.coexistence(c.req.valid("param").name)));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/coexistence/sync", tags, summary: "Ask Meta for the WhatsApp Business app's contacts or chat history",
+    description: "Each once per onboarding, within 24 hours of it. The history (up to 6 months, no groups) arrives in chunks by the history webhook; the business may decline to share it.",
+    request: { params: z.object({ name: nameParam }), body: { content: { "application/json": { schema: z.object({ what: z.enum(["contacts", "history"]) }) } } } },
+    responses: { 200: json(anyData, "The sync state"), ...errors },
+  }), async (c) => run(c, (s) => s.requestAppSync(c.req.valid("param").name, c.req.valid("json").what)));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/thread-control", tags, summary: "Pass a conversation to another app or role, take it, or release it",
+    description: "Conversation routing (set up in Meta Business Suite). While another app answers, the agent stays quiet in that chat.",
+    request: {
+      params: z.object({ name: nameParam }),
+      body: { content: { "application/json": { schema: z.object({
+        to: z.string().min(1).max(200), action: z.enum(["pass", "take", "release"]),
+        targetRole: z.enum(["ai_agent", "ctwa", "customer_service", "escalation", "marketing", "utility"]).optional(),
+        metadata: z.string().max(2000).optional(),
+      }) } } },
+    },
+    responses: { 200: json(anyData, "Who answers now"), ...errors },
+  }), async (c) => run(c, (s) => { const b = c.req.valid("json"); return s.threadControl(c.req.valid("param").name, b.to, b.action, { ...(b.targetRole ? { targetRole: b.targetRole } : {}), ...(b.metadata ? { metadata: b.metadata } : {}) }); }));
+
   const onOff = z.enum(["ENABLED", "DISABLED"]);
   const hhmm = z.string().regex(/^\d{4}$/);
   const callSettingsSchema = z.object({

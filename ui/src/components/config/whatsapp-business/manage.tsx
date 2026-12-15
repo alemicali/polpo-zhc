@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Ban, Copy, ExternalLink, ImageUp, KeyRound, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows, useWaGroups, useWaCalling,
+  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows, useWaGroups, useWaCalling, useWaCoexistence,
   type WaBusinessAnalyticsKind, type WaBusinessAnalyticsQuery, type WaBusinessPhoneAction, type WaBusinessStatus, type WaBusinessTemplate,
   type WaBusinessTemplateDefinition, type WaBusinessGroup, type WaBusinessCallPermission, type WaBusinessFlow, type WaFlowCategory, type WaFlowValidationError,
 } from "@polpo-ai/react";
@@ -674,6 +674,44 @@ export function WaQrCodesPanel({ channel }: { channel: string }) {
   );
 }
 
+// ── WhatsApp Business app on the same number ─────────────────────────
+
+export function WaCoexistencePanel({ channel }: { channel: string }) {
+  const { coexistence, isLoading, error, sync } = useWaCoexistence(channel);
+  const { busy, run } = useRun();
+  const [asking, setAsking] = useState<"contacts" | "history" | null>(null);
+  if (isLoading && !coexistence) return null;
+  if (error || !coexistence) return null;
+  const c = coexistence.sync.contacts;
+  const h = coexistence.sync.history;
+  return (
+    <div className="space-y-2 rounded-md border border-border/40 p-2.5" data-testid="wabiz-coexistence">
+      <div className="flex items-center gap-2">
+        <p className="text-xs font-medium">WhatsApp Business app</p>
+        <Badge variant="outline" className={cn("font-normal", coexistence.onBizApp ? TONE.success : TONE.muted)}>{coexistence.onBizApp ? "also on the app" : "API only"}</Badge>
+      </div>
+      {coexistence.onBizApp ? (
+        <>
+          <p className="text-micro text-muted-foreground">Messages written from the app show in the conversations; the agent stays quiet in that chat for {coexistence.pauseAgentMinutes} min (business.coexistence.pauseAgentMinutes). Groups, calls and broadcast lists stay in the app.</p>
+          <div className="space-y-1 text-caption">
+            <div className="flex items-center gap-2" data-testid="wabiz-coex-contacts">
+              <span className="min-w-0 flex-1">Contacts: {c?.lastAt ? `${c.added} synced` : c?.requestedAt ? "requested, waiting for Meta" : "not synced"}</span>
+              {!c?.requestedAt && <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy === "contacts"} onClick={() => setAsking("contacts")}>Sync</Button>}
+            </div>
+            <div className="flex items-center gap-2" data-testid="wabiz-coex-history">
+              <span className="min-w-0 flex-1">Chat history: {h?.declined ? "the business declined to share it" : h?.lastAt ? `${h.messages} messages, ${h.progress ?? 0}%` : h?.requestedAt ? "requested, waiting for Meta" : "not synced"}</span>
+              {!h?.requestedAt && <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy === "history"} onClick={() => setAsking("history")}>Sync</Button>}
+            </div>
+          </div>
+        </>
+      ) : <p className="text-micro text-muted-foreground">To use the WhatsApp Business app and Polpo on the same number, onboard the number with Embedded Signup's "WhatsApp Business app" option.</p>}
+      <ConfirmDialog open={!!asking} onOpenChange={(o) => { if (!o) setAsking(null); }} title={asking === "history" ? "Bring in the chat history?" : "Bring in the app's contacts?"}
+        description={asking === "history" ? "Up to 6 months of one-to-one chats, kept in the conversations and never answered. Meta allows it once, within 24 hours of onboarding; the business confirms it in the app." : "Names and usernames for the conversations. Meta allows it once, within 24 hours of onboarding."}
+        confirmLabel="Sync" onConfirm={() => { const w = asking!; setAsking(null); void run(w, () => sync(w), "Requested: Meta sends it in a moment"); }} />
+    </div>
+  );
+}
+
 // ── Calls ────────────────────────────────────────────────────────────
 
 const WEEK = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] as const;
@@ -1022,7 +1060,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
       <TabsContent value="flows"><WaFlowsPanel channel={channel} /></TabsContent>
       <TabsContent value="groups"><WaGroupsPanel channel={channel} /></TabsContent>
       <TabsContent value="calls"><WaCallingPanel channel={channel} /></TabsContent>
-      <TabsContent value="phone" className="space-y-3"><WaUsernamePanel channel={channel} />{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
+      <TabsContent value="phone" className="space-y-3"><WaUsernamePanel channel={channel} /><WaCoexistencePanel channel={channel} />{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
       <TabsContent value="analytics"><WaAnalyticsPanel channel={channel} /></TabsContent>
       <TabsContent value="account"><WaAccountEventsList channel={channel} /></TabsContent>
       <TabsContent value="blocked"><WaBlockedList channel={channel} /></TabsContent>

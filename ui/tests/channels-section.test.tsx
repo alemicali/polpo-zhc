@@ -42,6 +42,7 @@ vi.mock("@polpo-ai/react", () => ({
   usePeers: () => ({ peers: live.peers, presence: live.presence, isLoading: false, unavailable: false, refetch: vi.fn(), link: live.link }),
   useWaContacts: () => ({ contacts: live.contacts, isLoading: false, error: null, refetch: vi.fn(), setOptIn: live.setOptIn, erase: live.erase, setBlocked: vi.fn(async () => ({ done: [], failed: [] })) }),
   useWaTemplates: () => ({ templates: [], isLoading: false, error: null, sync: vi.fn(), create: vi.fn(), edit: vi.fn(), remove: vi.fn() }),
+  useWaThreadControl: () => ({ threadControl: vi.fn() }),
   useWaConversation: () => ({ conversation: undefined, isLoading: false, error: null, refetch: vi.fn(), send: vi.fn(), sendTemplate: vi.fn(), react: vi.fn(), markRead: vi.fn() }),
   useWaBusinessProfile: () => ({ profile: {}, isLoading: false, error: null, refetch: vi.fn(), update: vi.fn() }),
   useWaBlocked: () => ({ blocked: [], isLoading: false, error: null, refetch: vi.fn(), block: vi.fn(), unblock: vi.fn() }),

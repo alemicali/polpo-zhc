@@ -241,7 +241,7 @@ import type {
   WaBusinessFlow,
   WaBusinessFlowEncryption,
   WaBusinessGroup,
-  WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission,
+  WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission, WaBusinessCoexistence, WaBusinessThread, WaThreadRole,
   WaFlowCategory,
   WaFlowValidationError,
   WaBusinessBlockResult,
@@ -2268,6 +2268,20 @@ export class PolpoClient {
 
   pinWaBusinessGroupMessage(channel: string, groupId: string, messageId: string, pin: boolean, days?: number): Promise<{ id: string }> {
     return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}/pin`, { messageId, pin, ...(days ? { days } : {}) });
+  }
+
+  getWaBusinessCoexistence(channel: string): Promise<WaBusinessCoexistence> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/coexistence`);
+  }
+
+  /** Ask Meta for the WhatsApp Business app's contacts or chat history (each once, within 24 hours of onboarding). */
+  requestWaBusinessAppSync(channel: string, what: "contacts" | "history"): Promise<WaBusinessCoexistence["sync"]> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/coexistence/sync`, { what });
+  }
+
+  /** Pass a conversation to another app or role, take it, or release it. */
+  waBusinessThreadControl(channel: string, to: string, action: "pass" | "take" | "release", o: { targetRole?: WaThreadRole; metadata?: string } = {}): Promise<{ requestId?: string; thread: WaBusinessThread }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/thread-control`, { to, action, ...o });
   }
 
   getWaBusinessCallSettings(channel: string): Promise<WaBusinessCallSettings> {
