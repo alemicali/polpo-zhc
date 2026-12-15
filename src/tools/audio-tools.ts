@@ -751,6 +751,8 @@ export async function synthesizeSpeech(
   text: string,
   vault?: ResolvedVault,
   signal?: AbortSignal,
+  /** The text's language ("it", "en"…): edge-tts picks that language's native voice. */
+  language?: string,
 ): Promise<{ data: Buffer; mimeType: string; filename: string; provider: string } | null> {
   const openai = vault?.getKey("openai", "key") ?? process.env.OPENAI_API_KEY;
   if (openai) {
@@ -764,7 +766,7 @@ export async function synthesizeSpeech(
   }
   const edge = resolveEdgeTtsBin();
   if (edge) {
-    const data = await edgeTtsSpeech(edge, text, resolveEdgeVoice(), ".mp3", signal);
+    const data = await edgeTtsSpeech(edge, text, resolveEdgeVoice(undefined, language), ".mp3", signal);
     return { data, mimeType: "audio/mpeg", filename: "voice.mp3", provider: "edge" };
   }
   return null;
