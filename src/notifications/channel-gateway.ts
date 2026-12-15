@@ -224,6 +224,8 @@ export interface ChannelChatRequest {
   messages: { role: "user" | "assistant"; content: string | ChannelContentPart[] }[];
   /** Where this turn came from: a recurring check asked in it reports there. */
   origin?: ConversationCheckTarget;
+  /** Live replies: the answer so far, while it is written. */
+  onText?: (textSoFar: string) => void;
 }
 
 /** A file the turn produced for the user (e.g. via open_file), already resolved and checked by the host. */
@@ -364,6 +366,7 @@ export class ChannelGateway {
   private recentMessageIds = new Set<string>(); // dedup guard for duplicate polls
   private onTyping?: (chatId: string, target?: ChannelSendTarget) => Promise<void>;
   private onPartialResponse?: (chatId: string, text: string, target?: ChannelSendTarget) => Promise<void>;
+  private onLiveText?: (chatId: string, text: string, target?: ChannelSendTarget) => void;
   private onLateReply?: (chatId: string, reply: GatewayReply, target?: ChannelSendTarget) => Promise<void>;
   private groupContext = new Map<string, GroupLine[]>(); // group conversation → recent unaddressed messages
   private invites = new Map<string, ChannelInvite>(); // token → invite (in-memory, short-lived)
@@ -517,6 +520,18 @@ export class ChannelGateway {
   /** Set a callback to send partial responses as separate messages (e.g. Telegram messages). */
   setPartialResponseHandler(handler: (chatId: string, text: string, target?: ChannelSendTarget) => Promise<void>): void {
     this.onPartialResponse = handler;
+  }
+
+  /** Live replies (gateway.liveReplies): the answer so far, shown while it is written. */
+  setLiveTextHandler(handler: (chatId: string, text: string, target?: ChannelSendTarget) => void): void {
+    this.onLiveText = handler;
+  }
+
+  /** The live-text callback of a turn, when the channel shows answers while they are written. */
+  private liveFor(msg: InboundMessage): ((text: string) => void) | undefined {
+    if (!this.gatewayConfig.liveReplies || !this.onLiveText) return undefined;
+    const target = this.sendTarget(msg);
+    return (text: string) => { try { this.onLiveText!(msg.chatId, text, target); } catch { /* display only */ } };
   }
 
   /**
@@ -1686,9 +1701,11 @@ export class ChannelGateway {
 
         let turnText = "";
         let streamError: string | undefined;
+        const liveText = this.liveFor(msg);
         for await (const event of piStream) {
           if (event.type === "text_delta") {
             turnText += event.delta;
+            liveText?.(turnText);
           } else if (event.type === "error") {
             streamError = (event as any).error?.errorMessage ?? "Model error";
           }
@@ -1976,7 +1993,8 @@ export class ChannelGateway {
     if (live.progress) this.orchestrator.on("chat:tool", onTool);
     let turn: Awaited<ReturnType<typeof runner>>;
     try {
-      turn = await runner({ agent, sessionId, messages, origin: this.checkTarget(msg) });
+      const liveText = this.liveFor(msg);
+      turn = await runner({ agent, sessionId, messages, origin: this.checkTarget(msg), ...(liveText ? { onText: liveText } : {}) });
     } finally {
       if (live.progress) this.orchestrator.off("chat:tool", onTool);
       live.stop();

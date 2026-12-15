@@ -969,6 +969,7 @@ const ChannelGatewaySchema = z.object({
     echoInbound: z.boolean().optional(),
   }).strict().optional(),
   groupReplies: z.enum(["mentions", "intent"]).optional(),
+  liveReplies: z.boolean().optional(),
   intentThreshold: z.number().min(0).max(1).optional(),
   commands: z.enum(["all", "operators", "none"]).optional(),
 }).strict();

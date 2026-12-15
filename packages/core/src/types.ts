@@ -1664,6 +1664,11 @@ export interface ChannelGatewayConfig {
   /** groupReplies "intent": how sure the classifier must be (0–1) before the agent joins in. Default 0.7. */
   intentThreshold?: number;
   /**
+   * Telegram: the answer appears while it is being written (one message, updated about every
+   * second, then the final text). Default off: the answer arrives whole.
+   */
+  liveReplies?: boolean;
+  /**
    * Who may use slash commands (/help, /new, /agent, /pair…). "all" (default): everyone allowed to write;
    * "operators": only operators (WhatsApp Business: business.operators; elsewhere: people paired or in allowFrom);
    * "none": nobody, every message is chat. A WhatsApp Business channel facing customers always uses "operators".

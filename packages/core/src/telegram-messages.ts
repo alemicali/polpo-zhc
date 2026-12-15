@@ -20,7 +20,12 @@ export type TelegramOutbound =
   | { type: "contact"; phone: string; firstName: string; lastName?: string }
   | { type: "poll"; question: string; options: string[]; multiple?: boolean; anonymous?: boolean; quiz?: { correct: number; explanation?: string } }
   | { type: "buttons"; text: string; buttons: Array<Array<{ text: string; url: string }>> }
-  | { type: "dice"; emoji?: TelegramDice };
+  | { type: "dice"; emoji?: TelegramDice }
+  /**
+   * Reply buttons under the typing box: a tap sends the button's text, or the person's location or
+   * contact card (`request`). `remove: true` takes the keyboard away. Shown until used (`once`, default) or removed.
+   */
+  | { type: "keyboard"; text: string; buttons?: Array<Array<{ text: string; request?: "location" | "contact" }>>; placeholder?: string; once?: boolean; remove?: boolean };
 
 export const TELEGRAM_DICE = ["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"] as const;
 export type TelegramDice = (typeof TELEGRAM_DICE)[number];
@@ -107,8 +112,20 @@ export function telegramOutboundProblem(m: unknown): string | undefined {
     case "dice":
       if (o.emoji !== undefined && !(TELEGRAM_DICE as readonly string[]).includes(o.emoji)) return `emoji: one of ${TELEGRAM_DICE.join(" ")}`;
       return undefined;
+    case "keyboard": {
+      if (!o.text?.trim() || o.text.length > L.text) return `text: 1–${L.text} characters`;
+      if (o.placeholder !== undefined && o.placeholder.length > 64) return "placeholder: up to 64 characters";
+      if (o.remove) return o.buttons?.length ? "remove: true takes the keyboard away, give no buttons" : undefined;
+      const all = Array.isArray(o.buttons) ? o.buttons.flat() : [];
+      if (!all.length || all.length > L.buttonsMax) return `buttons: 1–${L.buttonsMax} reply buttons in rows`;
+      for (const b of all) {
+        if (!b?.text?.trim() || b.text.length > L.buttonText) return `button text: 1–${L.buttonText} characters`;
+        if (b.request !== undefined && b.request !== "location" && b.request !== "contact") return `button "${b.text}": request is location or contact`;
+      }
+      return undefined;
+    }
     default:
-      return "type: media, album, location, venue, contact, poll, buttons or dice";
+      return "type: media, album, location, venue, contact, poll, buttons, dice or keyboard";
   }
 }
 
@@ -130,5 +147,6 @@ export function telegramOutboundSummary(m: TelegramOutbound): string {
     case "poll": return `[${m.quiz ? "quiz" : "poll"}: ${m.question} — ${m.options.join(" / ")}]`;
     case "buttons": return `${m.text}\n[links: ${m.buttons.flat().map((b) => b.text).join(", ")}]`;
     case "dice": return `[${m.emoji ?? "🎲"}]`;
+    case "keyboard": return m.remove ? `${m.text}\n[keyboard removed]` : `${m.text}\n[reply buttons: ${(m.buttons ?? []).flat().map((b) => (b.request ? `${b.text} (shares ${b.request})` : b.text)).join(", ")}]`;
   }
 }

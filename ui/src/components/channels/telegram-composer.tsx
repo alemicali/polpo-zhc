@@ -97,6 +97,12 @@ export function TelegramComposer() {
           <Textarea rows={3} placeholder={"One link per line: Text | https://link"} value={f.links ?? ""} onChange={set("links")} />
         </div>
       )}
+      {kind === "keyboard" && (
+        <div className="space-y-1.5">
+          <Textarea rows={2} placeholder="Message (Markdown)" value={f.text ?? ""} onChange={set("text")} />
+          <Textarea rows={3} placeholder={"One row per line, buttons split by ;\n📍 Send my position | location ; 📇 My number | contact\nLater\n(empty: removes the keyboard)"} value={f.keys ?? ""} onChange={set("keys")} />
+        </div>
+      )}
       {kind === "dice" && (
         <select aria-label="Dice" className={selectClass} value={f.emoji ?? "🎲"} onChange={set("emoji")}>
           {["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"].map((e) => <option key={e} value={e}>{e}</option>)}

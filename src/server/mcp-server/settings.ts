@@ -793,6 +793,7 @@ const gatewayInput = z.object({
   replyTo: z.object({ channel: z.string().min(1), chatId: z.string().optional(), echoInbound: z.boolean().optional() }).strict().optional(),
   groupReplies: z.enum(["mentions", "intent"]).optional(),
   intentThreshold: z.number().min(0).max(1).optional(),
+  liveReplies: z.boolean().optional().describe("Telegram: the answer appears while it is being written"),
   commands: z.enum(["all", "operators", "none"]).optional().describe("Who may use slash commands (WhatsApp Business facing customers: operators only)"),
 }).strict();
 

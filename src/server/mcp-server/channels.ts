@@ -226,6 +226,11 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
           quiz: z.object({ correct: z.number().int().min(0), explanation: z.string().max(200).optional() }).optional() }),
         z.object({ type: z.literal("buttons"), text: z.string().min(1), buttons: z.array(z.array(z.object({ text: z.string().min(1).max(64), url: z.string() })).min(1)).min(1) }),
         z.object({ type: z.literal("dice"), emoji: z.enum(["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"]).optional() }),
+        z.object({
+          type: z.literal("keyboard"), text: z.string().min(1),
+          buttons: z.array(z.array(z.object({ text: z.string().min(1).max(64), request: z.enum(["location", "contact"]).optional() })).min(1)).optional(),
+          placeholder: z.string().max(64).optional(), once: z.boolean().optional(), remove: z.boolean().optional(),
+        }).describe("Reply buttons under the typing box: a tap sends the text, or shares the location / contact card"),
       ]).describe("What to send"),
       confirm: confirmParam("the message"),
     },

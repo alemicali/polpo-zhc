@@ -977,6 +977,19 @@ export function InboundGatewayForm({ config, onChange, channelName, otherChannel
               </Select>
             </Field>
           )}
+          {config.type === "telegram" && (
+            <Field label="Live replies" hint="The answer appears while it is being written: one message, updated about every second, then the final text.">
+              <Select value={gateway.liveReplies ? "on" : "off"} onValueChange={(v) => updateGateway({ liveReplies: v === "on" ? true : undefined })}>
+                <SelectTrigger className="h-8 text-xs w-full" aria-label="Live replies" data-testid="live-replies">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="off" className="text-xs">Off: the answer arrives whole</SelectItem>
+                  <SelectItem value="on" className="text-xs">On: it appears while written</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           {groups && (
             <div className="grid grid-cols-2 gap-2" data-testid="group-replies">
               <Field label="Group replies" hint={`Mentions and replies only, or also the messages a classifier judges are for ${gateway.agent ?? product} (needs TYPESAFE_API_KEY).`}>

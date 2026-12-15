@@ -6,6 +6,7 @@
  * Phase 4: the vault's values redacted from recordings, chats and task runs recorded as cases, and
  * the targets other than an agent (hosted MCP servers' saved tests, missions).
  */
+import { readCompletionStream } from "./completion-stream.js";
 import { materializeAgentEngine } from "./engine-host.js";
 import { trustedApiCallHeaders } from "@polpo-ai/server";
 import type { AgentConfig } from "@polpo-ai/core";
@@ -267,32 +268,3 @@ export function agentSuiteDeps(opts: AgentSuiteHostOptions): AgentSuiteDeps {
 }
 
 /** Read a streamed completion (SSE chunks): every text delta to `onText`, then the whole reply as a non-streamed body. */
-async function readCompletionStream(body: ReadableStream<Uint8Array>, onText: (delta: string) => void): Promise<{ choices: Array<{ message: { content: string }; finish_reason?: string }>; error?: { message?: string } }> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  let text = "";
-  let finish: string | undefined;
-  let error: string | undefined;
-  const handle = (line: string) => {
-    if (!line.startsWith("data:")) return;
-    const data = line.slice(5).trim();
-    if (!data || data === "[DONE]") return;
-    try {
-      const chunk = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>; error?: { message?: string } };
-      if (chunk.error?.message) error = chunk.error.message;
-      const c = chunk.choices?.[0];
-      if (c?.delta?.content) { text += c.delta.content; try { onText(c.delta.content); } catch { /* a listener's problem */ } }
-      if (c?.finish_reason) finish = c.finish_reason;
-    } catch { /* not JSON: skip */ }
-  };
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buf.indexOf("\n")) >= 0) { handle(buf.slice(0, nl).trim()); buf = buf.slice(nl + 1); }
-  }
-  if (buf.trim()) handle(buf.trim());
-  return { choices: [{ message: { content: text }, ...(finish ? { finish_reason: finish } : {}) }], ...(error ? { error: { message: error } } : {}) };
-}

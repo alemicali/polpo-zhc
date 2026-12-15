@@ -1,3 +1,4 @@
+import { readCompletionStream } from "./completion-stream.js";
 import { cardSpendingFor } from "../vault/card-payments.js";
 import { readFile, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -234,6 +235,7 @@ export interface AppOptions {
 function telegramRichHint(): string {
   return "If you have the telegram_send_* tools you can answer here with photos, videos and files (telegram_send_media, telegram_send_album), "
     + "a place or a live location (telegram_send_place), a contact card, a poll or quiz, link buttons or a dice; leave `to` empty for this chat. "
+    + "To ask for the person's position or phone number, or offer quick choices, use reply buttons (telegram_send_keyboard, request: location / contact). "
     + "Your answer itself is sent for you: never send it again with send_message, and never describe what you sent. "
     + "If you have image_generate here, it makes an image and sends it to this chat as a photo. "
     + "People can send you places ([location: …] / [place: …] with a map link), contact cards, polls, dice and stickers; "
@@ -1677,7 +1679,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   // Messaging channels (Telegram, WhatsApp) run agent turns, and any turn with
   // media, through the same completions pipeline as the web UI: prompt, memory,
   // tools, compaction, attachment storage and persistence stay identical.
-  o?.setChannelChatRunner(async ({ agent, sessionId, messages, origin }) => {
+  o?.setChannelChatRunner(async ({ agent, sessionId, messages, origin, onText }) => {
     const headers: Record<string, string> = {
       "content-type": "application/json",
       "x-session-id": sessionId,
@@ -1691,9 +1693,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     const response = await completionApp.request(new Request("http://polpo.internal/", {
       method: "POST",
       headers,
-      body: JSON.stringify({ stream: false, ...(agent ? { agent } : {}), messages }),
+      // live replies: streamed, the text so far shown while it is written
+      body: JSON.stringify({ stream: !!onText, ...(agent ? { agent } : {}), messages }),
     }));
-    const payload = await response.json().catch(() => null) as any;
+    let payload: any;
+    if (onText && response.ok && response.body) {
+      let so = "";
+      payload = await readCompletionStream(response.body, (delta) => { so += delta; onText(so); });
+      if (payload.error?.message && !payload.choices?.[0]?.message?.content) throw new Error(payload.error.message);
+    } else payload = await response.json().catch(() => null) as any;
     if (!response.ok) {
       throw new Error(payload?.error?.message ?? payload?.error ?? `Agent chat failed (${response.status})`);
     }

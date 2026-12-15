@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-telegram-live",
+    date: "2026-12-15",
+    kind: "new",
+    title: "Telegram: risposte che si scrivono in diretta e pulsanti per posizione e contatto",
+    summary: "Con Live replies la risposta compare su Telegram mentre l'agente la scrive. Gli agenti possono chiedere posizione o numero con un tocco.",
+    body: "**Live replies**\n\nNelle impostazioni del canale Telegram, **Live replies** fa comparire la risposta mentre l'agente la scrive: un solo messaggio che si aggiorna circa ogni secondo e alla fine diventa la risposta formattata. È spento all'inizio.\n\n**Pulsanti di risposta**\n\nGli agenti (e tu da **Send a message**) possono mettere dei pulsanti sotto la tastiera di chi scrive: una scelta rapida, oppure **condividi la posizione** o **condividi il contatto** con il numero di telefono.",
+  },
+  {
     id: "2026-12-15-telegram-inbound",
     date: "2026-12-15",
     kind: "new",

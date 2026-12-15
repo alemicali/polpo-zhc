@@ -1,8 +1,8 @@
 /** The Telegram composer's form → a rich message (POST /telegram/send). */
 import type { TelegramOutbound } from "@polpo-ai/react";
 
-export type Kind = "text" | "media" | "place" | "contact" | "poll" | "buttons" | "dice";
-export const KINDS: Array<[Kind, string]> = [["text", "Text"], ["media", "Photo / file"], ["place", "Place"], ["contact", "Contact"], ["poll", "Poll"], ["buttons", "Link buttons"], ["dice", "Dice"]];
+export type Kind = "text" | "media" | "place" | "contact" | "poll" | "buttons" | "keyboard" | "dice";
+export const KINDS: Array<[Kind, string]> = [["text", "Text"], ["media", "Photo / file"], ["place", "Place"], ["contact", "Contact"], ["poll", "Poll"], ["buttons", "Link buttons"], ["keyboard", "Reply buttons"], ["dice", "Dice"]];
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
 /** The rich message the form describes (undefined: plain text). Throws what is missing. */
@@ -35,6 +35,16 @@ export function composeTelegram(kind: Kind, f: Record<string, string>): Telegram
       });
       if (!f.text?.trim() || !buttons.length) throw new Error("A message and at least one link (Text | https://link)");
       return { type: "buttons", text: f.text.trim(), buttons };
+    }
+    case "keyboard": {
+      if (!f.text?.trim()) throw new Error("A message");
+      // one row per line, buttons in a row split by ";"; "| location" / "| contact" asks for it; no buttons: removes the keyboard
+      const rows = lines(f.keys ?? "").map((l) => l.split(";").map((cell) => {
+        const [label, req] = cell.split("|").map((x) => x.trim());
+        const request: "location" | "contact" | undefined = req === "location" || req === "contact" ? req : undefined;
+        return { text: label ?? "", ...(request ? { request } : {}) };
+      }).filter((b) => b.text));
+      return rows.length ? { type: "keyboard", text: f.text.trim(), buttons: rows } : { type: "keyboard", text: f.text.trim(), remove: true };
     }
     case "dice": return { type: "dice", ...(f.emoji ? { emoji: f.emoji as "🎲" } : {}) };
   }

@@ -3620,6 +3620,7 @@ export class Orchestrator extends TypedEmitter {
         gateway.setIntentArbiter(intent);
         gateway.setAgentRelay(relay);
         gateway.setPartialResponseHandler((chatId, text, target) => poller.sendPartial(chatId, text, target));
+        gateway.setLiveTextHandler((chatId, text, target) => poller.liveText(chatId, text, target));
         gateway.setLateReplyHandler(async (chatId, reply, target) => {
           const thread = target?.threadId !== undefined ? { threadId: target.threadId } : undefined;
           if (reply.text.trim()) await poller.sendMarkdown(chatId, reply.text, undefined, undefined, thread);
