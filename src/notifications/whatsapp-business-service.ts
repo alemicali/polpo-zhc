@@ -46,7 +46,7 @@ import { readFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import {
   WABIZ_MEDIA_LIMITS, WABIZ_PROCESSED_TTL_MS, WABIZ_SECRET_KINDS, WABIZ_SECRET_REF_FIELD, WABIZ_VAULT_OWNER, WABIZ_WINDOW_MS,
-  canSendFreeForm, dayStartIso, isPhoneWaId, maskPhone, mediaKindFor, mediaProblem, newContact, normalizeWaId, optInKeyword, optOutKeyword,
+  canSendFreeForm, dayStartIso, isBsuid, isPhoneWaId, maskPhone, mediaKindFor, mediaProblem, newContact, normalizeWaId, optInKeyword, optOutKeyword,
   resolveWaBusinessSettings, wabizChatId, wabizVaultService, waIdFromChat, windowClosesAt,
   type ResolvedWaBusinessSettings, type WaBizContact, type WaBizMedia, type WaBizMediaKind, type WaBizMessage, type WaBizOutbound,
   type WaBizSecretKind, type WaBizTemplateInput, type WaBusinessStore,
@@ -55,8 +55,8 @@ import type { NotificationChannelConfig, PolpoEventMap, VaultStore } from "@polp
 import { CappedWebhookEventLog, type WebhookEventBase, type WebhookEventOutcome, type WebhookEventPage } from "../core/webhook-event-log.js";
 import type { Notification } from "./types.js";
 import {
-  WA_ERROR_OUTSIDE_WINDOW, WaGraphClient, WaGraphError, automationProblem, qrMessageProblem,
-  type WaAnalyticsKind, type WaBusinessProfile, type WaConversationalAutomation, type WaQrCode, type WaPhoneInfo, type WaTemplate, type WaTemplateDefinition, type WaBusinessNotifier,
+  WA_ERROR_OUTSIDE_WINDOW, WaGraphClient, WaGraphError, automationProblem, qrMessageProblem, usernameProblem,
+  type WaAnalyticsKind, type WaBusinessProfile, type WaBusinessUsername, type WaConversationalAutomation, type WaQrCode, type WaPhoneInfo, type WaTemplate, type WaTemplateDefinition, type WaBusinessNotifier,
 } from "./channels/whatsapp-business.js";
 import { WaPayloadError, outboundPayload, outboundSummary, templateComponents, templatePreview, templateStatusProblem } from "./channels/whatsapp-business-messages.js";
 import { parseInbound, type WaBizInboundEvent, type WaBizParsedInbound } from "./whatsapp-business-inbound.js";
@@ -75,7 +75,7 @@ const PURGE_EVERY_MS = 6 * 3_600_000;
 export const WABIZ_ACCOUNT_FIELDS = [
   "account_update", "account_alerts", "account_review_update", "business_capability_update", "phone_number_name_update",
   "phone_number_quality_update", "message_template_status_update", "message_template_quality_update", "message_template_components_update",
-  "template_category_update", "security",
+  "template_category_update", "security", "business_username_updates",
 ] as const;
 
 /** The public path Meta calls (under the API). */
@@ -671,9 +671,13 @@ export class WaBusinessService implements WaBusinessNotifier {
           const wamid = String(m?.id ?? "");
           if (!wamid) continue;
           const c = contacts.find((x) => x?.wa_id === m.from || x?.user_id === m.from || x?.user_id === m.from_user_id) ?? contacts[0];
-          const waId = normalizeWaId(String(m.from ?? m.from_user_id ?? c?.wa_id ?? c?.user_id ?? ""));
-          if (!waId) continue;
+          // a person with a username may come with only their BSUID; with both ids they stay one conversation
+          const phoneId = normalizeWaId(String(m.from ?? c?.wa_id ?? ""));
+          const userId = String(m.from_user_id ?? c?.user_id ?? "").trim();
           const parsed = parseInbound(m);
+          if (parsed.type === "system") await this.applyIdChange(item.channel, (m.system ?? {}) as Record<string, unknown>);
+          const waId = await this.identify(item.channel, isPhoneWaId(phoneId) ? phoneId : undefined, userId || (phoneId && !isPhoneWaId(phoneId) ? phoneId : undefined));
+          if (!waId) continue;
           if (parsed.reaction || parsed.edit || parsed.revoke) {
             await this.applyChange(item.channel, waId, wamid, parsed);
             continue;
@@ -729,6 +733,17 @@ export class WaBusinessService implements WaBusinessNotifier {
       }
       if (displayName) contact.name = displayName;
       if (typeof c?.user_id === "string" && c.user_id) contact.userId = c.user_id;
+      if (typeof c?.profile?.username === "string" && c.profile.username) contact.username = c.profile.username;
+      if (typeof c?.wa_id === "string" && isPhoneWaId(normalizeWaId(c.wa_id)) && contact.waId !== normalizeWaId(c.wa_id)) contact.phone = normalizeWaId(c.wa_id);
+      // the person shared their number after a request_contact_info: the contact gets it, and the number finds them
+      if (parsed.type === "contacts") {
+        const shared = ((parsed.content as { contacts?: any[] } | undefined)?.contacts ?? []).find((x) => x?.origin === "contact_request");
+        const phone = normalizeWaId(String(shared?.phones?.[0]?.wa_id ?? shared?.phones?.[0]?.phone ?? ""));
+        if (phone && isPhoneWaId(phone) && phone !== contact.waId) {
+          contact.phone = phone;
+          await this.linkAlias(name, phone, contact.waId);
+        }
+      }
       if (optOut) contact.optOut = { at, keyword: optOut };
       if (optIn) { contact.optOut = null; contact.optIn = { at, source: `keyword:${optIn}` }; }
       if (parsed.type === "interactive.call_permission_reply" && parsed.content) {
@@ -987,7 +1002,7 @@ export class WaBusinessService implements WaBusinessNotifier {
   /** The typing indicator while an answer is prepared (on the contact's last message; at most every 20 s). */
   async typing(name: string, chatId: string): Promise<void> {
     if (!this.settings(name).typing) return;
-    const waId = waIdFromChat(chatId);
+    const waId = await this.resolveId(name, waIdFromChat(chatId));
     const key = `${name}:${waId}`;
     const last = this.typingAt.get(key) ?? 0;
     if (this.now() - last < TYPING_EVERY_MS) return;
@@ -1023,7 +1038,7 @@ export class WaBusinessService implements WaBusinessNotifier {
 
   /** The answer to the message that just came in (inside the window by construction). */
   async sendReply(name: string, chatId: string, text: string): Promise<string[]> {
-    const waId = waIdFromChat(chatId);
+    const waId = await this.resolveId(name, waIdFromChat(chatId));
     return this.sendText(name, waId, text, { sentBy: this.config(name)?.gateway?.agent ?? "polpo", initiated: "reply" });
   }
 
@@ -1049,11 +1064,11 @@ export class WaBusinessService implements WaBusinessNotifier {
   /** Free-form text: only inside the 24-hour window. */
   async sendText(name: string, to: string, text: string, o: { sentBy: string; initiated?: "reply"; replyTo?: string }): Promise<string[]> {
     this.need(name);
-    const waId = waIdFromChat(to);
+    const waId = await this.resolveId(name, waIdFromChat(to));
     if (!text.trim()) throw new WaBizPolicyError("Empty message", "TEMPLATE");
     await this.checkFreeForm(name, waId, "a message");
     try {
-      const ids = await this.graph(name).sendText(waId, text, { ...(o.replyTo ? { replyTo: o.replyTo } : {}) });
+      const ids = await this.graph(name).sendText(await this.address(name, waId), text, { ...(o.replyTo ? { replyTo: o.replyTo } : {}) });
       await this.saveOutbound(name, waId, ids, { type: "text", initiated: "reply", sentBy: o.sentBy, text, bodyLength: text.length, ...(o.replyTo ? { context: { id: o.replyTo } } : {}) });
       return ids;
     } catch (err) {
@@ -1068,7 +1083,7 @@ export class WaBusinessService implements WaBusinessNotifier {
    */
   async sendMessage(name: string, to: string, message: WaBizOutbound, o: { sentBy: string; file?: WaBizFile }): Promise<{ status: "sent"; ids: string[] }> {
     this.need(name);
-    const waId = waIdFromChat(to);
+    const waId = await this.resolveId(name, waIdFromChat(to));
     if (!waId) throw new WaBizPolicyError("No recipient", "NOT_FOUND");
     if (message.type === "text") return { status: "sent", ids: await this.sendText(name, waId, message.text, { sentBy: o.sentBy, ...(message.replyTo ? { replyTo: message.replyTo } : {}) }) };
     const s = this.settings(name);
@@ -1100,7 +1115,7 @@ export class WaBusinessService implements WaBusinessNotifier {
     }
     let id: string;
     try {
-      id = await this.graph(name).sendPayload(waId, payload);
+      id = await this.graph(name).sendPayload(await this.address(name, waId), payload);
     } catch (err) {
       return this.outsideWindow(err, waId);
     }
@@ -1208,7 +1223,7 @@ export class WaBusinessService implements WaBusinessNotifier {
    */
   async sendTemplate(name: string, to: string, template: string, params: string[], o: { language?: string; sentBy: string; approval: "queue" | "direct"; categories?: boolean; reason?: string; components?: WaBizTemplateInput }): Promise<WaBizSendResult> {
     this.need(name);
-    const waId = waIdFromChat(to);
+    const waId = await this.resolveId(name, waIdFromChat(to));
     if (!waId) throw new WaBizPolicyError("No recipient", "NOT_FOUND");
     const s = this.settings(name);
     const input: WaBizTemplateInput = { ...(o.components ?? {}), ...(o.components?.body === undefined && (params.length || !o.components) ? { body: params } : {}) };
@@ -1229,7 +1244,7 @@ export class WaBusinessService implements WaBusinessNotifier {
       this.emitStatus(name, id, "pending_approval", "out", waId);
       return { status: "pending_approval", id, note: `Waiting for an operator's approval (Settings → Channels → ${name}, or the API / MCP): id ${id}` };
     }
-    const id = await this.graph(name).sendTemplate(waId, t, input, { marketing: s.marketingMessagesApi && t.category === "MARKETING" });
+    const id = await this.graph(name).sendTemplate(await this.address(name, waId), t, input, { marketing: s.marketingMessagesApi && t.category === "MARKETING" });
     await this.saveOutbound(name, waId, [id], {
       type: "template", initiated: "business", sentBy: o.sentBy, template: { name: t.name, language: t.language, category: t.category },
       text: preview, bodyLength: preview.length, content: { components: input },
@@ -1250,7 +1265,7 @@ export class WaBusinessService implements WaBusinessNotifier {
     const input: WaBizTemplateInput = m.pending.components ?? { body: m.pending.params };
     // the rules are checked again: the contact may have opted out, the day's cap may be used up
     const t = await this.checkTemplate(name, m.waId, m.pending.template, m.pending.language, input, m.sentBy ?? "polpo", { categories: true });
-    const wamid = await this.graph(name).sendTemplate(m.waId, t, input, { marketing: this.settings(name).marketingMessagesApi && t.category === "MARKETING" });
+    const wamid = await this.graph(name).sendTemplate(await this.address(name, m.waId), t, input, { marketing: this.settings(name).marketingMessagesApi && t.category === "MARKETING" });
     await store.deleteMessage(id);
     const at = this.iso();
     await store.saveMessage({
@@ -1335,6 +1350,90 @@ export class WaBusinessService implements WaBusinessNotifier {
       await store.saveContact(c);
     }
     return r;
+  }
+
+  // ── Identity: phone numbers, business-scoped user ids, usernames ──
+
+  /** The contact an id belongs to (an alias row points to the contact kept under its other id). */
+  async resolveId(name: string, id: string): Promise<string> {
+    if (!id) return id;
+    return (await this.o.store().getContact(name, id))?.aliasOf ?? id;
+  }
+
+  /** Where a message to the contact goes: its phone number when known (as `to`), else its BSUID (as `recipient`). */
+  private async address(name: string, waId: string): Promise<string> {
+    if (isPhoneWaId(waId)) return waId;
+    const c = await this.o.store().getContact(name, waId);
+    return c?.phone ?? c?.userId ?? waId;
+  }
+
+  /** Keep `id` as a pointer to the contact `to` (refreshed, so retention keeps it as long as the contact). */
+  private async linkAlias(name: string, id: string, to: string): Promise<void> {
+    if (!id || id === to) return;
+    const store = this.o.store();
+    const cur = await store.getContact(name, id);
+    if (cur && !cur.aliasOf && cur.waId !== to) return; // a contact of its own: never overwritten
+    const target = await store.getContact(name, to);
+    await store.saveContact({
+      ...newContact(name, id, cur?.createdAt ?? this.iso()), aliasOf: to, updatedAt: this.iso(),
+      ...(target?.lastInboundAt ? { lastInboundAt: target.lastInboundAt } : {}), ...(target?.optOut ? { optOut: target.optOut } : {}),
+    });
+  }
+
+  /** The contact of a webhook's ids: the one already known under either id, else a new one under the phone number (or the BSUID). */
+  private async identify(name: string, phone: string | undefined, bsuid: string | undefined): Promise<string> {
+    const store = this.o.store();
+    const byPhone = phone ? await store.getContact(name, phone) : undefined;
+    const byUser = bsuid ? await store.getContact(name, bsuid) : undefined;
+    const key = byPhone?.aliasOf ?? (byPhone ? phone : undefined) ?? byUser?.aliasOf ?? (byUser ? bsuid : undefined) ?? phone ?? bsuid ?? "";
+    if (!key) return key;
+    if (phone && phone !== key) await this.linkAlias(name, phone, key);
+    if (bsuid && bsuid !== key) await this.linkAlias(name, bsuid, key);
+    return key;
+  }
+
+  /** user_changed_number / user_changed_user_id: the new ids lead to the same contact. */
+  private async applyIdChange(name: string, sy: Record<string, unknown>): Promise<void> {
+    const type = String(sy.type ?? "");
+    if (type !== "user_changed_number" && type !== "user_changed_user_id") return;
+    const store = this.o.store();
+    const prevUser = String(sy.previous_user_id ?? "");
+    const user = String(sy.user_id ?? "");
+    const phone = normalizeWaId(String(sy.wa_id ?? ""));
+    const key = prevUser ? await this.resolveId(name, prevUser) : undefined;
+    if (!key || !(await store.getContact(name, key))) return;
+    const c = (await store.getContact(name, key))!;
+    if (user) c.userId = user;
+    if (phone && isPhoneWaId(phone) && phone !== key) c.phone = phone;
+    c.updatedAt = this.iso();
+    await store.saveContact(c);
+    if (user) await this.linkAlias(name, user, key);
+    if (phone && isPhoneWaId(phone)) await this.linkAlias(name, phone, key);
+    this.announce(name, "contact_id_changed", { type }, { waId: key });
+  }
+
+  /** The business's username (people find and write to it without the phone number). */
+  async username(name: string): Promise<WaBusinessUsername> {
+    this.need(name);
+    return this.graph(name).username();
+  }
+
+  async setUsername(name: string, username: string, force = false): Promise<WaBusinessUsername> {
+    this.need(name);
+    const u = username.trim().replace(/^@/, "");
+    const problem = usernameProblem(u);
+    if (problem) throw new WaBizPolicyError(problem, "INVALID");
+    return this.graph(name).setUsername(u, force);
+  }
+
+  async deleteUsername(name: string): Promise<void> {
+    this.need(name);
+    await this.graph(name).deleteUsername();
+  }
+
+  async usernameSuggestions(name: string): Promise<string[]> {
+    this.need(name);
+    return this.graph(name).usernameSuggestions();
   }
 
   // ── Conversational components (ice breakers, commands, welcome), QR codes ──
@@ -1554,12 +1653,12 @@ export class WaBusinessService implements WaBusinessNotifier {
   async contacts(name: string, limit = 100): Promise<Array<WaBizContact & { window: { open: boolean; closesAt?: string } }>> {
     this.need(name);
     const now = this.now();
-    return (await this.o.store().listContacts(name, { limit })).map((c) => ({ ...c, window: { open: canSendFreeForm(c, now), ...(windowClosesAt(c, now) ? { closesAt: windowClosesAt(c, now) } : {}) } }));
+    return (await this.o.store().listContacts(name, { limit })).filter((c) => !c.aliasOf).map((c) => ({ ...c, window: { open: canSendFreeForm(c, now), ...(windowClosesAt(c, now) ? { closesAt: windowClosesAt(c, now) } : {}) } }));
   }
 
   async conversation(name: string, to: string, limit = 50): Promise<WaBizConversation> {
     this.need(name);
-    const waId = waIdFromChat(to);
+    const waId = await this.resolveId(name, waIdFromChat(to));
     const store = this.o.store();
     const contact = (await store.getContact(name, waId)) ?? newContact(name, waId, this.iso());
     const now = this.now();
@@ -1574,7 +1673,7 @@ export class WaBusinessService implements WaBusinessNotifier {
 
   async setOptIn(name: string, to: string, optIn: boolean, source: string): Promise<WaBizContact> {
     this.need(name);
-    const waId = waIdFromChat(to);
+    const waId = await this.resolveId(name, waIdFromChat(to));
     const store = this.o.store();
     const c = (await store.getContact(name, waId)) ?? newContact(name, waId, this.iso());
     if (optIn) { c.optIn = { at: this.iso(), source }; c.optOut = null; }
@@ -1586,13 +1685,20 @@ export class WaBusinessService implements WaBusinessNotifier {
 
   async deleteContact(name: string, to: string): Promise<boolean> {
     this.need(name);
-    const waId = waIdFromChat(to);
+    const waId = await this.resolveId(name, waIdFromChat(to));
     // the contact's files go with it
     try {
       const dir = this.mediaDir(name);
       for (const f of readdirSync(dir)) if (f.startsWith(`${safeName(waId)}_`)) rmSync(join(dir, f), { force: true });
     } catch { /* no media */ }
-    return this.o.store().deleteContact(name, waId);
+    const store = this.o.store();
+    const c = await store.getContact(name, waId);
+    for (const other of [c?.phone, c?.userId]) {
+      if (other && other !== waId && (await store.getContact(name, other))?.aliasOf === waId) await store.deleteContact(name, other);
+    }
+    const bsuid = c?.userId ?? (isBsuid(waId) ? waId : undefined);
+    if (bsuid) await this.graph(name).deleteFromContactBook(bsuid).catch(() => undefined);
+    return store.deleteContact(name, waId);
   }
 
   /** Retention: messages and media files older than retentionDays, processed keys older than 7 days. */
@@ -1650,6 +1756,7 @@ function accountSummary(field: string, v: Record<string, any>): string {
     case "account_alerts": return `${v.alert_severity ?? ""} ${v.alert_type ?? ""}: ${v.alert_description ?? ""}`.trim();
     case "account_review_update": return `account review: ${v.decision ?? ""}`;
     case "security": return `security: ${v.event ?? ""}`;
+    case "business_username_updates": return `username ${v.username ? `@${v.username} ` : ""}${v.status ?? ""}${v.context ? ` (${v.context})` : ""}`.trim();
     default: return field;
   }
 }

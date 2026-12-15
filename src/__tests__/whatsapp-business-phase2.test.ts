@@ -758,7 +758,7 @@ describe("MCP: the whatsapp-business toolset end to end", () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["polpo_wabiz_send_media", "polpo_wabiz_send_interactive", "polpo_wabiz_send_flow", "polpo_wabiz_send_products",
       "polpo_wabiz_send_order", "polpo_wabiz_react", "polpo_wabiz_template_manage", "polpo_wabiz_profile", "polpo_wabiz_block", "polpo_wabiz_analytics", "polpo_wabiz_phone", "polpo_wabiz_show",
-      "polpo_wabiz_automation", "polpo_wabiz_qr"]));
+      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username"]));
     const unconfirmed = await client.callTool({ name: "polpo_wabiz_send_interactive", arguments: { to: CUSTOMER, message: { type: "location_request", body: "Dove sei?" } } });
     expect(unconfirmed.isError).toBe(true);
     expect(textOf(unconfirmed)).toContain("confirm: true");
@@ -823,3 +823,84 @@ describe("the card's model (polpo_wabiz_show)", () => {
   });
 });
 
+
+// ── Usernames and business-scoped user ids ──────────────────────────
+
+describe("usernames and BSUIDs: one person, one conversation", () => {
+  const BSUID = "IT.4417299310045218";
+  const PHONE = "393339990000";
+  const bsuidOnly = (id: string, text: string, user = BSUID) => delivery({ value: {
+    messaging_product: "whatsapp", metadata: { display_phone_number: "39021234", phone_number_id: PHONE_ID },
+    contacts: [{ profile: { name: "Anna", username: "anna.b" }, user_id: user }],
+    messages: [{ from_user_id: user, id, timestamp: ts, type: "text", text: { body: text } }],
+  } });
+
+  it("keeps a username-only person under the BSUID, then joins their phone number to the same conversation", async () => {
+    const r = await rig();
+    await post(r, bsuidOnly("wamid.u1", "ciao"));
+    const c = await r.store.getContact("shop", BSUID);
+    expect(c).toMatchObject({ userId: BSUID, username: "anna.b", name: "Anna" });
+
+    // the reply goes as `recipient` (no phone number)
+    await r.service.sendText("shop", BSUID, "Ciao Anna!", { sentBy: "operator" });
+    const sent = r.graph.calls.filter((x) => x.url.endsWith(`${PHONE_ID}/messages`) && x.body?.type === "text").at(-1)!;
+    expect(sent.body).toMatchObject({ recipient: BSUID });
+    expect(sent.body.to).toBeUndefined();
+
+    // she shares her number: later webhooks carry both ids, still one contact
+    await post(r, delivery({ value: {
+      messaging_product: "whatsapp", metadata: { display_phone_number: "39021234", phone_number_id: PHONE_ID },
+      contacts: [{ profile: { name: "Anna", username: "anna.b" }, wa_id: PHONE, user_id: BSUID }],
+      messages: [{ from: PHONE, from_user_id: BSUID, id: "wamid.u2", timestamp: ts, type: "text", text: { body: "eccomi" } }],
+    } }));
+    expect((await r.store.getContact("shop", BSUID))?.phone).toBe(PHONE);
+    expect((await r.store.getContact("shop", PHONE))?.aliasOf).toBe(BSUID);
+    expect((await r.store.getMessage("wamid.u2"))?.waId).toBe(BSUID);
+    expect((await r.service.contacts("shop")).map((x) => x.waId)).toEqual([BSUID]);
+
+    // writing to the phone number reaches the same conversation, sent to the number
+    await r.service.sendText("shop", PHONE, "Perfetto", { sentBy: "operator" });
+    const byPhone = r.graph.calls.filter((x) => x.url.endsWith(`${PHONE_ID}/messages`) && x.body?.type === "text").at(-1)!;
+    expect(byPhone.body).toMatchObject({ to: PHONE });
+    expect((await r.service.conversation("shop", PHONE)).messages.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("follows a changed BSUID (user_changed_user_id)", async () => {
+    const r = await rig();
+    await post(r, bsuidOnly("wamid.c1", "ciao"));
+    await post(r, delivery({ value: {
+      messaging_product: "whatsapp", metadata: { display_phone_number: "39021234", phone_number_id: PHONE_ID },
+      contacts: [{ profile: { name: "Anna" }, user_id: "IT.9900112233" }],
+      messages: [{ from_user_id: "IT.9900112233", id: "wamid.sys", timestamp: ts, type: "system",
+        system: { body: "User changed", type: "user_changed_user_id", user_id: "IT.9900112233", previous_user_id: BSUID } }],
+    } }));
+    expect((await r.store.getContact("shop", BSUID))?.userId).toBe("IT.9900112233");
+    await post(r, bsuidOnly("wamid.c2", "di nuovo io", "IT.9900112233"));
+    expect((await r.store.getMessage("wamid.c2"))?.waId).toBe(BSUID);
+    // replies go to the current id
+    await r.service.sendText("shop", BSUID, "Bentornata", { sentBy: "operator" });
+    expect(r.graph.calls.filter((x) => x.url.endsWith(`${PHONE_ID}/messages`) && x.body?.type === "text").at(-1)!.body).toMatchObject({ recipient: "IT.9900112233" });
+  });
+
+  it("asks for the phone number and links the shared one", async () => {
+    const r = await rig();
+    await post(r, bsuidOnly("wamid.r1", "ciao"));
+    await r.service.sendMessage("shop", BSUID, { type: "request_contact_info", body: "Ci lasci il tuo numero?" }, { sentBy: "operator" });
+    const req = r.graph.calls.filter((x) => x.url.endsWith(`${PHONE_ID}/messages`)).at(-1)!;
+    expect(req.body).toMatchObject({ recipient: BSUID, type: "interactive", interactive: { type: "request_contact_info", body: { text: "Ci lasci il tuo numero?" }, action: { name: "request_contact_info" } } });
+    await post(r, delivery({ value: {
+      messaging_product: "whatsapp", metadata: { display_phone_number: "39021234", phone_number_id: PHONE_ID },
+      contacts: [{ profile: { name: "Anna" }, user_id: BSUID }],
+      messages: [{ from_user_id: BSUID, id: "wamid.r2", timestamp: ts, type: "contacts", contacts: [{ origin: "contact_request", name: { formatted_name: "Anna" }, phones: [{ phone: "+39 333 999 0000", wa_id: PHONE, type: "MOBILE" }] }] }],
+    } }));
+    expect((await r.store.getContact("shop", BSUID))?.phone).toBe(PHONE);
+    expect((await r.store.getContact("shop", PHONE))?.aliasOf).toBe(BSUID);
+  });
+
+  it("records business username updates in the account log", async () => {
+    const r = await rig();
+    await post(r, delivery({ field: "business_username_updates", value: { display_phone_number: "39021234", username: "pizzeria_mario", status: "approved" } }));
+    expect(r.service.accountEvents("shop")[0]).toMatchObject({ field: "business_username_updates", summary: "username @pizzeria_mario approved" });
+    await expect(r.service.setUsername("shop", "Pizzeria Mario")).rejects.toThrow(/3–35/);
+  });
+});

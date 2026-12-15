@@ -4358,8 +4358,14 @@ export interface WaBusinessEventPage {
 
 export interface WaBusinessContact {
   channel: string;
+  /** The phone number (digits) or, for someone known only by their username, the business-scoped user id. */
   waId: string;
+  /** Meta's business-scoped user id (BSUID). */
   userId?: string;
+  /** The phone number, when the contact is kept under its BSUID and the number became known. */
+  phone?: string;
+  /** The person's WhatsApp username. */
+  username?: string;
   name?: string;
   lastInboundAt?: string;
   optIn: { at: string; source: string } | null;
@@ -4451,6 +4457,8 @@ export type WaBizOutbound = { replyTo?: string } & (
     cards: Array<{ header: { type: "image" | "video"; link?: string; mediaId?: string }; body?: string; url?: { displayText: string; url: string }; buttons?: Array<{ id: string; title: string }> }>;
   }
   | { type: "location_request"; body: string }
+  /** Ask the person to share their phone number. */
+  | { type: "request_contact_info"; body: string }
   | {
     type: "flow"; body: string; header?: WaBizInteractiveHeader; footer?: string; flowId?: string; flowName?: string; cta: string;
     flowToken?: string; mode?: "published" | "draft"; action?: "navigate" | "data_exchange"; screen?: string; data?: Record<string, unknown>;
@@ -4602,6 +4610,12 @@ export interface WaBusinessProfile {
   profilePictureUrl?: string;
   websites?: string[];
   vertical?: string;
+}
+
+/** The number's WhatsApp username: approved (live) or reserved. */
+export interface WaBusinessUsername {
+  username?: string;
+  status?: "approved" | "reserved" | string;
 }
 
 /** What people see when they open the chat: ice breakers, / commands, the welcome message. */

@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-wabiz-usernames",
+    date: "2026-12-15",
+    kind: "new",
+    title: "WhatsApp: pronto per gli username",
+    summary: "Chi ti scrive con un username WhatsApp, senza mostrare il numero, resta una sola conversazione anche quando il numero arriva dopo. Puoi chiedergli il numero con un tocco e scegliere lo username della tua attività.",
+    body: [
+      "- Le persone che scrivono solo con lo username ricevono le risposte come tutte le altre, dalla dashboard, dalle API, da MCP e dagli agenti.",
+      "- Quando il numero di telefono diventa noto (lo condividono o lo manda Meta) la chat resta la stessa: niente doppioni.",
+      "- Nuovo messaggio «Chiedi il numero»: la persona condivide il suo numero con un tocco e viene collegato al contatto.",
+      "- Lo username della tua attività: lo imposti, vedi i suggerimenti di Meta e lo stato (attivo o riservato) dalla scheda «Phone number».",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-15-wabiz-chat-start-qr",
     date: "2026-12-15",
     kind: "new",

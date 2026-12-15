@@ -197,6 +197,8 @@ function OutboundContent({ m, c }: { m: WaBusinessMessage; c: Content }) {
       );
     case "location_request":
       return <InteractiveFrame c={c}><Chip icon={MapPin} testId="wabiz-out-location-request">Send location</Chip></InteractiveFrame>;
+    case "request_contact_info":
+      return <InteractiveFrame c={c}><Chip icon={Phone} testId="wabiz-out-request-contact">Share phone number</Chip></InteractiveFrame>;
     case "flow":
       return <InteractiveFrame c={c}><Chip icon={Workflow} testId="wabiz-out-flow">{str(c.cta)} · flow {str(c.flowName ?? c.flowId)}{c.mode === "draft" ? " (draft)" : ""}</Chip></InteractiveFrame>;
     case "product":

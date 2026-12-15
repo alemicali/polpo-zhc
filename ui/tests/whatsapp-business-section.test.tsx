@@ -47,6 +47,7 @@ const live = vi.hoisted(() => ({
   setAutomation: (() => {}) as (...a: unknown[]) => unknown,
   qrCreate: (() => {}) as (...a: unknown[]) => unknown,
   qrRemove: (() => {}) as (...a: unknown[]) => unknown,
+  setUsername: (() => {}) as (...a: unknown[]) => unknown,
 }));
 vi.mock("@polpo-ai/react", () => ({
   usePolpo: () => ({ client }),
@@ -61,6 +62,7 @@ vi.mock("@polpo-ai/react", () => ({
     qrCodes: [{ code: "ABC", prefilledMessage: "Vorrei prenotare", deepLinkUrl: "https://wa.me/message/ABC" }], isLoading: false, error: null, refetch: vi.fn(),
     create: live.qrCreate, update: vi.fn(), remove: live.qrRemove,
   }),
+  useWaUsername: () => ({ username: { username: "shop_milano", status: "approved" }, suggestions: ["shopmilano"], isLoading: false, error: null, refetch: vi.fn(), set: live.setUsername, remove: vi.fn() }),
   useWaBlocked: () => ({ blocked: ["393330000000"], isLoading: false, error: null, refetch: vi.fn(), block: vi.fn(), unblock: live.unblock }),
   useWaAnalytics: (_c: string, q: unknown) => ({ data: q ? live.analytics : undefined, isLoading: false, error: null, refetch: vi.fn() }),
   useWaAccountEvents: () => ({ events: [{ id: "a1", channel: "shop", field: "message_template_status_update", at: "2026-11-26T08:00:00.000Z", summary: "order_update APPROVED", value: { event: "APPROVED" } }], isLoading: false, error: null, refetch: vi.fn() }),
@@ -76,7 +78,7 @@ import { WaTranscript } from "../src/components/config/whatsapp-business/transcr
 import { WaComposer } from "../src/components/config/whatsapp-business/composer";
 import { WaContactSheet } from "../src/components/config/whatsapp-business/contact-sheet";
 import {
-  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel,
+  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel,
 } from "../src/components/config/whatsapp-business/manage";
 import { analyticsRows, componentsProblem, templateInputProblems, templateNeeds, templatePreviewText, outboundProblem } from "../src/components/config/whatsapp-business/wabiz-lib";
 
@@ -104,6 +106,7 @@ beforeEach(() => {
   live.setAutomation = vi.fn(async (a: unknown) => a);
   live.qrCreate = vi.fn(async () => ({}));
   live.qrRemove = vi.fn(async () => {});
+  live.setUsername = vi.fn(async (u: string) => ({ username: u, status: "reserved" }));
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -476,6 +479,16 @@ describe("management panels", () => {
     await click(q("wabiz-qr-delete-ABC"));
     await click(byText("Delete"));
     expect(live.qrRemove).toHaveBeenCalledWith("ABC");
+  });
+
+  test("username: shown, checked, suggestions fill it in, then set", async () => {
+    await act(async () => root.render(<WaUsernamePanel channel="shop" />));
+    expect(q("wabiz-username-current")?.textContent).toBe("@shop_milano");
+    await type(q("wabiz-username-input"), "Shop Milano");
+    expect(byText("Set")).toHaveProperty("disabled", true);
+    await click(byText("@shopmilano"));
+    await click(q("wabiz-username-set"));
+    expect(live.setUsername).toHaveBeenCalledWith("shopmilano");
   });
 
   test("blocked list: unblock", async () => {

@@ -410,6 +410,7 @@ export type {
   WaBusinessProfile,
   WaBusinessAutomation,
   WaBusinessQrCode,
+  WaBusinessUsername,
   WaBusinessBlockResult,
   WaBusinessAnalyticsKind,
   WaBusinessAnalyticsQuery,

@@ -197,6 +197,11 @@ export function normalizeWaId(id: string): string {
   return v;
 }
 
+/** A business-scoped user id: country code, a dot, up to 128 letters and digits ("IT.1234…", parent: "IT.ENT.…"). */
+export function isBsuid(id: string): boolean {
+  return /^[A-Z]{2}\.(?:ENT\.)?[A-Za-z0-9]{1,128}$/.test(id);
+}
+
 /** True when the id is a phone number (wa_id), not a business-scoped user id. */
 export function isPhoneWaId(id: string): boolean {
   return /^\d{6,20}$/.test(id);
@@ -290,6 +295,8 @@ export type WaBizOutbound = { replyTo?: string } & (
   | { type: "list"; body: string; header?: string; footer?: string; button: string; sections: Array<{ title?: string; rows: Array<{ id: string; title: string; description?: string }> }> }
   | { type: "cta_url"; body: string; header?: WaBizInteractiveHeader; footer?: string; displayText: string; url: string }
   | { type: "location_request"; body: string }
+  /** Ask the person to share their phone number (useful for a contact known only by its username / BSUID). */
+  | { type: "request_contact_info"; body: string }
   | {
     /** Interactive media carousel: 2–10 cards scrolled sideways, each an image or video, a short text and the same kind of buttons. */
     type: "carousel"; body: string;
@@ -326,7 +333,7 @@ export type WaBizOutboundType = WaBizOutbound["type"];
 
 /** The interactive types the 24-hour window governs like text (every outbound type does). */
 export const WABIZ_OUTBOUND_TYPES: readonly WaBizOutboundType[] = [
-  "text", "media", "location", "contacts", "reaction", "buttons", "list", "cta_url", "carousel", "location_request", "flow", "product",
+  "text", "media", "location", "contacts", "reaction", "buttons", "list", "cta_url", "carousel", "location_request", "request_contact_info", "flow", "product",
   "product_list", "catalog", "voice_call", "call_permission_request", "address", "order_details", "order_status",
 ];
 
@@ -364,8 +371,17 @@ export interface WaBizContact {
   channel: string;
   /** wa_id (phone number, digits) or a business-scoped user id. */
   waId: string;
-  /** Meta's business-scoped user id, when it sent one. */
+  /** Meta's business-scoped user id (BSUID, e.g. "IT.1234…"), when it sent one. */
   userId?: string;
+  /** The phone number (digits), when known for a contact keyed by its BSUID (shared, or Meta sent it). */
+  phone?: string;
+  /** The person's WhatsApp username (3–35 a-z 0-9 . _), when they have one. */
+  username?: string;
+  /**
+   * A second id of a contact kept elsewhere (its phone number or its BSUID): this row only points
+   * there, so the person stays one conversation whichever id Meta sends.
+   */
+  aliasOf?: string;
   name?: string;
   /** The last message the contact wrote (opens the 24-hour window). */
   lastInboundAt?: string;

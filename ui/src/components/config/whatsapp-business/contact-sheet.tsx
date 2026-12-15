@@ -65,6 +65,8 @@ export function ContactBody({ channel, contact, onClose, setOptIn, setBlocked, e
         <SheetDescription asChild>
           <div className="flex flex-wrap items-center gap-1.5">
             {c.name && <span className="font-mono">{c.waId}</span>}
+            {c.username && <span className="font-mono" data-testid="wabiz-contact-username">@{c.username}</span>}
+            {c.phone && c.phone !== c.waId && <span className="font-mono" data-testid="wabiz-contact-phone">{c.phone}</span>}
             <Badge variant="outline" className={cn("font-normal", win.open ? "border-success/30 bg-success/10 text-success" : "text-muted-foreground")}>
               {win.open ? `Window open${win.closesAt ? ` until ${new Date(win.closesAt).toLocaleString()}` : ""}` : "Window closed"}
             </Badge>

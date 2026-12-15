@@ -61,9 +61,9 @@ const row = Type.Object({ id: Type.String(), title: Type.String({ description: "
 export const WabizSendInteractiveSchema = Type.Object({
   channel: channelParam, to: toParam, reply_to: replyToParam,
   kind: Type.Union([
-    Type.Literal("buttons"), Type.Literal("list"), Type.Literal("cta_url"), Type.Literal("carousel"), Type.Literal("location_request"), Type.Literal("location"),
+    Type.Literal("buttons"), Type.Literal("list"), Type.Literal("cta_url"), Type.Literal("carousel"), Type.Literal("location_request"), Type.Literal("request_contact_info"), Type.Literal("location"),
     Type.Literal("contacts"), Type.Literal("voice_call"), Type.Literal("call_permission_request"), Type.Literal("address"),
-  ], { description: "buttons (up to 3 reply buttons), list (up to 10 rows in sections), cta_url (a link button), carousel (2–10 cards with an image or video, a short text and a link or quick replies: products, rooms, offers to swipe through), location_request, location (send a place), contacts (contact cards), voice_call (a call button), call_permission_request, address (India only)" }),
+  ], { description: "buttons (up to 3 reply buttons), list (up to 10 rows in sections), cta_url (a link button), carousel (2–10 cards with an image or video, a short text and a link or quick replies: products, rooms, offers to swipe through), location_request, request_contact_info (ask the person to share their phone number: for someone known only by their username), location (send a place), contacts (contact cards), voice_call (a call button), call_permission_request, address (India only)" }),
   body: Type.Optional(Type.String({ description: "The message's text" })),
   header: Type.Optional(Type.String({ description: "A text header (≤ 60)" })),
   header_media: Type.Optional(Type.Object({ type: Type.Union([Type.Literal("image"), Type.Literal("video"), Type.Literal("document")]), link: Type.Optional(Type.String()), media_id: Type.Optional(Type.String()) }, { description: "Or a media header (buttons, cta_url)" })),
@@ -287,6 +287,7 @@ export function createWabizTools(ctx: WabizToolContext, allowedTools?: string[])
             })),
           }; break;
           case "location_request": m = { type: "location_request", body, ...reply }; break;
+          case "request_contact_info": m = { type: "request_contact_info", body, ...reply }; break;
           case "location": m = { type: "location", latitude: Number(p.latitude), longitude: Number(p.longitude), ...(p.name ? { name: p.name } : {}), ...(p.address ? { address: p.address } : {}), ...reply }; break;
           case "contacts": m = { type: "contacts", contacts: (p.contacts ?? []).map((c: { name: string; phones?: string[]; emails?: string[]; company?: string }) => ({ name: c.name, ...(c.phones ? { phones: c.phones.map((phone) => ({ phone })) } : {}), ...(c.emails ? { emails: c.emails.map((email) => ({ email })) } : {}), ...(c.company ? { company: c.company } : {}) })), ...reply }; break;
           case "voice_call": m = { type: "voice_call", body, ...(p.button_text ? { displayText: p.button_text } : {}), ...(p.ttl_minutes ? { ttlMinutes: p.ttl_minutes } : {}), ...(p.payload ? { payload: p.payload } : {}), ...reply }; break;

@@ -121,6 +121,7 @@ export const WaBizOutboundSchema = z.discriminatedUnion("type", [
     buttons: z.array(z.object({ id: z.string(), title: z.string().max(20) })).min(1).max(3).optional(),
   })).min(2).max(10).openapi({ description: "2–10 cards; every card a link button (url) or the same number of quick replies (buttons)" }), ...replyTo }),
   z.object({ type: z.literal("location_request"), body: z.string(), ...replyTo }),
+  z.object({ type: z.literal("request_contact_info"), body: z.string(), ...replyTo }),
   z.object({
     type: z.literal("flow"), body: z.string(), header: headerSchema.optional(), footer: z.string().optional(), flowId: z.string().optional(), flowName: z.string().optional(), cta: z.string(),
     flowToken: z.string().optional(), mode: z.enum(["published", "draft"]).optional(), action: z.enum(["navigate", "data_exchange"]).optional(), screen: z.string().optional(),
@@ -498,6 +499,34 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
     request: { params: z.object({ name: nameParam }), body: { content: { "application/json": { schema: automationSchema } } } },
     responses: { 200: json(anyData, "The conversational components"), ...errors },
   }), async (c) => run(c, (s) => s.setAutomation(c.req.valid("param").name, c.req.valid("json"))));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/username", tags, summary: "The number's WhatsApp username and its status (approved, reserved)",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The username"), ...errors },
+  }), async (c) => run(c, (s) => s.username(c.req.valid("param").name)));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/username/suggestions", tags, summary: "Usernames Meta reserved for the business",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The suggestions"), ...errors },
+  }), async (c) => run(c, async (s) => ({ suggestions: await s.usernameSuggestions(c.req.valid("param").name) })));
+
+  app.openapi(createRoute({
+    method: "put", path: "/{name}/username", tags, summary: "Set the number's WhatsApp username",
+    description: "3–35 characters: a-z, 0-9, dots, underscores. At most 2 changes in 14 days. force: move it from another number of the same business.",
+    request: {
+      params: z.object({ name: nameParam }),
+      body: { content: { "application/json": { schema: z.object({ username: z.string().min(3).max(36), force: z.boolean().optional() }) } } },
+    },
+    responses: { 200: json(anyData, "The username"), ...errors },
+  }), async (c) => run(c, (s) => { const b = c.req.valid("json"); return s.setUsername(c.req.valid("param").name, b.username, b.force); }));
+
+  app.openapi(createRoute({
+    method: "delete", path: "/{name}/username", tags, summary: "Delete the number's WhatsApp username",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "Deleted"), ...errors },
+  }), async (c) => run(c, async (s) => { await s.deleteUsername(c.req.valid("param").name); return { deleted: true }; }));
 
   const qrParams = z.object({ name: nameParam, code: z.string().min(1).describe("The QR code's code") });
   const qrMessage = z.string().min(1).max(140).describe("The message already typed when the chat opens (≤ 140)");
