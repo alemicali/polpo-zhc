@@ -33,6 +33,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-wabiz-chat-start-qr",
+    date: "2026-12-15",
+    kind: "new",
+    title: "WhatsApp: domande rapide, comandi /, benvenuto e QR code",
+    summary: "Decidi cosa vede chi apre la chat con il tuo numero WhatsApp Business: domande pronte da toccare, comandi con la barra e un saluto automatico. E crei QR code e link che aprono la chat con un messaggio già scritto.",
+    body: [
+      "- Fino a 4 domande rapide (ice breaker) e fino a 30 comandi /: quando la persona li tocca o li scrive, l'agente riceve il messaggio e risponde.",
+      "- Messaggio di benvenuto: chi apre la chat per la prima volta viene salutato dall'agente.",
+      "- QR code e link brevi per menu, volantini e vetrine: aprono WhatsApp con un messaggio già pronto. Puoi cambiarne il testo senza ristampare il QR.",
+      "- I vocali mandati dagli agenti mostrano quando la persona li ha ascoltati.",
+      "- Tutto dalla scheda del canale (schede «Chat start» e «QR codes»), dalle API, da MCP e dalla chat di Polpo.",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-15-wabiz-carousel",
     date: "2026-12-15",
     kind: "new",

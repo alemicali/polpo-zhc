@@ -4,13 +4,14 @@
  * profile (about, description, address, email, websites, vertical, photo), the phone number
  * (quality, tier, name review; register, PIN, verification code, subscribe the app; the webhook
  * override for a Meta app shared by several instances), analytics (plain tables), Meta's account
- * updates and the blocked contacts.
+ * updates, the blocked contacts, what people see when they open the chat (ice breakers, / commands,
+ * welcome message) and the QR codes / short links.
  */
 import { useMemo, useRef, useState } from "react";
-import { Ban, ImageUp, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Ban, Copy, ExternalLink, ImageUp, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  useWaAccountEvents, useWaAnalytics, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaTemplates,
+  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates,
   type WaBusinessAnalyticsKind, type WaBusinessAnalyticsQuery, type WaBusinessPhoneAction, type WaBusinessStatus, type WaBusinessTemplate,
   type WaBusinessTemplateDefinition,
 } from "@polpo-ai/react";
@@ -24,7 +25,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { cn } from "@/lib/utils";
-import { WA_PROFILE_VERTICALS, analyticsRows, componentsProblem, fileToBase64, formatBytes, qualityTone, templateNeeds, templateStatusTone } from "./wabiz-lib";
+import { Switch } from "@/components/ui/switch";
+import { WA_PROFILE_VERTICALS, analyticsRows, automationProblem, componentsProblem, fileToBase64, formatBytes, qualityTone, templateNeeds, templateStatusTone } from "./wabiz-lib";
 
 const TONE = {
   success: "border-success/30 bg-success/10 text-success",
@@ -503,6 +505,130 @@ export function WaBlockedList({ channel }: { channel: string }) {
   );
 }
 
+// ── Chat start: ice breakers, / commands, welcome message ────────────
+
+export function WaAutomationEditor({ channel }: { channel: string }) {
+  const { automation, isLoading, error, update } = useWaAutomation(channel);
+  const [draft, setDraft] = useState<{ welcome: boolean | undefined; prompts: string[]; commands: Array<{ name: string; description: string }> } | null>(null);
+  const { busy, run } = useRun();
+  if (isLoading && !automation) return <p className="text-caption text-muted-foreground">Loading…</p>;
+  if (error && !automation) return <p className="text-caption text-destructive">{error.message}</p>;
+  const d = draft ?? { welcome: automation?.welcomeMessage, prompts: automation?.prompts ?? [], commands: automation?.commands ?? [] };
+  const set = (patch: Partial<typeof d>) => setDraft({ ...d, ...patch });
+  const problem = automationProblem(d);
+  const save = () => void run("save", async () => {
+    await update({ prompts: d.prompts.map((p) => p.trim()), commands: d.commands.map((c) => ({ name: c.name.trim().replace(/^\//, ""), description: c.description.trim() })), ...(d.welcome !== undefined ? { welcomeMessage: d.welcome } : {}) });
+    setDraft(null);
+  }, "Saved: people see it the next time they open the chat");
+  return (
+    <div className="space-y-3" data-testid="wabiz-automation">
+      <p className="text-caption text-muted-foreground">What people see when they open the chat. A tapped ice breaker or a typed command reaches the agent as a message.</p>
+      <div className="flex items-center gap-2 rounded-md border border-border/40 px-2.5 py-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium">Welcome message</p>
+          <p className="text-micro text-muted-foreground">{d.welcome === undefined ? "Meta does not say whether it is on: set it once to know." : "The agent greets whoever opens the chat for the first time."}</p>
+        </div>
+        <Switch checked={!!d.welcome} onCheckedChange={(v) => set({ welcome: v })} data-testid="wabiz-automation-welcome" />
+      </div>
+      <Labeled label="Ice breakers" hint={<span className="text-micro text-muted-foreground">{d.prompts.length}/4</span>}>
+        <div className="space-y-1.5">
+          {d.prompts.map((p, i) => (
+            <div key={i} className="flex items-center gap-1.5">
+              <Input className="h-8 text-xs" value={p} maxLength={80} placeholder="Do you deliver today?" onChange={(e) => set({ prompts: d.prompts.map((x, j) => (j === i ? e.target.value : x)) })} data-testid={`wabiz-prompt-${i}`} />
+              <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="Remove" onClick={() => set({ prompts: d.prompts.filter((_, j) => j !== i) })}><Trash2 className="h-3.5 w-3.5" /></Button>
+            </div>
+          ))}
+          {d.prompts.length < 4 && <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => set({ prompts: [...d.prompts, ""] })} data-testid="wabiz-prompt-add"><Plus className="h-3.5 w-3.5" /> Ice breaker</Button>}
+        </div>
+      </Labeled>
+      <Labeled label="Commands" hint={<span className="text-micro text-muted-foreground">{d.commands.length}/30</span>}>
+        <div className="space-y-1.5">
+          {d.commands.map((c, i) => (
+            <div key={i} className="flex items-center gap-1.5">
+              <div className="flex h-8 w-40 shrink-0 items-center rounded-md border border-input pl-2 text-xs">
+                <span className="text-muted-foreground">/</span>
+                <input className="h-full min-w-0 flex-1 bg-transparent pr-2 font-mono outline-none" value={c.name.replace(/^\//, "")} maxLength={32} placeholder="orari" onChange={(e) => set({ commands: d.commands.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} data-testid={`wabiz-command-name-${i}`} />
+              </div>
+              <Input className="h-8 text-xs" value={c.description} maxLength={256} placeholder="Opening hours" onChange={(e) => set({ commands: d.commands.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)) })} data-testid={`wabiz-command-desc-${i}`} />
+              <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="Remove" onClick={() => set({ commands: d.commands.filter((_, j) => j !== i) })}><Trash2 className="h-3.5 w-3.5" /></Button>
+            </div>
+          ))}
+          {d.commands.length < 30 && <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => set({ commands: [...d.commands, { name: "", description: "" }] })} data-testid="wabiz-command-add"><Plus className="h-3.5 w-3.5" /> Command</Button>}
+        </div>
+      </Labeled>
+      <div className="flex items-center gap-2">
+        {draft && problem && <p className="min-w-0 flex-1 text-caption text-warning" data-testid="wabiz-automation-problem">{problem}</p>}
+        <Button size="sm" className="ml-auto h-8 text-xs" disabled={!draft || !!problem || busy === "save"} onClick={save} data-testid="wabiz-automation-save">
+          {busy === "save" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ── QR codes / short links ───────────────────────────────────────────
+
+export function WaQrCodesPanel({ channel }: { channel: string }) {
+  const { qrCodes, isLoading, error, create, update, remove } = useWaQrCodes(channel);
+  const [message, setMessage] = useState("");
+  const [editing, setEditing] = useState<{ code: string; message: string } | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const { busy, run } = useRun();
+  const copy = (url: string) => void navigator.clipboard?.writeText(url).then(() => toast.success("Link copied"), () => toast.error("Could not copy"));
+  return (
+    <div className="space-y-2" data-testid="wabiz-qr">
+      <p className="text-caption text-muted-foreground">A QR code or link opens the chat with a message already typed: for menus, flyers, the shop window. They never expire.</p>
+      <div className="flex items-center gap-1.5">
+        <Input className="h-8 text-xs" maxLength={140} placeholder="Ciao! Vorrei prenotare un tavolo" value={message} onChange={(e) => setMessage(e.target.value)} data-testid="wabiz-qr-message" />
+        <Button size="sm" variant="outline" className="h-8 shrink-0 gap-1 text-xs" disabled={!message.trim() || busy === "create"} data-testid="wabiz-qr-create"
+          onClick={() => void run("create", () => create(message.trim()), "QR code created").then((ok) => { if (ok) setMessage(""); })}>
+          {busy === "create" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />} Create
+        </Button>
+      </div>
+      {error && <p className="text-caption text-destructive">{error.message}</p>}
+      {isLoading && !qrCodes.length && <p className="text-caption text-muted-foreground">Loading…</p>}
+      {!isLoading && !error && !qrCodes.length && <p className="text-caption text-muted-foreground">No QR codes yet.</p>}
+      {qrCodes.map((q) => (
+        <div key={q.code} className="space-y-1.5 rounded-md border border-border/40 px-2.5 py-2 text-caption" data-testid={`wabiz-qr-${q.code}`}>
+          <div className="flex items-start gap-2">
+            {q.qrImageUrl && <img src={q.qrImageUrl} alt={`QR code ${q.code}`} className="h-16 w-16 shrink-0 rounded-sm border bg-background object-contain" />}
+            <div className="min-w-0 flex-1">
+              {editing?.code === q.code
+                ? <Input className="h-7 text-xs" maxLength={140} value={editing.message} onChange={(e) => setEditing({ code: q.code, message: e.target.value })} autoFocus />
+                : <p className="break-words">"{q.prefilledMessage}"</p>}
+              <a href={q.deepLinkUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-micro text-muted-foreground hover:underline">{q.deepLinkUrl}<ExternalLink className="h-3 w-3" /></a>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-1">
+            {editing?.code === q.code ? (
+              <>
+                <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setEditing(null)}>Cancel</Button>
+                <Button size="sm" className="h-7 text-xs" disabled={!editing.message.trim() || busy === q.code} onClick={() => void run(q.code, () => update(q.code, editing.message.trim()), "QR code updated").then((ok) => { if (ok) setEditing(null); })}>Save</Button>
+              </>
+            ) : (
+              <>
+                <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => copy(q.deepLinkUrl)}><Copy className="h-3.5 w-3.5" /> Copy link</Button>
+                {q.qrImageUrl && <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" asChild><a href={q.qrImageUrl} target="_blank" rel="noreferrer"><QrCode className="h-3.5 w-3.5" /> Image</a></Button>}
+                <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setEditing({ code: q.code, message: q.prefilledMessage })}><Pencil className="h-3.5 w-3.5" /> Edit</Button>
+                <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-destructive" onClick={() => setDeleting(q.code)} data-testid={`wabiz-qr-delete-${q.code}`}><Trash2 className="h-3.5 w-3.5" /></Button>
+              </>
+            )}
+          </div>
+        </div>
+      ))}
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(o) => { if (!o) setDeleting(null); }}
+        title="Delete this QR code?"
+        description="Its link and printed QR codes stop working. This cannot be undone."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => { const code = deleting!; setDeleting(null); void run(code, () => remove(code), "QR code deleted"); }}
+      />
+    </div>
+  );
+}
+
 /** Every management panel of a number, as tabs (in the channel's sheet). */
 export function WaBusinessManage({ channel }: { channel: string }) {
   const { status } = useWaBusinessStatus(channel);
@@ -511,6 +637,8 @@ export function WaBusinessManage({ channel }: { channel: string }) {
       <TabsList className="flex h-auto w-full flex-wrap justify-start">
         <TabsTrigger value="templates" className="text-xs">Templates</TabsTrigger>
         <TabsTrigger value="profile" className="text-xs">Profile</TabsTrigger>
+        <TabsTrigger value="automation" className="text-xs">Chat start</TabsTrigger>
+        <TabsTrigger value="qr" className="text-xs">QR codes</TabsTrigger>
         <TabsTrigger value="phone" className="text-xs">Phone number</TabsTrigger>
         <TabsTrigger value="analytics" className="text-xs">Analytics</TabsTrigger>
         <TabsTrigger value="account" className="text-xs">Account updates</TabsTrigger>
@@ -518,6 +646,8 @@ export function WaBusinessManage({ channel }: { channel: string }) {
       </TabsList>
       <TabsContent value="templates"><WaTemplatesManager channel={channel} /></TabsContent>
       <TabsContent value="profile"><WaProfileEditor channel={channel} canUploadPhoto={!!status?.capabilities?.profilePhoto} /></TabsContent>
+      <TabsContent value="automation"><WaAutomationEditor channel={channel} /></TabsContent>
+      <TabsContent value="qr"><WaQrCodesPanel channel={channel} /></TabsContent>
       <TabsContent value="phone">{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
       <TabsContent value="analytics"><WaAnalyticsPanel channel={channel} /></TabsContent>
       <TabsContent value="account"><WaAccountEventsList channel={channel} /></TabsContent>

@@ -84,6 +84,66 @@ export interface WaBusinessProfile {
   vertical?: string;
 }
 
+/** What a person sees when they open the chat: ice breakers, the / commands, the welcome message. */
+export interface WaConversationalAutomation {
+  /** Meta sends request_welcome when someone opens the chat for the first time (not readable back from Meta). */
+  welcomeMessage?: boolean;
+  /** Ice breakers: up to 4 tappable questions, 80 characters each, no emojis. */
+  prompts: string[];
+  /** The / commands: up to 30, name ≤ 32 (no slash), description ≤ 256, no emojis. */
+  commands: Array<{ name: string; description: string }>;
+}
+
+/** A QR code / short link that opens the chat with a message already typed. */
+export interface WaQrCode {
+  code: string;
+  prefilledMessage: string;
+  /** https://wa.me/message/<code> */
+  deepLinkUrl: string;
+  /** Only when created: Meta's image of the QR code (PNG or SVG). */
+  qrImageUrl?: string;
+}
+
+export const WA_AUTOMATION_LIMITS = { prompts: 4, promptLength: 80, commands: 30, commandName: 32, commandDescription: 256, qrMessage: 140, qrCodes: 2000 } as const;
+
+const EMOJI = /\p{Extended_Pictographic}/u;
+
+/** Meta's rules for ice breakers and commands, checked before Meta is called. */
+export function automationProblem(a: WaConversationalAutomation): string | undefined {
+  const L = WA_AUTOMATION_LIMITS;
+  if (a.prompts.length > L.prompts) return `Ice breakers: at most ${L.prompts}`;
+  for (const p of a.prompts) {
+    if (!p.trim()) return "Ice breakers: an empty one";
+    if (p.length > L.promptLength) return `Ice breaker "${p.slice(0, 20)}…": at most ${L.promptLength} characters`;
+    if (EMOJI.test(p)) return `Ice breaker "${p}": no emojis`;
+  }
+  if (a.commands.length > L.commands) return `Commands: at most ${L.commands}`;
+  const seen = new Set<string>();
+  for (const c of a.commands) {
+    const name = c.name.replace(/^\//, "");
+    if (!name) return "Commands: one has no name";
+    if (name.length > L.commandName) return `Command /${name}: the name is at most ${L.commandName} characters`;
+    if (/\s/.test(name)) return `Command /${name}: no spaces in the name`;
+    if (!c.description.trim()) return `Command /${name}: it needs a description`;
+    if (c.description.length > L.commandDescription) return `Command /${name}: the description is at most ${L.commandDescription} characters`;
+    if (EMOJI.test(name) || EMOJI.test(c.description)) return `Command /${name}: no emojis`;
+    if (seen.has(name.toLowerCase())) return `Command /${name}: twice`;
+    seen.add(name.toLowerCase());
+  }
+  return undefined;
+}
+
+export function qrMessageProblem(message: string): string | undefined {
+  if (!message.trim()) return "The message is empty";
+  if (message.length > WA_AUTOMATION_LIMITS.qrMessage) return `The message is at most ${WA_AUTOMATION_LIMITS.qrMessage} characters`;
+  return undefined;
+}
+
+const qrOf = (q: Record<string, unknown>): WaQrCode => ({
+  code: String(q.code ?? ""), prefilledMessage: String(q.prefilled_message ?? ""), deepLinkUrl: String(q.deep_link_url ?? ""),
+  ...(typeof q.qr_image_url === "string" && q.qr_image_url ? { qrImageUrl: q.qr_image_url } : {}),
+});
+
 export const WA_PROFILE_VERTICALS = [
   "UNDEFINED", "OTHER", "AUTO", "BEAUTY", "APPAREL", "EDU", "ENTERTAIN", "EVENT_PLAN", "FINANCE", "GROCERY", "GOVT", "HOTEL", "HEALTH",
   "NONPROFIT", "PROF_SERVICES", "RETAIL", "TRAVEL", "RESTAURANT", "NOT_A_BIZ",
@@ -360,6 +420,43 @@ export class WaGraphClient {
       ...(p.websites !== undefined ? { websites: p.websites } : {}), ...(p.vertical !== undefined ? { vertical: p.vertical } : {}),
       ...(p.profilePictureHandle ? { profile_picture_handle: p.profilePictureHandle } : {}),
     });
+  }
+
+  // ── Conversational components, QR codes ──
+
+  async conversationalAutomation(): Promise<WaConversationalAutomation> {
+    const r = await this.request<{ conversational_automation?: Record<string, any> }>("GET", `${this.o.phoneNumberId}?fields=conversational_automation`);
+    const a = r.conversational_automation ?? {};
+    return {
+      ...(typeof a.enable_welcome_message === "boolean" ? { welcomeMessage: a.enable_welcome_message } : {}),
+      prompts: Array.isArray(a.prompts) ? a.prompts.map(String) : [],
+      commands: Array.isArray(a.commands) ? a.commands.map((c: any) => ({ name: String(c?.command_name ?? ""), description: String(c?.command_description ?? "") })) : [],
+    };
+  }
+
+  async setConversationalAutomation(a: WaConversationalAutomation): Promise<void> {
+    await this.request("POST", `${this.o.phoneNumberId}/conversational_automation`, {
+      ...(a.welcomeMessage !== undefined ? { enable_welcome_message: a.welcomeMessage } : {}),
+      prompts: a.prompts,
+      commands: a.commands.map((c) => ({ command_name: c.name.replace(/^\//, ""), command_description: c.description })),
+    });
+  }
+
+  async qrCodes(): Promise<WaQrCode[]> {
+    const r = await this.request<{ data?: Array<Record<string, unknown>> }>("GET", `${this.o.phoneNumberId}/message_qrdls`);
+    return (r.data ?? []).map(qrOf);
+  }
+
+  async createQrCode(prefilledMessage: string, format: "PNG" | "SVG" = "SVG"): Promise<WaQrCode> {
+    return qrOf(await this.request<Record<string, unknown>>("POST", `${this.o.phoneNumberId}/message_qrdls`, { prefilled_message: prefilledMessage, generate_qr_image: format }));
+  }
+
+  async updateQrCode(code: string, prefilledMessage: string): Promise<WaQrCode> {
+    return qrOf(await this.request<Record<string, unknown>>("POST", `${this.o.phoneNumberId}/message_qrdls`, { code, prefilled_message: prefilledMessage }));
+  }
+
+  async deleteQrCode(code: string): Promise<void> {
+    await this.request("DELETE", `${this.o.phoneNumberId}/message_qrdls/${encodeURIComponent(code)}`);
   }
 
   /** Resumable Upload (the profile photo): a handle to give the business profile. */

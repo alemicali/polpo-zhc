@@ -479,6 +479,57 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
     return s.updateProfile(c.req.valid("param").name, p, decodeFile(photo));
   }));
 
+  const automationSchema = z.object({
+    welcomeMessage: z.boolean().optional().describe("Meta sends request_welcome when someone opens the chat for the first time: the agent greets them"),
+    prompts: z.array(z.string()).max(4).describe("Ice breakers: up to 4, ≤ 80 characters, no emojis"),
+    commands: z.array(z.object({ name: z.string().describe("Without the slash, ≤ 32"), description: z.string().describe("≤ 256") })).max(30).describe("The / commands: up to 30"),
+  });
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/automation", tags, summary: "What people see when they open the chat: ice breakers, / commands, welcome message",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The conversational components"), ...errors },
+  }), async (c) => run(c, (s) => s.automation(c.req.valid("param").name)));
+
+  app.openapi(createRoute({
+    method: "put", path: "/{name}/automation", tags, summary: "Set the ice breakers, / commands and welcome message",
+    description: "Replaces them all. Up to 4 ice breakers (≤ 80 characters), up to 30 commands (name ≤ 32 without the slash, description ≤ 256), no emojis. "
+      + "A tapped ice breaker or a typed command reaches the agent as text; the welcome message hands the agent a first-time greeting.",
+    request: { params: z.object({ name: nameParam }), body: { content: { "application/json": { schema: automationSchema } } } },
+    responses: { 200: json(anyData, "The conversational components"), ...errors },
+  }), async (c) => run(c, (s) => s.setAutomation(c.req.valid("param").name, c.req.valid("json"))));
+
+  const qrParams = z.object({ name: nameParam, code: z.string().min(1).describe("The QR code's code") });
+  const qrMessage = z.string().min(1).max(140).describe("The message already typed when the chat opens (≤ 140)");
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/qr-codes", tags, summary: "QR codes and short links that open the chat with a message typed",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The QR codes"), ...errors },
+  }), async (c) => run(c, async (s) => ({ qrCodes: await s.qrCodes(c.req.valid("param").name) })));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/qr-codes", tags, summary: "Create a QR code / short link (wa.me/message/…)",
+    description: "The image link (qrImageUrl) comes only now. Up to 2,000 per number; they do not expire.",
+    request: {
+      params: z.object({ name: nameParam }),
+      body: { content: { "application/json": { schema: z.object({ message: qrMessage, format: z.enum(["SVG", "PNG"]).optional().describe("The QR image (default SVG)") }) } } },
+    },
+    responses: { 200: json(anyData, "The QR code"), ...errors },
+  }), async (c) => run(c, (s) => { const b = c.req.valid("json"); return s.createQrCode(c.req.valid("param").name, b.message, b.format); }));
+
+  app.openapi(createRoute({
+    method: "put", path: "/{name}/qr-codes/{code}", tags, summary: "Change a QR code's message (same code, same link)",
+    request: { params: qrParams, body: { content: { "application/json": { schema: z.object({ message: qrMessage }) } } } },
+    responses: { 200: json(anyData, "The QR code"), ...errors },
+  }), async (c) => run(c, (s) => { const p = c.req.valid("param"); return s.updateQrCode(p.name, p.code, c.req.valid("json").message); }));
+
+  app.openapi(createRoute({
+    method: "delete", path: "/{name}/qr-codes/{code}", tags, summary: "Delete a QR code (its link stops working)",
+    request: { params: qrParams },
+    responses: { 200: json(anyData, "Deleted"), ...errors },
+  }), async (c) => run(c, async (s) => { const p = c.req.valid("param"); await s.deleteQrCode(p.name, p.code); return { code: p.code, deleted: true }; }));
+
   app.openapi(createRoute({
     method: "post", path: "/{name}/block", tags, summary: "Block or unblock contacts",
     description: "Meta blocks only people who wrote in the last 24 hours; a blocked contact cannot write to the number and nothing is sent to them.",

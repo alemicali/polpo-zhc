@@ -43,6 +43,10 @@ const live = vi.hoisted(() => ({
   media: {} as Record<string, { url: string; contentType: string; filename?: string }>,
   conversation: undefined as unknown,
   templates: [] as unknown[],
+  automation: { prompts: [] as string[], commands: [] as Array<{ name: string; description: string }> } as Record<string, unknown>,
+  setAutomation: (() => {}) as (...a: unknown[]) => unknown,
+  qrCreate: (() => {}) as (...a: unknown[]) => unknown,
+  qrRemove: (() => {}) as (...a: unknown[]) => unknown,
 }));
 vi.mock("@polpo-ai/react", () => ({
   usePolpo: () => ({ client }),
@@ -52,6 +56,11 @@ vi.mock("@polpo-ai/react", () => ({
   useWaConversation: () => ({ conversation: live.conversation, isLoading: false, error: null, refetch: vi.fn(async () => {}), send: vi.fn(), sendTemplate: vi.fn(), react: vi.fn(async () => {}), markRead: vi.fn(async () => {}) }),
   useWaTemplates: () => ({ templates: live.templates, isLoading: false, error: null, sync: vi.fn(), create: vi.fn(), edit: vi.fn(), remove: vi.fn() }),
   useWaBusinessProfile: () => ({ profile: live.profile, isLoading: false, error: null, refetch: vi.fn(), update: live.update }),
+  useWaAutomation: () => ({ automation: live.automation, isLoading: false, error: null, refetch: vi.fn(), update: live.setAutomation }),
+  useWaQrCodes: () => ({
+    qrCodes: [{ code: "ABC", prefilledMessage: "Vorrei prenotare", deepLinkUrl: "https://wa.me/message/ABC" }], isLoading: false, error: null, refetch: vi.fn(),
+    create: live.qrCreate, update: vi.fn(), remove: live.qrRemove,
+  }),
   useWaBlocked: () => ({ blocked: ["393330000000"], isLoading: false, error: null, refetch: vi.fn(), block: vi.fn(), unblock: live.unblock }),
   useWaAnalytics: (_c: string, q: unknown) => ({ data: q ? live.analytics : undefined, isLoading: false, error: null, refetch: vi.fn() }),
   useWaAccountEvents: () => ({ events: [{ id: "a1", channel: "shop", field: "message_template_status_update", at: "2026-11-26T08:00:00.000Z", summary: "order_update APPROVED", value: { event: "APPROVED" } }], isLoading: false, error: null, refetch: vi.fn() }),
@@ -67,7 +76,7 @@ import { WaTranscript } from "../src/components/config/whatsapp-business/transcr
 import { WaComposer } from "../src/components/config/whatsapp-business/composer";
 import { WaContactSheet } from "../src/components/config/whatsapp-business/contact-sheet";
 import {
-  WaAccountEventsList, WaAnalyticsPanel, WaBlockedList, WaPhonePanel, WaProfileEditor,
+  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel,
 } from "../src/components/config/whatsapp-business/manage";
 import { analyticsRows, componentsProblem, templateInputProblems, templateNeeds, templatePreviewText, outboundProblem } from "../src/components/config/whatsapp-business/wabiz-lib";
 
@@ -91,6 +100,10 @@ beforeEach(() => {
   live.media = {};
   live.conversation = undefined;
   live.templates = [];
+  live.automation = { prompts: ["Orari?"], commands: [] };
+  live.setAutomation = vi.fn(async (a: unknown) => a);
+  live.qrCreate = vi.fn(async () => ({}));
+  live.qrRemove = vi.fn(async () => {});
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -440,6 +453,29 @@ describe("management panels", () => {
     await type(q("wabiz-profile-email"), "ciao@shop.example.com");
     await click(q("wabiz-profile-save"));
     expect(live.update).toHaveBeenCalledWith({ about: "Aperti 9-18", description: "", address: "", email: "ciao@shop.example.com", websites: [], vertical: "RETAIL" });
+  });
+
+  test("chat start: ice breakers and commands checked, then saved", async () => {
+    await act(async () => root.render(<WaAutomationEditor channel="shop" />));
+    expect(container.querySelector<HTMLInputElement>('[data-testid="wabiz-prompt-0"]')?.value).toBe("Orari?");
+    await click(q("wabiz-command-add"));
+    await type(q("wabiz-command-name-0"), "menu del giorno");
+    expect(q("wabiz-automation-problem")?.textContent).toContain("no spaces");
+    await type(q("wabiz-command-name-0"), "menu");
+    await type(q("wabiz-command-desc-0"), "Il menu del giorno");
+    await click(q("wabiz-automation-save"));
+    expect(live.setAutomation).toHaveBeenCalledWith({ prompts: ["Orari?"], commands: [{ name: "menu", description: "Il menu del giorno" }] });
+  });
+
+  test("QR codes: create one, delete one after confirming", async () => {
+    await act(async () => root.render(<WaQrCodesPanel channel="shop" />));
+    expect(q("wabiz-qr-ABC")?.textContent).toContain("https://wa.me/message/ABC");
+    await type(q("wabiz-qr-message"), "Ciao! Un tavolo per due");
+    await click(q("wabiz-qr-create"));
+    expect(live.qrCreate).toHaveBeenCalledWith("Ciao! Un tavolo per due");
+    await click(q("wabiz-qr-delete-ABC"));
+    await click(byText("Delete"));
+    expect(live.qrRemove).toHaveBeenCalledWith("ABC");
   });
 
   test("blocked list: unblock", async () => {

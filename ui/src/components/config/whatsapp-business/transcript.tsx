@@ -377,7 +377,7 @@ function TemplateContent({ m }: { m: WaBusinessMessage }) {
   );
 }
 
-const STATUS_ORDER = ["accepted", "sent", "delivered", "read"];
+const STATUS_ORDER = ["accepted", "sent", "delivered", "read", "played"];
 
 export function StatusTicks({ m }: { m: WaBusinessMessage }) {
   if (m.direction !== "out") return null;
@@ -390,9 +390,9 @@ export function StatusTicks({ m }: { m: WaBusinessMessage }) {
   if (s === "rejected") return <span className="inline-flex items-center gap-1 text-destructive" data-testid="wabiz-status-rejected"><XCircle className="h-3 w-3" /> Rejected</span>;
   if (s === "deleted") return <span className="inline-flex items-center gap-1 text-muted-foreground"><Trash2 className="h-3 w-3" /> Deleted</span>;
   const label = STATUS_ORDER.includes(s) ? s : "sent";
-  const Icon = label === "delivered" || label === "read" ? CheckCheck : label === "accepted" ? Clock : Check;
+  const Icon = label === "delivered" || label === "read" || label === "played" ? CheckCheck : label === "accepted" ? Clock : Check;
   return (
-    <span className={cn("inline-flex items-center gap-0.5", label === "read" ? "text-info" : "text-muted-foreground")} data-testid={`wabiz-status-${label}`} aria-label={label} title={label}>
+    <span className={cn("inline-flex items-center gap-0.5", label === "read" || label === "played" ? "text-info" : "text-muted-foreground")} data-testid={`wabiz-status-${label}`} aria-label={label} title={label}>
       <Icon className="h-3.5 w-3.5" />
     </span>
   );

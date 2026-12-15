@@ -188,7 +188,7 @@ export function buildWabizCard(o: {
   };
 }
 
-const TICKS: Record<string, string> = { accepted: "✓", sent: "✓", delivered: "✓✓", read: "✓✓ read", failed: "failed", pending_approval: "waiting for approval", rejected: "rejected" };
+const TICKS: Record<string, string> = { accepted: "✓", sent: "✓", delivered: "✓✓", read: "✓✓ read", played: "✓✓ played", failed: "failed", pending_approval: "waiting for approval", rejected: "rejected" };
 
 /** The card as text (clients without MCP Apps). */
 export function wabizCardText(card: WabizCard): string {
