@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Voice notes are transcribed in their own language** (2026-12-15). With a Deepgram key and no language set, Deepgram transcribed as English: an Italian WhatsApp voice note came back as "Okay.". Nova-3 now gets `language=multi` (multilingual, including code-switching) and older Deepgram models `detect_language=true`; an explicit language is still used as given. Applies to channel voice notes and the `audio_transcribe` tool.
+
 ### Security
 - **Chat messaging tools follow the agent's allowedTools** (2026-12-09). In an agent's direct chat, `schedule_check`, `list_checks`, `cancel_check`, `confirm_check`, `list_chats` and `send_message` (messages and reminders to any Telegram group, topic or person the instance's bots know) were offered to every agent, whatever its tool list. Now an agent with an `allowedTools` list gets them only when it names `schedule_check` (the checks + list_chats) or `send_message` (send_message + list_chats), wildcards included; agents without a list keep all of them. Existing agents with a list were updated to name both, so nothing changes for them. Agent page → Tools shows "Send to chats" and "Reminders".
 

@@ -33,6 +33,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-voice-language",
+    date: "2026-12-15",
+    kind: "fixed",
+    title: "I vocali vengono trascritti nella loro lingua",
+    summary: "Con Deepgram i messaggi vocali in italiano venivano trascritti come se fossero in inglese: ora la lingua viene riconosciuta da sola.",
+    body: [
+      "- Un vocale su WhatsApp in italiano arrivava all'agente come \"Okay.\": Deepgram, senza una lingua indicata, trascriveva in inglese.",
+      "- Ora il modello Nova-3 riconosce più lingue anche nella stessa frase; i modelli più vecchi riconoscono la lingua da soli. Se una lingua è indicata, si usa quella.",
+      "- Vale per i vocali che arrivano dai canali e per lo strumento audio_transcribe.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-14-apns-mcp-card",
     date: "2026-12-14",
     kind: "improved",

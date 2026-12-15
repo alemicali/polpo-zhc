@@ -1851,7 +1851,7 @@ export class ChannelGateway {
 
     const tooLarge = (msg.attachments ?? []).find(a => a.data.length > MAX_ATTACHMENT_BYTES);
     if (tooLarge) return `${tooLarge.filename} is too large: attachments can be up to 15 MB.`;
-    // voice notes are heard on arrival (the instance's speech key, never an agent's vault)
+    // voice notes are heard on arrival (the environment's speech key, else the first agent vault that has one)
     const heard = await this.transcribeTurnAudio(msg.text, msg.attachments ?? [], undefined);
     const attachments = heard.attachments.slice(0, 5);
     const parts = attachments.length > 0 ? attachmentContent(heard.text, attachments) : [];

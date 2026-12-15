@@ -26,3 +26,26 @@ describe("Audio Tools — sandbox enforcement", () => {
     ).rejects.toThrow("sandbox");
   });
 });
+
+describe("transcribeSpeech — Deepgram language", () => {
+  it("asks Nova-3 for multilingual speech when no language is given (not English by default)", async () => {
+    const { transcribeSpeech } = await import("../tools/audio-tools.js");
+    const urls: string[] = [];
+    const realFetch = globalThis.fetch;
+    const prevOpenAI = process.env.OPENAI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    globalThis.fetch = (async (url: string) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: "ciao" }] }] } }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const vault = { getKey: (service: string) => (service === "deepgram" ? "dg-test" : undefined) } as never;
+      const out = await transcribeSpeech(Buffer.from("x"), "voice.ogg", vault);
+      expect(out).toEqual({ text: "ciao", provider: "deepgram" });
+      expect(new URL(urls[0]!).searchParams.get("language")).toBe("multi");
+    } finally {
+      globalThis.fetch = realFetch;
+      if (prevOpenAI !== undefined) process.env.OPENAI_API_KEY = prevOpenAI;
+    }
+  });
+});

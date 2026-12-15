@@ -251,7 +251,11 @@ async function deepgramTranscription(
     smart_format: "true",
     punctuate: "true",
   });
+  // Without a language Deepgram transcribes as English: an Italian voice note came back as "Okay.".
+  // Nova-3 takes "multi" (multilingual, code-switching); older models detect the language.
   if (params.language) queryParams.set("language", params.language);
+  else if (model.startsWith("nova-3")) queryParams.set("language", "multi");
+  else queryParams.set("detect_language", "true");
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT);
