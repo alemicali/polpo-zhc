@@ -354,6 +354,8 @@ export class Orchestrator extends TypedEmitter {
       const r = await poller.manage(target.chatId, action);
       if (!r.ok) {
         errors.push(`${key}: ${r.error}`);
+        // refused for what it is (rights, not a forum, no such message), not for this bot being elsewhere: the others fail the same
+        if (!/chat not found|bot was blocked|not a member|kicked|forbidden/i.test(r.error)) break;
         continue;
       }
       if (action.action === "delete" && sender) {

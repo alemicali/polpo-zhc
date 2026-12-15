@@ -30,9 +30,11 @@ const GROUP_ID = /^telegram:group:(-?\d+)(?::topic:(\d+))?$/;
 /** The chats known from Telegram peers (people, groups) and group rooms (groups, topics), newest first. */
 export function buildChatDirectory(peers: readonly PeerIdentity[], rooms: readonly Room[]): ReachableChat[] {
   const chats = new Map<string, ReachableChat>();
+  // groups that became supergroups (a new chat id): only the new one is listed
+  const migrated = new Set(peers.filter((p) => p.channel === "telegram" && p.linkedTo && p.externalId.startsWith("group:")).map((p) => p.externalId.slice("group:".length)));
   for (const room of rooms) {
     const m = GROUP_ID.exec(room.id);
-    if (!m) continue;
+    if (!m || migrated.has(m[1]!)) continue;
     chats.set(room.id, {
       id: room.id,
       kind: m[2] ? "topic" : "group",
@@ -45,6 +47,7 @@ export function buildChatDirectory(peers: readonly PeerIdentity[], rooms: readon
   for (const peer of peers) {
     if (peer.channel !== "telegram") continue;
     if (peer.externalId.startsWith("group:")) {
+      if (migrated.has(peer.externalId.slice("group:".length))) continue;
       const id = `telegram:${peer.externalId}`;
       const known = chats.get(id);
       chats.set(id, {

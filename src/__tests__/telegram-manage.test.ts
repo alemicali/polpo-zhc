@@ -108,3 +108,29 @@ describe("REST /telegram/manage", () => {
     expect((await post({ to: "Pizzeria", action: { action: "delete" } })).status).toBe(400);
   });
 });
+
+describe("errors and migrated groups", () => {
+  it("a refusal for rights stops at the first bot; 'chat not found' tries the next", async () => {
+    const { Orchestrator } = await import("../core/orchestrator.js");
+    const poller = (error?: string) => ({ manage: vi.fn(async () => (error ? { ok: false as const, error } : { ok: true as const })) });
+    const fake = (pollers: Record<string, ReturnType<typeof poller>>) => Object.assign(Object.create(Orchestrator.prototype), {
+      telegramSent: new Map(), telegramPollersByChannel: new Map(Object.entries(pollers)), emit: vi.fn(),
+      chatBots: () => Object.keys(pollers).map((key) => ({ key })),
+    });
+    const target = { channel: "a", chatId: "-100" };
+    const rights = fake({ a: poller("Bad Request: not enough rights to manage pinned messages in the chat"), b: poller("Bad Request: chat not found") });
+    await expect(rights.manageTelegram(target, { action: "pin", messageId: 3 })).rejects.toThrow(/^Telegram refused it \(a: Bad Request: not enough rights to manage pinned messages in the chat\)$/);
+    const elsewhere = fake({ a: poller("Bad Request: chat not found"), b: poller() });
+    expect(await elsewhere.manageTelegram(target, { action: "pin", messageId: 3 })).toEqual({ bot: "b" });
+  });
+
+  it("a group that became a supergroup is listed once, with its new id", async () => {
+    const { buildChatDirectory } = await import("../core/chat-directory.js");
+    const peers = [
+      { channel: "telegram", externalId: "group:-5432", displayName: "Delta", linkedTo: "telegram:group:-1005817", lastSeenAt: "2026-12-15T20:15:00Z" },
+      { channel: "telegram", externalId: "group:-1005817", displayName: "Delta", lastSeenAt: "2026-12-15T20:16:00Z" },
+    ];
+    const rooms = [{ id: "telegram:group:-5432", title: "Delta", updatedAt: "2026-12-15T20:15:00Z" }];
+    expect(buildChatDirectory(peers as never, rooms as never).map((c) => c.chatId)).toEqual(["-1005817"]);
+  });
+});
