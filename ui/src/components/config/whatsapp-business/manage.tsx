@@ -11,7 +11,7 @@ import { useMemo, useRef, useState } from "react";
 import { Ban, Copy, ExternalLink, ImageUp, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates,
+  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername,
   type WaBusinessAnalyticsKind, type WaBusinessAnalyticsQuery, type WaBusinessPhoneAction, type WaBusinessStatus, type WaBusinessTemplate,
   type WaBusinessTemplateDefinition,
 } from "@polpo-ai/react";
@@ -566,6 +566,50 @@ export function WaAutomationEditor({ channel }: { channel: string }) {
   );
 }
 
+// ── Username ─────────────────────────────────────────────────────────
+
+const USERNAME_RE = /^[a-z0-9._]{3,35}$/;
+
+export function WaUsernamePanel({ channel }: { channel: string }) {
+  const { username, suggestions, isLoading, error, set, remove } = useWaUsername(channel);
+  const [draft, setDraft] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { busy, run } = useRun();
+  const value = draft.trim().replace(/^@/, "");
+  const problem = value && !USERNAME_RE.test(value) ? "3–35 characters: lowercase letters, digits, dots, underscores" : undefined;
+  return (
+    <div className="space-y-2 rounded-md border border-border/40 p-2.5" data-testid="wabiz-username">
+      <div className="flex items-center gap-2">
+        <p className="text-xs font-medium">Username</p>
+        {username?.username
+          ? <span className="font-mono text-xs" data-testid="wabiz-username-current">@{username.username}</span>
+          : <span className="text-caption text-muted-foreground">{isLoading ? "Loading…" : "None yet"}</span>}
+        {username?.status && <Badge variant="outline" className={cn("font-normal", username.status === "approved" ? TONE.success : TONE.muted)}>{username.status}</Badge>}
+        {username?.username && <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs text-destructive" onClick={() => setConfirmDelete(true)}>Delete</Button>}
+      </div>
+      <p className="text-micro text-muted-foreground">People find the number and write to it by username, without the phone number. At most 2 changes in 14 days.</p>
+      {error && <p className="text-caption text-destructive">{error.message}</p>}
+      <div className="flex items-center gap-1.5">
+        <Input className="h-8 font-mono text-xs" placeholder="@pizzeria_da_mario" value={draft} onChange={(e) => setDraft(e.target.value)} data-testid="wabiz-username-input" />
+        <Button size="sm" variant="outline" className="h-8 shrink-0 text-xs" disabled={!value || !!problem || busy === "set"} data-testid="wabiz-username-set"
+          onClick={() => void run("set", () => set(value), `@${value} saved`).then((ok) => { if (ok) setDraft(""); })}>
+          {busy === "set" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Set"}
+        </Button>
+      </div>
+      {problem && <p className="text-caption text-warning">{problem}</p>}
+      {suggestions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-micro text-muted-foreground">Reserved for you:</span>
+          {suggestions.map((s) => <Button key={s} size="sm" variant="ghost" className="h-6 px-1.5 font-mono text-micro" onClick={() => setDraft(s)}>@{s}</Button>)}
+        </div>
+      )}
+      <ConfirmDialog open={confirmDelete} onOpenChange={setConfirmDelete} title="Delete the username?"
+        description="People will no longer find the number by it, and it can be taken by someone else." confirmLabel="Delete" destructive
+        onConfirm={() => { setConfirmDelete(false); void run("delete", () => remove(), "Username deleted"); }} />
+    </div>
+  );
+}
+
 // ── QR codes / short links ───────────────────────────────────────────
 
 export function WaQrCodesPanel({ channel }: { channel: string }) {
@@ -648,7 +692,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
       <TabsContent value="profile"><WaProfileEditor channel={channel} canUploadPhoto={!!status?.capabilities?.profilePhoto} /></TabsContent>
       <TabsContent value="automation"><WaAutomationEditor channel={channel} /></TabsContent>
       <TabsContent value="qr"><WaQrCodesPanel channel={channel} /></TabsContent>
-      <TabsContent value="phone">{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
+      <TabsContent value="phone" className="space-y-3"><WaUsernamePanel channel={channel} />{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
       <TabsContent value="analytics"><WaAnalyticsPanel channel={channel} /></TabsContent>
       <TabsContent value="account"><WaAccountEventsList channel={channel} /></TabsContent>
       <TabsContent value="blocked"><WaBlockedList channel={channel} /></TabsContent>

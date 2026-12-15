@@ -4,7 +4,7 @@ import { useEvents } from "./use-events.js";
 import type {
   WaBizFileInput, WaBizOutbound, WaBizTemplateInput, WaBusinessAccountEvent, WaBusinessAnalyticsQuery, WaBusinessBlockResult,
   WaBusinessContact, WaBusinessConversation, WaBusinessLiveEvent, WaBusinessMessage, WaBusinessPhoneAction, WaBusinessProfile,
-  WaBusinessAutomation, WaBusinessQrCode,
+  WaBusinessAutomation, WaBusinessQrCode, WaBusinessUsername,
   WaBusinessSendResult, WaBusinessStatus, WaBusinessTemplate, WaBusinessTemplateDefinition, WaBusinessWebhookOverride,
 } from "@polpo-ai/sdk";
 
@@ -325,6 +325,39 @@ export function useWaAutomation(channel: string | undefined): UseWaAutomationRet
     return saved;
   }, [client, channel, setData]);
   return { automation: data, isLoading, error, refetch, update };
+}
+
+export interface UseWaUsernameReturn {
+  username: WaBusinessUsername | undefined;
+  suggestions: string[];
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  set: (username: string, force?: boolean) => Promise<WaBusinessUsername>;
+  remove: () => Promise<void>;
+}
+
+/** The number's WhatsApp username, with Meta's suggestions. */
+export function useWaUsername(channel: string | undefined): UseWaUsernameReturn {
+  const { client } = usePolpoContext();
+  const load = useCallback(async () => {
+    const [username, suggestions] = await Promise.all([
+      client.getWaBusinessUsername(channel!),
+      client.getWaBusinessUsernameSuggestions(channel!).catch(() => [] as string[]),
+    ]);
+    return { username, suggestions };
+  }, [client, channel]);
+  const { data, setData, isLoading, error, refetch } = useLoad<{ username?: WaBusinessUsername; suggestions: string[] }>(!!channel, load, { suggestions: [] });
+  const set = useCallback(async (username: string, force?: boolean) => {
+    const u = await client.setWaBusinessUsername(needChannel(channel), username, force);
+    setData((cur) => ({ ...cur, username: u }));
+    return u;
+  }, [client, channel, setData]);
+  const remove = useCallback(async () => {
+    await client.deleteWaBusinessUsername(needChannel(channel));
+    setData((cur) => ({ ...cur, username: {} }));
+  }, [client, channel, setData]);
+  return { username: data.username, suggestions: data.suggestions, isLoading, error, refetch, set, remove };
 }
 
 function needChannel(channel: string | undefined): string {

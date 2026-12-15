@@ -344,12 +344,12 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     description: "Send an interactive message inside the 24-hour window. message.type: buttons { body, buttons: [{ id, title ≤ 20 }] up to 3, header?, "
       + "footer? }; list { body, button ≤ 20, sections: [{ title?, rows: [{ id, title ≤ 24, description? ≤ 72 }] }] (10 rows in all) }; cta_url { body, "
       + "displayText ≤ 20, url }; carousel { body, cards: [{ header: { type: image | video, link | mediaId }, body? ≤ 160, url?: { displayText ≤ 20, url } "
-      + "| buttons?: [{ id, title ≤ 20 }] up to 3 }] 2–10 cards, every card the same kind and number of buttons }; location_request { body }; location { latitude, longitude, name?, address? }; contacts { contacts: [{ name, phones: "
+      + "| buttons?: [{ id, title ≤ 20 }] up to 3 }] 2–10 cards, every card the same kind and number of buttons }; location_request { body }; request_contact_info { body } (asks the person to share their phone number: for someone known only by their username); location { latitude, longitude, name?, address? }; contacts { contacts: [{ name, phones: "
       + "[{ phone }], emails? }] }; voice_call { body, displayText?, ttlMinutes? }; call_permission_request { body? }; address { body, country: \"IN\" } "
       + "(India only). Replies (the tapped button's or row's id) come back to the channel's agent and as channel:wabiz-event. Needs confirm: true.",
     inputSchema: {
       channel: channelParam, to: toParam,
-      message: looseObject.describe("The message: { type: buttons | list | cta_url | carousel | location_request | location | contacts | voice_call | call_permission_request | address, … } as described"),
+      message: looseObject.describe("The message: { type: buttons | list | cta_url | carousel | location_request | request_contact_info | location | contacts | voice_call | call_permission_request | address, … } as described"),
       reply_to: replyToParam,
       confirm: confirmParam("send it (after the person saw it and agreed)"),
     },
@@ -358,8 +358,8 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     scope: "polpo:messages",
   }, async ({ channel, to, message, reply_to, confirm }) => {
     const type = String((message as { type?: unknown }).type ?? "");
-    if (!["buttons", "list", "cta_url", "carousel", "location_request", "location", "contacts", "voice_call", "call_permission_request", "address"].includes(type)) {
-      return fail("message.type: buttons, list, cta_url, carousel, location_request, location, contacts, voice_call, call_permission_request or address.");
+    if (!["buttons", "list", "cta_url", "carousel", "location_request", "request_contact_info", "location", "contacts", "voice_call", "call_permission_request", "address"].includes(type)) {
+      return fail("message.type: buttons, list, cta_url, carousel, location_request, request_contact_info, location, contacts, voice_call, call_permission_request or address.");
     }
     return sendMessage(channel, to, { ...message, ...(reply_to ? { replyTo: reply_to } : {}) }, confirm, `a ${type.replace(/_/g, " ")} message`);
   });
@@ -595,6 +595,42 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     const r = await apiSend(deps, "PUT", path, body);
     if (!r.ok) return apiError(r, "Setting the chat start");
     return ok(`Saved.\n${describe(r.data as Record<string, any>)}`, { channel: p.name, automation: r.data as Record<string, unknown> });
+  });
+
+  tool("whatsapp-business", "polpo_wabiz_username", {
+    title: "WhatsApp Business username",
+    description: "The number's WhatsApp username (people find and write to it without the phone number): read it (with Meta's suggestions), "
+      + "set it (3–35 characters: a-z, 0-9, dots, underscores; status approved = live, reserved = kept, not live yet; at most 2 changes in 14 days; "
+      + "force: take it from another number of the same business) or delete it. Set and delete need confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      action: z.enum(["get", "set", "delete"]).optional().describe("Default get"),
+      username: z.string().max(36).optional().describe("set: the username (without @)"),
+      force: z.boolean().optional().describe("set: move it from another number of the business"),
+      confirm: confirmParam("change the public username (after the person agreed)"),
+    },
+    outputSchema: { channel: z.string(), username: looseObject.optional(), suggestions: z.array(z.string()).optional() },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    const path = `/whatsapp-business/${enc(p.name)}/username`;
+    const action = a.action ?? "get";
+    if (action === "get") {
+      const r = await apiGet(deps, path);
+      if (!r.ok) return apiError(r, "Reading the username");
+      const u = r.data as { username?: string; status?: string };
+      const sg = await apiGet(deps, `${path}/suggestions`);
+      const suggestions = sg.ok ? ((sg.data as { suggestions?: string[] }).suggestions ?? []) : [];
+      return ok(`${u.username ? `@${u.username} (${u.status ?? "?"})` : "No username yet."}${suggestions.length ? `\nSuggestions: ${suggestions.map((x) => `@${x}`).join(", ")}` : ""}`, { channel: p.name, username: u, suggestions });
+    }
+    if (action === "set" && !a.username?.trim()) return fail("Say the username.");
+    if (a.confirm !== true) return fail(`The username is public: tell the person what you will ${action === "set" ? `set (@${a.username})` : "delete"}, then call again with confirm: true.`);
+    const r = action === "set" ? await apiSend(deps, "PUT", path, { username: a.username, ...(a.force ? { force: true } : {}) }) : await apiSend(deps, "DELETE", path);
+    if (!r.ok) return apiError(r, `${action} the username`);
+    if (action === "delete") return ok("Username deleted.", { channel: p.name });
+    const u = r.data as { username?: string; status?: string };
+    return ok(`@${u.username} ${u.status ?? ""}`.trim(), { channel: p.name, username: u });
   });
 
   tool("whatsapp-business", "polpo_wabiz_qr", {

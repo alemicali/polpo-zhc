@@ -186,6 +186,29 @@ The channel shows the exact command. Nothing else of the instance is exposed by 
 - **Notifications** (rules, conversation pipes) go to the pipe's chat or to the operators: inside
   the window as text, outside it with `notificationTemplate` or not at all.
 
+### Usernames and business-scoped user ids
+
+People with a WhatsApp **username** may write without showing their phone number: Meta then sends
+only their **business-scoped user id** (BSUID: country code, a dot, up to 128 letters and digits,
+e.g. `IT.4417299310045218`) and `profile.username`. Polpo keeps one conversation per person:
+
+- A person known only by the BSUID is a contact under it (with `userId` and `username`); replies go
+  to it as `recipient` (every message type except one-tap / zero-tap / copy-code authentication
+  templates: Meta's 131062, explained in the error).
+- When the phone number appears (the person shares it, Meta includes it, or a `request_contact_info`
+  answer arrives with `origin: contact_request`), it is kept on the contact (`phone`) and the
+  number points to the same conversation (an alias row): writing to the number or to the BSUID,
+  from the dashboard, the API, MCP or an agent, lands in the same chat; messages go to the phone
+  number when known.
+- `user_changed_number` / `user_changed_user_id` system notices move the contact to the new ids.
+- **Ask for the number**: the interactive `request_contact_info` message (`{ type:
+  "request_contact_info", body }`) on every surface ("Ask phone number" in the composer).
+- Erasing a contact also removes its alias rows and its entry in Meta's contact book.
+- The business's own **username** (3–35 characters: a-z, 0-9, dots, underscores; `approved` or
+  `reserved`; at most 2 changes in 14 days): read with Meta's suggestions, set (optionally moving
+  it from another number), delete (`/:name/username`, MCP `polpo_wabiz_username`, the "Phone
+  number" tab). `business_username_updates` webhooks go to the account log.
+
 ## Sending: every type, every rule
 
 | Path | Rules |
@@ -301,6 +324,7 @@ the event log.
   `read`, `media/:messageId` (a message's file), `send-template` (with `components`), templates
   (list, sync, create, edit, delete), the approval queue (`pending`, approve, reject), `profile`,
   `automation` (ice breakers, commands, welcome), `qr-codes` (list, create, update, delete),
+  `username` (get, suggestions, set, delete),
   `block` / `blocked`, `analytics`, `phone`, `webhook-override`, `test`. See `docs/openapi.json`.
 - MCP, `channels` toolset (on by default): `polpo_wabiz_status`, `polpo_wabiz_events`,
   `polpo_wabiz_templates`, `polpo_wabiz_conversation`, `polpo_wabiz_send`,
@@ -314,7 +338,7 @@ the event log.
   `polpo_wabiz_send_interactive`, `polpo_wabiz_send_flow`, `polpo_wabiz_send_products`,
   `polpo_wabiz_send_order`, `polpo_wabiz_react` (sends: `confirm: true`, `polpo:messages`),
   `polpo_wabiz_template_manage`, `polpo_wabiz_profile`, `polpo_wabiz_automation` (ice breakers,
-  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_block`,
+  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_block`,
   `polpo_wabiz_phone` (changes: `confirm: true`, `polpo:admin`), `polpo_wabiz_analytics`, and the
   **`polpo_wabiz_show` card** (an MCP App): the channel's status, recent conversations with photo
   thumbnails, a conversation's transcript drawn as WhatsApp bubbles (photos, voice notes,
@@ -327,7 +351,7 @@ the event log.
   chat start (ice breakers, commands, welcome), QR codes, phone number, blocked users, analytics,
   approvals.
 - SDK and React: a method for every endpoint and hooks (`useWaBusinessStatus`, `useWaTemplates`,
-  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes` and the account ones), live over `channel:webhook`,
+  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername` and the account ones), live over `channel:webhook`,
   `channel:message-status` and `channel:wabiz-event`.
 
 ## Costs
@@ -385,7 +409,9 @@ message; the pricing analytics give the totals. See Meta's pricing page for curr
 | Messages, pricing and template analytics | ✅ | |
 | Account webhooks (update, alerts, review, capabilities, name, quality, templates, security) | ✅ | Account log and events. |
 | Marketing preferences (`user_preferences`) | ✅ | Stops marketing templates. |
-| Business-scoped user ids (no phone number) | ✅ | Sent as `recipient`. |
+| Business-scoped user ids (no phone number), usernames | ✅ | Sent as `recipient`; one conversation per person across BSUID and phone number; id changes followed. |
+| Ask for the phone number (`request_contact_info`), shared numbers linked | ✅ | |
+| The business's username (set, reserved, suggestions, updates webhook) | ✅ | |
 | One Meta app, several numbers / instances | ✅ | Per-number webhook override, or routing by `phone_number_id`. |
 | Groups | ➖ | The Groups API (eligible accounts) is not part of this channel. |
 | Status updates, polls, view-once media | ⛔ | Not passed to businesses (they arrive as `unsupported`). |

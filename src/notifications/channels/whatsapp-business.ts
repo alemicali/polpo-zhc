@@ -104,6 +104,19 @@ export interface WaQrCode {
   qrImageUrl?: string;
 }
 
+/** The business's WhatsApp username (people can find and write to it without the phone number). */
+export interface WaBusinessUsername {
+  username?: string;
+  /** approved: live; reserved: kept for the business, not live yet. */
+  status?: "approved" | "reserved" | string;
+}
+
+/** Meta's username rules: 3–35 characters, a-z 0-9 . _ */
+export function usernameProblem(u: string): string | undefined {
+  if (!/^[a-z0-9._]{3,35}$/.test(u)) return "A username is 3–35 characters: lowercase letters, digits, dots and underscores";
+  return undefined;
+}
+
 export const WA_AUTOMATION_LIMITS = { prompts: 4, promptLength: 80, commands: 30, commandName: 32, commandDescription: 256, qrMessage: 140, qrCodes: 2000 } as const;
 
 const EMOJI = /\p{Extended_Pictographic}/u;
@@ -238,8 +251,10 @@ export class WaGraphClient {
     if (!res.ok || json?.error) {
       const e = json?.error ?? {};
       const details = e.error_data?.details as string | undefined;
+      // 131062: this message cannot go to a business-scoped user id (one-tap / zero-tap / copy-code authentication templates)
+      const hint = e.code === 131062 ? " (this person is known only by their username: ask for their phone number with a request_contact_info message)" : "";
       throw new WaGraphError(
-        `Meta refused the request (${res.status}${e.code ? `, code ${e.code}` : ""}): ${e.message ?? (text.slice(0, 200) || res.statusText)}${details ? ` — ${details}` : ""}`,
+        `Meta refused the request (${res.status}${e.code ? `, code ${e.code}` : ""}): ${e.message ?? (text.slice(0, 200) || res.statusText)}${details ? ` — ${details}` : ""}${hint}`,
         res.status, typeof e.code === "number" ? e.code : undefined, e.error_user_title ?? e.type, details,
       );
     }
@@ -440,6 +455,35 @@ export class WaGraphClient {
       prompts: a.prompts,
       commands: a.commands.map((c) => ({ command_name: c.name.replace(/^\//, ""), command_description: c.description })),
     });
+  }
+
+  async username(): Promise<WaBusinessUsername> {
+    const r = await this.request<Record<string, unknown>>("GET", `${this.o.phoneNumberId}/username`);
+    return { ...(typeof r.username === "string" && r.username ? { username: r.username } : {}), ...(typeof r.status === "string" ? { status: r.status } : {}) };
+  }
+
+  async setUsername(username: string, force = false): Promise<WaBusinessUsername> {
+    const r = await this.request<Record<string, unknown>>("POST", `${this.o.phoneNumberId}/username`, { username, ...(force ? { transfer_action: "force_transfer" } : {}) });
+    return { username, ...(typeof r.status === "string" ? { status: r.status } : {}) };
+  }
+
+  async deleteUsername(): Promise<void> {
+    await this.request("DELETE", `${this.o.phoneNumberId}/username`);
+  }
+
+  async usernameSuggestions(): Promise<string[]> {
+    const r = await this.request<{ data?: Array<Record<string, unknown>> }>("GET", `${this.o.phoneNumberId}/username_suggestions`);
+    return (r.data ?? []).flatMap((d) => (Array.isArray(d.username_suggestions) ? d.username_suggestions.map(String) : []));
+  }
+
+  /** Whether a BSUID is in Meta's contact book of the portfolio (its phone number is shared in webhooks). */
+  async inContactBook(bsuid: string): Promise<boolean> {
+    const r = await this.request<{ contacts?: Array<{ present?: boolean }> }>("GET", `${this.o.phoneNumberId}/contact_book?messaging_product=whatsapp&bsuid=${encodeURIComponent(bsuid)}`);
+    return !!r.contacts?.[0]?.present;
+  }
+
+  async deleteFromContactBook(bsuid: string): Promise<void> {
+    await this.request("DELETE", `${this.o.phoneNumberId}/contact_book?messaging_product=whatsapp&bsuid=${encodeURIComponent(bsuid)}`);
   }
 
   async qrCodes(): Promise<WaQrCode[]> {

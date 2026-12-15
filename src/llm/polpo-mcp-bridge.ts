@@ -223,6 +223,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_wabiz_profile", name: "wabiz_profile", group: "whatsapp-business" },
   { mcp: "polpo_wabiz_automation", name: "wabiz_automation", group: "whatsapp-business" },
   { mcp: "polpo_wabiz_qr", name: "wabiz_qr", group: "whatsapp-business" },
+  { mcp: "polpo_wabiz_username", name: "wabiz_username", group: "whatsapp-business" },
   { mcp: "polpo_wabiz_block", name: "wabiz_block", group: "whatsapp-business" },
   { mcp: "polpo_wabiz_analytics", name: "wabiz_analytics", group: "whatsapp-business" },
   { mcp: "polpo_wabiz_phone", name: "wabiz_phone", group: "whatsapp-business" },

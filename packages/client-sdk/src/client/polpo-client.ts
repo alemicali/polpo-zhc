@@ -237,6 +237,7 @@ import type {
   WaBusinessProfile,
   WaBusinessAutomation,
   WaBusinessQrCode,
+  WaBusinessUsername,
   WaBusinessBlockResult,
   WaBusinessAnalyticsQuery,
   WaBusinessPhoneAction,
@@ -2218,6 +2219,24 @@ export class PolpoClient {
   /** Replace the ice breakers and commands (and set the welcome message). */
   updateWaBusinessAutomation(channel: string, automation: WaBusinessAutomation): Promise<WaBusinessAutomation> {
     return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/automation`, automation);
+  }
+
+  /** The number's WhatsApp username (and its status). */
+  getWaBusinessUsername(channel: string): Promise<WaBusinessUsername> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/username`);
+  }
+
+  async getWaBusinessUsernameSuggestions(channel: string): Promise<string[]> {
+    return (await this.get<{ suggestions: string[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/username/suggestions`)).suggestions;
+  }
+
+  /** Set the username (3–35: a-z 0-9 . _); force moves it from another number of the business. */
+  setWaBusinessUsername(channel: string, username: string, force?: boolean): Promise<WaBusinessUsername> {
+    return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/username`, { username, ...(force ? { force } : {}) });
+  }
+
+  deleteWaBusinessUsername(channel: string): Promise<{ deleted: true }> {
+    return this.del(`/whatsapp-business/${encodeURIComponent(channel)}/username`);
   }
 
   async listWaBusinessQrCodes(channel: string): Promise<WaBusinessQrCode[]> {

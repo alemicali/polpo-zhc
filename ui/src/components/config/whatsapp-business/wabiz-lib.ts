@@ -149,6 +149,7 @@ export function outboundProblem(m: WaBizOutbound): string | undefined {
       if (!isHttps(m.url)) return "The URL must be https";
       return tooLong(m.displayText, WA_LIMIT.ctaText, "Button label") ?? tooLong(m.body, WA_LIMIT.bodyInteractive, "Body") ?? tooLong(m.footer, WA_LIMIT.footer, "Footer");
     case "location_request":
+    case "request_contact_info":
       if (!m.body.trim()) return "The body is required";
       return tooLong(m.body, WA_LIMIT.bodyInteractive, "Body");
     case "carousel": {

@@ -231,6 +231,8 @@ export function outboundPayload(o: WaBizOutbound, defaults: { catalogId?: string
       });
       return interactive({ type: "carousel", body: { text: need(o.body, "body", LIMIT.bodyInteractive) }, action: { cards: built } });
     }
+    case "request_contact_info":
+      return interactive({ type: "request_contact_info", body: { text: need(o.body, "body", LIMIT.bodyInteractive) }, action: { name: "request_contact_info" } });
     case "location_request":
       return interactive({ type: "location_request_message", body: { text: need(o.body, "body", LIMIT.bodyInteractive) }, action: { name: "send_location" } });
     case "flow": {
@@ -383,6 +385,7 @@ export function outboundSummary(o: WaBizOutbound): string {
     case "cta_url": return `${o.body}\n[${o.displayText} → ${o.url}]`;
     case "carousel": return `${o.body}\n[carousel: ${o.cards.map((c, i) => `${i + 1}. ${c.body ?? c.header.type}${c.url ? ` (${c.url.displayText} → ${c.url.url})` : c.buttons?.length ? ` (${c.buttons.map((b) => b.title).join(" | ")})` : ""}`).join("; ")}]`;
     case "location_request": return `${o.body}\n[send location]`;
+    case "request_contact_info": return `${o.body}\n[share phone number]`;
     case "flow": return `${o.body}\n[flow ${o.flowId ?? o.flowName}: ${o.cta}]`;
     case "product": return `${o.body ?? ""}\n[product ${o.productRetailerId}]`.trim();
     case "product_list": return `${o.body}\n[products: ${o.sections.flatMap((s) => s.productRetailerIds).join(", ")}]`;

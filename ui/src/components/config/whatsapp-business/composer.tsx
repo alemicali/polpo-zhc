@@ -20,7 +20,7 @@ import {
   templatePreviewText, type TemplateNeeds,
 } from "./wabiz-lib";
 
-export type ComposerMode = "text" | "media" | "buttons" | "list" | "cta" | "location_request" | "location" | "template";
+export type ComposerMode = "text" | "media" | "buttons" | "list" | "cta" | "location_request" | "request_contact_info" | "location" | "template";
 
 const MODES: Array<{ mode: ComposerMode; label: string; window: boolean }> = [
   { mode: "text", label: "Text", window: true },
@@ -29,6 +29,7 @@ const MODES: Array<{ mode: ComposerMode; label: string; window: boolean }> = [
   { mode: "list", label: "List", window: true },
   { mode: "cta", label: "Link button", window: true },
   { mode: "location_request", label: "Ask location", window: true },
+  { mode: "request_contact_info", label: "Ask phone number", window: true },
   { mode: "location", label: "Location", window: true },
   { mode: "template", label: "Template", window: false },
 ];
@@ -148,6 +149,7 @@ function FreeFormComposer({ mode, replyTo, send }: { mode: Exclude<ComposerMode,
       };
       case "cta": return { type: "cta_url", body: text, ...h, ...f, displayText: cta.displayText.trim(), url: cta.url.trim(), ...q };
       case "location_request": return { type: "location_request", body: text, ...q };
+      case "request_contact_info": return { type: "request_contact_info", body: text, ...q };
       case "location": return {
         type: "location", latitude: loc.latitude === "" ? Number.NaN : Number(loc.latitude), longitude: loc.longitude === "" ? Number.NaN : Number(loc.longitude),
         ...(loc.name.trim() ? { name: loc.name.trim() } : {}), ...(loc.address.trim() ? { address: loc.address.trim() } : {}), ...q,
