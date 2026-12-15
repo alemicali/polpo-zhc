@@ -58,8 +58,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { entityId: "task-1", entityType: "task", percentUsed: 0.85 },
         severity: "warning",
       });
-      expect(title).toContain("SLA Warning");
-      expect(title).toContain("85%");
+      expect(title).toBe("⏰ A task is close to its deadline");
     });
 
     it("formats sla:violated", () => {
@@ -68,8 +67,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { entityId: "task-1", entityType: "task" },
         severity: "critical",
       });
-      expect(title).toContain("SLA Violated");
-      expect(title).toContain("overdue");
+      expect(title).toBe("🚨 A task missed its deadline");
     });
 
     it("formats sla:met", () => {
@@ -78,8 +76,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { entityId: "task-1", entityType: "task" },
         severity: "info",
       });
-      expect(title).toContain("SLA Met");
-      expect(title).toContain("on time");
+      expect(title).toBe("✅ A task finished on time");
     });
 
     it("formats quality:gate:passed", () => {
@@ -88,8 +85,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { missionId: "p1", gateName: "integration-gate" },
         severity: "info",
       });
-      expect(title).toContain("Quality Gate Passed");
-      expect(title).toContain("integration-gate");
+      expect(title).toBe("✅ Quality check passed: “integration-gate”");
     });
 
     it("formats quality:gate:failed", () => {
@@ -98,8 +94,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { missionId: "p1", gateName: "integration-gate", reason: "score too low" },
         severity: "critical",
       });
-      expect(title).toContain("Quality Gate Failed");
-      expect(title).toContain("integration-gate");
+      expect(title).toBe("❌ Quality check failed: “integration-gate”");
     });
 
     it("formats quality:threshold:failed", () => {
@@ -108,9 +103,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { missionId: "p1", avgScore: 2.5, threshold: 3.5 },
         severity: "critical",
       });
-      expect(title).toContain("Quality Below Threshold");
-      expect(title).toContain("2.5");
-      expect(title).toContain("3.5");
+      expect(title).toContain("quality 2.5/5 (needs 3.5)");
     });
 
     it("formats schedule:triggered", () => {
@@ -119,7 +112,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { scheduleId: "s1", missionId: "p1", expression: "0 2 * * *" },
         severity: "info",
       });
-      expect(title).toContain("Schedule Triggered");
+      expect(title).toBe("⏰ Scheduled mission started: a mission");
     });
 
     it("formats schedule:created", () => {
@@ -128,7 +121,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { scheduleId: "s1", missionId: "p1" },
         severity: "info",
       });
-      expect(title).toContain("Schedule Created");
+      expect(title).toBe("🗓️ Mission scheduled");
     });
 
     it("formats schedule:completed", () => {
@@ -137,7 +130,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { scheduleId: "s1", missionId: "p1" },
         severity: "info",
       });
-      expect(title).toContain("Schedule Completed");
+      expect(title).toBe("✅ Scheduled run finished: a mission");
     });
   });
 
@@ -148,9 +141,8 @@ describe("Notification Templates — Phase B events", () => {
         data: { entityId: "task-1", entityType: "task", percentUsed: 0.85, remaining: 30000, deadline: "2026-01-01T00:00:00Z" },
         severity: "warning",
       });
-      expect(body).toContain("85%");
-      expect(body).toContain("30s");
-      expect(body).toContain("task-1");
+      expect(body).toBe("30 s left (85% of the time used).");
+      expect(body).not.toContain("task-1");
     });
 
     it("formats sla:violated with overdue time", () => {
@@ -159,8 +151,7 @@ describe("Notification Templates — Phase B events", () => {
         data: { entityId: "task-1", entityType: "task", overdueMs: 120000, deadline: "2026-01-01T00:00:00Z" },
         severity: "critical",
       });
-      expect(body).toContain("exceeded");
-      expect(body).toContain("120s");
+      expect(body).toBe("2 min late.");
     });
 
     it("formats quality:gate:failed with reason", () => {
@@ -169,8 +160,8 @@ describe("Notification Templates — Phase B events", () => {
         data: { missionId: "p1", gateName: "tests-gate", reason: "avg score 2.0 below threshold 3.5", avgScore: 2.0 },
         severity: "critical",
       });
-      expect(body).toContain("tests-gate");
       expect(body).toContain("avg score 2.0 below threshold 3.5");
+      expect(body).toContain("Average score: 2.0/5.");
     });
 
     it("formats schedule:triggered with expression", () => {
@@ -179,8 +170,8 @@ describe("Notification Templates — Phase B events", () => {
         data: { scheduleId: "s1", missionId: "p1", expression: "0 2 * * *" },
         severity: "info",
       });
-      expect(body).toContain("0 2 * * *");
-      expect(body).toContain("p1");
+      // a cron expression and a mission id mean nothing on a lock screen
+      expect(body).toBe("");
     });
   });
 });

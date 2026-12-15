@@ -42,6 +42,8 @@ Slack (an app over Socket Mode: DMs, mentions and threads as conversations with 
 
 Native push to the Polpo mobile app (`expo-push`): the deep link every push carries, the app-icon badge, Android channels and the actionable categories (approve / reject an approval or pick a decision's branch from the lock screen) are documented in [mobile-push.md](mobile-push.md); the same file covers the native iOS app over APNs (`APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `/api/v1/apns/*`), its task Live Activity pushes and `GET /api/v1/changelog`.
 
+The default notification texts (who did what, on which thing, and how it went; an emoji for the outcome) and their language (`settings.notifications.language`: `it` or `en`) are documented in [notifications.md](notifications.md).
+
 Agents posting to notification channels (`send_notification`: Slack as the Polpo bot, Telegram, email, webhook, push), restricted per agent to the channels and targets its owner allows (`notifyChannels`, `notifyRateLimit`), on every engine, are documented in [agent-notifications.md](agent-notifications.md).
 
 Agents creating their own logins with a password Polpo generates and the model never sees (`vault_create_login`, `browser_fill` from the vault), and the provenance of vault entries (who created each, when, rotations), are documented in [agent-vault-logins.md](agent-vault-logins.md).

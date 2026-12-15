@@ -1930,9 +1930,27 @@ export interface ApnsSettings {
   expoBundleId?: string;
 }
 
+/** Language of the default notification texts (rules without their own template). */
+export type NotificationLanguage = "it" | "en";
+
+/** The languages the default notification texts are written in. */
+export const NOTIFICATION_LANGUAGES: readonly NotificationLanguage[] = ["it", "en"];
+
+/** A notification language from a setting ("it", "IT", "it-IT" → "it"), or undefined when it is not one. */
+export function normalizeNotificationLanguage(value: unknown): NotificationLanguage | undefined {
+  if (typeof value !== "string") return undefined;
+  const base = value.trim().toLowerCase().split(/[-_]/)[0];
+  return (NOTIFICATION_LANGUAGES as readonly string[]).includes(base) ? base as NotificationLanguage : undefined;
+}
+
 export interface NotificationsConfig {
   channels: Record<string, NotificationChannelConfig>;
   rules: NotificationRule[];
+  /**
+   * Language of the default titles and bodies ("it" or "en"; default "en"). Rules with their own
+   * `template` keep their text as written.
+   */
+  language?: NotificationLanguage;
 }
 
 /**

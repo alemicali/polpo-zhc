@@ -110,7 +110,7 @@ type Settings = Record<string, unknown> & {
   orchestratorModel?: string | { primary?: string; fallbacks?: string[] }; orchestratorName?: string; imageModel?: string; visionModel?: string; reasoning?: string;
   branding?: { productName?: string; tagline?: string; logoUrl?: string; logoDarkUrl?: string; logoFrame?: "box" | "none" };
   appearance?: AppearanceSettings;
-  notifications?: { channels?: Record<string, { type?: string }>; rules?: Array<{ id?: string; name?: string; events?: string[]; channels?: string[] }> };
+  notifications?: { channels?: Record<string, { type?: string }>; rules?: Array<{ id?: string; name?: string; events?: string[]; channels?: string[] }>; language?: "it" | "en" };
   approvalGates?: Array<{ id?: string; name?: string; hook?: string; handler?: string }>;
 };
 
@@ -357,13 +357,14 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
   tool("config", "polpo_config_get", {
     title: "Get the configuration",
     description: "The instance's settings (the orchestrator's display name, Polpo's model and fallbacks, image model, reasoning, retries, concurrency, scheduler…), branding, "
-      + "and a summary of notification channels, notification rules and approval gates. Secrets are never included.",
+      + "and a summary of notification channels, notification rules (and the language of their default texts) and approval gates. Secrets are never included.",
     inputSchema: {},
     outputSchema: {
       project: z.string().optional(), settings: settingsView, branding: z.object(brandingOutput).optional(),
       channels: z.array(z.object({ name: z.string(), type: z.string().optional() })),
       rules: z.array(z.object({ id: z.string().optional(), name: z.string().optional(), events: z.array(z.string()).optional(), channels: z.array(z.string()).optional() })),
       gates: z.array(z.object({ id: z.string().optional(), name: z.string().optional(), hook: z.string().optional(), handler: z.string().optional() })),
+      notificationLanguage: z.enum(["it", "en"]).describe("Language of the default notification texts (polpo_config_update notification_language)"),
     },
     annotations: READ,
   }, async () => {
@@ -374,6 +375,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
     const channels = Object.entries(s.notifications?.channels ?? {}).map(([name, c]) => ({ name, ...(c?.type ? { type: c.type } : {}) }));
     const rules = (s.notifications?.rules ?? []).map((x) => ({ id: x.id, name: x.name, events: x.events, channels: x.channels }));
     const gates = (s.approvalGates ?? []).map((g) => ({ id: g.id, name: g.name, hook: g.hook, handler: g.handler }));
+    const notificationLanguage = s.notifications?.language === "it" ? "it" as const : "en" as const;
     // the orchestrator's display name always, its default ("Polpo") too
     const settings = { ...publicSettings(s), orchestratorName: orchestratorName(s) };
     const om = s.orchestratorModel;
@@ -386,15 +388,16 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       `branding: ${s.branding?.productName ?? "Polpo"}${s.branding?.tagline ? ` — ${s.branding.tagline}` : ""}${s.branding?.logoUrl ? " (custom logo)" : ""}`,
       `channels: ${channels.map((c) => `${c.name}${c.type ? ` (${c.type})` : ""}`).join(", ") || "none"}`,
       `rules: ${rules.map((x) => x.name ?? x.id).join(", ") || "none"} · approval gates: ${gates.map((g) => g.name ?? g.id).join(", ") || "none"}`,
+      `notification language: ${notificationLanguage}${s.notifications?.language ? "" : " (default)"}`,
     ].join("\n");
-    return ok(text, { ...(cfg.project ? { project: cfg.project } : {}), settings, ...(s.branding ? { branding: s.branding } : {}), channels, rules, gates });
+    return ok(text, { ...(cfg.project ? { project: cfg.project } : {}), settings, ...(s.branding ? { branding: s.branding } : {}), channels, rules, gates, notificationLanguage });
   });
 
   tool("config", "polpo_config_update", {
     title: "Update settings",
     description: "Change the instance's settings: the orchestrator's display name (orchestrator_name), Polpo's own model (and fallbacks), the image model, the reasoning level, the egress proxies agents' "
       + "browsers can use (agent.browserEgress picks one), the general settings (retries, concurrency, timeouts, log level, scheduler, quality, "
-      + "voice replies…), compaction, how much of their dependencies' results tasks receive in their prompt (dependency_results), where task outputs live (outputs: this server's disk or a bucket of the storage registry; its status is polpo_outputs_status, the migration of existing outputs polpo_outputs_migrate), Tailscale in remote computers, Polpo's MCP server (toolsets, named keys) and connectors' network policy. "
+      + "voice replies…), compaction, how much of their dependencies' results tasks receive in their prompt (dependency_results), where task outputs live (outputs: this server's disk or a bucket of the storage registry; its status is polpo_outputs_status, the migration of existing outputs polpo_outputs_migrate), Tailscale in remote computers, Polpo's MCP server (toolsets, named keys), connectors' network policy and the language of the default notification texts (notification_language). "
       + "Secrets are only vault references ({ owner, service }). Only the fields given change; models are checked against the catalog "
       + "(polpo_models_list). The result lists what changed. Needs the admin scope.",
     inputSchema: {
@@ -457,13 +460,16 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       }).strict().nullable().optional().describe("Connectors on private addresses and their default tool timeout; null: the defaults"),
       auto_deploy_agent_updates: z.boolean().optional()
         .describe("Agent versions: true (default) — an API/MCP agent update without publish/deploy flags is published and deployed to production at once (the old immediate effect); false — it only changes the agent's draft"),
+      notification_language: z.enum(["it", "en"]).nullable().optional()
+        .describe("Language of the default notification texts (pushes, Telegram, email… from rules without their own template): it or en; null restores the default, en"),
       auto_publish_skill_updates: z.boolean().optional()
         .describe("Skill versions: true (default) — an API/MCP/chat skill change without a publish flag is published to production at once; false — it only changes the skill's draft"),
     },
     outputSchema: { changed: z.array(z.string()), settings: settingsView },
     annotations: UPDATE,
-  }, async ({ orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, allow_unlisted, general, compaction, dependency_results, outputs, tailscale, mcp, connectors, auto_deploy_agent_updates, auto_publish_skill_updates }) => {
+  }, async ({ orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, allow_unlisted, general, compaction, dependency_results, outputs, tailscale, mcp, connectors, auto_deploy_agent_updates, auto_publish_skill_updates, notification_language }) => {
     const body: Record<string, unknown> = {};
+    if (notification_language !== undefined) body.notifications = { language: notification_language };
     if (auto_deploy_agent_updates !== undefined) body.agents = { versioning: { autoDeployApiUpdates: auto_deploy_agent_updates } };
     if (auto_publish_skill_updates !== undefined) body.skills = { versioning: { autoPublishApiUpdates: auto_publish_skill_updates } };
     if (orchestrator_name !== undefined) body.orchestratorName = orchestrator_name || null;
@@ -501,7 +507,7 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
       };
     }
     if (Object.keys(body).length === 0) {
-      return fail("Nothing to change: give orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, general, compaction, dependency_results, outputs, tailscale, mcp, connectors, auto_deploy_agent_updates or auto_publish_skill_updates.");
+      return fail("Nothing to change: give orchestrator_name, orchestrator_model, image_model, vision_model, media, reasoning, egress_proxies, egress_failure_policy, general, compaction, dependency_results, outputs, tailscale, mcp, connectors, auto_deploy_agent_updates, auto_publish_skill_updates or notification_language.");
     }
     const missing = await missingVaultRefs(deps, refs);
     if (missing.length) {
@@ -520,11 +526,14 @@ export function registerConfigTools(tool: Register, deps: McpDeps): void {
     const r = await apiSend(deps, "PATCH", "/config/settings", body);
     if (!r.ok) return apiError(r, "Updating the settings");
     const next = ((r.data as { settings?: Settings })?.settings ?? {}) as Settings;
-    const changed = Object.keys(body).filter((k) => JSON.stringify(prev[k]) !== JSON.stringify(next[k]));
+    // notifications: only its language is set here (channels and rules are not shown)
+    const value = (s: Settings, k: string) => (k === "notifications" ? s.notifications?.language : s[k]);
+    const changed = Object.keys(body).filter((k) => JSON.stringify(value(prev, k)) !== JSON.stringify(value(next, k)));
     const settings = publicSettings(next);
     const show = (k: string, v: unknown) => JSON.stringify((k === "egressProxies" ? maskProxies(v) : v) ?? "default");
+    const label = (k: string) => (k === "notifications" ? "notification language" : k);
     return ok(changed.length
-      ? `Changed ${changed.map((k) => `${k}: ${show(k, prev[k])} → ${show(k, next[k])}`).join("; ")}.`
+      ? `Changed ${changed.map((k) => `${label(k)}: ${show(k, value(prev, k))} → ${show(k, value(next, k))}`).join("; ")}.`
       : "Nothing changed (the values were the same).", { changed, settings });
   });
 

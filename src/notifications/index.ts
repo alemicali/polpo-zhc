@@ -1,12 +1,12 @@
 import { nanoid } from "nanoid";
 import { readFileSync, existsSync, statSync } from "node:fs";
-import { POLPO_EVENT_NAMES, HIGH_FREQUENCY_EVENTS } from "@polpo-ai/core";
+import { POLPO_EVENT_NAMES, HIGH_FREQUENCY_EVENTS, normalizeNotificationLanguage } from "@polpo-ai/core";
 import type { TypedEmitter, PolpoEvent, PolpoEventMap } from "../core/events.js";
-import type { NotificationsConfig, NotificationRule, NotificationChannelConfig, NotificationCondition, TaskOutcome, OutcomeType, ScopedNotificationRules, NotificationAction, ApnsSettings } from "../core/types.js";
+import type { NotificationsConfig, NotificationRule, NotificationChannelConfig, NotificationCondition, TaskOutcome, OutcomeType, ScopedNotificationRules, NotificationAction, ApnsSettings, NotificationLanguage } from "../core/types.js";
 import type { NotificationChannel, Notification, OutcomeAttachment } from "./types.js";
 import type { NotificationStore, NotificationRecord } from "../core/notification-store.js";
 import type { NotificationOrigin } from "@polpo-ai/core";
-import { defaultTitle, defaultBody, applyTemplate } from "./templates.js";
+import { defaultTitle, defaultBody, applyTemplate, type NotificationNames } from "./templates.js";
 import { SlackChannel } from "./channels/slack.js";
 import { TelegramChannel } from "./channels/telegram.js";
 import { EmailChannel } from "./channels/email.js";
@@ -24,6 +24,7 @@ import { slackPosterFor } from "./slack-service.js";
 import { apnsTokenStoreFor, expoTokenStoreFor } from "../stores/notification-device-stores.js";
 
 export type { NotificationChannel, Notification, OutcomeAttachment } from "./types.js";
+export type { NotificationNames } from "./templates.js";
 export type { NotificationStore, NotificationRecord, NotificationStatus } from "../core/notification-store.js";
 
 /**
@@ -64,11 +65,27 @@ export class NotificationRouter {
   /** Optional callback giving the APNs settings (settings.apns; the environment wins). */
   private apnsSettingsResolver?: () => ApnsSettings | undefined;
 
+  /** Optional callback giving the names behind an event's ids (task title, agent, mission name) for the default texts. */
+  private nameResolver?: (data: unknown) => NotificationNames | undefined | Promise<NotificationNames | undefined>;
+
+  /** Language of the default texts (settings.notifications.language). */
+  private language: NotificationLanguage = "en";
+
   constructor(private emitter: TypedEmitter) {}
 
   /** Set a callback that reads settings.apns, for the native iOS side of the mobile push channel. */
   setApnsSettingsResolver(resolver: () => ApnsSettings | undefined): void {
     this.apnsSettingsResolver = resolver;
+  }
+
+  /** Set a callback that looks up the names behind an event's ids (task title, agent, mission name) for the default texts. */
+  setNameResolver(resolver: (data: unknown) => NotificationNames | undefined | Promise<NotificationNames | undefined>): void {
+    this.nameResolver = resolver;
+  }
+
+  /** Language of the default notification texts ("en" unless settings.notifications.language says otherwise). */
+  getLanguage(): NotificationLanguage {
+    return this.language;
   }
 
   /** Set a callback that resolves push hints (app-icon badge, choices) for native push channels. */
@@ -115,6 +132,7 @@ export class NotificationRouter {
    */
   init(config: NotificationsConfig, polpoDir?: string): void {
     this.polpoDir = polpoDir;
+    this.language = normalizeNotificationLanguage(config.language) ?? "en";
     // Create channel instances
     for (const [id, channelConfig] of Object.entries(config.channels)) {
       try {
@@ -218,20 +236,32 @@ export class NotificationRouter {
     }
   }
 
+  /** The names behind an event's ids, or undefined when there is no resolver or the lookup fails. */
+  private async resolveNames(data: unknown): Promise<NotificationNames | undefined> {
+    if (!this.nameResolver) return undefined;
+    try {
+      return (await this.nameResolver(data)) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Dispatch a notification to all channels specified by a rule.
    */
   private async dispatch(rule: NotificationRule, event: string, data: unknown): Promise<void> {
     const severity = rule.severity ?? "info";
-    const templateCtx = { event, data, severity };
-
-    const title = rule.template
-      ? applyTemplate(rule.template, data)
-      : defaultTitle(templateCtx);
-
-    const body = rule.template
-      ? applyTemplate(rule.template, data)
-      : defaultBody(templateCtx);
+    let title: string;
+    let body: string;
+    if (rule.template) {
+      // the rule's own text, as written
+      title = applyTemplate(rule.template, data);
+      body = applyTemplate(rule.template, data);
+    } else {
+      const templateCtx = { event, data, severity, language: this.language, names: this.nameResolver ? await this.resolveNames(data) : undefined };
+      title = defaultTitle(templateCtx);
+      body = defaultBody(templateCtx);
+    }
 
     // Prepare outcome attachments if the rule requests them
     const attachments = rule.includeOutcomes

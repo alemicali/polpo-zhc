@@ -2475,6 +2475,8 @@ export interface UpdateSettingsRequest {
   appearance?: AppearanceConfig | null;
   /** Where task outputs live; null removes it (back to this server's disk). */
   outputs?: import("./outputs-types.js").OutputsSettings | null;
+  /** Notifications: the language of the default texts ("it" or "en"); null restores English. */
+  notifications?: { language?: "it" | "en" | null };
 }
 
 // === SSE ===
