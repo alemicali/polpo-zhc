@@ -111,6 +111,16 @@ export interface WaBusinessSettings {
    * answers: INIT opens the first screen, data_exchange completes the flow with the data.
    */
   flowEndpoints?: Record<string, string>;
+  /** Voice calls (Calling API): what happens when someone calls the number. */
+  calling?: {
+    /**
+     * "ring" (default): nothing answers here (WhatsApp's voicemail or a SIP server may); "reject":
+     * refused at once; "forward": the call's offer (SDP) is posted to forwardUrl — a voice engine
+     * that answers through /whatsapp-business/{name}/calls/{callId}/accept.
+     */
+    onIncoming?: "ring" | "reject" | "forward";
+    forwardUrl?: string;
+  };
   /** WhatsApp groups the business created (Groups API, Official Business Accounts). */
   groups?: {
     /** The gateway agent answers messages written in the groups (default true). */
@@ -137,6 +147,7 @@ export interface ResolvedWaBusinessSettings {
   sharedRoutes: Record<string, string>;
   flowEndpoints: Record<string, string>;
   groups: { agentReplies: boolean };
+  calling: { onIncoming: "ring" | "reject" | "forward"; forwardUrl?: string };
 }
 
 export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): ResolvedWaBusinessSettings {
@@ -162,6 +173,10 @@ export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): Re
     sharedRoutes: { ...(b?.sharedApp?.routes ?? {}) },
     flowEndpoints: { ...(b?.flowEndpoints ?? {}) },
     groups: { agentReplies: b?.groups?.agentReplies !== false },
+    calling: {
+      onIncoming: b?.calling?.onIncoming === "reject" || (b?.calling?.onIncoming === "forward" && b.calling.forwardUrl) ? b.calling.onIncoming : "ring",
+      ...(b?.calling?.forwardUrl ? { forwardUrl: b.calling.forwardUrl } : {}),
+    },
   };
 }
 
@@ -708,6 +723,8 @@ export function validateWaBusinessChannel(name: string, c: Record<string, unknow
   }
   if (b.catalogId !== undefined && !ID.test(s(b.catalogId))) errors.push("business.catalogId: the catalog's id (digits)");
   if (b.appId !== undefined && !ID.test(s(b.appId))) errors.push("business.appId: the Meta app's id (digits)");
+  if (b.calling?.onIncoming !== undefined && !["ring", "reject", "forward"].includes(b.calling.onIncoming)) errors.push("business.calling.onIncoming: ring, reject or forward");
+  if (b.calling?.onIncoming === "forward" && !/^https:\/\/\S+$/.test(String(b.calling.forwardUrl ?? ""))) errors.push("business.calling.forwardUrl: an https URL (needed to forward calls)");
   for (const [flow, url] of Object.entries(b.flowEndpoints ?? {})) {
     if (!ID.test(flow)) errors.push(`business.flowEndpoints: "${flow}" is not a flow id (digits)`);
     if (typeof url !== "string" || !/^https:\/\/[^\s]+$/.test(url)) errors.push(`business.flowEndpoints.${flow}: an https URL`);

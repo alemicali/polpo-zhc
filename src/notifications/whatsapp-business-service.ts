@@ -56,7 +56,7 @@ import { CappedWebhookEventLog, type WebhookEventBase, type WebhookEventOutcome,
 import type { Notification } from "./types.js";
 import {
   WA_ERROR_OUTSIDE_WINDOW, WaGraphClient, WaGraphError, automationProblem, qrMessageProblem, usernameProblem,
-  type WaFlow, type WaFlowValidationError, type WaGroup, type WaGroupJoinRequest,
+  type WaFlow, type WaFlowValidationError, type WaGroup, type WaGroupJoinRequest, type WaCallSettings, type WaCallPermission, callSettingsProblem,
   type WaAnalyticsKind, type WaBusinessProfile, type WaBusinessUsername, type WaConversationalAutomation, type WaQrCode, type WaPhoneInfo, type WaTemplate, type WaTemplateDefinition, type WaBusinessNotifier,
 } from "./channels/whatsapp-business.js";
 import { WaPayloadError, outboundPayload, outboundSummary, templateComponents, templatePreview, templateStatusProblem } from "./channels/whatsapp-business-messages.js";
@@ -81,6 +81,7 @@ export const WABIZ_ACCOUNT_FIELDS = [
   "phone_number_quality_update", "message_template_status_update", "message_template_quality_update", "message_template_components_update",
   "template_category_update", "security", "business_username_updates", "flows",
   "group_lifecycle_update", "group_participants_update", "group_settings_update", "group_status_update",
+  "account_settings_update",
 ] as const;
 
 /** The public path Meta calls (under the API). */
@@ -539,6 +540,129 @@ export class WaBusinessService implements WaBusinessNotifier {
     }
   }
 
+  // ── Calls ───────────────────────────────────────────────────────────
+
+  async callSettings(name: string): Promise<WaCallSettings & { onIncoming: string; forwardUrl?: string }> {
+    this.need(name);
+    const s = await this.graph(name).callSettings();
+    const local = this.settings(name).calling;
+    return { ...s, onIncoming: local.onIncoming, ...(local.forwardUrl ? { forwardUrl: local.forwardUrl } : {}) };
+  }
+
+  /** Change the number's calling settings at Meta (on/off, the call button, hours, callback permission, SIP). */
+  async setCallSettings(name: string, s: WaCallSettings): Promise<WaCallSettings> {
+    this.need(name);
+    const p = callSettingsProblem(s);
+    if (p) throw new WaBizPolicyError(p, "INVALID");
+    await this.graph(name).setCallSettings(s);
+    return this.graph(name).callSettings();
+  }
+
+  async callPermission(name: string, to: string): Promise<WaCallPermission> {
+    this.need(name);
+    const id = await this.resolveId(name, waIdFromChat(to));
+    return this.graph(name).callPermission(await this.address(name, id));
+  }
+
+  /** Answer (pre_accept / accept with the answer SDP), reject or end a call: for the voice engine answering it. */
+  async callAction(name: string, callId: string, action: "pre_accept" | "accept" | "reject" | "terminate", o: { sdp?: string; callbackData?: string } = {}): Promise<void> {
+    this.need(name);
+    if ((action === "accept" || action === "pre_accept") && !o.sdp?.trim()) throw new WaBizPolicyError(`${action}: the answer SDP is needed`, "INVALID");
+    if (o.callbackData && o.callbackData.length > 512) throw new WaBizPolicyError("callbackData: at most 512 characters", "INVALID");
+    await this.graph(name).callAction(callId, action, o);
+  }
+
+  /** Call someone who gave their permission (the offer SDP comes from the voice engine); the call's id. */
+  async startCall(name: string, to: string, sdp: string, callbackData?: string): Promise<{ id: string }> {
+    this.need(name);
+    if (!sdp?.trim()) throw new WaBizPolicyError("The offer SDP is needed", "INVALID");
+    const waId = await this.resolveId(name, waIdFromChat(to));
+    const contact = await this.o.store().getContact(name, waId);
+    if (contact?.blocked) throw new WaBizPolicyError("This contact is blocked", "BLOCKED");
+    const id = await this.graph(name).startCall(await this.address(name, waId), sdp, callbackData);
+    await this.saveCall(name, id, waId, "out", { state: "calling" });
+    return { id };
+  }
+
+  private async saveCall(name: string, id: string, waId: string, direction: "in" | "out", call: Record<string, unknown>): Promise<void> {
+    const store = this.o.store();
+    const at = this.iso();
+    const prev = await store.getMessage(id);
+    const merged = { ...((prev?.content as { call?: Record<string, unknown> } | undefined)?.call ?? {}), ...call };
+    const dur = Number(merged.duration ?? 0);
+    const state = String(merged.state ?? "");
+    const text = state === "completed" && dur > 0 ? `[voice call, ${dur >= 60 ? `${Math.floor(dur / 60)}m ` : ""}${dur % 60}s]`
+      : state === "failed" || (direction === "in" && (state === "completed" || state === "rejected")) ? `[missed voice call]` : `[voice call: ${state || "ringing"}]`;
+    await store.saveMessage({
+      ...(prev ?? { id, channel: name, waId, direction, statuses: [], createdAt: at }),
+      type: "call", text, bodyLength: text.length, content: { call: merged },
+      status: direction === "in" ? "received" : "sent", updatedAt: at,
+    } as WaBizMessage);
+    this.emitStatus(name, id, `call ${state || "ringing"}`, direction, waId);
+  }
+
+  /** A `calls` webhook: the call goes in the conversation; an incoming one is rejected, forwarded or left to ring. */
+  private async applyCall(name: string, call: any, contacts: any[]): Promise<void> {
+    const id = String(call?.id ?? "");
+    const event = String(call?.event ?? "");
+    if (!id || !event) return;
+    if (!(await this.o.store().markProcessed(`call:${name}:${id}:${event}`, this.iso()))) return;
+    const incoming = String(call.direction ?? "USER_INITIATED") === "USER_INITIATED";
+    const phone = normalizeWaId(String((incoming ? call.from : call.to) ?? ""));
+    const userId = String((incoming ? call.from_user_id : call.to_user_id) ?? "").trim();
+    const waId = incoming
+      ? await this.identify(name, isPhoneWaId(phone) ? phone : undefined, userId || undefined)
+      : await this.resolveId(name, phone || userId);
+    if (!waId) return;
+    const c = contacts.find((x) => x?.wa_id === call.from || x?.user_id === call.from_user_id) ?? contacts[0];
+    const callerName = typeof c?.profile?.name === "string" ? c.profile.name : undefined;
+    const direction = incoming ? "in" : "out";
+    if (event === "connect") {
+      await this.saveCall(name, id, waId, direction, { direction: incoming ? "incoming" : "outgoing", state: incoming ? "ringing" : "connected", ...(call.deeplink_payload ? { deeplink: String(call.deeplink_payload) } : {}), ...(call.cta_payload ? { cta: String(call.cta_payload) } : {}) });
+      this.announce(name, "call", { event, direction: incoming ? "incoming" : "outgoing", callId: id }, { waId });
+      const policy = this.settings(name).calling;
+      if (incoming && policy.onIncoming === "reject") {
+        await this.graph(name).callAction(id, "reject").catch((e) => this.o.log?.("warn", `WhatsApp Business "${name}": rejecting a call failed: ${(e as Error).message}`));
+        await this.saveCall(name, id, waId, direction, { state: "rejected" });
+        return;
+      }
+      if (policy.forwardUrl && (policy.onIncoming === "forward" || !incoming)) {
+        const appSecret = await this.secret(name, "appSecret");
+        const out = JSON.stringify({ channel: name, callId: id, direction: incoming ? "incoming" : "outgoing", contact: waId, ...(callerName ? { name: callerName } : {}), sdpType: call.session?.sdp_type, sdp: call.session?.sdp });
+        await (this.o.fetch ?? fetch)(policy.forwardUrl, {
+          method: "POST", headers: { "Content-Type": "application/json", ...(appSecret ? { "X-Hub-Signature-256": wabizSignature(appSecret, out) } : {}) }, body: out, signal: AbortSignal.timeout(8_000),
+        }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
+          .catch((e) => this.o.log?.("warn", `WhatsApp Business "${name}": forwarding call ${id} failed: ${(e as Error).message}`));
+      }
+      return;
+    }
+    if (event === "terminate") {
+      const status = String(Array.isArray(call.status) ? call.status[call.status.length - 1] : call.status ?? "").toLowerCase();
+      const err = Array.isArray(call.errors) && call.errors[0] ? call.errors[0] : undefined;
+      const prev = (await this.o.store().getMessage(id))?.content as { call?: { state?: string } } | undefined;
+      await this.saveCall(name, id, waId, direction, {
+        state: prev?.call?.state === "rejected" ? "rejected" : status === "completed" && call.duration ? "completed" : status || "ended",
+        ...(call.duration !== undefined ? { duration: Number(call.duration) } : {}),
+        ...(call.start_time ? { startedAt: new Date(Number(call.start_time) * 1000).toISOString() } : {}),
+        ...(call.end_time ? { endedAt: new Date(Number(call.end_time) * 1000).toISOString() } : {}),
+        ...(err ? { error: `${err.code ?? ""} ${err.message ?? ""}`.trim() } : {}),
+      });
+      this.announce(name, "call", { event, callId: id, status, ...(call.duration !== undefined ? { duration: Number(call.duration) } : {}) }, { waId });
+    }
+  }
+
+  /** A business-initiated call's status (ringing, accepted, rejected). */
+  private async applyCallStatus(name: string, s: any): Promise<void> {
+    const id = String(s?.id ?? "");
+    const status = String(s?.status ?? "").toLowerCase();
+    if (!id || !status) return;
+    if (!(await this.o.store().markProcessed(`st:${name}:${id}:${status}`, this.iso()))) return;
+    const prev = await this.o.store().getMessage(id);
+    const waId = prev?.waId ?? normalizeWaId(String(s.recipient_id ?? ""));
+    if (!waId) return;
+    await this.saveCall(name, id, waId, "out", { state: status === "accepted" ? "connected" : status });
+  }
+
   // ── Groups ──────────────────────────────────────────────────────────
 
   private async groupContact(name: string, id: string): Promise<WaBizContact> {
@@ -929,7 +1053,9 @@ export class WaBusinessService implements WaBusinessNotifier {
         const v = change?.value ?? {};
         if (String(v?.metadata?.phone_number_id ?? "") !== String(cfg.phoneNumberId)) continue; // another number of the account
         if (Array.isArray(v.user_preferences)) await this.applyPreferences(item.channel, v.user_preferences);
+        for (const call of Array.isArray(v.calls) ? v.calls : []) await this.applyCall(item.channel, call, Array.isArray(v.contacts) ? v.contacts : []);
         for (const s of Array.isArray(v.statuses) ? v.statuses : []) {
+          if (String(s?.type ?? "") === "call") { await this.applyCallStatus(item.channel, s); continue; }
           if (String(s?.type ?? "") === "payment") {
             const payment = await this.applyPayment(item.channel, s);
             if (payment) replies.push(this.inChatOrder(`${item.channel}:${payment.waId}`, () => this.routeInbound(item.channel, payment.waId, payment.id, payment.text, [], undefined)));

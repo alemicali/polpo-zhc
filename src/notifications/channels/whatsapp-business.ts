@@ -142,6 +142,73 @@ const flowOf = (f: Record<string, any>): WaFlow => ({
   ...(f.health_status?.can_send_message ? { health: String(f.health_status.can_send_message) } : {}),
 });
 
+/** The number's calling settings (Calling API), as Meta keeps them. */
+export interface WaCallSettings {
+  status?: "ENABLED" | "DISABLED";
+  callIconVisibility?: "DEFAULT" | "DISABLE_ALL";
+  callbackPermissionStatus?: "ENABLED" | "DISABLED";
+  callHours?: {
+    status?: "ENABLED" | "DISABLED";
+    timezoneId?: string;
+    weeklyOperatingHours?: Array<{ dayOfWeek: string; openTime: string; closeTime: string }>;
+    holidaySchedule?: Array<{ date: string; startTime: string; endTime: string }>;
+  };
+  sip?: { status?: "ENABLED" | "DISABLED"; servers?: Array<{ hostname: string; port?: number; requestUriUserParams?: Record<string, string> }> };
+}
+
+export interface WaCallPermission {
+  status: "no_permission" | "temporary" | "permanent" | string;
+  expiresAt?: string;
+  actions: Array<{ action: string; canPerform: boolean; limits: Array<{ period: string; max: number; used: number; resetsAt?: string }> }>;
+}
+
+const DAY = /^(MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY)$/;
+const HHMM = /^([01]\d|2[0-3])[0-5]\d$/;
+
+/** What is wrong with calling settings before Meta sees them. */
+export function callSettingsProblem(s: WaCallSettings): string | undefined {
+  const h = s.callHours;
+  if (h?.status === "ENABLED") {
+    if (!h.timezoneId) return "callHours.timezoneId: needed when the hours are on (e.g. Europe/Rome)";
+    if (!h.weeklyOperatingHours?.length) return "callHours.weeklyOperatingHours: at least one day";
+  }
+  const perDay = new Map<string, number>();
+  for (const w of h?.weeklyOperatingHours ?? []) {
+    if (!DAY.test(w.dayOfWeek)) return `callHours: "${w.dayOfWeek}" is not a day (MONDAY … SUNDAY)`;
+    if (!HHMM.test(w.openTime) || !HHMM.test(w.closeTime)) return `callHours ${w.dayOfWeek}: times as HHMM (e.g. 0900)`;
+    if (w.openTime >= w.closeTime) return `callHours ${w.dayOfWeek}: opening before closing`;
+    perDay.set(w.dayOfWeek, (perDay.get(w.dayOfWeek) ?? 0) + 1);
+    if (perDay.get(w.dayOfWeek)! > 2) return `callHours ${w.dayOfWeek}: at most 2 ranges a day`;
+  }
+  for (const d of DAY.source.slice(2, -2).split("|")) {
+    const r = (h?.weeklyOperatingHours ?? []).filter((w) => w.dayOfWeek === d).sort((a, b) => a.openTime.localeCompare(b.openTime));
+    if (r.length === 2 && r[0]!.closeTime > r[1]!.openTime) return `callHours ${d}: the ranges overlap`;
+  }
+  if ((h?.holidaySchedule?.length ?? 0) > 20) return "callHours.holidaySchedule: at most 20";
+  for (const x of h?.holidaySchedule ?? []) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(x.date) || !HHMM.test(x.startTime) || !HHMM.test(x.endTime)) return "callHours.holidaySchedule: date YYYY-MM-DD, times HHMM";
+  }
+  for (const sv of s.sip?.servers ?? []) {
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(sv.hostname)) return `sip: "${sv.hostname}" is not a hostname`;
+  }
+  return undefined;
+}
+
+const callSettingsOf = (c: Record<string, any> | undefined): WaCallSettings => {
+  if (!c) return {};
+  const h = c.call_hours;
+  return {
+    ...(c.status ? { status: c.status } : {}), ...(c.call_icon_visibility ? { callIconVisibility: c.call_icon_visibility } : {}),
+    ...(c.callback_permission_status ? { callbackPermissionStatus: c.callback_permission_status } : {}),
+    ...(h ? { callHours: {
+      ...(h.status ? { status: h.status } : {}), ...(h.timezone_id ? { timezoneId: h.timezone_id } : {}),
+      ...(Array.isArray(h.weekly_operating_hours) ? { weeklyOperatingHours: h.weekly_operating_hours.map((w: any) => ({ dayOfWeek: String(w.day_of_week), openTime: String(w.open_time), closeTime: String(w.close_time) })) } : {}),
+      ...(Array.isArray(h.holiday_schedule) ? { holidaySchedule: h.holiday_schedule.map((x: any) => ({ date: String(x.date), startTime: String(x.start_time), endTime: String(x.end_time) })) } : {}),
+    } } : {}),
+    ...(c.sip ? { sip: { ...(c.sip.status ? { status: c.sip.status } : {}), ...(Array.isArray(c.sip.servers) ? { servers: c.sip.servers.map((sv: any) => ({ hostname: String(sv.hostname), ...(sv.port ? { port: Number(sv.port) } : {}), ...(sv.request_uri_user_params ? { requestUriUserParams: sv.request_uri_user_params } : {}) })) } : {}) } } : {}),
+  };
+};
+
 /** A WhatsApp group the business created (Groups API). */
 export interface WaGroup {
   id: string;
@@ -569,6 +636,64 @@ export class WaGraphClient {
 
   async deleteQrCode(code: string): Promise<void> {
     await this.request("DELETE", `${this.o.phoneNumberId}/message_qrdls/${encodeURIComponent(code)}`);
+  }
+
+  // ── Calling ──
+
+  async callSettings(): Promise<WaCallSettings> {
+    const r = await this.request<{ calling?: Record<string, unknown> }>("GET", `${this.o.phoneNumberId}/settings`);
+    return callSettingsOf(r.calling);
+  }
+
+  /** Change the calling settings (only the fields given). */
+  async setCallSettings(s: WaCallSettings): Promise<void> {
+    const h = s.callHours;
+    await this.request("POST", `${this.o.phoneNumberId}/settings`, { calling: {
+      ...(s.status ? { status: s.status } : {}), ...(s.callIconVisibility ? { call_icon_visibility: s.callIconVisibility } : {}),
+      ...(s.callbackPermissionStatus ? { callback_permission_status: s.callbackPermissionStatus } : {}),
+      ...(h ? { call_hours: {
+        ...(h.status ? { status: h.status } : {}), ...(h.timezoneId ? { timezone_id: h.timezoneId } : {}),
+        ...(h.weeklyOperatingHours ? { weekly_operating_hours: h.weeklyOperatingHours.map((w) => ({ day_of_week: w.dayOfWeek, open_time: w.openTime, close_time: w.closeTime })) } : {}),
+        ...(h.holidaySchedule ? { holiday_schedule: h.holidaySchedule.map((x) => ({ date: x.date, start_time: x.startTime, end_time: x.endTime })) } : {}),
+      } } : {}),
+      ...(s.sip ? { sip: {
+        ...(s.sip.status ? { status: s.sip.status } : {}),
+        ...(s.sip.servers ? { servers: s.sip.servers.map((sv) => ({ hostname: sv.hostname, port: sv.port ?? 5061, ...(sv.requestUriUserParams ? { request_uri_user_params: sv.requestUriUserParams } : {}) })) } : {}),
+      } } : {}),
+    } });
+  }
+
+  /** Whether the business may call this person (their permission, and how many calls / requests are left). */
+  async callPermission(user: string): Promise<WaCallPermission> {
+    const q = isPhoneWaId(user) ? `user_wa_id=${encodeURIComponent(user)}` : `recipient=${encodeURIComponent(user)}`;
+    const r = await this.request<Record<string, any>>("GET", `${this.o.phoneNumberId}/call_permissions?${q}`);
+    const exp = r.permission?.expiration_time ?? r.permission?.expiration;
+    return {
+      status: String(r.permission?.status ?? "no_permission"),
+      ...(exp ? { expiresAt: new Date(Number(exp) * 1000).toISOString() } : {}),
+      actions: (Array.isArray(r.actions) ? r.actions : []).map((a: any) => ({
+        action: String(a.action_name ?? ""), canPerform: a.can_perform_action === true,
+        limits: (Array.isArray(a.limits) ? a.limits : []).map((l: any) => ({ period: String(l.time_period ?? ""), max: Number(l.max_allowed ?? 0), used: Number(l.current_usage ?? 0), ...(l.limit_expiration_time ? { resetsAt: new Date(Number(l.limit_expiration_time) * 1000).toISOString() } : {}) })),
+      })),
+    };
+  }
+
+  /** pre_accept / accept (with the answer SDP), reject, terminate a call. */
+  async callAction(callId: string, action: "pre_accept" | "accept" | "reject" | "terminate", o: { sdp?: string; callbackData?: string } = {}): Promise<void> {
+    await this.request("POST", `${this.o.phoneNumberId}/calls`, {
+      messaging_product: "whatsapp", call_id: callId, action,
+      ...(o.sdp ? { session: { sdp_type: "answer", sdp: o.sdp } } : {}), ...(o.callbackData ? { biz_opaque_callback_data: o.callbackData } : {}),
+    });
+  }
+
+  /** Call someone (their permission is needed): the offer SDP; the wacid. */
+  async startCall(to: string, sdp: string, callbackData?: string): Promise<string> {
+    const r = await this.request<{ calls?: Array<{ id?: string }> }>("POST", `${this.o.phoneNumberId}/calls`, {
+      messaging_product: "whatsapp", action: "connect", ...this.recipient(to), session: { sdp_type: "offer", sdp }, ...(callbackData ? { biz_opaque_callback_data: callbackData } : {}),
+    });
+    const id = r.calls?.[0]?.id;
+    if (!id) throw new WaGraphError("Meta started no call", 200);
+    return id;
   }
 
   // ── Groups ──

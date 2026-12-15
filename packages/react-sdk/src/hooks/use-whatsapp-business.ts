@@ -5,7 +5,7 @@ import type {
   WaBizFileInput, WaBizOutbound, WaBizTemplateInput, WaBusinessAccountEvent, WaBusinessAnalyticsQuery, WaBusinessBlockResult,
   WaBusinessContact, WaBusinessConversation, WaBusinessLiveEvent, WaBusinessMessage, WaBusinessPhoneAction, WaBusinessProfile,
   WaBusinessAutomation, WaBusinessQrCode, WaBusinessUsername,
-  WaBusinessGroup, WaBusinessGroupJoinRequest,
+  WaBusinessGroup, WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission,
   WaBusinessFlow, WaBusinessFlowEncryption, WaFlowCategory, WaFlowValidationError,
   WaBusinessSendResult, WaBusinessStatus, WaBusinessTemplate, WaBusinessTemplateDefinition, WaBusinessWebhookOverride,
 } from "@polpo-ai/sdk";
@@ -368,6 +368,33 @@ export function useWaGroups(channel: string | undefined): UseWaGroupsReturn {
   const joinRequests = useCallback((id: string) => client.listWaBusinessGroupJoinRequests(needChannel(channel), id), [client, channel]);
   const answerJoinRequests = useCallback((id: string, r: string[], approve: boolean) => client.answerWaBusinessGroupJoinRequests(needChannel(channel), id, r, approve), [client, channel]);
   return { groups: data, isLoading, error, refetch, get, create, update, remove, inviteLink, removeParticipants, joinRequests, answerJoinRequests };
+}
+
+export interface UseWaCallingReturn {
+  settings: WaBusinessCallSettings | undefined;
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  /** Change the calling settings at Meta (only the fields given). */
+  update: (s: Omit<WaBusinessCallSettings, "onIncoming" | "forwardUrl">) => Promise<WaBusinessCallSettings>;
+  permission: (to: string) => Promise<WaBusinessCallPermission>;
+  /** Reject or end a call. */
+  act: (callId: string, action: "reject" | "terminate") => Promise<void>;
+}
+
+/** Voice calls: the number's calling settings, call permissions, ending calls. */
+export function useWaCalling(channel: string | undefined): UseWaCallingReturn {
+  const { client } = usePolpoContext();
+  const load = useCallback(() => client.getWaBusinessCallSettings(channel!), [client, channel]);
+  const { data, setData, isLoading, error, refetch } = useLoad<WaBusinessCallSettings | undefined>(!!channel, load, undefined);
+  const update = useCallback(async (s: Omit<WaBusinessCallSettings, "onIncoming" | "forwardUrl">) => {
+    const saved = await client.setWaBusinessCallSettings(needChannel(channel), s);
+    setData((cur) => ({ ...cur, ...saved }));
+    return saved;
+  }, [client, channel, setData]);
+  const permission = useCallback((to: string) => client.getWaBusinessCallPermission(needChannel(channel), to), [client, channel]);
+  const act = useCallback(async (callId: string, action: "reject" | "terminate") => { await client.waBusinessCallAction(needChannel(channel), callId, action); }, [client, channel]);
+  return { settings: data, isLoading, error, refetch, update, permission, act };
 }
 
 export interface UseWaFlowsReturn {

@@ -344,6 +344,12 @@ function InboundContent({ m, c }: { m: WaBusinessMessage; c: Content }) {
     const p = obj(c.product);
     return <Chip icon={Package} testId="wabiz-product-enquiry">Asked about {str(p.title) || str(p.retailer_id)}</Chip>;
   }
+  if (m.type === "call") {
+    const call = obj(c.call);
+    const state = str(call.state);
+    const bad = state === "failed" || state === "rejected" || m.text?.includes("missed");
+    return <Chip icon={Phone} tone={bad ? "destructive" : state === "completed" ? "success" : "info"} testId="wabiz-call">{(m.text ?? "").replace(/^\[|\]$/g, "")}{str(call.error) ? ` · ${str(call.error)}` : ""}</Chip>;
+  }
   if (m.type === "location") return <LocationView c={c} />;
   if (m.type === "contacts") return <ContactsView list={arr(c.contacts)} />;
   if (c.system) return <p className="text-caption italic text-muted-foreground">{str(obj(c.system).body) || str(obj(c.system).type)}</p>;

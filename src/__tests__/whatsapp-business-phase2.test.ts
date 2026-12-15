@@ -102,6 +102,9 @@ function graphStub() {
     if (path === `${PHONE_ID}/register` || path === `${WABA}/subscribed_apps`) return json(200, { success: true });
     if (path.startsWith(`${PHONE_ID}?fields=webhook_configuration`)) return json(200, { webhook_configuration: { application: "https://app.example.com/hook" } });
     if (path === PHONE_ID && init?.method === "POST") return json(200, { success: true });
+    if (path === `${PHONE_ID}/calls`) return json(200, body?.action === "connect" ? { messaging_product: "whatsapp", calls: [{ id: "wacid.out1" }] } : { messaging_product: "whatsapp", success: true });
+    if (path === `${PHONE_ID}/settings`) return init?.method === "POST" ? json(200, { success: true }) : json(200, { calling: { status: "ENABLED", call_icon_visibility: "DEFAULT", call_hours: { status: "ENABLED", timezone_id: "Europe/Rome", weekly_operating_hours: [{ day_of_week: "MONDAY", open_time: "0900", close_time: "1800" }] }, sip: { status: "DISABLED" } } });
+    if (path.startsWith(`${PHONE_ID}/call_permissions`)) return json(200, { messaging_product: "whatsapp", permission: { status: "temporary", expiration_time: 1766000000 }, actions: [{ action_name: "start_call", can_perform_action: true, limits: [{ time_period: "PT24H", max_allowed: 5, current_usage: 1 }] }] });
     if (path.startsWith(`${PHONE_ID}?fields=`)) return json(200, { id: PHONE_ID, display_phone_number: "+39 02 1234", quality_rating: "GREEN", messaging_limit_tier: "TIER_1K" });
     return json(404, { error: { message: "unknown" } });
   });
@@ -758,7 +761,7 @@ describe("MCP: the whatsapp-business toolset end to end", () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["polpo_wabiz_send_media", "polpo_wabiz_send_interactive", "polpo_wabiz_send_flow", "polpo_wabiz_send_products",
       "polpo_wabiz_send_order", "polpo_wabiz_react", "polpo_wabiz_template_manage", "polpo_wabiz_profile", "polpo_wabiz_block", "polpo_wabiz_analytics", "polpo_wabiz_phone", "polpo_wabiz_show",
-      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows", "polpo_wabiz_groups"]));
+      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows", "polpo_wabiz_groups", "polpo_wabiz_calling"]));
     const unconfirmed = await client.callTool({ name: "polpo_wabiz_send_interactive", arguments: { to: CUSTOMER, message: { type: "location_request", body: "Dove sei?" } } });
     expect(unconfirmed.isError).toBe(true);
     expect(textOf(unconfirmed)).toContain("confirm: true");
@@ -970,5 +973,67 @@ describe("WhatsApp groups: the group is the conversation", () => {
     expect(calls.at(-1)).toMatchObject({ method: "POST", body: { messaging_product: "whatsapp" } });
     await c.pinGroupMessage(GROUP, "wamid.x", true, 3);
     expect(calls.at(-1)!.body).toMatchObject({ recipient_type: "group", to: GROUP, type: "pin", pin: { type: "pin", message_id: "wamid.x", expiration_days: 3 } });
+  });
+});
+
+// ── Calls ───────────────────────────────────────────────────────────
+
+describe("WhatsApp voice calls (Calling API)", () => {
+  const SDP = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\n";
+  const callHook = (call: Record<string, unknown>) => delivery({ field: "calls", value: {
+    messaging_product: "whatsapp", metadata: { display_phone_number: "39021234", phone_number_id: PHONE_ID },
+    contacts: [{ profile: { name: "Mario" }, wa_id: CUSTOMER }],
+    calls: [{ id: "wacid.in1", from: CUSTOMER, to: "39021234", timestamp: ts, direction: "USER_INITIATED", ...call }],
+  } });
+
+  it("puts an incoming call in the conversation, forwards its offer to the voice engine, then records how it ended", async () => {
+    const r = await rig({ config: { business: { calling: { onIncoming: "forward", forwardUrl: "https://other-instance.example.com/voice" } } } as any });
+    await post(r, callHook({ event: "connect", session: { sdp_type: "offer", sdp: SDP } }));
+    expect(await r.store.getMessage("wacid.in1")).toMatchObject({ waId: CUSTOMER, direction: "in", type: "call", content: { call: { direction: "incoming", state: "ringing" } } });
+    const fwd = r.graph.calls.find((c) => c.url === "https://other-instance.example.com/voice")!;
+    expect(fwd.body).toMatchObject({ channel: "shop", callId: "wacid.in1", direction: "incoming", contact: CUSTOMER, name: "Mario", sdpType: "offer", sdp: SDP });
+    expect(fwd.headers["x-hub-signature-256"]).toBe(wabizSignature(APP_SECRET, JSON.stringify(fwd.body)));
+
+    await r.service.callAction("shop", "wacid.in1", "accept", { sdp: SDP });
+    expect(r.graph.calls.at(-1)!.body).toEqual({ messaging_product: "whatsapp", call_id: "wacid.in1", action: "accept", session: { sdp_type: "answer", sdp: SDP } });
+    await expect(r.service.callAction("shop", "wacid.in1", "accept")).rejects.toThrow(/SDP/);
+
+    await post(r, callHook({ event: "terminate", status: "COMPLETED", start_time: ts, end_time: String(NOW / 1000 + 75), duration: 75 }));
+    expect(await r.store.getMessage("wacid.in1")).toMatchObject({ text: "[voice call, 1m 15s]", content: { call: { state: "completed", duration: 75 } } });
+  });
+
+  it("rejects incoming calls when told to, and a missed call reads as missed", async () => {
+    const r = await rig({ config: { business: { calling: { onIncoming: "reject" } } } as any });
+    await post(r, callHook({ event: "connect", session: { sdp_type: "offer", sdp: SDP } }));
+    expect(r.graph.calls.find((c) => c.url.endsWith("/calls"))!.body).toMatchObject({ call_id: "wacid.in1", action: "reject" });
+    await post(r, callHook({ event: "terminate", status: "FAILED" }));
+    expect(await r.store.getMessage("wacid.in1")).toMatchObject({ text: "[missed voice call]", content: { call: { state: "rejected" } } });
+  });
+
+  it("leaves calls ringing by default (no forward, no reject)", async () => {
+    const r = await rig();
+    await post(r, callHook({ event: "connect", session: { sdp_type: "offer", sdp: SDP } }));
+    expect(r.graph.calls.filter((c) => c.url.endsWith("/calls"))).toHaveLength(0);
+    expect(await r.store.getMessage("wacid.in1")).toMatchObject({ type: "call", text: "[voice call: ringing]" });
+  });
+
+  it("places a call with permission, follows its status, reads settings and permissions", async () => {
+    const r = await rig();
+    expect(await r.service.startCall("shop", `+${CUSTOMER}`, SDP, "lead-7")).toEqual({ id: "wacid.out1" });
+    expect(r.graph.calls.at(-1)!.body).toMatchObject({ messaging_product: "whatsapp", action: "connect", to: CUSTOMER, session: { sdp_type: "offer", sdp: SDP }, biz_opaque_callback_data: "lead-7" });
+    await post(r, delivery({ statuses: [{ id: "wacid.out1", type: "call", status: "RINGING", recipient_id: CUSTOMER, timestamp: ts }] }));
+    expect(await r.store.getMessage("wacid.out1")).toMatchObject({ direction: "out", type: "call", content: { call: { state: "ringing" } } });
+
+    expect(await r.service.callSettings("shop")).toMatchObject({ status: "ENABLED", callHours: { timezoneId: "Europe/Rome", weeklyOperatingHours: [{ dayOfWeek: "MONDAY", openTime: "0900", closeTime: "1800" }] }, onIncoming: "ring" });
+    await r.service.setCallSettings("shop", { callHours: { status: "ENABLED", timezoneId: "Europe/Rome", weeklyOperatingHours: [{ dayOfWeek: "FRIDAY", openTime: "0900", closeTime: "1300" }] }, sip: { status: "ENABLED", servers: [{ hostname: "sip.voice.example.com" }] } });
+    expect(r.graph.calls.find((c) => c.method === "POST" && c.url.endsWith("/settings"))!.body).toEqual({ calling: {
+      call_hours: { status: "ENABLED", timezone_id: "Europe/Rome", weekly_operating_hours: [{ day_of_week: "FRIDAY", open_time: "0900", close_time: "1300" }] },
+      sip: { status: "ENABLED", servers: [{ hostname: "sip.voice.example.com", port: 5061 }] },
+    } });
+    await expect(r.service.setCallSettings("shop", { callHours: { status: "ENABLED", timezoneId: "Europe/Rome", weeklyOperatingHours: [{ dayOfWeek: "MONDAY", openTime: "1800", closeTime: "0900" }] } })).rejects.toThrow(/opening before closing/);
+    await expect(r.service.setCallSettings("shop", { callHours: { status: "ENABLED", weeklyOperatingHours: [{ dayOfWeek: "MONDAY", openTime: "0900", closeTime: "1800" }] } })).rejects.toThrow(/timezoneId/);
+
+    expect(await r.service.callPermission("shop", `+${CUSTOMER}`)).toMatchObject({ status: "temporary", expiresAt: expect.any(String), actions: [{ action: "start_call", canPerform: true, limits: [{ period: "PT24H", max: 5, used: 1 }] }] });
+    expect(r.graph.calls.at(-1)!.url).toContain(`call_permissions?user_wa_id=${CUSTOMER}`);
   });
 });

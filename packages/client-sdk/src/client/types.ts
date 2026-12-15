@@ -4632,6 +4632,29 @@ export interface WaBusinessGroup {
   joinRequests?: WaBusinessGroupJoinRequest[];
 }
 
+/** The number's calling settings (Meta) and what Polpo does with incoming calls. */
+export interface WaBusinessCallSettings {
+  status?: "ENABLED" | "DISABLED";
+  callIconVisibility?: "DEFAULT" | "DISABLE_ALL";
+  callbackPermissionStatus?: "ENABLED" | "DISABLED";
+  callHours?: {
+    status?: "ENABLED" | "DISABLED";
+    timezoneId?: string;
+    weeklyOperatingHours?: Array<{ dayOfWeek: string; openTime: string; closeTime: string }>;
+    holidaySchedule?: Array<{ date: string; startTime: string; endTime: string }>;
+  };
+  sip?: { status?: "ENABLED" | "DISABLED"; servers?: Array<{ hostname: string; port?: number; requestUriUserParams?: Record<string, string> }> };
+  /** Read only (set in the channel's business.calling): ring, reject or forward. */
+  onIncoming?: "ring" | "reject" | "forward";
+  forwardUrl?: string;
+}
+
+export interface WaBusinessCallPermission {
+  status: "no_permission" | "temporary" | "permanent" | string;
+  expiresAt?: string;
+  actions: Array<{ action: string; canPerform: boolean; limits: Array<{ period: string; max: number; used: number; resetsAt?: string }> }>;
+}
+
 export interface WaBusinessGroupJoinRequest { id: string; waId?: string; userId?: string; username?: string; createdAt?: string }
 
 export type WaFlowCategory = "SIGN_UP" | "SIGN_IN" | "APPOINTMENT_BOOKING" | "LEAD_GENERATION" | "CONTACT_US" | "CUSTOMER_SUPPORT" | "SURVEY" | "OTHER";

@@ -51,6 +51,8 @@ const live = vi.hoisted(() => ({
   flowCreate: (() => {}) as (...a: unknown[]) => unknown,
   groupCreate: (() => {}) as (...a: unknown[]) => unknown,
   groupGet: (() => {}) as (...a: unknown[]) => unknown,
+  callUpdate: (() => {}) as (...a: unknown[]) => unknown,
+  callPermission: (() => {}) as (...a: unknown[]) => unknown,
   flowGet: (() => {}) as (...a: unknown[]) => unknown,
   groupAnswer: (() => {}) as (...a: unknown[]) => unknown,
   flowSetJson: (() => {}) as (...a: unknown[]) => unknown,
@@ -67,6 +69,10 @@ vi.mock("@polpo-ai/react", () => ({
   useWaQrCodes: () => ({
     qrCodes: [{ code: "ABC", prefilledMessage: "Vorrei prenotare", deepLinkUrl: "https://wa.me/message/ABC" }], isLoading: false, error: null, refetch: vi.fn(),
     create: live.qrCreate, update: vi.fn(), remove: live.qrRemove,
+  }),
+  useWaCalling: () => ({
+    settings: { status: "ENABLED", callIconVisibility: "DEFAULT", callbackPermissionStatus: "DISABLED", callHours: { status: "DISABLED" }, sip: { status: "DISABLED" }, onIncoming: "forward", forwardUrl: "https://voice.example.com/in" },
+    isLoading: false, error: null, refetch: vi.fn(), update: live.callUpdate, permission: live.callPermission, act: vi.fn(),
   }),
   useWaGroups: () => ({
     groups: [{ id: "120363", subject: "Clienti VIP", participantCount: 2 }], isLoading: false, error: null, refetch: vi.fn(),
@@ -95,7 +101,7 @@ import { WaTranscript } from "../src/components/config/whatsapp-business/transcr
 import { WaComposer } from "../src/components/config/whatsapp-business/composer";
 import { WaContactSheet } from "../src/components/config/whatsapp-business/contact-sheet";
 import {
-  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel, WaFlowsPanel, WaGroupsPanel,
+  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel, WaFlowsPanel, WaGroupsPanel, WaCallingPanel,
 } from "../src/components/config/whatsapp-business/manage";
 import { analyticsRows, componentsProblem, templateInputProblems, templateNeeds, templatePreviewText, outboundProblem } from "../src/components/config/whatsapp-business/wabiz-lib";
 
@@ -126,6 +132,8 @@ beforeEach(() => {
   live.setUsername = vi.fn(async (u: string) => ({ username: u, status: "reserved" }));
   live.flowCreate = vi.fn(async () => ({ id: "557", validationErrors: [] }));
   live.groupCreate = vi.fn(async () => ({ requestId: "rq1" }));
+  live.callUpdate = vi.fn(async () => ({}));
+  live.callPermission = vi.fn(async () => ({ status: "temporary", expiresAt: "2026-12-20T00:00:00.000Z", actions: [{ action: "start_call", canPerform: true, limits: [{ period: "PT24H", max: 5, used: 1 }] }] }));
   // stable like the real hooks' callbacks (the editors load in an effect that depends on them)
   live.groupGet = vi.fn(async () => ({ id: "120363", subject: "Clienti VIP", inviteLink: "https://chat.whatsapp.com/AbC", participants: [{ waId: "393331234567" }], joinRequests: [{ id: "jr1", username: "anna.b" }] }));
   live.flowGet = vi.fn(async () => ({ id: "555", name: "Prenota tavolo", status: "DRAFT", categories: ["APPOINTMENT_BOOKING"], validationErrors: [], flowJson: '{"version":"7.3","screens":[{"id":"A","terminal":true,"layout":{"type":"SingleColumnLayout","children":[]}}]}' }));
@@ -543,6 +551,22 @@ describe("management panels", () => {
     expect(q("wabiz-group-requests")?.textContent).toContain("@anna.b");
     await click(byText("Approve"));
     expect(live.groupAnswer).toHaveBeenCalledWith("120363", ["jr1"], true);
+  });
+
+  test("calls: incoming policy, call hours, permission check", async () => {
+    await act(async () => root.render(<WaCallingPanel channel="shop" />));
+    expect(q("wabiz-calling-incoming")?.textContent).toContain("forwarded to https://voice.example.com/in");
+    await click(byText("Mon–Fri 9–18"));
+    await click(q("wabiz-calling-hours-save"));
+    expect(live.callUpdate).toHaveBeenCalledWith({ callHours: { status: "ENABLED", timezoneId: "Europe/Rome", weeklyOperatingHours: [
+      { dayOfWeek: "MONDAY", openTime: "0900", closeTime: "1800" }, { dayOfWeek: "TUESDAY", openTime: "0900", closeTime: "1800" }, { dayOfWeek: "WEDNESDAY", openTime: "0900", closeTime: "1800" },
+      { dayOfWeek: "THURSDAY", openTime: "0900", closeTime: "1800" }, { dayOfWeek: "FRIDAY", openTime: "0900", closeTime: "1800" },
+    ] } });
+    await type(q("wabiz-calling-who"), "+39 333 1234567");
+    await click(q("wabiz-calling-check"));
+    expect(live.callPermission).toHaveBeenCalledWith("+39 333 1234567");
+    expect(q("wabiz-calling-permission")?.textContent).toContain("Permission temporary");
+    expect(q("wabiz-calling-permission")?.textContent).toContain("Calls: 1/5");
   });
 
   test("blocked list: unblock", async () => {

@@ -11,9 +11,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Ban, Copy, ExternalLink, ImageUp, KeyRound, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows, useWaGroups,
+  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows, useWaGroups, useWaCalling,
   type WaBusinessAnalyticsKind, type WaBusinessAnalyticsQuery, type WaBusinessPhoneAction, type WaBusinessStatus, type WaBusinessTemplate,
-  type WaBusinessTemplateDefinition, type WaBusinessGroup, type WaBusinessFlow, type WaFlowCategory, type WaFlowValidationError,
+  type WaBusinessTemplateDefinition, type WaBusinessGroup, type WaBusinessCallPermission, type WaBusinessFlow, type WaFlowCategory, type WaFlowValidationError,
 } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -674,6 +674,109 @@ export function WaQrCodesPanel({ channel }: { channel: string }) {
   );
 }
 
+// ── Calls ────────────────────────────────────────────────────────────
+
+const WEEK = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] as const;
+const WEEK_LABEL: Record<string, string> = { MONDAY: "Mon", TUESDAY: "Tue", WEDNESDAY: "Wed", THURSDAY: "Thu", FRIDAY: "Fri", SATURDAY: "Sat", SUNDAY: "Sun" };
+type HoursRow = { dayOfWeek: string; openTime: string; closeTime: string };
+
+export function WaCallingPanel({ channel }: { channel: string }) {
+  const { settings, isLoading, error, update, permission } = useWaCalling(channel);
+  const { busy, run } = useRun();
+  const [hours, setHours] = useState<HoursRow[] | null>(null);
+  const [tz, setTz] = useState<string | null>(null);
+  const [sipHost, setSipHost] = useState<string | null>(null);
+  const [who, setWho] = useState("");
+  const [perm, setPerm] = useState<WaBusinessCallPermission | null>(null);
+  const on = settings?.status === "ENABLED";
+  const rows = hours ?? settings?.callHours?.weeklyOperatingHours ?? [];
+  const zone = tz ?? settings?.callHours?.timezoneId ?? "Europe/Rome";
+  const hoursOn = settings?.callHours?.status === "ENABLED";
+  const host = sipHost ?? settings?.sip?.servers?.[0]?.hostname ?? "";
+  const toggle = (key: string, body: Parameters<typeof update>[0], said: string) => void run(key, () => update(body), said);
+  const setRow = (i: number, patch: Partial<HoursRow>) => setHours(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const hhmm = (v: string) => v.replace(":", "");
+  const shown = (v: string) => (v.length === 4 ? `${v.slice(0, 2)}:${v.slice(2)}` : v);
+  return (
+    <div className="space-y-3" data-testid="wabiz-calling">
+      <p className="text-caption text-muted-foreground">Voice calls on the number (Calling API). Calls show in the conversation. To answer them a voice engine (forward) or a SIP server is needed; needs a messaging limit of 2,000+, and WhatsApp apps can take a few days to show changes.</p>
+      {error && <p className="text-caption text-destructive">{error.message}</p>}
+      {isLoading && !settings && <p className="text-caption text-muted-foreground">Loading…</p>}
+      {settings && (
+        <>
+          <div className="space-y-1.5 rounded-md border border-border/40 p-2.5">
+            {([
+              ["status", "Calls on", on, (v: boolean) => toggle("status", { status: v ? "ENABLED" : "DISABLED" }, v ? "Calls on" : "Calls off")],
+              ["icon", "Call button in the chat", settings.callIconVisibility !== "DISABLE_ALL", (v: boolean) => toggle("icon", { callIconVisibility: v ? "DEFAULT" : "DISABLE_ALL" }, "Call button changed")],
+              ["callback", "Ask callers for permission to call them back", settings.callbackPermissionStatus === "ENABLED", (v: boolean) => toggle("callback", { callbackPermissionStatus: v ? "ENABLED" : "DISABLED" }, "Saved")],
+            ] as const).map(([key, label, value, set]) => (
+              <label key={key} className="flex items-center justify-between gap-2 text-xs">
+                {label}
+                <Switch checked={value} disabled={busy === key || (key !== "status" && !on)} onCheckedChange={set} data-testid={`wabiz-calling-${key}`} />
+              </label>
+            ))}
+            <p className="text-micro text-muted-foreground" data-testid="wabiz-calling-incoming">
+              Incoming calls here: {settings.onIncoming === "forward" ? `forwarded to ${settings.forwardUrl}` : settings.onIncoming === "reject" ? "rejected" : "left to ring (voicemail or SIP)"} — set in the channel's settings (business.calling).
+            </p>
+          </div>
+          <div className="space-y-1.5 rounded-md border border-border/40 p-2.5" data-testid="wabiz-calling-hours">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium">Call hours</p>
+              <Badge variant="outline" className={cn("font-normal", hoursOn ? TONE.success : TONE.muted)}>{hoursOn ? "on" : "always open"}</Badge>
+              {hoursOn && <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs" disabled={busy === "hours"} onClick={() => void run("hours", () => update({ callHours: { status: "DISABLED" } }), "Call hours off")}>Turn off</Button>}
+            </div>
+            <Input className="h-8 text-xs" value={zone} onChange={(e) => setTz(e.target.value)} placeholder="Europe/Rome" aria-label="Time zone" />
+            {rows.map((r, i) => (
+              <div key={i} className="flex items-center gap-1.5 text-caption">
+                <Select value={r.dayOfWeek} onValueChange={(v) => setRow(i, { dayOfWeek: v })}>
+                  <SelectTrigger className="h-7 w-20 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>{WEEK.map((d) => <SelectItem key={d} value={d} className="text-xs">{WEEK_LABEL[d]}</SelectItem>)}</SelectContent>
+                </Select>
+                <Input type="time" className="h-7 w-24 text-xs" value={shown(r.openTime)} onChange={(e) => setRow(i, { openTime: hhmm(e.target.value) })} aria-label="Opens" />
+                <Input type="time" className="h-7 w-24 text-xs" value={shown(r.closeTime)} onChange={(e) => setRow(i, { closeTime: hhmm(e.target.value) })} aria-label="Closes" />
+                <Button size="sm" variant="ghost" className="h-7 px-1.5" onClick={() => setHours(rows.filter((_, j) => j !== i))} aria-label="Remove"><Trash2 className="h-3.5 w-3.5" /></Button>
+              </div>
+            ))}
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setHours([...rows, { dayOfWeek: "MONDAY", openTime: "0900", closeTime: "1800" }])}><Plus className="h-3.5 w-3.5" /> Range</Button>
+              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setHours(WEEK.slice(0, 5).map((d) => ({ dayOfWeek: d, openTime: "0900", closeTime: "1800" })))}>Mon–Fri 9–18</Button>
+              <Button size="sm" variant="outline" className="ml-auto h-7 text-xs" disabled={!on || !rows.length || busy === "hours"} data-testid="wabiz-calling-hours-save"
+                onClick={() => void run("hours", async () => { await update({ callHours: { status: "ENABLED", timezoneId: zone.trim(), weeklyOperatingHours: rows } }); setHours(null); }, "Call hours saved")}>Save hours</Button>
+            </div>
+          </div>
+          <div className="space-y-1.5 rounded-md border border-border/40 p-2.5">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium">SIP server</p>
+              <Badge variant="outline" className={cn("font-normal", settings.sip?.status === "ENABLED" ? TONE.success : TONE.muted)}>{settings.sip?.status === "ENABLED" ? "on" : "off"}</Badge>
+            </div>
+            <p className="text-micro text-muted-foreground">Calls go to your SIP server (TLS, port 5061) — e.g. a voice agent provider — instead of the API.</p>
+            <div className="flex items-center gap-1.5">
+              <Input className="h-8 font-mono text-xs" placeholder="sip.example.com" value={host} onChange={(e) => setSipHost(e.target.value)} data-testid="wabiz-calling-sip" />
+              <Button size="sm" variant="outline" className="h-8 shrink-0 text-xs" disabled={!on || !host.trim() || busy === "sip"}
+                onClick={() => void run("sip", () => update({ sip: { status: "ENABLED", servers: [{ hostname: host.trim(), port: 5061 }] } }), "SIP on")}>Use</Button>
+              {settings.sip?.status === "ENABLED" && <Button size="sm" variant="ghost" className="h-8 shrink-0 text-xs" disabled={busy === "sip"} onClick={() => void run("sip", () => update({ sip: { status: "DISABLED" } }), "SIP off")}>Turn off</Button>}
+            </div>
+          </div>
+          <div className="space-y-1.5 rounded-md border border-border/40 p-2.5">
+            <p className="text-xs font-medium">May we call them?</p>
+            <div className="flex items-center gap-1.5">
+              <Input className="h-8 text-xs" placeholder="+39 333 …" value={who} onChange={(e) => setWho(e.target.value)} data-testid="wabiz-calling-who" />
+              <Button size="sm" variant="outline" className="h-8 shrink-0 text-xs" disabled={!who.trim() || busy === "perm"} data-testid="wabiz-calling-check"
+                onClick={() => void run("perm", async () => setPerm(await permission(who.trim())), "Checked")}>Check</Button>
+            </div>
+            {perm && (
+              <p className="text-caption" data-testid="wabiz-calling-permission">
+                {perm.status === "no_permission" ? "No permission yet: ask with a call permission request." : `Permission ${perm.status}${perm.expiresAt ? ` until ${new Date(perm.expiresAt).toLocaleDateString()}` : ""}.`}
+                {perm.actions.filter((a) => a.limits.length).map((a) => ` ${a.action === "start_call" ? "Calls" : "Requests"}: ${a.limits.map((l) => `${l.used}/${l.max}`).join(", ")}.`).join("")}
+              </p>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── Groups ───────────────────────────────────────────────────────────
 
 function WaGroupDetail({ channel, group, onClose }: { channel: string; group: WaBusinessGroup; onClose: () => void }) {
@@ -906,6 +1009,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
         <TabsTrigger value="qr" className="text-xs">QR codes</TabsTrigger>
         <TabsTrigger value="flows" className="text-xs">Flows</TabsTrigger>
         <TabsTrigger value="groups" className="text-xs">Groups</TabsTrigger>
+        <TabsTrigger value="calls" className="text-xs">Calls</TabsTrigger>
         <TabsTrigger value="phone" className="text-xs">Phone number</TabsTrigger>
         <TabsTrigger value="analytics" className="text-xs">Analytics</TabsTrigger>
         <TabsTrigger value="account" className="text-xs">Account updates</TabsTrigger>
@@ -917,6 +1021,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
       <TabsContent value="qr"><WaQrCodesPanel channel={channel} /></TabsContent>
       <TabsContent value="flows"><WaFlowsPanel channel={channel} /></TabsContent>
       <TabsContent value="groups"><WaGroupsPanel channel={channel} /></TabsContent>
+      <TabsContent value="calls"><WaCallingPanel channel={channel} /></TabsContent>
       <TabsContent value="phone" className="space-y-3"><WaUsernamePanel channel={channel} />{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
       <TabsContent value="analytics"><WaAnalyticsPanel channel={channel} /></TabsContent>
       <TabsContent value="account"><WaAccountEventsList channel={channel} /></TabsContent>
