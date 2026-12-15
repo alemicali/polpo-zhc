@@ -240,6 +240,8 @@ import type {
   WaBusinessUsername,
   WaBusinessFlow,
   WaBusinessFlowEncryption,
+  WaBusinessGroup,
+  WaBusinessGroupJoinRequest,
   WaFlowCategory,
   WaFlowValidationError,
   WaBusinessBlockResult,
@@ -2223,6 +2225,49 @@ export class PolpoClient {
   /** Replace the ice breakers and commands (and set the welcome message). */
   updateWaBusinessAutomation(channel: string, automation: WaBusinessAutomation): Promise<WaBusinessAutomation> {
     return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/automation`, automation);
+  }
+
+  async listWaBusinessGroups(channel: string): Promise<WaBusinessGroup[]> {
+    return (await this.get<{ groups: WaBusinessGroup[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/groups`)).groups;
+  }
+
+  /** A group with its participants, invite link and join requests. */
+  getWaBusinessGroup(channel: string, groupId: string): Promise<WaBusinessGroup> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}`);
+  }
+
+  /** Create a group (Meta confirms it, with its invite link, by webhook). */
+  createWaBusinessGroup(channel: string, o: { subject: string; description?: string; joinApprovalMode?: "approval_required" | "auto_approve" }): Promise<{ id?: string; requestId?: string; inviteLink?: string }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/groups`, o);
+  }
+
+  updateWaBusinessGroup(channel: string, groupId: string, o: { subject?: string; description?: string }): Promise<{ updated: true }> {
+    return this.patch(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}`, o);
+  }
+
+  deleteWaBusinessGroup(channel: string, groupId: string): Promise<{ deleted: true }> {
+    return this.del(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}`);
+  }
+
+  /** The invite link; reset: a new one (the old ones stop working). */
+  async getWaBusinessGroupInviteLink(channel: string, groupId: string, reset = false): Promise<string | undefined> {
+    return (await this.post<{ inviteLink?: string }>(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}/invite-link`, { reset })).inviteLink;
+  }
+
+  async removeWaBusinessGroupParticipants(channel: string, groupId: string, participants: string[]): Promise<{ removed: string[]; failed: string[] }> {
+    return this.request("DELETE", this.apiUrl(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}/participants`), { participants });
+  }
+
+  async listWaBusinessGroupJoinRequests(channel: string, groupId: string): Promise<WaBusinessGroupJoinRequest[]> {
+    return (await this.get<{ joinRequests: WaBusinessGroupJoinRequest[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}/join-requests`)).joinRequests;
+  }
+
+  answerWaBusinessGroupJoinRequests(channel: string, groupId: string, requests: string[], approve: boolean): Promise<{ done: string[]; failed: string[] }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}/join-requests`, { requests, approve });
+  }
+
+  pinWaBusinessGroupMessage(channel: string, groupId: string, messageId: string, pin: boolean, days?: number): Promise<{ id: string }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}/pin`, { messageId, pin, ...(days ? { days } : {}) });
   }
 
   async listWaBusinessFlows(channel: string): Promise<WaBusinessFlow[]> {

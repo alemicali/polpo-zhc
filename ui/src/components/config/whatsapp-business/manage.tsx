@@ -11,9 +11,9 @@ import { useMemo, useRef, useState } from "react";
 import { Ban, Copy, ExternalLink, ImageUp, KeyRound, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows,
+  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows, useWaGroups,
   type WaBusinessAnalyticsKind, type WaBusinessAnalyticsQuery, type WaBusinessPhoneAction, type WaBusinessStatus, type WaBusinessTemplate,
-  type WaBusinessTemplateDefinition, type WaBusinessFlow, type WaFlowCategory, type WaFlowValidationError,
+  type WaBusinessTemplateDefinition, type WaBusinessGroup, type WaBusinessFlow, type WaFlowCategory, type WaFlowValidationError,
 } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -674,6 +674,105 @@ export function WaQrCodesPanel({ channel }: { channel: string }) {
   );
 }
 
+// ── Groups ───────────────────────────────────────────────────────────
+
+function WaGroupDetail({ channel, group, onClose }: { channel: string; group: WaBusinessGroup; onClose: () => void }) {
+  const { get, inviteLink, removeParticipants, answerJoinRequests, update } = useWaGroups(channel);
+  const [g, setG] = useState<WaBusinessGroup>(group);
+  const [subject, setSubject] = useState(group.subject ?? "");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const { busy, run } = useRun();
+  const loaded = useRef(false);
+  if (!loaded.current) { loaded.current = true; void get(group.id).then(setG, (e: Error) => toast.error(e.message)); }
+  const copy = (url: string) => void navigator.clipboard?.writeText(url).then(() => toast.success("Link copied"), () => toast.error("Could not copy"));
+  const who = (p: { waId?: string; userId?: string; username?: string }) => (p.username ? `@${p.username}` : p.waId ?? p.userId ?? "?");
+  return (
+    <div className="space-y-2 rounded-md border border-border/40 p-2.5" data-testid="wabiz-group-detail">
+      <div className="flex items-center gap-1.5">
+        <Input className="h-8 text-xs" maxLength={128} value={subject} onChange={(e) => setSubject(e.target.value)} data-testid="wabiz-group-subject" />
+        <Button size="sm" variant="outline" className="h-8 shrink-0 text-xs" disabled={!subject.trim() || subject === g.subject || busy === "subject"}
+          onClick={() => void run("subject", async () => { await update(g.id, { subject: subject.trim() }); setG({ ...g, subject: subject.trim() }); }, "Subject changed")}>Save</Button>
+        <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={onClose}>Close</Button>
+      </div>
+      {g.suspended && <p className="text-caption text-destructive">Meta suspended this group.</p>}
+      <div className="flex items-center gap-1.5 text-caption">
+        {g.inviteLink
+          ? <a href={g.inviteLink} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-mono text-micro text-info hover:underline" data-testid="wabiz-group-link">{g.inviteLink}</a>
+          : <span className="min-w-0 flex-1 text-muted-foreground">No invite link yet</span>}
+        {g.inviteLink && <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => copy(g.inviteLink!)}><Copy className="h-3.5 w-3.5" /> Copy</Button>}
+        <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs" onClick={() => setConfirmReset(true)}><RefreshCw className="h-3.5 w-3.5" /> New link</Button>
+      </div>
+      <p className="text-micro text-muted-foreground">People join only by the link (send it in a chat, or with the "Group invite" template). Up to 8 participants.</p>
+      <div className="space-y-1">
+        <p className="text-xs font-medium">Participants ({g.participantCount ?? g.participants?.length ?? 0})</p>
+        {(g.participants ?? []).map((p) => (
+          <div key={p.userId ?? p.waId} className="flex items-center gap-2 text-caption">
+            <span className="min-w-0 flex-1 truncate font-mono">{who(p)}</span>
+            <Button size="sm" variant="ghost" className="h-6 px-1.5 text-micro text-destructive" onClick={() => setRemoving(p.waId ?? p.userId ?? null)}>Remove</Button>
+          </div>
+        ))}
+      </div>
+      {!!g.joinRequests?.length && (
+        <div className="space-y-1" data-testid="wabiz-group-requests">
+          <p className="text-xs font-medium">Join requests</p>
+          {g.joinRequests.map((j) => (
+            <div key={j.id} className="flex items-center gap-2 text-caption">
+              <span className="min-w-0 flex-1 truncate font-mono">{who(j)}</span>
+              {([true, false] as const).map((approve) => (
+                <Button key={String(approve)} size="sm" variant="ghost" className={cn("h-6 px-1.5 text-micro", !approve && "text-destructive")} disabled={busy === j.id}
+                  onClick={() => void run(j.id, async () => { await answerJoinRequests(g.id, [j.id], approve); setG({ ...g, joinRequests: g.joinRequests!.filter((x) => x.id !== j.id) }); }, approve ? "Approved" : "Rejected")}>
+                  {approve ? "Approve" : "Reject"}
+                </Button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      <ConfirmDialog open={confirmReset} onOpenChange={setConfirmReset} title="Make a new invite link?" description="The current link stops working for everyone who has it." confirmLabel="New link"
+        onConfirm={() => { setConfirmReset(false); void run("link", async () => { const l = await inviteLink(g.id, true); if (l) setG({ ...g, inviteLink: l }); }, "New invite link"); }} />
+      <ConfirmDialog open={!!removing} onOpenChange={(o) => { if (!o) setRemoving(null); }} title="Remove from the group?" description="They cannot join again by the invite link." confirmLabel="Remove" destructive
+        onConfirm={() => { const u = removing!; setRemoving(null); void run(u, async () => { await removeParticipants(g.id, [u]); setG({ ...g, participants: (g.participants ?? []).filter((p) => (p.waId ?? p.userId) !== u) }); }, "Removed"); }} />
+    </div>
+  );
+}
+
+export function WaGroupsPanel({ channel }: { channel: string }) {
+  const { groups, isLoading, error, create, remove } = useWaGroups(channel);
+  const [subject, setSubject] = useState("");
+  const [approval, setApproval] = useState(false);
+  const [open, setOpen] = useState<WaBusinessGroup | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const { busy, run } = useRun();
+  if (open) return <WaGroupDetail channel={channel} group={open} onClose={() => setOpen(null)} />;
+  return (
+    <div className="space-y-2" data-testid="wabiz-groups">
+      <p className="text-caption text-muted-foreground">WhatsApp groups the number creates (Official Business Accounts only): each is a conversation, answered by the agent like the others.</p>
+      <div className="flex items-center gap-1.5">
+        <Input className="h-8 text-xs" maxLength={128} placeholder="Clienti VIP" value={subject} onChange={(e) => setSubject(e.target.value)} data-testid="wabiz-group-new" />
+        <label className="flex shrink-0 items-center gap-1 text-micro text-muted-foreground">Approval<Switch checked={approval} onCheckedChange={setApproval} /></label>
+        <Button size="sm" variant="outline" className="h-8 shrink-0 gap-1 text-xs" disabled={!subject.trim() || busy === "create"} data-testid="wabiz-group-create"
+          onClick={() => void run("create", async () => { await create({ subject: subject.trim(), joinApprovalMode: approval ? "approval_required" : "auto_approve" }); setSubject(""); }, "Group requested: Meta confirms it in a moment")}>
+          {busy === "create" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Create
+        </Button>
+      </div>
+      {error && <p className="text-caption text-destructive">{error.message}</p>}
+      {isLoading && !groups.length && <p className="text-caption text-muted-foreground">Loading…</p>}
+      {!isLoading && !error && !groups.length && <p className="text-caption text-muted-foreground">No groups yet.</p>}
+      {groups.map((g) => (
+        <div key={g.id} className="flex items-center gap-2 rounded-md border border-border/40 px-2.5 py-1.5 text-caption" data-testid={`wabiz-group-${g.id}`}>
+          <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => setOpen(g)}>{g.subject ?? g.id}</button>
+          {g.suspended && <Badge variant="outline" className={cn("font-normal", TONE.destructive)}>suspended</Badge>}
+          {g.participantCount !== undefined && <span className="text-micro text-muted-foreground">{g.participantCount} people</span>}
+          <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" onClick={() => setDeleting(g.id)}><Trash2 className="h-3.5 w-3.5" /></Button>
+        </div>
+      ))}
+      <ConfirmDialog open={!!deleting} onOpenChange={(o) => { if (!o) setDeleting(null); }} title="Delete this group?" description="Everyone is removed from it, the business too. This cannot be undone." confirmLabel="Delete" destructive
+        onConfirm={() => { const id = deleting!; setDeleting(null); void run(id, () => remove(id), "Group deleted"); }} />
+    </div>
+  );
+}
+
 // ── Flows ────────────────────────────────────────────────────────────
 
 function FlowErrors({ errors }: { errors: WaFlowValidationError[] }) {
@@ -809,6 +908,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
         <TabsTrigger value="automation" className="text-xs">Chat start</TabsTrigger>
         <TabsTrigger value="qr" className="text-xs">QR codes</TabsTrigger>
         <TabsTrigger value="flows" className="text-xs">Flows</TabsTrigger>
+        <TabsTrigger value="groups" className="text-xs">Groups</TabsTrigger>
         <TabsTrigger value="phone" className="text-xs">Phone number</TabsTrigger>
         <TabsTrigger value="analytics" className="text-xs">Analytics</TabsTrigger>
         <TabsTrigger value="account" className="text-xs">Account updates</TabsTrigger>
@@ -819,6 +919,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
       <TabsContent value="automation"><WaAutomationEditor channel={channel} /></TabsContent>
       <TabsContent value="qr"><WaQrCodesPanel channel={channel} /></TabsContent>
       <TabsContent value="flows"><WaFlowsPanel channel={channel} /></TabsContent>
+      <TabsContent value="groups"><WaGroupsPanel channel={channel} /></TabsContent>
       <TabsContent value="phone" className="space-y-3"><WaUsernamePanel channel={channel} />{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
       <TabsContent value="analytics"><WaAnalyticsPanel channel={channel} /></TabsContent>
       <TabsContent value="account"><WaAccountEventsList channel={channel} /></TabsContent>

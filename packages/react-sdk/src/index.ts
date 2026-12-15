@@ -23,7 +23,7 @@ export type { UseMissionCostReturn } from "./hooks/use-mission-cost.js";
 export { useConnectors, useConnectorAccounts, connectorLabel, connectorOwner, connectorEnabledFor, isIdentityConnector, connectorAccountsFor } from "./hooks/use-connectors.js";
 export {
   useWaBusinessStatus, useWaTemplates, useWaConversation, useWaContacts, useWaPending, useWaBusinessProfile, useWaBlocked, useWaAnalytics,
-  useWaAutomation, useWaQrCodes, useWaUsername, useWaFlows,
+  useWaAutomation, useWaQrCodes, useWaUsername, useWaFlows, useWaGroups,
   useWaAccountEvents, useWaPhone, useWaBusinessEvents, useWaMedia,
 } from "./hooks/use-whatsapp-business.js";
 export { useSlackStatus, usePeers, useApnsStatus } from "./hooks/use-channels.js";
@@ -78,7 +78,7 @@ export { useCodingChats, useCodingChat } from "./hooks/use-coding-chats.js";
 export type { UseCodingChatsReturn, UseCodingChatReturn } from "./hooks/use-coding-chats.js";
 export type {
   UseWaBusinessStatusReturn, UseWaTemplatesReturn, UseWaConversationReturn, UseWaContactsReturn, UseWaPendingReturn, UseWaBusinessProfileReturn,
-  UseWaAutomationReturn, UseWaQrCodesReturn, UseWaUsernameReturn, UseWaFlowsReturn,
+  UseWaAutomationReturn, UseWaQrCodesReturn, UseWaUsernameReturn, UseWaFlowsReturn, UseWaGroupsReturn,
   UseWaBlockedReturn, UseWaAnalyticsReturn, UseWaAccountEventsReturn, UseWaPhoneReturn, UseWaBusinessEventsReturn, UseWaMediaReturn,
 } from "./hooks/use-whatsapp-business.js";
 export type { UseConnectorsReturn, UseConnectorAccountsReturn } from "./hooks/use-connectors.js";
@@ -476,6 +476,8 @@ export type {
   WaBusinessUsername,
   WaBusinessFlow,
   WaBusinessFlowEncryption,
+  WaBusinessGroup,
+  WaBusinessGroupJoinRequest,
   WaFlowCategory,
   WaFlowValidationError,
   WaBusinessBlockResult,

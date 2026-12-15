@@ -209,6 +209,25 @@ e.g. `IT.4417299310045218`) and `profile.username`. Polpo keeps one conversation
   it from another number), delete (`/:name/username`, MCP `polpo_wabiz_username`, the "Phone
   number" tab). `business_username_updates` webhooks go to the account log.
 
+### WhatsApp groups
+
+With the Groups API (Official Business Accounts only) the number creates WhatsApp groups of up
+to 8 people, who join only through the group's invite link (send it in a chat, or with Meta's
+"Group invite" utility template). From the "Groups" tab, REST `/:name/groups…`, MCP
+`polpo_wabiz_groups`, the SDK or `wabiz_groups` in Polpo's chat: list, create (subject,
+description, join approval), get (participants, invite link, join requests), change subject or
+description, delete (everyone is removed), a new invite link, remove participants (≤ 8; they cannot
+rejoin by the link), approve / reject join requests, pin or unpin a message (1–30 days).
+
+**A group is a conversation.** Messages written in it (`group_id` in the webhook) are kept in the
+group's conversation, each with who wrote it (`participant`), and the 24-hour window opens for the
+whole group. The gateway agent sees "Name: text" and its answer goes to the group
+(`recipient_type: "group"`); `business.groups.agentReplies: false` keeps the agent out of groups.
+Sending to the group id from the dashboard, the API, MCP or an agent goes to the group. Meta's
+`group_lifecycle_update` (the new group's id and link), `group_settings_update`,
+`group_participants_update` and `group_status_update` (suspended) update the conversation and go to
+the account log. Not in groups (Meta's rule): calls, interactive messages, commerce, view-once.
+
 ### WhatsApp Flows: building them and their data endpoint
 
 Flows are multi-screen forms people fill in inside WhatsApp. From the "Flows" tab (or REST
@@ -355,7 +374,8 @@ the event log.
   (list, sync, create, edit, delete), the approval queue (`pending`, approve, reject), `profile`,
   `automation` (ice breakers, commands, welcome), `qr-codes` (list, create, update, delete),
   `username` (get, suggestions, set, delete), `flows` (list, create, get, update, `json`, publish,
-  deprecate, preview, delete, `encryption`),
+  deprecate, preview, delete, `encryption`), `groups` (list, create, get, update, delete,
+  `invite-link`, `participants`, `join-requests`, `pin`),
   `block` / `blocked`, `analytics`, `phone`, `webhook-override`, `test`. See `docs/openapi.json`.
 - MCP, `channels` toolset (on by default): `polpo_wabiz_status`, `polpo_wabiz_events`,
   `polpo_wabiz_templates`, `polpo_wabiz_conversation`, `polpo_wabiz_send`,
@@ -369,7 +389,7 @@ the event log.
   `polpo_wabiz_send_interactive`, `polpo_wabiz_send_flow`, `polpo_wabiz_send_products`,
   `polpo_wabiz_send_order`, `polpo_wabiz_react` (sends: `confirm: true`, `polpo:messages`),
   `polpo_wabiz_template_manage`, `polpo_wabiz_profile`, `polpo_wabiz_automation` (ice breakers,
-  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_block`,
+  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_groups`, `polpo_wabiz_block`,
   `polpo_wabiz_phone` (changes: `confirm: true`, `polpo:admin`), `polpo_wabiz_analytics`, and the
   **`polpo_wabiz_show` card** (an MCP App): the channel's status, recent conversations with photo
   thumbnails, a conversation's transcript drawn as WhatsApp bubbles (photos, voice notes,
@@ -382,7 +402,7 @@ the event log.
   chat start (ice breakers, commands, welcome), QR codes, phone number, blocked users, analytics,
   approvals.
 - SDK and React: a method for every endpoint and hooks (`useWaBusinessStatus`, `useWaTemplates`,
-  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows` and the account ones), live over `channel:webhook`,
+  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows`, `useWaGroups` and the account ones), live over `channel:webhook`,
   `channel:message-status` and `channel:wabiz-event`.
 
 ## Costs
@@ -446,6 +466,6 @@ message; the pricing analytics give the totals. See Meta's pricing page for curr
 | Ask for the phone number (`request_contact_info`), shared numbers linked | ✅ | |
 | The business's username (set, reserved, suggestions, updates webhook) | ✅ | |
 | One Meta app, several numbers / instances | ✅ | Per-number webhook override, or routing by `phone_number_id`. |
-| Groups | ➖ | The Groups API (eligible accounts) is not part of this channel. |
+| Groups (Groups API): create, settings, invite links, participants, join requests, pin; group conversations | ✅ | Official Business Accounts only (Meta's rule); up to 8 participants, who join by the link. |
 | Status updates, polls, view-once media | ⛔ | Not passed to businesses (they arrive as `unsupported`). |
 | MCP UI card with approvals (`polpo_wabiz_show`) | ✅ | |

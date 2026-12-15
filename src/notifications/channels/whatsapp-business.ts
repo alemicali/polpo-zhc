@@ -142,6 +142,35 @@ const flowOf = (f: Record<string, any>): WaFlow => ({
   ...(f.health_status?.can_send_message ? { health: String(f.health_status.can_send_message) } : {}),
 });
 
+/** A WhatsApp group the business created (Groups API). */
+export interface WaGroup {
+  id: string;
+  subject?: string;
+  description?: string;
+  createdAt?: string;
+  suspended?: boolean;
+  participantCount?: number;
+  participants?: Array<{ waId?: string; userId?: string; username?: string }>;
+  joinApprovalMode?: string;
+}
+
+export interface WaGroupJoinRequest { id: string; waId?: string; userId?: string; username?: string; createdAt?: string }
+
+const tsIso = (v: unknown): string | undefined => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? new Date(n * 1000).toISOString() : typeof v === "string" && v ? v : undefined;
+};
+
+const groupOf = (g: Record<string, any>): WaGroup => ({
+  id: String(g.id ?? g.group_id ?? ""),
+  ...(g.subject ? { subject: String(g.subject) } : {}), ...(g.description ? { description: String(g.description) } : {}),
+  ...(tsIso(g.creation_timestamp ?? g.created_at) ? { createdAt: tsIso(g.creation_timestamp ?? g.created_at)! } : {}),
+  ...(typeof g.suspended === "boolean" ? { suspended: g.suspended } : {}),
+  ...(typeof g.total_participant_count === "number" ? { participantCount: g.total_participant_count } : {}),
+  ...(Array.isArray(g.participants) ? { participants: g.participants.map((p: any) => ({ ...(p.wa_id ? { waId: String(p.wa_id) } : {}), ...(p.user_id ? { userId: String(p.user_id) } : {}), ...(p.username ? { username: String(p.username) } : {}) })) } : {}),
+  ...(g.join_approval_mode ? { joinApprovalMode: String(g.join_approval_mode) } : {}),
+});
+
 /** The business's WhatsApp username (people can find and write to it without the phone number). */
 export interface WaBusinessUsername {
   username?: string;
@@ -311,7 +340,8 @@ export class WaGraphClient {
   }
 
   private recipient(to: string): Record<string, string> {
-    // a phone number goes as `to`; a business-scoped user id (no phone number) as `recipient`
+    // a group ("group:<id>") goes as recipient_type group; a phone number as `to`; a business-scoped user id as `recipient`
+    if (to.startsWith("group:")) return { recipient_type: "group", to: to.slice(6) };
     return isPhoneWaId(to) ? { to } : { recipient: to };
   }
 
@@ -539,6 +569,77 @@ export class WaGraphClient {
 
   async deleteQrCode(code: string): Promise<void> {
     await this.request("DELETE", `${this.o.phoneNumberId}/message_qrdls/${encodeURIComponent(code)}`);
+  }
+
+  // ── Groups ──
+
+  async groups(): Promise<WaGroup[]> {
+    const out: WaGroup[] = [];
+    let path: string | undefined = `${this.o.phoneNumberId}/groups?limit=200`;
+    for (let i = 0; path && i < 10; i++) {
+      const r: { data?: { groups?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>; paging?: { cursors?: { after?: string }; next?: string } } = await this.request("GET", path);
+      const list = Array.isArray(r.data) ? r.data : r.data?.groups ?? [];
+      out.push(...list.map(groupOf));
+      const after = r.paging?.next ? r.paging.cursors?.after : undefined;
+      path = after ? `${this.o.phoneNumberId}/groups?limit=200&after=${encodeURIComponent(after)}` : undefined;
+    }
+    return out;
+  }
+
+  async group(id: string): Promise<WaGroup> {
+    return groupOf({ id, ...(await this.request<Record<string, unknown>>("GET", `${encodeURIComponent(id)}?fields=subject,description,creation_timestamp,suspended,participants,total_participant_count,join_approval_mode`)) });
+  }
+
+  /** Create a group (Meta confirms it, with its id and invite link, by the group_lifecycle_update webhook). */
+  async createGroup(o: { subject: string; description?: string; joinApprovalMode?: "approval_required" | "auto_approve" }): Promise<Record<string, unknown>> {
+    return this.request("POST", `${this.o.phoneNumberId}/groups`, {
+      messaging_product: "whatsapp", subject: o.subject, ...(o.description ? { description: o.description } : {}), ...(o.joinApprovalMode ? { join_approval_mode: o.joinApprovalMode } : {}),
+    });
+  }
+
+  async updateGroup(id: string, o: { subject?: string; description?: string; profilePictureFile?: string }): Promise<void> {
+    await this.request("POST", encodeURIComponent(id), {
+      messaging_product: "whatsapp", ...(o.subject ? { subject: o.subject } : {}), ...(o.description !== undefined ? { description: o.description } : {}),
+      ...(o.profilePictureFile ? { profile_picture_file: o.profilePictureFile } : {}),
+    });
+  }
+
+  async deleteGroup(id: string): Promise<void> {
+    await this.request("DELETE", encodeURIComponent(id));
+  }
+
+  async groupInviteLink(id: string, reset = false): Promise<string | undefined> {
+    const r = await this.request<{ invite_link?: string }>(reset ? "POST" : "GET", `${encodeURIComponent(id)}/invite_link`, reset ? { messaging_product: "whatsapp" } : undefined);
+    return r.invite_link;
+  }
+
+  /** Remove participants (phone numbers or BSUIDs, at most 8): they cannot join again by the link. */
+  async removeGroupParticipants(id: string, users: string[]): Promise<{ removed: string[]; failed: string[] }> {
+    const r = await this.request<Record<string, any>>("DELETE", `${encodeURIComponent(id)}/participants`, {
+      messaging_product: "whatsapp", participants: users.map((u) => (isPhoneWaId(u.replace(/^\+/, "")) ? { user: u.replace(/^\+/, "") } : { user_id: u })),
+    });
+    const ids = (v: unknown) => (Array.isArray(v) ? v.map((x: any) => String(x?.user ?? x?.user_id ?? x?.wa_id ?? x)) : []);
+    const failed = ids(r.failed_participants);
+    return { removed: r.removed_participants ? ids(r.removed_participants) : users.filter((u) => !failed.includes(u)), failed };
+  }
+
+  async groupJoinRequests(id: string): Promise<WaGroupJoinRequest[]> {
+    const r = await this.request<{ data?: Array<Record<string, unknown>> }>("GET", `${encodeURIComponent(id)}/join_requests`);
+    return (r.data ?? []).map((j) => ({
+      id: String(j.join_request_id ?? ""), ...(j.wa_id ? { waId: String(j.wa_id) } : {}), ...(j.user_id ? { userId: String(j.user_id) } : {}),
+      ...(j.username ? { username: String(j.username) } : {}), ...(tsIso(j.creation_timestamp) ? { createdAt: tsIso(j.creation_timestamp)! } : {}),
+    }));
+  }
+
+  async answerGroupJoinRequests(id: string, requestIds: string[], approve: boolean): Promise<{ done: string[]; failed: string[] }> {
+    const r = await this.request<Record<string, any>>(approve ? "POST" : "DELETE", `${encodeURIComponent(id)}/join_requests`, { messaging_product: "whatsapp", join_requests: requestIds });
+    const ids = (v: unknown) => (Array.isArray(v) ? v.map((x: any) => String(x?.join_request_id ?? x)) : []);
+    return { done: ids(approve ? r.approved_join_requests : r.rejected_join_requests), failed: ids(r.failed_join_requests) };
+  }
+
+  /** Pin (1–30 days) or unpin a message in a group (at most 3 pinned). */
+  async pinGroupMessage(id: string, messageId: string, pin: boolean, days?: number): Promise<string> {
+    return this.sendPayload(`group:${id}`, { type: "pin", pin: { type: pin ? "pin" : "unpin", message_id: messageId, ...(pin ? { expiration_days: days ?? 7 } : {}) } });
   }
 
   // ── Flows ──

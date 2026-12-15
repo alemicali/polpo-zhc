@@ -5,6 +5,7 @@ import type {
   WaBizFileInput, WaBizOutbound, WaBizTemplateInput, WaBusinessAccountEvent, WaBusinessAnalyticsQuery, WaBusinessBlockResult,
   WaBusinessContact, WaBusinessConversation, WaBusinessLiveEvent, WaBusinessMessage, WaBusinessPhoneAction, WaBusinessProfile,
   WaBusinessAutomation, WaBusinessQrCode, WaBusinessUsername,
+  WaBusinessGroup, WaBusinessGroupJoinRequest,
   WaBusinessFlow, WaBusinessFlowEncryption, WaFlowCategory, WaFlowValidationError,
   WaBusinessSendResult, WaBusinessStatus, WaBusinessTemplate, WaBusinessTemplateDefinition, WaBusinessWebhookOverride,
 } from "@polpo-ai/sdk";
@@ -326,6 +327,47 @@ export function useWaAutomation(channel: string | undefined): UseWaAutomationRet
     return saved;
   }, [client, channel, setData]);
   return { automation: data, isLoading, error, refetch, update };
+}
+
+export interface UseWaGroupsReturn {
+  groups: WaBusinessGroup[];
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  get: (groupId: string) => Promise<WaBusinessGroup>;
+  create: (o: { subject: string; description?: string; joinApprovalMode?: "approval_required" | "auto_approve" }) => Promise<{ id?: string; requestId?: string; inviteLink?: string }>;
+  update: (groupId: string, o: { subject?: string; description?: string }) => Promise<void>;
+  remove: (groupId: string) => Promise<void>;
+  inviteLink: (groupId: string, reset?: boolean) => Promise<string | undefined>;
+  removeParticipants: (groupId: string, participants: string[]) => Promise<{ removed: string[]; failed: string[] }>;
+  joinRequests: (groupId: string) => Promise<WaBusinessGroupJoinRequest[]>;
+  answerJoinRequests: (groupId: string, requests: string[], approve: boolean) => Promise<{ done: string[]; failed: string[] }>;
+}
+
+/** The WhatsApp groups the number created. */
+export function useWaGroups(channel: string | undefined): UseWaGroupsReturn {
+  const { client } = usePolpoContext();
+  const load = useCallback(() => client.listWaBusinessGroups(channel!), [client, channel]);
+  const { data, setData, isLoading, error, refetch } = useLoad<WaBusinessGroup[]>(!!channel, load, []);
+  const get = useCallback((id: string) => client.getWaBusinessGroup(needChannel(channel), id), [client, channel]);
+  const create = useCallback(async (o: Parameters<UseWaGroupsReturn["create"]>[0]) => { const r = await client.createWaBusinessGroup(needChannel(channel), o); await refetch(); return r; }, [client, channel, refetch]);
+  const update = useCallback(async (id: string, o: { subject?: string; description?: string }) => {
+    await client.updateWaBusinessGroup(needChannel(channel), id, o);
+    setData((cur) => cur.map((g) => (g.id === id ? { ...g, ...o } : g)));
+  }, [client, channel, setData]);
+  const remove = useCallback(async (id: string) => {
+    await client.deleteWaBusinessGroup(needChannel(channel), id);
+    setData((cur) => cur.filter((g) => g.id !== id));
+  }, [client, channel, setData]);
+  const inviteLink = useCallback(async (id: string, reset = false) => {
+    const link = await client.getWaBusinessGroupInviteLink(needChannel(channel), id, reset);
+    setData((cur) => cur.map((g) => (g.id === id ? { ...g, ...(link ? { inviteLink: link } : {}) } : g)));
+    return link;
+  }, [client, channel, setData]);
+  const removeParticipants = useCallback((id: string, p: string[]) => client.removeWaBusinessGroupParticipants(needChannel(channel), id, p), [client, channel]);
+  const joinRequests = useCallback((id: string) => client.listWaBusinessGroupJoinRequests(needChannel(channel), id), [client, channel]);
+  const answerJoinRequests = useCallback((id: string, r: string[], approve: boolean) => client.answerWaBusinessGroupJoinRequests(needChannel(channel), id, r, approve), [client, channel]);
+  return { groups: data, isLoading, error, refetch, get, create, update, remove, inviteLink, removeParticipants, joinRequests, answerJoinRequests };
 }
 
 export interface UseWaFlowsReturn {

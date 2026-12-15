@@ -4366,6 +4366,8 @@ export interface WaBusinessContact {
   phone?: string;
   /** The person's WhatsApp username. */
   username?: string;
+  /** A WhatsApp group the business created: the conversation is the group's. */
+  group?: { subject?: string; description?: string; inviteLink?: string; joinApprovalMode?: "approval_required" | "auto_approve"; suspended?: boolean; deleted?: boolean };
   name?: string;
   lastInboundAt?: string;
   optIn: { at: string; source: string } | null;
@@ -4518,6 +4520,8 @@ export interface WaBusinessMessage {
   initiated?: "reply" | "business";
   sentBy?: string;
   template?: { name: string; language: string; category?: string };
+  /** In a group: who wrote it. */
+  participant?: { id: string; name?: string };
   text?: string;
   status: string;
   statuses: Array<{ status: string; at: string; error?: string }>;
@@ -4611,6 +4615,24 @@ export interface WaBusinessProfile {
   websites?: string[];
   vertical?: string;
 }
+
+/** A WhatsApp group the business created (Groups API). */
+export interface WaBusinessGroup {
+  id: string;
+  subject?: string;
+  description?: string;
+  createdAt?: string;
+  suspended?: boolean;
+  deleted?: boolean;
+  participantCount?: number;
+  participants?: Array<{ waId?: string; userId?: string; username?: string }>;
+  joinApprovalMode?: string;
+  inviteLink?: string;
+  /** get only, groups with approval. */
+  joinRequests?: WaBusinessGroupJoinRequest[];
+}
+
+export interface WaBusinessGroupJoinRequest { id: string; waId?: string; userId?: string; username?: string; createdAt?: string }
 
 export type WaFlowCategory = "SIGN_UP" | "SIGN_IN" | "APPOINTMENT_BOOKING" | "LEAD_GENERATION" | "CONTACT_US" | "CUSTOMER_SUPPORT" | "SURVEY" | "OTHER";
 

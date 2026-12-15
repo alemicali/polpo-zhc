@@ -49,6 +49,8 @@ const live = vi.hoisted(() => ({
   qrRemove: (() => {}) as (...a: unknown[]) => unknown,
   setUsername: (() => {}) as (...a: unknown[]) => unknown,
   flowCreate: (() => {}) as (...a: unknown[]) => unknown,
+  groupCreate: (() => {}) as (...a: unknown[]) => unknown,
+  groupAnswer: (() => {}) as (...a: unknown[]) => unknown,
   flowSetJson: (() => {}) as (...a: unknown[]) => unknown,
 }));
 vi.mock("@polpo-ai/react", () => ({
@@ -63,6 +65,11 @@ vi.mock("@polpo-ai/react", () => ({
   useWaQrCodes: () => ({
     qrCodes: [{ code: "ABC", prefilledMessage: "Vorrei prenotare", deepLinkUrl: "https://wa.me/message/ABC" }], isLoading: false, error: null, refetch: vi.fn(),
     create: live.qrCreate, update: vi.fn(), remove: live.qrRemove,
+  }),
+  useWaGroups: () => ({
+    groups: [{ id: "120363", subject: "Clienti VIP", participantCount: 2 }], isLoading: false, error: null, refetch: vi.fn(),
+    get: vi.fn(async () => ({ id: "120363", subject: "Clienti VIP", inviteLink: "https://chat.whatsapp.com/AbC", participants: [{ waId: "393331234567" }], joinRequests: [{ id: "jr1", username: "anna.b" }] })),
+    create: live.groupCreate, update: vi.fn(), remove: vi.fn(), inviteLink: vi.fn(), removeParticipants: vi.fn(), joinRequests: vi.fn(), answerJoinRequests: live.groupAnswer,
   }),
   useWaFlows: () => ({
     flows: [{ id: "555", name: "Prenota tavolo", status: "DRAFT", categories: ["APPOINTMENT_BOOKING"], validationErrors: [] }, { id: "556", name: "Sondaggio", status: "PUBLISHED", categories: ["SURVEY"], validationErrors: [] }],
@@ -86,7 +93,7 @@ import { WaTranscript } from "../src/components/config/whatsapp-business/transcr
 import { WaComposer } from "../src/components/config/whatsapp-business/composer";
 import { WaContactSheet } from "../src/components/config/whatsapp-business/contact-sheet";
 import {
-  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel, WaFlowsPanel,
+  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel, WaFlowsPanel, WaGroupsPanel,
 } from "../src/components/config/whatsapp-business/manage";
 import { analyticsRows, componentsProblem, templateInputProblems, templateNeeds, templatePreviewText, outboundProblem } from "../src/components/config/whatsapp-business/wabiz-lib";
 
@@ -116,6 +123,8 @@ beforeEach(() => {
   live.qrRemove = vi.fn(async () => {});
   live.setUsername = vi.fn(async (u: string) => ({ username: u, status: "reserved" }));
   live.flowCreate = vi.fn(async () => ({ id: "557", validationErrors: [] }));
+  live.groupCreate = vi.fn(async () => ({ requestId: "rq1" }));
+  live.groupAnswer = vi.fn(async () => ({ done: ["jr1"], failed: [] }));
   live.flowSetJson = vi.fn(async () => [{ error: "INVALID_PROPERTY", message: "Property 'x' is not allowed", line: 3 }]);
 });
 afterEach(async () => {
@@ -515,6 +524,20 @@ describe("management panels", () => {
     await click(q("wabiz-flow-save"));
     expect(live.flowSetJson).toHaveBeenCalledWith("555", expect.stringContaining("SingleColumnLayout"));
     expect(q("wabiz-flow-errors")?.textContent).toContain("INVALID_PROPERTY");
+  });
+
+  test("groups: create, open one with its invite link, approve a join request", async () => {
+    await act(async () => root.render(<WaGroupsPanel channel="shop" />));
+    expect(q("wabiz-group-120363")?.textContent).toContain("2 people");
+    await type(q("wabiz-group-new"), "Fornitori");
+    await click(q("wabiz-group-create"));
+    expect(live.groupCreate).toHaveBeenCalledWith({ subject: "Fornitori", joinApprovalMode: "auto_approve" });
+    await click(byText("Clienti VIP"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(q("wabiz-group-link")?.textContent).toBe("https://chat.whatsapp.com/AbC");
+    expect(q("wabiz-group-requests")?.textContent).toContain("@anna.b");
+    await click(byText("Approve"));
+    expect(live.groupAnswer).toHaveBeenCalledWith("120363", ["jr1"], true);
   });
 
   test("blocked list: unblock", async () => {
