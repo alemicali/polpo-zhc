@@ -169,6 +169,11 @@ export interface WabizToolContext {
    * turn came from (origin), whatever channel or `to` they are given, and only the answering ones exist.
    */
   locked?: boolean;
+  /**
+   * The agent's image generation (its image model, e.g. the ChatGPT subscription): with it the turn gets
+   * image_generate, which makes the image and sends it to the person of this chat.
+   */
+  generateImage?: (req: { prompt: string; size?: string }) => Promise<Array<{ data: Buffer; mimeType: string; filename: string }>>;
 }
 
 /** What an endpoint's turn may use on its own chat: answers, never templates, other people or the inbox. */
@@ -223,6 +228,8 @@ export function createWabizTools(ctx: WabizToolContext, allowedTools?: string[])
     const ch = resolveChannel(s, p.channel, ctx);
     const to = recipient(p.to, ch, ctx);
     const r = await s.sendMessage(ch, to, message, { sentBy: ctx.sender, ...(file ? { file } : {}) });
+    // an answer of its own in an endpoint's turn: the turn's final text must not repeat it
+    if (ctx.locked && message.type !== "media" && message.type !== "reaction") s.noteTurnReply(ch, to);
     return text(`Sent ${message.type === "media" ? message.kind : message.type.replace(/_/g, " ")} to ${shown(to)} (${r.ids.join(", ")}).`, { ids: r.ids });
   };
   const all: AgentTool<any>[] = [
@@ -236,6 +243,7 @@ export function createWabizTools(ctx: WabizToolContext, allowedTools?: string[])
         const ch = resolveChannel(s, p.channel, ctx);
         const to = recipient(p.to, ch, ctx);
         const ids = await s.sendText(ch, to, p.text, { sentBy: ctx.sender, ...(p.reply_to ? { replyTo: p.reply_to } : {}) });
+        if (ctx.locked) s.noteTurnReply(ch, to);
         return text(`Sent to ${shown(to)} (${ids.length} message${ids.length === 1 ? "" : "s"}: ${ids.join(", ")}).`, { ids });
       })(),
     },
@@ -427,7 +435,34 @@ export function createWabizTools(ctx: WabizToolContext, allowedTools?: string[])
       })(),
     },
   ];
-  if (ctx.locked) return all.filter((t) => (WABIZ_LOCKED_TOOL_NAMES as readonly string[]).includes(t.name));
+  if (ctx.generateImage && ctx.origin) {
+    const gen = ctx.generateImage;
+    all.push({
+      name: "image_generate",
+      label: "Make an image and send it",
+      description: "Make an image from a description and send it to the person you are talking to on WhatsApp (it arrives as a photo). "
+        + "Describe the subject, style and setting in detail; size e.g. 1024x1024 or 1536x1024. Then say a word about it in your reply.",
+      parameters: Type.Object({
+        prompt: Type.String({ description: "What the image shows, in detail" }),
+        size: Type.Optional(Type.String({ description: "WIDTHxHEIGHT, e.g. 1024x1024 (default), 1536x1024, 1024x1536" })),
+        caption: Type.Optional(Type.String({ description: "A short caption under the photo" })),
+      }),
+      execute: (_id: string, p: { prompt: string; size?: string; caption?: string }) => run(async (s) => {
+        const ch = resolveChannel(s, undefined, ctx);
+        const to = recipient(undefined, ch, ctx);
+        const images = await gen({ prompt: p.prompt, ...(p.size ? { size: p.size } : {}) });
+        if (!images.length) return text("Error: no image came back");
+        const ids: string[] = [];
+        for (const [i, img] of images.entries()) {
+          const r = await s.sendMessage(ch, to, { type: "media", kind: "image", ...(i === 0 && p.caption ? { caption: p.caption.slice(0, 1024) } : {}) } as WaBizOutbound,
+            { sentBy: ctx.sender, file: img });
+          ids.push(...r.ids);
+        }
+        return text(`Image sent to ${shown(to)} (${ids.join(", ")}).`, { ids });
+      })(),
+    });
+  }
+  if (ctx.locked) return all.filter((t) => (WABIZ_LOCKED_TOOL_NAMES as readonly string[]).includes(t.name) || t.name === "image_generate");
   return allowedTools === undefined ? all : all.filter((t) => grantsWabizTool(allowedTools, t.name));
 }
 

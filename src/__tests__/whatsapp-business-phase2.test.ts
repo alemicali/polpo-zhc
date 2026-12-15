@@ -1155,3 +1155,47 @@ describe("Direct Send and the shop in the chat", () => {
     expect(posts).toEqual(["is_cart_enabled=false", "is_catalog_visible=true"]);
   });
 });
+
+describe("an endpoint's WhatsApp turn: one answer, its voice, its images", () => {
+  const voiceNote = () => delivery({ messages: [msg("wamid.v1", "text", { text: { body: "mandami una foto" } })] });
+
+  it("does not send the final text again when the agent answered with wabiz_send", async () => {
+    const r = await rig();
+    r.service.setGateway("shop", {
+      handle: vi.fn<WaBizGatewayHandle["handle"]>(async (m) => {
+        const [send] = createWabizTools({ service: () => r.service, sender: "leo", locked: true, origin: { channel: "shop", chatId: m.chatId } });
+        await send!.execute("t1", { text: "Ciao! Che attività hai?" });
+        return { text: "Ti ho risposto su WhatsApp.", voice: { data: Buffer.from("OggS"), mimeType: "audio/ogg", filename: "voice.ogg" } };
+      }),
+    });
+    await post(r, voiceNote());
+    const sends = r.graph.sends();
+    expect(sends).toHaveLength(1);
+    expect(sends[0]!.body).toMatchObject({ type: "text", text: { body: "Ciao! Che attività hai?" } });
+  });
+
+  it("a voice reply is the answer: the same words are not sent again as text", async () => {
+    const r = await rig();
+    r.service.setGateway("shop", { handle: vi.fn<WaBizGatewayHandle["handle"]>().mockResolvedValue({ text: "Ciao Alessio", voice: { data: Buffer.from("OggS"), mimeType: "audio/ogg", filename: "voice.ogg" } }) });
+    await post(r, voiceNote());
+    const sends = r.graph.sends();
+    expect(sends).toHaveLength(1);
+    expect(sends[0]!.body.type).toBe("audio");
+  });
+
+  it("image_generate makes the image with the agent's model and sends it to that person only", async () => {
+    const r = await rig();
+    r.service.setGateway("shop", { handle: vi.fn<WaBizGatewayHandle["handle"]>().mockResolvedValue(undefined) });
+    await post(r, delivery({ messages: [msg("wamid.w1", "text", { text: { body: "ciao" } })] }));
+    const generateImage = vi.fn(async () => [{ data: Buffer.from(JPEG), mimeType: "image/jpeg", filename: "a.jpg" }]);
+    const tools = createWabizTools({ service: () => r.service, sender: "leo", locked: true, origin: { channel: "shop", chatId: `${PHONE_ID}:${CUSTOMER}` }, generateImage });
+    const tool = tools.find((t) => t.name === "image_generate")!;
+    expect(tool).toBeTruthy();
+    const out = await tool.execute("t2", { prompt: "una vetrina di panetteria", caption: "Eccola" });
+    expect((out.content[0] as { text: string }).text).toMatch(/^Image sent/);
+    expect(generateImage).toHaveBeenCalledWith({ prompt: "una vetrina di panetteria" });
+    expect(r.graph.sends().at(-1)!.body).toMatchObject({ type: "image", to: CUSTOMER, image: { caption: "Eccola" } });
+    // no origin, no tool
+    expect(createWabizTools({ service: () => r.service, sender: "leo", locked: true, generateImage }).some((t) => t.name === "image_generate")).toBe(false);
+  });
+});

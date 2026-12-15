@@ -560,6 +560,23 @@ export interface Pipeline {
  */
 export type VoiceReplyMode = "off" | "voice" | "always";
 
+/** An agent's speaking voice: a gender (each provider's male / female voice) or a provider's own voice name. */
+export interface AgentVoice {
+  gender?: "male" | "female";
+  /** A voice of the provider in use: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id), Edge (it-IT-DiegoNeural…). */
+  name?: string;
+}
+
+/** What is wrong with an agent's voice (undefined: fine). */
+export function agentVoiceProblem(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "object" || Array.isArray(v)) return "voice: { gender?: male | female, name? }";
+  const o = v as Record<string, unknown>;
+  if (o.gender !== undefined && o.gender !== "male" && o.gender !== "female") return "voice.gender: male or female";
+  if (o.name !== undefined && (typeof o.name !== "string" || !/^[A-Za-z0-9_-]{2,64}$/.test(o.name))) return "voice.name: a provider's voice name (letters, digits, - and _)";
+  return undefined;
+}
+
 /**
  * Learning from conversations (opt-in per agent): every `everyMessages` new messages in the agent's
  * chats, or after `idleMinutes` of quiet, the agent reviews them (with its own model) and updates its
@@ -663,6 +680,13 @@ export interface AgentConfig {
   connectorTools?: import("./connectors.js").AgentConnectorTools;
   /** Voice replies in chats (Telegram); default "off". The agent can change it (set_voice_replies). */
   voiceReplies?: VoiceReplyMode;
+  /** Its voice when it speaks (voice replies): male / female or a provider's voice name. */
+  voice?: AgentVoice;
+  /**
+   * Its image model, "gateway:provider/model" (e.g. "codex-cli:gpt-image": the ChatGPT subscription):
+   * image_generate / image_edit use it when they are not given one. Default: Settings → Media.
+   */
+  imageModel?: string;
   /** Learning from its conversations (memory, own skills); off by default. The agent can change it (set_learning). */
   learning?: AgentLearningSettings;
   /** A purpose it pursues on its own initiative (reflection, intentions, self-portrait); off by default. */

@@ -796,6 +796,12 @@ export const AgentTalksToSchema = z.object({
   acceptFrom: z.enum(["anyone", "lines"]).optional().openapi({ description: "lines: refuse senders outside its own lines (default anyone)" }),
 }).strict().openapi("AgentTalksTo");
 
+/** An agent's voice: a gender (each provider's male / female voice) or a provider's voice name. */
+export const AgentVoiceSchema = z.object({
+  gender: z.enum(["male", "female"]).optional(),
+  name: z.string().regex(/^[A-Za-z0-9_-]{2,64}$/).optional(),
+}).strict();
+
 export const AddAgentSchema = z.object({
   name: z.string().min(1).refine((n) => !n.trim().startsWith("$"), { message: 'Agent names starting with "$" are reserved' }),
   role: z.string().optional(),
@@ -840,6 +846,8 @@ export const AddAgentSchema = z.object({
   /** send_notification messages per minute (default 5). */
   notifyRateLimit: z.number().int().min(1).max(60).optional(),
   voiceReplies: z.enum(["off", "voice", "always"]).optional(),
+  voice: AgentVoiceSchema.optional(),
+  imageModel: z.string().max(200).optional(),
   learning: z.object({
     enabled: z.boolean().optional(),
     everyMessages: z.number().int().min(5).optional(),
@@ -875,8 +883,12 @@ export const UpdateAgentSchema = z.object({
   progressiveTools: z.enum(["auto", "always", "never"]).nullable().optional(),
   /** Which tools of each granted connector it gets ("*" or a missing key = all, a list = only those); null clears it (all tools). */
   connectorTools: AgentConnectorToolsSchema.nullable().optional(),
-  /** Voice replies on Telegram: off (default), voice, always. */
+  /** Voice replies on Telegram / WhatsApp: off (default), voice, always. */
   voiceReplies: z.enum(["off", "voice", "always"]).optional(),
+  /** Its voice when it speaks: male / female or a provider's voice name; null clears it. */
+  voice: AgentVoiceSchema.nullable().optional(),
+  /** Its image model ("gateway:provider/model", e.g. "codex-cli:gpt-image"); null or "" clears it (Settings → Media). */
+  imageModel: z.string().max(200).nullable().optional(),
   /** Learning from its conversations (memory, own skills); off by default. */
   learning: z.object({
     enabled: z.boolean().optional(),

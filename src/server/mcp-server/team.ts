@@ -92,6 +92,12 @@ const agentFields = {
   maxTurns: z.number().int().positive().max(1000).optional().describe("Most steps per run"),
   notifyChannels: notifyChannelsParam.optional().describe(NOTIFY_CHANNELS_HELP),
   notifyRateLimit: z.number().int().min(1).max(60).optional().describe("send_notification messages per minute (default 5)"),
+  voiceReplies: z.enum(["off", "voice", "always"]).optional().describe("Voice replies in Telegram / WhatsApp chats: off, voice (answer a voice message with one), always"),
+  voice: z.object({
+    gender: z.enum(["male", "female"]).optional().describe("Each provider's male or female voice"),
+    name: z.string().regex(/^[A-Za-z0-9_-]{2,64}$/).optional().describe("A provider's own voice: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id), Edge (it-IT-DiegoNeural…)"),
+  }).optional().describe("Its voice when it speaks (voice replies)"),
+  imageModel: z.string().max(200).optional().describe("Its image model, 'gateway:provider/model' (e.g. 'codex-cli:gpt-image': the ChatGPT subscription; '' for Settings → Media): image_generate uses it, also on WhatsApp chats answered by its endpoint"),
   browserEgress: z.string().regex(/^[A-Za-z0-9_-]*$/, "the name of an egress proxy").optional()
     .describe("Where its browser goes out to the internet: the name of a proxy in the settings' egress proxies (polpo_config_get); '' for direct"),
   browserHeaded: z.boolean().optional()
@@ -315,7 +321,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
     const before = await loadAgent(deps, name);
     if (!before.ok) return before.status === 404 ? fail(`There is no agent "${name}". Find the name with polpo_agents_list.`) : apiError(before, `Reading agent ${name}`);
     const body = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one field (role, model, systemPrompt, allowedTools, connector_tools, notifyChannels, notifyRateLimit, skills, identity, reportsTo, talksTo, maxTurns, browserEgress, browserHeaded, defaultComputer, engine, engineProfile, output_storage).");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one field (role, model, systemPrompt, allowedTools, connector_tools, notifyChannels, notifyRateLimit, skills, identity, reportsTo, talksTo, maxTurns, voiceReplies, voice, imageModel, browserEgress, browserHeaded, defaultComputer, engine, engineProfile, output_storage).");
     const egress = await unknownEgress(deps, patch.browserEgress as string | undefined);
     if (egress) return fail(egress);
     const r = await apiSend(deps, "PATCH", `/agents/${enc(name)}`, { ...body, ...flags });

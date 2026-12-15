@@ -19469,6 +19469,27 @@
                       "always"
                     ]
                   },
+                  "voice": {
+                    "type": "object",
+                    "properties": {
+                      "gender": {
+                        "type": "string",
+                        "enum": [
+                          "male",
+                          "female"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{2,64}$"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "imageModel": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
                   "learning": {
                     "type": "object",
                     "properties": {
@@ -19915,6 +19936,29 @@
                       "voice",
                       "always"
                     ]
+                  },
+                  "voice": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "gender": {
+                        "type": "string",
+                        "enum": [
+                          "male",
+                          "female"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{2,64}$"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "imageModel": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 200
                   },
                   "learning": {
                     "type": "object",

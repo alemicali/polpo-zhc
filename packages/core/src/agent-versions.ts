@@ -63,6 +63,8 @@ export const AGENT_FIELD_CLASSIFICATION: Record<keyof Required<AgentConfig>, Age
   compaction: "versioned",
   // behaviour settings
   voiceReplies: "versioned",
+  voice: "versioned",
+  imageModel: "versioned",
   learning: "versioned",
   drive: "versioned",
   // where it runs

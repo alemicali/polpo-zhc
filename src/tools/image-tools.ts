@@ -58,6 +58,8 @@ export interface ImageToolsContext {
    * the server process, where it is used directly.
    */
   media?: MediaAccess;
+  /** The agent's own image model (agent.imageModel): used when a call names none. */
+  defaultModel?: string;
 }
 
 const VOLUME_PATH = /^\/volumes\/([^/]+)\/(.+)$/;
@@ -230,7 +232,7 @@ function createGenerateTool(cwd: string, sandbox: string[], fs: FileSystem, ctx:
           assertPathAllowed(f, sandbox, "image_generate");
           refs.push(await workspaceImage(fs, f, ctx));
         }
-        const m = modelParam(params.model);
+        const m = modelParam(params.model ?? ctx.defaultModel);
         const result = await service.generateImage({
           prompt: params.prompt, ...(params.size ? { size: params.size } : {}), ...(params.n ? { n: params.n } : {}),
           ...(params.seed !== undefined ? { seed: params.seed } : {}), ...(m.model ? { model: m.model } : {}), ...(refs.length ? { referenceImages: refs } : {}),
@@ -271,7 +273,7 @@ function createEditTool(cwd: string, sandbox: string[], fs: FileSystem, ctx: Ima
         const read = async (p: string) => { const f = resolve(cwd, p); assertPathAllowed(f, sandbox, "image_edit"); return workspaceImage(fs, f, ctx); };
         const sources = await Promise.all((Array.isArray(params.image) ? params.image : [params.image]).map(read));
         const mask = params.mask ? await read(params.mask) : undefined;
-        const m = modelParam(params.model);
+        const m = modelParam(params.model ?? ctx.defaultModel);
         const result = await service.editImage({
           image: sources.length === 1 ? sources[0] : sources, prompt: params.prompt, ...(mask ? { mask } : {}),
           ...(params.size ? { size: params.size } : {}), ...(params.n ? { n: params.n } : {}), ...(m.model ? { model: m.model } : {}),

@@ -1155,6 +1155,7 @@ export async function buildAgentToolset(o: {
     browserNetwork = createBrowserNetworkGuard({ sandbox: ctx?.sandbox, session: agentConfig.name, onDenied: ctx?.onNetworkDenied });
     allTools = await createAllTools({
       cwd,
+      ...(agentConfig.imageModel ? { imageModel: agentConfig.imageModel } : {}),
       allowedTools: agentConfig.allowedTools,
       allowedPaths: effectiveAllowedPaths,
       browserSession: agentConfig.name,
