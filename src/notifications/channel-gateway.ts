@@ -479,7 +479,7 @@ export class ChannelGateway {
       : this.orchestrator.getConfig()?.settings?.voiceReplies ?? "off";
     if (mode === "off" || (mode === "voice" && !msg.voice)) return reply;
     const vault = agent ? resolveAgentVault(await loadAgentVaultEntries(this.orchestrator.getVaultStore(), agent)) : undefined;
-    const speech = await synthesizeSpeech(speakableText(out.text), vault).catch((err: unknown) => {
+    const speech = await synthesizeSpeech(speakableText(out.text), vault, undefined, progressLanguage(out.text)).catch((err: unknown) => {
       this.log("warn", `voice reply failed, sending text: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     });
