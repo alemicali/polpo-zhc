@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-wabiz-groups",
+    date: "2026-12-15",
+    kind: "new",
+    title: "WhatsApp: gruppi della tua attività",
+    summary: "Crei gruppi WhatsApp dal tuo numero aziendale, ci inviti i clienti con un link e l'agente risponde nel gruppo. Ogni messaggio mostra chi l'ha scritto.",
+    body: [
+      "- Nuova scheda «Groups»: crei un gruppo, copi o rinnovi il link d'invito, approvi le richieste di ingresso, togli i partecipanti.",
+      "- Ogni gruppo è una conversazione: vedi chi ha scritto cosa e l'agente risponde a tutto il gruppo (si può spegnere).",
+      "- Disponibile solo per gli account aziendali ufficiali (spunta verde), fino a 8 partecipanti: è una regola di Meta.",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-15-wabiz-flows",
     date: "2026-12-15",
     kind: "new",

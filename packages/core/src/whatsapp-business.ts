@@ -111,6 +111,11 @@ export interface WaBusinessSettings {
    * answers: INIT opens the first screen, data_exchange completes the flow with the data.
    */
   flowEndpoints?: Record<string, string>;
+  /** WhatsApp groups the business created (Groups API, Official Business Accounts). */
+  groups?: {
+    /** The gateway agent answers messages written in the groups (default true). */
+    agentReplies?: boolean;
+  };
 }
 
 export interface ResolvedWaBusinessSettings {
@@ -131,6 +136,7 @@ export interface ResolvedWaBusinessSettings {
   appId?: string;
   sharedRoutes: Record<string, string>;
   flowEndpoints: Record<string, string>;
+  groups: { agentReplies: boolean };
 }
 
 export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): ResolvedWaBusinessSettings {
@@ -155,6 +161,7 @@ export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): Re
     ...(b?.appId ? { appId: String(b.appId) } : {}),
     sharedRoutes: { ...(b?.sharedApp?.routes ?? {}) },
     flowEndpoints: { ...(b?.flowEndpoints ?? {}) },
+    groups: { agentReplies: b?.groups?.agentReplies !== false },
   };
 }
 
@@ -375,6 +382,17 @@ export interface WaBizTemplateInput {
 
 // ── Store ────────────────────────────────────────────────────────────
 
+/** A business-created WhatsApp group, as the conversation keeps it. */
+export interface WaBizGroupInfo {
+  subject?: string;
+  description?: string;
+  /** https://chat.whatsapp.com/… (people join only through it). */
+  inviteLink?: string;
+  joinApprovalMode?: "approval_required" | "auto_approve";
+  suspended?: boolean;
+  deleted?: boolean;
+}
+
 export interface WaBizContact {
   channel: string;
   /** wa_id (phone number, digits) or a business-scoped user id. */
@@ -390,6 +408,8 @@ export interface WaBizContact {
    * there, so the person stays one conversation whichever id Meta sends.
    */
   aliasOf?: string;
+  /** A WhatsApp group the business created (Groups API): the conversation is the group's. */
+  group?: WaBizGroupInfo;
   name?: string;
   /** The last message the contact wrote (opens the 24-hour window). */
   lastInboundAt?: string;
@@ -454,6 +474,8 @@ export interface WaBizMessage {
   /** Who sent it (an agent's name, "polpo", "notification", "operator"). */
   sentBy?: string;
   template?: { name: string; language: string; category?: string };
+  /** In a group: who wrote it (phone number or BSUID, and their name). */
+  participant?: { id: string; name?: string };
   /** The text's length (inbound bodies are not kept in the event log; here only for the conversation). */
   bodyLength?: number;
   /** The text (inbound and outbound), kept for the conversation within retentionDays. */

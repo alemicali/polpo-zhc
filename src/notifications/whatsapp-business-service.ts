@@ -56,7 +56,7 @@ import { CappedWebhookEventLog, type WebhookEventBase, type WebhookEventOutcome,
 import type { Notification } from "./types.js";
 import {
   WA_ERROR_OUTSIDE_WINDOW, WaGraphClient, WaGraphError, automationProblem, qrMessageProblem, usernameProblem,
-  type WaFlow, type WaFlowValidationError,
+  type WaFlow, type WaFlowValidationError, type WaGroup, type WaGroupJoinRequest,
   type WaAnalyticsKind, type WaBusinessProfile, type WaBusinessUsername, type WaConversationalAutomation, type WaQrCode, type WaPhoneInfo, type WaTemplate, type WaTemplateDefinition, type WaBusinessNotifier,
 } from "./channels/whatsapp-business.js";
 import { WaPayloadError, outboundPayload, outboundSummary, templateComponents, templatePreview, templateStatusProblem } from "./channels/whatsapp-business-messages.js";
@@ -80,6 +80,7 @@ export const WABIZ_ACCOUNT_FIELDS = [
   "account_update", "account_alerts", "account_review_update", "business_capability_update", "phone_number_name_update",
   "phone_number_quality_update", "message_template_status_update", "message_template_quality_update", "message_template_components_update",
   "template_category_update", "security", "business_username_updates", "flows",
+  "group_lifecycle_update", "group_participants_update", "group_settings_update", "group_status_update",
 ] as const;
 
 /** The public path Meta calls (under the API). */
@@ -538,6 +539,103 @@ export class WaBusinessService implements WaBusinessNotifier {
     }
   }
 
+  // ── Groups ──────────────────────────────────────────────────────────
+
+  private async groupContact(name: string, id: string): Promise<WaBizContact> {
+    const store = this.o.store();
+    const c = (await store.getContact(name, id)) ?? { ...newContact(name, id, this.iso()), group: {} };
+    c.group = { ...(c.group ?? {}) };
+    return c;
+  }
+
+  /** The groups the number created (Meta's list), with what the conversations know (invite link). */
+  async groups(name: string): Promise<Array<WaGroup & { inviteLink?: string; deleted?: boolean }>> {
+    this.need(name);
+    const list = await this.graph(name).groups();
+    const store = this.o.store();
+    return Promise.all(list.map(async (g) => {
+      const local = (await store.getContact(name, g.id))?.group;
+      return { ...g, ...(local?.inviteLink ? { inviteLink: local.inviteLink } : {}), ...(local?.deleted ? { deleted: true } : {}) };
+    }));
+  }
+
+  async group(name: string, id: string): Promise<WaGroup & { inviteLink?: string; joinRequests?: WaGroupJoinRequest[] }> {
+    this.need(name);
+    const g = this.graph(name);
+    const [info, link] = await Promise.all([g.group(id), g.groupInviteLink(id).catch(() => undefined)]);
+    const joinRequests = info.joinApprovalMode === "approval_required" ? await g.groupJoinRequests(id).catch(() => []) : undefined;
+    const c = await this.groupContact(name, id);
+    c.group = { ...c.group, ...(info.subject ? { subject: info.subject } : {}), ...(info.description !== undefined ? { description: info.description } : {}), ...(link ? { inviteLink: link } : {}), ...(info.suspended !== undefined ? { suspended: info.suspended } : {}) };
+    if (info.subject) c.name = info.subject;
+    c.updatedAt = this.iso();
+    await this.o.store().saveContact(c);
+    return { ...info, ...(link ? { inviteLink: link } : {}), ...(joinRequests ? { joinRequests } : {}) };
+  }
+
+  /** Create a group: Meta confirms it (id, invite link) by webhook; people join only by the link. */
+  async createGroup(name: string, o: { subject: string; description?: string; joinApprovalMode?: "approval_required" | "auto_approve" }): Promise<{ id?: string; requestId?: string; inviteLink?: string }> {
+    this.need(name);
+    const subject = o.subject?.trim();
+    if (!subject || subject.length > 128) throw new WaBizPolicyError("subject: 1–128 characters", "INVALID");
+    if (o.description && o.description.length > 2048) throw new WaBizPolicyError("description: at most 2048 characters", "INVALID");
+    const r = await this.graph(name).createGroup({ subject, ...(o.description ? { description: o.description } : {}), ...(o.joinApprovalMode ? { joinApprovalMode: o.joinApprovalMode } : {}) });
+    const id = String(r.id ?? r.group_id ?? "");
+    const inviteLink = typeof r.invite_link === "string" ? r.invite_link : undefined;
+    if (id) {
+      const c = await this.groupContact(name, id);
+      c.name = subject;
+      c.group = { ...c.group, subject, ...(o.description ? { description: o.description } : {}), ...(inviteLink ? { inviteLink } : {}), ...(o.joinApprovalMode ? { joinApprovalMode: o.joinApprovalMode } : {}) };
+      await this.o.store().saveContact(c);
+    }
+    return { ...(id ? { id } : {}), ...(r.request_id ? { requestId: String(r.request_id) } : {}), ...(inviteLink ? { inviteLink } : {}) };
+  }
+
+  async updateGroup(name: string, id: string, o: { subject?: string; description?: string }): Promise<void> {
+    this.need(name);
+    if (o.subject !== undefined && (!o.subject.trim() || o.subject.trim().length > 128)) throw new WaBizPolicyError("subject: 1–128 characters", "INVALID");
+    if (o.description !== undefined && o.description.length > 2048) throw new WaBizPolicyError("description: at most 2048 characters", "INVALID");
+    await this.graph(name).updateGroup(id, { ...(o.subject ? { subject: o.subject.trim() } : {}), ...(o.description !== undefined ? { description: o.description } : {}) });
+  }
+
+  /** Delete the group: every participant (the business too) is removed. */
+  async deleteGroup(name: string, id: string): Promise<void> {
+    this.need(name);
+    await this.graph(name).deleteGroup(id);
+    const c = await this.o.store().getContact(name, id);
+    if (c?.group) { c.group = { ...c.group, deleted: true }; c.updatedAt = this.iso(); await this.o.store().saveContact(c); }
+  }
+
+  /** The invite link (reset: a new one, the old ones stop working). */
+  async groupInviteLink(name: string, id: string, reset = false): Promise<string | undefined> {
+    this.need(name);
+    const link = await this.graph(name).groupInviteLink(id, reset);
+    if (link) { const c = await this.groupContact(name, id); c.group = { ...c.group, inviteLink: link }; c.updatedAt = this.iso(); await this.o.store().saveContact(c); }
+    return link;
+  }
+
+  async removeGroupParticipants(name: string, id: string, users: string[]): Promise<{ removed: string[]; failed: string[] }> {
+    this.need(name);
+    if (!users.length || users.length > 8) throw new WaBizPolicyError("participants: 1–8 at a time", "INVALID");
+    return this.graph(name).removeGroupParticipants(id, users);
+  }
+
+  async groupJoinRequests(name: string, id: string): Promise<WaGroupJoinRequest[]> {
+    this.need(name);
+    return this.graph(name).groupJoinRequests(id);
+  }
+
+  async answerGroupJoinRequests(name: string, id: string, requestIds: string[], approve: boolean): Promise<{ done: string[]; failed: string[] }> {
+    this.need(name);
+    if (!requestIds.length) throw new WaBizPolicyError("Say which join requests", "INVALID");
+    return this.graph(name).answerGroupJoinRequests(id, requestIds, approve);
+  }
+
+  async pinGroupMessage(name: string, id: string, messageId: string, pin: boolean, days?: number): Promise<{ id: string }> {
+    this.need(name);
+    if (pin && days !== undefined && (!Number.isInteger(days) || days < 1 || days > 30)) throw new WaBizPolicyError("days: 1–30", "INVALID");
+    return { id: await this.graph(name).pinGroupMessage(id, messageId, pin, days) };
+  }
+
   // ── Flows ───────────────────────────────────────────────────────────
 
   private flowKeyService(name: string): string { return `whatsapp-business:${name}:flowPrivateKey`; }
@@ -837,10 +935,16 @@ export class WaBusinessService implements WaBusinessNotifier {
             if (payment) replies.push(this.inChatOrder(`${item.channel}:${payment.waId}`, () => this.routeInbound(item.channel, payment.waId, payment.id, payment.text, [], undefined)));
           } else await this.applyStatus(item.channel, s);
         }
+        if (String(change?.field ?? "").startsWith("group_")) { await this.applyGroupUpdate(item.channel, v); continue; }
         const contacts: any[] = Array.isArray(v.contacts) ? v.contacts : [];
         for (const m of Array.isArray(v.messages) ? v.messages : []) {
           const wamid = String(m?.id ?? "");
           if (!wamid) continue;
+          if (typeof m.group_id === "string" && m.group_id) {
+            const r = await this.groupInbound(item.channel, m, contacts);
+            if (r) replies.push(r);
+            continue;
+          }
           const c = contacts.find((x) => x?.wa_id === m.from || x?.user_id === m.from || x?.user_id === m.from_user_id) ?? contacts[0];
           // a person with a username may come with only their BSUID; with both ids they stay one conversation
           const phoneId = normalizeWaId(String(m.from ?? c?.wa_id ?? ""));
@@ -877,6 +981,77 @@ export class WaBusinessService implements WaBusinessNotifier {
       }
     }
     return replies;
+  }
+
+  /**
+   * A message written in a group the business created: the conversation is the group's (its window
+   * opens for everyone), the message keeps who wrote it, and the agent sees "Name: text".
+   */
+  private async groupInbound(name: string, m: any, contacts: any[]): Promise<Promise<void> | undefined> {
+    const store = this.o.store();
+    const groupId = String(m.group_id);
+    const wamid = String(m.id);
+    const c = contacts.find((x) => x?.user_id === m.from_user_id || x?.wa_id === m.from) ?? contacts[0];
+    const phone = normalizeWaId(String(m.from ?? c?.wa_id ?? ""));
+    const sender = isPhoneWaId(phone) ? phone : String(m.from_user_id ?? c?.user_id ?? "").trim();
+    const senderName = typeof c?.profile?.name === "string" && c.profile.name ? c.profile.name : c?.profile?.username ? `@${c.profile.username}` : sender ? maskPhone(sender) : "someone";
+    const parsed = parseInbound(m);
+    if (parsed.reaction || parsed.edit || parsed.revoke) { await this.applyChange(name, groupId, wamid, parsed); return undefined; }
+    const at = Number.isFinite(Number(m.timestamp)) ? new Date(Number(m.timestamp) * 1000).toISOString() : this.iso();
+    if (!(await store.isProcessed(`in:${name}:${wamid}`))) {
+      const group = (await store.getContact(name, groupId)) ?? { ...newContact(name, groupId, this.iso()), group: {} };
+      group.group = { ...(group.group ?? {}) };
+      if (parsed.type !== "system" && (!group.lastInboundAt || group.lastInboundAt <= at)) { group.lastInboundAt = at; group.lastInboundWamid = wamid; }
+      if (!group.name && group.group.subject) group.name = group.group.subject;
+      group.updatedAt = this.iso();
+      await store.saveContact(group);
+      const media = parsed.media ? await this.downloadInbound(name, groupId, wamid, parsed.media) : undefined;
+      await store.saveMessage({
+        id: wamid, channel: name, waId: groupId, direction: "in", type: parsed.type, text: parsed.text, bodyLength: parsed.text.length,
+        ...(sender ? { participant: { id: sender, name: senderName } } : {}),
+        ...(media ? { media } : {}), ...(parsed.content ? { content: parsed.content } : {}), ...(parsed.context ? { context: parsed.context } : {}),
+        status: "received", statuses: [{ status: "received", at }], createdAt: at, updatedAt: this.iso(),
+      });
+      this.emitStatus(name, wamid, "received", "in", groupId);
+      if (parsed.event) this.announce(name, parsed.event.kind, eventData(parsed.event), { waId: groupId, messageId: wamid });
+      await store.markProcessed(`in:${name}:${wamid}`, this.iso());
+    }
+    if (!parsed.route || !this.settings(name).groups.agentReplies) { await store.markProcessed(`done:${name}:${wamid}`, this.iso()); return undefined; }
+    const routing = `${name}:${wamid}`;
+    if (this.routing.has(routing) || await store.isProcessed(`done:${name}:${wamid}`)) return undefined;
+    this.routing.add(routing);
+    const subject = (await store.getContact(name, groupId))?.group?.subject;
+    return this.inChatOrder(`${name}:${groupId}`, async () => {
+      const attachments = await this.attachmentsFor(name, wamid);
+      await this.routeInbound(name, groupId, wamid, `${senderName}: ${parsed.text}`, attachments, subject ? `group "${subject}"` : "a WhatsApp group", parsed.media?.voice || parsed.type === "voice");
+    }).finally(() => this.routing.delete(routing));
+  }
+
+  /** group_* webhooks: the group's conversation follows (created with its link, renamed, suspended, deleted). */
+  private async applyGroupUpdate(name: string, v: any): Promise<void> {
+    const store = this.o.store();
+    for (const g of Array.isArray(v?.groups) ? v.groups : [v]) {
+      const id = String(g?.group_id ?? "");
+      if (!id) continue;
+      const failed = Array.isArray(g.errors) && g.errors.length > 0;
+      const type = String(g.type ?? "");
+      const cur = (await store.getContact(name, id)) ?? (type === "group_create" && !failed ? { ...newContact(name, id, this.iso()), group: {} } : undefined);
+      if (!cur) continue;
+      const info = { ...(cur.group ?? {}) };
+      if (!failed || type === "group_settings_update") {
+        if (typeof g.subject === "string" && g.subject) { info.subject = g.subject; cur.name = g.subject; }
+        if (typeof g.description === "string") info.description = g.description;
+        if (typeof g.invite_link === "string" && g.invite_link) info.inviteLink = g.invite_link;
+        if (g.join_approval_mode === "approval_required" || g.join_approval_mode === "auto_approve") info.joinApprovalMode = g.join_approval_mode;
+      }
+      if (type === "group_delete" && !failed) info.deleted = true;
+      if (type === "group_suspend") info.suspended = true;
+      if (type === "group_suspend_cleared") info.suspended = false;
+      cur.group = info;
+      cur.updatedAt = this.iso();
+      await store.saveContact(cur);
+      this.announce(name, "group", { type, groupId: id, ...(failed ? { failed: true } : {}) }, { waId: id });
+    }
   }
 
   private inChatOrder(key: string, run: () => Promise<void>): Promise<void> {
@@ -1533,8 +1708,9 @@ export class WaBusinessService implements WaBusinessNotifier {
 
   /** Where a message to the contact goes: its phone number when known (as `to`), else its BSUID (as `recipient`). */
   private async address(name: string, waId: string): Promise<string> {
-    if (isPhoneWaId(waId)) return waId;
     const c = await this.o.store().getContact(name, waId);
+    if (c?.group) return `group:${waId}`;
+    if (isPhoneWaId(waId)) return waId;
     return c?.phone ?? c?.userId ?? waId;
   }
 
@@ -1917,6 +2093,11 @@ export function mimeFor(filename: string): string {
 /** One line for an account-level webhook. */
 function accountSummary(field: string, v: Record<string, any>): string {
   switch (field) {
+    case "group_lifecycle_update": case "group_participants_update": case "group_settings_update": case "group_status_update": {
+      const g = (Array.isArray(v.groups) ? v.groups[0] : v) ?? {};
+      const err = Array.isArray(g.errors) && g.errors[0] ? ` — failed: ${g.errors[0].message ?? g.errors[0].title ?? g.errors[0].code}` : "";
+      return `group ${g.subject ? `"${g.subject}" ` : ""}${g.group_id ?? ""}: ${String(g.type ?? field).replace(/_/g, " ")}${g.reason ? ` (${g.reason})` : ""}${err}`;
+    }
     case "flows": return `flow ${v.flow_id ?? ""}: ${v.event ?? "update"}${v.old_status || v.new_status ? ` ${v.old_status ?? "?"} → ${v.new_status ?? "?"}` : ""}${v.message ? ` (${v.message})` : ""}`;
     case "phone_number_quality_update": return `${v.display_phone_number ?? "the number"}: ${v.event ?? "quality changed"}${v.current_limit ? `, limit ${v.current_limit}` : ""}`;
     case "phone_number_name_update": return `${v.display_phone_number ?? "the number"}: display name "${v.requested_verified_name ?? ""}" ${v.decision ?? ""}${v.rejection_reason && v.rejection_reason !== "NONE" ? ` (${v.rejection_reason})` : ""}`.trim();

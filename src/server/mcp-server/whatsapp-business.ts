@@ -672,6 +672,75 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     return ok(`${action === "create" ? "Created" : "Updated"}: ${line(q)}`, { channel: p.name, qrCode: q });
   });
 
+  tool("whatsapp-business", "polpo_wabiz_groups", {
+    title: "WhatsApp groups (Groups API)",
+    description: "WhatsApp groups the number creates (Official Business Accounts; up to 8 participants, who join only by the invite link): "
+      + "list, get (subject, participants, invite link, join requests), create (subject, description, join approval), update (subject, description), "
+      + "delete (everyone is removed), invite_link (reset: a new one), remove (participants, ≤ 8: they cannot rejoin by the link), "
+      + "approve / reject (join requests), pin / unpin (a message, 1–30 days). A group is a conversation: send to it with polpo_wabiz_send "
+      + "(to: the group id); its messages show who wrote them. Every change needs confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      action: z.enum(["list", "get", "create", "update", "delete", "invite_link", "remove", "approve", "reject", "pin", "unpin"]).optional().describe("Default list"),
+      groupId: z.string().optional().describe("The group (all but list and create)"),
+      subject: z.string().max(128).optional().describe("create (required), update"),
+      description: z.string().max(2048).optional().describe("create, update"),
+      approval: z.boolean().optional().describe("create: join requests need approval"),
+      reset: z.boolean().optional().describe("invite_link: a new link (the old ones stop working)"),
+      participants: z.array(z.string()).max(8).optional().describe("remove: phone numbers or BSUIDs"),
+      requests: z.array(z.string()).optional().describe("approve, reject: join request ids (see get)"),
+      messageId: z.string().optional().describe("pin, unpin: the message"),
+      days: z.number().int().min(1).max(30).optional().describe("pin: how long (default 7)"),
+      confirm: confirmParam("change the group at Meta (after the person agreed)"),
+    },
+    outputSchema: { channel: z.string(), groups: z.array(looseObject).optional(), group: looseObject.optional(), result: looseObject.optional() },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    const base = `/whatsapp-business/${enc(p.name)}/groups`;
+    const action = a.action ?? "list";
+    if (action === "list") {
+      const r = await apiGet(deps, base);
+      if (!r.ok) return apiError(r, "Listing the groups");
+      const list = ((r.data as { groups?: Array<Record<string, any>> }).groups ?? []);
+      return ok(list.length ? list.map((g) => `${g.id}: ${g.subject ?? "(no subject)"}${g.suspended ? " — suspended" : ""}${g.inviteLink ? ` — ${g.inviteLink}` : ""}`).join("\n") : "No groups yet.", { channel: p.name, groups: list });
+    }
+    if (action !== "create" && !a.groupId) return fail("Say which group (groupId): see action list.");
+    const one = `${base}/${enc(a.groupId ?? "")}`;
+    if (action === "get") {
+      const r = await apiGet(deps, one);
+      if (!r.ok) return apiError(r, "Reading the group");
+      const g = r.data as Record<string, any>;
+      const people = (g.participants ?? []).map((x: any) => x.username ? `@${x.username}` : x.waId ?? x.userId).join(", ");
+      return ok(`${g.id}: ${g.subject ?? ""}${g.description ? `\n${g.description}` : ""}\nParticipants (${g.participantCount ?? (g.participants ?? []).length}): ${people || "none yet"}${g.inviteLink ? `\nInvite link: ${g.inviteLink}` : ""}${g.joinRequests?.length ? `\nJoin requests: ${g.joinRequests.map((j: any) => `${j.id} (${j.username ? `@${j.username}` : j.waId ?? j.userId})`).join(", ")}` : ""}`, { channel: p.name, group: g });
+    }
+    if (action === "create" && !a.subject?.trim()) return fail("A new group needs a subject.");
+    if (action === "remove" && !a.participants?.length) return fail("Say who to remove (participants).");
+    if ((action === "approve" || action === "reject") && !a.requests?.length) return fail("Say which join requests (requests): see action get.");
+    if ((action === "pin" || action === "unpin") && !a.messageId) return fail("Say which message (messageId).");
+    if (action === "invite_link" && !a.reset) {
+      const r = await apiSend(deps, "POST", `${one}/invite-link`, {});
+      if (!r.ok) return apiError(r, "Reading the invite link");
+      return ok(`Invite link: ${(r.data as any).inviteLink ?? "none"}`, { channel: p.name, result: r.data as Record<string, unknown> });
+    }
+    if (a.confirm !== true) return fail(`Tell the person what you will ${action.replace("_", " ")} for the group, then call again with confirm: true.`);
+    const r = action === "create" ? await apiSend(deps, "POST", base, { subject: a.subject, ...(a.description ? { description: a.description } : {}), ...(a.approval !== undefined ? { joinApprovalMode: a.approval ? "approval_required" : "auto_approve" } : {}) })
+      : action === "update" ? await apiSend(deps, "PATCH", one, { ...(a.subject ? { subject: a.subject } : {}), ...(a.description !== undefined ? { description: a.description } : {}) })
+        : action === "delete" ? await apiSend(deps, "DELETE", one)
+          : action === "invite_link" ? await apiSend(deps, "POST", `${one}/invite-link`, { reset: true })
+            : action === "remove" ? await apiSend(deps, "DELETE", `${one}/participants`, { participants: a.participants })
+              : action === "approve" || action === "reject" ? await apiSend(deps, "POST", `${one}/join-requests`, { requests: a.requests, approve: action === "approve" })
+                : await apiSend(deps, "POST", `${one}/pin`, { messageId: a.messageId, pin: action === "pin", ...(a.days ? { days: a.days } : {}) });
+    if (!r.ok) return apiError(r, `${action} group`);
+    const d = r.data as Record<string, any>;
+    const said = action === "create" ? `Group requested${d.id ? `: ${d.id}` : ""}${d.inviteLink ? ` — invite link ${d.inviteLink}` : " — Meta confirms it (with its invite link) in a moment"}.`
+      : action === "invite_link" ? `New invite link: ${d.inviteLink}` : action === "remove" ? `Removed: ${(d.removed ?? []).join(", ") || "nobody"}${d.failed?.length ? `; failed: ${d.failed.join(", ")}` : ""}.`
+        : action === "approve" || action === "reject" ? `${action === "approve" ? "Approved" : "Rejected"}: ${(d.done ?? []).join(", ") || "none"}${d.failed?.length ? `; failed: ${d.failed.join(", ")}` : ""}.`
+          : `Group ${a.groupId}: ${action === "update" ? "updated" : action === "delete" ? "deleted" : `message ${action}ned`}.`;
+    return ok(said, { channel: p.name, result: d });
+  });
+
   tool("whatsapp-business", "polpo_wabiz_flows", {
     title: "WhatsApp Flows (forms inside WhatsApp)",
     description: "Manage the account's WhatsApp Flows — multi-screen forms people fill in inside WhatsApp (bookings, sign-ups, surveys): "

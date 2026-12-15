@@ -539,6 +539,72 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
     responses: { 200: json(anyData, "Deleted"), ...errors },
   }), async (c) => run(c, async (s) => { await s.deleteUsername(c.req.valid("param").name); return { deleted: true }; }));
 
+  const groupParams = z.object({ name: nameParam, groupId: z.string().min(1).max(200).describe("The group's id") });
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/groups", tags, summary: "WhatsApp groups the number created (Groups API)",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The groups"), ...errors },
+  }), async (c) => run(c, async (s) => ({ groups: await s.groups(c.req.valid("param").name) })));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/groups", tags, summary: "Create a group (people join by its invite link)",
+    description: "Official Business Accounts only; up to 8 participants. Meta confirms it (id, invite link) by the group_lifecycle_update webhook.",
+    request: {
+      params: z.object({ name: nameParam }),
+      body: { content: { "application/json": { schema: z.object({ subject: z.string().min(1).max(128), description: z.string().max(2048).optional(), joinApprovalMode: z.enum(["approval_required", "auto_approve"]).optional() }) } } },
+    },
+    responses: { 200: json(anyData, "The group's id or Meta's request id"), ...errors },
+  }), async (c) => run(c, (s) => s.createGroup(c.req.valid("param").name, c.req.valid("json"))));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/groups/{groupId}", tags, summary: "A group: subject, participants, invite link, join requests",
+    request: { params: groupParams },
+    responses: { 200: json(anyData, "The group"), ...errors },
+  }), async (c) => run(c, (s) => { const p = c.req.valid("param"); return s.group(p.name, p.groupId); }));
+
+  app.openapi(createRoute({
+    method: "patch", path: "/{name}/groups/{groupId}", tags, summary: "Change a group's subject or description",
+    request: { params: groupParams, body: { content: { "application/json": { schema: z.object({ subject: z.string().min(1).max(128).optional(), description: z.string().max(2048).optional() }) } } } },
+    responses: { 200: json(anyData, "Updated"), ...errors },
+  }), async (c) => run(c, async (s) => { const p = c.req.valid("param"); await s.updateGroup(p.name, p.groupId, c.req.valid("json")); return { updated: true }; }));
+
+  app.openapi(createRoute({
+    method: "delete", path: "/{name}/groups/{groupId}", tags, summary: "Delete a group (everyone is removed)",
+    request: { params: groupParams },
+    responses: { 200: json(anyData, "Deleted"), ...errors },
+  }), async (c) => run(c, async (s) => { const p = c.req.valid("param"); await s.deleteGroup(p.name, p.groupId); return { deleted: true }; }));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/groups/{groupId}/invite-link", tags, summary: "Get the invite link, or reset it (the old ones stop working)",
+    request: { params: groupParams, body: { content: { "application/json": { schema: z.object({ reset: z.boolean().optional() }) } } } },
+    responses: { 200: json(anyData, "The invite link"), ...errors },
+  }), async (c) => run(c, async (s) => { const p = c.req.valid("param"); return { inviteLink: await s.groupInviteLink(p.name, p.groupId, c.req.valid("json").reset === true) }; }));
+
+  app.openapi(createRoute({
+    method: "delete", path: "/{name}/groups/{groupId}/participants", tags, summary: "Remove participants (they cannot join again by the link)",
+    request: { params: groupParams, body: { content: { "application/json": { schema: z.object({ participants: z.array(z.string().min(1)).min(1).max(8) }) } } } },
+    responses: { 200: json(anyData, "Removed and failed"), ...errors },
+  }), async (c) => run(c, (s) => { const p = c.req.valid("param"); return s.removeGroupParticipants(p.name, p.groupId, c.req.valid("json").participants); }));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/groups/{groupId}/join-requests", tags, summary: "Pending join requests (groups with approval)",
+    request: { params: groupParams },
+    responses: { 200: json(anyData, "The join requests"), ...errors },
+  }), async (c) => run(c, async (s) => { const p = c.req.valid("param"); return { joinRequests: await s.groupJoinRequests(p.name, p.groupId) }; }));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/groups/{groupId}/join-requests", tags, summary: "Approve or reject join requests",
+    request: { params: groupParams, body: { content: { "application/json": { schema: z.object({ requests: z.array(z.string().min(1)).min(1), approve: z.boolean() }) } } } },
+    responses: { 200: json(anyData, "Done and failed"), ...errors },
+  }), async (c) => run(c, (s) => { const p = c.req.valid("param"); const b = c.req.valid("json"); return s.answerGroupJoinRequests(p.name, p.groupId, b.requests, b.approve); }));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/groups/{groupId}/pin", tags, summary: "Pin (1–30 days) or unpin a message in the group",
+    request: { params: groupParams, body: { content: { "application/json": { schema: z.object({ messageId: z.string().min(1), pin: z.boolean(), days: z.number().int().min(1).max(30).optional() }) } } } },
+    responses: { 200: json(anyData, "Sent"), ...errors },
+  }), async (c) => run(c, (s) => { const p = c.req.valid("param"); const b = c.req.valid("json"); return s.pinGroupMessage(p.name, p.groupId, b.messageId, b.pin, b.days); }));
+
   const flowParams = z.object({ name: nameParam, flowId: z.string().regex(/^\d{5,30}$/).describe("The flow's id") });
   const flowCategories = z.array(z.enum(["SIGN_UP", "SIGN_IN", "APPOINTMENT_BOOKING", "LEAD_GENERATION", "CONTACT_US", "CUSTOMER_SUPPORT", "SURVEY", "OTHER"])).min(1);
 

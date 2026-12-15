@@ -413,6 +413,8 @@ export type {
   WaBusinessUsername,
   WaBusinessFlow,
   WaBusinessFlowEncryption,
+  WaBusinessGroup,
+  WaBusinessGroupJoinRequest,
   WaFlowCategory,
   WaFlowValidationError,
   WaBusinessBlockResult,

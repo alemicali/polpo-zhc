@@ -426,9 +426,10 @@ export function WaMessageBubble({ channel, m, all, onReply, onReact, onMarkRead 
       <div className={cn("group max-w-[85%] space-y-1 rounded-lg border px-3 py-2",
         out ? "border-primary/20 bg-primary/5" : "border-border/60 bg-muted/30",
         m.status === "failed" && "border-destructive/40")}>
-        {(m.context?.forwarded || m.edited || m.revoked || m.referral || m.context?.referredProduct || (out && m.sentBy)) && (
+        {(m.context?.forwarded || m.edited || m.revoked || m.referral || m.context?.referredProduct || (out && m.sentBy) || (!out && m.participant)) && (
           <div className="flex flex-wrap items-center gap-1.5 text-micro text-muted-foreground">
             {out && m.sentBy && <span>{m.sentBy}</span>}
+            {!out && m.participant && <span className="font-medium text-foreground" data-testid="wabiz-participant">{m.participant.name ?? m.participant.id}</span>}
             {m.context?.forwarded && <span className="inline-flex items-center gap-0.5" data-testid="wabiz-forwarded"><Forward className="h-3 w-3" />{m.context.frequentlyForwarded ? "Forwarded many times" : "Forwarded"}</span>}
             {m.edited && <span className="inline-flex items-center gap-0.5" data-testid="wabiz-edited"><Pencil className="h-3 w-3" />Edited</span>}
             {m.revoked && <span className="inline-flex items-center gap-0.5" data-testid="wabiz-revoked"><Trash2 className="h-3 w-3" />Deleted by the contact</span>}

@@ -758,7 +758,7 @@ describe("MCP: the whatsapp-business toolset end to end", () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["polpo_wabiz_send_media", "polpo_wabiz_send_interactive", "polpo_wabiz_send_flow", "polpo_wabiz_send_products",
       "polpo_wabiz_send_order", "polpo_wabiz_react", "polpo_wabiz_template_manage", "polpo_wabiz_profile", "polpo_wabiz_block", "polpo_wabiz_analytics", "polpo_wabiz_phone", "polpo_wabiz_show",
-      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows"]));
+      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows", "polpo_wabiz_groups"]));
     const unconfirmed = await client.callTool({ name: "polpo_wabiz_send_interactive", arguments: { to: CUSTOMER, message: { type: "location_request", body: "Dove sei?" } } });
     expect(unconfirmed.isError).toBe(true);
     expect(textOf(unconfirmed)).toContain("confirm: true");
@@ -902,5 +902,73 @@ describe("usernames and BSUIDs: one person, one conversation", () => {
     await post(r, delivery({ field: "business_username_updates", value: { display_phone_number: "39021234", username: "pizzeria_mario", status: "approved" } }));
     expect(r.service.accountEvents("shop")[0]).toMatchObject({ field: "business_username_updates", summary: "username @pizzeria_mario approved" });
     await expect(r.service.setUsername("shop", "Pizzeria Mario")).rejects.toThrow(/3–35/);
+  });
+});
+
+// ── Groups ──────────────────────────────────────────────────────────
+
+describe("WhatsApp groups: the group is the conversation", () => {
+  const GROUP = "120363025555555555";
+  const groupMsg = (id: string, text: string, from = CUSTOMER, name = "Mario") => delivery({ value: {
+    messaging_product: "whatsapp", metadata: { display_phone_number: "39021234", phone_number_id: PHONE_ID },
+    contacts: [{ profile: { name }, wa_id: from, user_id: `IT.${from}` }],
+    messages: [{ from, from_user_id: `IT.${from}`, group_id: GROUP, id, timestamp: ts, type: "text", text: { body: text } }],
+  } });
+
+  it("keeps a group's messages in the group's conversation, with who wrote them; the agent answers the group", async () => {
+    const r = await rig();
+    await post(r, delivery({ field: "group_lifecycle_update", value: {
+      messaging_product: "whatsapp", metadata: { display_phone_number: "39021234", phone_number_id: PHONE_ID },
+      groups: [{ timestamp: ts, group_id: GROUP, type: "group_create", subject: "Clienti VIP", invite_link: "https://chat.whatsapp.com/AbC", join_approval_mode: "auto_approve", request_id: "rq1" }],
+    } }));
+    expect((await r.store.getContact("shop", GROUP))).toMatchObject({ name: "Clienti VIP", group: { subject: "Clienti VIP", inviteLink: "https://chat.whatsapp.com/AbC" } });
+    expect(r.service.accountEvents("shop")[0]).toMatchObject({ field: "group_lifecycle_update", summary: expect.stringContaining("group create") });
+
+    const handle = vi.fn<WaBizGatewayHandle["handle"]>().mockResolvedValue({ text: "Benvenuti!" });
+    r.service.setGateway("shop", { handle });
+    await post(r, groupMsg("wamid.g1", "ciao a tutti"));
+    const m = await r.store.getMessage("wamid.g1");
+    expect(m).toMatchObject({ waId: GROUP, participant: { id: CUSTOMER, name: "Mario" }, text: "ciao a tutti" });
+    expect(await r.store.getContact("shop", CUSTOMER)).toBeUndefined();
+    expect(handle).toHaveBeenCalledWith(expect.objectContaining({ waId: GROUP, text: "Mario: ciao a tutti", name: 'group "Clienti VIP"' }));
+    const reply = r.graph.sends().filter((x) => x.body?.type === "text").at(-1)!;
+    expect(reply.body).toMatchObject({ recipient_type: "group", to: GROUP, text: { body: "Benvenuti!" } });
+  });
+
+  it("does not hand group messages to the agent when groups.agentReplies is off", async () => {
+    const r = await rig({ config: { business: { groups: { agentReplies: false } } } as any });
+    const handle = vi.fn<WaBizGatewayHandle["handle"]>().mockResolvedValue(undefined);
+    r.service.setGateway("shop", { handle });
+    await post(r, groupMsg("wamid.g2", "c'è qualcuno?"));
+    expect(await r.store.getMessage("wamid.g2")).toMatchObject({ waId: GROUP });
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("manages groups through Meta's API", async () => {
+    const calls: Array<{ method: string; url: string; body?: any }> = [];
+    const fetch = (async (url: string, init: RequestInit = {}) => {
+      calls.push({ method: String(init.method ?? "GET"), url, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      const path = url.replace(/^https:\/\/graph\.facebook\.com\/v[\d.]+\//, "");
+      const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { "content-type": "application/json" } });
+      if (path.startsWith(`${PHONE_ID}/groups`) && init.method === "GET") return json({ data: { groups: [{ id: GROUP, subject: "Clienti VIP", created_at: 1765800000 }] }, paging: { cursors: {} } });
+      if (path.startsWith(`${GROUP}?fields=`)) return json({ subject: "Clienti VIP", total_participant_count: 2, participants: [{ wa_id: CUSTOMER, user_id: "IT.1" }], join_approval_mode: "approval_required", suspended: false });
+      if (path === `${GROUP}/participants`) return json({ removed_participants: [{ user: CUSTOMER }] });
+      if (path === `${GROUP}/join_requests` && init.method === "POST") return json({ approved_join_requests: ["jr1"] });
+      if (path === `${GROUP}/invite_link`) return json({ invite_link: "https://chat.whatsapp.com/New" });
+      if (path === `${PHONE_ID}/messages`) return json({ messages: [{ id: "wamid.pin" }] });
+      return json({ success: true });
+    }) as unknown as typeof globalThis.fetch;
+    const c = new WaGraphClient({ phoneNumberId: PHONE_ID, wabaId: WABA, token: async () => "t", fetch });
+    await c.createGroup({ subject: "Clienti VIP", joinApprovalMode: "approval_required" });
+    expect(calls[0]).toMatchObject({ method: "POST", body: { messaging_product: "whatsapp", subject: "Clienti VIP", join_approval_mode: "approval_required" } });
+    expect((await c.groups())[0]).toMatchObject({ id: GROUP, subject: "Clienti VIP", createdAt: expect.stringMatching(/^2025-12/) });
+    expect(await c.group(GROUP)).toMatchObject({ id: GROUP, participantCount: 2, participants: [{ waId: CUSTOMER, userId: "IT.1" }], joinApprovalMode: "approval_required" });
+    expect(await c.removeGroupParticipants(GROUP, [`+${CUSTOMER}`, "IT.9"])).toEqual({ removed: [CUSTOMER], failed: [] });
+    expect(calls.at(-1)).toMatchObject({ method: "DELETE", body: { participants: [{ user: CUSTOMER }, { user_id: "IT.9" }] } });
+    expect(await c.answerGroupJoinRequests(GROUP, ["jr1"], true)).toEqual({ done: ["jr1"], failed: [] });
+    expect(await c.groupInviteLink(GROUP, true)).toBe("https://chat.whatsapp.com/New");
+    expect(calls.at(-1)).toMatchObject({ method: "POST", body: { messaging_product: "whatsapp" } });
+    await c.pinGroupMessage(GROUP, "wamid.x", true, 3);
+    expect(calls.at(-1)!.body).toMatchObject({ recipient_type: "group", to: GROUP, type: "pin", pin: { type: "pin", message_id: "wamid.x", expiration_days: 3 } });
   });
 });

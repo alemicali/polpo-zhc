@@ -19,7 +19,7 @@
  * account updates, blocked contacts.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Check, ChevronRight, Copy, Inbox, Loader2, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, ChevronRight, Copy, Inbox, Loader2, Plus, RefreshCw, ShieldCheck, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { usePolpo, useWaBusinessStatus, useWaContacts, type NotificationChannelConfig, type WaBizSecretKind, type WaBusinessEvent, type WaBusinessEventPage, type WaBusinessMessage, type WaBusinessSettings } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
@@ -580,9 +580,10 @@ export function WaBusinessContacts({ channel }: { channel: string }) {
         return (
           <div key={c.waId} className="flex flex-wrap items-center gap-2 rounded-md border border-border/40 bg-muted/15 px-2.5 py-1.5 text-caption" data-testid={`wabiz-contact-${c.waId}`}>
             <button type="button" className="inline-flex items-center gap-1 font-medium hover:underline" onClick={() => setOpen(c.waId)} data-testid={`wabiz-open-${c.waId}`} aria-label={`Open the conversation with ${c.name ?? c.waId}`}>
-              {c.name ?? c.waId}<ChevronRight className="h-3 w-3 text-muted-foreground" />
+              {c.group && <Users className="h-3 w-3 text-muted-foreground" aria-label="Group" />}{c.name ?? c.group?.subject ?? c.waId}<ChevronRight className="h-3 w-3 text-muted-foreground" />
             </button>
-            {c.name && <span className="font-mono text-muted-foreground">{c.waId}</span>}
+            {c.name && !c.group && <span className="font-mono text-muted-foreground">{c.waId}</span>}
+            {c.group && <Badge variant="outline" className="font-normal text-muted-foreground" data-testid={`wabiz-group-badge-${c.waId}`}>{c.group.deleted ? "deleted group" : c.group.suspended ? "suspended group" : "group"}</Badge>}
             <Badge variant="outline" className={cn("font-normal", c.window?.open ? "border-success/30 bg-success/10 text-success" : "text-muted-foreground")}>
               {c.window?.open ? "Window open" : "Window closed"}
             </Badge>
