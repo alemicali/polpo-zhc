@@ -209,6 +209,25 @@ e.g. `IT.4417299310045218`) and `profile.username`. Polpo keeps one conversation
   it from another number), delete (`/:name/username`, MCP `polpo_wabiz_username`, the "Phone
   number" tab). `business_username_updates` webhooks go to the account log.
 
+### Direct Send and the shop in the chat
+
+**Direct Send.** With `business.directSend: true` (Meta allows it from a messaging limit of 100,000;
+below that Meta refuses it), a utility message — an order update, a reminder, a confirmation, never
+promotion — goes out of the 24-hour window without an approved template: Meta generates the template
+from it (`direct_send_config.template_name` names it, else `auto_generated_…`) and bills it as
+utility. Text up to 1,024 characters, an optional link button (≤ 20 characters, https). The same
+rules as templates apply: blocked and opted-out contacts, `business.allowedCategories` (UTILITY;
+AUTHENTICATION is in Meta's alpha and needs the phone number), the daily caps; agents and Polpo wait
+for approval when `business.approveTemplates` is on. `POST /:name/direct-send`, the composer's
+"Direct Send" mode outside the window, `polpo_wabiz_send_direct`; `GET /:name/generated-templates`
+lists what Meta made (they cannot be edited or deleted). Meta may reclassify a message it judges
+promotional (error 131064) and pace or drop sends (135000).
+
+**Cart and catalog.** `GET` / `PUT /:name/commerce` (`cartEnabled`, `catalogVisible`), the Phone
+tab's "Shop in the chat", `polpo_wabiz_commerce`: whether the catalog shows in the chat (the store
+button) and whether people can use the cart. The catalog itself is linked in Commerce Manager;
+`business.catalogId` sends products.
+
 ### The WhatsApp Business app on the same number, and handover
 
 **Coexistence.** A number onboarded with Embedded Signup's "WhatsApp Business app" option is used
@@ -426,7 +445,7 @@ the event log.
   deprecate, preview, delete, `encryption`), `groups` (list, create, get, update, delete,
   `invite-link`, `participants`, `join-requests`, `pin`), `calling` (get, put, `permission`),
   `calls` (place, `pre_accept` / `accept` / `reject` / `terminate`), `coexistence` (get, `sync`),
-  `thread-control`,
+  `thread-control`, `direct-send`, `generated-templates`, `commerce` (get, put),
   `block` / `blocked`, `analytics`, `phone`, `webhook-override`, `test`. See `docs/openapi.json`.
 - MCP, `channels` toolset (on by default): `polpo_wabiz_status`, `polpo_wabiz_events`,
   `polpo_wabiz_templates`, `polpo_wabiz_conversation`, `polpo_wabiz_send`,
@@ -440,7 +459,7 @@ the event log.
   `polpo_wabiz_send_interactive`, `polpo_wabiz_send_flow`, `polpo_wabiz_send_products`,
   `polpo_wabiz_send_order`, `polpo_wabiz_react` (sends: `confirm: true`, `polpo:messages`),
   `polpo_wabiz_template_manage`, `polpo_wabiz_profile`, `polpo_wabiz_automation` (ice breakers,
-  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_groups`, `polpo_wabiz_calling`, `polpo_wabiz_handover`, `polpo_wabiz_coexistence`, `polpo_wabiz_block`,
+  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_groups`, `polpo_wabiz_calling`, `polpo_wabiz_handover`, `polpo_wabiz_coexistence`, `polpo_wabiz_send_direct`, `polpo_wabiz_commerce`, `polpo_wabiz_block`,
   `polpo_wabiz_phone` (changes: `confirm: true`, `polpo:admin`), `polpo_wabiz_analytics`, and the
   **`polpo_wabiz_show` card** (an MCP App): the channel's status, recent conversations with photo
   thumbnails, a conversation's transcript drawn as WhatsApp bubbles (photos, voice notes,
@@ -453,7 +472,7 @@ the event log.
   chat start (ice breakers, commands, welcome), QR codes, phone number, blocked users, analytics,
   approvals.
 - SDK and React: a method for every endpoint and hooks (`useWaBusinessStatus`, `useWaTemplates`,
-  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows`, `useWaGroups`, `useWaCalling`, `useWaCoexistence`, `useWaThreadControl` and the account ones), live over `channel:webhook`,
+  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows`, `useWaGroups`, `useWaCalling`, `useWaCoexistence`, `useWaThreadControl`, `useWaCommerce` and the account ones), live over `channel:webhook`,
   `channel:message-status` and `channel:wabiz-event`.
 
 ## Costs
@@ -518,6 +537,8 @@ message; the pricing analytics give the totals. See Meta's pricing page for curr
 | The business's username (set, reserved, suggestions, updates webhook) | ✅ | |
 | One Meta app, several numbers / instances | ✅ | Per-number webhook override, or routing by `phone_number_id`. |
 | WhatsApp Business app on the same number (coexistence): app messages in the conversations, contacts and chat history sync, the agent paused after a human writes from the app | ✅ | Groups, calls, broadcast lists, catalog stay in the app (Meta's rule); 20 messages/s on such a number. |
+| Direct Send: utility messages outside the window without a template (Meta generates it); the generated templates | ✅ | Needs a messaging limit of 100,000+; marketing is not allowed. |
+| Cart and catalog in the chat (commerce settings) | ✅ | The catalog is linked in Commerce Manager. |
 | Who answers a conversation (conversation routing / thread control): pass, take, release; handover webhooks; standby copies | ✅ | Routing itself is set up in Meta Business Suite (no API). |
 | Voice calls (Calling API): settings (on/off, call button, hours, callback permission, SIP), call permissions, incoming calls (ring / reject / forward to a voice engine), placing / answering / ending with SDP, calls in the conversation | ✅ | Polpo does not carry the audio: a voice engine (WebRTC) or a SIP server does. Calling needs a messaging limit of 2,000+. |
 | Groups (Groups API): create, settings, invite links, participants, join requests, pin; group conversations | ✅ | Official Business Accounts only (Meta's rule); up to 8 participants, who join by the link. |

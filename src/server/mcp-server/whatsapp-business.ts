@@ -247,6 +247,45 @@ export function registerWaBusinessTools(tool: Register, deps: McpDeps): void {
       { status: d.status, ...(d.ids ? { ids: d.ids } : {}), ...(d.id ? { id: d.id } : {}) });
   });
 
+  tool("whatsapp-business", "polpo_wabiz_send_direct", {
+    title: "WhatsApp Direct Send (utility message without a template)",
+    description: "Outside the 24-hour window, send a utility message (an order update, a reminder, a confirmation — never marketing) without an approved "
+      + "template: Meta generates the template from it. Only when the channel has business.directSend on (Meta allows it from a messaging limit of 100,000). "
+      + "Optional link button; templateName names the generated template. Same rules as templates (opt-out, caps); from Polpo it waits for approval when "
+      + "business.approveTemplates is on. action generated lists the templates Meta made. Sending needs confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      action: z.enum(["send", "generated"]).optional().describe("Default send"),
+      to: z.string().optional().describe("send: phone number, BSUID or chat id"),
+      text: z.string().max(1024).optional().describe("send: the message (utility content only)"),
+      button: z.object({ text: z.string().max(20), url: z.string() }).optional().describe("send: a link button"),
+      templateName: z.string().optional().describe("send: name for the template Meta generates (lowercase, digits, _)"),
+      reason: z.string().max(500).optional().describe("send: why (shown to the approver)"),
+      confirm: confirmParam("send it (after the person saw it and agreed)"),
+    },
+    outputSchema: { status: z.enum(["sent", "pending_approval", "listed"]), ids: z.array(z.string()).optional(), id: z.string().optional(), templates: z.array(looseObject).optional() },
+    annotations: SEND,
+    scope: "polpo:messages",
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    if (a.action === "generated") {
+      const r = await apiGet(deps, `/whatsapp-business/${enc(p.name)}/generated-templates`);
+      if (!r.ok) return apiError(r, "Listing the generated templates");
+      const list = ((r.data as { templates?: Array<Record<string, any>> }).templates ?? []);
+      return ok(list.length ? list.map((t) => `${t.name} (${t.language}): ${t.status} ${t.category}`).join("\n") : "Meta has not generated any template yet.", { status: "listed", templates: list });
+    }
+    if (!a.to || !a.text) return fail("Give to and text.");
+    if (a.confirm !== true) return fail(`Sending "${a.text.slice(0, 80)}" to ${a.to} by Direct Send is real and billed as a utility message: show the person, then call again with confirm: true.`);
+    const r = await apiSend(deps, "POST", `/whatsapp-business/${enc(p.name)}/direct-send`, {
+      to: a.to, category: "utility", text: a.text, ...(a.button ? { button: a.button } : {}), ...(a.templateName ? { templateName: a.templateName } : {}), ...(a.reason ? { reason: a.reason } : {}),
+      queue: isPolpo(), by: isPolpo() ? "polpo" : (deps.principal?.actor ?? "mcp"),
+    });
+    if (!r.ok) return apiError(r, `Direct Send to ${a.to}`);
+    const d = r.data as { status: "sent" | "pending_approval"; ids?: string[]; id?: string; note?: string };
+    return ok(d.status === "sent" ? `Sent to ${a.to} (${(d.ids ?? []).join(", ")}).` : `Queued for approval: ${d.note}`, { status: d.status, ...(d.ids ? { ids: d.ids } : {}), ...(d.id ? { id: d.id } : {}) });
+  });
+
   tool("channels", "polpo_wabiz_approval", {
     title: "Approve or reject a queued WhatsApp Business template",
     description: "Templates agents (or Polpo) asked to send wait for an operator. action list (default): the sends waiting; approve: send it now (the rules "
@@ -739,6 +778,36 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
         : action === "approve" || action === "reject" ? `${action === "approve" ? "Approved" : "Rejected"}: ${(d.done ?? []).join(", ") || "none"}${d.failed?.length ? `; failed: ${d.failed.join(", ")}` : ""}.`
           : `Group ${a.groupId}: ${action === "update" ? "updated" : action === "delete" ? "deleted" : `message ${action}ned`}.`;
     return ok(said, { channel: p.name, result: d });
+  });
+
+  tool("whatsapp-business", "polpo_wabiz_commerce", {
+    title: "WhatsApp: cart and catalog in the chat",
+    description: "The number's commerce settings: whether the catalog shows in the chat (the store button) and whether people can use the cart. "
+      + "The catalog itself is linked in Commerce Manager (business.catalogId for sending products). set needs confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      action: z.enum(["get", "set"]).optional().describe("Default get"),
+      cart: z.boolean().optional().describe("set: the cart on or off"),
+      catalog: z.boolean().optional().describe("set: show the catalog in the chat"),
+      confirm: confirmParam("change the commerce settings"),
+    },
+    outputSchema: { channel: z.string(), settings: looseObject.optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    const path = `/whatsapp-business/${enc(p.name)}/commerce`;
+    const say = (d: Record<string, any>) => `Catalog in the chat: ${d.catalogVisible ? "shown" : "hidden"} · cart: ${d.cartEnabled ? "on" : "off"}`;
+    if ((a.action ?? "get") === "get") {
+      const r = await apiGet(deps, path);
+      if (!r.ok) return apiError(r, "Reading the commerce settings");
+      return ok(say(r.data as Record<string, any>), { channel: p.name, settings: r.data as Record<string, unknown> });
+    }
+    if (a.cart === undefined && a.catalog === undefined) return fail("Say what to change: cart and/or catalog.");
+    if (a.confirm !== true) return fail("Tell the person what changes in the chat, then call again with confirm: true.");
+    const r = await apiSend(deps, "PUT", path, { ...(a.cart !== undefined ? { cartEnabled: a.cart } : {}), ...(a.catalog !== undefined ? { catalogVisible: a.catalog } : {}) });
+    if (!r.ok) return apiError(r, "Changing the commerce settings");
+    return ok(say(r.data as Record<string, any>), { channel: p.name, settings: r.data as Record<string, unknown> });
   });
 
   tool("whatsapp-business", "polpo_wabiz_handover", {

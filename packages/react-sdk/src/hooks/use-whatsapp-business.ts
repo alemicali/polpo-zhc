@@ -5,7 +5,7 @@ import type {
   WaBizFileInput, WaBizOutbound, WaBizTemplateInput, WaBusinessAccountEvent, WaBusinessAnalyticsQuery, WaBusinessBlockResult,
   WaBusinessContact, WaBusinessConversation, WaBusinessLiveEvent, WaBusinessMessage, WaBusinessPhoneAction, WaBusinessProfile,
   WaBusinessAutomation, WaBusinessQrCode, WaBusinessUsername,
-  WaBusinessGroup, WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission, WaBusinessCoexistence, WaBusinessThread, WaThreadRole,
+  WaBusinessGroup, WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission, WaBusinessCoexistence, WaBusinessThread, WaThreadRole, WaBusinessCommerce,
   WaBusinessFlow, WaBusinessFlowEncryption, WaFlowCategory, WaFlowValidationError,
   WaBusinessSendResult, WaBusinessStatus, WaBusinessTemplate, WaBusinessTemplateDefinition, WaBusinessWebhookOverride,
 } from "@polpo-ai/sdk";
@@ -150,6 +150,8 @@ export interface UseWaConversationReturn {
   send: (message: WaBizOutbound, file?: WaBizFileInput) => Promise<{ status: "sent"; ids: string[] }>;
   /** A template (business-initiated), with every component's values. */
   sendTemplate: (input: { template: string; language?: string; params?: string[]; components?: WaBizTemplateInput; queue?: boolean; reason?: string }) => Promise<WaBusinessSendResult>;
+  /** Direct Send: a utility message outside the window without a template. */
+  sendDirect: (input: { text: string; button?: { text: string; url: string }; templateName?: string; queue?: boolean; reason?: string }) => Promise<WaBusinessSendResult>;
   /** React to a message ("" removes the reaction). */
   react: (messageId: string, emoji: string) => Promise<void>;
   /** Mark the contact's message read, optionally with the typing indicator. */
@@ -192,6 +194,12 @@ export function useWaConversation(channel: string | undefined, waId: string | un
     await refetch();
     return r;
   }, [client, need, refetch]);
+  const sendDirect = useCallback(async (input: { text: string; button?: { text: string; url: string }; templateName?: string; queue?: boolean; reason?: string }) => {
+    const t = need();
+    const r = await client.sendWaBusinessDirect(t.channel, { to: t.waId, category: "utility", ...input });
+    await refetch();
+    return r;
+  }, [client, need, refetch]);
   const react = useCallback(async (messageId: string, emoji: string) => {
     const t = need();
     await client.reactWaBusiness(t.channel, { to: t.waId, messageId, emoji });
@@ -201,7 +209,7 @@ export function useWaConversation(channel: string | undefined, waId: string | un
     const t = need();
     await client.markWaBusinessRead(t.channel, messageId, typing ? { typing: true } : {});
   }, [client, need]);
-  return { conversation, isLoading, error, refetch, send, sendTemplate, react, markRead };
+  return { conversation, isLoading, error, refetch, send, sendTemplate, sendDirect, react, markRead };
 }
 
 export interface UseWaContactsReturn {
@@ -368,6 +376,26 @@ export function useWaGroups(channel: string | undefined): UseWaGroupsReturn {
   const joinRequests = useCallback((id: string) => client.listWaBusinessGroupJoinRequests(needChannel(channel), id), [client, channel]);
   const answerJoinRequests = useCallback((id: string, r: string[], approve: boolean) => client.answerWaBusinessGroupJoinRequests(needChannel(channel), id, r, approve), [client, channel]);
   return { groups: data, isLoading, error, refetch, get, create, update, remove, inviteLink, removeParticipants, joinRequests, answerJoinRequests };
+}
+
+export interface UseWaCommerceReturn {
+  commerce: WaBusinessCommerce | undefined;
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  update: (o: Partial<WaBusinessCommerce>) => Promise<WaBusinessCommerce>;
+  /** The templates Meta generated from Direct Sends. */
+  generatedTemplates: () => Promise<WaBusinessTemplate[]>;
+}
+
+/** Cart and catalog in the chat; the templates Meta made from Direct Sends. */
+export function useWaCommerce(channel: string | undefined): UseWaCommerceReturn {
+  const { client } = usePolpoContext();
+  const load = useCallback(() => client.getWaBusinessCommerce(channel!), [client, channel]);
+  const { data, setData, isLoading, error, refetch } = useLoad<WaBusinessCommerce | undefined>(!!channel, load, undefined);
+  const update = useCallback(async (o: Partial<WaBusinessCommerce>) => { const s = await client.setWaBusinessCommerce(needChannel(channel), o); setData(s); return s; }, [client, channel, setData]);
+  const generatedTemplates = useCallback(() => client.listWaBusinessGeneratedTemplates(needChannel(channel)), [client, channel]);
+  return { commerce: data, isLoading, error, refetch, update, generatedTemplates };
 }
 
 export interface UseWaCoexistenceReturn {

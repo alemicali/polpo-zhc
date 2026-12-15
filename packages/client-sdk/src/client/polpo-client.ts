@@ -241,7 +241,7 @@ import type {
   WaBusinessFlow,
   WaBusinessFlowEncryption,
   WaBusinessGroup,
-  WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission, WaBusinessCoexistence, WaBusinessThread, WaThreadRole,
+  WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission, WaBusinessCoexistence, WaBusinessThread, WaThreadRole, WaBusinessCommerce,
   WaFlowCategory,
   WaFlowValidationError,
   WaBusinessBlockResult,
@@ -2268,6 +2268,24 @@ export class PolpoClient {
 
   pinWaBusinessGroupMessage(channel: string, groupId: string, messageId: string, pin: boolean, days?: number): Promise<{ id: string }> {
     return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}/pin`, { messageId, pin, ...(days ? { days } : {}) });
+  }
+
+  /** Direct Send: a utility message outside the window without a template (Meta makes the template). */
+  sendWaBusinessDirect(channel: string, input: { to: string; text: string; category?: "utility" | "authentication"; button?: { text: string; url: string }; templateName?: string; queue?: boolean; reason?: string; by?: string }): Promise<WaBusinessSendResult> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/direct-send`, input);
+  }
+
+  async listWaBusinessGeneratedTemplates(channel: string): Promise<WaBusinessTemplate[]> {
+    return (await this.get<{ templates: WaBusinessTemplate[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/generated-templates`)).templates;
+  }
+
+  getWaBusinessCommerce(channel: string): Promise<WaBusinessCommerce> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/commerce`);
+  }
+
+  /** Show the catalog in the chat, turn the cart on or off. */
+  setWaBusinessCommerce(channel: string, o: Partial<WaBusinessCommerce>): Promise<WaBusinessCommerce> {
+    return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/commerce`, o);
   }
 
   getWaBusinessCoexistence(channel: string): Promise<WaBusinessCoexistence> {

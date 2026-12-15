@@ -425,6 +425,43 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
     });
   }));
 
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/direct-send", tags, summary: "Direct Send: a utility message outside the window without a template (Meta makes the template)",
+    description: "business.directSend must be on (Meta allows it from a messaging limit of 100,000). Same checks as a template: block, opt-out, allowed categories, daily caps; "
+      + "queue: true (agents, Polpo) waits for approval when business.approveTemplates is on. Authentication is in Meta's alpha and needs the phone number.",
+    request: {
+      params: z.object({ name: nameParam }),
+      body: { content: { "application/json": { schema: z.object({
+        to: z.string().min(1), category: z.enum(["utility", "authentication"]).default("utility"), text: z.string().min(1).max(1024),
+        button: z.object({ text: z.string().min(1).max(20), url: z.string().url() }).optional(), templateName: z.string().regex(/^[a-z0-9_]{1,512}$/).optional(),
+        queue: z.boolean().optional(), by: z.string().max(80).optional(), reason: z.string().max(500).optional(),
+      }) } } },
+    },
+    responses: { 200: json(anyData, "sent (ids) or pending_approval (id)"), ...errors },
+  }), async (c) => run(c, (s) => {
+    const b = c.req.valid("json");
+    return s.sendDirect(c.req.valid("param").name, b.to, { category: b.category, text: b.text, ...(b.button ? { button: b.button } : {}), ...(b.templateName ? { templateName: b.templateName } : {}) },
+      { sentBy: b.by ?? (b.queue ? "polpo" : "operator"), approval: b.queue ? "queue" : "direct", ...(b.reason ? { reason: b.reason } : {}) });
+  }));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/generated-templates", tags, summary: "The templates Meta generated from Direct Sends",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The generated templates"), ...errors },
+  }), async (c) => run(c, async (s) => ({ templates: await s.generatedTemplates(c.req.valid("param").name) })));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/commerce", tags, summary: "Cart and catalog in the chat",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The commerce settings"), ...errors },
+  }), async (c) => run(c, (s) => s.commerceSettings(c.req.valid("param").name)));
+
+  app.openapi(createRoute({
+    method: "put", path: "/{name}/commerce", tags, summary: "Show the catalog in the chat, turn the cart on or off",
+    request: { params: z.object({ name: nameParam }), body: { content: { "application/json": { schema: z.object({ cartEnabled: z.boolean().optional(), catalogVisible: z.boolean().optional() }) } } } },
+    responses: { 200: json(anyData, "The commerce settings now"), ...errors },
+  }), async (c) => run(c, (s) => s.setCommerceSettings(c.req.valid("param").name, c.req.valid("json"))));
+
   const componentArray = z.array(z.record(z.string(), z.unknown())).min(1).openapi({ description: "Meta's template components (HEADER, BODY, FOOTER, BUTTONS, CAROUSEL…) with their examples" });
   const categoryEnum = z.enum(["UTILITY", "MARKETING", "AUTHENTICATION"]);
 

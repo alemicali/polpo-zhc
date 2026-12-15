@@ -414,7 +414,7 @@ export type {
   WaBusinessFlow,
   WaBusinessFlowEncryption,
   WaBusinessGroup,
-  WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission, WaBusinessCoexistence, WaBusinessThread, WaThreadRole,
+  WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission, WaBusinessCoexistence, WaBusinessThread, WaThreadRole, WaBusinessCommerce,
   WaFlowCategory,
   WaFlowValidationError,
   WaBusinessBlockResult,

@@ -17,6 +17,8 @@ import { WaTranscript } from "./transcript";
 import { WaComposer } from "./composer";
 
 export interface WaContactSheetProps {
+  /** The channel has Direct Send on. */
+  directSend?: boolean;
   channel: string;
   contact: WaBusinessContact | null;
   onOpenChange: (open: boolean) => void;
@@ -25,18 +27,18 @@ export interface WaContactSheetProps {
   erase: (waId: string) => Promise<void>;
 }
 
-export function WaContactSheet({ channel, contact, onOpenChange, setOptIn, setBlocked, erase }: WaContactSheetProps) {
+export function WaContactSheet({ channel, contact, onOpenChange, setOptIn, setBlocked, erase, directSend }: WaContactSheetProps) {
   return (
     <Sheet open={!!contact} onOpenChange={onOpenChange}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl" data-testid="wabiz-contact-sheet">
-        {contact && <ContactBody channel={channel} contact={contact} onClose={() => onOpenChange(false)} setOptIn={setOptIn} setBlocked={setBlocked} erase={erase} />}
+        {contact && <ContactBody channel={channel} contact={contact} onClose={() => onOpenChange(false)} setOptIn={setOptIn} setBlocked={setBlocked} erase={erase} directSend={directSend} />}
       </SheetContent>
     </Sheet>
   );
 }
 
-export function ContactBody({ channel, contact, onClose, setOptIn, setBlocked, erase }: Omit<WaContactSheetProps, "contact" | "onOpenChange"> & { contact: WaBusinessContact; onClose: () => void }) {
-  const { conversation, isLoading, error, send, sendTemplate, react, markRead, refetch } = useWaConversation(channel, contact.waId, 100);
+export function ContactBody({ channel, contact, onClose, setOptIn, setBlocked, erase, directSend }: Omit<WaContactSheetProps, "contact" | "onOpenChange"> & { contact: WaBusinessContact; onClose: () => void }) {
+  const { conversation, isLoading, error, send, sendTemplate, sendDirect, react, markRead, refetch } = useWaConversation(channel, contact.waId, 100);
   const { templates } = useWaTemplates(channel);
   const { threadControl } = useWaThreadControl(channel);
   const [replyTo, setReplyTo] = useState<WaBusinessMessage | undefined>();
@@ -118,7 +120,7 @@ export function ContactBody({ channel, contact, onClose, setOptIn, setBlocked, e
 
         <div className="border-t pt-3">
           <WaComposer windowOpen={win.open} optedOut={optedOut} blocked={blocked} templates={templates}
-            {...(replyTo ? { replyTo } : {})} onClearReply={() => setReplyTo(undefined)} send={send} sendTemplate={sendTemplate} />
+            {...(replyTo ? { replyTo } : {})} onClearReply={() => setReplyTo(undefined)} send={send} sendTemplate={sendTemplate} {...(directSend && !c.group ? { sendDirect } : {})} />
         </div>
       </div>
       <ConfirmDialog open={confirmBlock} onOpenChange={setConfirmBlock} title={`Block ${c.name ?? c.waId}?`}
