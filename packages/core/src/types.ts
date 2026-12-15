@@ -1669,6 +1669,16 @@ export interface ChannelGatewayConfig {
    */
   liveReplies?: boolean;
   /**
+   * Telegram: the bot's menu button opens this Mini App (an https page) instead of the command list.
+   * Absent: the usual menu.
+   */
+  miniApp?: { text: string; url: string };
+  /**
+   * Telegram: agents may ask for payments in Telegram Stars (invoices); payment checks are answered and
+   * paid invoices arrive as events. Default off: invoices are refused and so are payments.
+   */
+  starsPayments?: boolean;
+  /**
    * Who may use slash commands (/help, /new, /agent, /pair…). "all" (default): everyone allowed to write;
    * "operators": only operators (WhatsApp Business: business.operators; elsewhere: people paired or in allowFrom);
    * "none": nobody, every message is chat. A WhatsApp Business channel facing customers always uses "operators".

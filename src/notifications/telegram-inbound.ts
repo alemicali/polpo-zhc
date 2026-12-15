@@ -4,7 +4,8 @@
  * reads ("[location: …]") and a structured event (channel:telegram-event) for rules and hooks.
  */
 
-export type TelegramInboundKind = "location" | "live_location" | "venue" | "contact" | "poll" | "dice" | "sticker" | "edited" | "reaction" | "poll_answer";
+export type TelegramInboundKind = "location" | "live_location" | "venue" | "contact" | "poll" | "dice" | "sticker" | "edited" | "reaction" | "poll_answer"
+  | "payment" | "refund" | "app_data";
 
 export interface TelegramInboundEvent {
   kind: TelegramInboundKind;
@@ -26,6 +27,11 @@ export interface TelegramRichFields {
   poll?: { id: string; question: string; options: Array<{ text: string; voter_count?: number }>; type?: string; allows_multiple_answers?: boolean };
   dice?: { emoji: string; value: number };
   sticker?: { emoji?: string; set_name?: string };
+  /** A paid invoice (Stars: currency XTR, total_amount = stars). */
+  successful_payment?: { currency: string; total_amount: number; invoice_payload: string; telegram_payment_charge_id: string };
+  refunded_payment?: { currency: string; total_amount: number; invoice_payload: string; telegram_payment_charge_id: string };
+  /** Data a Mini App opened from a reply button sent back. */
+  web_app_data?: { data: string; button_text: string };
 }
 
 const maps = (lat: number, lng: number) => `https://maps.google.com/?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
@@ -33,6 +39,21 @@ const coords = (lat: number, lng: number) => `${lat.toFixed(5)}, ${lng.toFixed(5
 
 /** The rich content of a message, as a line and data (undefined: plain text or a file). */
 export function describeTelegramRich(m: TelegramRichFields): { kind: TelegramInboundKind; text: string; data: Record<string, unknown> } | undefined {
+  if (m.successful_payment) {
+    const p = m.successful_payment;
+    const amount = p.currency === "XTR" ? `⭐ ${p.total_amount}` : `${p.total_amount} ${p.currency}`;
+    return { kind: "payment", text: `[paid ${amount} for "${p.invoice_payload}"]`,
+      data: { currency: p.currency, amount: p.total_amount, ...(p.currency === "XTR" ? { stars: p.total_amount } : {}), payload: p.invoice_payload, chargeId: p.telegram_payment_charge_id } };
+  }
+  if (m.refunded_payment) {
+    const p = m.refunded_payment;
+    return { kind: "refund", text: `[refunded ${p.currency === "XTR" ? `⭐ ${p.total_amount}` : `${p.total_amount} ${p.currency}`} for "${p.invoice_payload}"]`,
+      data: { currency: p.currency, amount: p.total_amount, payload: p.invoice_payload, chargeId: p.telegram_payment_charge_id } };
+  }
+  if (m.web_app_data) {
+    const data = m.web_app_data.data.length > 4000 ? m.web_app_data.data.slice(0, 4000) + "…" : m.web_app_data.data;
+    return { kind: "app_data", text: `[from the app "${m.web_app_data.button_text}": ${data}]`, data: { button: m.web_app_data.button_text, data: m.web_app_data.data } };
+  }
   if (m.venue) {
     const { latitude, longitude } = m.venue.location;
     return { kind: "venue", text: `[place: ${m.venue.title}, ${m.venue.address} (${coords(latitude, longitude)}) ${maps(latitude, longitude)}]`,

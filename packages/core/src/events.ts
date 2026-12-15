@@ -694,7 +694,7 @@ export interface PolpoEventMap {
    */
   "channel:telegram-event": {
     channel: string;
-    kind: "location" | "live_location" | "venue" | "contact" | "poll" | "dice" | "sticker" | "edited" | "reaction" | "poll_answer";
+    kind: "location" | "live_location" | "venue" | "contact" | "poll" | "dice" | "sticker" | "edited" | "reaction" | "poll_answer" | "payment" | "refund" | "app_data";
     chatId: string;
     threadId?: number;
     messageId?: number;

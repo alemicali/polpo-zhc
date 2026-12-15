@@ -990,6 +990,34 @@ export function InboundGatewayForm({ config, onChange, channelName, otherChannel
               </Select>
             </Field>
           )}
+          {config.type === "telegram" && (
+            <div className="grid grid-cols-2 gap-2" data-testid="telegram-mini-app">
+              <Field label="Mini App" hint="The bot's menu button opens this https page instead of the command list. Empty: the usual menu.">
+                <Input className="h-8 text-xs" placeholder="https://…" value={gateway.miniApp?.url ?? ""}
+                  onChange={(e) => {
+                    const url = e.target.value.trim();
+                    updateGateway({ miniApp: url ? { text: gateway.miniApp?.text ?? "Open", url } : undefined });
+                  }} />
+              </Field>
+              <Field label="Menu button label" hint="What the menu button says.">
+                <Input className="h-8 text-xs" placeholder="Open" disabled={!gateway.miniApp?.url} value={gateway.miniApp?.text ?? ""}
+                  onChange={(e) => gateway.miniApp && updateGateway({ miniApp: { url: gateway.miniApp.url, text: e.target.value.slice(0, 64) || "Open" } })} />
+              </Field>
+            </div>
+          )}
+          {config.type === "telegram" && (
+            <Field label="Payments in Stars" hint="Agents may ask for payments in Telegram Stars; paid ones show under Received, where they can be refunded.">
+              <Select value={gateway.starsPayments ? "on" : "off"} onValueChange={(v) => updateGateway({ starsPayments: v === "on" ? true : undefined })}>
+                <SelectTrigger className="h-8 text-xs w-full" aria-label="Payments in Stars" data-testid="stars-payments">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="off" className="text-xs">Off: no invoices, payments refused</SelectItem>
+                  <SelectItem value="on" className="text-xs">On: agents may ask for Stars</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           {groups && (
             <div className="grid grid-cols-2 gap-2" data-testid="group-replies">
               <Field label="Group replies" hint={`Mentions and replies only, or also the messages a classifier judges are for ${gateway.agent ?? product} (needs TYPESAFE_API_KEY).`}>

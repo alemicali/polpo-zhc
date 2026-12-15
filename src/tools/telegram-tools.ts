@@ -11,7 +11,8 @@
  *   telegram_send_poll      a poll (one or more answers) or a quiz
  *   telegram_send_buttons   a message with link buttons
  *   telegram_send_dice      an animated dice, darts, ball… emoji
- *   telegram_send_keyboard  reply buttons under the typing box (choices; share location / contact)
+ *   telegram_send_keyboard  reply buttons under the typing box (choices; share location / contact; open a Mini App)
+ *   telegram_send_invoice   a payment request in Telegram Stars (only where the channel's starsPayments is on)
  */
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
@@ -26,6 +27,8 @@ export interface TelegramToolContext {
   sendRichToChat(target: ConversationCheckTarget, message: TelegramOutbound, agent?: string): Promise<{ bot: string; ids: number[] }>;
   /** The turn's chat was answered with an own message (link buttons): the final text is not sent again. */
   noteTurnReply?(target: ConversationCheckTarget): void;
+  /** Stars payments are on (the turn's channel, or any channel for a turn elsewhere): the invoice tool. */
+  starsPayments?: boolean;
   /** An endpoint's turn: only the turn's chat, never workspace files. */
   locked?: boolean;
   /** The agent's image generation (its image model): image_generate in a locked turn. */
@@ -36,7 +39,7 @@ export interface TelegramToolContext {
 
 export const TELEGRAM_TOOL_NAMES = [
   "telegram_send_media", "telegram_send_album", "telegram_send_place", "telegram_send_contact",
-  "telegram_send_poll", "telegram_send_buttons", "telegram_send_dice", "telegram_send_keyboard",
+  "telegram_send_poll", "telegram_send_buttons", "telegram_send_dice", "telegram_send_keyboard", "telegram_send_invoice",
 ] as const;
 
 /** Which of them an agent gets: all without an allowedTools list, else those it names (telegram_* works). */
@@ -169,7 +172,11 @@ export function createTelegramTools(ctx: TelegramToolContext, granted?: Set<stri
       parameters: Type.Object({
         ...where,
         text: Type.String({ description: "The message (Markdown)" }),
-        buttons: Type.Array(Type.Array(Type.Object({ text: Type.String(), url: Type.String() }))),
+        buttons: Type.Array(Type.Array(Type.Object({
+          text: Type.String(),
+          url: Type.Optional(Type.String({ description: "The link (https:// or tg://)" })),
+          app: Type.Optional(Type.String({ description: "Or an https page opened as a Telegram Mini App (private chats)" })),
+        }))),
       }),
       execute: (_id: string, p: any) => send(p, { type: "buttons", text: p.text, buttons: p.buttons }, true),
     },
@@ -192,6 +199,7 @@ export function createTelegramTools(ctx: TelegramToolContext, granted?: Set<stri
         buttons: Type.Optional(Type.Array(Type.Array(Type.Object({
           text: Type.String(),
           request: Type.Optional(Type.Union([Type.Literal("location"), Type.Literal("contact")], { description: "Share the location or the contact card" })),
+          app: Type.Optional(Type.String({ description: "Or an https page opened as a Mini App; what it sends back arrives as [from the app …]" })),
         })))),
         placeholder: Type.Optional(Type.String({ description: "Hint in the typing box (up to 64 characters)" })),
         keep: Type.Optional(Type.Boolean({ description: "Keep the keyboard after a tap (default: it hides)" })),
@@ -203,6 +211,24 @@ export function createTelegramTools(ctx: TelegramToolContext, granted?: Set<stri
       }, true),
     },
   ];
+  if (ctx.starsPayments) all.push({
+    name: "telegram_send_invoice",
+    label: "Telegram: ask for a payment in Stars",
+    description: "Ask for a payment in Telegram Stars: a title, a description and the price in stars; payload says what it is for (it comes back with the payment). "
+      + "When it is paid you get [paid ⭐ N for \"payload\"]: then deliver what was bought. In this chat it is your answer: do not repeat it in your reply.",
+    parameters: Type.Object({
+      ...where,
+      title: Type.String({ description: "What is sold (up to 32 characters)" }),
+      description: Type.String({ description: "Up to 255 characters" }),
+      stars: Type.Number({ description: "The price in Telegram Stars (1–10000)" }),
+      payload: Type.Optional(Type.String({ description: "What it is for, up to 128 bytes (default the title)" })),
+      photo_url: Type.Optional(Type.String({ description: "An https image of the product" })),
+    }),
+    execute: (_id: string, p: any) => send(p, {
+      type: "invoice", title: p.title, description: p.description, stars: p.stars,
+      ...(p.payload ? { payload: p.payload } : {}), ...(p.photo_url ? { photoUrl: p.photo_url } : {}),
+    }, true),
+  });
   const tools = granted ? all.filter((t) => granted.has(t.name)) : all;
   if (ctx.locked && ctx.generateImage && ctx.sendPhotos && ctx.origin) {
     const gen = ctx.generateImage;

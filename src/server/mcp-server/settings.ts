@@ -794,6 +794,8 @@ const gatewayInput = z.object({
   groupReplies: z.enum(["mentions", "intent"]).optional(),
   intentThreshold: z.number().min(0).max(1).optional(),
   liveReplies: z.boolean().optional().describe("Telegram: the answer appears while it is being written"),
+  miniApp: z.object({ text: z.string(), url: z.string() }).optional().describe("Telegram: the menu button opens this Mini App (https page)"),
+  starsPayments: z.boolean().optional().describe("Telegram: invoices in Stars and payments on (default off)"),
   commands: z.enum(["all", "operators", "none"]).optional().describe("Who may use slash commands (WhatsApp Business facing customers: operators only)"),
 }).strict();
 

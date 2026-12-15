@@ -192,7 +192,7 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
       + "The same arrive live as channel:telegram-event (notification rules can act on them).",
     inputSchema: {
       channel: z.string().optional().describe("The Telegram channel (default: all)"),
-      kind: z.enum(["location", "live_location", "venue", "contact", "poll", "dice", "sticker", "edited", "reaction", "poll_answer"]).optional().describe("Only this kind"),
+      kind: z.enum(["location", "live_location", "venue", "contact", "poll", "dice", "sticker", "edited", "reaction", "poll_answer", "payment", "refund", "app_data"]).optional().describe("Only this kind"),
       chat: z.string().optional().describe("Only this chat id"),
       limit: z.number().int().min(1).max(200).optional().describe("How many (default 50)"),
     },
@@ -206,12 +206,31 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
     return ok(events.length ? `${events.length} events:\n${lines.join("\n")}` : "No Telegram events yet.", { events });
   });
 
+  tool("channels", "polpo_telegram_refund", {
+    title: "Refund a Telegram Stars payment",
+    description: "Give back a payment in Telegram Stars made to a bot: the channel, the payer's Telegram id and the charge id, from the payment event (polpo_telegram_events kind payment). "
+      + "The Stars go back to the person; it cannot be undone. Show the person what will be refunded, then call with confirm: true.",
+    inputSchema: {
+      channel: z.string().min(1).describe("The Telegram channel whose bot was paid"),
+      user_id: z.string().min(1).describe("The payer's Telegram id (the event's from.id)"),
+      charge_id: z.string().min(1).describe("The payment's charge id (the event's data.chargeId)"),
+      confirm: confirmParam("the refund"),
+    },
+    outputSchema: { refunded: z.boolean() },
+    annotations: { ...UPDATE, idempotentHint: false },
+  }, async ({ channel, user_id, charge_id, confirm }) => {
+    if (confirm !== true) return fail(`Ready to refund, not refunded: Stars payment ${charge_id} to user ${user_id} on ${channel}.\nShow it to the person; if they agree, call again with confirm: true.`);
+    const r = await apiSend(deps, "POST", "/telegram/refund", { channel, userId: user_id, chargeId: charge_id });
+    if (!r.ok) return apiError(r, "Refunding on Telegram");
+    return ok(`Refunded: the Stars of payment ${charge_id} went back to user ${user_id}.`, { refunded: true });
+  });
+
   tool("channels", "polpo_telegram_send", {
     title: "Send a rich Telegram message",
     description: "Send a rich message on Telegram to a group, topic or person (name or id from polpo_channels_list), as Polpo or an agent's bot: "
       + "media (photo, video, audio, document, animation, sticker, voice; a workspace file or an https URL, with a caption), an album (2–10 photos or videos), "
       + "a location (live for live_period seconds), a venue (title and address), a contact card, a poll or quiz (2–12 options), a message with link buttons, "
-      + "or a dice (🎲 🎯 🏀 ⚽ 🎳 🎰). Plain text and files: polpo_message_send. It is real and cannot be undone: show the person the message, then call with confirm: true.",
+      + "a dice (🎲 🎯 🏀 ⚽ 🎳 🎰), reply buttons (share location / contact, open a Mini App) or, when the channel's Stars payments are on, an invoice in Stars. Plain text and files: polpo_message_send. It is real and cannot be undone: show the person the message, then call with confirm: true.",
     inputSchema: {
       to: z.string().min(1).describe("A group, topic or person: name or id"),
       topic: z.number().int().optional().describe("A forum topic of the group"),
@@ -224,13 +243,17 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
         z.object({ type: z.literal("contact"), phone: z.string(), firstName: z.string().min(1), lastName: z.string().optional() }),
         z.object({ type: z.literal("poll"), question: z.string().min(1).max(300), options: z.array(z.string().min(1).max(100)).min(2).max(12), multiple: z.boolean().optional(), anonymous: z.boolean().optional(),
           quiz: z.object({ correct: z.number().int().min(0), explanation: z.string().max(200).optional() }).optional() }),
-        z.object({ type: z.literal("buttons"), text: z.string().min(1), buttons: z.array(z.array(z.object({ text: z.string().min(1).max(64), url: z.string() })).min(1)).min(1) }),
+        z.object({ type: z.literal("buttons"), text: z.string().min(1), buttons: z.array(z.array(z.object({ text: z.string().min(1).max(64), url: z.string().optional(), app: z.string().optional().describe("Open this https page as a Mini App (private chats)") })).min(1)).min(1) }),
         z.object({ type: z.literal("dice"), emoji: z.enum(["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"]).optional() }),
         z.object({
           type: z.literal("keyboard"), text: z.string().min(1),
-          buttons: z.array(z.array(z.object({ text: z.string().min(1).max(64), request: z.enum(["location", "contact"]).optional() })).min(1)).optional(),
+          buttons: z.array(z.array(z.object({ text: z.string().min(1).max(64), request: z.enum(["location", "contact"]).optional(), app: z.string().optional() })).min(1)).optional(),
           placeholder: z.string().max(64).optional(), once: z.boolean().optional(), remove: z.boolean().optional(),
         }).describe("Reply buttons under the typing box: a tap sends the text, or shares the location / contact card"),
+        z.object({
+          type: z.literal("invoice"), title: z.string().min(1).max(32), description: z.string().min(1).max(255),
+          stars: z.number().int().min(1).max(10000), payload: z.string().optional(), photoUrl: z.string().optional(),
+        }).describe("A payment request in Telegram Stars (the channel's starsPayments must be on)"),
       ]).describe("What to send"),
       confirm: confirmParam("the message"),
     },

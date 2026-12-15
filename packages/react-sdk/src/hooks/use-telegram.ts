@@ -15,6 +15,8 @@ export interface UseTelegramReturn {
   refetch: () => Promise<void>;
   /** Text and files, or one rich message (media, album, place, contact, poll, link buttons, dice). */
   send: (req: TelegramSendRequest) => Promise<TelegramSendResult>;
+  /** Give back a Stars payment (a payment event's channel, payer id and charge id). */
+  refund: (req: { channel: string; userId: string; chargeId: string }) => Promise<{ refunded: boolean }>;
 }
 
 /** Telegram: where the bots can write, what people sent besides text, and sending there. */
@@ -53,5 +55,6 @@ export function useTelegram(opts: { channel?: string } = {}): UseTelegramReturn 
     setEvents((list) => [e, ...list].slice(0, 50));
   }, [last, opts.channel]);
   const send = useCallback((req: TelegramSendRequest) => client.sendTelegram(req), [client]);
-  return { chats, events, isLoading, error, refetch, send };
+  const refund = useCallback((req: { channel: string; userId: string; chargeId: string }) => client.refundTelegramStars(req), [client]);
+  return { chats, events, isLoading, error, refetch, send, refund };
 }

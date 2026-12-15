@@ -411,7 +411,7 @@ export class TelegramCallbackPoller {
         body: JSON.stringify({
           offset: this.offset,
           timeout: 1,
-          allowed_updates: ["callback_query", "message", "edited_message", "message_reaction", "poll_answer"],
+          allowed_updates: ["callback_query", "message", "edited_message", "message_reaction", "poll_answer", "pre_checkout_query"],
         }),
       });
 
@@ -428,7 +428,10 @@ export class TelegramCallbackPoller {
 
         const query = update.callback_query;
         const msg = update.message;
-        if (update.edited_message) {
+        if (update.pre_checkout_query) {
+          // answered at once (Telegram waits 10 seconds): only with payments on
+          void this.answerPreCheckout(update.pre_checkout_query);
+        } else if (update.edited_message) {
           const edited = update.edited_message;
           this.enqueue(String(edited.chat.id), () => this.handleEdited(edited));
         } else if (update.message_reaction) {
@@ -783,6 +786,38 @@ export class TelegramCallbackPoller {
   }
 
   /** A vote in a poll this bot sent (non-anonymous polls). */
+  // ─── Mini Apps and Stars payments (off by default) ───
+
+  private starsPayments = false;
+
+  /** Payments in Stars (gateway.starsPayments): invoices go out, payment checks are accepted. */
+  setStarsPayments(on: boolean): void {
+    this.starsPayments = on;
+  }
+
+  get paymentsOn(): boolean {
+    return this.starsPayments;
+  }
+
+  /** The menu button: a Mini App (gateway.miniApp) or, without one, the usual command list. */
+  async setMiniApp(app: { text: string; url: string } | undefined): Promise<boolean> {
+    const menu_button = app ? { type: "web_app", text: app.text, web_app: { url: app.url } } : { type: "commands" };
+    const r = await this.api("setChatMenuButton", { menu_button });
+    if (!r.ok) console.error(`[polpo/telegram] menu button: ${r.description ?? "refused"}`);
+    return r.ok;
+  }
+
+  private async answerPreCheckout(q: TelegramPreCheckoutQuery): Promise<void> {
+    const ok = this.starsPayments && q.currency === "XTR";
+    await this.api("answerPreCheckoutQuery", { pre_checkout_query_id: q.id, ok, ...(ok ? {} : { error_message: "Payments are not active for this bot." }) });
+  }
+
+  /** Give back a Stars payment (the person's Telegram id and the payment's charge id, from the payment event). */
+  async refundStars(userId: string, chargeId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const r = await this.api("refundStarPayment", { user_id: Number(userId), telegram_payment_charge_id: chargeId });
+    return r.ok ? { ok: true } : { ok: false, error: r.description ?? "Telegram refused the refund" };
+  }
+
   private async handlePollAnswer(a: TelegramPollAnswer): Promise<void> {
     if (!a.user || a.user.is_bot) return;
     const poll = this.polls.get(a.poll_id);
@@ -813,6 +848,7 @@ export class TelegramCallbackPoller {
    * files it names, already read. Returns the sent message ids, or the reason Telegram refused it.
    */
   async sendRich(chatId: string, message: TelegramOutbound, files?: Map<string, TelegramUpload>, target?: TelegramSendTarget): Promise<{ ok: true; ids: number[] } | { ok: false; error: string }> {
+    if (message.type === "invoice" && !this.starsPayments) return { ok: false, error: "Stars payments are off for this bot (turn on starsPayments in the channel's settings)" };
     let call;
     try {
       call = telegramCall(chatId, message, files, target);
@@ -1199,6 +1235,15 @@ interface TelegramUpdate {
   edited_message?: TelegramMessage;
   message_reaction?: TelegramMessageReaction;
   poll_answer?: TelegramPollAnswer;
+  pre_checkout_query?: TelegramPreCheckoutQuery;
+}
+
+export interface TelegramPreCheckoutQuery {
+  id: string;
+  from: TelegramUser;
+  currency: string;
+  total_amount: number;
+  invoice_payload: string;
 }
 
 type TelegramReactionType = { type: string; emoji?: string; custom_emoji_id?: string };
