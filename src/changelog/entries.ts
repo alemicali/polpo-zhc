@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-progress-lines",
+    date: "2026-12-15",
+    kind: "improved",
+    title: "Messaggi di avanzamento più naturali",
+    summary: "Mentre l'agente lavora, in WhatsApp e Telegram non ripete sempre la stessa frase e quando prepara un'immagine dice cosa sta disegnando.",
+    body: "Le righe come «🔎 Cerco sul web…» cambiano formulazione di volta in volta. Per le immagini, al posto di «Making an image…», l'agente scrive per esempio «🎨 Sto disegnando un tramonto su Trapani…», prendendo le prime parole della descrizione dell'immagine.",
+  },
+  {
     id: "2026-12-15-agent-voice-model",
     date: "2026-12-15",
     kind: "improved",

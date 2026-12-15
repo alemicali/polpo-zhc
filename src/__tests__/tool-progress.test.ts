@@ -2,12 +2,22 @@ import { describe, expect, it } from "vitest";
 import { progressLanguage, progressSender, statusProgressLine, toolProgressLine } from "../notifications/tool-progress.js";
 import { toolProgressDetail } from "@polpo-ai/server";
 
+const first = () => 0;
+
 describe("tool progress lines", () => {
+  it("says it a little differently each time, and tells what an image shows", () => {
+    expect(toolProgressLine("image_generate", "un tramonto su Trapani", "it", first)).toBe("🎨 Sto disegnando un tramonto su Trapani…");
+    expect(toolProgressLine("image_generate", undefined, "it", () => 1)).toBe("🎨 Ti disegno qualcosa…");
+    const seen = new Set(Array.from({ length: 40 }, () => toolProgressLine("search_web", "meteo", "it")));
+    expect(seen.size).toBeGreaterThan(1);
+    expect(toolProgressLine("search_web", "meteo", "it", () => 99)).toBe("🔎 Vediamo cosa si trova su «meteo»…");
+  });
+
   it("tells searches, pages and browsing, with their detail", () => {
-    expect(toolProgressLine("search_web", "pizzerie a Trapani", "it")).toBe("🔎 Cerco sul web: «pizzerie a Trapani»…");
-    expect(toolProgressLine("http_fetch", "example.com", "en")).toBe("🌐 Reading example.com…");
-    expect(toolProgressLine("browser_navigate", "comune.trapani.it", "it")).toBe("🧭 Apro comune.trapani.it nel browser…");
-    expect(toolProgressLine("browser_click", undefined, "en")).toBe("🖱️ Using the browser…");
+    expect(toolProgressLine("search_web", "pizzerie a Trapani", "it", first)).toBe("🔎 Cerco sul web: «pizzerie a Trapani»…");
+    expect(toolProgressLine("http_fetch", "example.com", "en", first)).toBe("🌐 Reading example.com…");
+    expect(toolProgressLine("browser_navigate", "comune.trapani.it", "it", first)).toBe("🧭 Apro comune.trapani.it nel browser…");
+    expect(toolProgressLine("browser_click", undefined, "en", first)).toBe("🖱️ Using the browser…");
   });
 
   it("stays quiet for internal tools", () => {
@@ -33,6 +43,7 @@ describe("tool progress detail", () => {
     expect(toolProgressDetail({ query: "  meteo   oggi " })).toEqual({ detail: "meteo oggi" });
     expect(toolProgressDetail({ path: "/workspace/out/report.pdf", content: "secret" })).toEqual({ detail: "report.pdf" });
     expect(toolProgressDetail({ content: "secret" })).toEqual({});
+    expect(toolProgressDetail({ prompt: "Un tramonto su Trapani, stile acquerello, luce calda", size: "1024x1024" })).toEqual({ detail: "un tramonto su Trapani" });
     expect(toolProgressDetail(undefined)).toEqual({});
   });
 });

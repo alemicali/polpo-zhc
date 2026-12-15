@@ -2631,6 +2631,14 @@ export function toolProgressDetail(args: unknown): { detail?: string } {
   }
   const query = str(a.query) ?? str(a.q) ?? str(a.search) ?? str(a.question);
   if (query) return { detail: query.replace(/\s+/g, " ").slice(0, 60) };
+  // an image: what it shows, from its description (the first few words, up to the first comma or stop)
+  const prompt = str(a.prompt);
+  if (prompt) {
+    const head = prompt.replace(/\s+/g, " ").split(/[,.;:\n]/)[0]!.trim();
+    const words = head.split(" ");
+    const short = words.length > 8 ? `${words.slice(0, 8).join(" ")}…` : head;
+    if (short) return { detail: (short.charAt(0).toLowerCase() + short.slice(1)).slice(0, 60) };
+  }
   const path = str(a.path) ?? str(a.file) ?? str(a.filename);
   if (path) return { detail: path.split(/[\\/]/).pop()!.slice(0, 60) };
   return {};
