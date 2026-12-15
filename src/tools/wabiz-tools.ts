@@ -61,9 +61,9 @@ const row = Type.Object({ id: Type.String(), title: Type.String({ description: "
 export const WabizSendInteractiveSchema = Type.Object({
   channel: channelParam, to: toParam, reply_to: replyToParam,
   kind: Type.Union([
-    Type.Literal("buttons"), Type.Literal("list"), Type.Literal("cta_url"), Type.Literal("location_request"), Type.Literal("location"),
+    Type.Literal("buttons"), Type.Literal("list"), Type.Literal("cta_url"), Type.Literal("carousel"), Type.Literal("location_request"), Type.Literal("location"),
     Type.Literal("contacts"), Type.Literal("voice_call"), Type.Literal("call_permission_request"), Type.Literal("address"),
-  ], { description: "buttons (up to 3 reply buttons), list (up to 10 rows in sections), cta_url (a link button), location_request, location (send a place), contacts (contact cards), voice_call (a call button), call_permission_request, address (India only)" }),
+  ], { description: "buttons (up to 3 reply buttons), list (up to 10 rows in sections), cta_url (a link button), carousel (2–10 cards with an image or video, a short text and a link or quick replies: products, rooms, offers to swipe through), location_request, location (send a place), contacts (contact cards), voice_call (a call button), call_permission_request, address (India only)" }),
   body: Type.Optional(Type.String({ description: "The message's text" })),
   header: Type.Optional(Type.String({ description: "A text header (≤ 60)" })),
   header_media: Type.Optional(Type.Object({ type: Type.Union([Type.Literal("image"), Type.Literal("video"), Type.Literal("document")]), link: Type.Optional(Type.String()), media_id: Type.Optional(Type.String()) }, { description: "Or a media header (buttons, cta_url)" })),
@@ -79,6 +79,15 @@ export const WabizSendInteractiveSchema = Type.Object({
   ttl_minutes: Type.Optional(Type.Number({ description: "voice_call: how long the button works (1–43200)" })),
   payload: Type.Optional(Type.String({ description: "voice_call: returned with the call" })),
   values: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "address: prefilled fields" })),
+  cards: Type.Optional(Type.Array(Type.Object({
+    image: Type.Optional(Type.String({ description: "A public https link to the card's image (or video)" })),
+    video: Type.Optional(Type.Boolean({ description: "The link is a video (MP4)" })),
+    media_id: Type.Optional(Type.String({ description: "Or a Meta media id already uploaded" })),
+    text: Type.Optional(Type.String({ description: "The card's text (≤ 160, up to 2 line breaks)" })),
+    url: Type.Optional(Type.String({ description: "A link button: its address…" })),
+    url_label: Type.Optional(Type.String({ description: "…and its label (≤ 20)" })),
+    buttons: Type.Optional(Type.Array(button, { description: "Or up to 3 quick replies (the tap comes back with the id)" })),
+  }), { description: "carousel: 2–10 cards; every card a link button or the same number of quick replies" })),
 });
 export const WabizSendFlowSchema = Type.Object({
   channel: channelParam, to: toParam, reply_to: replyToParam,
@@ -155,12 +164,25 @@ export interface WabizToolContext {
   origin?: { channel: string; chatId: string };
   /** Read a file of the agent's workspace (wabiz_send_media path): never outside it. */
   readFile?: (path: string) => Promise<{ data: Buffer; filename: string }>;
+  /**
+   * An app user's turn (agent endpoint answering a WhatsApp chat): the tools answer only the chat the
+   * turn came from (origin), whatever channel or `to` they are given, and only the answering ones exist.
+   */
+  locked?: boolean;
 }
+
+/** What an endpoint's turn may use on its own chat: answers, never templates, other people or the inbox. */
+export const WABIZ_LOCKED_TOOL_NAMES = ["wabiz_send", "wabiz_send_media", "wabiz_send_interactive", "wabiz_send_flow", "wabiz_send_products", "wabiz_react"] as const;
 
 const text = (t: string, details: Record<string, unknown> = {}) => ({ content: [{ type: "text" as const, text: t }], details });
 
 function resolveChannel(s: WaBusinessService, channel: string | undefined, ctx: WabizToolContext): string {
   const names = s.channelNames();
+  if (ctx.locked) {
+    if (!ctx.origin || !names.includes(ctx.origin.channel)) throw new Error("This conversation is not a WhatsApp Business chat");
+    if (channel && channel !== ctx.origin.channel) throw new Error("You can only answer the person you are talking to");
+    return ctx.origin.channel;
+  }
   if (channel) {
     if (!names.includes(channel)) throw new Error(`No WhatsApp Business channel "${channel}" (${names.join(", ") || "none configured"})`);
     return channel;
@@ -171,6 +193,13 @@ function resolveChannel(s: WaBusinessService, channel: string | undefined, ctx: 
 }
 
 function recipient(to: string | undefined, channel: string, ctx: WabizToolContext): string {
+  if (ctx.locked) {
+    if (ctx.origin?.channel !== channel) throw new Error("This conversation is not a WhatsApp Business chat");
+    const own = ctx.origin.chatId;
+    const digits = (v: string) => v.replace(/^.*:/, "").replace(/\D/g, "");
+    if (to?.trim() && digits(to) !== digits(own)) throw new Error("You can only answer the person you are talking to");
+    return own;
+  }
   if (to?.trim()) return to.trim();
   if (ctx.origin?.channel === channel) return ctx.origin.chatId;
   throw new Error("Say who to send it to (to: a phone number with country code)");
@@ -249,6 +278,14 @@ export function createWabizTools(ctx: WabizToolContext, allowedTools?: string[])
           case "buttons": m = { type: "buttons", body, ...(header ? { header } : {}), ...(p.footer ? { footer: p.footer } : {}), buttons: p.buttons ?? [], ...reply }; break;
           case "list": m = { type: "list", body, ...(p.header ? { header: p.header } : {}), ...(p.footer ? { footer: p.footer } : {}), button: p.list_button ?? "Choose", sections: p.sections ?? [], ...reply }; break;
           case "cta_url": m = { type: "cta_url", body, ...(header ? { header } : {}), ...(p.footer ? { footer: p.footer } : {}), displayText: p.button_text ?? "", url: p.url ?? "", ...reply }; break;
+          case "carousel": m = {
+            type: "carousel", body, ...reply,
+            cards: (p.cards ?? []).map((c: { image?: string; video?: boolean; media_id?: string; text?: string; url?: string; url_label?: string; buttons?: Array<{ id: string; title: string }> }) => ({
+              header: { type: c.video ? "video" as const : "image" as const, ...(c.media_id ? { mediaId: c.media_id } : c.image ? { link: c.image } : {}) },
+              ...(c.text ? { body: c.text } : {}),
+              ...(c.url ? { url: { displayText: c.url_label ?? "Open", url: c.url } } : c.buttons?.length ? { buttons: c.buttons } : {}),
+            })),
+          }; break;
           case "location_request": m = { type: "location_request", body, ...reply }; break;
           case "location": m = { type: "location", latitude: Number(p.latitude), longitude: Number(p.longitude), ...(p.name ? { name: p.name } : {}), ...(p.address ? { address: p.address } : {}), ...reply }; break;
           case "contacts": m = { type: "contacts", contacts: (p.contacts ?? []).map((c: { name: string; phones?: string[]; emails?: string[]; company?: string }) => ({ name: c.name, ...(c.phones ? { phones: c.phones.map((phone) => ({ phone })) } : {}), ...(c.emails ? { emails: c.emails.map((email) => ({ email })) } : {}), ...(c.company ? { company: c.company } : {}) })), ...reply }; break;
@@ -389,6 +426,7 @@ export function createWabizTools(ctx: WabizToolContext, allowedTools?: string[])
       })(),
     },
   ];
+  if (ctx.locked) return all.filter((t) => (WABIZ_LOCKED_TOOL_NAMES as readonly string[]).includes(t.name));
   return allowedTools === undefined ? all : all.filter((t) => grantsWabizTool(allowedTools, t.name));
 }
 

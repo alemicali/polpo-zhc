@@ -242,6 +242,8 @@ export interface ChannelEndpointRunner {
     endpoint: string; channel: string; user: string; session: string; message: string;
     media?: ChannelContentPart[];
     onStarted?: (mode: "turn" | "task") => void;
+    /** The chat this message came from: the turn's WhatsApp tools answer only there. */
+    origin?: ConversationCheckTarget;
     /** Each step of the run as it starts (tools, task activity): progress for the person writing. */
     onStep?: (step: { kind: string; label: string; detail?: string }) => void;
   }): Promise<ChannelEndpointResult>;
@@ -1902,7 +1904,11 @@ export class ChannelGateway {
         ? toolProgressLine(step.label, step.detail, live.lang)
         : step.kind === "status" ? statusProgressLine(step.label) : undefined)
       : undefined;
-    const result = runner.run({ endpoint, channel, user, session, message, ...(media.length ? { media } : {}), onStarted: mode => accepted(mode), ...(onStep ? { onStep } : {}) });
+    const origin = this.checkTarget(msg);
+    const result = runner.run({
+      endpoint, channel, user, session, message, ...(media.length ? { media } : {}), onStarted: mode => accepted(mode), ...(onStep ? { onStep } : {}),
+      ...(origin ? { origin } : {}),
+    });
     void result.finally(() => live.stop()).catch(() => undefined);
     const failed = (err: unknown): string => {
       this.log("warn", `${msg.channel}: endpoint ${endpoint} did not answer ${user}: ${err instanceof Error ? err.message : String(err)}`);

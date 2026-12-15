@@ -175,6 +175,26 @@ function OutboundContent({ m, c }: { m: WaBusinessMessage; c: Content }) {
           <a href={str(c.url)} target="_blank" rel="noreferrer" className="inline-flex" data-testid="wabiz-out-cta"><Chip icon={Forward} tone="info">{str(c.displayText)} → {str(c.url)}</Chip></a>
         </InteractiveFrame>
       );
+    case "carousel":
+      return (
+        <InteractiveFrame c={c}>
+          <div className="flex gap-2 overflow-x-auto pb-1" data-testid="wabiz-out-carousel">
+            {arr(c.cards).map((card, i) => {
+              const k = obj(card);
+              const url = obj(k.url);
+              return (
+                <div key={i} className="w-40 shrink-0 space-y-1 rounded-md border border-border/60 p-2">
+                  <p className="text-micro uppercase tracking-label text-muted-foreground">{str(obj(k.header).type) || "image"} {i + 1}</p>
+                  {k.body ? <p className="text-caption">{str(k.body)}</p> : null}
+                  {url.url
+                    ? <a href={str(url.url)} target="_blank" rel="noreferrer" className="inline-flex"><Chip icon={Forward} tone="info">{str(url.displayText)}</Chip></a>
+                    : <div className="flex flex-wrap gap-1">{arr(k.buttons).map((b) => <Chip key={str(obj(b).id)}>{str(obj(b).title)}</Chip>)}</div>}
+                </div>
+              );
+            })}
+          </div>
+        </InteractiveFrame>
+      );
     case "location_request":
       return <InteractiveFrame c={c}><Chip icon={MapPin} testId="wabiz-out-location-request">Send location</Chip></InteractiveFrame>;
     case "flow":

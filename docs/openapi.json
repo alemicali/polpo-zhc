@@ -7574,6 +7574,107 @@
               "type": {
                 "type": "string",
                 "enum": [
+                  "carousel"
+                ]
+              },
+              "body": {
+                "type": "string"
+              },
+              "cards": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "header": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "image",
+                            "video"
+                          ]
+                        },
+                        "link": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "mediaId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    "body": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "url": {
+                      "type": "object",
+                      "properties": {
+                        "displayText": {
+                          "type": "string",
+                          "maxLength": 20
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      },
+                      "required": [
+                        "displayText",
+                        "url"
+                      ]
+                    },
+                    "buttons": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string",
+                            "maxLength": 20
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title"
+                        ]
+                      },
+                      "minItems": 1,
+                      "maxItems": 3
+                    }
+                  },
+                  "required": [
+                    "header"
+                  ]
+                },
+                "minItems": 2,
+                "maxItems": 10,
+                "description": "2–10 cards; every card a link button (url) or the same number of quick replies (buttons)"
+              },
+              "replyTo": {
+                "type": "string",
+                "description": "Quote this message (its wamid)"
+              }
+            },
+            "required": [
+              "type",
+              "body",
+              "cards"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
                   "location_request"
                 ]
               },

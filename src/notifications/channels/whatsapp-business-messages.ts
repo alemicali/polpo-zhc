@@ -62,7 +62,7 @@ export interface WaTemplate {
 const LIMIT = {
   bodyInteractive: 1024, bodyList: 4096, header: 60, footer: 60, buttonTitle: 20, buttonId: 256, buttons: 3,
   listButton: 20, sections: 10, rows: 10, sectionTitle: 24, rowTitle: 24, rowDescription: 72, rowId: 200,
-  ctaText: 20, flowCta: 30, products: 30, productSections: 10, caption: 1024, callButton: 20, callPayload: 512,
+  ctaText: 20, carouselCards: 10, cardBody: 160, cardButtons: 3, flowCta: 30, products: 30, productSections: 10, caption: 1024, callButton: 20, callPayload: 512,
 } as const;
 
 export class WaPayloadError extends Error {
@@ -201,6 +201,35 @@ export function outboundPayload(o: WaBizOutbound, defaults: { catalogId?: string
         type: "cta_url", ...(h ? { header: h } : {}), body: { text: need(o.body, "body", LIMIT.bodyInteractive) }, ...(footer ? { footer: { text: footer } } : {}),
         action: { name: "cta_url", parameters: { display_text: need(o.displayText, "button text", LIMIT.ctaText), url: o.url } },
       });
+    }
+    case "carousel": {
+      const cards = Array.isArray(o.cards) ? o.cards : [];
+      if (cards.length < 2 || cards.length > LIMIT.carouselCards) fail(`carousel: 2 to ${LIMIT.carouselCards} cards (got ${cards.length})`);
+      // Meta refuses a carousel whose cards differ: all link buttons, or all the same number of quick replies
+      const shape = (c: (typeof cards)[number]) => (c.url ? "url" : `replies:${c.buttons?.length ?? 0}`);
+      const first = shape(cards[0]!);
+      if (first === "replies:0") fail("carousel: every card needs a link button (url) or quick replies (buttons)");
+      const built = cards.map((c, i) => {
+        if (shape(c) !== first) fail(`carousel card ${i + 1}: every card needs the same kind of buttons (${first === "url" ? "one link" : `${first.slice(8)} quick replies`})`);
+        if (c.url && c.buttons?.length) fail(`carousel card ${i + 1}: a link button or quick replies, not both`);
+        if (c.header?.type !== "image" && c.header?.type !== "video") fail(`carousel card ${i + 1}: the header is an image or a video`);
+        const kind = c.header.type;
+        const body = opt(c.body, `carousel card ${i + 1} text`, LIMIT.cardBody);
+        if (body && body.split("\n").length > 3) fail(`carousel card ${i + 1} text: at most 2 line breaks`);
+        let action: Record<string, unknown>;
+        if (c.url) {
+          let ok = false;
+          try { ok = ["https:", "http:"].includes(new URL(c.url.url).protocol); } catch { ok = false; }
+          if (!ok) fail(`carousel card ${i + 1}: url must be a web address (https)`);
+          action = { name: "cta_url", parameters: { display_text: need(c.url.displayText, `carousel card ${i + 1} button text`, LIMIT.ctaText), url: c.url.url } };
+        } else {
+          const buttons = c.buttons!;
+          if (buttons.length > LIMIT.cardButtons) fail(`carousel card ${i + 1}: up to ${LIMIT.cardButtons} quick replies`);
+          action = { buttons: buttons.map((b, j) => ({ type: "quick_reply", quick_reply: { id: need(b.id, `card ${i + 1} button ${j + 1} id`, LIMIT.buttonId), title: need(b.title, `card ${i + 1} button ${j + 1} title`, LIMIT.buttonTitle) } })) };
+        }
+        return { card_index: i, type: "cta_url", header: { type: kind, [kind]: mediaRef(c.header, `carousel card ${i + 1} ${kind}`) }, ...(body ? { body: { text: body } } : {}), action };
+      });
+      return interactive({ type: "carousel", body: { text: need(o.body, "body", LIMIT.bodyInteractive) }, action: { cards: built } });
     }
     case "location_request":
       return interactive({ type: "location_request_message", body: { text: need(o.body, "body", LIMIT.bodyInteractive) }, action: { name: "send_location" } });
@@ -352,6 +381,7 @@ export function outboundSummary(o: WaBizOutbound): string {
     case "buttons": return `${o.body}\n[buttons: ${o.buttons.map((b) => b.title).join(" | ")}]`;
     case "list": return `${o.body}\n[list "${o.button}": ${o.sections.flatMap((s) => s.rows.map((r) => r.title)).join(" | ")}]`;
     case "cta_url": return `${o.body}\n[${o.displayText} → ${o.url}]`;
+    case "carousel": return `${o.body}\n[carousel: ${o.cards.map((c, i) => `${i + 1}. ${c.body ?? c.header.type}${c.url ? ` (${c.url.displayText} → ${c.url.url})` : c.buttons?.length ? ` (${c.buttons.map((b) => b.title).join(" | ")})` : ""}`).join("; ")}]`;
     case "location_request": return `${o.body}\n[send location]`;
     case "flow": return `${o.body}\n[flow ${o.flowId ?? o.flowName}: ${o.cta}]`;
     case "product": return `${o.body ?? ""}\n[product ${o.productRetailerId}]`.trim();
