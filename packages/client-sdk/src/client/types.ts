@@ -1235,6 +1235,10 @@ export interface ChannelGatewayConfig {
   groupReplies?: "mentions" | "intent";
   /** Telegram: the answer appears while it is being written. Default off. */
   liveReplies?: boolean;
+  /** Telegram: the menu button opens this Mini App. */
+  miniApp?: { text: string; url: string };
+  /** Telegram: payments in Stars (invoices) on; default off. */
+  starsPayments?: boolean;
   /** groupReplies "intent": how sure the classifier must be (0–1). Default 0.7. */
   intentThreshold?: number;
   /** Who may use slash commands: all (default), operators, none. */
@@ -5270,9 +5274,10 @@ export type TelegramOutbound =
   | { type: "venue"; latitude: number; longitude: number; title: string; address: string }
   | { type: "contact"; phone: string; firstName: string; lastName?: string }
   | { type: "poll"; question: string; options: string[]; multiple?: boolean; anonymous?: boolean; quiz?: { correct: number; explanation?: string } }
-  | { type: "buttons"; text: string; buttons: Array<Array<{ text: string; url: string }>> }
+  | { type: "buttons"; text: string; buttons: Array<Array<{ text: string; url?: string; app?: string }>> }
   | { type: "dice"; emoji?: "🎲" | "🎯" | "🏀" | "⚽" | "🎳" | "🎰" }
-  | { type: "keyboard"; text: string; buttons?: Array<Array<{ text: string; request?: "location" | "contact" }>>; placeholder?: string; once?: boolean; remove?: boolean };
+  | { type: "keyboard"; text: string; buttons?: Array<Array<{ text: string; request?: "location" | "contact"; app?: string }>>; placeholder?: string; once?: boolean; remove?: boolean }
+  | { type: "invoice"; title: string; description: string; stars: number; payload?: string; photoUrl?: string };
 
 export interface TelegramChats {
   bots: Array<{ key: string; agent?: string }>;
@@ -5297,7 +5302,7 @@ export interface TelegramSendResult { sent: boolean; bot: string; ids?: number[]
 /** The "channel:telegram-event" payload, and an entry of GET /telegram/events. */
 export interface TelegramEvent {
   channel: string;
-  kind: "location" | "live_location" | "venue" | "contact" | "poll" | "dice" | "sticker" | "edited" | "reaction" | "poll_answer";
+  kind: "location" | "live_location" | "venue" | "contact" | "poll" | "dice" | "sticker" | "edited" | "reaction" | "poll_answer" | "payment" | "refund" | "app_data";
   chatId: string;
   threadId?: number;
   messageId?: number;

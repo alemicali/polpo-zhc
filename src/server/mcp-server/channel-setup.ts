@@ -35,6 +35,8 @@ function routeView(name: string, c: Channel): Record<string, unknown> {
     ...(g.progress ? { progress: g.progress } : {}),
     ...(g.groupReplies ? { group_replies: g.groupReplies } : {}), ...(g.intentThreshold !== undefined ? { intent_threshold: g.intentThreshold } : {}),
     ...(g.liveReplies ? { live_replies: true } : {}),
+    ...(g.miniApp ? { mini_app: g.miniApp } : {}),
+    ...(g.starsPayments ? { stars_payments: true } : {}),
     ...(g.sessionMode ? { session_mode: g.sessionMode } : {}), ...(g.sessionIdleMinutes !== undefined ? { session_idle_minutes: g.sessionIdleMinutes } : {}),
     ...(g.agentSessions ? { agent_sessions: g.agentSessions } : {}),
     dm_policy: g.dmPolicy ?? defaultDmPolicy(c.type),
@@ -124,6 +126,9 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
       group_replies: z.enum(["mentions", "intent"]).optional().describe("In groups: mentions, replies and commands only, or also what a classifier judges is for this agent"),
       intent_threshold: z.number().min(0).max(1).optional().describe("group_replies intent: how sure the classifier must be"),
       live_replies: z.boolean().optional().describe("Telegram: the answer appears while it is being written (one message, updated about every second)"),
+      mini_app_url: z.string().optional().describe("Telegram: the menu button opens this Mini App (https page); empty string removes it"),
+      mini_app_text: z.string().max(64).optional().describe("Telegram: the menu button's label (default \"Open\")"),
+      stars_payments: z.boolean().optional().describe("Telegram: agents may ask for payments in Stars; default off"),
       session_mode: z.enum(["per-peer", "shared"]).optional().describe("Each person their own session, or the web UI's latest"),
       session_idle_minutes: z.number().int().min(0).optional().describe("Minutes of quiet before a new session (0: never)"),
       agent_sessions: z.record(z.string(), z.object({
@@ -150,7 +155,7 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     const before = current.gateway ?? {};
     const g: Gateway = { ...before };
     const touched = Object.entries(a).some(([k, v]) => k !== "channel" && v !== undefined);
-    if (!touched) return fail("Nothing to change: give inbound, agent, endpoint, endpoint_ack, progress, reply_to, group_replies, intent_threshold, live_replies, session_mode, session_idle_minutes or agent_sessions.");
+    if (!touched) return fail("Nothing to change: give inbound, agent, endpoint, endpoint_ack, progress, reply_to, group_replies, intent_threshold, live_replies, mini_app_url, mini_app_text, stars_payments, session_mode, session_idle_minutes or agent_sessions.");
     g.enableInbound = a.inbound ?? true;
     if (a.agent === null) delete g.agent; else if (a.agent !== undefined) { g.agent = a.agent; delete g.endpoint; }
     if (a.endpoint === null) delete g.endpoint; else if (a.endpoint !== undefined) { g.endpoint = a.endpoint; delete g.agent; }
@@ -161,6 +166,14 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     if (a.group_replies !== undefined) g.groupReplies = a.group_replies;
     if (a.intent_threshold !== undefined) g.intentThreshold = a.intent_threshold;
     if (a.live_replies !== undefined) { if (a.live_replies) g.liveReplies = true; else delete g.liveReplies; }
+    if (a.mini_app_url !== undefined || a.mini_app_text !== undefined) {
+      const app = g.miniApp as { text: string; url: string } | undefined;
+      const url = a.mini_app_url ?? app?.url ?? "";
+      if (!url) delete g.miniApp;
+      else if (!/^https:\/\//i.test(url)) return fail("mini_app_url: an https:// page");
+      else g.miniApp = { text: a.mini_app_text?.trim() || app?.text || "Open", url };
+    }
+    if (a.stars_payments !== undefined) { if (a.stars_payments) g.starsPayments = true; else delete g.starsPayments; }
     if (a.session_mode !== undefined) g.sessionMode = a.session_mode;
     if (a.session_idle_minutes !== undefined) g.sessionIdleMinutes = a.session_idle_minutes;
     if (a.agent_sessions) {

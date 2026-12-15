@@ -94,13 +94,24 @@ export function TelegramComposer() {
       {kind === "buttons" && (
         <div className="space-y-1.5">
           <Textarea rows={2} placeholder="Message (Markdown)" value={f.text ?? ""} onChange={set("text")} />
-          <Textarea rows={3} placeholder={"One link per line: Text | https://link"} value={f.links ?? ""} onChange={set("links")} />
+          <Textarea rows={3} placeholder={"One link per line: Text | https://link\nMini App: Text | app https://page"} value={f.links ?? ""} onChange={set("links")} />
         </div>
       )}
       {kind === "keyboard" && (
         <div className="space-y-1.5">
           <Textarea rows={2} placeholder="Message (Markdown)" value={f.text ?? ""} onChange={set("text")} />
           <Textarea rows={3} placeholder={"One row per line, buttons split by ;\n📍 Send my position | location ; 📇 My number | contact\nLater\n(empty: removes the keyboard)"} value={f.keys ?? ""} onChange={set("keys")} />
+        </div>
+      )}
+      {kind === "invoice" && (
+        <div className="space-y-1.5" data-testid="telegram-invoice">
+          <Input placeholder="Title (up to 32 characters)" value={f.title ?? ""} onChange={set("title")} />
+          <Textarea rows={2} placeholder="Description" value={f.description ?? ""} onChange={set("description")} />
+          <div className="grid grid-cols-2 gap-1.5">
+            <Input type="number" min={1} placeholder="Stars" value={f.stars ?? ""} onChange={set("stars")} />
+            <Input placeholder="What it is for (optional)" value={f.payload ?? ""} onChange={set("payload")} />
+          </div>
+          <p className="text-caption text-muted-foreground">Needs Stars payments on in the channel settings.</p>
         </div>
       )}
       {kind === "dice" && (

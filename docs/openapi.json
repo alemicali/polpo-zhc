@@ -50741,6 +50741,9 @@
                           "intent"
                         ]
                       },
+                      "liveReplies": {
+                        "type": "boolean"
+                      },
                       "intentThreshold": {
                         "type": "number",
                         "minimum": 0,

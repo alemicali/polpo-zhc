@@ -970,6 +970,8 @@ const ChannelGatewaySchema = z.object({
   }).strict().optional(),
   groupReplies: z.enum(["mentions", "intent"]).optional(),
   liveReplies: z.boolean().optional(),
+  miniApp: z.object({ text: z.string().min(1).max(64), url: z.string().regex(/^https:\/\//, "an https:// URL") }).optional(),
+  starsPayments: z.boolean().optional(),
   intentThreshold: z.number().min(0).max(1).optional(),
   commands: z.enum(["all", "operators", "none"]).optional(),
 }).strict();

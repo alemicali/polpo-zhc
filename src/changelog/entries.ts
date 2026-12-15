@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-telegram-miniapps-stars",
+    date: "2026-12-15",
+    kind: "new",
+    title: "Telegram: Mini App e pagamenti in Stelle",
+    summary: "I pulsanti possono aprire una pagina come Mini App di Telegram e il menu del bot può aprirla. Con i pagamenti in Stelle accesi gli agenti chiedono un pagamento e lo vedono arrivare.",
+    body: "**Mini App**\n\nUn pulsante può aprire una pagina https dentro Telegram come Mini App; quello che la pagina rimanda arriva all'agente. In **Mini App**, nelle impostazioni del canale Telegram, il pulsante del menu del bot apre quella pagina.\n\n**Pagamenti in Stelle**\n\nSono spenti all'inizio. Con **Payments in Stars** acceso gli agenti possono chiedere un pagamento in Stelle di Telegram; quando arriva l'agente lo sa e consegna quello che è stato comprato. I pagamenti compaiono in **Received**, dove puoi rimborsarli con **Refund**.",
+  },
+  {
     id: "2026-12-15-telegram-live",
     date: "2026-12-15",
     kind: "new",

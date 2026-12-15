@@ -2302,6 +2302,11 @@ export class PolpoClient {
     return (await this.get<{ events: TelegramEvent[] }>(`/telegram/events${q ? `?${q}` : ""}`)).events;
   }
 
+  /** Give back a Stars payment (channel, payer's Telegram id and charge id, from a payment event). */
+  refundTelegramStars(req: { channel: string; userId: string; chargeId: string }): Promise<{ refunded: boolean }> {
+    return this.post("/telegram/refund", req);
+  }
+
   /** Send on Telegram: text and files, or one rich message (media, album, place, contact, poll, link buttons, dice). */
   sendTelegram(req: TelegramSendRequest): Promise<TelegramSendResult> {
     return this.post("/telegram/send", req);

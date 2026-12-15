@@ -84,10 +84,18 @@ export function telegramCall(chatId: string, m: TelegramOutbound, files: Map<str
     case "buttons":
       return {
         method: "sendMessage",
-        json: { ...base, text: markdownToTelegramHtml(m.text), parse_mode: "HTML", reply_markup: { inline_keyboard: m.buttons.map((row) => row.map((b) => ({ text: b.text, url: b.url }))) } },
+        json: { ...base, text: markdownToTelegramHtml(m.text), parse_mode: "HTML", reply_markup: { inline_keyboard: m.buttons.map((row) => row.map((b) => (b.app ? { text: b.text, web_app: { url: b.app } } : { text: b.text, url: b.url }))) } },
       };
     case "dice":
       return { method: "sendDice", json: { ...base, ...(m.emoji ? { emoji: m.emoji } : {}) } };
+    case "invoice":
+      return {
+        method: "sendInvoice",
+        json: {
+          ...base, title: m.title, description: m.description, payload: m.payload ?? m.title, currency: "XTR",
+          prices: [{ label: m.title, amount: m.stars }], ...(m.photoUrl ? { photo_url: m.photoUrl } : {}),
+        },
+      };
     case "keyboard":
       return {
         method: "sendMessage",
@@ -95,7 +103,7 @@ export function telegramCall(chatId: string, m: TelegramOutbound, files: Map<str
           ...base, text: markdownToTelegramHtml(m.text), parse_mode: "HTML",
           reply_markup: m.remove ? { remove_keyboard: true } : {
             keyboard: (m.buttons ?? []).map((row) => row.map((b) => ({
-              text: b.text, ...(b.request === "location" ? { request_location: true } : b.request === "contact" ? { request_contact: true } : {}),
+              text: b.text, ...(b.request === "location" ? { request_location: true } : b.request === "contact" ? { request_contact: true } : b.app ? { web_app: { url: b.app } } : {}),
             }))),
             resize_keyboard: true, one_time_keyboard: m.once ?? true, ...(m.placeholder ? { input_field_placeholder: m.placeholder } : {}),
           },

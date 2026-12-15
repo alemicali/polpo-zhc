@@ -19,13 +19,19 @@ export type TelegramOutbound =
   | { type: "venue"; latitude: number; longitude: number; title: string; address: string }
   | { type: "contact"; phone: string; firstName: string; lastName?: string }
   | { type: "poll"; question: string; options: string[]; multiple?: boolean; anonymous?: boolean; quiz?: { correct: number; explanation?: string } }
-  | { type: "buttons"; text: string; buttons: Array<Array<{ text: string; url: string }>> }
+  /** Link buttons: `url` opens a page, `app` opens it as a Telegram Mini App (private chats). */
+  | { type: "buttons"; text: string; buttons: Array<Array<{ text: string; url?: string; app?: string }>> }
   | { type: "dice"; emoji?: TelegramDice }
   /**
    * Reply buttons under the typing box: a tap sends the button's text, or the person's location or
    * contact card (`request`). `remove: true` takes the keyboard away. Shown until used (`once`, default) or removed.
    */
-  | { type: "keyboard"; text: string; buttons?: Array<Array<{ text: string; request?: "location" | "contact" }>>; placeholder?: string; once?: boolean; remove?: boolean };
+  | { type: "keyboard"; text: string; buttons?: Array<Array<{ text: string; request?: "location" | "contact"; app?: string }>>; placeholder?: string; once?: boolean; remove?: boolean }
+  /**
+   * A payment request in Telegram Stars (the channel's starsPayments must be on). `payload` comes back
+   * with the payment, to know what was paid for.
+   */
+  | { type: "invoice"; title: string; description: string; stars: number; payload?: string; photoUrl?: string };
 
 export const TELEGRAM_DICE = ["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"] as const;
 export type TelegramDice = (typeof TELEGRAM_DICE)[number];
@@ -105,7 +111,10 @@ export function telegramOutboundProblem(m: unknown): string | undefined {
       if (!all.length || all.length > L.buttonsMax) return `buttons: 1–${L.buttonsMax} link buttons in rows`;
       for (const b of all) {
         if (!b?.text?.trim() || b.text.length > L.buttonText) return `button text: 1–${L.buttonText} characters`;
-        if (!/^(https:\/\/|tg:\/\/)[^\s]+$/i.test(b.url ?? "")) return `button "${b.text}": an https:// or tg:// link`;
+        if (b.app !== undefined) {
+          if (b.url !== undefined) return `button "${b.text}": url or app, not both`;
+          if (!/^https:\/\/[^\s]+$/i.test(b.app)) return `button "${b.text}": app is an https:// page`;
+        } else if (!/^(https:\/\/|tg:\/\/)[^\s]+$/i.test(b.url ?? "")) return `button "${b.text}": an https:// or tg:// link`;
       }
       return undefined;
     }
@@ -121,11 +130,20 @@ export function telegramOutboundProblem(m: unknown): string | undefined {
       for (const b of all) {
         if (!b?.text?.trim() || b.text.length > L.buttonText) return `button text: 1–${L.buttonText} characters`;
         if (b.request !== undefined && b.request !== "location" && b.request !== "contact") return `button "${b.text}": request is location or contact`;
+        if (b.app !== undefined && (b.request !== undefined || !/^https:\/\/[^\s]+$/i.test(b.app))) return `button "${b.text}": app is an https:// page, without request`;
       }
       return undefined;
     }
+    case "invoice": {
+      if (!o.title?.trim() || o.title.length > 32) return "title: 1–32 characters";
+      if (!o.description?.trim() || o.description.length > 255) return "description: 1–255 characters";
+      if (!Number.isInteger(o.stars) || o.stars < 1 || o.stars > 10000) return "stars: a whole number, 1–10000";
+      if (o.payload !== undefined && new TextEncoder().encode(o.payload).length > 128) return "payload: up to 128 bytes";
+      if (o.photoUrl !== undefined && !/^https:\/\//i.test(o.photoUrl)) return "photoUrl: an https:// image";
+      return undefined;
+    }
     default:
-      return "type: media, album, location, venue, contact, poll, buttons, dice or keyboard";
+      return "type: media, album, location, venue, contact, poll, buttons, dice, keyboard or invoice";
   }
 }
 
@@ -145,8 +163,9 @@ export function telegramOutboundSummary(m: TelegramOutbound): string {
     case "venue": return `[place: ${m.title}, ${m.address}]`;
     case "contact": return `[contact: ${[m.firstName, m.lastName].filter(Boolean).join(" ")}]`;
     case "poll": return `[${m.quiz ? "quiz" : "poll"}: ${m.question} — ${m.options.join(" / ")}]`;
-    case "buttons": return `${m.text}\n[links: ${m.buttons.flat().map((b) => b.text).join(", ")}]`;
+    case "buttons": return `${m.text}\n[links: ${m.buttons.flat().map((b) => (b.app ? `${b.text} (app)` : b.text)).join(", ")}]`;
     case "dice": return `[${m.emoji ?? "🎲"}]`;
+    case "invoice": return `[asked ⭐ ${m.stars} for ${m.title}]`;
     case "keyboard": return m.remove ? `${m.text}\n[keyboard removed]` : `${m.text}\n[reply buttons: ${(m.buttons ?? []).flat().map((b) => (b.request ? `${b.text} (shares ${b.request})` : b.text)).join(", ")}]`;
   }
 }

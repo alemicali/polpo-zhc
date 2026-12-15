@@ -167,9 +167,13 @@ export interface TelegramRoutesDeps {
   sendRichToChat?: (target: ConversationCheckTarget, message: TelegramOutbound, agent?: string) => Promise<{ bot: string; ids: number[] }>;
   /** Places, contacts, polls, dice, stickers, edits, reactions, votes (newest first). */
   telegramEvents?: (opts: { channel?: string; kind?: string; chatId?: string; limit?: number }) => unknown[];
+  /** Give back a Stars payment (from a payment event: its channel, the payer's id and the charge id). */
+  refundStars?: (channel: string, userId: string, chargeId: string) => Promise<void>;
 }
 
-const EVENT_KINDS = ["location", "live_location", "venue", "contact", "poll", "dice", "sticker", "edited", "reaction", "poll_answer"];
+const RefundSchema = z.object({ channel: z.string().min(1), userId: z.string().regex(/^\d+$/, "a Telegram user id"), chargeId: z.string().min(1).max(300) }).strict();
+
+const EVENT_KINDS = ["location", "live_location", "venue", "contact", "poll", "dice", "sticker", "edited", "reaction", "poll_answer", "payment", "refund", "app_data"];
 
 const SendSchema = z.object({
   to: z.string().min(1).max(300),
@@ -202,6 +206,19 @@ export function telegramRoutes(getDeps: () => TelegramRoutesDeps): OpenAPIHono {
       limit: Number.isFinite(limit) ? Math.max(1, Math.min(200, limit)) : 50,
     }) ?? [];
     return c.json({ ok: true, data: { events } });
+  });
+
+  app.post("/refund", async (c) => {
+    const d = getDeps();
+    if (!d.refundStars) return fail(c, 503, "There is no Telegram bot on this instance");
+    const parsed = RefundSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return fail(c, 400, parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+    try {
+      await d.refundStars(parsed.data.channel, parsed.data.userId, parsed.data.chargeId);
+      return c.json({ ok: true, data: { refunded: true } });
+    } catch (err) {
+      return fail(c, 400, err instanceof Error ? err.message : String(err));
+    }
   });
 
   app.post("/send", async (c) => {

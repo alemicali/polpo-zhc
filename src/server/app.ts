@@ -236,6 +236,8 @@ function telegramRichHint(): string {
   return "If you have the telegram_send_* tools you can answer here with photos, videos and files (telegram_send_media, telegram_send_album), "
     + "a place or a live location (telegram_send_place), a contact card, a poll or quiz, link buttons or a dice; leave `to` empty for this chat. "
     + "To ask for the person's position or phone number, or offer quick choices, use reply buttons (telegram_send_keyboard, request: location / contact). "
+    + "A button with `app` opens an https page as a Mini App; what it sends back arrives as [from the app …]. "
+    + "If you have telegram_send_invoice you can ask for a payment in Stars; a paid one arrives as [paid ⭐ N for \"payload\"]: deliver what was bought. "
     + "Your answer itself is sent for you: never send it again with send_message, and never describe what you sent. "
     + "If you have image_generate here, it makes an image and sends it to this chat as a photo. "
     + "People can send you places ([location: …] / [place: …] with a map link), contact cards, polls, dice and stickers; "
@@ -725,6 +727,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
           const { readFile: readImage } = await import("node:fs/promises");
           userTools.push(...createTelegramTools({
             origin: tgOrigin, agent: agentConfig.name, locked: true,
+            starsPayments: o.telegramStarsChannels().includes(tgOrigin.channel),
             resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
             sendRichToChat: (t, m, a) => o.sendRichToChat(t, m, a),
             noteTurnReply: (t) => o.noteTelegramTurnReply(t),
@@ -1052,6 +1055,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         if (granted.size && (tgOrigin || named)) {
           tools.push(...createTelegramTools({
             ...(tgOrigin ? { origin: tgOrigin } : {}), agent: agentConfig.name,
+            starsPayments: tgOrigin ? o.telegramStarsChannels().includes(tgOrigin.channel) : o.telegramStarsChannels().length > 0,
             resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
             sendRichToChat: (t, m, a) => o.sendRichToChat(t, m, a),
             noteTurnReply: (t) => o.noteTelegramTurnReply(t),
@@ -2525,6 +2529,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     sendToChat: (target, text, agent, files) => o.sendToChat(target, text, agent, files),
     sendRichToChat: (target, message, agent) => o.sendRichToChat(target, message, agent),
     telegramEvents: (opts) => o.getTelegramEvents(opts),
+    refundStars: (channel, userId, chargeId) => o.refundTelegramStars(channel, userId, chargeId),
   })));
 
   authed.route("/voices", voicesRoutes(() => ({

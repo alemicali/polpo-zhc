@@ -30,7 +30,7 @@ Surfaces:
 - **Dashboard**: the Telegram channel's sheet, **Send a message**.
 - **Agents**: `telegram_send_media`, `telegram_send_album`, `telegram_send_place`,
   `telegram_send_contact`, `telegram_send_poll`, `telegram_send_buttons`, `telegram_send_dice`,
-  `telegram_send_keyboard`.
+  `telegram_send_keyboard`, `telegram_send_invoice` (with Stars payments on).
   In a Telegram chat they write to that chat by default, or to another chat by name. An agent with
   an `allowedTools` list gets only the ones it names (`telegram_*` for all).
 
@@ -42,6 +42,32 @@ buttons under the person's typing box. A tap sends the button's text, or with `r
 (they arrive as `[location: …]` / `[contact card: …]`). The keyboard hides once used (`once: false`
 keeps it); `remove: true` takes it away. Agents use `telegram_send_keyboard`; REST, MCP, SDK and the
 dashboard send it like any rich message.
+
+## Mini Apps
+
+A link button with `app` instead of `url` (`{ text, app: "https://…" }`) opens the page as a Telegram
+Mini App (private chats); so does a reply button with `app`, and what the page sends back with
+`Telegram.WebApp.sendData()` reaches the agent as `[from the app "Button": …]` (event `app_data`).
+With **Mini App** set in the channel settings (`gateway.miniApp: { text, url }`; MCP
+`polpo_channel_setup` `mini_app_url`, `mini_app_text`) the bot's menu button opens that page; empty,
+it is the usual command menu.
+
+## Payments in Stars
+
+Off by default. With **Payments in Stars** on (`gateway.starsPayments: true`; MCP
+`stars_payments`):
+
+- an invoice `{ type: "invoice", title, description, stars, payload?, photoUrl? }` asks for a payment
+  in Telegram Stars (1–10,000); agents get `telegram_send_invoice` only on channels where it is on;
+- Telegram's last check before paying is accepted at once (with payments off it is declined);
+- a paid invoice reaches the agent as `[paid ⭐ 50 for "payload"]`, so it can deliver what was bought,
+  and is an event (`payment`: `stars`, `payload`, `chargeId`); a refund is `refund`;
+- a payment can be given back: **Refund** next to it under **Received**, REST
+  `POST /telegram/refund { channel, userId, chargeId }`, MCP `polpo_telegram_refund` (with
+  `confirm`), SDK `client.refundTelegramStars()`, React `useTelegram().refund`.
+
+Stars are Telegram's currency for digital goods and services; what the bot earns is in BotFather
+(Balance), where it is withdrawn.
 
 ## Live replies
 

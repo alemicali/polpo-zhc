@@ -310,6 +310,20 @@ export class Orchestrator extends TypedEmitter {
   getTelegramEvents(opts: { channel?: string; kind?: string; chatId?: string; limit?: number } = {}) {
     return this.telegramEvents.list(opts);
   }
+
+  /** Telegram channels whose bot takes payments in Stars (gateway.starsPayments). */
+  telegramStarsChannels(): string[] {
+    return [...this.telegramPollersByChannel].filter(([, p]) => p.paymentsOn).map(([k]) => k);
+  }
+
+  /** Give back a Stars payment made to a channel's bot (user and charge id from the payment event). */
+  async refundTelegramStars(channel: string, userId: string, chargeId: string): Promise<void> {
+    const poller = this.telegramPollersByChannel.get(channel);
+    if (!poller) throw new Error(`No Telegram channel "${channel}"`);
+    const r = await poller.refundStars(userId, chargeId);
+    if (!r.ok) throw new Error(r.error);
+    this.emit("log", { level: "info", message: `[telegram] "${channel}": Stars payment ${chargeId} refunded` });
+  }
   /** Inbound webhook channels (HTTP clients such as iOS Shortcuts) by channel name. */
   private webhookGateways = new Map<string, { gateway: ChannelGateway; adapter: WebhookGatewayAdapter }>();
   private whatsappBridge?: WhatsAppBridge;
@@ -3604,6 +3618,9 @@ export class Orchestrator extends TypedEmitter {
       });
 
       const channelConfig = channels[key];
+      // Stars payments and the Mini App menu button: off / absent unless the channel turns them on
+      poller.setStarsPayments(!!channelConfig?.gateway?.starsPayments);
+      if (channelConfig?.gateway?.miniApp || channelConfig?.gateway?.enableInbound) void poller.setMiniApp(channelConfig?.gateway?.miniApp).catch(() => false);
       if (channelConfig?.gateway?.enableInbound) {
         this.peerStore = this.peerStore ?? this.drizzleStores?.peerStore ?? new FilePeerStore(this.polpoDir);
 
