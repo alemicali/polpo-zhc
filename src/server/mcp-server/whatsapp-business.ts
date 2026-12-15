@@ -554,6 +554,88 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     return ok("Profile updated.", { channel: p.name, profile: r.data as Record<string, unknown> });
   });
 
+  tool("whatsapp-business", "polpo_wabiz_automation", {
+    title: "WhatsApp Business chat start: ice breakers, / commands, welcome",
+    description: "Read or set what people see when they open the chat with the number: ice breakers (up to 4 tappable questions, ≤ 80 characters), "
+      + "/ commands (up to 30: name ≤ 32 without the slash, description ≤ 256), no emojis, and the welcome message (on: the agent greets whoever "
+      + "opens the chat for the first time). A tapped ice breaker or a command reaches the agent as text. Setting replaces them all; without "
+      + "prompts, commands or welcome it reads. Setting needs confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      prompts: z.array(z.string().max(80)).max(4).optional().describe("Ice breakers, in order (all of them: this replaces the list)"),
+      commands: z.array(z.object({ name: z.string().max(33), description: z.string().max(256) })).max(30).optional().describe("The / commands (all of them)"),
+      welcome: z.boolean().optional().describe("The welcome message: the agent greets first-time visitors"),
+      confirm: confirmParam("change what people see when they open the chat (after the person agreed)"),
+    },
+    outputSchema: { channel: z.string(), automation: looseObject },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    const path = `/whatsapp-business/${enc(p.name)}/automation`;
+    const describe = (x: Record<string, any>) => [
+      `Welcome message: ${x.welcomeMessage === undefined ? "not known (Meta does not say)" : x.welcomeMessage ? "on" : "off"}`,
+      `Ice breakers: ${(x.prompts ?? []).length ? (x.prompts as string[]).map((t) => `"${t}"`).join(", ") : "none"}`,
+      `Commands: ${(x.commands ?? []).length ? (x.commands as Array<{ name: string; description: string }>).map((c) => `/${c.name} (${c.description})`).join(", ") : "none"}`,
+    ].join("\n");
+    if (a.prompts === undefined && a.commands === undefined && a.welcome === undefined) {
+      const r = await apiGet(deps, path);
+      if (!r.ok) return apiError(r, "Reading the chat start");
+      return ok(describe(r.data as Record<string, any>), { channel: p.name, automation: r.data as Record<string, unknown> });
+    }
+    if (a.confirm !== true) return fail("People see this when they open the chat: show the person the ice breakers and commands, then call again with confirm: true.");
+    // what is not given stays as it is
+    const cur = await apiGet(deps, path);
+    if (!cur.ok) return apiError(cur, "Reading the chat start");
+    const now = cur.data as { prompts?: string[]; commands?: Array<{ name: string; description: string }>; welcomeMessage?: boolean };
+    const body = {
+      prompts: a.prompts ?? now.prompts ?? [], commands: a.commands ?? now.commands ?? [],
+      ...(a.welcome !== undefined ? { welcomeMessage: a.welcome } : now.welcomeMessage !== undefined ? { welcomeMessage: now.welcomeMessage } : {}),
+    };
+    const r = await apiSend(deps, "PUT", path, body);
+    if (!r.ok) return apiError(r, "Setting the chat start");
+    return ok(`Saved.\n${describe(r.data as Record<string, any>)}`, { channel: p.name, automation: r.data as Record<string, unknown> });
+  });
+
+  tool("whatsapp-business", "polpo_wabiz_qr", {
+    title: "WhatsApp Business QR codes and short links",
+    description: "QR codes / short links (wa.me/message/…) that open the chat with the number with a message already typed (≤ 140): list, "
+      + "create (returns the link and the QR image's link, SVG or PNG), update (same code and link, new message), delete (the link stops working). "
+      + "Up to 2,000 per number, they never expire. Create, update and delete need confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      action: z.enum(["list", "create", "update", "delete"]).optional().describe("Default list"),
+      code: z.string().optional().describe("update, delete: the QR code's code"),
+      message: z.string().max(140).optional().describe("create, update: the message already typed"),
+      format: z.enum(["SVG", "PNG"]).optional().describe("create: the QR image (default SVG)"),
+      confirm: confirmParam("create, change or delete a public link (after the person agreed)"),
+    },
+    outputSchema: { channel: z.string(), qrCodes: z.array(looseObject).optional(), qrCode: looseObject.optional() },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    const base = `/whatsapp-business/${enc(p.name)}/qr-codes`;
+    const action = a.action ?? "list";
+    const line = (q: Record<string, any>) => `${q.code}: "${q.prefilledMessage}" → ${q.deepLinkUrl}${q.qrImageUrl ? ` (QR image: ${q.qrImageUrl})` : ""}`;
+    if (action === "list") {
+      const r = await apiGet(deps, base);
+      if (!r.ok) return apiError(r, "Listing the QR codes");
+      const list = ((r.data as { qrCodes?: Array<Record<string, any>> }).qrCodes ?? []);
+      return ok(list.length ? list.map(line).join("\n") : "No QR codes yet.", { channel: p.name, qrCodes: list });
+    }
+    if ((action === "create" || action === "update") && !a.message?.trim()) return fail("Say the message (message) the chat opens with.");
+    if ((action === "update" || action === "delete") && !a.code) return fail("Say which QR code (code): see action list.");
+    if (a.confirm !== true) return fail(`A QR code is a public link: tell the person what you will ${action}, then call again with confirm: true.`);
+    const r = action === "create" ? await apiSend(deps, "POST", base, { message: a.message, ...(a.format ? { format: a.format } : {}) })
+      : action === "update" ? await apiSend(deps, "PUT", `${base}/${enc(a.code!)}`, { message: a.message })
+        : await apiSend(deps, "DELETE", `${base}/${enc(a.code!)}`);
+    if (!r.ok) return apiError(r, `${action} QR code`);
+    if (action === "delete") return ok(`QR code ${a.code} deleted: its link no longer works.`, { channel: p.name });
+    const q = r.data as Record<string, any>;
+    return ok(`${action === "create" ? "Created" : "Updated"}: ${line(q)}`, { channel: p.name, qrCode: q });
+  });
+
   tool("whatsapp-business", "polpo_wabiz_block", {
     title: "Block or unblock WhatsApp Business contacts",
     description: "Block contacts (they can no longer write to the number; Meta allows it only for people who wrote in the last 24 hours) or unblock "

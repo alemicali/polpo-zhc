@@ -23,6 +23,32 @@ export const WA_MEDIA_LIMITS: Record<WaBizMediaKind, { maxBytes: number; mimeTyp
 /** Files go through the API as base64: at most 20 MB (larger documents by link). */
 export const WA_UPLOAD_MAX = 20 * MB;
 
+const EMOJI = /\p{Extended_Pictographic}/u;
+
+/** Meta's rules for ice breakers and / commands (the server checks them again). */
+export function automationProblem(a: { prompts: string[]; commands: Array<{ name: string; description: string }> }): string | undefined {
+  if (a.prompts.length > 4) return "Ice breakers: at most 4";
+  for (const p of a.prompts) {
+    if (!p.trim()) return "Ice breakers: one is empty";
+    if (p.length > 80) return "Ice breakers: at most 80 characters each";
+    if (EMOJI.test(p)) return "Ice breakers: no emojis";
+  }
+  if (a.commands.length > 30) return "Commands: at most 30";
+  const seen = new Set<string>();
+  for (const c of a.commands) {
+    const name = c.name.trim().replace(/^\//, "");
+    if (!name) return "Commands: one has no name";
+    if (name.length > 32) return `/${name}: the name is at most 32 characters`;
+    if (/\s/.test(name)) return `/${name}: no spaces in the name`;
+    if (!c.description.trim()) return `/${name}: it needs a description`;
+    if (c.description.length > 256) return `/${name}: the description is at most 256 characters`;
+    if (EMOJI.test(name) || EMOJI.test(c.description)) return `/${name}: no emojis`;
+    if (seen.has(name.toLowerCase())) return `/${name}: twice`;
+    seen.add(name.toLowerCase());
+  }
+  return undefined;
+}
+
 export const WA_PROFILE_VERTICALS = [
   "UNDEFINED", "OTHER", "AUTO", "BEAUTY", "APPAREL", "EDU", "ENTERTAIN", "EVENT_PLAN", "FINANCE", "GROCERY", "GOVT", "HOTEL", "HEALTH",
   "NONPROFIT", "PROF_SERVICES", "RETAIL", "TRAVEL", "RESTAURANT", "NOT_A_BIZ",

@@ -4,6 +4,7 @@ import { useEvents } from "./use-events.js";
 import type {
   WaBizFileInput, WaBizOutbound, WaBizTemplateInput, WaBusinessAccountEvent, WaBusinessAnalyticsQuery, WaBusinessBlockResult,
   WaBusinessContact, WaBusinessConversation, WaBusinessLiveEvent, WaBusinessMessage, WaBusinessPhoneAction, WaBusinessProfile,
+  WaBusinessAutomation, WaBusinessQrCode,
   WaBusinessSendResult, WaBusinessStatus, WaBusinessTemplate, WaBusinessTemplateDefinition, WaBusinessWebhookOverride,
 } from "@polpo-ai/sdk";
 
@@ -301,6 +302,66 @@ export function useWaBusinessProfile(channel: string | undefined): UseWaBusiness
     return saved;
   }, [client, channel, setData]);
   return { profile: data, isLoading, error, refetch, update };
+}
+
+export interface UseWaAutomationReturn {
+  automation: WaBusinessAutomation | undefined;
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  /** Replace the ice breakers and commands (and set the welcome message). */
+  update: (automation: WaBusinessAutomation) => Promise<WaBusinessAutomation>;
+}
+
+/** What people see when they open the chat: ice breakers, / commands, the welcome message. */
+export function useWaAutomation(channel: string | undefined): UseWaAutomationReturn {
+  const { client } = usePolpoContext();
+  const load = useCallback(() => client.getWaBusinessAutomation(channel!), [client, channel]);
+  const { data, setData, isLoading, error, refetch } = useLoad<WaBusinessAutomation | undefined>(!!channel, load, undefined);
+  const update = useCallback(async (automation: WaBusinessAutomation) => {
+    if (!channel) throw new Error("Say which WhatsApp Business channel");
+    const saved = await client.updateWaBusinessAutomation(channel, automation);
+    setData(saved);
+    return saved;
+  }, [client, channel, setData]);
+  return { automation: data, isLoading, error, refetch, update };
+}
+
+function needChannel(channel: string | undefined): string {
+  if (!channel) throw new Error("Say which WhatsApp Business channel");
+  return channel;
+}
+
+export interface UseWaQrCodesReturn {
+  qrCodes: WaBusinessQrCode[];
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  create: (message: string, format?: "SVG" | "PNG") => Promise<WaBusinessQrCode>;
+  update: (code: string, message: string) => Promise<WaBusinessQrCode>;
+  remove: (code: string) => Promise<void>;
+}
+
+/** QR codes / short links opening the chat with a message typed. */
+export function useWaQrCodes(channel: string | undefined): UseWaQrCodesReturn {
+  const { client } = usePolpoContext();
+  const load = useCallback(() => client.listWaBusinessQrCodes(channel!), [client, channel]);
+  const { data, setData, isLoading, error, refetch } = useLoad<WaBusinessQrCode[]>(!!channel, load, []);
+  const create = useCallback(async (message: string, format?: "SVG" | "PNG") => {
+    const q = await client.createWaBusinessQrCode(needChannel(channel), message, format);
+    setData((cur) => [q, ...(cur ?? []).filter((x) => x.code !== q.code)]);
+    return q;
+  }, [client, channel, setData]);
+  const update = useCallback(async (code: string, message: string) => {
+    const q = await client.updateWaBusinessQrCode(needChannel(channel), code, message);
+    setData((cur) => (cur ?? []).map((x) => (x.code === code ? { ...x, ...q } : x)));
+    return q;
+  }, [client, channel, setData]);
+  const remove = useCallback(async (code: string) => {
+    await client.deleteWaBusinessQrCode(needChannel(channel), code);
+    setData((cur) => (cur ?? []).filter((x) => x.code !== code));
+  }, [client, channel, setData]);
+  return { qrCodes: data, isLoading, error, refetch, create, update, remove };
 }
 
 export interface UseWaBlockedReturn {

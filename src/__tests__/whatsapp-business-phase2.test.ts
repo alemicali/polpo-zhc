@@ -588,6 +588,9 @@ describe("reactions, edits, revokes, statuses, read receipts", () => {
     const out = await r.store.getMessage(sent[0]!);
     expect(out).toMatchObject({ status: "read", pricing: { category: "service", billable: false, model: "PMP", type: "free_customer_service" } });
     expect(out?.statuses.map((s) => s.status)).toEqual(["accepted", "delivered", "read"]);
+    // a voice note listened to: "played" comes after read, and a late "read" does not undo it
+    await post(r, delivery({ statuses: [{ id: sent[0], status: "played", timestamp: ts, recipient_id: CUSTOMER }] }));
+    expect((await r.store.getMessage(sent[0]!))?.status).toBe("played");
     await post(r, delivery({ statuses: [{ id: "wamid.zz", status: "failed", timestamp: ts, recipient_id: CUSTOMER, errors: [{ code: 131026, title: "Message undeliverable", error_data: { details: "not on WhatsApp" } }] }] }));
     expect(await r.store.getMessage("wamid.zz")).toMatchObject({ status: "failed", error: { code: 131026, title: "Message undeliverable", detail: "not on WhatsApp" } });
     expect(r.events.filter((e) => e.event === "channel:message-status").map((e) => e.payload.status)).toEqual(expect.arrayContaining(["edited", "revoked", "reaction 👍", "delivered", "read", "failed"]));
@@ -754,7 +757,8 @@ describe("MCP: the whatsapp-business toolset end to end", () => {
     const client = await mcp(r);
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["polpo_wabiz_send_media", "polpo_wabiz_send_interactive", "polpo_wabiz_send_flow", "polpo_wabiz_send_products",
-      "polpo_wabiz_send_order", "polpo_wabiz_react", "polpo_wabiz_template_manage", "polpo_wabiz_profile", "polpo_wabiz_block", "polpo_wabiz_analytics", "polpo_wabiz_phone", "polpo_wabiz_show"]));
+      "polpo_wabiz_send_order", "polpo_wabiz_react", "polpo_wabiz_template_manage", "polpo_wabiz_profile", "polpo_wabiz_block", "polpo_wabiz_analytics", "polpo_wabiz_phone", "polpo_wabiz_show",
+      "polpo_wabiz_automation", "polpo_wabiz_qr"]));
     const unconfirmed = await client.callTool({ name: "polpo_wabiz_send_interactive", arguments: { to: CUSTOMER, message: { type: "location_request", body: "Dove sei?" } } });
     expect(unconfirmed.isError).toBe(true);
     expect(textOf(unconfirmed)).toContain("confirm: true");

@@ -55,8 +55,8 @@ import type { NotificationChannelConfig, PolpoEventMap, VaultStore } from "@polp
 import { CappedWebhookEventLog, type WebhookEventBase, type WebhookEventOutcome, type WebhookEventPage } from "../core/webhook-event-log.js";
 import type { Notification } from "./types.js";
 import {
-  WA_ERROR_OUTSIDE_WINDOW, WaGraphClient, WaGraphError,
-  type WaAnalyticsKind, type WaBusinessProfile, type WaPhoneInfo, type WaTemplate, type WaTemplateDefinition, type WaBusinessNotifier,
+  WA_ERROR_OUTSIDE_WINDOW, WaGraphClient, WaGraphError, automationProblem, qrMessageProblem,
+  type WaAnalyticsKind, type WaBusinessProfile, type WaConversationalAutomation, type WaQrCode, type WaPhoneInfo, type WaTemplate, type WaTemplateDefinition, type WaBusinessNotifier,
 } from "./channels/whatsapp-business.js";
 import { WaPayloadError, outboundPayload, outboundSummary, templateComponents, templatePreview, templateStatusProblem } from "./channels/whatsapp-business-messages.js";
 import { parseInbound, type WaBizInboundEvent, type WaBizParsedInbound } from "./whatsapp-business-inbound.js";
@@ -249,7 +249,7 @@ export function inboundText(m: any): { text: string; type: string } | undefined 
   return { text: p.text, type: p.type };
 }
 
-const STATUS_RANK: Record<string, number> = { accepted: 1, sent: 2, delivered: 3, read: 4 };
+const STATUS_RANK: Record<string, number> = { accepted: 1, sent: 2, delivered: 3, read: 4, played: 5 };
 
 const EXT: Record<string, string> = {
   "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "audio/ogg": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a",
@@ -1335,6 +1335,53 @@ export class WaBusinessService implements WaBusinessNotifier {
       await store.saveContact(c);
     }
     return r;
+  }
+
+  // ── Conversational components (ice breakers, commands, welcome), QR codes ──
+
+  async automation(name: string): Promise<WaConversationalAutomation> {
+    this.need(name);
+    return this.graph(name).conversationalAutomation();
+  }
+
+  async setAutomation(name: string, a: WaConversationalAutomation): Promise<WaConversationalAutomation> {
+    this.need(name);
+    const clean: WaConversationalAutomation = {
+      ...(a.welcomeMessage !== undefined ? { welcomeMessage: a.welcomeMessage } : {}),
+      prompts: a.prompts.map((p) => p.trim()),
+      commands: a.commands.map((c) => ({ name: c.name.trim().replace(/^\//, ""), description: c.description.trim() })),
+    };
+    const problem = automationProblem(clean);
+    if (problem) throw new WaBizPolicyError(problem, "INVALID");
+    const g = this.graph(name);
+    await g.setConversationalAutomation(clean);
+    const read = await g.conversationalAutomation().catch(() => clean);
+    // Meta does not give the welcome flag back: what was just set is what holds
+    return { ...read, ...(clean.welcomeMessage !== undefined ? { welcomeMessage: clean.welcomeMessage } : {}) };
+  }
+
+  async qrCodes(name: string): Promise<WaQrCode[]> {
+    this.need(name);
+    return this.graph(name).qrCodes();
+  }
+
+  async createQrCode(name: string, message: string, format: "PNG" | "SVG" = "SVG"): Promise<WaQrCode> {
+    this.need(name);
+    const problem = qrMessageProblem(message);
+    if (problem) throw new WaBizPolicyError(problem, "INVALID");
+    return this.graph(name).createQrCode(message, format);
+  }
+
+  async updateQrCode(name: string, code: string, message: string): Promise<WaQrCode> {
+    this.need(name);
+    const problem = qrMessageProblem(message);
+    if (problem) throw new WaBizPolicyError(problem, "INVALID");
+    return this.graph(name).updateQrCode(code, message);
+  }
+
+  async deleteQrCode(name: string, code: string): Promise<void> {
+    this.need(name);
+    await this.graph(name).deleteQrCode(code);
   }
 
   async blocked(name: string): Promise<string[]> {

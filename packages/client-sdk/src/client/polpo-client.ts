@@ -235,6 +235,8 @@ import type {
   WaBizTemplateInput,
   WaBusinessTemplateDefinition,
   WaBusinessProfile,
+  WaBusinessAutomation,
+  WaBusinessQrCode,
   WaBusinessBlockResult,
   WaBusinessAnalyticsQuery,
   WaBusinessPhoneAction,
@@ -2206,6 +2208,33 @@ export class PolpoClient {
   /** Update the business profile; the photo (JPEG or PNG ≤ 5 MB, base64) needs business.appId. */
   updateWaBusinessProfile(channel: string, profile: Omit<WaBusinessProfile, "profilePictureUrl"> & { photo?: WaBizFileInput }): Promise<WaBusinessProfile> {
     return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/profile`, profile);
+  }
+
+  /** Ice breakers, / commands and the welcome message. */
+  getWaBusinessAutomation(channel: string): Promise<WaBusinessAutomation> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/automation`);
+  }
+
+  /** Replace the ice breakers and commands (and set the welcome message). */
+  updateWaBusinessAutomation(channel: string, automation: WaBusinessAutomation): Promise<WaBusinessAutomation> {
+    return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/automation`, automation);
+  }
+
+  async listWaBusinessQrCodes(channel: string): Promise<WaBusinessQrCode[]> {
+    return (await this.get<{ qrCodes: WaBusinessQrCode[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/qr-codes`)).qrCodes;
+  }
+
+  /** A new QR code / short link (the image link comes only here). */
+  createWaBusinessQrCode(channel: string, message: string, format?: "SVG" | "PNG"): Promise<WaBusinessQrCode> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/qr-codes`, { message, ...(format ? { format } : {}) });
+  }
+
+  updateWaBusinessQrCode(channel: string, code: string, message: string): Promise<WaBusinessQrCode> {
+    return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/qr-codes/${encodeURIComponent(code)}`, { message });
+  }
+
+  deleteWaBusinessQrCode(channel: string, code: string): Promise<{ code: string; deleted: true }> {
+    return this.del(`/whatsapp-business/${encodeURIComponent(channel)}/qr-codes/${encodeURIComponent(code)}`);
   }
 
   /** Block (or unblock) contacts at Meta: only people who wrote in the last 24 hours can be blocked. */

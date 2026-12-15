@@ -415,7 +415,7 @@ export interface WaBizContext {
 }
 
 export type WaBizMessageStatus =
-  | "received" | "pending_approval" | "rejected" | "accepted" | "sent" | "delivered" | "read" | "failed" | "deleted";
+  | "received" | "pending_approval" | "rejected" | "accepted" | "sent" | "delivered" | "read" | "played" | "failed" | "deleted";
 
 export interface WaBizMessage {
   /** The wamid (Meta's message id); a queued send has a local id ("pending_…") until it is sent. */

@@ -408,6 +408,8 @@ export type {
   WaBusinessTemplateComponent,
   WaBusinessTemplateDefinition,
   WaBusinessProfile,
+  WaBusinessAutomation,
+  WaBusinessQrCode,
   WaBusinessBlockResult,
   WaBusinessAnalyticsKind,
   WaBusinessAnalyticsQuery,

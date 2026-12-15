@@ -252,6 +252,16 @@ and `channel` default to that chat. `whatsapp_*` (the QR channel's tools) does n
   throughput, mode; **register** (with the two-step PIN), **deregister**, **set the two-step PIN**,
   **request / verify a code** (SMS or voice), **subscribe the app** to the account, the **webhook
   override**.
+- **Chat start** (conversational components): up to 4 **ice breakers** (tappable questions, ≤ 80
+  characters), up to 30 **/ commands** (name ≤ 32 without the slash, description ≤ 256), no
+  emojis, and the **welcome message** (on: when someone opens the chat for the first time Meta
+  sends `request_welcome` and the agent greets them). A tapped ice breaker or a typed command
+  reaches the agent as a text message. Setting replaces the lists; Meta does not give the welcome
+  flag back, so it is known after it is set (`GET` / `PUT /:name/automation`).
+- **QR codes and short links** (`wa.me/message/…`): open the chat with a message already typed
+  (≤ 140); create (with the QR image's link, SVG or PNG: given only on creation), list, change
+  the message (same code, same link), delete (the link stops working). Up to 2,000 per number,
+  no expiry, no analytics from Meta (`/:name/qr-codes`).
 - **Blocked users**: block (Meta allows it only for people who wrote in the last 24 hours), unblock,
   list; a blocked contact gets nothing from Polpo either.
 - **Analytics**: messages (sent and delivered per half hour, day or month), pricing (cost and
@@ -290,6 +300,7 @@ the event log.
   contact, `send` (text), `messages` (any type, with an optional base64 file up to 20 MB), `react`,
   `read`, `media/:messageId` (a message's file), `send-template` (with `components`), templates
   (list, sync, create, edit, delete), the approval queue (`pending`, approve, reject), `profile`,
+  `automation` (ice breakers, commands, welcome), `qr-codes` (list, create, update, delete),
   `block` / `blocked`, `analytics`, `phone`, `webhook-override`, `test`. See `docs/openapi.json`.
 - MCP, `channels` toolset (on by default): `polpo_wabiz_status`, `polpo_wabiz_events`,
   `polpo_wabiz_templates`, `polpo_wabiz_conversation`, `polpo_wabiz_send`,
@@ -302,8 +313,9 @@ the event log.
   or `POLPO_MCP_TOOLSETS=default,whatsapp-business`): `polpo_wabiz_send_media`,
   `polpo_wabiz_send_interactive`, `polpo_wabiz_send_flow`, `polpo_wabiz_send_products`,
   `polpo_wabiz_send_order`, `polpo_wabiz_react` (sends: `confirm: true`, `polpo:messages`),
-  `polpo_wabiz_template_manage`, `polpo_wabiz_profile`, `polpo_wabiz_block`, `polpo_wabiz_phone`
-  (changes: `confirm: true`, `polpo:admin`), `polpo_wabiz_analytics`, and the
+  `polpo_wabiz_template_manage`, `polpo_wabiz_profile`, `polpo_wabiz_automation` (ice breakers,
+  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_block`,
+  `polpo_wabiz_phone` (changes: `confirm: true`, `polpo:admin`), `polpo_wabiz_analytics`, and the
   **`polpo_wabiz_show` card** (an MCP App): the channel's status, recent conversations with photo
   thumbnails, a conversation's transcript drawn as WhatsApp bubbles (photos, voice notes,
   documents, buttons, lists, links, flows, products, orders, reactions, ticks) and the templates
@@ -312,9 +324,10 @@ the event log.
 - Dashboard: the channel's sheet — status, secrets, event log, account log, contacts with their
   conversation (media, interactive and template messages, reactions, ticks), a composer for every
   type inside the window and for templates with every component, template management, profile,
-  phone number, blocked users, analytics, approvals.
+  chat start (ice breakers, commands, welcome), QR codes, phone number, blocked users, analytics,
+  approvals.
 - SDK and React: a method for every endpoint and hooks (`useWaBusinessStatus`, `useWaTemplates`,
-  `useWaConversation`, `useWaContacts` and the account ones), live over `channel:webhook`,
+  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes` and the account ones), live over `channel:webhook`,
   `channel:message-status` and `channel:wabiz-event`.
 
 ## Costs
@@ -348,11 +361,13 @@ message; the pricing analytics give the totals. See Meta's pricing page for curr
 | Location, contact cards — in / out | ✅ | |
 | Reactions — in / out | ✅ | Kept on the message. |
 | Mark read, typing indicator | ✅ | |
-| Statuses (sent, delivered, read, failed), pricing, errors | ✅ | In the conversation log and on the event stream. |
+| Statuses (sent, delivered, read, played, failed), pricing, errors | ✅ | In the conversation log and on the event stream; `played`: a voice note listened to (first time). |
 | Forwarded / frequently forwarded, referred product, ad referral | ✅ | |
 | The contact's edits and revokes | ✅ | As Meta sends them (`edit`, `revoke`). |
 | Editing or deleting a message the business sent | ⛔ | No such Cloud API endpoint. |
-| Reply buttons, lists, CTA URL, location request | ✅ | Replies as structured events. |
+| Reply buttons, lists, CTA URL, media carousel, location request | ✅ | Replies as structured events. |
+| Ice breakers, / commands, welcome message | ✅ | Taps and commands reach the agent as text; `request_welcome` makes the agent greet. |
+| QR codes and short links (prefilled message) | ✅ | SVG / PNG image on creation; Meta gives no analytics. |
 | Address request (`address_message`) | 🌍 | India only. |
 | Call button (`voice_call`), call permission request | ✅ | The Calling API must be enabled on the number; the calls themselves (SIP / WebRTC) ➖. |
 | Flows: send published (or draft) flows; completions as structured data | ✅ | Building flows and a flow data endpoint stay in WhatsApp Manager ➖. |

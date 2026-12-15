@@ -4604,6 +4604,26 @@ export interface WaBusinessProfile {
   vertical?: string;
 }
 
+/** What people see when they open the chat: ice breakers, / commands, the welcome message. */
+export interface WaBusinessAutomation {
+  /** On: the agent greets whoever opens the chat for the first time (Meta does not give it back: known only after setting it). */
+  welcomeMessage?: boolean;
+  /** Up to 4, ≤ 80 characters, no emojis. */
+  prompts: string[];
+  /** Up to 30: name ≤ 32 without the slash, description ≤ 256. */
+  commands: Array<{ name: string; description: string }>;
+}
+
+/** A QR code / short link opening the chat with a message typed. */
+export interface WaBusinessQrCode {
+  code: string;
+  prefilledMessage: string;
+  /** https://wa.me/message/<code> */
+  deepLinkUrl: string;
+  /** Only in the create response. */
+  qrImageUrl?: string;
+}
+
 export interface WaBusinessBlockResult {
   done: string[];
   failed: Array<{ user: string; error: string }>;
