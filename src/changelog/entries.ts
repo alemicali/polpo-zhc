@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-telegram-inbound",
+    date: "2026-12-15",
+    kind: "new",
+    title: "Telegram: gli agenti capiscono posizioni, contatti, sondaggi e reazioni",
+    summary: "Se su Telegram ti mandano una posizione, un contatto, un sondaggio o un dado l'agente lo legge; modifiche, reazioni e voti li sa al messaggio dopo.",
+    body: "Su Telegram l'agente ora legge anche:\n\n- **posizioni** (anche in diretta) e **luoghi**, con il link alla mappa;\n- **contatti**, **sondaggi**, **dadi** e **sticker**.\n\n**Modifiche**, **reazioni** e **voti** nei sondaggi del bot non ricevono risposta: in chat privata l'agente li trova all'inizio del messaggio successivo, nei gruppi fanno da contesto.\n\nNella scheda del canale Telegram, **Received** li mostra man mano che arrivano; le regole di notifica possono reagire all'evento `channel:telegram-event`.",
+  },
+  {
     id: "2026-12-15-telegram-rich",
     date: "2026-12-15",
     kind: "new",

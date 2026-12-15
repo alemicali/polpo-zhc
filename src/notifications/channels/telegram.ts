@@ -1,6 +1,7 @@
 import { markdownToTelegramHtml, splitMarkdown } from "../telegram-format.js";
 import { reactionOf } from "../telegram-reactions.js";
 import { sentIds, telegramCall, type TelegramUpload } from "../telegram-rich.js";
+import { describeTelegramRich, reactionEmojis, type TelegramInboundEvent, type TelegramRichFields } from "../telegram-inbound.js";
 import type { TelegramOutbound } from "@polpo-ai/core/telegram-messages";
 import type { NotificationChannel, Notification, OutcomeAttachment } from "../types.js";
 import type { NotificationChannelConfig } from "../../core/types.js";
@@ -410,7 +411,7 @@ export class TelegramCallbackPoller {
         body: JSON.stringify({
           offset: this.offset,
           timeout: 1,
-          allowed_updates: ["callback_query", "message"],
+          allowed_updates: ["callback_query", "message", "edited_message", "message_reaction", "poll_answer"],
         }),
       });
 
@@ -427,7 +428,16 @@ export class TelegramCallbackPoller {
 
         const query = update.callback_query;
         const msg = update.message;
-        if (query) {
+        if (update.edited_message) {
+          const edited = update.edited_message;
+          this.enqueue(String(edited.chat.id), () => this.handleEdited(edited));
+        } else if (update.message_reaction) {
+          const reaction = update.message_reaction;
+          this.enqueue(String(reaction.chat.id), () => this.handleReaction(reaction));
+        } else if (update.poll_answer) {
+          const answer = update.poll_answer;
+          this.enqueue(this.polls.get(answer.poll_id)?.chatId ?? String(answer.user?.id ?? ""), () => this.handlePollAnswer(answer));
+        } else if (query) {
           this.enqueue(String(query.message?.chat?.id ?? this.chatId), () => this.handleCallback(query));
         } else if (msg) {
           // Message text is not logged: in groups it is other people's conversation.
@@ -516,8 +526,12 @@ export class TelegramCallbackPoller {
       // a reply to a voice note, photo or file ("what does this say?") brings that media along
       const own = inboundMediaOf(message);
       const media = own.length > 0 ? own : repliedMediaOf(message);
-      if (!text && media.length === 0) return; // stickers, locations, … carry nothing usable
-      await this.respond(chatId, undefined, text ?? "", media, senderId, senderName, String(message.message_id));
+      // a place, a contact card, a poll, a dice, a sticker: a line the agent reads, and an event
+      const rich = describeTelegramRich(message);
+      if (rich) this.emitEvent({ ...rich, chatId, messageId: message.message_id, from: { id: senderId, ...(senderName ? { name: senderName } : {}) } });
+      const body = [rich?.text, text].filter(Boolean).join(" ");
+      if (!body && media.length === 0) return;
+      await this.respond(chatId, undefined, this.withNotes(chatId, body), media, senderId, senderName, String(message.message_id));
       return;
     }
 
@@ -572,6 +586,8 @@ export class TelegramCallbackPoller {
     const { addressed, forOtherBot, text } = groupAddressing(message, me);
     if (forOtherBot) return;
     const group: InboundGroup = { title, threadId, addressed };
+    const rich = describeTelegramRich(message);
+    if (rich) this.emitEvent({ ...rich, chatId, ...(threadId !== undefined ? { threadId } : {}), messageId: message.message_id, from: { id: senderId, ...(senderName ? { name: senderName } : {}) } });
     // Called in a reply to someone's voice note, photo or file ("@bot what did she say?"): that media comes
     // along. A group message the bot did not receive at the time (privacy mode) is still in the reply.
     const own = inboundMediaOf(message);
@@ -595,7 +611,7 @@ export class TelegramCallbackPoller {
       return;
     }
     // A bare mention ("@bot") is still a call: pass it on as written.
-    const body = text.trim() || (refs.length === 0 ? (message.text ?? message.caption ?? "") : "");
+    const body = [rich?.text, text.trim() || (refs.length === 0 ? (message.text ?? message.caption ?? "") : "")].filter(Boolean).join(" ");
     if (!body && refs.length === 0) return;
     // the media line goes into the group's transcript with the message (commands stay as written)
     const turn = media?.text && !body.startsWith("/") ? [media.text, body].filter(Boolean).join(" ") : body;
@@ -687,6 +703,98 @@ export class TelegramCallbackPoller {
     }
   }
 
+  // ─── Events: edits, reactions, votes, rich messages ───
+
+  private eventSink?: (e: TelegramInboundEvent) => void;
+  /** Where channel:telegram-event goes (the orchestrator: event bus and the channel's log). */
+  setEventSink(sink: (e: TelegramInboundEvent) => void): void {
+    this.eventSink = sink;
+  }
+  private emitEvent(e: Omit<TelegramInboundEvent, "at">): void {
+    try { this.eventSink?.({ ...e, at: new Date().toISOString() }); } catch { /* a listener never breaks the chat */ }
+  }
+
+  /** Polls this bot sent (poll id → where and what), so the votes find their chat. */
+  private readonly polls = new Map<string, { chatId: string; threadId?: number; question: string; options: string[] }>();
+  private rememberPoll(id: string, poll: { chatId: string; threadId?: number; question: string; options: string[] }): void {
+    this.polls.set(id, poll);
+    if (this.polls.size > 500) this.polls.delete(this.polls.keys().next().value!);
+  }
+
+  /** What happened in a private chat since its last turn (edits, reactions, votes): told with the next message. */
+  private readonly notes = new Map<string, string[]>();
+  private addNote(chatId: string, line: string): void {
+    const list = (this.notes.get(chatId) ?? []).concat(line).slice(-10);
+    this.notes.set(chatId, list);
+  }
+  private withNotes(chatId: string, text: string): string {
+    const list = this.notes.get(chatId);
+    if (!list?.length) return text;
+    this.notes.delete(chatId);
+    return `[Since the last message: ${list.join("; ")}]\n\n${text}`;
+  }
+
+  /** A group's line that is context, not a call (reactions, edits, votes). */
+  private async groupContext(chatId: string, threadId: number | undefined, title: string | undefined, senderId: string, senderName: string | undefined, line: string, messageId: number): Promise<void> {
+    await this.gateway?.handleInboundMessage(senderId, chatId, line, senderName, `${messageId}:${Date.now()}`, [], { title, threadId, addressed: false });
+  }
+
+  /** An edited message: an event; a live location moving is only an event. */
+  private async handleEdited(message: TelegramMessage): Promise<void> {
+    if (message.from?.is_bot || message.sender_chat) return;
+    const chatId = String(message.chat.id);
+    const senderId = String(message.from?.id ?? chatId);
+    const senderName = message.from?.first_name;
+    const threadId = topicOf(message);
+    const from = { id: senderId, ...(senderName ? { name: senderName } : {}) };
+    if (message.location) {
+      const rich = describeTelegramRich(message)!;
+      this.emitEvent({ ...rich, chatId, ...(threadId !== undefined ? { threadId } : {}), messageId: message.message_id, from, data: { ...rich.data, update: true } });
+      return;
+    }
+    const text = (message.text ?? message.caption ?? "").trim();
+    if (!text) return;
+    this.emitEvent({ kind: "edited", chatId, ...(threadId !== undefined ? { threadId } : {}), messageId: message.message_id, from, text: `[edited a message: ${text.slice(0, 500)}]`, data: { text } });
+    if (!this.gateway) return;
+    if (isGroupChat(message.chat)) await this.groupContext(chatId, threadId, message.chat.title, senderId, senderName, `[edited a message] ${text}`, message.message_id);
+    else this.addNote(chatId, `${senderName ?? "they"} edited a message to: «${text.slice(0, 500)}»`);
+  }
+
+  /** A reaction to a message (Telegram sends them to bots in private chats, and in groups where the bot is admin). */
+  private async handleReaction(r: TelegramMessageReaction): Promise<void> {
+    if (!r.user || r.user.is_bot) return;
+    const chatId = String(r.chat.id);
+    const added = reactionEmojis(r.new_reaction).filter((e) => !reactionEmojis(r.old_reaction).includes(e));
+    const removed = reactionEmojis(r.old_reaction).filter((e) => !reactionEmojis(r.new_reaction).includes(e));
+    if (!added.length && !removed.length) return;
+    const senderId = String(r.user.id);
+    const senderName = r.user.first_name;
+    const what = added.length ? `reacted ${added.join(" ")}` : `removed the reaction ${removed.join(" ")}`;
+    this.emitEvent({ kind: "reaction", chatId, messageId: r.message_id, from: { id: senderId, name: senderName }, text: `[${what} to a message]`,
+      data: { added, removed, reactions: reactionEmojis(r.new_reaction) } });
+    if (!this.gateway || !added.length) return;
+    if (isGroupChat(r.chat)) await this.groupContext(chatId, undefined, r.chat.title, senderId, senderName, `[${what} to a message]`, r.message_id);
+    else this.addNote(chatId, `${senderName} ${what} to a message`);
+  }
+
+  /** A vote in a poll this bot sent (non-anonymous polls). */
+  private async handlePollAnswer(a: TelegramPollAnswer): Promise<void> {
+    if (!a.user || a.user.is_bot) return;
+    const poll = this.polls.get(a.poll_id);
+    const chatId = poll?.chatId ?? String(a.user.id);
+    const choices = poll ? a.option_ids.map((i) => poll.options[i]).filter((x): x is string => !!x) : a.option_ids.map(String);
+    const senderId = String(a.user.id);
+    const senderName = a.user.first_name;
+    const line = choices.length
+      ? `voted «${choices.join("», «")}»${poll ? ` in the poll «${poll.question}»` : ""}`
+      : `withdrew the vote${poll ? ` in the poll «${poll.question}»` : ""}`;
+    this.emitEvent({ kind: "poll_answer", chatId, ...(poll?.threadId !== undefined ? { threadId: poll.threadId } : {}), from: { id: senderId, name: senderName }, text: `[${line}]`,
+      data: { pollId: a.poll_id, optionIds: a.option_ids, choices, ...(poll ? { question: poll.question } : {}) } });
+    if (!this.gateway || !poll) return;
+    if (chatId === senderId) this.addNote(chatId, `${senderName} ${line}`);
+    else await this.groupContext(chatId, poll.threadId, undefined, senderId, senderName, `[${line}]`, 0);
+  }
+
   /** Chats whose agent answered with its own messages during the running turn (chatId|threadId). */
   private readonly turnReplies = new Set<string>();
 
@@ -711,7 +819,11 @@ export class TelegramCallbackPoller {
         ? { method: "POST", body: call.form }
         : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call.json) });
       const data = await res.json().catch(() => null) as { ok?: boolean; result?: unknown; description?: string } | null;
-      if (data?.ok) return { ok: true, ids: sentIds(data.result) };
+      if (data?.ok) {
+        const poll = (data.result as { poll?: { id?: string } } | undefined)?.poll;
+        if (message.type === "poll" && poll?.id) this.rememberPoll(poll.id, { chatId, ...(target?.threadId !== undefined ? { threadId: target.threadId } : {}), question: message.question, options: message.options });
+        return { ok: true, ids: sentIds(data.result) };
+      }
       return { ok: false, error: data?.description ?? `HTTP ${res.status}` };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -986,6 +1098,25 @@ interface TelegramUpdate {
   update_id: number;
   callback_query?: TelegramCallbackQuery;
   message?: TelegramMessage;
+  edited_message?: TelegramMessage;
+  message_reaction?: TelegramMessageReaction;
+  poll_answer?: TelegramPollAnswer;
+}
+
+type TelegramReactionType = { type: string; emoji?: string; custom_emoji_id?: string };
+
+export interface TelegramMessageReaction {
+  chat: { id: number; type?: TelegramChatType; title?: string };
+  message_id: number;
+  user?: TelegramUser;
+  old_reaction: TelegramReactionType[];
+  new_reaction: TelegramReactionType[];
+}
+
+export interface TelegramPollAnswer {
+  poll_id: string;
+  user?: TelegramUser;
+  option_ids: number[];
 }
 
 export interface TelegramUser {
@@ -1018,8 +1149,10 @@ export interface TelegramEntity {
   user?: TelegramUser;
 }
 
-export interface TelegramMessage {
+export interface TelegramMessage extends TelegramRichFields {
   message_id: number;
+  /** Set on edited messages. */
+  edit_date?: number;
   chat: { id: number; type?: TelegramChatType; title?: string };
   from?: TelegramUser;
   /** Anonymous group admin (the group itself) or a linked channel. */
@@ -1038,7 +1171,6 @@ export interface TelegramMessage {
   supergroup_chat_created?: boolean;
   /** In the new supergroup: the id the group had before. */
   migrate_from_chat_id?: number;
-  sticker?: { emoji?: string };
   /** File attachment (document). */
   document?: TelegramFile & { file_name?: string };
   /** Photo sizes, smallest first. */

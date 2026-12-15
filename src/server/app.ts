@@ -235,7 +235,9 @@ function telegramRichHint(): string {
   return "If you have the telegram_send_* tools you can answer here with photos, videos and files (telegram_send_media, telegram_send_album), "
     + "a place or a live location (telegram_send_place), a contact card, a poll or quiz, link buttons or a dice; leave `to` empty for this chat. "
     + "Your answer itself is sent for you: never send it again with send_message, and never describe what you sent. "
-    + "If you have image_generate here, it makes an image and sends it to this chat as a photo.";
+    + "If you have image_generate here, it makes an image and sends it to this chat as a photo. "
+    + "People can send you places ([location: …] / [place: …] with a map link), contact cards, polls, dice and stickers; "
+    + "what happened since their last message (edits, reactions, votes in your polls) comes first as [Since the last message: …].";
 }
 
 /** What an agent answering on WhatsApp Business is told about the channel (its answer goes back as WhatsApp messages). */
@@ -2514,6 +2516,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
     sendToChat: (target, text, agent, files) => o.sendToChat(target, text, agent, files),
     sendRichToChat: (target, message, agent) => o.sendRichToChat(target, message, agent),
+    telegramEvents: (opts) => o.getTelegramEvents(opts),
   })));
 
   authed.route("/voices", voicesRoutes(() => ({

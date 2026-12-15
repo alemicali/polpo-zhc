@@ -182,6 +182,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   // Channels end to end
   { mcp: "polpo_channels_list", name: "channels_list", group: "channels" },
   { mcp: "polpo_telegram_send", name: "telegram_send", group: "channels" },
+  { mcp: "polpo_telegram_events", name: "telegram_events", group: "channels" },
   { mcp: "polpo_channel_save", name: "channel_save", group: "channels" },
   { mcp: "polpo_channel_remove", name: "channel_remove", group: "channels" },
   { mcp: "polpo_channel_test", name: "channel_test", group: "channels" },

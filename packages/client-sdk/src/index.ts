@@ -434,6 +434,7 @@ export type {
   TelegramChats,
   TelegramSendRequest,
   TelegramSendResult,
+  TelegramEvent,
 } from "./client/types.js";
 
 export type { StoreState, PolpoStats, AssessmentProgressEntry, AssessmentCheckStatus } from "./store/types.js";

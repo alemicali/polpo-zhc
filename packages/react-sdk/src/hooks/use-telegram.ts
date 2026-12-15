@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
-import type { TelegramChats, TelegramSendRequest, TelegramSendResult } from "@polpo-ai/sdk";
+import { useEvents } from "./use-events.js";
+import type { TelegramChats, TelegramEvent, TelegramSendRequest, TelegramSendResult } from "@polpo-ai/sdk";
+
+const TELEGRAM_EVENTS = ["channel:telegram-event"];
 
 export interface UseTelegramReturn {
   /** The bots and the groups, topics and people they can write to. */
   chats: TelegramChats | undefined;
+  /** Places, contacts, polls, dice, stickers, edits, reactions, votes received (newest first, live). */
+  events: TelegramEvent[];
   isLoading: boolean;
   error: Error | null;
   refetch: () => Promise<void>;
@@ -12,24 +17,41 @@ export interface UseTelegramReturn {
   send: (req: TelegramSendRequest) => Promise<TelegramSendResult>;
 }
 
-/** Telegram: where the bots can write, and sending there. */
-export function useTelegram(): UseTelegramReturn {
+/** Telegram: where the bots can write, what people sent besides text, and sending there. */
+export function useTelegram(opts: { channel?: string } = {}): UseTelegramReturn {
   const { client } = usePolpoContext();
   const [chats, setChats] = useState<TelegramChats | undefined>(undefined);
+  const [events, setEvents] = useState<TelegramEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   const refetch = useCallback(async () => {
     try {
-      setChats(await client.getTelegramChats());
+      const [c, e] = await Promise.all([
+        client.getTelegramChats(),
+        client.getTelegramEvents({ ...(opts.channel ? { channel: opts.channel } : {}), limit: 50 }).catch(() => [] as TelegramEvent[]),
+      ]);
+      setChats(c);
+      setEvents(e);
       setError(null);
     } catch (err) {
       setError(err as Error);
     }
-  }, [client]);
+  }, [client, opts.channel]);
   useEffect(() => {
     setIsLoading(true);
     refetch().finally(() => setIsLoading(false));
   }, [refetch]);
+  // live: each channel:telegram-event goes on top
+  const { events: live } = useEvents(TELEGRAM_EVENTS, 1);
+  const last = live.at(-1);
+  const handled = useRef(last?.id);
+  useEffect(() => {
+    if (!last?.id || handled.current === last.id) return;
+    handled.current = last.id;
+    const e = last.data as TelegramEvent | undefined;
+    if (!e || (opts.channel && e.channel !== opts.channel)) return;
+    setEvents((list) => [e, ...list].slice(0, 50));
+  }, [last, opts.channel]);
   const send = useCallback((req: TelegramSendRequest) => client.sendTelegram(req), [client]);
-  return { chats, isLoading, error, refetch, send };
+  return { chats, events, isLoading, error, refetch, send };
 }

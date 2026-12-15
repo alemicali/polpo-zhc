@@ -5290,3 +5290,17 @@ export interface TelegramSendRequest {
 }
 
 export interface TelegramSendResult { sent: boolean; bot: string; ids?: number[]; to: { chatId: string; name?: string; threadId?: number } }
+
+/** The "channel:telegram-event" payload, and an entry of GET /telegram/events. */
+export interface TelegramEvent {
+  channel: string;
+  kind: "location" | "live_location" | "venue" | "contact" | "poll" | "dice" | "sticker" | "edited" | "reaction" | "poll_answer";
+  chatId: string;
+  threadId?: number;
+  messageId?: number;
+  from?: { id: string; name?: string };
+  /** The line the agent reads. */
+  text: string;
+  data: Record<string, unknown>;
+  at: string;
+}
