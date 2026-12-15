@@ -125,6 +125,20 @@ export function outboundProblem(m: WaBizOutbound): string | undefined {
     case "location_request":
       if (!m.body.trim()) return "The body is required";
       return tooLong(m.body, WA_LIMIT.bodyInteractive, "Body");
+    case "carousel": {
+      if (!m.body.trim()) return "The body is required";
+      if (m.cards.length < 2 || m.cards.length > 10) return "A carousel has 2 to 10 cards";
+      const shape = (c: (typeof m.cards)[number]) => (c.url ? "url" : `replies:${c.buttons?.length ?? 0}`);
+      if (m.cards.some((c) => shape(c) !== shape(m.cards[0]!))) return "Every card needs the same kind of buttons";
+      if (shape(m.cards[0]!) === "replies:0") return "Every card needs a link or quick replies";
+      for (const c of m.cards) {
+        if (!c.header.link && !c.header.mediaId) return "Every card needs an image or a video";
+        if (c.url && !isHttps(c.url.url)) return "Card links must be https";
+        const p = tooLong(c.body, 160, "Card text") ?? (c.url ? tooLong(c.url.displayText, WA_LIMIT.ctaText, "Card button") : undefined);
+        if (p) return p;
+      }
+      return tooLong(m.body, WA_LIMIT.bodyInteractive, "Body");
+    }
     case "location":
       if (!Number.isFinite(m.latitude) || Math.abs(m.latitude) > 90) return "Latitude: −90 to 90";
       if (!Number.isFinite(m.longitude) || Math.abs(m.longitude) > 180) return "Longitude: −180 to 180";

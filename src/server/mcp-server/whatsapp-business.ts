@@ -343,12 +343,13 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     title: "Send WhatsApp Business buttons, a list, a link, a location…",
     description: "Send an interactive message inside the 24-hour window. message.type: buttons { body, buttons: [{ id, title ≤ 20 }] up to 3, header?, "
       + "footer? }; list { body, button ≤ 20, sections: [{ title?, rows: [{ id, title ≤ 24, description? ≤ 72 }] }] (10 rows in all) }; cta_url { body, "
-      + "displayText ≤ 20, url }; location_request { body }; location { latitude, longitude, name?, address? }; contacts { contacts: [{ name, phones: "
+      + "displayText ≤ 20, url }; carousel { body, cards: [{ header: { type: image | video, link | mediaId }, body? ≤ 160, url?: { displayText ≤ 20, url } "
+      + "| buttons?: [{ id, title ≤ 20 }] up to 3 }] 2–10 cards, every card the same kind and number of buttons }; location_request { body }; location { latitude, longitude, name?, address? }; contacts { contacts: [{ name, phones: "
       + "[{ phone }], emails? }] }; voice_call { body, displayText?, ttlMinutes? }; call_permission_request { body? }; address { body, country: \"IN\" } "
       + "(India only). Replies (the tapped button's or row's id) come back to the channel's agent and as channel:wabiz-event. Needs confirm: true.",
     inputSchema: {
       channel: channelParam, to: toParam,
-      message: looseObject.describe("The message: { type: buttons | list | cta_url | location_request | location | contacts | voice_call | call_permission_request | address, … } as described"),
+      message: looseObject.describe("The message: { type: buttons | list | cta_url | carousel | location_request | location | contacts | voice_call | call_permission_request | address, … } as described"),
       reply_to: replyToParam,
       confirm: confirmParam("send it (after the person saw it and agreed)"),
     },
@@ -357,8 +358,8 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     scope: "polpo:messages",
   }, async ({ channel, to, message, reply_to, confirm }) => {
     const type = String((message as { type?: unknown }).type ?? "");
-    if (!["buttons", "list", "cta_url", "location_request", "location", "contacts", "voice_call", "call_permission_request", "address"].includes(type)) {
-      return fail("message.type: buttons, list, cta_url, location_request, location, contacts, voice_call, call_permission_request or address.");
+    if (!["buttons", "list", "cta_url", "carousel", "location_request", "location", "contacts", "voice_call", "call_permission_request", "address"].includes(type)) {
+      return fail("message.type: buttons, list, cta_url, carousel, location_request, location, contacts, voice_call, call_permission_request or address.");
     }
     return sendMessage(channel, to, { ...message, ...(reply_to ? { replyTo: reply_to } : {}) }, confirm, `a ${type.replace(/_/g, " ")} message`);
   });

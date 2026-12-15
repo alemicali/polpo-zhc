@@ -260,4 +260,6 @@ export interface EndpointUserSummary {
 export const USER_CONTEXT_TOOLS: readonly string[] = [
   "memory_get", "memory_save", "memory_append", "memory_update",
   "http_fetch", "search_web", "search_find_similar",
+  // only in a turn from a WhatsApp Business chat answered by the endpoint, and only towards that person
+  "wabiz_send", "wabiz_send_media", "wabiz_send_interactive", "wabiz_send_flow", "wabiz_send_products", "wabiz_react",
 ];

@@ -10,7 +10,7 @@
 import { parseAgentRef, type Task } from "@polpo-ai/core";
 import { computeTaskCost } from "@polpo-ai/core/task-cost";
 import {
-  TURN_MAX_STEPS_HEADER, TURN_TOOLS_HEADER, TURN_USER_CONTEXT_HEADER, internalCallHeaders, toolProgressDetail,
+  TURN_MAX_STEPS_HEADER, TURN_TOOLS_HEADER, TURN_USER_CONTEXT_HEADER, internalCallHeaders, toolProgressDetail, CHAT_ORIGIN_HEADER,
 } from "@polpo-ai/server";
 import type { Orchestrator } from "../core/orchestrator.js";
 import { connectorManagerFor } from "../mcp/runtime.js";
@@ -123,6 +123,7 @@ export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
           [TURN_MAX_STEPS_HEADER]: String(t.maxSteps),
           [TURN_TOOLS_HEADER]: encodeURIComponent(JSON.stringify(t.tools)),
           [TURN_USER_CONTEXT_HEADER]: encodeURIComponent(t.memoryScope),
+          ...(t.origin ? { [CHAT_ORIGIN_HEADER]: encodeURIComponent(JSON.stringify(t.origin)) } : {}),
           ...internalCallHeaders(),
           ...auth(),
         },

@@ -190,8 +190,13 @@ The channel shows the exact command. Nothing else of the instance is exposed by 
 
 | Path | Rules |
 | --- | --- |
-| Text, media, location, contact cards, reactions, interactive (reply buttons, list, CTA URL, location request, call button, call permission request, address request), flows, product, product list, catalog, order details / status | Only inside the 24-hour window (Meta's 131047 maps to the same error), never to a blocked contact; checked against Meta's limits before Meta is called (characters, counts, unique ids, media types and sizes, https links). |
+| Text, media, location, contact cards, reactions, interactive (reply buttons, list, CTA URL, media carousel, location request, call button, call permission request, address request), flows, product, product list, catalog, order details / status | Only inside the 24-hour window (Meta's 131047 maps to the same error), never to a blocked contact; checked against Meta's limits before Meta is called (characters, counts, unique ids, media types and sizes, https links). |
 | Templates (business-initiated) | Approved; every variable of the template's definition filled and nothing extra; an allowed category; never to someone who opted out, nor marketing to someone who stopped marketing messages; the daily caps (channel, per agent); from agents and Polpo they wait for an operator's approval (`business.approveTemplates`), and the rules are checked again on approval. |
+
+A **media carousel** (`type: "carousel"`) is 2–10 cards scrolled sideways under one text (≤ 1024):
+each card an image or video (link or media id), an optional text (≤ 160, two line breaks) and either
+one link button (label ≤ 20) or up to 3 quick replies; every card has the same kind and number of
+buttons (Meta refuses mixed carousels). A tapped quick reply comes back like a reply button (its id).
 
 Media go out by **upload** (`POST /{phone-number-id}/media`, multipart; the file is checked against
 Meta's type and size for its kind first and kept for the conversation view), by a public **https

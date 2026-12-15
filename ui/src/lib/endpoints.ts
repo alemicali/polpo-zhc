@@ -42,6 +42,7 @@ export const USER_TOOLS: Array<{ id: string; label: string }> = [
   { id: "http_fetch", label: "HTTP requests (public internet only)" },
   { id: "search_web", label: "Web search" },
   { id: "search_find_similar", label: "Find similar pages" },
+  { id: "wabiz_*", label: "WhatsApp replies: buttons, lists, links, carousels, media (only to the person writing, on a WhatsApp Business channel)" },
 ];
 
 export const TASK_TOOLS: Array<{ id: string; label: string }> = [

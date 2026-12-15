@@ -114,6 +114,12 @@ export const WaBizOutboundSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("buttons"), body: z.string(), header: headerSchema.optional(), footer: z.string().optional(), buttons: z.array(z.object({ id: z.string(), title: z.string() })).min(1).max(3), ...replyTo }),
   z.object({ type: z.literal("list"), body: z.string(), header: z.string().optional(), footer: z.string().optional(), button: z.string(), sections: z.array(z.object({ title: z.string().optional(), rows: z.array(z.object({ id: z.string(), title: z.string(), description: z.string().optional() })) })).min(1).max(10), ...replyTo }),
   z.object({ type: z.literal("cta_url"), body: z.string(), header: headerSchema.optional(), footer: z.string().optional(), displayText: z.string(), url: z.string().url(), ...replyTo }),
+  z.object({ type: z.literal("carousel"), body: z.string(), cards: z.array(z.object({
+    header: z.object({ type: z.enum(["image", "video"]), link: z.string().url().optional(), mediaId: z.string().optional() }),
+    body: z.string().max(160).optional(),
+    url: z.object({ displayText: z.string().max(20), url: z.string().url() }).optional(),
+    buttons: z.array(z.object({ id: z.string(), title: z.string().max(20) })).min(1).max(3).optional(),
+  })).min(2).max(10).openapi({ description: "2–10 cards; every card a link button (url) or the same number of quick replies (buttons)" }), ...replyTo }),
   z.object({ type: z.literal("location_request"), body: z.string(), ...replyTo }),
   z.object({
     type: z.literal("flow"), body: z.string(), header: headerSchema.optional(), footer: z.string().optional(), flowId: z.string().optional(), flowName: z.string().optional(), cta: z.string(),

@@ -55,6 +55,8 @@ export interface EndpointRunner {
   turn(o: {
     agent: string; agentVersion?: string; sessionId: string; content: string | Array<{ type: "text"; text: string } | TurnMediaPart>; system?: string;
     tools: string[]; maxSteps: number; memoryScope: string; signal: AbortSignal;
+    /** The messaging chat the turn answers (channel turns only). */
+    origin?: { channel: string; chatId: string };
   }, onEvent: (e: TurnEvent) => void): Promise<{ text: string }>;
   abortTurn(turnId: string): Promise<void>;
   sessionCost(sessionId: string): Promise<number | undefined>;
@@ -129,6 +131,11 @@ export interface RunRequest {
    * content. Internal only: the public API never takes them.
    */
   media?: TurnMediaPart[];
+  /**
+   * The messaging chat the message came from (a channel answered by the endpoint): the turn's
+   * WhatsApp tools answer only there. Internal only, like media.
+   */
+  origin?: { channel: string; chatId: string };
 }
 
 export type TurnMediaPart =
@@ -176,6 +183,8 @@ export const taskTools = (e: Pick<AgentEndpoint, "connectors" | "tools">): strin
 export function isUserContextTool(pattern: string): boolean {
   // a connector's tools: one named connector (mcp__<id>__<tool> or mcp__<id>__*), never every connector
   if (pattern.startsWith("mcp__")) return /^mcp__[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)*__(?:\*|[A-Za-z0-9][A-Za-z0-9_.-]*)$/.test(pattern);
+  // every WhatsApp answering tool at once (they exist only on the person's own WhatsApp chat)
+  if (pattern === "wabiz_*") return true;
   return USER_CONTEXT_TOOLS.includes(pattern);
 }
 
@@ -587,7 +596,7 @@ export class EndpointService {
    * being written in that conversation). `onStarted` says the run was accepted; the run comes back
    * once it ends (or at the time limit).
    */
-  async channelMessage(id: string, channel: string, req: { user: string; session: string; message: string; media?: TurnMediaPart[] },
+  async channelMessage(id: string, channel: string, req: { user: string; session: string; message: string; media?: TurnMediaPart[]; origin?: { channel: string; chatId: string } },
     onStarted?: (mode: EndpointMode) => void, onStep?: (step: EndpointRunStep) => void): Promise<{ run: EndpointRun; caller: Caller; steered?: boolean }> {
     const { endpoint: e, caller } = this.channelCaller(id, channel);
     const going = [...this.live.values()].find((r) => r.endpointId === e.id && r.keyId === caller.keyId && r.user === req.user
@@ -596,6 +605,7 @@ export class EndpointService {
     if (e.mode === "turn") await this.waitSessionIdle(caller, req.user, req.session, 10 * 60_000);
     const { run } = await this.startRun(e, caller, {
       message: req.message, user: req.user, session: req.session, ...(req.media?.length ? { media: req.media } : {}),
+      ...(req.origin ? { origin: req.origin } : {}),
     });
     if (onStep) this.stepListeners.set(run.id, onStep);
     onStarted?.(e.mode);
@@ -1053,6 +1063,7 @@ export class EndpointService {
       agent: e.agent, ...(e.agentVersion ? { agentVersion: e.agentVersion } : {}), sessionId: chatSessionId!, content,
       ...(e.instructions ? { system: e.instructions } : {}),
       tools: e.tools, maxSteps: e.limits.maxSteps, memoryScope, signal: a.abort.signal,
+      ...(req.origin ? { origin: req.origin } : {}),
     }, onEvent);
 
     try {

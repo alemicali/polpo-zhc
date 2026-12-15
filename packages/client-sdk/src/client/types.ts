@@ -4445,6 +4445,11 @@ export type WaBizOutbound = { replyTo?: string } & (
   | { type: "buttons"; body: string; header?: WaBizInteractiveHeader; footer?: string; buttons: Array<{ id: string; title: string }> }
   | { type: "list"; body: string; header?: string; footer?: string; button: string; sections: Array<{ title?: string; rows: Array<{ id: string; title: string; description?: string }> }> }
   | { type: "cta_url"; body: string; header?: WaBizInteractiveHeader; footer?: string; displayText: string; url: string }
+  | {
+    /** 2–10 cards scrolled sideways; every card a link button or the same number of quick replies. */
+    type: "carousel"; body: string;
+    cards: Array<{ header: { type: "image" | "video"; link?: string; mediaId?: string }; body?: string; url?: { displayText: string; url: string }; buttons?: Array<{ id: string; title: string }> }>;
+  }
   | { type: "location_request"; body: string }
   | {
     type: "flow"; body: string; header?: WaBizInteractiveHeader; footer?: string; flowId?: string; flowName?: string; cta: string;

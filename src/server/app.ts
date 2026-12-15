@@ -680,6 +680,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         // the agent's search key is used, never shown
         const searchVault = resolveAgentVault(await loadAgentVaultEntries(o.getVaultStore(), agentConfig.name));
         userTools.push(...createSearchTools(searchVault, ["search_web", "search_find_similar"]));
+        // a WhatsApp Business chat answered by the endpoint: buttons, lists, links, carousels, media… to that
+        // person only (locked to the turn's chat; no files of the workspace, no templates, no other contacts)
+        if (context.origin && isWaBusinessOrigin(context.origin)) {
+          const { createWabizTools } = await import("../tools/wabiz-tools.js");
+          userTools.push(...createWabizTools({
+            service: () => o.getWaBusiness(), sender: agentConfig.name, locked: true,
+            origin: { channel: context.origin.channel, chatId: context.origin.chatId },
+          }));
+        }
         try {
           const { tools: connectorTools } = await connectorManagerFor(o).toolsFor(agentConfig.name, agentConfig.allowedTools, agentConfig.connectorTools);
           const taken = new Set(userTools.map((t) => t.name));
@@ -1625,11 +1634,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   // Channels answered by an agent endpoint (gateway.endpoint): each person is one of its users, as
   // through the public API, with the channel as the caller (its own key, budgets and limits).
   o?.setChannelEndpointRunner({
-    async run({ endpoint, channel, user, session, message, media, onStarted, onStep }) {
+    async run({ endpoint, channel, user, session, message, media, onStarted, onStep, origin }) {
       const svc = endpointService();
       if (!svc) throw new Error("agent endpoints are not available yet (the instance is starting)");
       const { run, caller, steered } = await svc.channelMessage(endpoint, channel, {
         user, session, message, ...(media?.length ? { media: media as never } : {}),
+        ...(origin?.chatId ? { origin: { channel: origin.channel, chatId: origin.chatId } } : {}),
       }, onStarted, onStep);
       if (steered) return { text: "", steered: true };
       // a task's files: saved where the channel sends them from, kept an hour

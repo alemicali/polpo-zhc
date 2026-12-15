@@ -291,6 +291,18 @@ export type WaBizOutbound = { replyTo?: string } & (
   | { type: "cta_url"; body: string; header?: WaBizInteractiveHeader; footer?: string; displayText: string; url: string }
   | { type: "location_request"; body: string }
   | {
+    /** Interactive media carousel: 2–10 cards scrolled sideways, each an image or video, a short text and the same kind of buttons. */
+    type: "carousel"; body: string;
+    cards: Array<{
+      header: { type: "image" | "video"; link?: string; mediaId?: string };
+      /** ≤ 160 characters, up to 2 line breaks */
+      body?: string;
+      /** One link button (label ≤ 20) — or quick replies, never both; every card the same kind and count. */
+      url?: { displayText: string; url: string };
+      buttons?: Array<{ id: string; title: string }>;
+    }>;
+  }
+  | {
     type: "flow"; body: string; header?: WaBizInteractiveHeader; footer?: string; flowId?: string; flowName?: string; cta: string;
     flowToken?: string; mode?: "published" | "draft"; action?: "navigate" | "data_exchange"; screen?: string; data?: Record<string, unknown>;
   }
@@ -314,7 +326,7 @@ export type WaBizOutboundType = WaBizOutbound["type"];
 
 /** The interactive types the 24-hour window governs like text (every outbound type does). */
 export const WABIZ_OUTBOUND_TYPES: readonly WaBizOutboundType[] = [
-  "text", "media", "location", "contacts", "reaction", "buttons", "list", "cta_url", "location_request", "flow", "product",
+  "text", "media", "location", "contacts", "reaction", "buttons", "list", "cta_url", "carousel", "location_request", "flow", "product",
   "product_list", "catalog", "voice_call", "call_permission_request", "address", "order_details", "order_status",
 ];
 

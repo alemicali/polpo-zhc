@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-wabiz-carousel",
+    date: "2026-12-15",
+    kind: "new",
+    title: "WhatsApp: caroselli e risposte con pulsanti anche dagli endpoint",
+    summary: "Gli agenti possono mandare su WhatsApp un carosello di schede da scorrere (foto, testo, link o pulsanti), e un endpoint che risponde su WhatsApp può usare pulsanti, liste e caroselli con la persona che gli scrive.",
+    body: [
+      "- Nuovo messaggio carosello: da 2 a 10 schede con foto o video, un breve testo e un link oppure fino a 3 risposte rapide. Ideale per prodotti, camere, offerte.",
+      "- Funziona dalla dashboard (conversazioni), dalle API, da MCP, dalla chat di Polpo e dagli agenti.",
+      "- Un endpoint collegato a un canale WhatsApp Business può rispondere con pulsanti, liste, link, caroselli e foto: solo alla persona con cui sta parlando, mai ad altri numeri. Si attiva aggiungendo \"Risposte WhatsApp\" agli strumenti dell'endpoint.",
+    ].join("\n"),
+    cta: { label: "Apri gli endpoint", to: "/endpoints" },
+  },
+  {
     id: "2026-12-15-channel-live-replies",
     date: "2026-12-15",
     kind: "new",
