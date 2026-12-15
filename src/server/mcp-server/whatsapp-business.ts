@@ -741,6 +741,73 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     return ok(said, { channel: p.name, result: d });
   });
 
+  tool("whatsapp-business", "polpo_wabiz_calling", {
+    title: "WhatsApp voice calls (Calling API)",
+    description: "Voice calls on the WhatsApp Business number: settings (on/off, call button, call hours, callback permission, SIP server — what Meta keeps, "
+      + "plus what Polpo does with incoming calls: ring / reject / forward to a voice engine), set (change them), permission (may the business call this "
+      + "person: their permission and the calls / requests left), reject or end (a call by its id). Calls show in the conversation ([voice call …]). "
+      + "Answering or placing a call needs a voice engine (WebRTC SDP) or a SIP server; ask permission to call with polpo_wabiz_send (call permission request). "
+      + "set, reject and end need confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      action: z.enum(["settings", "set", "permission", "reject", "end"]).optional().describe("Default settings"),
+      status: z.enum(["ENABLED", "DISABLED"]).optional().describe("set: calling on or off"),
+      callButton: z.boolean().optional().describe("set: show the call button in the chat"),
+      callbackPermission: z.boolean().optional().describe("set: ask callers for permission to call them back"),
+      hours: z.object({
+        timezoneId: z.string().describe("e.g. Europe/Rome"),
+        weekly: z.array(z.object({ day: z.string().describe("MONDAY … SUNDAY"), open: z.string().describe("HHMM"), close: z.string().describe("HHMM") })),
+      }).optional().describe("set: call hours (outside them the call button says closed)"),
+      hoursOff: z.boolean().optional().describe("set: turn call hours off"),
+      sipHost: z.string().optional().describe("set: SIP server hostname (TLS, port 5061): calls go to it instead of the API"),
+      sipOff: z.boolean().optional().describe("set: turn SIP off"),
+      to: z.string().optional().describe("permission: phone number, BSUID or chat id"),
+      callId: z.string().optional().describe("reject, end: the call's id (wacid…)"),
+      confirm: confirmParam("change calling at Meta or act on a live call"),
+    },
+    outputSchema: { channel: z.string(), settings: looseObject.optional(), permission: looseObject.optional(), result: looseObject.optional() },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    const base = `/whatsapp-business/${enc(p.name)}`;
+    const action = a.action ?? "settings";
+    if (action === "settings") {
+      const r = await apiGet(deps, `${base}/calling`);
+      if (!r.ok) return apiError(r, "Reading the calling settings");
+      const s = r.data as Record<string, any>;
+      const hours = s.callHours?.status === "ENABLED" ? `${s.callHours.timezoneId}: ${(s.callHours.weeklyOperatingHours ?? []).map((w: any) => `${w.dayOfWeek.slice(0, 3)} ${w.openTime}-${w.closeTime}`).join(", ")}` : "always";
+      return ok(`Calling: ${s.status ?? "DISABLED"} · call button: ${s.callIconVisibility ?? "DEFAULT"} · hours: ${hours} · callback permission: ${s.callbackPermissionStatus ?? "DISABLED"}`
+        + `${s.sip?.status === "ENABLED" ? ` · SIP: ${(s.sip.servers ?? []).map((x: any) => x.hostname).join(", ")}` : ""} · incoming calls here: ${s.onIncoming}${s.forwardUrl ? ` → ${s.forwardUrl}` : ""}`, { channel: p.name, settings: s });
+    }
+    if (action === "permission") {
+      if (!a.to) return fail("Say who (to).");
+      const r = await apiGet(deps, `${base}/calling/permission?to=${enc(a.to)}`);
+      if (!r.ok) return apiError(r, "Reading the call permission");
+      const d = r.data as Record<string, any>;
+      const start = (d.actions ?? []).find((x: any) => x.action === "start_call");
+      return ok(`Permission: ${d.status}${d.expiresAt ? ` until ${d.expiresAt}` : ""}${start ? ` · can call now: ${start.canPerform ? "yes" : "no"}` : ""}`, { channel: p.name, permission: d });
+    }
+    if ((action === "reject" || action === "end") && !a.callId) return fail("Say which call (callId).");
+    if (a.confirm !== true) return fail(`Tell the person what you will ${action === "set" ? "change in the calling settings" : `${action} the call`}, then call again with confirm: true.`);
+    if (action === "set") {
+      const body: Record<string, unknown> = {
+        ...(a.status ? { status: a.status } : {}),
+        ...(a.callButton !== undefined ? { callIconVisibility: a.callButton ? "DEFAULT" : "DISABLE_ALL" } : {}),
+        ...(a.callbackPermission !== undefined ? { callbackPermissionStatus: a.callbackPermission ? "ENABLED" : "DISABLED" } : {}),
+        ...(a.hoursOff ? { callHours: { status: "DISABLED" } } : a.hours ? { callHours: { status: "ENABLED", timezoneId: a.hours.timezoneId, weeklyOperatingHours: a.hours.weekly.map((w) => ({ dayOfWeek: w.day.toUpperCase(), openTime: w.open.replace(":", ""), closeTime: w.close.replace(":", "") })) } } : {}),
+        ...(a.sipOff ? { sip: { status: "DISABLED" } } : a.sipHost ? { sip: { status: "ENABLED", servers: [{ hostname: a.sipHost, port: 5061 }] } } : {}),
+      };
+      if (!Object.keys(body).length) return fail("Nothing to change: give status, callButton, callbackPermission, hours, hoursOff, sipHost or sipOff.");
+      const r = await apiSend(deps, "PUT", `${base}/calling`, body);
+      if (!r.ok) return apiError(r, "Changing the calling settings");
+      return ok("Calling settings changed (WhatsApp apps can take a few days to show it).", { channel: p.name, settings: r.data as Record<string, unknown> });
+    }
+    const r = await apiSend(deps, "POST", `${base}/calls/${enc(a.callId!)}/${action === "end" ? "terminate" : "reject"}`, {});
+    if (!r.ok) return apiError(r, `${action} the call`);
+    return ok(`Call ${a.callId}: ${action === "end" ? "ended" : "rejected"}.`, { channel: p.name, result: r.data as Record<string, unknown> });
+  });
+
   tool("whatsapp-business", "polpo_wabiz_flows", {
     title: "WhatsApp Flows (forms inside WhatsApp)",
     description: "Manage the account's WhatsApp Flows — multi-screen forms people fill in inside WhatsApp (bookings, sign-ups, surveys): "

@@ -605,6 +605,57 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
     responses: { 200: json(anyData, "Sent"), ...errors },
   }), async (c) => run(c, (s) => { const p = c.req.valid("param"); const b = c.req.valid("json"); return s.pinGroupMessage(p.name, p.groupId, b.messageId, b.pin, b.days); }));
 
+  const onOff = z.enum(["ENABLED", "DISABLED"]);
+  const hhmm = z.string().regex(/^\d{4}$/);
+  const callSettingsSchema = z.object({
+    status: onOff.optional(),
+    callIconVisibility: z.enum(["DEFAULT", "DISABLE_ALL"]).optional(),
+    callbackPermissionStatus: onOff.optional(),
+    callHours: z.object({
+      status: onOff.optional(), timezoneId: z.string().max(64).optional(),
+      weeklyOperatingHours: z.array(z.object({ dayOfWeek: z.string(), openTime: hhmm, closeTime: hhmm })).max(14).optional(),
+      holidaySchedule: z.array(z.object({ date: z.string(), startTime: hhmm, endTime: hhmm })).max(20).optional(),
+    }).optional(),
+    sip: z.object({
+      status: onOff.optional(),
+      servers: z.array(z.object({ hostname: z.string().min(3).max(253), port: z.number().int().min(1).max(65535).optional(), requestUriUserParams: z.record(z.string(), z.string().max(128)).optional() })).max(1).optional(),
+    }).optional(),
+  });
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/calling", tags, summary: "Voice calls: the number's calling settings (Meta) and what Polpo does with incoming calls",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The calling settings"), ...errors },
+  }), async (c) => run(c, (s) => s.callSettings(c.req.valid("param").name)));
+
+  app.openapi(createRoute({
+    method: "put", path: "/{name}/calling", tags, summary: "Change the calling settings at Meta (on/off, call button, hours, callback permission, SIP)",
+    description: "Calling needs a messaging limit of 2,000 or more. WhatsApp apps can take up to 7 days to show changes. With SIP on, calls go to the SIP server and the call endpoints below are not used.",
+    request: { params: z.object({ name: nameParam }), body: { content: { "application/json": { schema: callSettingsSchema } } } },
+    responses: { 200: json(anyData, "The settings now"), ...errors },
+  }), async (c) => run(c, (s) => s.setCallSettings(c.req.valid("param").name, c.req.valid("json"))));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/calling/permission", tags, summary: "Whether the business may call this person (their permission, calls and requests left)",
+    request: { params: z.object({ name: nameParam }), query: z.object({ to: z.string().min(1).max(200) }) },
+    responses: { 200: json(anyData, "The permission"), ...errors },
+  }), async (c) => run(c, (s) => s.callPermission(c.req.valid("param").name, c.req.valid("query").to)));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/calls", tags, summary: "Call someone who gave their permission (the voice engine's offer SDP)",
+    request: { params: z.object({ name: nameParam }), body: { content: { "application/json": { schema: z.object({ to: z.string().min(1).max(200), sdp: z.string().min(1).max(20_000), callbackData: z.string().max(512).optional() }) } } } },
+    responses: { 200: json(anyData, "The call's id"), ...errors },
+  }), async (c) => run(c, (s) => { const b = c.req.valid("json"); return s.startCall(c.req.valid("param").name, b.to, b.sdp, b.callbackData); }));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/calls/{callId}/{action}", tags, summary: "Answer (pre_accept / accept with the answer SDP), reject or end a call",
+    request: {
+      params: z.object({ name: nameParam, callId: z.string().min(1).max(200), action: z.enum(["pre_accept", "accept", "reject", "terminate"]) }),
+      body: { content: { "application/json": { schema: z.object({ sdp: z.string().max(20_000).optional(), callbackData: z.string().max(512).optional() }) } } },
+    },
+    responses: { 200: json(anyData, "Done"), ...errors },
+  }), async (c) => run(c, async (s) => { const p = c.req.valid("param"); await s.callAction(p.name, p.callId, p.action, c.req.valid("json")); return { ok: true }; }));
+
   const flowParams = z.object({ name: nameParam, flowId: z.string().regex(/^\d{5,30}$/).describe("The flow's id") });
   const flowCategories = z.array(z.enum(["SIGN_UP", "SIGN_IN", "APPOINTMENT_BOOKING", "LEAD_GENERATION", "CONTACT_US", "CUSTOMER_SUPPORT", "SURVEY", "OTHER"])).min(1);
 

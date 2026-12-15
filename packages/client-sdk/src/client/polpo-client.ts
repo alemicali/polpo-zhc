@@ -241,7 +241,7 @@ import type {
   WaBusinessFlow,
   WaBusinessFlowEncryption,
   WaBusinessGroup,
-  WaBusinessGroupJoinRequest,
+  WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission,
   WaFlowCategory,
   WaFlowValidationError,
   WaBusinessBlockResult,
@@ -2268,6 +2268,29 @@ export class PolpoClient {
 
   pinWaBusinessGroupMessage(channel: string, groupId: string, messageId: string, pin: boolean, days?: number): Promise<{ id: string }> {
     return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/groups/${encodeURIComponent(groupId)}/pin`, { messageId, pin, ...(days ? { days } : {}) });
+  }
+
+  getWaBusinessCallSettings(channel: string): Promise<WaBusinessCallSettings> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/calling`);
+  }
+
+  /** Change the calling settings at Meta (only the fields given). */
+  setWaBusinessCallSettings(channel: string, settings: Omit<WaBusinessCallSettings, "onIncoming" | "forwardUrl">): Promise<WaBusinessCallSettings> {
+    return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/calling`, settings);
+  }
+
+  getWaBusinessCallPermission(channel: string, to: string): Promise<WaBusinessCallPermission> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/calling/permission?to=${encodeURIComponent(to)}`);
+  }
+
+  /** Call someone who gave their permission, with the voice engine's offer SDP. */
+  startWaBusinessCall(channel: string, to: string, sdp: string, callbackData?: string): Promise<{ id: string }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/calls`, { to, sdp, ...(callbackData ? { callbackData } : {}) });
+  }
+
+  /** pre_accept / accept (with the answer SDP), reject or terminate a call. */
+  waBusinessCallAction(channel: string, callId: string, action: "pre_accept" | "accept" | "reject" | "terminate", o: { sdp?: string; callbackData?: string } = {}): Promise<{ ok: true }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/calls/${encodeURIComponent(callId)}/${action}`, o);
   }
 
   async listWaBusinessFlows(channel: string): Promise<WaBusinessFlow[]> {

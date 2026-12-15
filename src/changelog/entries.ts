@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-wabiz-calls",
+    date: "2026-12-15",
+    kind: "new",
+    title: "WhatsApp: chiamate vocali",
+    summary: "I clienti possono chiamarti dalla chat di WhatsApp. Scegli gli orari, vedi le chiamate nella conversazione e collega un assistente vocale o un centralino.",
+    body: [
+      "- Nuova scheda «Calls»: accendi le chiamate, mostri o nascondi il pulsante, imposti gli orari (es. lun–ven 9–18).",
+      "- Ogni chiamata compare nella conversazione: durata, persa o rifiutata.",
+      "- Le chiamate possono andare a un assistente vocale o a un centralino (SIP); prima di chiamare un cliente vedi se ti ha dato il permesso.",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-15-wabiz-groups",
     date: "2026-12-15",
     kind: "new",

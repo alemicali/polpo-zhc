@@ -209,6 +209,31 @@ e.g. `IT.4417299310045218`) and `profile.username`. Polpo keeps one conversation
   it from another number), delete (`/:name/username`, MCP `polpo_wabiz_username`, the "Phone
   number" tab). `business_username_updates` webhooks go to the account log.
 
+### Voice calls
+
+With the Calling API people call the business from the chat. From the "Calls" tab, REST
+`/:name/calling…` and `/:name/calls…`, MCP `polpo_wabiz_calling`, the SDK or `wabiz_calling` in
+Polpo's chat:
+
+- **Settings at Meta**: calling on/off, the call button, call hours (time zone, up to 2 ranges a
+  day, holidays; checked before Meta sees them), asking callers for permission to call back, and a
+  **SIP server** (TLS, port 5061): with SIP on, Meta sends calls to that server — a voice agent
+  provider, a PBX — and the API call actions are not used. Calling needs a messaging limit of 2,000
+  or more; WhatsApp apps can take up to 7 days to show changes.
+- **Calls in the conversation.** The `calls` webhook (and `type: "call"` statuses for calls the
+  business placed) puts each call in the conversation: ringing, connected, "[voice call, 1m 15s]",
+  "[missed voice call]", with Meta's error when one failed.
+- **Incoming calls** (`business.calling.onIncoming`): `"ring"` (default — nothing answers here;
+  WhatsApp's voicemail or the SIP server may), `"reject"` (refused at once), or `"forward"`: the call
+  (id, caller, name, offer SDP) is posted to `business.calling.forwardUrl`, signed with
+  `X-Hub-Signature-256` (the app secret), and the voice engine answers with
+  `POST /:name/calls/:callId/pre_accept|accept` (its answer SDP), then `terminate`. Calls the
+  business placed are forwarded there too (Meta's answer SDP).
+- **Calling someone** needs their permission: ask with a call permission request
+  (`polpo_wabiz_send_interactive`), read it with `GET /:name/calling/permission?to=` (status,
+  expiry, calls and requests left), then `POST /:name/calls` with the voice engine's offer SDP.
+  Calls placed by the business are billed by Meta per minute; incoming ones are free.
+
 ### WhatsApp groups
 
 With the Groups API (Official Business Accounts only) the number creates WhatsApp groups of up
@@ -375,7 +400,8 @@ the event log.
   `automation` (ice breakers, commands, welcome), `qr-codes` (list, create, update, delete),
   `username` (get, suggestions, set, delete), `flows` (list, create, get, update, `json`, publish,
   deprecate, preview, delete, `encryption`), `groups` (list, create, get, update, delete,
-  `invite-link`, `participants`, `join-requests`, `pin`),
+  `invite-link`, `participants`, `join-requests`, `pin`), `calling` (get, put, `permission`),
+  `calls` (place, `pre_accept` / `accept` / `reject` / `terminate`),
   `block` / `blocked`, `analytics`, `phone`, `webhook-override`, `test`. See `docs/openapi.json`.
 - MCP, `channels` toolset (on by default): `polpo_wabiz_status`, `polpo_wabiz_events`,
   `polpo_wabiz_templates`, `polpo_wabiz_conversation`, `polpo_wabiz_send`,
@@ -389,7 +415,7 @@ the event log.
   `polpo_wabiz_send_interactive`, `polpo_wabiz_send_flow`, `polpo_wabiz_send_products`,
   `polpo_wabiz_send_order`, `polpo_wabiz_react` (sends: `confirm: true`, `polpo:messages`),
   `polpo_wabiz_template_manage`, `polpo_wabiz_profile`, `polpo_wabiz_automation` (ice breakers,
-  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_groups`, `polpo_wabiz_block`,
+  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_groups`, `polpo_wabiz_calling`, `polpo_wabiz_block`,
   `polpo_wabiz_phone` (changes: `confirm: true`, `polpo:admin`), `polpo_wabiz_analytics`, and the
   **`polpo_wabiz_show` card** (an MCP App): the channel's status, recent conversations with photo
   thumbnails, a conversation's transcript drawn as WhatsApp bubbles (photos, voice notes,
@@ -402,7 +428,7 @@ the event log.
   chat start (ice breakers, commands, welcome), QR codes, phone number, blocked users, analytics,
   approvals.
 - SDK and React: a method for every endpoint and hooks (`useWaBusinessStatus`, `useWaTemplates`,
-  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows`, `useWaGroups` and the account ones), live over `channel:webhook`,
+  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows`, `useWaGroups`, `useWaCalling` and the account ones), live over `channel:webhook`,
   `channel:message-status` and `channel:wabiz-event`.
 
 ## Costs
@@ -466,6 +492,7 @@ message; the pricing analytics give the totals. See Meta's pricing page for curr
 | Ask for the phone number (`request_contact_info`), shared numbers linked | ✅ | |
 | The business's username (set, reserved, suggestions, updates webhook) | ✅ | |
 | One Meta app, several numbers / instances | ✅ | Per-number webhook override, or routing by `phone_number_id`. |
+| Voice calls (Calling API): settings (on/off, call button, hours, callback permission, SIP), call permissions, incoming calls (ring / reject / forward to a voice engine), placing / answering / ending with SDP, calls in the conversation | ✅ | Polpo does not carry the audio: a voice engine (WebRTC) or a SIP server does. Calling needs a messaging limit of 2,000+. |
 | Groups (Groups API): create, settings, invite links, participants, join requests, pin; group conversations | ✅ | Official Business Accounts only (Meta's rule); up to 8 participants, who join by the link. |
 | Status updates, polls, view-once media | ⛔ | Not passed to businesses (they arrive as `unsupported`). |
 | MCP UI card with approvals (`polpo_wabiz_show`) | ✅ | |
