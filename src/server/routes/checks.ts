@@ -11,7 +11,7 @@
  *   GET    /telegram/chats                   the groups, topics and people the bots can write to, and the bots
  *   POST   /telegram/send                    { to, text?, files?, agent?, topic? }: send now
  */
-import { telegramOutboundProblem, type TelegramOutbound } from "@polpo-ai/core/telegram-messages";
+import { telegramManageProblem, telegramOutboundProblem, type TelegramManageAction, type TelegramOutbound } from "@polpo-ai/core/telegram-messages";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 import type { ConversationCheckTarget, SessionStore } from "@polpo-ai/core";
@@ -167,6 +167,8 @@ export interface TelegramRoutesDeps {
   sendRichToChat?: (target: ConversationCheckTarget, message: TelegramOutbound, agent?: string) => Promise<{ bot: string; ids: number[] }>;
   /** Places, contacts, polls, dice, stickers, edits, reactions, votes (newest first). */
   telegramEvents?: (opts: { channel?: string; kind?: string; chatId?: string; limit?: number }) => unknown[];
+  /** Edit, delete, pin, topics: orchestrator.manageTelegram. */
+  manageChat?: (target: ConversationCheckTarget, action: TelegramManageAction, agent?: string) => Promise<{ bot: string; topic?: number }>;
   /** Give back a Stars payment (from a payment event: its channel, the payer's id and the charge id). */
   refundStars?: (channel: string, userId: string, chargeId: string) => Promise<void>;
 }
@@ -174,6 +176,13 @@ export interface TelegramRoutesDeps {
 const RefundSchema = z.object({ channel: z.string().min(1), userId: z.string().regex(/^\d+$/, "a Telegram user id"), chargeId: z.string().min(1).max(300) }).strict();
 
 const EVENT_KINDS = ["location", "live_location", "venue", "contact", "poll", "dice", "sticker", "edited", "reaction", "poll_answer", "payment", "refund", "app_data"];
+
+const ManageSchema = z.object({
+  to: z.string().min(1).max(300),
+  agent: z.string().min(1).optional(),
+  /** core/telegram-messages.ts TelegramManageAction */
+  action: z.record(z.string(), z.unknown()),
+}).strict();
 
 const SendSchema = z.object({
   to: z.string().min(1).max(300),
@@ -216,6 +225,24 @@ export function telegramRoutes(getDeps: () => TelegramRoutesDeps): OpenAPIHono {
     try {
       await d.refundStars(parsed.data.channel, parsed.data.userId, parsed.data.chargeId);
       return c.json({ ok: true, data: { refunded: true } });
+    } catch (err) {
+      return fail(c, 400, err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.post("/manage", async (c) => {
+    const d = getDeps();
+    if (!d.resolveChatTarget || !d.manageChat || !(d.chatBots?.() ?? []).length) return fail(c, 503, "There is no Telegram bot on this instance");
+    const parsed = ManageSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return fail(c, 400, parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+    const b = parsed.data;
+    const problem = telegramManageProblem(b.action);
+    if (problem) return fail(c, 400, problem);
+    try {
+      // topics are the group's own: the group itself is the target
+      const target = await d.resolveChatTarget(b.to, { ...(b.agent ? { agent: b.agent } : {}) });
+      const r = await d.manageChat(target, b.action as unknown as TelegramManageAction, b.agent);
+      return c.json({ ok: true, data: { done: true, bot: r.bot, ...(r.topic !== undefined ? { topic: r.topic } : {}), chatId: target.chatId } });
     } catch (err) {
       return fail(c, 400, err instanceof Error ? err.message : String(err));
     }

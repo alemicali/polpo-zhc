@@ -132,9 +132,9 @@ describe("the agent's Telegram tools", () => {
   });
 
   it("an allowedTools list grants only what it names", () => {
-    expect(telegramToolsGranted(undefined).size).toBe(9);
+    expect(telegramToolsGranted(undefined).size).toBe(11);
     expect([...telegramToolsGranted(["telegram_send_poll"])]).toEqual(["telegram_send_poll"]);
-    expect(telegramToolsGranted(["telegram_*"]).size).toBe(9);
+    expect(telegramToolsGranted(["telegram_*"]).size).toBe(11);
     expect(telegramToolsGranted(["read"]).size).toBe(0);
   });
 });

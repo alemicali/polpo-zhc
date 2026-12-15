@@ -225,6 +225,46 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
     return ok(`Refunded: the Stars of payment ${charge_id} went back to user ${user_id}.`, { refunded: true });
   });
 
+  tool("channels", "polpo_telegram_manage", {
+    title: "Manage a Telegram chat",
+    description: "Change what is already in a Telegram chat or group, as Polpo or an agent's bot: edit the text of a message the bot sent, delete a message, "
+      + "pin or unpin a message (message ids come from polpo_telegram_send and from the events), or manage a forum group's topics: create one (its number comes back: "
+      + "send to it with polpo_telegram_send topic), rename, close, reopen, delete with all its messages. Pinning and topics need the bot to be an admin with those rights. "
+      + "Deleting a message or a topic cannot be undone: show the person what will be removed, then call with confirm: true.",
+    inputSchema: {
+      to: z.string().min(1).describe("The group or person: name or id (polpo_channels_list)"),
+      agent: z.string().optional().describe("Use this agent's bot (default: the bot that sent the message, else Polpo's)"),
+      action: z.discriminatedUnion("action", [
+        z.object({ action: z.literal("edit"), messageId: z.number().int().positive(), text: z.string().min(1).max(4096).describe("The new text (Markdown)") }),
+        z.object({ action: z.literal("delete"), messageId: z.number().int().positive() }),
+        z.object({ action: z.literal("pin"), messageId: z.number().int().positive(), silent: z.boolean().optional().describe("Without notifying the members") }),
+        z.object({ action: z.literal("unpin"), messageId: z.number().int().positive().optional().describe("Default: the latest pinned message") }),
+        z.object({ action: z.literal("topic_create"), name: z.string().min(1).max(128), iconColor: z.number().int().optional().describe("0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2 or 0xFB6F5F") }),
+        z.object({ action: z.literal("topic_rename"), topic: z.number().int().positive(), name: z.string().min(1).max(128) }),
+        z.object({ action: z.literal("topic_close"), topic: z.number().int().positive() }),
+        z.object({ action: z.literal("topic_reopen"), topic: z.number().int().positive() }),
+        z.object({ action: z.literal("topic_delete"), topic: z.number().int().positive() }),
+      ]).describe("What to do"),
+      confirm: z.boolean().optional().describe("Required (true) to delete a message or a topic"),
+    },
+    outputSchema: { done: z.boolean(), bot: z.string().optional(), topic: z.number().optional() },
+    annotations: { ...UPDATE, idempotentHint: false },
+  }, async ({ to, agent, action, confirm }) => {
+    if (agent) {
+      const unknown = await unknownAgents(deps, [agent]);
+      if (unknown) return fail(unknown);
+    }
+    const { telegramManageSummary } = await import("@polpo-ai/core/telegram-messages");
+    if ((action.action === "delete" || action.action === "topic_delete") && confirm !== true) {
+      return fail(`Ready, not done: on Telegram in ${to}, ${telegramManageSummary(action as never)}. It cannot be undone.\nShow it to the person; if they agree, call again with confirm: true.`);
+    }
+    const r = await apiSend(deps, "POST", "/telegram/manage", { to, action, ...(agent ? { agent } : {}) });
+    if (!r.ok) return apiError(r, "Managing the Telegram chat");
+    const d = r.data as { bot?: string; topic?: number };
+    return ok(`Done on Telegram in ${to}: ${telegramManageSummary(action as never)}${d.topic !== undefined ? ` (topic ${d.topic})` : ""}.`,
+      { done: true, ...(d.bot ? { bot: d.bot } : {}), ...(d.topic !== undefined ? { topic: d.topic } : {}) });
+  });
+
   tool("channels", "polpo_telegram_send", {
     title: "Send a rich Telegram message",
     description: "Send a rich message on Telegram to a group, topic or person (name or id from polpo_channels_list), as Polpo or an agent's bot: "

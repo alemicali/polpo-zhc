@@ -7,7 +7,7 @@ import type {
   ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
-import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, TelegramChats, TelegramEvent, TelegramSendRequest, TelegramSendResult } from "./types.js";
+import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, TelegramChats, TelegramEvent, TelegramManageAction, TelegramSendRequest, TelegramSendResult } from "./types.js";
 import { PolpoApiError } from "./errors.js";
 import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
 import type {
@@ -2303,6 +2303,11 @@ export class PolpoClient {
   }
 
   /** Give back a Stars payment (channel, payer's Telegram id and charge id, from a payment event). */
+  /** Edit, delete, pin or unpin a message, or create, rename, close, reopen or delete a forum topic (`to`: a group or person). */
+  manageTelegram(req: { to: string; agent?: string; action: TelegramManageAction }): Promise<{ done: boolean; bot: string; topic?: number; chatId: string }> {
+    return this.post("/telegram/manage", req);
+  }
+
   refundTelegramStars(req: { channel: string; userId: string; chargeId: string }): Promise<{ refunded: boolean }> {
     return this.post("/telegram/refund", req);
   }

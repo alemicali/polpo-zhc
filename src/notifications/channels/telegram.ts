@@ -2,7 +2,7 @@ import { markdownToTelegramHtml, splitMarkdown } from "../telegram-format.js";
 import { reactionOf } from "../telegram-reactions.js";
 import { sentIds, telegramCall, type TelegramUpload } from "../telegram-rich.js";
 import { describeTelegramRich, reactionEmojis, type TelegramInboundEvent, type TelegramRichFields } from "../telegram-inbound.js";
-import type { TelegramOutbound } from "@polpo-ai/core/telegram-messages";
+import type { TelegramManageAction, TelegramOutbound } from "@polpo-ai/core/telegram-messages";
 import type { NotificationChannel, Notification, OutcomeAttachment } from "../types.js";
 import type { NotificationChannelConfig } from "../../core/types.js";
 import { basename } from "node:path";
@@ -810,6 +810,36 @@ export class TelegramCallbackPoller {
   private async answerPreCheckout(q: TelegramPreCheckoutQuery): Promise<void> {
     const ok = this.starsPayments && q.currency === "XTR";
     await this.api("answerPreCheckoutQuery", { pre_checkout_query_id: q.id, ok, ...(ok ? {} : { error_message: "Payments are not active for this bot." }) });
+  }
+
+  /**
+   * Manage what is already in a chat: edit or delete one of this bot's messages, pin or unpin,
+   * create, rename, close, reopen or delete a forum topic. `topic` is set for topic_create.
+   */
+  async manage(chatId: string, a: TelegramManageAction): Promise<{ ok: true; topic?: number } | { ok: false; error: string }> {
+    const chat = { chat_id: chatId };
+    const call = async (method: string, body: Record<string, unknown>, what: string) => {
+      const r = await this.api(method, { ...chat, ...body });
+      return r.ok ? { ok: true as const, result: r.result } : { ok: false as const, error: r.description ?? `Telegram refused to ${what}` };
+    };
+    let r: { ok: true; result?: unknown } | { ok: false; error: string };
+    switch (a.action) {
+      case "edit": r = await call("editMessageText", { message_id: a.messageId, text: markdownToTelegramHtml(a.text), parse_mode: "HTML" }, "edit the message"); break;
+      case "delete": r = await call("deleteMessage", { message_id: a.messageId }, "delete the message"); break;
+      case "pin": r = await call("pinChatMessage", { message_id: a.messageId, ...(a.silent ? { disable_notification: true } : {}) }, "pin the message"); break;
+      case "unpin": r = await call("unpinChatMessage", a.messageId ? { message_id: a.messageId } : {}, "unpin"); break;
+      case "topic_create": {
+        r = await call("createForumTopic", { name: a.name, ...(a.iconColor ? { icon_color: a.iconColor } : {}) }, "create the topic");
+        if (!r.ok) return r;
+        const topic = (r.result as { message_thread_id?: number } | undefined)?.message_thread_id;
+        return { ok: true, ...(topic !== undefined ? { topic } : {}) };
+      }
+      case "topic_rename": r = await call("editForumTopic", { message_thread_id: a.topic, name: a.name }, "rename the topic"); break;
+      case "topic_close": r = await call("closeForumTopic", { message_thread_id: a.topic }, "close the topic"); break;
+      case "topic_reopen": r = await call("reopenForumTopic", { message_thread_id: a.topic }, "reopen the topic"); break;
+      case "topic_delete": r = await call("deleteForumTopic", { message_thread_id: a.topic }, "delete the topic"); break;
+    }
+    return r.ok ? { ok: true } : r;
   }
 
   /** Give back a Stars payment (the person's Telegram id and the payment's charge id, from the payment event). */

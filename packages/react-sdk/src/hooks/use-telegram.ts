@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { useEvents } from "./use-events.js";
-import type { TelegramChats, TelegramEvent, TelegramSendRequest, TelegramSendResult } from "@polpo-ai/sdk";
+import type { TelegramChats, TelegramEvent, TelegramManageAction, TelegramSendRequest, TelegramSendResult } from "@polpo-ai/sdk";
 
 const TELEGRAM_EVENTS = ["channel:telegram-event"];
 
@@ -17,6 +17,8 @@ export interface UseTelegramReturn {
   send: (req: TelegramSendRequest) => Promise<TelegramSendResult>;
   /** Give back a Stars payment (a payment event's channel, payer id and charge id). */
   refund: (req: { channel: string; userId: string; chargeId: string }) => Promise<{ refunded: boolean }>;
+  /** Edit, delete, pin or unpin a message, or create, rename, close, reopen or delete a forum topic. */
+  manage: (req: { to: string; agent?: string; action: TelegramManageAction }) => Promise<{ done: boolean; bot: string; topic?: number; chatId: string }>;
 }
 
 /** Telegram: where the bots can write, what people sent besides text, and sending there. */
@@ -56,5 +58,6 @@ export function useTelegram(opts: { channel?: string } = {}): UseTelegramReturn 
   }, [last, opts.channel]);
   const send = useCallback((req: TelegramSendRequest) => client.sendTelegram(req), [client]);
   const refund = useCallback((req: { channel: string; userId: string; chargeId: string }) => client.refundTelegramStars(req), [client]);
-  return { chats, events, isLoading, error, refetch, send, refund };
+  const manage = useCallback((req: { to: string; agent?: string; action: TelegramManageAction }) => client.manageTelegram(req), [client]);
+  return { chats, events, isLoading, error, refetch, send, refund, manage };
 }

@@ -19490,6 +19490,10 @@
                           "elevenlabs",
                           "edge"
                         ]
+                      },
+                      "model": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._-]{2,64}$"
                       }
                     },
                     "additionalProperties": false
@@ -19967,6 +19971,10 @@
                           "elevenlabs",
                           "edge"
                         ]
+                      },
+                      "model": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._-]{2,64}$"
                       }
                     },
                     "additionalProperties": false

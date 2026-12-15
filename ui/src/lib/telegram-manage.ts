@@ -1,0 +1,51 @@
+/** The dashboard's "Manage the chat" form → a Telegram manage action (POST /telegram/manage). */
+import type { TelegramManageAction } from "@polpo-ai/sdk";
+
+export type ManageKind = TelegramManageAction["action"];
+
+export const MANAGE_KINDS: Array<[ManageKind, string]> = [
+  ["edit", "Edit a message"], ["delete", "Delete a message"], ["pin", "Pin a message"], ["unpin", "Unpin"],
+  ["topic_create", "New topic"], ["topic_rename", "Rename a topic"], ["topic_close", "Close a topic"],
+  ["topic_reopen", "Reopen a topic"], ["topic_delete", "Delete a topic"],
+];
+
+/** Which fields the form shows for an action. */
+export function manageFields(kind: ManageKind): { message: "required" | "optional" | false; text: boolean; topic: boolean; name: boolean; silent: boolean } {
+  return {
+    message: kind === "unpin" ? "optional" : ["edit", "delete", "pin"].includes(kind) ? "required" : false,
+    text: kind === "edit",
+    topic: kind.startsWith("topic_") && kind !== "topic_create",
+    name: kind === "topic_create" || kind === "topic_rename",
+    silent: kind === "pin",
+  };
+}
+
+/** Deleting a message or a topic cannot be undone: the form asks again. */
+export const manageIsDestructive = (kind: ManageKind) => kind === "delete" || kind === "topic_delete";
+
+const positive = (v: string | undefined, what: string): number => {
+  const n = Number(v?.trim());
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`${what}: a number`);
+  return n;
+};
+
+export function composeManage(kind: ManageKind, f: Record<string, string>): TelegramManageAction {
+  const name = () => {
+    const n = f.name?.trim();
+    if (!n) throw new Error("Write the topic's name");
+    return n;
+  };
+  switch (kind) {
+    case "edit": {
+      const text = f.text?.trim();
+      if (!text) throw new Error("Write the new text");
+      return { action: "edit", messageId: positive(f.messageId, "Message id"), text };
+    }
+    case "delete": return { action: "delete", messageId: positive(f.messageId, "Message id") };
+    case "pin": return { action: "pin", messageId: positive(f.messageId, "Message id"), ...(f.silent === "1" ? { silent: true } : {}) };
+    case "unpin": return { action: "unpin", ...(f.messageId?.trim() ? { messageId: positive(f.messageId, "Message id") } : {}) };
+    case "topic_create": return { action: "topic_create", name: name() };
+    case "topic_rename": return { action: "topic_rename", topic: positive(f.topic, "Topic"), name: name() };
+    default: return { action: kind, topic: positive(f.topic, "Topic") };
+  }
+}
