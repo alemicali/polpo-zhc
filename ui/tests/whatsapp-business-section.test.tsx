@@ -52,6 +52,8 @@ const live = vi.hoisted(() => ({
   groupCreate: (() => {}) as (...a: unknown[]) => unknown,
   groupGet: (() => {}) as (...a: unknown[]) => unknown,
   callUpdate: (() => {}) as (...a: unknown[]) => unknown,
+  threadControl: (() => {}) as (...a: unknown[]) => unknown,
+  appSync: (() => {}) as (...a: unknown[]) => unknown,
   callPermission: (() => {}) as (...a: unknown[]) => unknown,
   flowGet: (() => {}) as (...a: unknown[]) => unknown,
   groupAnswer: (() => {}) as (...a: unknown[]) => unknown,
@@ -62,6 +64,11 @@ vi.mock("@polpo-ai/react", () => ({
   useWaBusinessStatus: () => ({ status, channels: [status], isLoading: false, error: null, refetch: vi.fn(async () => {}) }),
   useEvents: () => ({ events: [] }),
   useWaMedia: (_c: string, id: string | undefined, enabled = true) => (id && enabled && live.media[id] ? { ...live.media[id], isLoading: false, error: null } : { isLoading: false, error: null }),
+  useWaThreadControl: () => ({ threadControl: live.threadControl }),
+  useWaCoexistence: () => ({
+    coexistence: { onBizApp: true, platformType: "CLOUD_API", pauseAgentMinutes: 30, sync: { contacts: { added: 12, removed: 0, requestedAt: "x", lastAt: "y" } } },
+    isLoading: false, error: null, refetch: vi.fn(), sync: live.appSync, threadControl: live.threadControl,
+  }),
   useWaConversation: () => ({ conversation: live.conversation, isLoading: false, error: null, refetch: vi.fn(async () => {}), send: vi.fn(), sendTemplate: vi.fn(), react: vi.fn(async () => {}), markRead: vi.fn(async () => {}) }),
   useWaTemplates: () => ({ templates: live.templates, isLoading: false, error: null, sync: vi.fn(), create: vi.fn(), edit: vi.fn(), remove: vi.fn() }),
   useWaBusinessProfile: () => ({ profile: live.profile, isLoading: false, error: null, refetch: vi.fn(), update: live.update }),
@@ -101,7 +108,7 @@ import { WaTranscript } from "../src/components/config/whatsapp-business/transcr
 import { WaComposer } from "../src/components/config/whatsapp-business/composer";
 import { WaContactSheet } from "../src/components/config/whatsapp-business/contact-sheet";
 import {
-  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel, WaFlowsPanel, WaGroupsPanel, WaCallingPanel,
+  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel, WaFlowsPanel, WaGroupsPanel, WaCallingPanel, WaCoexistencePanel,
 } from "../src/components/config/whatsapp-business/manage";
 import { analyticsRows, componentsProblem, templateInputProblems, templateNeeds, templatePreviewText, outboundProblem } from "../src/components/config/whatsapp-business/wabiz-lib";
 
@@ -133,6 +140,8 @@ beforeEach(() => {
   live.flowCreate = vi.fn(async () => ({ id: "557", validationErrors: [] }));
   live.groupCreate = vi.fn(async () => ({ requestId: "rq1" }));
   live.callUpdate = vi.fn(async () => ({}));
+  live.threadControl = vi.fn(async () => ({ owner: "other", at: "" }));
+  live.appSync = vi.fn(async () => {});
   live.callPermission = vi.fn(async () => ({ status: "temporary", expiresAt: "2026-12-20T00:00:00.000Z", actions: [{ action: "start_call", canPerform: true, limits: [{ period: "PT24H", max: 5, used: 1 }] }] }));
   // stable like the real hooks' callbacks (the editors load in an effect that depends on them)
   live.groupGet = vi.fn(async () => ({ id: "120363", subject: "Clienti VIP", inviteLink: "https://chat.whatsapp.com/AbC", participants: [{ waId: "393331234567" }], joinRequests: [{ id: "jr1", username: "anna.b" }] }));
@@ -460,6 +469,22 @@ describe("contact sheet", () => {
     expect(live.setBlocked).toHaveBeenCalledWith("393331234567", true);
   });
 
+  test("a conversation another app answers: the agent is quiet, and it can be taken back", async () => {
+    live.conversation = {
+      contact: { channel: "shop", waId: "393331234567", optIn: null, optOut: null, createdAt: "", updatedAt: "", thread: { owner: "other", role: "customer_service", at: "" }, appReplyAt: new Date().toISOString() },
+      window: { open: true }, optedOut: false, messages: [msg({ id: "h1", text: "vecchio", imported: true })],
+    };
+    await act(async () => root.render(
+      <WaContactSheet channel="shop" contact={{ channel: "shop", waId: "393331234567", optIn: null, optOut: null, createdAt: "", updatedAt: "" }}
+        onOpenChange={vi.fn()} setOptIn={vi.fn(async () => {})} setBlocked={live.setBlocked as never} erase={vi.fn(async () => {})} />,
+    ));
+    expect(q("wabiz-contact-thread")?.textContent).toContain("customer service");
+    expect(q("wabiz-contact-app-reply")).toBeTruthy();
+    expect(q("wabiz-imported")).toBeTruthy();
+    await click(q("wabiz-thread-take"));
+    expect(live.threadControl).toHaveBeenCalledWith("393331234567", "take");
+  });
+
   test("a blocked contact cannot be written to and can be unblocked", async () => {
     live.conversation = {
       contact: { channel: "shop", waId: "393331234567", optIn: null, optOut: null, createdAt: "", updatedAt: "", blocked: { at: "", by: "operator" } },
@@ -551,6 +576,16 @@ describe("management panels", () => {
     expect(q("wabiz-group-requests")?.textContent).toContain("@anna.b");
     await click(byText("Approve"));
     expect(live.groupAnswer).toHaveBeenCalledWith("120363", ["jr1"], true);
+  });
+
+  test("WhatsApp Business app: sync status, history asked after confirming", async () => {
+    await act(async () => root.render(<WaCoexistencePanel channel="shop" />));
+    expect(q("wabiz-coex-contacts")?.textContent).toContain("12 synced");
+    expect(q("wabiz-coex-history")?.textContent).toContain("not synced");
+    await click(q("wabiz-coex-history")!.querySelector("button"));
+    expect(live.appSync).not.toHaveBeenCalled();
+    await click(all().filter((b) => b.textContent?.trim() === "Sync").at(-1));
+    expect(live.appSync).toHaveBeenCalledWith("history");
   });
 
   test("calls: incoming policy, call hours, permission check", async () => {

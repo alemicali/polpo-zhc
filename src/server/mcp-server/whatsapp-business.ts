@@ -741,6 +741,66 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     return ok(said, { channel: p.name, result: d });
   });
 
+  tool("whatsapp-business", "polpo_wabiz_handover", {
+    title: "WhatsApp: who answers a conversation (thread control)",
+    description: "When the number is shared (conversation routing in Meta Business Suite): pass a conversation to another app or role "
+      + "(customer_service, escalation — the default —, ai_agent, marketing, utility, ctwa) with a note for them, take it back, or release it. "
+      + "While another app answers, the agent stays quiet in that chat. Needs confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      to: z.string().describe("Phone number, BSUID or chat id"),
+      action: z.enum(["pass", "take", "release"]),
+      targetRole: z.enum(["ai_agent", "ctwa", "customer_service", "escalation", "marketing", "utility"]).optional().describe("pass: to whom (default escalation)"),
+      note: z.string().max(2000).optional().describe("pass: what the next one should know"),
+      confirm: confirmParam("change who answers the conversation"),
+    },
+    outputSchema: { channel: z.string(), result: looseObject.optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    if (a.confirm !== true) return fail(`Tell the person you will ${a.action} the conversation${a.action === "pass" ? ` to ${a.targetRole ?? "escalation"}` : ""}, then call again with confirm: true.`);
+    const r = await apiSend(deps, "POST", `/whatsapp-business/${enc(p.name)}/thread-control`, { to: a.to, action: a.action, ...(a.targetRole ? { targetRole: a.targetRole } : {}), ...(a.note ? { metadata: a.note } : {}) });
+    if (!r.ok) return apiError(r, `${a.action} the conversation`);
+    const d = r.data as Record<string, any>;
+    return ok(a.action === "pass" ? `Passed to ${d.thread?.role ?? "escalation"}: the agent stays quiet in this chat until it comes back.` : a.action === "take" ? "Taken back: the agent answers this chat." : "Released: the chat goes back to the default responder.", { channel: p.name, result: d });
+  });
+
+  tool("whatsapp-business", "polpo_wabiz_coexistence", {
+    title: "WhatsApp Business app on the same number (coexistence)",
+    description: "When the business also uses the WhatsApp Business app on this number: status (is it on the app, contacts and history synced so far, "
+      + "how long the agent stays quiet after someone writes from the app), sync_contacts / sync_history (ask Meta once, within 24 hours of onboarding; "
+      + "history: up to 6 months, no groups, kept in the conversations and never answered). Messages written from the app show in the conversations. "
+      + "sync_* need confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      action: z.enum(["status", "sync_contacts", "sync_history"]).optional().describe("Default status"),
+      confirm: confirmParam("ask Meta for the app's contacts or history (only once)"),
+    },
+    outputSchema: { channel: z.string(), result: looseObject.optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    const base = `/whatsapp-business/${enc(p.name)}/coexistence`;
+    const action = a.action ?? "status";
+    const describe = (d: Record<string, any>) => {
+      const c = d.sync?.contacts ?? d.contacts;
+      const h = d.sync?.history ?? d.history;
+      return `${c ? `Contacts: ${c.added ?? 0} synced${c.requestedAt && !c.lastAt ? " (requested, waiting)" : ""}` : "Contacts: not synced"} · ${h ? (h.declined ? "History: the business declined" : `History: ${h.messages ?? 0} messages, ${h.progress ?? 0}%`) : "History: not synced"}`;
+    };
+    if (action === "status") {
+      const r = await apiGet(deps, base);
+      if (!r.ok) return apiError(r, "Reading coexistence");
+      const d = r.data as Record<string, any>;
+      return ok(`${d.onBizApp ? "On the WhatsApp Business app too" : "Not on the WhatsApp Business app"} (${d.platformType ?? "?"}) · ${describe(d)} · the agent stays quiet ${d.pauseAgentMinutes} min after someone writes from the app`, { channel: p.name, result: d });
+    }
+    if (a.confirm !== true) return fail(`Meta sends the app's ${action === "sync_contacts" ? "contacts" : "chat history"} only once, within 24 hours of onboarding: tell the person, then call again with confirm: true.`);
+    const r = await apiSend(deps, "POST", `${base}/sync`, { what: action === "sync_contacts" ? "contacts" : "history" });
+    if (!r.ok) return apiError(r, "Asking for the sync");
+    return ok(`Requested: Meta sends it in a moment. ${describe(r.data as Record<string, any>)}`, { channel: p.name, result: r.data as Record<string, unknown> });
+  });
+
   tool("whatsapp-business", "polpo_wabiz_calling", {
     title: "WhatsApp voice calls (Calling API)",
     description: "Voice calls on the WhatsApp Business number: settings (on/off, call button, call hours, callback permission, SIP server — what Meta keeps, "

@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { Ban, Loader2, MessageSquare, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { useWaConversation, useWaTemplates, type WaBusinessContact, type WaBusinessMessage } from "@polpo-ai/react";
+import { useWaConversation, useWaTemplates, useWaThreadControl, type WaBusinessContact, type WaBusinessMessage } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -38,6 +38,7 @@ export function WaContactSheet({ channel, contact, onOpenChange, setOptIn, setBl
 export function ContactBody({ channel, contact, onClose, setOptIn, setBlocked, erase }: Omit<WaContactSheetProps, "contact" | "onOpenChange"> & { contact: WaBusinessContact; onClose: () => void }) {
   const { conversation, isLoading, error, send, sendTemplate, react, markRead, refetch } = useWaConversation(channel, contact.waId, 100);
   const { templates } = useWaTemplates(channel);
+  const { threadControl } = useWaThreadControl(channel);
   const [replyTo, setReplyTo] = useState<WaBusinessMessage | undefined>();
   const [busy, setBusy] = useState(false);
   const [erasing, setErasing] = useState(false);
@@ -74,6 +75,9 @@ export function ContactBody({ channel, contact, onClose, setOptIn, setBlocked, e
             {c.optIn && <Badge variant="outline" className="border-info/30 bg-info/10 font-normal text-info">Opted in ({c.optIn.source})</Badge>}
             {c.marketing && <Badge variant="outline" className="font-normal">Marketing {c.marketing.value === "stop" ? "stopped" : "resumed"} in WhatsApp</Badge>}
             {blocked && <Badge variant="outline" className="border-destructive/30 bg-destructive/10 font-normal text-destructive" data-testid="wabiz-contact-blocked">Blocked</Badge>}
+            {c.thread?.owner === "other" && <Badge variant="outline" className="border-warning/30 bg-warning/10 font-normal text-warning" data-testid="wabiz-contact-thread">Answered by {c.thread.role?.replace(/_/g, " ") ?? "another app"}: the agent is quiet</Badge>}
+            {c.thread?.owner === "us" && c.thread.summary && <Badge variant="outline" className="font-normal" title={c.thread.summary}>Handed to us</Badge>}
+            {c.appReplyAt && Date.now() - Date.parse(c.appReplyAt) < 24 * 3_600_000 && <Badge variant="outline" className="font-normal" data-testid="wabiz-contact-app-reply">Written from the WhatsApp Business app {new Date(c.appReplyAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</Badge>}
             {c.callPermission && <Badge variant="outline" className="font-normal">Calls {c.callPermission.response === "accept" ? "allowed" : "declined"}{c.callPermission.permanent ? " (permanent)" : ""}</Badge>}
           </div>
         </SheetDescription>
@@ -88,11 +92,18 @@ export function ContactBody({ channel, contact, onClose, setOptIn, setBlocked, e
             onClick={() => (blocked ? void run(async () => { const r = await setBlocked(c.waId, false); if (r.failed.length) throw new Error(r.failed[0]!.error); }, "Unblocked") : setConfirmBlock(true))}>
             <Ban className="h-3.5 w-3.5" /> {blocked ? "Unblock" : "Block"}
           </Button>
+          {!c.group && (c.thread?.owner === "other"
+            ? <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} data-testid="wabiz-thread-take" onClick={() => void run(() => threadControl(c.waId, "take"), "The agent answers this chat again")}>Agent answers again</Button>
+            : <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} data-testid="wabiz-thread-pass" onClick={() => void run(() => threadControl(c.waId, "pass", { targetRole: "customer_service" }), "Passed to customer service")}>Pass to people</Button>)}
           <Button size="sm" variant="ghost" className="h-7 gap-1 text-xs text-destructive hover:text-destructive" disabled={busy} onClick={() => setErasing(true)}>
             <Trash2 className="h-3.5 w-3.5" /> Erase
           </Button>
           {busy && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
         </div>
+
+        {c.thread?.owner === "us" && c.thread.summary && (
+          <p className="rounded-md border border-border/40 bg-muted/20 p-2 text-caption" data-testid="wabiz-contact-handover-summary"><span className="font-medium">Handed over:</span> {c.thread.summary}</p>
+        )}
 
         {isLoading && !conversation
           ? <div className="flex items-center gap-2 text-caption text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading the conversation…</div>

@@ -5,7 +5,7 @@ import type {
   WaBizFileInput, WaBizOutbound, WaBizTemplateInput, WaBusinessAccountEvent, WaBusinessAnalyticsQuery, WaBusinessBlockResult,
   WaBusinessContact, WaBusinessConversation, WaBusinessLiveEvent, WaBusinessMessage, WaBusinessPhoneAction, WaBusinessProfile,
   WaBusinessAutomation, WaBusinessQrCode, WaBusinessUsername,
-  WaBusinessGroup, WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission,
+  WaBusinessGroup, WaBusinessGroupJoinRequest, WaBusinessCallSettings, WaBusinessCallPermission, WaBusinessCoexistence, WaBusinessThread, WaThreadRole,
   WaBusinessFlow, WaBusinessFlowEncryption, WaFlowCategory, WaFlowValidationError,
   WaBusinessSendResult, WaBusinessStatus, WaBusinessTemplate, WaBusinessTemplateDefinition, WaBusinessWebhookOverride,
 } from "@polpo-ai/sdk";
@@ -368,6 +368,39 @@ export function useWaGroups(channel: string | undefined): UseWaGroupsReturn {
   const joinRequests = useCallback((id: string) => client.listWaBusinessGroupJoinRequests(needChannel(channel), id), [client, channel]);
   const answerJoinRequests = useCallback((id: string, r: string[], approve: boolean) => client.answerWaBusinessGroupJoinRequests(needChannel(channel), id, r, approve), [client, channel]);
   return { groups: data, isLoading, error, refetch, get, create, update, remove, inviteLink, removeParticipants, joinRequests, answerJoinRequests };
+}
+
+export interface UseWaCoexistenceReturn {
+  coexistence: WaBusinessCoexistence | undefined;
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  /** Ask Meta for the app's contacts or chat history (each once). */
+  sync: (what: "contacts" | "history") => Promise<void>;
+  /** Pass a conversation to another app or role, take it, or release it. */
+  threadControl: (to: string, action: "pass" | "take" | "release", o?: { targetRole?: WaThreadRole; metadata?: string }) => Promise<WaBusinessThread>;
+}
+
+/** The WhatsApp Business app on the same number (coexistence), and who answers a conversation. */
+export function useWaCoexistence(channel: string | undefined): UseWaCoexistenceReturn {
+  const { client } = usePolpoContext();
+  const load = useCallback(() => client.getWaBusinessCoexistence(channel!), [client, channel]);
+  const { data, setData, isLoading, error, refetch } = useLoad<WaBusinessCoexistence | undefined>(!!channel, load, undefined);
+  const sync = useCallback(async (what: "contacts" | "history") => {
+    const s = await client.requestWaBusinessAppSync(needChannel(channel), what);
+    setData((cur) => (cur ? { ...cur, sync: s } : cur));
+  }, [client, channel, setData]);
+  const threadControl = useCallback(async (to: string, action: "pass" | "take" | "release", o: { targetRole?: WaThreadRole; metadata?: string } = {}) =>
+    (await client.waBusinessThreadControl(needChannel(channel), to, action, o)).thread, [client, channel]);
+  return { coexistence: data, isLoading, error, refetch, sync, threadControl };
+}
+
+/** Pass a conversation to another app or role, take it, or release it (no loading). */
+export function useWaThreadControl(channel: string | undefined): { threadControl: UseWaCoexistenceReturn["threadControl"] } {
+  const { client } = usePolpoContext();
+  const threadControl = useCallback(async (to: string, action: "pass" | "take" | "release", o: { targetRole?: WaThreadRole; metadata?: string } = {}) =>
+    (await client.waBusinessThreadControl(needChannel(channel), to, action, o)).thread, [client, channel]);
+  return { threadControl };
 }
 
 export interface UseWaCallingReturn {

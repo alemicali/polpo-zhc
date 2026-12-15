@@ -102,6 +102,8 @@ function graphStub() {
     if (path === `${PHONE_ID}/register` || path === `${WABA}/subscribed_apps`) return json(200, { success: true });
     if (path.startsWith(`${PHONE_ID}?fields=webhook_configuration`)) return json(200, { webhook_configuration: { application: "https://app.example.com/hook" } });
     if (path === PHONE_ID && init?.method === "POST") return json(200, { success: true });
+    if (path === `${PHONE_ID}/smb_app_data` || path === `${PHONE_ID}/thread_control`) return json(200, { messaging_product: "whatsapp", request_id: `req.${body?.sync_type ?? body?.action}` });
+    if (path.startsWith(`${PHONE_ID}?fields=is_on_biz_app`)) return json(200, { is_on_biz_app: true, platform_type: "CLOUD_API", id: PHONE_ID });
     if (path === `${PHONE_ID}/calls`) return json(200, body?.action === "connect" ? { messaging_product: "whatsapp", calls: [{ id: "wacid.out1" }] } : { messaging_product: "whatsapp", success: true });
     if (path === `${PHONE_ID}/settings`) return init?.method === "POST" ? json(200, { success: true }) : json(200, { calling: { status: "ENABLED", call_icon_visibility: "DEFAULT", call_hours: { status: "ENABLED", timezone_id: "Europe/Rome", weekly_operating_hours: [{ day_of_week: "MONDAY", open_time: "0900", close_time: "1800" }] }, sip: { status: "DISABLED" } } });
     if (path.startsWith(`${PHONE_ID}/call_permissions`)) return json(200, { messaging_product: "whatsapp", permission: { status: "temporary", expiration_time: 1766000000 }, actions: [{ action_name: "start_call", can_perform_action: true, limits: [{ time_period: "PT24H", max_allowed: 5, current_usage: 1 }] }] });
@@ -761,7 +763,7 @@ describe("MCP: the whatsapp-business toolset end to end", () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["polpo_wabiz_send_media", "polpo_wabiz_send_interactive", "polpo_wabiz_send_flow", "polpo_wabiz_send_products",
       "polpo_wabiz_send_order", "polpo_wabiz_react", "polpo_wabiz_template_manage", "polpo_wabiz_profile", "polpo_wabiz_block", "polpo_wabiz_analytics", "polpo_wabiz_phone", "polpo_wabiz_show",
-      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows", "polpo_wabiz_groups", "polpo_wabiz_calling"]));
+      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows", "polpo_wabiz_groups", "polpo_wabiz_calling", "polpo_wabiz_handover", "polpo_wabiz_coexistence"]));
     const unconfirmed = await client.callTool({ name: "polpo_wabiz_send_interactive", arguments: { to: CUSTOMER, message: { type: "location_request", body: "Dove sei?" } } });
     expect(unconfirmed.isError).toBe(true);
     expect(textOf(unconfirmed)).toContain("confirm: true");
@@ -1035,5 +1037,80 @@ describe("WhatsApp voice calls (Calling API)", () => {
 
     expect(await r.service.callPermission("shop", `+${CUSTOMER}`)).toMatchObject({ status: "temporary", expiresAt: expect.any(String), actions: [{ action: "start_call", canPerform: true, limits: [{ period: "PT24H", max: 5, used: 1 }] }] });
     expect(r.graph.calls.at(-1)!.url).toContain(`call_permissions?user_wa_id=${CUSTOMER}`);
+  });
+});
+
+// ── Coexistence and thread control ──────────────────────────────────
+
+describe("WhatsApp Business app on the same number, and who answers a conversation", () => {
+  const meta = { display_phone_number: "39021234", phone_number_id: PHONE_ID };
+  const text = (id: string, body: string, offset = 0) => delivery({ messages: [msg(id, "text", { text: { body } }, { timestamp: String(NOW / 1000 + offset) })] });
+
+  it("shows what the business writes from the app and keeps the agent quiet in that chat for a while", async () => {
+    const r = await rig();
+    const handle = vi.fn<WaBizGatewayHandle["handle"]>().mockResolvedValue(undefined);
+    r.service.setGateway("shop", { handle });
+    await post(r, delivery({ field: "smb_message_echoes", value: { messaging_product: "whatsapp", metadata: meta,
+      contacts: [{ wa_id: CUSTOMER, user_id: `IT.${CUSTOMER}` }],
+      message_echoes: [{ from: "39021234", to: CUSTOMER, to_user_id: `IT.${CUSTOMER}`, id: "wamid.echo1", timestamp: ts, type: "text", text: { body: "Ci penso io" } }] } }));
+    expect(await r.store.getMessage("wamid.echo1")).toMatchObject({ waId: CUSTOMER, direction: "out", text: "Ci penso io", sentBy: "WhatsApp Business app" });
+    expect((await r.store.getContact("shop", CUSTOMER))!.appReplyAt).toBe(new Date(NOW).toISOString());
+
+    await post(r, text("wamid.c1", "grazie", 60));
+    expect(await r.store.getMessage("wamid.c1")).toMatchObject({ direction: "in" });
+    expect(handle).not.toHaveBeenCalled();
+    r.now.t = NOW + 31 * 60_000;
+    await post(r, text("wamid.c2", "ancora qui?", 31 * 60));
+    expect(handle).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings in the app's contacts and chat history without answering or opening windows", async () => {
+    const r = await rig();
+    const handle = vi.fn<WaBizGatewayHandle["handle"]>().mockResolvedValue(undefined);
+    r.service.setGateway("shop", { handle });
+    expect(await r.service.requestAppSync("shop", "history")).toMatchObject({ history: { requestId: "req.history", messages: 0 } });
+    expect(r.graph.calls.at(-1)!.body).toEqual({ messaging_product: "whatsapp", sync_type: "history" });
+    await post(r, delivery({ field: "smb_app_state_sync", value: { messaging_product: "whatsapp", metadata: meta,
+      state_sync: [{ type: "contact", contact: { full_name: "Mario Rossi", first_name: "Mario", phone_number: CUSTOMER, user_id: `IT.${CUSTOMER}` }, action: "add", metadata: { timestamp: ts } }] } }));
+    expect(await r.store.getContact("shop", CUSTOMER)).toMatchObject({ name: "Mario Rossi" });
+    await post(r, delivery({ field: "history", value: { messaging_product: "whatsapp", metadata: meta, history: [{
+      metadata: { phase: 1, chunk_order: 1, progress: 55 },
+      threads: [{ id: CUSTOMER, context: { wa_id: CUSTOMER, user_id: `IT.${CUSTOMER}` }, messages: [
+        { from: CUSTOMER, id: "wamid.h1", timestamp: String(NOW / 1000 - 86_400 * 10), type: "text", text: { body: "avete posto sabato?" }, history_context: { status: "read" } },
+        { from: "39021234", id: "wamid.h2", timestamp: String(NOW / 1000 - 86_400 * 10 + 60), type: "text", text: { body: "Sì, per quanti?" }, history_context: { status: "read" } },
+        { from: CUSTOMER, id: "wamid.h3", timestamp: String(NOW / 1000 - 86_400 * 9), type: "media_placeholder" },
+      ] }],
+    }] } }));
+    expect(await r.store.getMessage("wamid.h1")).toMatchObject({ direction: "in", text: "avete posto sabato?", imported: true });
+    expect(await r.store.getMessage("wamid.h2")).toMatchObject({ direction: "out", status: "read", sentBy: "WhatsApp Business app", imported: true });
+    expect(await r.store.getMessage("wamid.h3")).toMatchObject({ direction: "in", type: "media" });
+    expect(handle).not.toHaveBeenCalled();
+    expect((await r.store.getContact("shop", CUSTOMER))!.lastInboundAt).toBeUndefined();
+    expect(r.service.appSync("shop")).toMatchObject({ contacts: { added: 1 }, history: { phase: 1, progress: 55, messages: 3, requestId: "req.history" } });
+    expect(r.service.accountEvents("shop")[0]).toMatchObject({ field: "history", summary: expect.stringContaining("55%") });
+    await post(r, delivery({ field: "history", value: { messaging_product: "whatsapp", metadata: meta, history: [{ errors: [{ code: 2593109, title: "declined" }] }] } }));
+    expect(r.service.appSync("shop").history).toMatchObject({ declined: true, messages: 3 });
+    expect(await r.service.coexistence("shop")).toMatchObject({ onBizApp: true, platformType: "CLOUD_API", pauseAgentMinutes: 30 });
+  });
+
+  it("passes a conversation to people, stays quiet while another app answers, and answers again once it is handed back", async () => {
+    const r = await rig();
+    const handle = vi.fn<WaBizGatewayHandle["handle"]>().mockResolvedValue(undefined);
+    r.service.setGateway("shop", { handle });
+    expect(await r.service.threadControl("shop", `+${CUSTOMER}`, "pass", { targetRole: "customer_service", metadata: "vuole un rimborso" })).toMatchObject({ requestId: "req.pass", thread: { owner: "other", role: "customer_service" } });
+    expect(r.graph.calls.at(-1)!.body).toEqual({ messaging_product: "whatsapp", to: CUSTOMER, action: "pass", metadata: "vuole un rimborso", control_pass: { target_role: "customer_service" } });
+    await post(r, text("wamid.t1", "allora?"));
+    expect(handle).not.toHaveBeenCalled();
+    // a copy of a conversation another app answers: kept, never answered
+    await post(r, delivery({ field: "standby", value: { messaging_product: "whatsapp", metadata: meta, contacts: [{ profile: { name: "Mario" }, wa_id: CUSTOMER }],
+      messages: [msg("wamid.s1", "text", { text: { body: "ok grazie" } })] } }));
+    expect(await r.store.getMessage("wamid.s1")).toMatchObject({ direction: "in" });
+    expect(handle).not.toHaveBeenCalled();
+    await post(r, delivery({ field: "messaging_handovers", value: { messaging_product: "whatsapp", metadata: meta,
+      messaging_handovers: [{ from: CUSTOMER, timestamp: ts, type: "control_passed", control_passed: { previous_owner_role: "customer_service", new_owner_role: "ai_agent", conversation_context: { summary: "Rimborso fatto, chiede altro" } } }] } }));
+    expect((await r.store.getContact("shop", CUSTOMER))!.thread).toMatchObject({ owner: "us", role: "ai_agent", summary: "Rimborso fatto, chiede altro" });
+    await post(r, text("wamid.t2", "un'altra cosa"));
+    expect(handle).toHaveBeenCalledTimes(1);
+    await expect(r.service.threadControl("shop", CUSTOMER, "pass", { targetRole: "boss" as any })).rejects.toThrow(/targetRole/);
   });
 });

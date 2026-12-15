@@ -209,6 +209,30 @@ e.g. `IT.4417299310045218`) and `profile.username`. Polpo keeps one conversation
   it from another number), delete (`/:name/username`, MCP `polpo_wabiz_username`, the "Phone
   number" tab). `business_username_updates` webhooks go to the account log.
 
+### The WhatsApp Business app on the same number, and handover
+
+**Coexistence.** A number onboarded with Embedded Signup's "WhatsApp Business app" option is used
+from the app and from Polpo at once (subscribe `smb_message_echoes`, `smb_app_state_sync` and
+`history`). What someone writes from the app (`smb_message_echoes`) shows in the conversation, sent
+by "WhatsApp Business app", and the agent then stays quiet in that chat for
+`business.coexistence.pauseAgentMinutes` (default 30, 0: never) — a person answering from the phone
+is not talked over. Within 24 hours of onboarding Meta sends, once each and when asked (the Phone
+tab, `POST /:name/coexistence/sync`, `polpo_wabiz_coexistence`), the app's **contacts** (names,
+usernames) and its **chat history** (up to 6 months of one-to-one chats, in phases and chunks; the
+business confirms it in the app and may decline). History is kept in the conversations, marked as
+imported: it is never answered and opens no window. `GET /:name/coexistence` says whether the number
+is on the app and how the sync went. App messages are free and do not open the 24-hour window;
+groups, calls, broadcast lists, catalog and greeting / away messages stay in the app.
+
+**Who answers.** When several apps or teams share the number (conversation routing, set up in Meta
+Business Suite), `POST /:name/thread-control` (`polpo_wabiz_handover`, "Pass to people" in the
+conversation) passes a conversation to a role — `customer_service`, `escalation` (default),
+`ai_agent`, `marketing`, `utility`, `ctwa` — with a note, takes it back or releases it. While
+another app answers, the agent stays quiet in that chat (Meta frees an idle thread after 24 hours);
+`standby` copies of those messages are kept but never answered. `messaging_handovers` webhooks
+record when a conversation is handed to Polpo (with Meta's summary, shown in the conversation) or
+taken from it.
+
 ### Voice calls
 
 With the Calling API people call the business from the chat. From the "Calls" tab, REST
@@ -401,7 +425,8 @@ the event log.
   `username` (get, suggestions, set, delete), `flows` (list, create, get, update, `json`, publish,
   deprecate, preview, delete, `encryption`), `groups` (list, create, get, update, delete,
   `invite-link`, `participants`, `join-requests`, `pin`), `calling` (get, put, `permission`),
-  `calls` (place, `pre_accept` / `accept` / `reject` / `terminate`),
+  `calls` (place, `pre_accept` / `accept` / `reject` / `terminate`), `coexistence` (get, `sync`),
+  `thread-control`,
   `block` / `blocked`, `analytics`, `phone`, `webhook-override`, `test`. See `docs/openapi.json`.
 - MCP, `channels` toolset (on by default): `polpo_wabiz_status`, `polpo_wabiz_events`,
   `polpo_wabiz_templates`, `polpo_wabiz_conversation`, `polpo_wabiz_send`,
@@ -415,7 +440,7 @@ the event log.
   `polpo_wabiz_send_interactive`, `polpo_wabiz_send_flow`, `polpo_wabiz_send_products`,
   `polpo_wabiz_send_order`, `polpo_wabiz_react` (sends: `confirm: true`, `polpo:messages`),
   `polpo_wabiz_template_manage`, `polpo_wabiz_profile`, `polpo_wabiz_automation` (ice breakers,
-  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_groups`, `polpo_wabiz_calling`, `polpo_wabiz_block`,
+  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_groups`, `polpo_wabiz_calling`, `polpo_wabiz_handover`, `polpo_wabiz_coexistence`, `polpo_wabiz_block`,
   `polpo_wabiz_phone` (changes: `confirm: true`, `polpo:admin`), `polpo_wabiz_analytics`, and the
   **`polpo_wabiz_show` card** (an MCP App): the channel's status, recent conversations with photo
   thumbnails, a conversation's transcript drawn as WhatsApp bubbles (photos, voice notes,
@@ -428,7 +453,7 @@ the event log.
   chat start (ice breakers, commands, welcome), QR codes, phone number, blocked users, analytics,
   approvals.
 - SDK and React: a method for every endpoint and hooks (`useWaBusinessStatus`, `useWaTemplates`,
-  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows`, `useWaGroups`, `useWaCalling` and the account ones), live over `channel:webhook`,
+  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows`, `useWaGroups`, `useWaCalling`, `useWaCoexistence`, `useWaThreadControl` and the account ones), live over `channel:webhook`,
   `channel:message-status` and `channel:wabiz-event`.
 
 ## Costs
@@ -492,6 +517,8 @@ message; the pricing analytics give the totals. See Meta's pricing page for curr
 | Ask for the phone number (`request_contact_info`), shared numbers linked | ✅ | |
 | The business's username (set, reserved, suggestions, updates webhook) | ✅ | |
 | One Meta app, several numbers / instances | ✅ | Per-number webhook override, or routing by `phone_number_id`. |
+| WhatsApp Business app on the same number (coexistence): app messages in the conversations, contacts and chat history sync, the agent paused after a human writes from the app | ✅ | Groups, calls, broadcast lists, catalog stay in the app (Meta's rule); 20 messages/s on such a number. |
+| Who answers a conversation (conversation routing / thread control): pass, take, release; handover webhooks; standby copies | ✅ | Routing itself is set up in Meta Business Suite (no API). |
 | Voice calls (Calling API): settings (on/off, call button, hours, callback permission, SIP), call permissions, incoming calls (ring / reject / forward to a voice engine), placing / answering / ending with SDP, calls in the conversation | ✅ | Polpo does not carry the audio: a voice engine (WebRTC) or a SIP server does. Calling needs a messaging limit of 2,000+. |
 | Groups (Groups API): create, settings, invite links, participants, join requests, pin; group conversations | ✅ | Official Business Accounts only (Meta's rule); up to 8 participants, who join by the link. |
 | Status updates, polls, view-once media | ⛔ | Not passed to businesses (they arrive as `unsupported`). |

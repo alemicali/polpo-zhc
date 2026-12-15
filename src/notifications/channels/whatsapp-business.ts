@@ -638,6 +638,29 @@ export class WaGraphClient {
     await this.request("DELETE", `${this.o.phoneNumberId}/message_qrdls/${encodeURIComponent(code)}`);
   }
 
+  // ── Coexistence (WhatsApp Business app on the same number) and thread control ──
+
+  /** Whether the number is also on the WhatsApp Business app. */
+  async coexistence(): Promise<{ onBizApp: boolean; platformType?: string }> {
+    const r = await this.request<{ is_on_biz_app?: boolean; platform_type?: string }>("GET", `${this.o.phoneNumberId}?fields=is_on_biz_app,platform_type`);
+    return { onBizApp: r.is_on_biz_app === true, ...(r.platform_type ? { platformType: r.platform_type } : {}) };
+  }
+
+  /** Ask Meta to send the app's contacts or chat history (once per onboarding, within 24 hours of it). */
+  async requestAppSync(type: "smb_app_state_sync" | "history"): Promise<string | undefined> {
+    const r = await this.request<{ request_id?: string }>("POST", `${this.o.phoneNumberId}/smb_app_data`, { messaging_product: "whatsapp", sync_type: type });
+    return r.request_id;
+  }
+
+  /** Pass, take or release who answers a conversation (conversation routing). */
+  async threadControl(to: string, action: "pass" | "take" | "release", o: { targetRole?: string; metadata?: string } = {}): Promise<string | undefined> {
+    const r = await this.request<{ request_id?: string }>("POST", `${this.o.phoneNumberId}/thread_control`, {
+      messaging_product: "whatsapp", ...this.recipient(to), action,
+      ...(o.metadata ? { metadata: o.metadata } : {}), ...(action === "pass" && o.targetRole ? { control_pass: { target_role: o.targetRole } } : {}),
+    });
+    return r.request_id;
+  }
+
   // ── Calling ──
 
   async callSettings(): Promise<WaCallSettings> {

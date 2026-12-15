@@ -81,8 +81,17 @@ export const WABIZ_ACCOUNT_FIELDS = [
   "phone_number_quality_update", "message_template_status_update", "message_template_quality_update", "message_template_components_update",
   "template_category_update", "security", "business_username_updates", "flows",
   "group_lifecycle_update", "group_participants_update", "group_settings_update", "group_status_update",
-  "account_settings_update",
+  "account_settings_update", "history", "smb_app_state_sync",
 ] as const;
+
+export const WA_THREAD_ROLES = ["ai_agent", "ctwa", "customer_service", "escalation", "marketing", "utility"] as const;
+export type WaThreadRole = (typeof WA_THREAD_ROLES)[number];
+
+/** What the WhatsApp Business app sync has done (coexistence). */
+export interface WaBizAppSync {
+  contacts?: { requestedAt?: string; requestId?: string; added: number; removed: number; lastAt?: string };
+  history?: { requestedAt?: string; requestId?: string; phase?: number; progress?: number; messages: number; declined?: boolean; lastAt?: string };
+}
 
 /** The public path Meta calls (under the API). */
 export const wabizWebhookPath = (channel: string) => `/api/v1/channels/whatsapp-business/webhooks/${encodeURIComponent(channel)}`;
@@ -537,6 +546,185 @@ export class WaBusinessService implements WaBusinessNotifier {
       return `${u.host}${u.pathname} (${res.status})`;
     } catch (err) {
       return `failed (${(err as Error).message})`;
+    }
+  }
+
+  // ── Coexistence and thread control ──────────────────────────────────
+
+  private syncFile(name: string): string { return join(this.o.polpoDir(), "whatsapp-business", `app-sync-${safeName(name)}.json`); }
+
+  appSync(name: string): WaBizAppSync {
+    try { return JSON.parse(readFileSync(this.syncFile(name), "utf8")) as WaBizAppSync; } catch { return {}; }
+  }
+
+  private saveAppSync(name: string, s: WaBizAppSync): void {
+    try {
+      mkdirSync(join(this.o.polpoDir(), "whatsapp-business"), { recursive: true });
+      writeFileSync(this.syncFile(name), JSON.stringify(s));
+    } catch (err) { this.o.log?.("warn", `WhatsApp Business "${name}": the app sync state could not be saved: ${(err as Error).message}`); }
+  }
+
+  /** Whether the number is also on the WhatsApp Business app, and what its sync has done. */
+  async coexistence(name: string): Promise<{ onBizApp: boolean; platformType?: string; sync: WaBizAppSync; pauseAgentMinutes: number }> {
+    this.need(name);
+    const s = await this.graph(name).coexistence();
+    return { ...s, sync: this.appSync(name), pauseAgentMinutes: this.settings(name).coexistence.pauseAgentMinutes };
+  }
+
+  /** Ask Meta for the app's contacts or chat history (each once, within 24 hours of onboarding). */
+  async requestAppSync(name: string, what: "contacts" | "history"): Promise<WaBizAppSync> {
+    this.need(name);
+    const requestId = await this.graph(name).requestAppSync(what === "contacts" ? "smb_app_state_sync" : "history");
+    const s = this.appSync(name);
+    const at = this.iso();
+    if (what === "contacts") s.contacts = { ...(s.contacts ?? { added: 0, removed: 0 }), requestedAt: at, ...(requestId ? { requestId } : {}) };
+    else s.history = { ...(s.history ?? { messages: 0 }), requestedAt: at, ...(requestId ? { requestId } : {}) };
+    this.saveAppSync(name, s);
+    return s;
+  }
+
+  /** Pass a conversation to another app or role, take it, or release it (conversation routing). */
+  async threadControl(name: string, to: string, action: "pass" | "take" | "release", o: { targetRole?: WaThreadRole; metadata?: string } = {}): Promise<{ requestId?: string; thread: NonNullable<WaBizContact["thread"]> }> {
+    this.need(name);
+    if (o.metadata && o.metadata.length > 2000) throw new WaBizPolicyError("metadata: at most 2,000 characters", "INVALID");
+    if (o.targetRole && !(WA_THREAD_ROLES as readonly string[]).includes(o.targetRole)) throw new WaBizPolicyError(`targetRole: one of ${WA_THREAD_ROLES.join(", ")}`, "INVALID");
+    const waId = await this.resolveId(name, waIdFromChat(to));
+    const requestId = await this.graph(name).threadControl(await this.address(name, waId), action, o);
+    const thread = { owner: action === "pass" ? "other" as const : action === "take" ? "us" as const : "idle" as const, ...(action === "pass" ? { role: o.targetRole ?? "escalation" } : {}), at: this.iso() };
+    const store = this.o.store();
+    const contact = (await store.getContact(name, waId)) ?? newContact(name, waId, this.iso());
+    contact.thread = thread;
+    contact.updatedAt = this.iso();
+    await store.saveContact(contact);
+    this.announce(name, "handover", { action, ...(thread.role ? { role: thread.role } : {}) }, { waId });
+    return { ...(requestId ? { requestId } : {}), thread };
+  }
+
+  /** Whether the agent should stay quiet in this chat: another app answers it, or someone just wrote from the app. */
+  private async agentHeld(name: string, waId: string): Promise<boolean> {
+    const c = await this.o.store().getContact(name, waId);
+    if (!c) return false;
+    const now = this.now();
+    if (c.thread?.owner === "other" && now - Date.parse(c.thread.at) < 24 * 3_600_000) return true; // Meta frees an idle thread after 24 hours
+    const pause = this.settings(name).coexistence.pauseAgentMinutes;
+    return !!(pause && c.appReplyAt && now - Date.parse(c.appReplyAt) < pause * 60_000);
+  }
+
+  /** A message sent from the WhatsApp Business app (or another app, in standby): the conversation shows it. */
+  private async applyEcho(name: string, e: any, standby: boolean): Promise<void> {
+    const store = this.o.store();
+    const wamid = String(e?.id ?? "");
+    if (!wamid || await store.getMessage(wamid)) return;
+    const phone = normalizeWaId(String(e.to ?? ""));
+    const userId = String(e.to_user_id ?? "").trim();
+    const waId = await this.identify(name, isPhoneWaId(phone) ? phone : undefined, userId || undefined);
+    if (!waId) return;
+    const parsed = parseInbound(e);
+    const at = Number.isFinite(Number(e.timestamp)) ? new Date(Number(e.timestamp) * 1000).toISOString() : this.iso();
+    const media = parsed.media ? await this.downloadInbound(name, waId, wamid, parsed.media) : undefined;
+    await store.saveMessage({
+      id: wamid, channel: name, waId, direction: "out", type: parsed.type, text: parsed.text, bodyLength: parsed.text.length,
+      sentBy: standby ? "another app" : "WhatsApp Business app",
+      ...(media ? { media } : {}), ...(parsed.content ? { content: parsed.content } : {}), ...(parsed.context ? { context: parsed.context } : {}),
+      status: "sent", statuses: [{ status: "sent", at }], createdAt: at, updatedAt: this.iso(),
+    } as WaBizMessage);
+    if (!standby) {
+      const c = (await store.getContact(name, waId)) ?? newContact(name, waId, this.iso());
+      if (!c.appReplyAt || c.appReplyAt < at) c.appReplyAt = at;
+      c.updatedAt = this.iso();
+      await store.saveContact(c);
+    }
+    this.emitStatus(name, wamid, "sent", "out", waId);
+  }
+
+  /** The app's contacts (smb_app_state_sync): names and usernames for the conversations. */
+  private async applyAppContacts(name: string, v: any): Promise<void> {
+    const store = this.o.store();
+    const sync = this.appSync(name);
+    const counts = sync.contacts ?? { added: 0, removed: 0 };
+    for (const x of Array.isArray(v?.state_sync) ? v.state_sync : []) {
+      if (String(x?.type ?? "contact") !== "contact") continue;
+      const k = x.contact ?? {};
+      if (String(x.action ?? "add") === "remove") { counts.removed++; continue; }
+      const phone = normalizeWaId(String(k.phone_number ?? ""));
+      const waId = await this.identify(name, isPhoneWaId(phone) ? phone : undefined, String(k.user_id ?? "").trim() || undefined);
+      if (!waId) continue;
+      const c = (await store.getContact(name, waId)) ?? newContact(name, waId, this.iso());
+      const full = typeof k.full_name === "string" && k.full_name.trim() ? k.full_name.trim() : typeof k.first_name === "string" ? k.first_name.trim() : "";
+      if (full) c.name = full;
+      if (typeof k.username === "string" && k.username) c.username = k.username;
+      c.updatedAt = this.iso();
+      await store.saveContact(c);
+      counts.added++;
+    }
+    sync.contacts = { ...counts, lastAt: this.iso() };
+    this.saveAppSync(name, sync);
+  }
+
+  /** The app's chat history (up to 6 months, no groups): kept in the conversations, never answered, windows untouched. */
+  private async applyHistory(name: string, v: any): Promise<void> {
+    const store = this.o.store();
+    const sync = this.appSync(name);
+    const h = sync.history ?? { messages: 0 };
+    for (const chunk of Array.isArray(v?.history) ? v.history : []) {
+      if (Array.isArray(chunk.errors) && chunk.errors.length) { h.declined = chunk.errors.some((e: any) => Number(e?.code) === 2593109); continue; }
+      const md = chunk.metadata ?? {};
+      if (md.phase !== undefined) h.phase = Number(md.phase);
+      if (md.progress !== undefined) h.progress = Math.max(h.progress ?? 0, Number(md.progress));
+      for (const t of Array.isArray(chunk.threads) ? chunk.threads : []) {
+        const ctx = t.context ?? {};
+        const phone = normalizeWaId(String(ctx.wa_id ?? t.id ?? ""));
+        const userId = String(ctx.user_id ?? "").trim();
+        const waId = await this.identify(name, isPhoneWaId(phone) ? phone : undefined, userId || undefined);
+        if (!waId) continue;
+        const c = (await store.getContact(name, waId)) ?? newContact(name, waId, this.iso());
+        if (typeof ctx.username === "string" && ctx.username && !c.username) { c.username = ctx.username; c.updatedAt = this.iso(); }
+        await store.saveContact(c);
+        for (const m of Array.isArray(t.messages) ? t.messages : []) {
+          const wamid = String(m?.id ?? "");
+          if (!wamid || await store.getMessage(wamid)) continue;
+          const from = normalizeWaId(String(m.from ?? ""));
+          const inbound = (!!from && from === phone) || (!!m.from_user_id && String(m.from_user_id) === userId);
+          const parsed = m.type === "media_placeholder" ? { type: "media", text: "[media from the app's history]", content: undefined, context: undefined } : parseInbound(m);
+          const at = Number.isFinite(Number(m.timestamp)) ? new Date(Number(m.timestamp) * 1000).toISOString() : this.iso();
+          const st = String(m.history_context?.status ?? (inbound ? "received" : "sent")).toLowerCase();
+          await store.saveMessage({
+            id: wamid, channel: name, waId, direction: inbound ? "in" : "out", type: parsed.type, text: parsed.text, bodyLength: parsed.text.length,
+            ...(inbound ? {} : { sentBy: "WhatsApp Business app" }), ...(parsed.content ? { content: parsed.content } : {}), ...(parsed.context ? { context: parsed.context } : {}),
+            status: inbound ? "received" : (["sent", "delivered", "read", "played", "failed"].includes(st) ? st : st === "error" ? "failed" : "sent"),
+            statuses: [{ status: inbound ? "received" : st, at }], createdAt: at, updatedAt: this.iso(), imported: true,
+          } as WaBizMessage);
+          await store.markProcessed(`in:${name}:${wamid}`, this.iso());
+          await store.markProcessed(`done:${name}:${wamid}`, this.iso());
+          h.messages++;
+        }
+      }
+    }
+    sync.history = { ...h, lastAt: this.iso() };
+    this.saveAppSync(name, sync);
+  }
+
+  /** messaging_handovers: who answers a conversation now (control passed to us, or taken from us). */
+  private async applyHandover(name: string, v: any): Promise<void> {
+    const store = this.o.store();
+    const list: any[] = Array.isArray(v?.messaging_handovers) ? v.messaging_handovers : Array.isArray(v?.handovers) ? v.handovers : [v];
+    for (const h of list) {
+      const kind = String(h?.type ?? h?.event ?? (h?.control_passed ? "control_passed" : h?.control_taken ? "control_taken" : ""));
+      if (kind !== "control_passed" && kind !== "control_taken") continue;
+      const d = h[kind] ?? h;
+      const phone = normalizeWaId(String(h.from ?? h.recipient_id ?? h.wa_id ?? h.to ?? ""));
+      const userId = String(h.from_user_id ?? h.user_id ?? h.recipient ?? "").trim();
+      const waId = await this.identify(name, isPhoneWaId(phone) ? phone : undefined, userId || undefined);
+      if (!waId) continue;
+      const ctx = d.conversation_context ?? h.conversation_context;
+      const summary = typeof ctx === "string" ? ctx : typeof ctx?.summary === "string" ? ctx.summary : undefined;
+      const c = (await store.getContact(name, waId)) ?? newContact(name, waId, this.iso());
+      c.thread = kind === "control_passed"
+        ? { owner: "us", ...(d.new_owner_role ? { role: String(d.new_owner_role) } : {}), at: this.iso(), ...(summary ? { summary: summary.slice(0, 4000) } : {}) }
+        : { owner: "other", ...(d.new_owner_role ? { role: String(d.new_owner_role) } : {}), at: this.iso() };
+      c.updatedAt = this.iso();
+      await store.saveContact(c);
+      this.announce(name, "handover", { event: kind, ...(c.thread.role ? { role: c.thread.role } : {}), ...(d.metadata ? { metadata: String(d.metadata).slice(0, 2000) } : {}) }, { waId });
     }
   }
 
@@ -1062,6 +1250,16 @@ export class WaBusinessService implements WaBusinessNotifier {
           } else await this.applyStatus(item.channel, s);
         }
         if (String(change?.field ?? "").startsWith("group_")) { await this.applyGroupUpdate(item.channel, v); continue; }
+        const field = String(change?.field ?? "");
+        if (field === "smb_message_echoes" || Array.isArray(v.message_echoes)) {
+          for (const e of Array.isArray(v.message_echoes) ? v.message_echoes : []) await this.applyEcho(item.channel, e, field === "standby");
+          if (field !== "standby") continue;
+        }
+        if (field === "smb_app_state_sync") { await this.applyAppContacts(item.channel, v); continue; }
+        if (field === "history") { await this.applyHistory(item.channel, v); continue; }
+        if (field === "messaging_handovers") { await this.applyHandover(item.channel, v); continue; }
+        // standby: copies of a conversation another app answers — kept, not answered
+        const standby = field === "standby";
         const contacts: any[] = Array.isArray(v.contacts) ? v.contacts : [];
         for (const m of Array.isArray(v.messages) ? v.messages : []) {
           const wamid = String(m?.id ?? "");
@@ -1084,7 +1282,7 @@ export class WaBusinessService implements WaBusinessNotifier {
             continue;
           }
           const stored = await this.storeInbound(item.channel, waId, wamid, m, c, parsed);
-          if (!parsed.route || !stored.route) {
+          if (!parsed.route || !stored.route || standby || await this.agentHeld(item.channel, waId)) {
             await store.markProcessed(`done:${item.channel}:${wamid}`, this.iso());
             continue;
           }
@@ -2224,6 +2422,13 @@ function accountSummary(field: string, v: Record<string, any>): string {
       const err = Array.isArray(g.errors) && g.errors[0] ? ` — failed: ${g.errors[0].message ?? g.errors[0].title ?? g.errors[0].code}` : "";
       return `group ${g.subject ? `"${g.subject}" ` : ""}${g.group_id ?? ""}: ${String(g.type ?? field).replace(/_/g, " ")}${g.reason ? ` (${g.reason})` : ""}${err}`;
     }
+    case "history": {
+      const h = (Array.isArray(v.history) ? v.history : [])[0] ?? {};
+      if (Array.isArray(h.errors) && h.errors.length) return `chat history from the WhatsApp Business app: ${h.errors[0].code === 2593109 ? "the business declined to share it" : h.errors[0].message ?? h.errors[0].code}`;
+      const n = (h.threads ?? []).reduce((a: number, t: any) => a + (Array.isArray(t.messages) ? t.messages.length : 0), 0);
+      return `chat history from the WhatsApp Business app: phase ${h.metadata?.phase ?? "?"}, ${h.metadata?.progress ?? "?"}%, ${n} messages`;
+    }
+    case "smb_app_state_sync": return `contacts from the WhatsApp Business app: ${(Array.isArray(v.state_sync) ? v.state_sync : []).length}`;
     case "flows": return `flow ${v.flow_id ?? ""}: ${v.event ?? "update"}${v.old_status || v.new_status ? ` ${v.old_status ?? "?"} → ${v.new_status ?? "?"}` : ""}${v.message ? ` (${v.message})` : ""}`;
     case "phone_number_quality_update": return `${v.display_phone_number ?? "the number"}: ${v.event ?? "quality changed"}${v.current_limit ? `, limit ${v.current_limit}` : ""}`;
     case "phone_number_name_update": return `${v.display_phone_number ?? "the number"}: display name "${v.requested_verified_name ?? ""}" ${v.decision ?? ""}${v.rejection_reason && v.rejection_reason !== "NONE" ? ` (${v.rejection_reason})` : ""}`.trim();

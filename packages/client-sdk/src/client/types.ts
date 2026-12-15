@@ -4382,6 +4382,8 @@ export interface WaBusinessContact {
   window?: { open: boolean; closesAt?: string };
   createdAt: string;
   updatedAt: string;
+  thread?: WaBusinessThread;
+  appReplyAt?: string;
 }
 
 export type WaBizMediaKind = "image" | "audio" | "video" | "document" | "sticker";
@@ -4546,6 +4548,8 @@ export interface WaBusinessMessage {
   referral?: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  /** Imported from the WhatsApp Business app's history. */
+  imported?: boolean;
 }
 
 export interface WaBusinessConversation {
@@ -4631,6 +4635,20 @@ export interface WaBusinessGroup {
   /** get only, groups with approval. */
   joinRequests?: WaBusinessGroupJoinRequest[];
 }
+
+/** The WhatsApp Business app on the same number (coexistence) and its sync. */
+export interface WaBusinessCoexistence {
+  onBizApp: boolean;
+  platformType?: string;
+  pauseAgentMinutes: number;
+  sync: {
+    contacts?: { requestedAt?: string; requestId?: string; added: number; removed: number; lastAt?: string };
+    history?: { requestedAt?: string; requestId?: string; phase?: number; progress?: number; messages: number; declined?: boolean; lastAt?: string };
+  };
+}
+
+export type WaThreadRole = "ai_agent" | "ctwa" | "customer_service" | "escalation" | "marketing" | "utility";
+export interface WaBusinessThread { owner: "us" | "other" | "idle"; role?: string; at: string; summary?: string }
 
 /** The number's calling settings (Meta) and what Polpo does with incoming calls. */
 export interface WaBusinessCallSettings {
