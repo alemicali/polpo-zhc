@@ -124,6 +124,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The tarball ships dist/ only, so build before packing.
       - run: pnpm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       # polpo-ai pins the exact versions of the workspace packages; pack them from this commit
       # too, so the check covers the packages as they would be published together instead of
       # whatever older versions are on the registry.
@@ -153,7 +155,10 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # the root type-check is past Node 20's default ~2 GB heap too
       - run: pnpm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
       - run: pnpm run --filter @polpo-ai/sdk build
       - run: pnpm run --filter @polpo-ai/react build
       # the dashboard bundle is past Node's default ~2 GB heap when Rollup renders the chunks
