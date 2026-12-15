@@ -1618,6 +1618,12 @@ export interface ChannelGatewayConfig {
   /** With an endpoint in task mode: what the person reads while the task runs (its result follows). */
   endpointAck?: string;
   /**
+   * Live progress while the agent works: "tools" sends one short line per notable step
+   * ("🔎 Searching the web…", "🧭 Opening example.com…"), at most one every few seconds and six
+   * per turn; "off" (default) only keeps the typing indicator alive.
+   */
+  progress?: "off" | "tools";
+  /**
    * Conversation pipe: deliver chat replies through another channel instead of this one
    * (e.g. messages in from a webhook, replies out on Telegram). Unset = reply here.
    */

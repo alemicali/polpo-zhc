@@ -160,8 +160,20 @@ The channel shows the exact command. Nothing else of the instance is exposed by 
 - **Replies** go out inside the window by construction: text split at 4096 characters with
   Markdown turned into WhatsApp formatting; the agent's reply buttons as interactive **reply
   buttons** (up to 3, 20 characters) or a **list** (up to 10 rows); its files as media (image,
-  audio, video or document by type and size); a voice reply as audio. Read receipts and the typing
-  indicator use the contact's last message.
+  audio, video or document by type and size); a voice reply (the agent's `voiceReplies`) as a real
+  **voice note** (converted with ffmpeg to OGG/Opus mono up to 512 KB and sent with
+  `audio.voice: true`; a plain audio when it does not convert). A question the agent asks with 2–10
+  choices (`ask_user`) arrives as reply buttons or a list; a tap answers with the option. Read
+  receipts and the typing indicator use the contact's last message.
+- **While the agent works** the typing indicator is renewed (Meta shows it up to 25 s; it is sent
+  again every 20 s until the reply). With `gateway.progress: "tools"` the person also gets one short
+  line per notable step: 🔎 a web search with its query, 🌐 a page being read (its host), 🧭 a site
+  opened in the browser, 🖱️ / 👀 browser use, 🎨 an image, ✉️ an email, 📄 / ✍️ files, ⚙️ a command,
+  📊 data, and for an endpoint in task mode its activity as ⏳ lines. At most one line every 6 s and
+  six per turn, never the same line twice, in Italian or English from the person's words; only a
+  URL's host, a query or a file name is shown, never a tool's arguments. WhatsApp has no message
+  editing or streaming for businesses, so each line is a message of its own: keep it off for
+  customers who prefer a quiet chat. Works the same on Telegram, Slack and the other channels.
 - **Statuses** (sent, delivered, read, failed, deleted) update the message's history, pricing
   (category, type, billable, pricing model) and error (code, title, details) in the conversation
   log, and are announced as `channel:message-status`. A **marketing preference**

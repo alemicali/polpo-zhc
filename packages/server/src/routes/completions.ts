@@ -920,6 +920,10 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
     const rawSessionHeader = c.req.header("x-session-id") ?? null;
     const forceNewSession = rawSessionHeader === "new";
     let sessionId: string | null = forceNewSession ? null : rawSessionHeader;
+    // A tool the turn starts, for whoever shows progress (a messaging channel waiting on this turn).
+    const toolProgress = (toolId: string, name: string, args: unknown) => {
+      if (sessionId) deps.emit("chat:tool", { sessionId, toolId, name, state: "calling", ...toolProgressDetail(args) });
+    };
     // Tracks whether this is the FIRST turn of the session (no prior
     // messages persisted). Drives the system-prompt addendum that forces
     // the agent to call set_session_title at the end of its reply.
@@ -1089,7 +1093,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
             signal: ac.signal,
             onEvent: (e) => {
               if (e.type === "text") { finalText += (finalText ? "\n\n" : "") + e.text; appendTextSegment(segmentsAccum, e.text); }
-              else if (e.type === "tool-call") { ensureToolSegment(segmentsAccum, e.id); toolCallsAccum.push({ id: e.id, name: e.name, arguments: e.input, state: "calling" }); }
+              else if (e.type === "tool-call") { ensureToolSegment(segmentsAccum, e.id); toolCallsAccum.push({ id: e.id, name: e.name, arguments: e.input, state: "calling" }); toolProgress(e.id, e.name, e.input); }
               else if (e.type === "tool-result") { const t = toolCallsAccum.find((x) => x.id === e.id); if (t) Object.assign(t, { result: e.output, state: e.isError ? "error" : "completed" }); }
             },
             takeSteers: async () => [],
@@ -1188,6 +1192,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
               } else if (e.type === "tool-call") {
                 ensureToolSegment(segmentsAccum, e.id);
                 toolCallsAccum.push({ id: e.id, name: e.name, arguments: e.input, state: "calling" });
+                toolProgress(e.id, e.name, e.input);
                 await emit(sseChunk(completionId, {}, null, { tool_call: { id: e.id, name: e.name, arguments: e.input, state: "calling" } }));
               } else if (e.type === "tool-result") {
                 const t = toolCallsAccum.find((x) => x.id === e.id);
@@ -1823,6 +1828,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
               await emit(sseChunk(completionId, {}, null, {
                 tool_call: { id: call.id, name: call.name, arguments: call.arguments, state: "calling" },
               }));
+              toolProgress(call.id, call.name, call.arguments);
 
               // ── set_session_title intercept ──
               // Server-side rename: doesn't need the executor (orchestrator
@@ -2062,6 +2068,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
           );
           for (const call of toolCalls) {
             ensureToolSegment(segmentsAccum, call.id);
+            toolProgress(call.id, call.name, call.arguments);
           }
           // Arguments that do not match the tool's schema: the call is neither run nor previewed.
           const invalidCalls = checkToolCalls(runTools, toolCalls, deps.validateToolArguments);
@@ -2608,4 +2615,23 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
   });
 
   return app;
+}
+
+/**
+ * One short, safe detail of a tool call for progress lines on messaging channels: the host of a URL,
+ * a search query or a file name. Never the whole arguments (they can hold content or secrets).
+ */
+export function toolProgressDetail(args: unknown): { detail?: string } {
+  if (!args || typeof args !== "object") return {};
+  const a = args as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const url = str(a.url) ?? str(a.href) ?? str(a.link);
+  if (url) {
+    try { return { detail: new URL(url).host.replace(/^www\./, "") }; } catch { /* not a URL */ }
+  }
+  const query = str(a.query) ?? str(a.q) ?? str(a.search) ?? str(a.question);
+  if (query) return { detail: query.replace(/\s+/g, " ").slice(0, 60) };
+  const path = str(a.path) ?? str(a.file) ?? str(a.filename);
+  if (path) return { detail: path.split(/[\\/]/).pop()!.slice(0, 60) };
+  return {};
 }

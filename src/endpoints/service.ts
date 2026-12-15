@@ -28,7 +28,7 @@ export class EndpointError extends Error {
 export type TurnEvent =
   | { type: "turn"; turnId: string }
   | { type: "text"; delta: string }
-  | { type: "tool"; id: string; name: string; state: "calling" | "completed" | "error" };
+  | { type: "tool"; id: string; name: string; state: "calling" | "completed" | "error"; detail?: string };
 
 export interface TaskSnapshot {
   status: string;
@@ -225,6 +225,8 @@ export class EndpointService {
   readonly store: FileEndpointStore;
   private readonly hub = new LiveHub();
   private readonly active = new Map<string, ActiveRun>();
+  /** A channel waiting on a run, told of each step as it starts (progress for the person writing). */
+  private readonly stepListeners = new Map<string, (step: EndpointRunStep) => void>();
   /** The live state of running runs (the source of truth while they run; files lag behind). */
   private readonly live = new Map<string, EndpointRun>();
   private readonly windows = new Map<string, number[]>();
@@ -586,7 +588,7 @@ export class EndpointService {
    * once it ends (or at the time limit).
    */
   async channelMessage(id: string, channel: string, req: { user: string; session: string; message: string; media?: TurnMediaPart[] },
-    onStarted?: (mode: EndpointMode) => void): Promise<{ run: EndpointRun; caller: Caller; steered?: boolean }> {
+    onStarted?: (mode: EndpointMode) => void, onStep?: (step: EndpointRunStep) => void): Promise<{ run: EndpointRun; caller: Caller; steered?: boolean }> {
     const { endpoint: e, caller } = this.channelCaller(id, channel);
     const going = [...this.live.values()].find((r) => r.endpointId === e.id && r.keyId === caller.keyId && r.user === req.user
       && r.session === req.session && r.mode === "task" && !!r.taskId && !isTerminalRunStatus(r.status));
@@ -595,9 +597,14 @@ export class EndpointService {
     const { run } = await this.startRun(e, caller, {
       message: req.message, user: req.user, session: req.session, ...(req.media?.length ? { media: req.media } : {}),
     });
+    if (onStep) this.stepListeners.set(run.id, onStep);
     onStarted?.(e.mode);
     const limit = e.mode === "task" ? ((e.task?.timeoutMinutes ?? ENDPOINT_LIMITS.defaultTaskTimeoutMinutes) + 5) * 60_000 : 15 * 60_000;
-    return { run: (await this.waitRun(e.id, run.id, limit)) ?? run, caller };
+    try {
+      return { run: (await this.waitRun(e.id, run.id, limit)) ?? run, caller };
+    } finally {
+      this.stepListeners.delete(run.id);
+    }
   }
 
   // ── Authentication ──
@@ -1035,7 +1042,11 @@ export class EndpointService {
       const i = run.steps.findIndex((s) => s.ref === ev.id);
       const state = ev.state === "calling" ? "running" : ev.state === "completed" ? "done" : "error";
       if (i >= 0) run.steps[i] = { ...run.steps[i]!, state };
-      else run.steps = [...run.steps, { at, kind: "tool", label: ev.name, state, ref: ev.id } as EndpointRunStep].slice(-ENDPOINT_LIMITS.maxSteps);
+      else {
+        const step = { at, kind: "tool", label: ev.name, state, ref: ev.id, ...(ev.detail ? { detail: ev.detail } : {}) } as EndpointRunStep;
+        run.steps = [...run.steps, step].slice(-ENDPOINT_LIMITS.maxSteps);
+        this.stepListeners.get(run.id)?.(step);
+      }
       this.changed(e, run, true);
     };
     const turn = (content: string | Array<{ type: "text"; text: string } | TurnMediaPart>) => runner.turn({
@@ -1165,7 +1176,9 @@ export class EndpointService {
       };
       const unwatch = runner.watchTask(taskId, (u) => {
         if (u.type === "activity") {
-          run.steps = [...run.steps, { at: iso(this.now()), kind: "status", label: clip(u.label, 200) } as EndpointRunStep].slice(-ENDPOINT_LIMITS.maxSteps);
+          const step = { at: iso(this.now()), kind: "status", label: clip(u.label, 200) } as EndpointRunStep;
+          run.steps = [...run.steps, step].slice(-ENDPOINT_LIMITS.maxSteps);
+          this.stepListeners.get(run.id)?.(step);
           this.changed(e, run);
         } else if (u.type === "files") {
           run.files = u.files.slice(0, 200);

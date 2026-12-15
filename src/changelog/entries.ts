@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-channel-live-replies",
+    date: "2026-12-15",
+    kind: "new",
+    title: "Su WhatsApp e Telegram vedi cosa sta facendo l'agente",
+    summary: "\"Sta scrivendo…\" resta acceso finché l'agente lavora, puoi far mandare una riga per ogni passo (\"🔎 Cerco sul web…\") e su WhatsApp le risposte vocali arrivano come veri vocali.",
+    body: [
+      "- Mentre l'agente lavora, l'indicatore \"sta scrivendo\" resta acceso fino alla risposta: prima si spegneva dopo pochi secondi e sembrava fermo.",
+      "- Nuova opzione del canale, Instradamento → Avanzamento dal vivo: oltre all'indicatore, una riga breve per ogni passo importante (🔎 cerca sul web, 🌐 legge una pagina, 🧭 apre un sito, 🎨 prepara un'immagine…), al massimo una ogni pochi secondi e sei per risposta. Mostra solo il sito, la ricerca o il nome del file, mai il contenuto.",
+      "- WhatsApp Business: se l'agente risponde a voce, il messaggio arriva come vocale vero (barra di ascolto e trascrizione), non come file audio.",
+      "- WhatsApp Business: quando l'agente fa una domanda con delle scelte, le scelte arrivano come pulsanti da toccare.",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-15-voice-language",
     date: "2026-12-15",
     kind: "fixed",

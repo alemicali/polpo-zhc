@@ -1625,12 +1625,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   // Channels answered by an agent endpoint (gateway.endpoint): each person is one of its users, as
   // through the public API, with the channel as the caller (its own key, budgets and limits).
   o?.setChannelEndpointRunner({
-    async run({ endpoint, channel, user, session, message, media, onStarted }) {
+    async run({ endpoint, channel, user, session, message, media, onStarted, onStep }) {
       const svc = endpointService();
       if (!svc) throw new Error("agent endpoints are not available yet (the instance is starting)");
       const { run, caller, steered } = await svc.channelMessage(endpoint, channel, {
         user, session, message, ...(media?.length ? { media: media as never } : {}),
-      }, onStarted);
+      }, onStarted, onStep);
       if (steered) return { text: "", steered: true };
       // a task's files: saved where the channel sends them from, kept an hour
       const files: Array<{ path: string; filename: string }> = [];

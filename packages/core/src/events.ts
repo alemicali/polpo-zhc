@@ -156,6 +156,8 @@ export interface PolpoEventMap {
   "session:updated": { sessionId: string; title?: string; starred?: boolean };
   "session:deleted": { sessionId: string };
   "message:added": { sessionId: string; messageId: string; role: "user" | "assistant" };
+  /** A chat turn started a tool (progress for messaging channels); `detail`: a URL's host, a query or a file name. */
+  "chat:tool": { sessionId: string; toolId: string; name: string; state: "calling"; detail?: string };
   /** The server started a chat turn on its own (queued prompt, undelivered steer, branch answer). */
   "chat:turn-started": { sessionId: string; turnId: string; reason: "queue" | "steer" | "fork" | "send-now"; userMessageId?: string };
   /** A session's prompt queue changed (items or auto-send). */

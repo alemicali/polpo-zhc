@@ -39,6 +39,7 @@
  *   daily caps; sent by agents or Polpo they wait for an operator's approval
  *   (business.approveTemplates, default on).
  */
+import { toVoiceNote } from "./voice-note.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -908,7 +909,12 @@ export class WaBusinessService implements WaBusinessNotifier {
     const sentBy = this.config(name)?.gateway?.agent ?? "polpo";
     const buttons = (reply.buttons ?? []).flat().filter((b) => b.text && b.data);
     if (reply.voice) {
-      await this.sendMessage(name, chatId, { type: "media", kind: "audio" }, { sentBy, file: { data: reply.voice.data, mimeType: reply.voice.mimeType, filename: reply.voice.filename } }).catch((err) => {
+      // a voice note (play bar and transcription in WhatsApp) when it converts; else a plain audio
+      const note = await toVoiceNote(reply.voice.data);
+      const audio = note
+        ? { outbound: { type: "media" as const, kind: "audio" as const, voice: true }, file: { data: note, mimeType: "audio/ogg", filename: "voice.ogg" } }
+        : { outbound: { type: "media" as const, kind: "audio" as const }, file: { data: reply.voice.data, mimeType: reply.voice.mimeType, filename: reply.voice.filename } };
+      await this.sendMessage(name, chatId, audio.outbound, { sentBy, file: audio.file }).catch((err) => {
         this.o.log?.("warn", `WhatsApp Business "${name}": the voice reply was not sent (${(err as Error).message}); sending the text`);
       });
     }

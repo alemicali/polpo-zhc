@@ -138,8 +138,10 @@ export function outboundPayload(o: WaBizOutbound, defaults: { catalogId?: string
         if (o.caption) fail(`A WhatsApp ${o.kind} has no caption`);
       }
       if (o.filename && o.kind !== "document") fail("Only a document has a file name");
+      if (o.voice && o.kind !== "audio") fail("Only an audio can be a voice note");
       const caption = opt(o.caption, "caption", LIMIT.caption);
-      return { ...context, type: o.kind, [o.kind]: mediaRef({ ...o, ...(caption ? { caption } : { caption: undefined }) }, o.kind) };
+      const ref = mediaRef({ ...o, ...(caption ? { caption } : { caption: undefined }) }, o.kind);
+      return { ...context, type: o.kind, [o.kind]: o.voice ? { ...ref, voice: true } : ref };
     }
     case "location": {
       if (!Number.isFinite(o.latitude) || Math.abs(o.latitude) > 90) fail("latitude: -90 to 90");

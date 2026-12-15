@@ -13,7 +13,15 @@ import { resolveSharedFile } from "../core/shared-files.js";
 
 export { resolveSharedFile };
 
-export interface ChannelChatResult { text: string; files: ChannelOutboundFile[] }
+export interface ChannelChatResult {
+  text: string;
+  files: ChannelOutboundFile[];
+  /**
+   * One question with 2–10 choices: for channels with native choices (WhatsApp buttons or a list),
+   * the message without the numbered options and the options to show as buttons.
+   */
+  ask?: { text: string; options: string[] };
+}
 
 const WEB_ONLY: Record<string, string> = {
   widget_render: "I prepared an interactive view: open the web chat to see it.",
@@ -31,6 +39,14 @@ export function interpretChannelCompletion(choice: any, roots: string[]): Channe
 
   // ask_user: render the questions as text and let the user answer in their next message.
   const questions: any[] = choice?.ask_user?.questions ?? [];
+  let ask: ChannelChatResult["ask"];
+  if (questions.length === 1) {
+    const q = questions[0];
+    const options: string[] = (q?.options ?? []).map((o: any) => String(o?.label ?? o ?? "").trim()).filter(Boolean);
+    if (options.length >= 2 && options.length <= 10 && !q?.multiSelect) {
+      ask = { text: [text.trim(), String(q?.question ?? q?.header ?? "").trim()].filter(Boolean).join("\n\n"), options };
+    }
+  }
   if (questions.length > 0) {
     const asked = questions.map((q) => {
       const options = (q?.options ?? []).map((o: any, i: number) => `  ${i + 1}. ${o?.label ?? o}`).join("\n");
@@ -64,5 +80,5 @@ export function interpretChannelCompletion(choice: any, roots: string[]): Channe
   }
 
   text = [text.trim(), ...notes].filter(Boolean).join("\n\n");
-  return { text, files };
+  return { text, files, ...(ask ? { ask } : {}) };
 }

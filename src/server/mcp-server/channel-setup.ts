@@ -32,6 +32,7 @@ function routeView(name: string, c: Channel): Record<string, unknown> {
     channel: name, type: c.type ?? "unknown", inbound: g.enableInbound === true, agent: g.agent ?? null,
     ...(g.endpoint ? { endpoint: g.endpoint } : {}), ...(g.endpointAck ? { endpoint_ack: g.endpointAck } : {}),
     ...(g.replyTo ? { reply_to: g.replyTo } : {}),
+    ...(g.progress ? { progress: g.progress } : {}),
     ...(g.groupReplies ? { group_replies: g.groupReplies } : {}), ...(g.intentThreshold !== undefined ? { intent_threshold: g.intentThreshold } : {}),
     ...(g.sessionMode ? { session_mode: g.sessionMode } : {}), ...(g.sessionIdleMinutes !== undefined ? { session_idle_minutes: g.sessionIdleMinutes } : {}),
     ...(g.agentSessions ? { agent_sessions: g.agentSessions } : {}),
@@ -115,6 +116,7 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
       agent: z.string().min(1).nullable().optional().describe("The agent that answers every message here; null: Polpo. Setting it removes endpoint"),
       endpoint: z.string().min(1).nullable().optional().describe("An agent endpoint's id (polpo_endpoints_list) that answers here, each person as one of its users; null: none. Setting it removes agent"),
       endpoint_ack: z.string().min(1).max(500).nullable().optional().describe("Endpoint in task mode: what the person reads while the task runs; null: the default"),
+      progress: z.enum(["off", "tools"]).optional().describe("Live progress while the agent works: \"tools\" sends a short line per notable step (🔎 searching the web, 🧭 opening a site…), throttled; \"off\" (default) only keeps the typing indicator"),
       reply_to: z.object({
         channel: z.string().min(1).describe("Another channel"), chat_id: z.string().optional().describe("Its chat"), echo_inbound: z.boolean().optional().describe("Echo the incoming message there too"),
       }).nullable().optional().describe("Deliver replies through another channel; null: reply here"),
@@ -146,11 +148,12 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     const before = current.gateway ?? {};
     const g: Gateway = { ...before };
     const touched = Object.entries(a).some(([k, v]) => k !== "channel" && v !== undefined);
-    if (!touched) return fail("Nothing to change: give inbound, agent, endpoint, endpoint_ack, reply_to, group_replies, intent_threshold, session_mode, session_idle_minutes or agent_sessions.");
+    if (!touched) return fail("Nothing to change: give inbound, agent, endpoint, endpoint_ack, progress, reply_to, group_replies, intent_threshold, session_mode, session_idle_minutes or agent_sessions.");
     g.enableInbound = a.inbound ?? true;
     if (a.agent === null) delete g.agent; else if (a.agent !== undefined) { g.agent = a.agent; delete g.endpoint; }
     if (a.endpoint === null) delete g.endpoint; else if (a.endpoint !== undefined) { g.endpoint = a.endpoint; delete g.agent; }
     if (a.endpoint_ack === null) delete g.endpointAck; else if (a.endpoint_ack !== undefined) g.endpointAck = a.endpoint_ack;
+    if (a.progress !== undefined) { if (a.progress === "off") delete g.progress; else g.progress = a.progress; }
     if (a.reply_to === null) delete g.replyTo;
     else if (a.reply_to) g.replyTo = { channel: a.reply_to.channel, ...(a.reply_to.chat_id ? { chatId: a.reply_to.chat_id } : {}), ...(a.reply_to.echo_inbound !== undefined ? { echoInbound: a.reply_to.echo_inbound } : {}) };
     if (a.group_replies !== undefined) g.groupReplies = a.group_replies;

@@ -949,6 +949,7 @@ const ChannelGatewaySchema = z.object({
   agent: z.string().min(1).optional(),
   endpoint: z.string().min(1).optional(),
   endpointAck: z.string().min(1).max(500).optional(),
+  progress: z.enum(["off", "tools"]).optional(),
   replyTo: z.object({
     channel: z.string().min(1),
     chatId: z.string().optional(),

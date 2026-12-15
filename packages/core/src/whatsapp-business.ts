@@ -280,7 +280,9 @@ export interface WaBizOrderItem {
  */
 export type WaBizOutbound = { replyTo?: string } & (
   | { type: "text"; text: string; previewUrl?: boolean }
-  | { type: "media"; kind: WaBizMediaKind; link?: string; mediaId?: string; caption?: string; filename?: string }
+  | { type: "media"; kind: WaBizMediaKind; link?: string; mediaId?: string; caption?: string; filename?: string;
+      /** audio only: a voice note (OGG/Opus mono, up to 512 KB), shown with the play bar and transcription; not a file. */
+      voice?: boolean }
   | { type: "location"; latitude: number; longitude: number; name?: string; address?: string }
   | { type: "contacts"; contacts: WaBizSharedContact[] }
   | { type: "reaction"; messageId: string; emoji: string }
