@@ -50,6 +50,8 @@ const live = vi.hoisted(() => ({
   setUsername: (() => {}) as (...a: unknown[]) => unknown,
   flowCreate: (() => {}) as (...a: unknown[]) => unknown,
   groupCreate: (() => {}) as (...a: unknown[]) => unknown,
+  groupGet: (() => {}) as (...a: unknown[]) => unknown,
+  flowGet: (() => {}) as (...a: unknown[]) => unknown,
   groupAnswer: (() => {}) as (...a: unknown[]) => unknown,
   flowSetJson: (() => {}) as (...a: unknown[]) => unknown,
 }));
@@ -68,13 +70,13 @@ vi.mock("@polpo-ai/react", () => ({
   }),
   useWaGroups: () => ({
     groups: [{ id: "120363", subject: "Clienti VIP", participantCount: 2 }], isLoading: false, error: null, refetch: vi.fn(),
-    get: vi.fn(async () => ({ id: "120363", subject: "Clienti VIP", inviteLink: "https://chat.whatsapp.com/AbC", participants: [{ waId: "393331234567" }], joinRequests: [{ id: "jr1", username: "anna.b" }] })),
+    get: live.groupGet,
     create: live.groupCreate, update: vi.fn(), remove: vi.fn(), inviteLink: vi.fn(), removeParticipants: vi.fn(), joinRequests: vi.fn(), answerJoinRequests: live.groupAnswer,
   }),
   useWaFlows: () => ({
     flows: [{ id: "555", name: "Prenota tavolo", status: "DRAFT", categories: ["APPOINTMENT_BOOKING"], validationErrors: [] }, { id: "556", name: "Sondaggio", status: "PUBLISHED", categories: ["SURVEY"], validationErrors: [] }],
     encryption: { privateKeyStored: false, publicKeyAtMeta: false }, isLoading: false, error: null, refetch: vi.fn(),
-    get: vi.fn(async () => ({ id: "555", name: "Prenota tavolo", status: "DRAFT", categories: ["APPOINTMENT_BOOKING"], validationErrors: [], flowJson: '{"version":"7.3","screens":[{"id":"A","terminal":true,"layout":{"type":"SingleColumnLayout","children":[]}}]}' })),
+    get: live.flowGet,
     create: live.flowCreate, update: vi.fn(), setJson: live.flowSetJson, publish: vi.fn(), deprecate: vi.fn(), remove: vi.fn(), refreshPreview: vi.fn(), setupEncryption: vi.fn(),
   }),
   useWaUsername: () => ({ username: { username: "shop_milano", status: "approved" }, suggestions: ["shopmilano"], isLoading: false, error: null, refetch: vi.fn(), set: live.setUsername, remove: vi.fn() }),
@@ -124,6 +126,9 @@ beforeEach(() => {
   live.setUsername = vi.fn(async (u: string) => ({ username: u, status: "reserved" }));
   live.flowCreate = vi.fn(async () => ({ id: "557", validationErrors: [] }));
   live.groupCreate = vi.fn(async () => ({ requestId: "rq1" }));
+  // stable like the real hooks' callbacks (the editors load in an effect that depends on them)
+  live.groupGet = vi.fn(async () => ({ id: "120363", subject: "Clienti VIP", inviteLink: "https://chat.whatsapp.com/AbC", participants: [{ waId: "393331234567" }], joinRequests: [{ id: "jr1", username: "anna.b" }] }));
+  live.flowGet = vi.fn(async () => ({ id: "555", name: "Prenota tavolo", status: "DRAFT", categories: ["APPOINTMENT_BOOKING"], validationErrors: [], flowJson: '{"version":"7.3","screens":[{"id":"A","terminal":true,"layout":{"type":"SingleColumnLayout","children":[]}}]}' }));
   live.groupAnswer = vi.fn(async () => ({ done: ["jr1"], failed: [] }));
   live.flowSetJson = vi.fn(async () => [{ error: "INVALID_PROPERTY", message: "Property 'x' is not allowed", line: 3 }]);
 });
