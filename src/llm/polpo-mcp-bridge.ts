@@ -64,7 +64,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_setup_wait", name: "setup_wait" },
   // Team
   { mcp: "polpo_agent_get", name: "agent_get" },
-  { mcp: "polpo_voices_list", name: "voices_list" },
+  { mcp: "polpo_voices_list", name: "voices_list", group: "channels" },
   { mcp: "polpo_agent_lines", name: "agent_lines", group: "learning" },
   // Connectors: adding one never takes a secret in chat (token / OAuth app → setup link)
   { mcp: "polpo_connector_add", name: "connector_add" },
