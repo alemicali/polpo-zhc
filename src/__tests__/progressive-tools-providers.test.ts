@@ -51,7 +51,7 @@ async function payloadFor(provider: string, modelId: string): Promise<any> {
 
 const toolNamesOf = (tools: any[] | undefined) => (tools ?? []).map((t) => t.name ?? t.function?.name).filter(Boolean);
 
-describe("mid-conversation tool additions by provider (pi-ai 1.6)", () => {
+describe("mid-conversation tool additions by provider (pi-ai 1.10)", () => {
   it("Anthropic (inline tool changes): the top-level list stays the initial one, the tool comes as a tool_addition block", async () => {
     const payload = await payloadFor("anthropic", "claude-sonnet-5-5");
     expect(toolNamesOf(payload.tools)).not.toContain(linearTool.name);
@@ -61,7 +61,7 @@ describe("mid-conversation tool additions by provider (pi-ai 1.6)", () => {
   });
 
   it("older Anthropic models: the current tool list at the top level", async () => {
-    const payload = await payloadFor("anthropic", "claude-sonnet-4-5");
+    const payload = await payloadFor("anthropic", "claude-sonnet-4-6");
     expect(toolNamesOf(payload.tools)).toEqual(expect.arrayContaining(["read", "tools_load", linearTool.name]));
     expect(JSON.stringify(payload.messages)).not.toContain("tool_addition");
   });

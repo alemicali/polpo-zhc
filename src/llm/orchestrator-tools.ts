@@ -1153,7 +1153,7 @@ const addAgentTool: Tool = {
   parameters: Type.Object({
     name: Type.String({ description: "Agent name (unique identifier, must be globally unique across all teams)" }),
     role: Type.Optional(Type.String({ description: "Agent role description (e.g. 'Frontend developer')" })),
-    model: Type.Optional(Type.String({ description: "LLM model (e.g. 'claude-sonnet-4-5-20250929', 'gpt-4o')" })),
+    model: Type.Optional(Type.String({ description: "LLM model (e.g. 'claude-sonnet-4-6', 'gpt-4o')" })),
     systemPrompt: Type.Optional(Type.String({ description: "Custom system prompt for this agent" })),
     skills: Type.Optional(Type.Array(Type.String(), { description: "Skill names to assign" })),
     suggestions: Type.Optional(Type.Array(Type.Union([Type.String(), Type.Object({
