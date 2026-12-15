@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-telegram-topic-icons",
+    date: "2026-12-15",
+    kind: "improved",
+    title: "Telegram: l'icona degli argomenti",
+    summary: "Agli argomenti di un gruppo puoi dare come icona una delle emoji di Telegram, per esempio 🔧 o 💡.",
+    body: "Da **Channels**, nella scheda del canale Telegram, in **Manage the chat** scegli **Topic icon**, il numero dell'argomento e l'emoji. Lo possono fare anche gli agenti. Telegram accetta solo le emoji del proprio set: se ne scegli un'altra ti mostra quelle disponibili. Non si può mettere un'immagine come icona: per dare una foto a un argomento, mandala lì e fissala.",
+  },
+  {
     id: "2026-12-15-telegram-manage-fixes",
     date: "2026-12-15",
     kind: "fixed",

@@ -5273,8 +5273,9 @@ export type TelegramManageAction =
   | { action: "delete"; messageId: number }
   | { action: "pin"; messageId: number; silent?: boolean }
   | { action: "unpin"; messageId?: number }
-  | { action: "topic_create"; name: string; iconColor?: number }
+  | { action: "topic_create"; name: string; iconColor?: number; icon?: string }
   | { action: "topic_rename"; topic: number; name: string }
+  | { action: "topic_icon"; topic: number; icon: string }
   | { action: "topic_close"; topic: number }
   | { action: "topic_reopen"; topic: number }
   | { action: "topic_delete"; topic: number };

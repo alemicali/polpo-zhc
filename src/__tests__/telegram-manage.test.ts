@@ -53,6 +53,27 @@ describe("manage actions", () => {
   });
 });
 
+describe("topic icons", () => {
+  it("an emoji becomes Telegram's icon id; another one lists them", async () => {
+    expect(telegramManageProblem({ action: "topic_icon", topic: 3, icon: "🔧" })).toBeUndefined();
+    expect(telegramManageProblem({ action: "topic_icon", topic: 3, icon: "wrench" })).toMatch(/icon/);
+    const calls: Array<{ method: string; body: any }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = String(url).split("/").pop()!;
+      calls.push({ method, body: JSON.parse(String(init?.body ?? "{}")) });
+      const result = method === "getForumTopicIconStickers" ? [{ emoji: "🔧", custom_emoji_id: "111" }, { emoji: "⚙️", custom_emoji_id: "222" }] : { message_thread_id: 8 };
+      return new Response(JSON.stringify({ ok: true, result }));
+    }));
+    const p = new TelegramCallbackPoller("token", "7");
+    expect(await p.manage("-100", { action: "topic_icon", topic: 4, icon: "⚙" })).toEqual({ ok: true });
+    expect(calls.at(-1)).toEqual({ method: "editForumTopic", body: { chat_id: "-100", message_thread_id: 4, icon_custom_emoji_id: "222" } });
+    expect(await p.manage("-100", { action: "topic_create", name: "3D", icon: "🔧" })).toEqual({ ok: true, topic: 8 });
+    expect(calls.at(-1)!.body).toMatchObject({ name: "3D", icon_custom_emoji_id: "111" });
+    expect(calls.filter((c) => c.method === "getForumTopicIconStickers")).toHaveLength(1);
+    expect(await p.manage("-100", { action: "topic_icon", topic: 4, icon: "🍕" })).toEqual({ ok: false, error: "🍕 is not one of Telegram's topic icons: 🔧 ⚙" });
+  });
+});
+
 describe("agent tools", () => {
   const origin = { channel: "tg", chatId: "-100", name: "Pizzeria", conversation: "tg:group:-100" };
   const base = () => ({

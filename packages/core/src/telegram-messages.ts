@@ -180,13 +180,15 @@ export type TelegramManageAction =
   | { action: "delete"; messageId: number }
   | { action: "pin"; messageId: number; silent?: boolean }
   | { action: "unpin"; messageId?: number }
-  | { action: "topic_create"; name: string; iconColor?: number }
+  | { action: "topic_create"; name: string; iconColor?: number; icon?: string }
   | { action: "topic_rename"; topic: number; name: string }
+  /** The topic's icon: one of Telegram's topic emoji (🔧 💡 ⚙️ 🎮 …). */
+  | { action: "topic_icon"; topic: number; icon: string }
   | { action: "topic_close"; topic: number }
   | { action: "topic_reopen"; topic: number }
   | { action: "topic_delete"; topic: number };
 
-export const TELEGRAM_MANAGE_ACTIONS = ["edit", "delete", "pin", "unpin", "topic_create", "topic_rename", "topic_close", "topic_reopen", "topic_delete"] as const;
+export const TELEGRAM_MANAGE_ACTIONS = ["edit", "delete", "pin", "unpin", "topic_create", "topic_rename", "topic_icon", "topic_close", "topic_reopen", "topic_delete"] as const;
 /** The colours Telegram allows for a new topic's icon. */
 export const TELEGRAM_TOPIC_COLORS = [0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2, 0xFB6F5F] as const;
 
@@ -207,13 +209,17 @@ export function telegramManageProblem(a: unknown): string | undefined {
     case "unpin": return id("messageId", false);
     case "topic_create":
       if (typeof o.name !== "string" || !o.name.trim() || o.name.length > 128) return "name: 1–128 characters";
+      if (o.icon !== undefined && !emojiOk(o.icon)) return "icon: one emoji";
       return o.iconColor === undefined || TELEGRAM_TOPIC_COLORS.includes(o.iconColor as never) ? undefined
         : `iconColor: one of ${TELEGRAM_TOPIC_COLORS.map((c) => `0x${c.toString(16).toUpperCase()}`).join(", ")}`;
     case "topic_rename":
       return id("topic", true) ?? (typeof o.name === "string" && o.name.trim() && o.name.length <= 128 ? undefined : "name: 1–128 characters");
+    case "topic_icon": return id("topic", true) ?? (emojiOk(o.icon) ? undefined : "icon: one emoji (Telegram's topic icons)");
     default: return id("topic", true);
   }
 }
+
+const emojiOk = (v: unknown) => typeof v === "string" && v.trim().length > 0 && v.trim().length <= 16 && !/[A-Za-z0-9\s]/.test(v.trim());
 
 /** One line for logs and confirmations ("delete message 42"). */
 export function telegramManageSummary(a: TelegramManageAction): string {
@@ -222,7 +228,8 @@ export function telegramManageSummary(a: TelegramManageAction): string {
     case "delete": return `delete message ${a.messageId}`;
     case "pin": return `pin message ${a.messageId}${a.silent ? " (silently)" : ""}`;
     case "unpin": return a.messageId ? `unpin message ${a.messageId}` : "unpin the latest pinned message";
-    case "topic_create": return `create the topic "${a.name}"`;
+    case "topic_create": return `create the topic "${a.name}"${a.icon ? ` (icon ${a.icon})` : ""}`;
+    case "topic_icon": return `set topic ${a.topic}'s icon to ${a.icon}`;
     case "topic_rename": return `rename topic ${a.topic} to "${a.name}"`;
     case "topic_close": return `close topic ${a.topic}`;
     case "topic_reopen": return `reopen topic ${a.topic}`;

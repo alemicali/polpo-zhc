@@ -229,7 +229,7 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
     title: "Manage a Telegram chat",
     description: "Change what is already in a Telegram chat or group, as Polpo or an agent's bot: edit the text of a message the bot sent, delete a message, "
       + "pin or unpin a message (message ids come from polpo_telegram_send and from the events), or manage a forum group's topics: create one (its number comes back: "
-      + "send to it with polpo_telegram_send topic), rename, close, reopen, delete with all its messages. Pinning and topics need the bot to be an admin with those rights. "
+      + "send to it with polpo_telegram_send topic), rename, set its icon (one of Telegram's topic emoji), close, reopen, delete with all its messages. Pinning and topics need the bot to be an admin with those rights. "
       + "Deleting a message or a topic cannot be undone: show the person what will be removed, then call with confirm: true.",
     inputSchema: {
       to: z.string().min(1).describe("The group or person: name or id (polpo_channels_list)"),
@@ -239,7 +239,9 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
         z.object({ action: z.literal("delete"), messageId: z.number().int().positive() }),
         z.object({ action: z.literal("pin"), messageId: z.number().int().positive(), silent: z.boolean().optional().describe("Without notifying the members") }),
         z.object({ action: z.literal("unpin"), messageId: z.number().int().positive().optional().describe("Default: the latest pinned message") }),
-        z.object({ action: z.literal("topic_create"), name: z.string().min(1).max(128), iconColor: z.number().int().optional().describe("0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2 or 0xFB6F5F") }),
+        z.object({ action: z.literal("topic_create"), name: z.string().min(1).max(128), iconColor: z.number().int().optional().describe("0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2 or 0xFB6F5F"),
+          icon: z.string().optional().describe("One of Telegram's topic emoji (🔧 💡 ⚙️ 🎮 …)") }),
+        z.object({ action: z.literal("topic_icon"), topic: z.number().int().positive(), icon: z.string().min(1).describe("One of Telegram's topic emoji; a wrong one lists them") }),
         z.object({ action: z.literal("topic_rename"), topic: z.number().int().positive(), name: z.string().min(1).max(128) }),
         z.object({ action: z.literal("topic_close"), topic: z.number().int().positive() }),
         z.object({ action: z.literal("topic_reopen"), topic: z.number().int().positive() }),

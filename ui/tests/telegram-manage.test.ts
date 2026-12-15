@@ -8,6 +8,8 @@ describe("Telegram manage form", () => {
     expect(composeManage("unpin", {})).toEqual({ action: "unpin" });
     expect(composeManage("topic_rename", { topic: "9", name: "Ordini" })).toEqual({ action: "topic_rename", topic: 9, name: "Ordini" });
     expect(composeManage("topic_reopen", { topic: "9" })).toEqual({ action: "topic_reopen", topic: 9 });
+    expect(composeManage("topic_icon", { topic: "11", icon: " 🔧 " })).toEqual({ action: "topic_icon", topic: 11, icon: "🔧" });
+    expect(composeManage("topic_create", { name: "3D", icon: "⚙️" })).toEqual({ action: "topic_create", name: "3D", icon: "⚙️" });
     expect(() => composeManage("delete", { messageId: "x" })).toThrow(/Message id/);
     expect(() => composeManage("topic_create", {})).toThrow(/name/);
   });
