@@ -56,10 +56,14 @@ import { CappedWebhookEventLog, type WebhookEventBase, type WebhookEventOutcome,
 import type { Notification } from "./types.js";
 import {
   WA_ERROR_OUTSIDE_WINDOW, WaGraphClient, WaGraphError, automationProblem, qrMessageProblem, usernameProblem,
+  type WaFlow, type WaFlowValidationError,
   type WaAnalyticsKind, type WaBusinessProfile, type WaBusinessUsername, type WaConversationalAutomation, type WaQrCode, type WaPhoneInfo, type WaTemplate, type WaTemplateDefinition, type WaBusinessNotifier,
 } from "./channels/whatsapp-business.js";
 import { WaPayloadError, outboundPayload, outboundSummary, templateComponents, templatePreview, templateStatusProblem } from "./channels/whatsapp-business-messages.js";
 import { parseInbound, type WaBizInboundEvent, type WaBizParsedInbound } from "./whatsapp-business-inbound.js";
+import {
+  WaFlowCryptoError, decryptFlowRequest, encryptFlowResponse, flowCategoriesProblem, flowJsonProblem, generateFlowKeyPair, type WaFlowRequest,
+} from "./whatsapp-business-flows.js";
 
 export const WABIZ_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
 /** Deliveries per minute per channel (Meta batches; bursts beyond this are refused and retried by Meta). */
@@ -75,7 +79,7 @@ const PURGE_EVERY_MS = 6 * 3_600_000;
 export const WABIZ_ACCOUNT_FIELDS = [
   "account_update", "account_alerts", "account_review_update", "business_capability_update", "phone_number_name_update",
   "phone_number_quality_update", "message_template_status_update", "message_template_quality_update", "message_template_components_update",
-  "template_category_update", "security", "business_username_updates",
+  "template_category_update", "security", "business_username_updates", "flows",
 ] as const;
 
 /** The public path Meta calls (under the API). */
@@ -532,6 +536,173 @@ export class WaBusinessService implements WaBusinessNotifier {
     } catch (err) {
       return `failed (${(err as Error).message})`;
     }
+  }
+
+  // ── Flows ───────────────────────────────────────────────────────────
+
+  private flowKeyService(name: string): string { return `whatsapp-business:${name}:flowPrivateKey`; }
+  private flowsFile(name: string): string { return join(this.o.polpoDir(), "whatsapp-business", `flows-${safeName(name)}.json`); }
+
+  private flowCache(name: string): Record<string, { firstScreen?: string }> {
+    try { return JSON.parse(readFileSync(this.flowsFile(name), "utf8")); } catch { return {}; }
+  }
+
+  private rememberFlowJson(name: string, id: string, json: string): void {
+    try {
+      const first = (JSON.parse(json) as { screens?: Array<{ id?: string }> }).screens?.[0]?.id;
+      const cache = this.flowCache(name);
+      cache[id] = { ...(first ? { firstScreen: first } : {}) };
+      mkdirSync(join(this.o.polpoDir(), "whatsapp-business"), { recursive: true });
+      writeFileSync(this.flowsFile(name), JSON.stringify(cache));
+    } catch { /* not JSON: Meta says why */ }
+  }
+
+  /** Where Meta sends a flow's data endpoint requests (this instance's public URL). */
+  flowEndpointUrl(name: string, flowId: string): string | undefined {
+    const base = this.callbackUrl(name);
+    return base ? `${base}/flows/${encodeURIComponent(flowId)}` : undefined;
+  }
+
+  async flows(name: string): Promise<WaFlow[]> {
+    this.need(name);
+    return this.graph(name).flows();
+  }
+
+  async flow(name: string, id: string): Promise<WaFlow & { flowJson?: string }> {
+    this.need(name);
+    const g = this.graph(name);
+    const [flow, flowJson] = await Promise.all([g.flow(id), g.flowJson(id).catch(() => undefined)]);
+    if (flowJson) this.rememberFlowJson(name, id, flowJson);
+    return { ...flow, ...(flowJson ? { flowJson } : {}) };
+  }
+
+  /** A new flow (a draft unless publish); with endpoint, Meta sends its data requests to this instance. */
+  async createFlow(name: string, o: { name: string; categories: string[]; flowJson?: string; publish?: boolean; cloneFlowId?: string; endpoint?: boolean }): Promise<{ id: string; validationErrors: WaFlowValidationError[] }> {
+    this.need(name);
+    if (!o.name?.trim()) throw new WaBizPolicyError("The flow needs a name", "INVALID");
+    const cat = flowCategoriesProblem(o.categories);
+    if (cat) throw new WaBizPolicyError(cat, "INVALID");
+    if (o.flowJson) { const p = flowJsonProblem(o.flowJson); if (p) throw new WaBizPolicyError(p, "INVALID"); }
+    if (o.endpoint && !this.callbackUrl(name)) throw new WaBizPolicyError("This instance has no public URL: a data endpoint cannot be set", "INVALID");
+    const g = this.graph(name);
+    const r = await g.createFlow({ name: o.name.trim(), categories: o.categories, ...(o.flowJson ? { flowJson: o.flowJson } : {}), ...(o.publish && !o.endpoint ? { publish: true } : {}), ...(o.cloneFlowId ? { cloneFlowId: o.cloneFlowId } : {}) });
+    if (o.flowJson) this.rememberFlowJson(name, r.id, o.flowJson);
+    if (o.endpoint) {
+      await g.updateFlow(r.id, { endpointUri: this.flowEndpointUrl(name, r.id)! });
+      if (o.publish && !r.validationErrors.length) await g.publishFlow(r.id);
+    }
+    return r;
+  }
+
+  async updateFlow(name: string, id: string, o: { name?: string; categories?: string[]; endpoint?: boolean }): Promise<WaFlow> {
+    this.need(name);
+    if (o.categories) { const cat = flowCategoriesProblem(o.categories); if (cat) throw new WaBizPolicyError(cat, "INVALID"); }
+    let endpointUri: string | undefined;
+    if (o.endpoint === true) {
+      endpointUri = this.flowEndpointUrl(name, id);
+      if (!endpointUri) throw new WaBizPolicyError("This instance has no public URL: a data endpoint cannot be set", "INVALID");
+    } else if (o.endpoint === false) endpointUri = "";
+    await this.graph(name).updateFlow(id, { ...(o.name ? { name: o.name.trim() } : {}), ...(o.categories ? { categories: o.categories } : {}), ...(endpointUri !== undefined ? { endpointUri } : {}) });
+    return this.graph(name).flow(id);
+  }
+
+  /** Upload the Flow JSON; Meta's validation errors (empty: valid). */
+  async setFlowJson(name: string, id: string, json: string): Promise<WaFlowValidationError[]> {
+    this.need(name);
+    const p = flowJsonProblem(json);
+    if (p) throw new WaBizPolicyError(p, "INVALID");
+    const errors = await this.graph(name).uploadFlowJson(id, json);
+    this.rememberFlowJson(name, id, json);
+    return errors;
+  }
+
+  async publishFlow(name: string, id: string): Promise<void> { this.need(name); await this.graph(name).publishFlow(id); }
+  async deprecateFlow(name: string, id: string): Promise<void> { this.need(name); await this.graph(name).deprecateFlow(id); }
+  async deleteFlow(name: string, id: string): Promise<void> { this.need(name); await this.graph(name).deleteFlow(id); }
+  async refreshFlowPreview(name: string, id: string): Promise<{ url: string; expiresAt?: string } | undefined> { this.need(name); return this.graph(name).refreshFlowPreview(id); }
+
+  /** Whether flows' data endpoint can work: a private key kept here, its public key at Meta. */
+  async flowEncryption(name: string): Promise<{ privateKeyStored: boolean; publicKeyAtMeta: boolean; signatureStatus?: string; endpointBase?: string }> {
+    this.need(name);
+    const stored = !!(await this.flowPrivateKey(name));
+    const meta = await this.graph(name).flowEncryptionKey().catch(() => ({} as { publicKey?: string; signatureStatus?: string }));
+    const base = this.callbackUrl(name);
+    return { privateKeyStored: stored, publicKeyAtMeta: !!meta.publicKey, ...(meta.signatureStatus ? { signatureStatus: meta.signatureStatus } : {}), ...(base ? { endpointBase: `${base}/flows/` } : {}) };
+  }
+
+  /** A new key pair: the private key goes to the vault, the public one to Meta (replacing any previous one). */
+  async setupFlowEncryption(name: string): Promise<{ privateKeyStored: boolean; publicKeyAtMeta: boolean; signatureStatus?: string; endpointBase?: string }> {
+    this.need(name);
+    const vault = this.o.vault();
+    if (!vault) throw new Error("This instance has no vault: the private key cannot be stored");
+    const { publicKey, privateKey } = generateFlowKeyPair();
+    await this.graph(name).setFlowEncryptionKey(publicKey);
+    await vault.set(WABIZ_VAULT_OWNER, this.flowKeyService(name), { type: "custom", label: `WhatsApp Business "${name}": flows private key`, credentials: { secret: privateKey } });
+    return this.flowEncryption(name);
+  }
+
+  private async flowPrivateKey(name: string): Promise<string | undefined> {
+    const entry = await this.o.vault()?.get(WABIZ_VAULT_OWNER, this.flowKeyService(name)).catch(() => undefined);
+    const v = entry?.credentials?.secret;
+    return typeof v === "string" && v.includes("PRIVATE KEY") ? v : undefined;
+  }
+
+  /**
+   * A flow's data endpoint request (Meta → here): signature, decryption, then the answer — the
+   * flow's handler (business.flowEndpoints[flowId], an https URL) or the built-in one: INIT opens
+   * the first screen, BACK stays, data_exchange completes the flow with the data (it arrives as the
+   * flow's reply message), ping and error notifications are acknowledged. The answer is encrypted,
+   * text/plain; 421 makes WhatsApp fetch the public key again, 432 refuses the signature.
+   */
+  async flowData(name: string, flowId: string, raw: Buffer, signatureHeader: string | undefined | null): Promise<{ status: 200 | 400 | 404 | 413 | 421 | 429 | 432 | 500 | 503; body: string }> {
+    const cfg = this.config(name);
+    if (!cfg) return { status: 404, body: "Not found" };
+    if (raw.length > WABIZ_WEBHOOK_MAX_BODY_BYTES) return { status: 413, body: "Too large" };
+    if (this.hit(name) > WABIZ_WEBHOOK_RATE_PER_MINUTE) return { status: 429, body: "Too many requests" };
+    const appSecret = await this.secret(name, "appSecret");
+    if (!appSecret) return { status: 503, body: "Not configured" };
+    if (verifyWabizSignature(raw, signatureHeader, appSecret) !== "valid") return { status: 432, body: "Signature refused" };
+    const key = await this.flowPrivateKey(name);
+    if (!key) return { status: 503, body: "No flows key: set up the data endpoint encryption" };
+    let decrypted: { request: WaFlowRequest; aesKey: Buffer; iv: Buffer };
+    try { decrypted = decryptFlowRequest(JSON.parse(raw.toString("utf8")), key); } catch (e) {
+      return e instanceof WaFlowCryptoError ? { status: 421, body: e.message } : { status: 400, body: "Bad request" };
+    }
+    const { request, aesKey, iv } = decrypted;
+    const answer = (r: unknown) => ({ status: 200 as const, body: encryptFlowResponse(r, aesKey, iv) });
+    if (request.action === "ping") return answer({ data: { status: "active" } });
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    if (data.error !== undefined && (request.action === "data_exchange" || request.action === "INIT")) {
+      this.logFlow(name, flowId, `error on ${request.screen ?? "the flow"}: ${String(data.error_message ?? data.error)}`);
+      return answer({ data: { acknowledged: true } });
+    }
+    const handler = this.settings(name).flowEndpoints[flowId];
+    if (handler) {
+      try {
+        const out = JSON.stringify({ channel: name, flowId, ...request });
+        const res = await (this.o.fetch ?? fetch)(handler, {
+          method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Signature-256": wabizSignature(appSecret, out) }, body: out, signal: AbortSignal.timeout(8_000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const r = await res.json() as Record<string, unknown>;
+        if (!r || typeof r !== "object" || (!r.screen && !r.data)) throw new Error("the answer is not { screen, data }");
+        return answer(r);
+      } catch (e) {
+        this.logFlow(name, flowId, `handler ${new URL(handler).host} failed: ${(e as Error).message}`);
+        return request.screen ? answer({ screen: request.screen, data: { error_message: "Something went wrong, please try again." } }) : { status: 500, body: "The flow's handler failed" };
+      }
+    }
+    if (request.action === "INIT") {
+      const first = this.flowCache(name)[flowId]?.firstScreen;
+      if (!first) return { status: 500, body: "Unknown flow: open it once from Polpo (or upload its JSON) so its first screen is known" };
+      return answer({ screen: first, data: {} });
+    }
+    if (request.action === "BACK") return answer({ screen: request.screen, data: {} });
+    return answer({ screen: "SUCCESS", data: { extension_message_response: { params: { flow_token: request.flow_token, ...data } } } });
+  }
+
+  private logFlow(name: string, flowId: string, summary: string): void {
+    this.recordAccountFields(name, { entry: [{ changes: [{ field: "flows", value: { flow_id: flowId, event: "DATA_ENDPOINT", message: summary } }] }] });
   }
 
   // ── Account events ──────────────────────────────────────────────────
@@ -1746,6 +1917,7 @@ export function mimeFor(filename: string): string {
 /** One line for an account-level webhook. */
 function accountSummary(field: string, v: Record<string, any>): string {
   switch (field) {
+    case "flows": return `flow ${v.flow_id ?? ""}: ${v.event ?? "update"}${v.old_status || v.new_status ? ` ${v.old_status ?? "?"} → ${v.new_status ?? "?"}` : ""}${v.message ? ` (${v.message})` : ""}`;
     case "phone_number_quality_update": return `${v.display_phone_number ?? "the number"}: ${v.event ?? "quality changed"}${v.current_limit ? `, limit ${v.current_limit}` : ""}`;
     case "phone_number_name_update": return `${v.display_phone_number ?? "the number"}: display name "${v.requested_verified_name ?? ""}" ${v.decision ?? ""}${v.rejection_reason && v.rejection_reason !== "NONE" ? ` (${v.rejection_reason})` : ""}`.trim();
     case "message_template_status_update": return `template ${v.message_template_name ?? v.message_template_id ?? ""} (${v.message_template_language ?? ""}): ${v.event ?? ""}${v.reason && v.reason !== "NONE" ? ` (${v.reason})` : ""}`;

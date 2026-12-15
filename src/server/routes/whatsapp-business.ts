@@ -5,6 +5,7 @@
  * before the global rate limit with a limit of its own per channel:
  *   GET  /api/v1/channels/whatsapp-business/webhooks/:name   Meta's subscription check (hub.challenge as text/plain)
  *   POST /api/v1/channels/whatsapp-business/webhooks/:name   a delivery (X-Hub-Signature-256 over the raw body, 1 MB at most)
+ *   POST /api/v1/channels/whatsapp-business/webhooks/:name/flows/:flowId   a WhatsApp Flow's data endpoint (encrypted)
  *
  * Authenticated (/api/v1/whatsapp-business):
  *   GET    /                               every WhatsApp Business channel's status
@@ -49,6 +50,16 @@ export function waBusinessWebhookRoutes(deps: WaBusinessRouteDeps): Hono {
       mode: c.req.query("hub.mode"), token: c.req.query("hub.verify_token"), challenge: c.req.query("hub.challenge"),
     });
     return c.text(r.text, r.status, { "Content-Type": "text/plain; charset=utf-8" });
+  });
+  // a WhatsApp Flow's data endpoint (encrypted request in, encrypted text/plain out)
+  app.post("/:name/flows/:flowId", async (c) => {
+    const s = deps.service();
+    if (!s) return c.text("Not ready", 503);
+    const length = Number(c.req.header("content-length") ?? "0");
+    if (length > WABIZ_WEBHOOK_MAX_BODY_BYTES) return c.text("Too large", 413);
+    const raw = Buffer.from(await c.req.arrayBuffer());
+    const r = await s.flowData(c.req.param("name"), c.req.param("flowId"), raw, c.req.header("x-hub-signature-256"));
+    return c.text(r.body, r.status as 200, { "Content-Type": "text/plain; charset=utf-8" });
   });
   app.post("/:name", async (c) => {
     const s = deps.service();
@@ -527,6 +538,78 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
     request: { params: z.object({ name: nameParam }) },
     responses: { 200: json(anyData, "Deleted"), ...errors },
   }), async (c) => run(c, async (s) => { await s.deleteUsername(c.req.valid("param").name); return { deleted: true }; }));
+
+  const flowParams = z.object({ name: nameParam, flowId: z.string().regex(/^\d{5,30}$/).describe("The flow's id") });
+  const flowCategories = z.array(z.enum(["SIGN_UP", "SIGN_IN", "APPOINTMENT_BOOKING", "LEAD_GENERATION", "CONTACT_US", "CUSTOMER_SUPPORT", "SURVEY", "OTHER"])).min(1);
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/flows", tags, summary: "WhatsApp Flows (forms inside WhatsApp) of the account",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The flows"), ...errors },
+  }), async (c) => run(c, async (s) => ({ flows: await s.flows(c.req.valid("param").name) })));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/flows", tags, summary: "Create a flow (a draft, or published)",
+    description: "endpoint: Meta sends the flow's data requests to this instance (business.flowEndpoints forwards them; without one, Polpo completes the flow with the data). Set up the encryption first.",
+    request: {
+      params: z.object({ name: nameParam }),
+      body: { content: { "application/json": { schema: z.object({
+        name: z.string().min(1).max(200), categories: flowCategories, flowJson: z.string().max(10_000_000).optional().describe("The Flow JSON"),
+        publish: z.boolean().optional(), cloneFlowId: z.string().optional(), endpoint: z.boolean().optional(),
+      }) } } },
+    },
+    responses: { 200: json(anyData, "The new flow's id and Meta's validation errors"), ...errors },
+  }), async (c) => run(c, (s) => s.createFlow(c.req.valid("param").name, c.req.valid("json"))));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/flows/encryption", tags, summary: "Whether the flows' data endpoint encryption is set up",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The state"), ...errors },
+  }), async (c) => run(c, (s) => s.flowEncryption(c.req.valid("param").name)));
+
+  app.openapi(createRoute({
+    method: "post", path: "/{name}/flows/encryption", tags, summary: "Set up the flows' data endpoint encryption (a new key pair)",
+    description: "The private key is kept in the vault; the public key replaces the number's previous one at Meta.",
+    request: { params: z.object({ name: nameParam }) },
+    responses: { 200: json(anyData, "The state"), ...errors },
+  }), async (c) => run(c, (s) => s.setupFlowEncryption(c.req.valid("param").name)));
+
+  app.openapi(createRoute({
+    method: "get", path: "/{name}/flows/{flowId}", tags, summary: "A flow: state, validation errors, preview link, Flow JSON",
+    request: { params: flowParams },
+    responses: { 200: json(anyData, "The flow"), ...errors },
+  }), async (c) => run(c, (s) => { const p = c.req.valid("param"); return s.flow(p.name, p.flowId); }));
+
+  app.openapi(createRoute({
+    method: "patch", path: "/{name}/flows/{flowId}", tags, summary: "Rename a flow, change its categories, turn its data endpoint on or off",
+    request: { params: flowParams, body: { content: { "application/json": { schema: z.object({ name: z.string().min(1).max(200).optional(), categories: flowCategories.optional(), endpoint: z.boolean().optional() }) } } } },
+    responses: { 200: json(anyData, "The flow"), ...errors },
+  }), async (c) => run(c, (s) => { const p = c.req.valid("param"); return s.updateFlow(p.name, p.flowId, c.req.valid("json")); }));
+
+  app.openapi(createRoute({
+    method: "put", path: "/{name}/flows/{flowId}/json", tags, summary: "Upload a flow's Flow JSON",
+    request: { params: flowParams, body: { content: { "application/json": { schema: z.object({ flowJson: z.string().min(2).max(10_000_000) }) } } } },
+    responses: { 200: json(anyData, "Meta's validation errors (empty: valid)"), ...errors },
+  }), async (c) => run(c, async (s) => { const p = c.req.valid("param"); return { validationErrors: await s.setFlowJson(p.name, p.flowId, c.req.valid("json").flowJson) }; }));
+
+  for (const [action, summary] of [["publish", "Publish a flow (it can then be sent)"], ["deprecate", "Deprecate a published flow (it can no longer be sent)"], ["preview", "A new preview link (the old one stops working)"]] as const) {
+    app.openapi(createRoute({
+      method: "post", path: `/{name}/flows/{flowId}/${action}`, tags, summary,
+      request: { params: flowParams },
+      responses: { 200: json(anyData, "Done"), ...errors },
+    }), async (c) => run(c, async (s) => {
+      const p = c.req.valid("param");
+      if (action === "preview") return { preview: await s.refreshFlowPreview(p.name, p.flowId) };
+      if (action === "publish") await s.publishFlow(p.name, p.flowId); else await s.deprecateFlow(p.name, p.flowId);
+      return { [action === "publish" ? "published" : "deprecated"]: true };
+    }));
+  }
+
+  app.openapi(createRoute({
+    method: "delete", path: "/{name}/flows/{flowId}", tags, summary: "Delete a draft flow",
+    request: { params: flowParams },
+    responses: { 200: json(anyData, "Deleted"), ...errors },
+  }), async (c) => run(c, async (s) => { const p = c.req.valid("param"); await s.deleteFlow(p.name, p.flowId); return { deleted: true }; }));
 
   const qrParams = z.object({ name: nameParam, code: z.string().min(1).describe("The QR code's code") });
   const qrMessage = z.string().min(1).max(140).describe("The message already typed when the chat opens (≤ 140)");

@@ -672,6 +672,72 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
     return ok(`${action === "create" ? "Created" : "Updated"}: ${line(q)}`, { channel: p.name, qrCode: q });
   });
 
+  tool("whatsapp-business", "polpo_wabiz_flows", {
+    title: "WhatsApp Flows (forms inside WhatsApp)",
+    description: "Manage the account's WhatsApp Flows — multi-screen forms people fill in inside WhatsApp (bookings, sign-ups, surveys): "
+      + "list, get (state, Meta's validation errors, preview link, the Flow JSON), create (name, categories, optional Flow JSON, publish, "
+      + "endpoint: Meta sends the flow's data requests to this instance), update (name, categories, endpoint on/off), set_json (upload the "
+      + "Flow JSON: Meta's validation errors come back), publish, deprecate, delete (drafts only), preview (a new preview link), "
+      + "encryption (whether the data endpoint's encryption is set up), setup_encryption (a new key pair: private key in the vault, public "
+      + "key at Meta). Send a published flow with polpo_wabiz_send_interactive (kind flow); the answers arrive as the flow's reply message. "
+      + "Every change needs confirm: true.",
+    inputSchema: {
+      channel: channelParam,
+      action: z.enum(["list", "get", "create", "update", "set_json", "publish", "deprecate", "delete", "preview", "encryption", "setup_encryption"]).optional().describe("Default list"),
+      flowId: z.string().optional().describe("The flow (all but list, create, encryption, setup_encryption)"),
+      name: z.string().max(200).optional().describe("create, update: the flow's name"),
+      categories: z.array(z.enum(["SIGN_UP", "SIGN_IN", "APPOINTMENT_BOOKING", "LEAD_GENERATION", "CONTACT_US", "CUSTOMER_SUPPORT", "SURVEY", "OTHER"])).optional().describe("create (required), update"),
+      flowJson: z.string().optional().describe("create, set_json: the Flow JSON (version 7.3 recommended)"),
+      publish: z.boolean().optional().describe("create: publish right away"),
+      endpoint: z.boolean().optional().describe("create, update: this instance answers the flow's data requests"),
+      confirm: confirmParam("change a flow at Meta (after the person agreed)"),
+    },
+    outputSchema: { channel: z.string(), flows: z.array(looseObject).optional(), flow: looseObject.optional(), validationErrors: z.array(looseObject).optional(), encryption: looseObject.optional() },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, async (a) => {
+    const p = await pickChannel(deps, a.channel);
+    if (!p.ok) return p.res;
+    const base = `/whatsapp-business/${enc(p.name)}/flows`;
+    const action = a.action ?? "list";
+    const errs = (v: Array<Record<string, any>> = []) => v.length ? `\nMeta's validation errors:\n${v.map((e) => `- ${e.error}: ${e.message}${e.line ? ` (line ${e.line})` : ""}`).join("\n")}` : "";
+    if (action === "list") {
+      const r = await apiGet(deps, base);
+      if (!r.ok) return apiError(r, "Listing the flows");
+      const list = ((r.data as { flows?: Array<Record<string, any>> }).flows ?? []);
+      return ok(list.length ? list.map((f) => `${f.id}: ${f.name} — ${f.status} [${(f.categories ?? []).join(", ")}]${f.validationErrors?.length ? ` (${f.validationErrors.length} errors)` : ""}`).join("\n") : "No flows yet.", { channel: p.name, flows: list });
+    }
+    if (action === "encryption") {
+      const r = await apiGet(deps, `${base}/encryption`);
+      if (!r.ok) return apiError(r, "Reading the encryption");
+      const e = r.data as Record<string, any>;
+      return ok(`Private key here: ${e.privateKeyStored ? "yes" : "no"}; public key at Meta: ${e.publicKeyAtMeta ? `yes${e.signatureStatus ? ` (${e.signatureStatus})` : ""}` : "no"}${e.endpointBase ? `; endpoints under ${e.endpointBase}` : ""}.`, { channel: p.name, encryption: e });
+    }
+    if (action !== "create" && action !== "setup_encryption" && !a.flowId) return fail("Say which flow (flowId): see action list.");
+    const one = `${base}/${enc(a.flowId ?? "")}`;
+    if (action === "get") {
+      const r = await apiGet(deps, one);
+      if (!r.ok) return apiError(r, "Reading the flow");
+      const f = r.data as Record<string, any>;
+      return ok(`${f.id}: ${f.name} — ${f.status} [${(f.categories ?? []).join(", ")}]${f.endpointUri ? `\nData endpoint: ${f.endpointUri}` : ""}${f.preview?.url ? `\nPreview: ${f.preview.url}` : ""}${errs(f.validationErrors)}${f.flowJson ? `\nFlow JSON:\n${f.flowJson}` : ""}`, { channel: p.name, flow: f });
+    }
+    if (action === "create" && (!a.name?.trim() || !a.categories?.length)) return fail("A new flow needs a name and categories.");
+    if (action === "set_json" && !a.flowJson) return fail("Pass the Flow JSON (flowJson).");
+    if (a.confirm !== true) return fail(`Tell the person what you will ${action.replace("_", " ")} at Meta, then call again with confirm: true.`);
+    const r = action === "create" ? await apiSend(deps, "POST", base, { name: a.name, categories: a.categories, ...(a.flowJson ? { flowJson: a.flowJson } : {}), ...(a.publish ? { publish: true } : {}), ...(a.endpoint !== undefined ? { endpoint: a.endpoint } : {}) })
+      : action === "update" ? await apiSend(deps, "PATCH", one, { ...(a.name ? { name: a.name } : {}), ...(a.categories ? { categories: a.categories } : {}), ...(a.endpoint !== undefined ? { endpoint: a.endpoint } : {}) })
+        : action === "set_json" ? await apiSend(deps, "PUT", `${one}/json`, { flowJson: a.flowJson })
+          : action === "delete" ? await apiSend(deps, "DELETE", one)
+            : action === "setup_encryption" ? await apiSend(deps, "POST", `${base}/encryption`)
+              : await apiSend(deps, "POST", `${one}/${action}`);
+    if (!r.ok) return apiError(r, `${action} flow`);
+    const d = r.data as Record<string, any>;
+    if (action === "create") return ok(`Flow created: ${d.id}.${errs(d.validationErrors)}`, { channel: p.name, flow: d, validationErrors: d.validationErrors });
+    if (action === "set_json") return ok(d.validationErrors?.length ? `Uploaded.${errs(d.validationErrors)}` : "Uploaded: Meta found no errors.", { channel: p.name, validationErrors: d.validationErrors });
+    if (action === "setup_encryption") return ok("Encryption set up: a new key pair (private key in the vault, public key at Meta).", { channel: p.name, encryption: d });
+    if (action === "preview") return ok(d.preview?.url ? `New preview link: ${d.preview.url}` : "No preview link.", { channel: p.name, flow: d });
+    return ok(`Flow ${a.flowId}: ${action === "update" ? "updated" : `${action}d`}.`, { channel: p.name, ...(action === "update" ? { flow: d } : {}) });
+  });
+
   tool("whatsapp-business", "polpo_wabiz_block", {
     title: "Block or unblock WhatsApp Business contacts",
     description: "Block contacts (they can no longer write to the number; Meta allows it only for people who wrote in the last 24 hours) or unblock "

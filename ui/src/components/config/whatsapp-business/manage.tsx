@@ -5,15 +5,15 @@
  * (quality, tier, name review; register, PIN, verification code, subscribe the app; the webhook
  * override for a Meta app shared by several instances), analytics (plain tables), Meta's account
  * updates, the blocked contacts, what people see when they open the chat (ice breakers, / commands,
- * welcome message) and the QR codes / short links.
+ * welcome message), the QR codes / short links and the WhatsApp Flows (forms inside WhatsApp).
  */
 import { useMemo, useRef, useState } from "react";
-import { Ban, Copy, ExternalLink, ImageUp, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
+import { Ban, Copy, ExternalLink, ImageUp, KeyRound, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername,
+  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows,
   type WaBusinessAnalyticsKind, type WaBusinessAnalyticsQuery, type WaBusinessPhoneAction, type WaBusinessStatus, type WaBusinessTemplate,
-  type WaBusinessTemplateDefinition,
+  type WaBusinessTemplateDefinition, type WaBusinessFlow, type WaFlowCategory, type WaFlowValidationError,
 } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/switch";
+import { WA_FLOW_CATEGORIES, WA_FLOW_STARTER, flowJsonProblem, flowStatusTone } from "./wabiz-lib";
 import { WA_PROFILE_VERTICALS, analyticsRows, automationProblem, componentsProblem, fileToBase64, formatBytes, qualityTone, templateNeeds, templateStatusTone } from "./wabiz-lib";
 
 const TONE = {
@@ -673,6 +674,130 @@ export function WaQrCodesPanel({ channel }: { channel: string }) {
   );
 }
 
+// ── Flows ────────────────────────────────────────────────────────────
+
+function FlowErrors({ errors }: { errors: WaFlowValidationError[] }) {
+  if (!errors.length) return null;
+  return (
+    <ul className="space-y-0.5 rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-micro text-destructive" data-testid="wabiz-flow-errors">
+      {errors.map((e, i) => <li key={i}><span className="font-mono">{e.error}</span>: {e.message}{e.line ? ` (line ${e.line})` : ""}</li>)}
+    </ul>
+  );
+}
+
+function WaFlowEditor({ channel, flow, onClose }: { channel: string; flow: WaBusinessFlow; onClose: () => void }) {
+  const { get, setJson, update, publish, deprecate, refreshPreview } = useWaFlows(channel);
+  const [json, setJsonText] = useState<string | null>(null);
+  const [detail, setDetail] = useState<WaBusinessFlow | null>(null);
+  const [errors, setErrors] = useState<WaFlowValidationError[]>(flow.validationErrors);
+  const [confirmPublish, setConfirmPublish] = useState(false);
+  const { busy, run } = useRun();
+  const loaded = useRef(false);
+  if (!loaded.current) {
+    loaded.current = true;
+    void get(flow.id).then((f) => { setDetail(f); setJsonText(f.flowJson ? prettyJson(f.flowJson) : prettyJson(WA_FLOW_STARTER)); setErrors(f.validationErrors); }, (e: Error) => toast.error(e.message));
+  }
+  const f = detail ?? flow;
+  const draft = f.status === "DRAFT";
+  const problem = json ? flowJsonProblem(json) : undefined;
+  return (
+    <div className="space-y-2 rounded-md border border-border/40 p-2.5" data-testid="wabiz-flow-editor">
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1 truncate text-xs font-medium">{f.name}</p>
+        <Badge variant="outline" className={cn("font-normal", TONE[flowStatusTone(f.status)])}>{f.status.toLowerCase()}</Badge>
+        <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={onClose}>Close</Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-micro text-muted-foreground">
+        <span>{f.categories.join(", ").toLowerCase().replace(/_/g, " ")}</span>
+        {f.jsonVersion && <span>Flow JSON {f.jsonVersion}</span>}
+        <label className="ml-auto flex items-center gap-1.5">Data endpoint
+          <Switch checked={!!f.endpointUri} disabled={busy === "endpoint"} data-testid="wabiz-flow-endpoint"
+            onCheckedChange={(on) => void run("endpoint", async () => setDetail(await update(f.id, { endpoint: on })), on ? "Data endpoint on" : "Data endpoint off")} />
+        </label>
+      </div>
+      {f.preview?.url && (
+        <div className="flex items-center gap-1.5 text-micro">
+          <a href={f.preview.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-info hover:underline">Preview<ExternalLink className="h-3 w-3" /></a>
+          <Button size="sm" variant="ghost" className="h-6 px-1.5 text-micro" onClick={() => void run("preview", async () => { const p = await refreshPreview(f.id); if (p) setDetail({ ...f, preview: p }); }, "New preview link")}><RefreshCw className="h-3 w-3" /></Button>
+        </div>
+      )}
+      {json === null ? <p className="text-caption text-muted-foreground">Loading the Flow JSON…</p> : (
+        <Textarea className="min-h-64 font-mono text-micro" value={json} onChange={(e) => setJsonText(e.target.value)} readOnly={!draft} spellCheck={false} data-testid="wabiz-flow-json" />
+      )}
+      {problem && <p className="text-caption text-warning">{problem}</p>}
+      <FlowErrors errors={errors} />
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        {draft && <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!json || !!problem || busy === "save"} data-testid="wabiz-flow-save"
+          onClick={() => void run("save", async () => { const e = await setJson(f.id, json!); setErrors(e); if (e.length) throw new Error(`Meta found ${e.length} error${e.length === 1 ? "" : "s"}`); }, "Saved: Meta found no errors")}>Save</Button>}
+        {draft && <Button size="sm" className="h-7 text-xs" disabled={errors.length > 0 || busy === "publish"} data-testid="wabiz-flow-publish" onClick={() => setConfirmPublish(true)}>Publish</Button>}
+        {f.status === "PUBLISHED" && <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" disabled={busy === "deprecate"}
+          onClick={() => void run("deprecate", async () => { await deprecate(f.id); setDetail({ ...f, status: "DEPRECATED" }); }, "Flow deprecated")}>Deprecate</Button>}
+      </div>
+      <ConfirmDialog open={confirmPublish} onOpenChange={setConfirmPublish} title="Publish this flow?"
+        description="It can then be sent to people. Meta may not allow changing a published flow: changes go in a copy." confirmLabel="Publish"
+        onConfirm={() => { setConfirmPublish(false); void run("publish", async () => { await publish(f.id); setDetail({ ...f, status: "PUBLISHED" }); }, "Flow published"); }} />
+    </div>
+  );
+}
+
+const prettyJson = (v: string | object) => { try { return JSON.stringify(typeof v === "string" ? JSON.parse(v) : v, null, 2); } catch { return String(v); } };
+
+export function WaFlowsPanel({ channel }: { channel: string }) {
+  const { flows, encryption, isLoading, error, create, remove, setupEncryption } = useWaFlows(channel);
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState<WaFlowCategory>("LEAD_GENERATION");
+  const [open, setOpen] = useState<WaBusinessFlow | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [confirmKeys, setConfirmKeys] = useState(false);
+  const [createErrors, setCreateErrors] = useState<WaFlowValidationError[]>([]);
+  const { busy, run } = useRun();
+  if (open) return <WaFlowEditor channel={channel} flow={open} onClose={() => setOpen(null)} />;
+  return (
+    <div className="space-y-2" data-testid="wabiz-flows">
+      <p className="text-caption text-muted-foreground">Forms people fill in inside WhatsApp (bookings, sign-ups, surveys). Send a published flow from the chat or an agent; the answers arrive in the conversation.</p>
+      <div className="flex items-center gap-1.5">
+        <Input className="h-8 text-xs" maxLength={200} placeholder="Prenotazione tavolo" value={name} onChange={(e) => setName(e.target.value)} data-testid="wabiz-flow-name" />
+        <Select value={category} onValueChange={(v) => setCategory(v as WaFlowCategory)}>
+          <SelectTrigger className="h-8 w-44 shrink-0 text-xs"><SelectValue /></SelectTrigger>
+          <SelectContent>{WA_FLOW_CATEGORIES.map((c) => <SelectItem key={c} value={c} className="text-xs">{c.toLowerCase().replace(/_/g, " ")}</SelectItem>)}</SelectContent>
+        </Select>
+        <Button size="sm" variant="outline" className="h-8 shrink-0 gap-1 text-xs" disabled={!name.trim() || busy === "create"} data-testid="wabiz-flow-create"
+          onClick={() => void run("create", async () => {
+            const r = await create({ name: name.trim(), categories: [category], flowJson: JSON.stringify(WA_FLOW_STARTER) });
+            setCreateErrors(r.validationErrors);
+            setName("");
+          }, "Flow created (a draft)")}>
+          {busy === "create" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} New
+        </Button>
+      </div>
+      <FlowErrors errors={createErrors} />
+      {error && <p className="text-caption text-destructive">{error.message}</p>}
+      {isLoading && !flows.length && <p className="text-caption text-muted-foreground">Loading…</p>}
+      {!isLoading && !error && !flows.length && <p className="text-caption text-muted-foreground">No flows yet.</p>}
+      {flows.map((f) => (
+        <div key={f.id} className="flex items-center gap-2 rounded-md border border-border/40 px-2.5 py-1.5 text-caption" data-testid={`wabiz-flow-${f.id}`}>
+          <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => setOpen(f)}>{f.name}</button>
+          {f.validationErrors.length > 0 && <span className="text-micro text-destructive">{f.validationErrors.length} errors</span>}
+          <Badge variant="outline" className={cn("font-normal", TONE[flowStatusTone(f.status)])}>{f.status.toLowerCase()}</Badge>
+          {f.status === "DRAFT" && <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive" onClick={() => setDeleting(f.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
+        </div>
+      ))}
+      <div className="flex items-center gap-2 rounded-md border border-border/40 px-2.5 py-1.5 text-micro text-muted-foreground" data-testid="wabiz-flow-encryption">
+        <KeyRound className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 flex-1">Data endpoint encryption: {encryption?.privateKeyStored && encryption.publicKeyAtMeta ? `set up${encryption.signatureStatus ? ` (${encryption.signatureStatus.toLowerCase()})` : ""}` : "not set up (needed only for flows with a data endpoint)"}</span>
+        <Button size="sm" variant="ghost" className="h-6 px-1.5 text-micro" disabled={busy === "keys"} onClick={() => setConfirmKeys(true)} data-testid="wabiz-flow-setup-keys">
+          {encryption?.privateKeyStored ? "New keys" : "Set up"}
+        </Button>
+      </div>
+      <ConfirmDialog open={!!deleting} onOpenChange={(o) => { if (!o) setDeleting(null); }} title="Delete this draft flow?" description="This cannot be undone." confirmLabel="Delete" destructive
+        onConfirm={() => { const id = deleting!; setDeleting(null); void run(id, () => remove(id), "Flow deleted"); }} />
+      <ConfirmDialog open={confirmKeys} onOpenChange={setConfirmKeys} title="Set up new encryption keys?"
+        description="A new key pair: the private key stays in the vault, the public key replaces the number's previous one at Meta." confirmLabel="Set up"
+        onConfirm={() => { setConfirmKeys(false); void run("keys", () => setupEncryption(), "Encryption set up"); }} />
+    </div>
+  );
+}
+
 /** Every management panel of a number, as tabs (in the channel's sheet). */
 export function WaBusinessManage({ channel }: { channel: string }) {
   const { status } = useWaBusinessStatus(channel);
@@ -683,6 +808,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
         <TabsTrigger value="profile" className="text-xs">Profile</TabsTrigger>
         <TabsTrigger value="automation" className="text-xs">Chat start</TabsTrigger>
         <TabsTrigger value="qr" className="text-xs">QR codes</TabsTrigger>
+        <TabsTrigger value="flows" className="text-xs">Flows</TabsTrigger>
         <TabsTrigger value="phone" className="text-xs">Phone number</TabsTrigger>
         <TabsTrigger value="analytics" className="text-xs">Analytics</TabsTrigger>
         <TabsTrigger value="account" className="text-xs">Account updates</TabsTrigger>
@@ -692,6 +818,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
       <TabsContent value="profile"><WaProfileEditor channel={channel} canUploadPhoto={!!status?.capabilities?.profilePhoto} /></TabsContent>
       <TabsContent value="automation"><WaAutomationEditor channel={channel} /></TabsContent>
       <TabsContent value="qr"><WaQrCodesPanel channel={channel} /></TabsContent>
+      <TabsContent value="flows"><WaFlowsPanel channel={channel} /></TabsContent>
       <TabsContent value="phone" className="space-y-3"><WaUsernamePanel channel={channel} />{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
       <TabsContent value="analytics"><WaAnalyticsPanel channel={channel} /></TabsContent>
       <TabsContent value="account"><WaAccountEventsList channel={channel} /></TabsContent>

@@ -4612,6 +4612,41 @@ export interface WaBusinessProfile {
   vertical?: string;
 }
 
+export type WaFlowCategory = "SIGN_UP" | "SIGN_IN" | "APPOINTMENT_BOOKING" | "LEAD_GENERATION" | "CONTACT_US" | "CUSTOMER_SUPPORT" | "SURVEY" | "OTHER";
+
+export interface WaFlowValidationError {
+  error: string;
+  message: string;
+  line?: number;
+  column?: number;
+  pointers?: string[];
+}
+
+/** A WhatsApp Flow: a multi-screen form people fill in inside WhatsApp. */
+export interface WaBusinessFlow {
+  id: string;
+  name: string;
+  status: "DRAFT" | "PUBLISHED" | "DEPRECATED" | "BLOCKED" | "THROTTLED" | string;
+  categories: string[];
+  validationErrors: WaFlowValidationError[];
+  jsonVersion?: string;
+  dataApiVersion?: string;
+  /** Where Meta sends the flow's data requests. */
+  endpointUri?: string;
+  preview?: { url: string; expiresAt?: string };
+  health?: string;
+  /** get only: the Flow JSON. */
+  flowJson?: string;
+}
+
+/** The flows' data endpoint encryption. */
+export interface WaBusinessFlowEncryption {
+  privateKeyStored: boolean;
+  publicKeyAtMeta: boolean;
+  signatureStatus?: string;
+  endpointBase?: string;
+}
+
 /** The number's WhatsApp username: approved (live) or reserved. */
 export interface WaBusinessUsername {
   username?: string;

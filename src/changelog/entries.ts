@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-wabiz-flows",
+    date: "2026-12-15",
+    kind: "new",
+    title: "WhatsApp: moduli dentro la chat (Flows)",
+    summary: "Crei e pubblichi da Polpo i moduli che le persone compilano dentro WhatsApp: prenotazioni, iscrizioni, sondaggi. Le risposte arrivano nella conversazione.",
+    body: [
+      "- Nuova scheda «Flows» nel canale WhatsApp Business: crei un modulo partendo da un modello pronto, modifichi le schermate e vedi subito gli errori segnalati da Meta.",
+      "- Anteprima, pubblicazione e ritiro di un modulo con un tocco.",
+      "- I moduli possono chiedere dati mentre vengono compilati (per esempio gli orari liberi): Polpo risponde in modo cifrato, oppure inoltra la richiesta al tuo sistema.",
+      "- Disponibile anche per gli agenti, da MCP e dalle API.",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-15-wabiz-usernames",
     date: "2026-12-15",
     kind: "new",
