@@ -19,6 +19,7 @@ import { WaBusinessContacts, WaBusinessLive, WaBusinessManage } from "@/componen
 import { SlackConnection } from "./slack-connection";
 import { ApnsSection } from "./apns-section";
 import { TelegramComposer } from "./telegram-composer";
+import { TelegramEvents } from "./telegram-events";
 import { cn } from "@/lib/utils";
 import {
   CHANNEL_NAME_RE, CHANNEL_STATE_LABEL, channelEntry, channelState, channelSupportsInbound, defaultChannelConfig, nextChannelName,
@@ -249,6 +250,12 @@ function SheetBody({ target, channels, live, onOpenChange, onSave, onCreated, on
         {saved?.type === "telegram" && (
           <SheetSection title="Send a message" icon={Send} testId="section-telegram-send">
             <TelegramComposer />
+          </SheetSection>
+        )}
+
+        {saved?.type === "telegram" && savedName && (
+          <SheetSection title="Received" icon={Activity} testId="section-telegram-events">
+            <TelegramEvents channel={savedName} />
           </SheetSection>
         )}
 

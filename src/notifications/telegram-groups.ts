@@ -1,3 +1,4 @@
+import { describeTelegramRich } from "./telegram-inbound.js";
 /**
  * Telegram groups: which messages are meant for the bot, and what the gateway needs to know
  * about the group. Pure helpers, shared by the poller and its tests.
@@ -106,6 +107,5 @@ export function mediaLabel(message: TelegramMessage): string | undefined {
   if (message.video || message.video_note) return "[video]";
   if (message.audio) return "[audio]";
   if (message.document) return `[file: ${message.document.file_name ?? "file"}]`;
-  if (message.sticker) return `[sticker${message.sticker.emoji ? ` ${message.sticker.emoji}` : ""}]`;
-  return undefined;
+  return describeTelegramRich(message)?.text;
 }

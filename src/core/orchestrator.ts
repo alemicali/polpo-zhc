@@ -1,3 +1,4 @@
+import { TelegramEventLog } from "../notifications/telegram-inbound.js";
 import { isTerminalTaskStatus } from "@polpo-ai/core/state-machine";
 import { nanoid } from "nanoid";
 import { resolve, join, dirname, basename } from "node:path";
@@ -302,6 +303,13 @@ export class Orchestrator extends TypedEmitter {
   private dedicatedTelegramBots = new Map<string, { agent: string; botToken: string; poller: TelegramCallbackPoller; gateway: ChannelGateway }>();
   /** Running Telegram pollers by channel name, for replies routed from other channels. */
   private telegramPollersByChannel = new Map<string, TelegramCallbackPoller>();
+  /** The latest structured Telegram events per channel (in memory). */
+  private readonly telegramEvents = new TelegramEventLog();
+
+  /** Telegram events: places, contacts, polls, dice, stickers, edits, reactions, votes (newest first). */
+  getTelegramEvents(opts: { channel?: string; kind?: string; chatId?: string; limit?: number } = {}) {
+    return this.telegramEvents.list(opts);
+  }
   /** Inbound webhook channels (HTTP clients such as iOS Shortcuts) by channel name. */
   private webhookGateways = new Map<string, { gateway: ChannelGateway; adapter: WebhookGatewayAdapter }>();
   private whatsappBridge?: WhatsAppBridge;
@@ -3589,6 +3597,11 @@ export class Orchestrator extends TypedEmitter {
       const isPrimary = key === primaryKey;
       const poller = new TelegramCallbackPoller(botToken, telegramChannel.getChatId());
       if (resolver) poller.setResolver(resolver);
+      // places, contacts, polls, dice, stickers, edits, reactions, votes: the log and channel:telegram-event
+      poller.setEventSink((e) => {
+        this.telegramEvents.add(key, e);
+        this.emit("channel:telegram-event", { channel: key, ...e });
+      });
 
       const channelConfig = channels[key];
       if (channelConfig?.gateway?.enableInbound) {

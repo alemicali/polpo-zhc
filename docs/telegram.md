@@ -33,6 +33,35 @@ Surfaces:
   In a Telegram chat they write to that chat by default, or to another chat by name. An agent with
   an `allowedTools` list gets only the ones it names (`telegram_*` for all).
 
+## What people send, and what happens to messages
+
+Besides text, photos, voice notes and files, the agent reads:
+
+| What | The line the agent reads |
+|---|---|
+| A location / live location | `[location: 45.46420, 9.19000 https://maps.google.com/?q=…]` |
+| A place (venue) | `[place: Bar Roma, Via Roma 1 (…) https://maps…]` |
+| A contact card | `[contact card: Mario Rossi, +39 333 …]` |
+| A poll or quiz | `[poll: Pizza o sushi? — Pizza / Sushi]` |
+| A dice | `[threw 🎲: 4]` |
+| A sticker | `[sticker 😀]` |
+
+Edits, reactions and votes in polls the bot sent are not answered. In a private chat they come
+with the person's next message, first: `[Since the last message: Ada edited a message to: «…»;
+Ada reacted 👍 to a message]`. In a group they are context for the next turn, like unaddressed
+messages. A live location moving only updates the event log. Telegram sends reactions to bots in
+private chats and in groups where the bot is an admin; votes only for non-anonymous polls.
+
+Each one is also an event, `channel:telegram-event` (`kind`: `location`, `live_location`, `venue`,
+`contact`, `poll`, `dice`, `sticker`, `edited`, `reaction`, `poll_answer`; `chatId`, `threadId`,
+`messageId`, `from`, `text`, `data`), which notification rules can act on, and is kept (the latest
+200 per channel, in memory):
+
+- **REST** `GET /telegram/events?channel=&kind=&chat=&limit=`.
+- **MCP** `polpo_telegram_events`, `telegram_events` in Polpo's chat.
+- **SDK** `client.getTelegramEvents()`; React `useTelegram({ channel }).events`, live.
+- **Dashboard**: the Telegram channel's sheet, **Received**.
+
 ## Endpoint turns
 
 When an agent endpoint answers a Telegram chat, the telegram tools in its endpoint's tools can only

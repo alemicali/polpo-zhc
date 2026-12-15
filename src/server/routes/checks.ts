@@ -165,7 +165,11 @@ export interface TelegramRoutesDeps {
   resolveChatTarget?: (to: string, opts?: { agent?: string; topic?: number }) => Promise<ConversationCheckTarget>;
   sendToChat?: (target: ConversationCheckTarget, text: string, agent?: string, files?: string[]) => Promise<string>;
   sendRichToChat?: (target: ConversationCheckTarget, message: TelegramOutbound, agent?: string) => Promise<{ bot: string; ids: number[] }>;
+  /** Places, contacts, polls, dice, stickers, edits, reactions, votes (newest first). */
+  telegramEvents?: (opts: { channel?: string; kind?: string; chatId?: string; limit?: number }) => unknown[];
 }
+
+const EVENT_KINDS = ["location", "live_location", "venue", "contact", "poll", "dice", "sticker", "edited", "reaction", "poll_answer"];
 
 const SendSchema = z.object({
   to: z.string().min(1).max(300),
@@ -185,6 +189,19 @@ export function telegramRoutes(getDeps: () => TelegramRoutesDeps): OpenAPIHono {
     const d = getDeps();
     const bots = (d.chatBots?.() ?? []).map((b) => ({ key: b.key, ...(b.agent ? { agent: b.agent } : {}) }));
     return c.json({ ok: true, data: { bots, chats: bots.length && d.listChats ? await d.listChats() : [] } });
+  });
+
+  app.get("/events", (c) => {
+    const kind = c.req.query("kind");
+    if (kind && !EVENT_KINDS.includes(kind)) return fail(c, 400, `kind: ${EVENT_KINDS.join(", ")}`);
+    const limit = Number(c.req.query("limit") ?? 50);
+    const events = getDeps().telegramEvents?.({
+      ...(c.req.query("channel") ? { channel: c.req.query("channel")! } : {}),
+      ...(kind ? { kind } : {}),
+      ...(c.req.query("chat") ? { chatId: c.req.query("chat")! } : {}),
+      limit: Number.isFinite(limit) ? Math.max(1, Math.min(200, limit)) : 50,
+    }) ?? [];
+    return c.json({ ok: true, data: { events } });
   });
 
   app.post("/send", async (c) => {

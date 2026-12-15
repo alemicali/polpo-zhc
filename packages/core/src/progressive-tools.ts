@@ -137,7 +137,7 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
   },
   {
     id: "channels", label: "Channels end to end: Telegram, WhatsApp, Slack, email… setup (secrets via setup link), test, routes, who may write (DM policy, allowFrom), Telegram verify and rich sends (media, album, place, contact, poll, link buttons, dice), the voices of agents' voice replies, invites, pairing, peers, allowlist, presence and linked identities, Slack connection status, mobile push (native iOS app through APNs: status, devices, Live Activities, test push), notification history and counts, WhatsApp QR sign-in",
-    prefixes: ["channel_"], names: ["channels_list", "telegram_send", "voices_list"],
+    prefixes: ["channel_"], names: ["channels_list", "telegram_send", "telegram_events", "voices_list"],
   },
   {
     id: "appearance", label: "Appearance and branding: product name, tagline, logos (light, dark, frame), theme, palette, design tokens, fonts; agent avatars",

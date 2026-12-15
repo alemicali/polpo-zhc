@@ -687,6 +687,22 @@ export interface PolpoEventMap {
     messageId?: string;
     data: Record<string, unknown>;
   };
+  /**
+   * Telegram, beyond text: a place, a live location (and its moves: data.update), a contact card,
+   * a poll, a dice, a sticker; an edited message, a reaction, a vote in a poll the bot sent.
+   * `text` is the line the agent reads; `data` the structured content.
+   */
+  "channel:telegram-event": {
+    channel: string;
+    kind: "location" | "live_location" | "venue" | "contact" | "poll" | "dice" | "sticker" | "edited" | "reaction" | "poll_answer";
+    chatId: string;
+    threadId?: number;
+    messageId?: number;
+    from?: { id: string; name?: string };
+    text: string;
+    data: Record<string, unknown>;
+    at: string;
+  };
   /** A WhatsApp Business webhook delivery was recorded in the channel's event log, or its processing finished. */
   "channel:webhook": {
     channel: string;

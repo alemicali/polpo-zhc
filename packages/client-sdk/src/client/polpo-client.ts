@@ -7,7 +7,7 @@ import type {
   ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
-import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, TelegramChats, TelegramSendRequest, TelegramSendResult } from "./types.js";
+import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, TelegramChats, TelegramEvent, TelegramSendRequest, TelegramSendResult } from "./types.js";
 import { PolpoApiError } from "./errors.js";
 import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
 import type {
@@ -2294,6 +2294,12 @@ export class PolpoClient {
   /** The Telegram bots and the groups, topics and people they can write to. */
   getTelegramChats(): Promise<TelegramChats> {
     return this.get("/telegram/chats");
+  }
+
+  /** Places, contacts, polls, dice, stickers, edits, reactions, votes received on Telegram (newest first). */
+  async getTelegramEvents(opts: { channel?: string; kind?: TelegramEvent["kind"]; chat?: string; limit?: number } = {}): Promise<TelegramEvent[]> {
+    const q = new URLSearchParams(Object.entries(opts).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)])).toString();
+    return (await this.get<{ events: TelegramEvent[] }>(`/telegram/events${q ? `?${q}` : ""}`)).events;
   }
 
   /** Send on Telegram: text and files, or one rich message (media, album, place, contact, poll, link buttons, dice). */

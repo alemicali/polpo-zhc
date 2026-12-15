@@ -165,7 +165,7 @@ export {
   isTaskNotReached,
   countTaskOutcomes,
 } from "@polpo-ai/sdk";
-export type { SpeechProvider, SpeechVoice, SpeechVoices, SpeechVoicePreview, TelegramOutbound, TelegramChats, TelegramSendRequest, TelegramSendResult } from "@polpo-ai/sdk";
+export type { SpeechProvider, SpeechVoice, SpeechVoices, SpeechVoicePreview, TelegramOutbound, TelegramChats, TelegramSendRequest, TelegramSendResult, TelegramEvent } from "@polpo-ai/sdk";
 
 // Re-export all types from client SDK
 export type {

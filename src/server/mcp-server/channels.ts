@@ -185,6 +185,27 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
   });
 
   const tgFile = { file: z.string().min(1).optional().describe("A file of the agents' workspace"), url: z.string().url().optional().describe("Or an https URL Telegram downloads") };
+  tool("channels", "polpo_telegram_events", {
+    title: "Telegram events",
+    description: "What people sent on Telegram besides text and files, and what happened to messages, newest first: places and live locations (with their moves), contact cards, "
+      + "polls, dice, stickers, edited messages, reactions (in private chats, and in groups where the bot is admin), votes in polls the bot sent. Each has the line the agent read and the structured data. "
+      + "The same arrive live as channel:telegram-event (notification rules can act on them).",
+    inputSchema: {
+      channel: z.string().optional().describe("The Telegram channel (default: all)"),
+      kind: z.enum(["location", "live_location", "venue", "contact", "poll", "dice", "sticker", "edited", "reaction", "poll_answer"]).optional().describe("Only this kind"),
+      chat: z.string().optional().describe("Only this chat id"),
+      limit: z.number().int().min(1).max(200).optional().describe("How many (default 50)"),
+    },
+    outputSchema: { events: z.array(looseObject) },
+    annotations: READ,
+  }, async ({ channel, kind, chat, limit }) => {
+    const r = await apiGet(deps, `/telegram/events${qs({ channel, kind, chat, limit })}`);
+    if (!r.ok) return apiError(r, "Reading the Telegram events");
+    const events = (r.data as { events: Array<{ channel: string; kind: string; chatId: string; from?: { name?: string; id: string }; text: string; at: string }> }).events;
+    const lines = events.map((e) => `- ${e.at.slice(0, 16).replace("T", " ")} ${e.channel} chat ${e.chatId}${e.from ? ` ${e.from.name ?? e.from.id}` : ""}: ${e.text}`);
+    return ok(events.length ? `${events.length} events:\n${lines.join("\n")}` : "No Telegram events yet.", { events });
+  });
+
   tool("channels", "polpo_telegram_send", {
     title: "Send a rich Telegram message",
     description: "Send a rich message on Telegram to a group, topic or person (name or id from polpo_channels_list), as Polpo or an agent's bot: "
