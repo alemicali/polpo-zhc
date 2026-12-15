@@ -1558,6 +1558,7 @@ export class Orchestrator extends TypedEmitter {
       this.notificationRouter.setStore(notifStore);
       this.notificationRouter.setPushHintsResolver((event, data) => this.pushHints(event, data));
       this.notificationRouter.setApnsSettingsResolver(() => this.config?.settings?.apns);
+      this.notificationRouter.setNameResolver((data) => this.notificationNames(data));
       this.notificationRouter.start();
 
       // Set scope resolver so the router can resolve task/mission-level notification rules
@@ -2364,6 +2365,30 @@ export class Orchestrator extends TypedEmitter {
   async getApprovalRequest(id: string): Promise<ApprovalRequest | undefined> {
     return this.engine.getApprovalRequest(id);
   }
+  /**
+   * The names behind an event's ids, for the default notification texts: the task's title and agent
+   * (taskId, task.id, an SLA's task, an approval request's task) and the mission's name (missionId,
+   * an SLA's mission, the task's mission or group).
+   */
+  async notificationNames(data: unknown): Promise<{ taskTitle?: string; agentName?: string; missionName?: string } | undefined> {
+    if (!data || typeof data !== "object") return undefined;
+    const d = data as Record<string, unknown>;
+    const id = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+    let taskId = id(d.taskId) ?? id((d.task as Record<string, unknown> | undefined)?.id) ?? (d.entityType === "task" ? id(d.entityId) : undefined);
+    let missionId = id(d.missionId) ?? (d.entityType === "mission" ? id(d.entityId) : undefined);
+    // approval events that carry only the request: its task / mission
+    if (!taskId && !missionId && id(d.requestId)) {
+      const request = await this.getApprovalRequest(id(d.requestId)!).catch(() => undefined);
+      taskId = request?.taskId;
+      missionId = request?.missionId;
+    }
+    const task = taskId ? await this.registry.getTask(taskId) : undefined;
+    missionId ??= task?.missionId;
+    const mission = missionId ? await this.registry.getMission?.(missionId) : undefined;
+    const names = { taskTitle: task?.title, agentName: task?.assignTo, missionName: mission?.name ?? task?.group };
+    return names.taskTitle || names.agentName || names.missionName ? names : undefined;
+  }
+
   /**
    * What a native push needs besides its text: the app-icon badge (pending approvals plus decision
    * nodes waiting for a person) and, for an approval that asks to pick an option, its options.
@@ -3482,6 +3507,7 @@ export class Orchestrator extends TypedEmitter {
       this.notificationRouter.setStore(notifStore);
       this.notificationRouter.setPushHintsResolver((event, data) => this.pushHints(event, data));
       this.notificationRouter.setApnsSettingsResolver(() => this.config?.settings?.apns);
+      this.notificationRouter.setNameResolver((data) => this.notificationNames(data));
       this.notificationRouter.start();
 
       // Restore scope resolver

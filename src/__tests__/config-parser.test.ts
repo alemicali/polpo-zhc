@@ -282,6 +282,25 @@ describe("parseConfig (.polpo/polpo.json)", () => {
   });
 });
 
+describe("settings.notifications.language", () => {
+  beforeEach(() => mkdirSync(TMP, { recursive: true }));
+  afterEach(() => rmSync(TMP, { recursive: true, force: true }));
+  const withLanguage = (language: unknown) => {
+    const cfg = minimalConfig();
+    return writeConfig({ ...cfg, settings: { ...cfg.settings, notifications: { channels: {}, rules: [], language } } });
+  };
+
+  it("keeps it or en, normalizing it-IT", async () => {
+    expect((await parseConfig(withLanguage("it"))).settings.notifications?.language).toBe("it");
+    expect((await parseConfig(withLanguage("it-IT"))).settings.notifications?.language).toBe("it");
+  });
+
+  it("drops anything else (English, the default), keeping channels and rules", async () => {
+    const parsed = await parseConfig(withLanguage("klingon"));
+    expect(parsed.settings.notifications).toEqual({ channels: {}, rules: [] });
+  });
+});
+
 describe("generatePolpoConfigDefault", () => {
   it("returns a valid config with project name", () => {
     const config = generatePolpoConfigDefault("my-project");

@@ -1455,6 +1455,45 @@ function ProvidersTab({ settings, providers, allProviderNames, providerAgentUsag
 
 // ── Main ──
 
+/** The language of the default notification texts (settings.notifications.language); rules with their own template keep it. */
+function NotificationLanguageRow({ language, onChange }: { language: "it" | "en"; onChange: (language: "it" | "en") => Promise<void> }) {
+  const [saving, setSaving] = useState(false);
+  return (
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/30 bg-muted/10 px-3 py-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <Globe className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <div className="min-w-0">
+          <p className="text-small font-medium">Notification language</p>
+          <p className="text-micro text-muted-foreground">Language of the default titles and texts. Rules with their own template keep it.</p>
+        </div>
+      </div>
+      <Select
+        value={language}
+        disabled={saving}
+        onValueChange={async (value) => {
+          setSaving(true);
+          try {
+            await onChange(value === "it" ? "it" : "en");
+            toast.success(value === "it" ? "Notifications in Italian" : "Notifications in English");
+          } catch (e) {
+            toast.error((e as Error).message);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <SelectTrigger className="h-8 w-32 shrink-0 text-sm" aria-label="Notification language">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="en">English</SelectItem>
+          <SelectItem value="it">Italiano</SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 export function ConfigPage() {
   const { config, isLoading, error, refetch, setOptimistic } = useConfig();
   const { agents } = useAgents();
@@ -1897,6 +1936,15 @@ export function ConfigPage() {
         {/* ═══ RULES ═══ */}
         {activeSection === "rules" && (
           <>
+            <NotificationLanguageRow
+              language={notifications?.language === "it" ? "it" : "en"}
+              onChange={async (language) => {
+                const result = await api("/config/settings", { method: "PATCH", body: JSON.stringify({ notifications: { language } }) });
+                if (!result.ok) throw new Error(result.error ?? "Failed to update settings");
+                if (result.data) setOptimistic(result.data);
+                else await refetch();
+              }}
+            />
             <div className="flex items-center justify-between mb-3">
               <p className="text-caption text-muted-foreground">
                 Trigger notifications when lifecycle events match. Persisted to <code className="font-mono text-primary">.polpo/polpo.json</code>.

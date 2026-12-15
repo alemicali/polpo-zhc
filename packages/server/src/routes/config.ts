@@ -499,6 +499,13 @@ export function configRoutes(getDeps: () => {
         else settings[key] = value;
       }
       if (appearance !== undefined) settings.appearance = appearance === null || isEmptyAppearance(appearance) ? undefined : appearance;
+      // the language of the default notification texts: channels and rules stay as they are
+      if (body.notifications?.language !== undefined) {
+        const notifications = settings.notifications ?? { channels: {}, rules: [] };
+        if (body.notifications.language === null) delete notifications.language;
+        else notifications.language = body.notifications.language;
+        settings.notifications = notifications;
+      }
       if (body.branding !== undefined) {
         // only the fields given change; an empty string restores the default
         const branding: Record<string, string | undefined> = { ...(settings.branding ?? {}) };

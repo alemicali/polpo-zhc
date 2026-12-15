@@ -50128,6 +50128,22 @@
                     ],
                     "additionalProperties": false
                   },
+                  "notifications": {
+                    "type": "object",
+                    "properties": {
+                      "language": {
+                        "type": "string",
+                        "nullable": true,
+                        "enum": [
+                          "it",
+                          "en",
+                          null
+                        ],
+                        "description": "Language of the default notification texts: it or en (default en); null restores the default"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "sla": {
                     "type": "object",
                     "nullable": true,

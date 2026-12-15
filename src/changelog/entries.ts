@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-readable-notifications",
+    date: "2026-12-15",
+    kind: "improved",
+    title: "Notifiche più chiare, anche in italiano",
+    summary: "Le notifiche dicono chi ha fatto cosa e com'è andata, con il nome dell'attività o della missione, e possono arrivare in italiano.",
+    body: "Al posto di messaggi come “Agent Finished: pa (exit: 0)” ora leggi “✅ pa ha finito «Controlla la stampante»”, e una missione finita dice il suo nome e quante attività sono riuscite o no. Ogni notifica ha un'emoji che fa capire subito l'esito: ✅ fatto, ❌ non riuscito, ❓ domanda, 🔔 da approvare, 💸 budget. Niente più codici o sigle tecniche.\n\nLa lingua la scegli in **Settings → Rules → Notification language**: Italiano o English. Vale per le notifiche sul telefono, Telegram, email e gli altri canali. Le regole con un testo scritto da te restano come sono.",
+  },
+  {
     id: "2026-12-15-pi-1-10",
     date: "2026-12-15",
     kind: "improved",

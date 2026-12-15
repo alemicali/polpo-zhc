@@ -517,6 +517,14 @@ export const UpdateSettingsSchema = z.object({
       notifyChannels: z.array(z.string().min(1)).optional(),
     }).strict()).min(1),
   }).strict().nullable().optional(),
+  /**
+   * Notifications: the language of the default titles and texts ("it" or "en"; null: back to
+   * English). Channels and rules have their own routes (/config/channels, /config/rules).
+   */
+  notifications: z.object({
+    language: z.enum(["it", "en"]).nullable().optional()
+      .openapi({ description: "Language of the default notification texts: it or en (default en); null restores the default" }),
+  }).strict().optional(),
   sla: z.object({
     warningThreshold: z.number().min(0).max(1).optional(),
     checkIntervalMs: z.number().int().min(1000).optional(),

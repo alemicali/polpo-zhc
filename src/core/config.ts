@@ -7,7 +7,7 @@ import { normalizeOrchestratorName, ORCHESTRATOR_NAME_MAX_LENGTH } from "./orche
 import { normalizeVaultRef } from "@polpo-ai/core/vault-ref";
 import { parseStoredProvider } from "@polpo-ai/core/provider-config";
 import { setArtifactLimits } from "@polpo-ai/core/artifacts";
-import { sanitizeAppearanceSettings, isEmptyAppearance, parseEgressProxies, parseComputers, parseTailscaleSettings, EGRESS_FAILURE_POLICIES, isEgressFailurePolicy, computerEgressProblem, isRemoteComputer, COMPUTER_ID_PATTERN, HOST_COMPUTER_ID, parseHarnessesSettings, parseAgentEngineSetting, connectorToolsProblems, normalizeConnectorTools, agentNotifyChannelsProblems, normalizeAgentNotifyChannels, normalizeDependencyResultsSettings, normalizeOutputsSettings, normalizeDecisionSettings, normalizeMediaSettings, normalizeBackupSettings, normalizeCostSettings, talksToProblem, normalizeTalksTo } from "@polpo-ai/core";
+import { sanitizeAppearanceSettings, isEmptyAppearance, parseEgressProxies, parseComputers, parseTailscaleSettings, EGRESS_FAILURE_POLICIES, isEgressFailurePolicy, computerEgressProblem, isRemoteComputer, COMPUTER_ID_PATTERN, HOST_COMPUTER_ID, parseHarnessesSettings, parseAgentEngineSetting, connectorToolsProblems, normalizeConnectorTools, agentNotifyChannelsProblems, normalizeAgentNotifyChannels, normalizeDependencyResultsSettings, normalizeOutputsSettings, normalizeDecisionSettings, normalizeMediaSettings, normalizeBackupSettings, normalizeCostSettings, talksToProblem, normalizeTalksTo, normalizeNotificationLanguage } from "@polpo-ai/core";
 
 const DEFAULT_SETTINGS: PolpoSettings = {
   maxRetries: 3,
@@ -496,7 +496,12 @@ function parseSettings(raw: any): PolpoSettings {
 
   // Extended settings: notifications, approval gates, escalation, SLA, scheduling, quality
   if (raw?.approvalGates) settings.approvalGates = raw.approvalGates;
-  if (raw?.notifications) settings.notifications = raw.notifications;
+  if (raw?.notifications) {
+    // the language of the default texts: "it" or "en" ("it-IT" → "it"); anything else falls back to English
+    const { language, ...notifications } = raw.notifications;
+    const lang = normalizeNotificationLanguage(language);
+    settings.notifications = lang ? { ...notifications, language: lang } : notifications;
+  }
   if (raw?.escalationPolicy) settings.escalationPolicy = raw.escalationPolicy;
   if (raw?.sla) settings.sla = raw.sla;
   if (raw?.enableScheduler != null) settings.enableScheduler = raw.enableScheduler;
