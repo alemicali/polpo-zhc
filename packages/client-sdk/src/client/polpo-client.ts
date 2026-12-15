@@ -238,6 +238,10 @@ import type {
   WaBusinessAutomation,
   WaBusinessQrCode,
   WaBusinessUsername,
+  WaBusinessFlow,
+  WaBusinessFlowEncryption,
+  WaFlowCategory,
+  WaFlowValidationError,
   WaBusinessBlockResult,
   WaBusinessAnalyticsQuery,
   WaBusinessPhoneAction,
@@ -2219,6 +2223,55 @@ export class PolpoClient {
   /** Replace the ice breakers and commands (and set the welcome message). */
   updateWaBusinessAutomation(channel: string, automation: WaBusinessAutomation): Promise<WaBusinessAutomation> {
     return this.put(`/whatsapp-business/${encodeURIComponent(channel)}/automation`, automation);
+  }
+
+  async listWaBusinessFlows(channel: string): Promise<WaBusinessFlow[]> {
+    return (await this.get<{ flows: WaBusinessFlow[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/flows`)).flows;
+  }
+
+  /** A flow with its preview link and Flow JSON. */
+  getWaBusinessFlow(channel: string, flowId: string): Promise<WaBusinessFlow> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/flows/${encodeURIComponent(flowId)}`);
+  }
+
+  /** A new flow (draft unless publish); endpoint: this instance answers its data requests. */
+  createWaBusinessFlow(channel: string, o: { name: string; categories: WaFlowCategory[]; flowJson?: string; publish?: boolean; cloneFlowId?: string; endpoint?: boolean }): Promise<{ id: string; validationErrors: WaFlowValidationError[] }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/flows`, o);
+  }
+
+  updateWaBusinessFlow(channel: string, flowId: string, o: { name?: string; categories?: WaFlowCategory[]; endpoint?: boolean }): Promise<WaBusinessFlow> {
+    return this.patch(`/whatsapp-business/${encodeURIComponent(channel)}/flows/${encodeURIComponent(flowId)}`, o);
+  }
+
+  /** Upload the Flow JSON; Meta's validation errors (empty: valid). */
+  async setWaBusinessFlowJson(channel: string, flowId: string, flowJson: string): Promise<WaFlowValidationError[]> {
+    return (await this.put<{ validationErrors: WaFlowValidationError[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/flows/${encodeURIComponent(flowId)}/json`, { flowJson })).validationErrors;
+  }
+
+  publishWaBusinessFlow(channel: string, flowId: string): Promise<{ published: true }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/flows/${encodeURIComponent(flowId)}/publish`, {});
+  }
+
+  deprecateWaBusinessFlow(channel: string, flowId: string): Promise<{ deprecated: true }> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/flows/${encodeURIComponent(flowId)}/deprecate`, {});
+  }
+
+  /** A new preview link (the old one stops working). */
+  async refreshWaBusinessFlowPreview(channel: string, flowId: string): Promise<{ url: string; expiresAt?: string } | undefined> {
+    return (await this.post<{ preview?: { url: string; expiresAt?: string } }>(`/whatsapp-business/${encodeURIComponent(channel)}/flows/${encodeURIComponent(flowId)}/preview`, {})).preview;
+  }
+
+  deleteWaBusinessFlow(channel: string, flowId: string): Promise<{ deleted: true }> {
+    return this.del(`/whatsapp-business/${encodeURIComponent(channel)}/flows/${encodeURIComponent(flowId)}`);
+  }
+
+  getWaBusinessFlowEncryption(channel: string): Promise<WaBusinessFlowEncryption> {
+    return this.get(`/whatsapp-business/${encodeURIComponent(channel)}/flows/encryption`);
+  }
+
+  /** A new key pair for the flows' data endpoint (private key in the vault, public key at Meta). */
+  setupWaBusinessFlowEncryption(channel: string): Promise<WaBusinessFlowEncryption> {
+    return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/flows/encryption`, {});
   }
 
   /** The number's WhatsApp username (and its status). */

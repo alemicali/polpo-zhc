@@ -371,3 +371,41 @@ export function analyticsRows(data: unknown): Array<Record<string, unknown>> {
 
 /** Reactions offered on a message. */
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+// ── Flows ────────────────────────────────────────────────────────────
+
+export const WA_FLOW_CATEGORIES = ["LEAD_GENERATION", "APPOINTMENT_BOOKING", "CONTACT_US", "CUSTOMER_SUPPORT", "SURVEY", "SIGN_UP", "SIGN_IN", "OTHER"] as const;
+
+/** A one-screen contact form: a starting point for a new flow. */
+export const WA_FLOW_STARTER = {
+  version: "7.3",
+  screens: [{
+    id: "CONTACT",
+    title: "Contact us",
+    terminal: true,
+    layout: {
+      type: "SingleColumnLayout",
+      children: [
+        { type: "TextSubheading", text: "Leave your details and we'll get back to you." },
+        { type: "TextInput", name: "name", label: "Name", "input-type": "text", required: true },
+        { type: "TextArea", name: "message", label: "Message", required: false },
+        { type: "Footer", label: "Send", "on-click-action": { name: "complete", payload: { name: "${form.name}", message: "${form.message}" } } },
+      ],
+    },
+  }],
+};
+
+/** What is plainly wrong with a Flow JSON (Meta's validation says the rest). */
+export function flowJsonProblem(json: string): string | undefined {
+  let f: any;
+  try { f = JSON.parse(json); } catch (e) { return `Not JSON: ${(e as Error).message}`; }
+  if (!f || typeof f !== "object" || Array.isArray(f)) return "The Flow JSON is an object";
+  if (typeof f.version !== "string" || !/^\d+\.\d+$/.test(f.version)) return 'version: like "7.3"';
+  if (!Array.isArray(f.screens) || !f.screens.length) return "screens: at least one";
+  if (!f.screens.some((s: any) => s?.terminal === true)) return "At least one screen must be terminal";
+  return undefined;
+}
+
+export function flowStatusTone(status: string): "success" | "warning" | "destructive" | "muted" {
+  return status === "PUBLISHED" ? "success" : status === "BLOCKED" || status === "THROTTLED" ? "destructive" : status === "DEPRECATED" ? "warning" : "muted";
+}

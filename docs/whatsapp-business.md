@@ -115,7 +115,7 @@ waits for them.
    `polpo_wabiz_template_manage`): utility for transactional updates. They go to Meta's review;
    the result comes back by webhook (`message_template_status_update`) and the list is synced again.
 9. **Catalog, flows, payments (optional).** Connect a Commerce catalog to the account
-   (`business.catalogId`); publish flows in WhatsApp Manager → Flows; payments only in India and
+   (`business.catalogId`); build and publish flows from the "Flows" tab (or WhatsApp Manager); payments only in India and
    Brazil (`business.payments`).
 10. **Live mode.** Switch the app from Development to Live (it needs a privacy policy URL).
 
@@ -208,6 +208,36 @@ e.g. `IT.4417299310045218`) and `profile.username`. Polpo keeps one conversation
   `reserved`; at most 2 changes in 14 days): read with Meta's suggestions, set (optionally moving
   it from another number), delete (`/:name/username`, MCP `polpo_wabiz_username`, the "Phone
   number" tab). `business_username_updates` webhooks go to the account log.
+
+### WhatsApp Flows: building them and their data endpoint
+
+Flows are multi-screen forms people fill in inside WhatsApp. From the "Flows" tab (or REST
+`/:name/flows`, MCP `polpo_wabiz_flows`, the SDK, `wabiz_flows` in Polpo's chat): list them, create one
+(a starter contact form, or your Flow JSON — version 7.3 recommended — with its categories), edit
+its Flow JSON (Meta's validation errors come back with their line), open the preview link,
+publish (Meta may not allow editing a published flow: work on a copy), deprecate, delete drafts.
+Send a published flow with `polpo_wabiz_send_flow` / the composer; the answers arrive as the
+flow's reply message (`nfm_reply`).
+
+**Data endpoint.** A flow can ask this instance for data while it is filled in (`endpoint: true`,
+or the "Data endpoint" switch): Meta posts to
+`/api/v1/channels/whatsapp-business/webhooks/{name}/flows/{flowId}` — the same public prefix as the
+webhook. Set up the encryption once ("Set up" in the tab, `POST /:name/flows/encryption`): a 2048-bit
+RSA key pair, the private key in the vault (`$channels`), the public key at Meta
+(`whatsapp_business_encryption`). Each request is checked (X-Hub-Signature-256 with the app secret;
+432 when it does not match), decrypted (RSA-OAEP SHA-256 + AES-GCM; 421 makes WhatsApp fetch the key
+again) and answered encrypted:
+
+- `ping` → active; Meta's error notifications → acknowledged and written to the account log.
+- With a handler (`business.flowEndpoints: { "<flowId>": "https://…" }`): the decrypted request
+  (`{ channel, flowId, action, screen, data, flow_token }`) is posted there, signed like Meta's
+  (X-Hub-Signature-256 with the app secret), within 8 seconds; its `{ screen, data }` goes back. If it
+  fails, the screen shows an error and the account log says why.
+- Without one: `INIT` opens the flow's first screen (known once the Flow JSON went through Polpo),
+  `BACK` stays, `data_exchange` completes the flow with the data — it arrives as the flow's reply.
+
+Meta's `flows` webhooks (status changes, endpoint error rate, latency, availability) go to the
+account log.
 
 ## Sending: every type, every rule
 
@@ -324,7 +354,8 @@ the event log.
   `read`, `media/:messageId` (a message's file), `send-template` (with `components`), templates
   (list, sync, create, edit, delete), the approval queue (`pending`, approve, reject), `profile`,
   `automation` (ice breakers, commands, welcome), `qr-codes` (list, create, update, delete),
-  `username` (get, suggestions, set, delete),
+  `username` (get, suggestions, set, delete), `flows` (list, create, get, update, `json`, publish,
+  deprecate, preview, delete, `encryption`),
   `block` / `blocked`, `analytics`, `phone`, `webhook-override`, `test`. See `docs/openapi.json`.
 - MCP, `channels` toolset (on by default): `polpo_wabiz_status`, `polpo_wabiz_events`,
   `polpo_wabiz_templates`, `polpo_wabiz_conversation`, `polpo_wabiz_send`,
@@ -338,7 +369,7 @@ the event log.
   `polpo_wabiz_send_interactive`, `polpo_wabiz_send_flow`, `polpo_wabiz_send_products`,
   `polpo_wabiz_send_order`, `polpo_wabiz_react` (sends: `confirm: true`, `polpo:messages`),
   `polpo_wabiz_template_manage`, `polpo_wabiz_profile`, `polpo_wabiz_automation` (ice breakers,
-  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_block`,
+  commands, welcome), `polpo_wabiz_qr` (QR codes / short links), `polpo_wabiz_username`, `polpo_wabiz_flows`, `polpo_wabiz_block`,
   `polpo_wabiz_phone` (changes: `confirm: true`, `polpo:admin`), `polpo_wabiz_analytics`, and the
   **`polpo_wabiz_show` card** (an MCP App): the channel's status, recent conversations with photo
   thumbnails, a conversation's transcript drawn as WhatsApp bubbles (photos, voice notes,
@@ -351,7 +382,7 @@ the event log.
   chat start (ice breakers, commands, welcome), QR codes, phone number, blocked users, analytics,
   approvals.
 - SDK and React: a method for every endpoint and hooks (`useWaBusinessStatus`, `useWaTemplates`,
-  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername` and the account ones), live over `channel:webhook`,
+  `useWaConversation`, `useWaContacts`, `useWaAutomation`, `useWaQrCodes`, `useWaUsername`, `useWaFlows` and the account ones), live over `channel:webhook`,
   `channel:message-status` and `channel:wabiz-event`.
 
 ## Costs
@@ -394,7 +425,9 @@ message; the pricing analytics give the totals. See Meta's pricing page for curr
 | QR codes and short links (prefilled message) | ✅ | SVG / PNG image on creation; Meta gives no analytics. |
 | Address request (`address_message`) | 🌍 | India only. |
 | Call button (`voice_call`), call permission request | ✅ | The Calling API must be enabled on the number; the calls themselves (SIP / WebRTC) ➖. |
-| Flows: send published (or draft) flows; completions as structured data | ✅ | Building flows and a flow data endpoint stay in WhatsApp Manager ➖. |
+| Flows: send published (or draft) flows; completions as structured data | ✅ | |
+| Flows: build (create, Flow JSON with Meta's validation errors, publish, deprecate, delete, preview link) | ✅ | "Flows" tab, REST, MCP `polpo_wabiz_flows`, SDK. |
+| Flows: data endpoint (encrypted INIT / data_exchange / BACK / ping, `flows` webhooks) | ✅ | Built-in answers or `business.flowEndpoints` forwarding. |
 | Template headers (text, image, video, document, location), positional and named variables | ✅ | Checked against the definition. |
 | Template buttons: quick reply, URL suffix, copy code, OTP (copy code, one-tap, zero-tap), phone, flow, catalog, multi-product | ✅ | |
 | Carousels, limited-time offers | ✅ | |

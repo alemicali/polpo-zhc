@@ -48,6 +48,8 @@ const live = vi.hoisted(() => ({
   qrCreate: (() => {}) as (...a: unknown[]) => unknown,
   qrRemove: (() => {}) as (...a: unknown[]) => unknown,
   setUsername: (() => {}) as (...a: unknown[]) => unknown,
+  flowCreate: (() => {}) as (...a: unknown[]) => unknown,
+  flowSetJson: (() => {}) as (...a: unknown[]) => unknown,
 }));
 vi.mock("@polpo-ai/react", () => ({
   usePolpo: () => ({ client }),
@@ -61,6 +63,12 @@ vi.mock("@polpo-ai/react", () => ({
   useWaQrCodes: () => ({
     qrCodes: [{ code: "ABC", prefilledMessage: "Vorrei prenotare", deepLinkUrl: "https://wa.me/message/ABC" }], isLoading: false, error: null, refetch: vi.fn(),
     create: live.qrCreate, update: vi.fn(), remove: live.qrRemove,
+  }),
+  useWaFlows: () => ({
+    flows: [{ id: "555", name: "Prenota tavolo", status: "DRAFT", categories: ["APPOINTMENT_BOOKING"], validationErrors: [] }, { id: "556", name: "Sondaggio", status: "PUBLISHED", categories: ["SURVEY"], validationErrors: [] }],
+    encryption: { privateKeyStored: false, publicKeyAtMeta: false }, isLoading: false, error: null, refetch: vi.fn(),
+    get: vi.fn(async () => ({ id: "555", name: "Prenota tavolo", status: "DRAFT", categories: ["APPOINTMENT_BOOKING"], validationErrors: [], flowJson: '{"version":"7.3","screens":[{"id":"A","terminal":true,"layout":{"type":"SingleColumnLayout","children":[]}}]}' })),
+    create: live.flowCreate, update: vi.fn(), setJson: live.flowSetJson, publish: vi.fn(), deprecate: vi.fn(), remove: vi.fn(), refreshPreview: vi.fn(), setupEncryption: vi.fn(),
   }),
   useWaUsername: () => ({ username: { username: "shop_milano", status: "approved" }, suggestions: ["shopmilano"], isLoading: false, error: null, refetch: vi.fn(), set: live.setUsername, remove: vi.fn() }),
   useWaBlocked: () => ({ blocked: ["393330000000"], isLoading: false, error: null, refetch: vi.fn(), block: vi.fn(), unblock: live.unblock }),
@@ -78,7 +86,7 @@ import { WaTranscript } from "../src/components/config/whatsapp-business/transcr
 import { WaComposer } from "../src/components/config/whatsapp-business/composer";
 import { WaContactSheet } from "../src/components/config/whatsapp-business/contact-sheet";
 import {
-  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel,
+  WaAccountEventsList, WaAnalyticsPanel, WaAutomationEditor, WaBlockedList, WaPhonePanel, WaProfileEditor, WaQrCodesPanel, WaUsernamePanel, WaFlowsPanel,
 } from "../src/components/config/whatsapp-business/manage";
 import { analyticsRows, componentsProblem, templateInputProblems, templateNeeds, templatePreviewText, outboundProblem } from "../src/components/config/whatsapp-business/wabiz-lib";
 
@@ -107,6 +115,8 @@ beforeEach(() => {
   live.qrCreate = vi.fn(async () => ({}));
   live.qrRemove = vi.fn(async () => {});
   live.setUsername = vi.fn(async (u: string) => ({ username: u, status: "reserved" }));
+  live.flowCreate = vi.fn(async () => ({ id: "557", validationErrors: [] }));
+  live.flowSetJson = vi.fn(async () => [{ error: "INVALID_PROPERTY", message: "Property 'x' is not allowed", line: 3 }]);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -489,6 +499,22 @@ describe("management panels", () => {
     await click(byText("@shopmilano"));
     await click(q("wabiz-username-set"));
     expect(live.setUsername).toHaveBeenCalledWith("shopmilano");
+  });
+
+  test("flows: list, create with a starter form, open one, save its JSON and see Meta's errors", async () => {
+    await act(async () => root.render(<WaFlowsPanel channel="shop" />));
+    expect(q("wabiz-flow-555")?.textContent).toContain("draft");
+    expect(q("wabiz-flow-556")?.textContent).toContain("published");
+    expect(q("wabiz-flow-encryption")?.textContent).toContain("not set up");
+    await type(q("wabiz-flow-name"), "Iscrizione");
+    await click(q("wabiz-flow-create"));
+    expect(live.flowCreate).toHaveBeenCalledWith(expect.objectContaining({ name: "Iscrizione", categories: ["LEAD_GENERATION"], flowJson: expect.stringContaining('"version":"7.3"') }));
+    await click(byText("Prenota tavolo"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect((q("wabiz-flow-json") as HTMLTextAreaElement).value).toContain('"terminal": true');
+    await click(q("wabiz-flow-save"));
+    expect(live.flowSetJson).toHaveBeenCalledWith("555", expect.stringContaining("SingleColumnLayout"));
+    expect(q("wabiz-flow-errors")?.textContent).toContain("INVALID_PROPERTY");
   });
 
   test("blocked list: unblock", async () => {

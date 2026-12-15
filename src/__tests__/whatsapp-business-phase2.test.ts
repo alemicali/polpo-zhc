@@ -758,7 +758,7 @@ describe("MCP: the whatsapp-business toolset end to end", () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["polpo_wabiz_send_media", "polpo_wabiz_send_interactive", "polpo_wabiz_send_flow", "polpo_wabiz_send_products",
       "polpo_wabiz_send_order", "polpo_wabiz_react", "polpo_wabiz_template_manage", "polpo_wabiz_profile", "polpo_wabiz_block", "polpo_wabiz_analytics", "polpo_wabiz_phone", "polpo_wabiz_show",
-      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username"]));
+      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows"]));
     const unconfirmed = await client.callTool({ name: "polpo_wabiz_send_interactive", arguments: { to: CUSTOMER, message: { type: "location_request", body: "Dove sei?" } } });
     expect(unconfirmed.isError).toBe(true);
     expect(textOf(unconfirmed)).toContain("confirm: true");

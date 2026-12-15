@@ -5,6 +5,7 @@ import type {
   WaBizFileInput, WaBizOutbound, WaBizTemplateInput, WaBusinessAccountEvent, WaBusinessAnalyticsQuery, WaBusinessBlockResult,
   WaBusinessContact, WaBusinessConversation, WaBusinessLiveEvent, WaBusinessMessage, WaBusinessPhoneAction, WaBusinessProfile,
   WaBusinessAutomation, WaBusinessQrCode, WaBusinessUsername,
+  WaBusinessFlow, WaBusinessFlowEncryption, WaFlowCategory, WaFlowValidationError,
   WaBusinessSendResult, WaBusinessStatus, WaBusinessTemplate, WaBusinessTemplateDefinition, WaBusinessWebhookOverride,
 } from "@polpo-ai/sdk";
 
@@ -325,6 +326,54 @@ export function useWaAutomation(channel: string | undefined): UseWaAutomationRet
     return saved;
   }, [client, channel, setData]);
   return { automation: data, isLoading, error, refetch, update };
+}
+
+export interface UseWaFlowsReturn {
+  flows: WaBusinessFlow[];
+  encryption: WaBusinessFlowEncryption | undefined;
+  isLoading: boolean;
+  error: Error | null;
+  refetch: () => Promise<void>;
+  get: (flowId: string) => Promise<WaBusinessFlow>;
+  create: (o: { name: string; categories: WaFlowCategory[]; flowJson?: string; publish?: boolean; endpoint?: boolean }) => Promise<{ id: string; validationErrors: WaFlowValidationError[] }>;
+  update: (flowId: string, o: { name?: string; categories?: WaFlowCategory[]; endpoint?: boolean }) => Promise<WaBusinessFlow>;
+  setJson: (flowId: string, flowJson: string) => Promise<WaFlowValidationError[]>;
+  publish: (flowId: string) => Promise<void>;
+  deprecate: (flowId: string) => Promise<void>;
+  remove: (flowId: string) => Promise<void>;
+  refreshPreview: (flowId: string) => Promise<{ url: string; expiresAt?: string } | undefined>;
+  setupEncryption: () => Promise<WaBusinessFlowEncryption>;
+}
+
+/** The account's WhatsApp Flows and the data endpoint's encryption. */
+export function useWaFlows(channel: string | undefined): UseWaFlowsReturn {
+  const { client } = usePolpoContext();
+  const load = useCallback(async () => {
+    const [flows, encryption] = await Promise.all([
+      client.listWaBusinessFlows(channel!),
+      client.getWaBusinessFlowEncryption(channel!).catch(() => undefined),
+    ]);
+    return { flows, encryption };
+  }, [client, channel]);
+  const { data, setData, isLoading, error, refetch } = useLoad<{ flows: WaBusinessFlow[]; encryption?: WaBusinessFlowEncryption }>(!!channel, load, { flows: [] });
+  const after = useCallback(async <T,>(p: Promise<T>) => { const r = await p; await refetch(); return r; }, [refetch]);
+  const get = useCallback((id: string) => client.getWaBusinessFlow(needChannel(channel), id), [client, channel]);
+  const create = useCallback((o: Parameters<UseWaFlowsReturn["create"]>[0]) => after(client.createWaBusinessFlow(needChannel(channel), o)), [client, channel, after]);
+  const update = useCallback((id: string, o: Parameters<UseWaFlowsReturn["update"]>[1]) => after(client.updateWaBusinessFlow(needChannel(channel), id, o)), [client, channel, after]);
+  const setJson = useCallback((id: string, json: string) => after(client.setWaBusinessFlowJson(needChannel(channel), id, json)), [client, channel, after]);
+  const publish = useCallback(async (id: string) => { await after(client.publishWaBusinessFlow(needChannel(channel), id)); }, [client, channel, after]);
+  const deprecate = useCallback(async (id: string) => { await after(client.deprecateWaBusinessFlow(needChannel(channel), id)); }, [client, channel, after]);
+  const remove = useCallback(async (id: string) => {
+    await client.deleteWaBusinessFlow(needChannel(channel), id);
+    setData((cur) => ({ ...cur, flows: cur.flows.filter((f) => f.id !== id) }));
+  }, [client, channel, setData]);
+  const refreshPreview = useCallback((id: string) => client.refreshWaBusinessFlowPreview(needChannel(channel), id), [client, channel]);
+  const setupEncryption = useCallback(async () => {
+    const e = await client.setupWaBusinessFlowEncryption(needChannel(channel));
+    setData((cur) => ({ ...cur, encryption: e }));
+    return e;
+  }, [client, channel, setData]);
+  return { flows: data.flows, encryption: data.encryption, isLoading, error, refetch, get, create, update, setJson, publish, deprecate, remove, refreshPreview, setupEncryption };
 }
 
 export interface UseWaUsernameReturn {

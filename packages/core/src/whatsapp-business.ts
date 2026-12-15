@@ -105,6 +105,12 @@ export interface WaBusinessSettings {
    * that instance's webhook URL (https). Per-number callback overrides at Meta make it unneeded.
    */
   sharedApp?: { routes?: Record<string, string> };
+  /**
+   * WhatsApp Flows with a data endpoint: flow id → an https URL that answers its requests (decrypted
+   * JSON in, { screen, data } out, signed with X-Hub-Signature-256 like Meta's). Without one, Polpo
+   * answers: INIT opens the first screen, data_exchange completes the flow with the data.
+   */
+  flowEndpoints?: Record<string, string>;
 }
 
 export interface ResolvedWaBusinessSettings {
@@ -124,6 +130,7 @@ export interface ResolvedWaBusinessSettings {
   marketingMessagesApi: boolean;
   appId?: string;
   sharedRoutes: Record<string, string>;
+  flowEndpoints: Record<string, string>;
 }
 
 export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): ResolvedWaBusinessSettings {
@@ -147,6 +154,7 @@ export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): Re
     marketingMessagesApi: b?.marketingMessagesApi === true,
     ...(b?.appId ? { appId: String(b.appId) } : {}),
     sharedRoutes: { ...(b?.sharedApp?.routes ?? {}) },
+    flowEndpoints: { ...(b?.flowEndpoints ?? {}) },
   };
 }
 
@@ -678,6 +686,10 @@ export function validateWaBusinessChannel(name: string, c: Record<string, unknow
   }
   if (b.catalogId !== undefined && !ID.test(s(b.catalogId))) errors.push("business.catalogId: the catalog's id (digits)");
   if (b.appId !== undefined && !ID.test(s(b.appId))) errors.push("business.appId: the Meta app's id (digits)");
+  for (const [flow, url] of Object.entries(b.flowEndpoints ?? {})) {
+    if (!ID.test(flow)) errors.push(`business.flowEndpoints: "${flow}" is not a flow id (digits)`);
+    if (typeof url !== "string" || !/^https:\/\/[^\s]+$/.test(url)) errors.push(`business.flowEndpoints.${flow}: an https URL`);
+  }
   if (b.payments !== undefined && b.payments.market !== "IN" && b.payments.market !== "BR") {
     errors.push("business.payments.market: IN (India) or BR (Brazil) — payments are not available elsewhere");
   }

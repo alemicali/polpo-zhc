@@ -104,6 +104,44 @@ export interface WaQrCode {
   qrImageUrl?: string;
 }
 
+/** A WhatsApp Flow (a form inside WhatsApp): its state at Meta. */
+export interface WaFlow {
+  id: string;
+  name: string;
+  status: "DRAFT" | "PUBLISHED" | "DEPRECATED" | "BLOCKED" | "THROTTLED" | string;
+  categories: string[];
+  validationErrors: WaFlowValidationError[];
+  jsonVersion?: string;
+  dataApiVersion?: string;
+  endpointUri?: string;
+  preview?: { url: string; expiresAt?: string };
+  health?: string;
+}
+
+export interface WaFlowValidationError {
+  error: string;
+  message: string;
+  line?: number;
+  column?: number;
+  pointers?: string[];
+}
+
+const flowErrorsOf = (v: unknown): WaFlowValidationError[] =>
+  Array.isArray(v) ? v.map((e: any) => ({
+    error: String(e?.error ?? e?.error_type ?? "ERROR"), message: String(e?.message ?? ""),
+    ...(typeof e?.line_start === "number" ? { line: e.line_start } : {}), ...(typeof e?.column_start === "number" ? { column: e.column_start } : {}),
+    ...(Array.isArray(e?.pointers) ? { pointers: e.pointers.map((p: any) => String(p?.path ?? p)) } : {}),
+  })) : [];
+
+const flowOf = (f: Record<string, any>): WaFlow => ({
+  id: String(f.id ?? ""), name: String(f.name ?? ""), status: String(f.status ?? "DRAFT"),
+  categories: Array.isArray(f.categories) ? f.categories.map(String) : [], validationErrors: flowErrorsOf(f.validation_errors),
+  ...(f.json_version ? { jsonVersion: String(f.json_version) } : {}), ...(f.data_api_version ? { dataApiVersion: String(f.data_api_version) } : {}),
+  ...(f.endpoint_uri ? { endpointUri: String(f.endpoint_uri) } : {}),
+  ...(f.preview?.preview_url ? { preview: { url: String(f.preview.preview_url), ...(f.preview.expires_at ? { expiresAt: String(f.preview.expires_at) } : {}) } } : {}),
+  ...(f.health_status?.can_send_message ? { health: String(f.health_status.can_send_message) } : {}),
+});
+
 /** The business's WhatsApp username (people can find and write to it without the phone number). */
 export interface WaBusinessUsername {
   username?: string;
@@ -501,6 +539,89 @@ export class WaGraphClient {
 
   async deleteQrCode(code: string): Promise<void> {
     await this.request("DELETE", `${this.o.phoneNumberId}/message_qrdls/${encodeURIComponent(code)}`);
+  }
+
+  // ── Flows ──
+
+  async flows(): Promise<WaFlow[]> {
+    const r = await this.request<{ data?: Array<Record<string, unknown>> }>("GET", `${this.o.wabaId}/flows?fields=id,name,status,categories,validation_errors&limit=100`);
+    return (r.data ?? []).map(flowOf);
+  }
+
+  async flow(id: string): Promise<WaFlow> {
+    return flowOf(await this.request<Record<string, unknown>>("GET", `${encodeURIComponent(id)}?fields=id,name,status,categories,validation_errors,json_version,data_api_version,endpoint_uri,preview.invalidate(false),health_status`));
+  }
+
+  async createFlow(o: { name: string; categories: string[]; flowJson?: string; publish?: boolean; cloneFlowId?: string; endpointUri?: string }): Promise<{ id: string; validationErrors: WaFlowValidationError[] }> {
+    const r = await this.request<Record<string, unknown>>("POST", `${this.o.wabaId}/flows`, {
+      name: o.name, categories: o.categories, ...(o.flowJson ? { flow_json: o.flowJson } : {}), ...(o.publish ? { publish: true } : {}),
+      ...(o.cloneFlowId ? { clone_flow_id: o.cloneFlowId } : {}), ...(o.endpointUri ? { endpoint_uri: o.endpointUri } : {}),
+    });
+    if (!r.id) throw new WaGraphError("Meta created no flow", 200);
+    return { id: String(r.id), validationErrors: flowErrorsOf(r.validation_errors) };
+  }
+
+  async updateFlow(id: string, o: { name?: string; categories?: string[]; endpointUri?: string }): Promise<void> {
+    await this.request("POST", encodeURIComponent(id), {
+      ...(o.name ? { name: o.name } : {}), ...(o.categories ? { categories: o.categories } : {}), ...(o.endpointUri !== undefined ? { endpoint_uri: o.endpointUri } : {}),
+    });
+  }
+
+  /** Upload the Flow JSON (a draft's); Meta's validation errors. */
+  async uploadFlowJson(id: string, json: string): Promise<WaFlowValidationError[]> {
+    const token = await this.token();
+    const form = new FormData();
+    form.append("name", "flow.json");
+    form.append("asset_type", "FLOW_JSON");
+    form.append("file", new Blob([json], { type: "application/json" }), "flow.json");
+    const res = await this.f(`${GRAPH_BASE}/${this.version}/${encodeURIComponent(id)}/assets`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(60_000),
+    });
+    return flowErrorsOf((await this.parse<Record<string, unknown>>(res)).validation_errors);
+  }
+
+  /** The Flow JSON as Meta keeps it. */
+  async flowJson(id: string): Promise<string | undefined> {
+    const r = await this.request<{ data?: Array<{ asset_type?: string; download_url?: string }> }>("GET", `${encodeURIComponent(id)}/assets`);
+    const url = r.data?.find((a) => a.asset_type === "FLOW_JSON")?.download_url;
+    if (!url || !/^https:\/\//.test(url)) return undefined;
+    const res = await this.f(url, { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) throw new WaGraphError(`The Flow JSON could not be downloaded (${res.status})`, res.status);
+    return res.text();
+  }
+
+  async publishFlow(id: string): Promise<void> {
+    await this.request("POST", `${encodeURIComponent(id)}/publish`);
+  }
+
+  async deprecateFlow(id: string): Promise<void> {
+    await this.request("POST", `${encodeURIComponent(id)}/deprecate`);
+  }
+
+  async deleteFlow(id: string): Promise<void> {
+    await this.request("DELETE", encodeURIComponent(id));
+  }
+
+  /** A new preview link (the old one stops working). */
+  async refreshFlowPreview(id: string): Promise<{ url: string; expiresAt?: string } | undefined> {
+    const r = await this.request<Record<string, any>>("GET", `${encodeURIComponent(id)}?fields=preview.invalidate(true)`);
+    return r.preview?.preview_url ? { url: String(r.preview.preview_url), ...(r.preview.expires_at ? { expiresAt: String(r.preview.expires_at) } : {}) } : undefined;
+  }
+
+  /** The public key flows' data endpoint requests are encrypted with, and whether its signature is valid. */
+  async flowEncryptionKey(): Promise<{ publicKey?: string; signatureStatus?: string }> {
+    const r = await this.request<{ data?: Array<Record<string, unknown>> } & Record<string, unknown>>("GET", `${this.o.phoneNumberId}/whatsapp_business_encryption`);
+    const d = (r.data?.[0] ?? r) as Record<string, unknown>;
+    return { ...(typeof d.business_public_key === "string" ? { publicKey: d.business_public_key } : {}), ...(typeof d.business_public_key_signature_status === "string" ? { signatureStatus: d.business_public_key_signature_status } : {}) };
+  }
+
+  async setFlowEncryptionKey(publicKeyPem: string): Promise<void> {
+    const token = await this.token();
+    const res = await this.f(`${GRAPH_BASE}/${this.version}/${this.o.phoneNumberId}/whatsapp_business_encryption`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ business_public_key: publicKeyPem }).toString(), signal: AbortSignal.timeout(20_000),
+    });
+    await this.parse(res);
   }
 
   /** Resumable Upload (the profile photo): a handle to give the business profile. */
