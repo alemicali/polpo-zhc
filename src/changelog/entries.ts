@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-connector-images",
+    date: "2026-12-15",
+    kind: "improved",
+    title: "Le foto dei connettori arrivano in chat",
+    summary: "Quando un connettore manda una foto, per esempio la telecamera della stampante 3D, la vedi in chat e la vede anche l'agente.",
+    body: "Se in una chat con Polpo o con un agente un connettore restituisce un'immagine, come lo scatto della telecamera di una stampante 3D, la foto compare sotto lo strumento usato: cliccandola si apre nella pagina **Media**, dove resta conservata con l'indicazione «From a connector». L'agente la guarda davvero e può dirti cosa vede, se il suo modello legge le immagini.\n\nNelle chat su Telegram e WhatsApp Business l'agente può mandarti la foto direttamente nella conversazione.",
+  },
+  {
     id: "2026-12-15-telegram-topic-icons",
     date: "2026-12-15",
     kind: "improved",

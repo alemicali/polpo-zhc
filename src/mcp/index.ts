@@ -13,6 +13,8 @@ export {
   mcpToolName, isMcpToolName, connectorToolAllowed, accountParamName, withAccountParam, convertToolResult, bridgeMcpTool, toolParameters, toolResultText,
   MAX_RESULT_TEXT, MCP_TOOL_PREFIX,
 } from "./tools.js";
+export { chatToolResultText, connectorSource } from "./chat-images.js";
+export type { ChatToolImage, ChatToolResultOptions, ChatImageChannel } from "./chat-images.js";
 export { buildConnector, applyConnectorPatch, ConnectorInputError } from "./validate.js";
 export type { ConnectorInput, ConnectorSecretsInput } from "./validate.js";
 export { publicConnector, publicConnectorAccount, connectorLabel, accountFromIdToken } from "./view.js";

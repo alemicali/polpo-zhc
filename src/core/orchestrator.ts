@@ -2513,8 +2513,13 @@ export class Orchestrator extends TypedEmitter {
    * A group's message joins its transcript. Returns the bot that sent it.
    */
   async sendToChat(target: ConversationCheckTarget, text: string, agent?: string, files: string[] = []): Promise<string> {
-    // only the agents' workspace is shareable, never .polpo or files named like credentials
-    const resolved = files.map((f) => ({ asked: f, path: resolveSharedFile(f, [this.getAgentWorkDir()]) }));
+    // only the agents' workspace is shareable, never .polpo or files named like credentials;
+    // and the media log's images by ref ("img_…#0": a connector's camera snapshot in this chat)
+    const { resolveMediaRef } = await import("../media/service.js");
+    const resolved = files.map((f) => {
+      const media = resolveMediaRef(this.polpoDir, f);
+      return { asked: f, path: media?.file ?? resolveSharedFile(f, [this.getAgentWorkDir()]), name: media?.filename };
+    });
     const missing = resolved.filter((f) => !f.path).map((f) => f.asked);
     if (missing.length) throw new Error(`Cannot send ${missing.join(", ")}: not a file in the agents' workspace`);
     const thread = target.threadId !== undefined ? { threadId: target.threadId } : undefined;
@@ -2525,11 +2530,11 @@ export class Orchestrator extends TypedEmitter {
       tried.push(key);
       if (text && !await poller.sendMarkdown(target.chatId, text, undefined, undefined, thread)) continue;
       let sent = 0;
-      for (const f of resolved) if (await poller.sendDocument(target.chatId, f.path!, basename(f.path!), thread)) sent++;
+      for (const f of resolved) if (await poller.sendDocument(target.chatId, f.path!, f.name ?? basename(f.path!), thread)) sent++;
       // the text went out: a file refused by this bot is reported rather than resent by another one
       if (!text && sent === 0) continue;
       if (sent < resolved.length) throw new Error(`Sent ${text ? "the message and " : ""}${sent} of ${resolved.length} files: Telegram refused the others (too large, over 50 MB?)`);
-      const report = [text, ...resolved.map((f) => `[file: ${basename(f.path!)}]`)].filter(Boolean).join("\n");
+      const report = [text, ...resolved.map((f) => `[file: ${f.name ?? basename(f.path!)}]`)].filter(Boolean).join("\n");
       if (target.conversation) await this.channelGateways.get(key)?.recordConversationReport(target.conversation, report);
       return key;
     }
@@ -2552,11 +2557,18 @@ export class Orchestrator extends TypedEmitter {
     const problem = telegramOutboundProblem(message);
     if (problem) throw new Error(problem);
     const { readFile, stat } = await import("node:fs/promises");
+    const { resolveMediaRef } = await import("../media/service.js");
     const files = new Map<string, { data: Buffer; filename: string; mimeType?: string }>();
     for (const asked of telegramOutboundFiles(message)) {
       const given = uploads?.get(asked);
       if (given) {
         files.set(asked, given);
+        continue;
+      }
+      // an image of the media log by ref ("img_…#0": a connector's camera snapshot in this chat)
+      const media = resolveMediaRef(this.polpoDir, asked);
+      if (media) {
+        files.set(asked, { data: await readFile(media.file), filename: media.filename, mimeType: media.mimeType });
         continue;
       }
       const path = resolveSharedFile(asked, [this.getAgentWorkDir()]);

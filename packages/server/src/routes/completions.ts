@@ -604,6 +604,49 @@ export interface ToolExecutionContext {
   origin?: ConversationCheckTarget;
   /** Agents already in an agent-to-agent exchange that led to this turn (x-polpo-agent-chain). */
   chain?: string[];
+  /**
+   * The tool returned images (a connector's camera snapshot): a model that takes images is given
+   * their bytes with the result; the ones saved in the media log (mediaId) are shown to the person
+   * on the tool call (SSE and the stored message).
+   */
+  onImages?: (images: ToolResultImage[]) => void;
+}
+
+/** An image a tool returned, as the executor hands it to the turn (ToolExecutionContext.onImages). */
+export interface ToolResultImage {
+  /** Base64 bytes. */
+  data: string;
+  mimeType: string;
+  /** Saved in the media log: its entry, index and API path. */
+  mediaId?: string;
+  index?: number;
+  url?: string;
+}
+
+/** An image shown on a tool call (SSE tool_call chunk and the stored message's tool calls). */
+export interface ToolCallImageRef {
+  mediaId: string;
+  index: number;
+  url: string;
+  mimeType: string;
+}
+
+/** Whether a model takes images as input (pi-ai Model.input). */
+export function modelAcceptsImages(model: unknown): boolean {
+  const input = (model as { input?: unknown } | undefined)?.input;
+  return Array.isArray(input) && input.includes("image");
+}
+
+/** A tool result's content for the model: the text, and the images when the model takes them. */
+export function toolResultContent(text: string, images: ToolResultImage[], model: unknown): Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> {
+  const parts: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [{ type: "text", text }];
+  if (images.length && modelAcceptsImages(model)) for (const i of images) parts.push({ type: "image", data: i.data, mimeType: i.mimeType });
+  return parts;
+}
+
+/** The images the person sees on a tool call: the saved ones, without their bytes. */
+export function shownToolImages(images: ToolResultImage[]): ToolCallImageRef[] {
+  return images.filter((i) => i.mediaId && i.url).map((i) => ({ mediaId: i.mediaId!, index: i.index ?? 0, url: i.url!, mimeType: i.mimeType }));
 }
 
 /** Header with the origin of a channel turn (URI-encoded JSON); honoured only on internal calls. */
@@ -1866,6 +1909,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
                 continue;
               }
 
+              const callImages: ToolResultImage[] = [];
               const result = invalidCalls.get(call.id) ?? await effectiveToolExecutor(call.name, call.arguments, {
                 signal: abortController.signal,
                 turnId,
@@ -1873,6 +1917,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
                 sessionId: sessionId ?? undefined,
                 origin,
                 chain,
+                onImages: (images) => { callImages.push(...images); },
                 onProgress: async (progress) => {
                   if (abortController.signal.aborted) return;
                   await emit(sseChunk(completionId, {}, null, {
@@ -1908,6 +1953,9 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
                 }));
               }
 
+              // images the tool returned (saved in the media log): on the call for the person
+              const shownImages = shownToolImages(callImages);
+
               // Accumulate for persistence
               toolCallsAccum.push({
                 id: call.id,
@@ -1915,12 +1963,13 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
                 arguments: call.arguments,
                 result,
                 state: isError ? "error" : "completed",
+                ...(shownImages.length ? { images: shownImages } : {}),
               });
 
               // Notify client with tool result (skip if aborted mid-tool)
               if (!abortController.signal.aborted) {
                 await emit(sseChunk(completionId, {}, null, {
-                  tool_call: { id: call.id, name: call.name, result, state: isError ? "error" : "completed" },
+                  tool_call: { id: call.id, name: call.name, result, state: isError ? "error" : "completed", ...(shownImages.length ? { images: shownImages } : {}) },
                 }));
               }
 
@@ -1928,7 +1977,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
                 role: "toolResult",
                 toolCallId: call.id,
                 toolName: call.name,
-                content: [{ type: "text", text: result }],
+                // a model that takes images sees them
+                content: toolResultContent(result, callImages, m),
                 isError,
                 timestamp: Date.now(),
               });
@@ -2351,6 +2401,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
               });
               continue;
             }
+            const callImages: ToolResultImage[] = [];
             const result = invalidCalls.get(call.id) ?? await effectiveToolExecutor(call.name, call.arguments, {
               signal: c.req.raw.signal,
               turnId: completionId,
@@ -2358,9 +2409,11 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
               sessionId: sessionId ?? undefined,
               origin,
               chain,
+              onImages: (images) => { callImages.push(...images); },
             });
             const isError = result.startsWith("Error:");
             emitFileChanged(call.name, call.arguments, result, deps.emit);
+            const shownImages = shownToolImages(callImages);
 
             // Accumulate for persistence
             toolCallsAccum.push({
@@ -2369,13 +2422,14 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
               arguments: call.arguments,
               result,
               state: isError ? "error" : "completed",
+              ...(shownImages.length ? { images: shownImages } : {}),
             });
 
             messages.push({
               role: "toolResult",
               toolCallId: call.id,
               toolName: call.name,
-              content: [{ type: "text", text: result }],
+              content: toolResultContent(result, callImages, m),
               isError,
               timestamp: Date.now(),
             });

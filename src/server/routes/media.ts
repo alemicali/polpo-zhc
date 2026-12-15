@@ -63,7 +63,7 @@ const callerSchema = z.object({
   taskId: z.string().optional(), missionId: z.string().optional(), sessionId: z.string().optional(), triggerId: z.string().optional(),
 });
 const entrySchema = z.object({
-  id: z.string(), at: z.string(), kind: z.enum(["generate", "edit"]), caller: callerSchema, status: z.enum(["ok", "error"]), error: z.string().optional(),
+  id: z.string(), at: z.string(), kind: z.enum(["generate", "edit", "capture"]).openapi({ description: "generate / edit: the image model; capture: images a connector tool returned in a chat (no cost)" }), caller: callerSchema, status: z.enum(["ok", "error"]), error: z.string().optional(),
   model: z.string(), gateway: z.string().optional(), usedFallback: z.boolean().optional(), prompt: z.string(), promptTruncated: z.boolean().optional(),
   size: z.string().optional(), n: z.number(), seed: z.number().optional(), inputs: z.array(z.string()).optional(), latencyMs: z.number(), costUsd: z.number(),
   usage: usageSchema, warnings: z.array(z.string()).optional(), assets: z.array(assetSchema),
@@ -139,7 +139,7 @@ export function mediaRoutes(deps: MediaRouteDeps): OpenAPIHono {
     request: {
       query: z.object({
         limit: z.string().optional(), cursor: z.string().optional(), caller: z.enum(callerKinds).optional(), callerId: z.string().optional(),
-        status: z.enum(["ok", "error"]).optional(), kind: z.enum(["generate", "edit"]).optional(),
+        status: z.enum(["ok", "error"]).optional(), kind: z.enum(["generate", "edit", "capture"]).optional(),
       }),
     },
     responses: { 200: json(okOf(z.object({ entries: z.array(entrySchema), nextCursor: z.string().optional(), total: z.number() })), "A page of the log") },

@@ -210,6 +210,7 @@ export type {
   ChatCompletionChunkDelta,
   ToolCallState,
   ToolCallEvent,
+  ToolCallImage,
   AskUserOption,
   AskUserQuestion,
   AskUserPayload,
@@ -491,7 +492,7 @@ export type {
   DecisionNodeOutcome, DecisionOutcome, DecisionListQuery, DecisionFacets,
 } from "./client/decision-types.js";
 export type {
-  ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogPage,
+  ImageInput, GenerateImageRequest, EditImageRequest, MediaAsset, MediaImage, MediaResult, MediaCallerKind, MediaCaller, MediaLogEntry, MediaLogKind, MediaLogPage,
   MediaStatus, MediaSettings, GradioImageBackend, ImageNodeState, MissionImage,
 } from "./client/media-types.js";
 export type {

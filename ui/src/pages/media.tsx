@@ -92,13 +92,15 @@ function Detail({ e, imageUrl, onDelete }: { e: MediaLogEntry; imageUrl: (id: st
       </div>
       {e.status === "error" ? <p className="text-sm text-destructive">{e.error}</p> : <Thumbs entry={e} imageUrl={imageUrl} large />}
       <dl className="grid gap-x-4 gap-y-1 text-caption sm:grid-cols-[8rem_1fr]">
-        <dt className="text-muted-foreground">Prompt</dt><dd className="whitespace-pre-wrap break-words">{e.prompt}{e.promptTruncated ? "…" : ""}</dd>
-        <dt className="text-muted-foreground">Model</dt><dd className="font-mono">{e.model}{e.usedFallback ? " (fallback)" : ""}</dd>
+        <dt className="text-muted-foreground">{e.kind === "capture" ? "What" : "Prompt"}</dt><dd className="whitespace-pre-wrap break-words">{e.prompt}{e.promptTruncated ? "…" : ""}</dd>
+        <dt className="text-muted-foreground">{e.kind === "capture" ? "From" : "Model"}</dt><dd className="font-mono">{e.model}{e.usedFallback ? " (fallback)" : ""}</dd>
         <dt className="text-muted-foreground">Asked by</dt><dd>{mediaCallerText(e)}</dd>
         {e.size && <><dt className="text-muted-foreground">Size</dt><dd>{e.size}</dd></>}
         {e.seed !== undefined && <><dt className="text-muted-foreground">Seed</dt><dd>{e.seed}</dd></>}
         {e.inputs?.length ? <><dt className="text-muted-foreground">Inputs</dt><dd className="break-words">{e.inputs.join(", ")}</dd></> : null}
-        <dt className="text-muted-foreground">Cost</dt><dd className="tabular-nums">${e.costUsd.toFixed(4)} · {e.latencyMs} ms</dd>
+        {e.kind === "capture"
+          ? <><dt className="text-muted-foreground">Cost</dt><dd>None: returned by a connector tool in a chat</dd></>
+          : <><dt className="text-muted-foreground">Cost</dt><dd className="tabular-nums">${e.costUsd.toFixed(4)} · {e.latencyMs} ms</dd></>}
         {e.assets.map((a) => (
           <div key={a.index} className="contents">
             <dt className="text-muted-foreground">Image {a.index + 1}</dt>
@@ -127,7 +129,7 @@ export function MediaPage() {
   return (
     <PageScroll className="gap-4 p-4 sm:p-6">
       <PageHeader title="Media" icon={Images}
-        description="Images generated and edited with the instance's image model, by people, agents, missions, MCP clients and Polpo's chat — each with its prompt, model, cost and who asked."
+        description="Images generated and edited with the instance's image model, by people, agents, missions, MCP clients and Polpo's chat — each with its prompt, model, cost and who asked — and the images connector tools returned in chats (a camera snapshot)."
         actions={<Button size="sm" variant="outline" asChild><Link to="/config?section=media"><Settings2 className="h-3.5 w-3.5" /> Settings</Link></Button>} />
 
       <p className="text-caption text-muted-foreground" data-testid="media-status">
@@ -153,6 +155,7 @@ export function MediaPage() {
                 : <span className="h-10 w-10 shrink-0 rounded-control bg-muted/40" />}
               <span className={cn("min-w-0 flex-1 truncate text-sm", e.status === "error" && "text-destructive")}>{e.status === "error" ? e.error : e.prompt}</span>
               {e.kind === "edit" && <Badge variant="outline" className="text-micro font-normal">Edit</Badge>}
+              {e.kind === "capture" && <Badge variant="outline" className="text-micro font-normal" title="Returned by a connector tool in a chat" data-testid="media-capture-badge">From a connector</Badge>}
               <span className="text-caption text-muted-foreground">{mediaCallerText(e)} · {when(e.at)} · ${e.costUsd.toFixed(4)}</span>
             </button>
             {openId === e.id && <Detail e={e} imageUrl={imageUrl} onDelete={() => setToDelete(e)} />}

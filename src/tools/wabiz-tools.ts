@@ -50,7 +50,7 @@ export const WabizSendSchema = Type.Object({ channel: channelParam, to: toParam,
 export const WabizSendMediaSchema = Type.Object({
   channel: channelParam, to: toParam, reply_to: replyToParam,
   kind: Type.Optional(Type.Union([Type.Literal("image"), Type.Literal("audio"), Type.Literal("video"), Type.Literal("document"), Type.Literal("sticker")], { description: "image (JPEG/PNG/WebP ≤ 5 MB), audio (≤ 16 MB), video (MP4/3GP ≤ 16 MB), document (any file ≤ 100 MB), sticker (WebP ≤ 500 KB); default from the file" })),
-  path: Type.Optional(Type.String({ description: "A file of your workspace to send (uploaded to Meta)" })),
+  path: Type.Optional(Type.String({ description: "A file of your workspace to send (uploaded to Meta), or a media image by ref (img_…#0: an image a connector tool returned)" })),
   link: Type.Optional(Type.String({ description: "Or a public https link to the file" })),
   media_id: Type.Optional(Type.String({ description: "Or a Meta media id already uploaded" })),
   caption: Type.Optional(Type.String({ description: "Caption (images, videos, documents; up to 1024 characters)" })),

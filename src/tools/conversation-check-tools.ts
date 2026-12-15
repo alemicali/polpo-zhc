@@ -42,7 +42,7 @@ export const ListChatsSchema = Type.Object({});
 export const SendMessageSchema = Type.Object({
   to: Type.Optional(Type.String({ description: "The chat: a group, topic or person by name or by its id from list_chats (default: the chat this request came from)" })),
   text: Type.Optional(Type.String({ description: "The message (Markdown); optional when sending files" })),
-  files: Type.Optional(Type.Array(Type.String(), { maxItems: 10, description: "Files to attach, by path in your workspace (documents, images, audio, a PDF you made): each is sent as a Telegram attachment" })),
+  files: Type.Optional(Type.Array(Type.String(), { maxItems: 10, description: "Files to attach, by path in your workspace (documents, images, audio, a PDF you made) or media images by ref (img_…#0): each is sent as a Telegram attachment" })),
   topic: topicParam,
 });
 

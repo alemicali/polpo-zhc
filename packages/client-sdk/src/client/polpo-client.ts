@@ -26,7 +26,7 @@ import type {
   BenchmarkVariantStats, BenchmarkWeights, PlaygroundExchange, PlaygroundPane, PlaygroundPaneInput, PlaygroundSession, PlaygroundStreamEvent, SuiteVariantOverrides,
 } from "./agent-suite-types.js";
 import type { DecideRequest, DecideResult, DecisionListQuery, DecisionLogEntry, DecisionLogPage, DecisionNodeState, DecisionStatus } from "./decision-types.js";
-import type { EditImageRequest, GenerateImageRequest, ImageNodeState, MediaCallerKind, MediaLogEntry, MediaLogPage, MediaResult, MediaStatus } from "./media-types.js";
+import type { EditImageRequest, GenerateImageRequest, ImageNodeState, MediaCallerKind, MediaLogEntry, MediaLogKind, MediaLogPage, MediaResult, MediaStatus } from "./media-types.js";
 import type { BackupConfigPatch, BackupRun, BackupSettings, BackupSnapshots, BackupStatus, BackupTestResult, BackupVerifyResult } from "./backup-types.js";
 import type { OutputsMigration, OutputsScan, OutputsStatus } from "./outputs-types.js";
 import type {
@@ -1755,7 +1755,7 @@ export class PolpoClient {
   }
 
   /** The media log (every image request with its provenance and images), newest first. */
-  getMediaLog(o: { limit?: number; cursor?: string; caller?: MediaCallerKind; callerId?: string; status?: "ok" | "error"; kind?: "generate" | "edit" } = {}): Promise<MediaLogPage> {
+  getMediaLog(o: { limit?: number; cursor?: string; caller?: MediaCallerKind; callerId?: string; status?: "ok" | "error"; kind?: MediaLogKind } = {}): Promise<MediaLogPage> {
     const q = new URLSearchParams();
     if (o.limit) q.set("limit", String(o.limit));
     if (o.cursor) q.set("cursor", o.cursor);

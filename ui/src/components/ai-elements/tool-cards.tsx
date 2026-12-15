@@ -28,9 +28,11 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { fileReadUrl } from "@/components/shared/file-preview-utils";
+import { apiUrl } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import type { ToolCallInfo } from "./tool-summary";
 import {
@@ -181,6 +183,43 @@ function ThumbRow({ paths, onOpen, variant, caption }: { paths: string[]; onOpen
   return (
     <div className="flex min-w-0 flex-wrap gap-1.5">
       {paths.map((p) => <ToolThumb key={p} path={p} onOpen={onOpen} variant={variant} caption={caption} />)}
+    </div>
+  );
+}
+
+/** The Media page with one entry open. */
+const mediaHref = (mediaId: string) => `/media?image=${encodeURIComponent(mediaId)}`;
+
+/**
+ * Images a tool returned in the chat (a connector's camera snapshot), saved in the media log:
+ * their previews, each opening its entry on the Media page.
+ */
+export function ToolMediaImages({ images, label }: { images: NonNullable<ToolCallInfo["images"]>; label?: string }) {
+  const inRouter = useInRouterContext();
+  const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  if (!images.length) return null;
+  return (
+    <div className="mt-1 flex min-w-0 flex-wrap gap-1.5" data-testid="tool-media-images">
+      {images.map((img) => {
+        const key = `${img.mediaId}#${img.index}`;
+        const title = `${label ? `${label} — ` : ""}open in Media`;
+        const className = "group/thumb relative block size-24 max-w-full shrink-0 overflow-hidden rounded-control border border-border/60 bg-muted/30 transition-colors hover:border-foreground/30 sm:size-28";
+        const body = failed.has(key)
+          ? <span className="flex h-full w-full items-center justify-center text-muted-foreground"><ImageOff className="h-4 w-4" aria-hidden /></span>
+          : (
+            <img
+              src={apiUrl(`${img.url}${img.url.includes("?") ? "&" : "?"}thumb=1`)}
+              alt={label ?? "Image from the tool"}
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover"
+              onError={() => setFailed((prev) => new Set(prev).add(key))}
+            />
+          );
+        return inRouter
+          ? <Link key={key} to={mediaHref(img.mediaId)} className={className} title={title} aria-label={title} data-testid="tool-media-image">{body}</Link>
+          : <a key={key} href={mediaHref(img.mediaId)} className={className} title={title} aria-label={title} data-testid="tool-media-image">{body}</a>;
+      })}
     </div>
   );
 }

@@ -501,7 +501,8 @@ export interface PolpoEventMap {
    */
   "media:generated": {
     id: string;
-    kind: "generate" | "edit";
+    /** capture: images a tool returned in a chat (a connector's camera snapshot), saved in the log. */
+    kind: "generate" | "edit" | "capture";
     caller: string;
     callerId?: string;
     model: string;

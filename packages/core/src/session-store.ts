@@ -7,6 +7,16 @@ export type MessageRole = "user" | "assistant";
 
 export type ToolCallState = "preparing" | "calling" | "completed" | "error" | "interrupted";
 
+/** An image a tool returned in a chat (a connector's camera snapshot…), saved in the media log. */
+export interface ToolCallImage {
+  /** The media log entry (img_…). */
+  mediaId: string;
+  index: number;
+  /** Its API path (GET, authenticated): /api/v1/media/images/<mediaId>/<index>. */
+  url: string;
+  mimeType: string;
+}
+
 export interface ToolCallInfo {
   /** Tool call ID from the LLM */
   id: string;
@@ -18,6 +28,8 @@ export interface ToolCallInfo {
   result?: string;
   /** Final state of the tool call */
   state: ToolCallState;
+  /** Images the tool returned, shown to the person in the chat. */
+  images?: ToolCallImage[];
 }
 
 /** Ordered assistant render timeline. Tool segments reference toolCalls by id. */

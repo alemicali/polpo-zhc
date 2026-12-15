@@ -27,7 +27,7 @@ import {
   GatewayError, IMAGE_EXTENSIONS, MEDIA_LIMITS, MediaError, describeGatewayKey, formatImageModel, gatewayDefinition, gatewayUrl, gatewaysWith,
   GRADIO_IMAGE_GATEWAY, CREDENTIAL_NAMES, describeVaultRef, imageEditBody, pickCredential, resolveVaultRef, imageGenerationBody, mediaImageApiPath, normalizeMediaSettings, parseImageModel, parseImagesResponse, resolveGateway, sniffImageMime,
   validateEditImageInput, validateGenerateImageInput,
-  type ImageInput, type ImageModelConfig, type MediaAsset, type MediaCaller, type MediaLogEntry, type MediaSettings, type ParsedImage,
+  type ImageInput, type ImageModelConfig, type MediaAsset, type MediaCaller, type MediaLogEntry, type MediaLogKind, type MediaSettings, type ParsedImage,
   type PolpoSettings, type ValidImageRequest, type VaultStore,
 } from "@polpo-ai/core";
 import { FileMediaLogStore } from "./store.js";
@@ -56,6 +56,22 @@ export interface MediaResult {
   costUsd: number;
   latencyMs: number;
   warnings: string[];
+}
+
+/** Images a tool returned (a connector's camera snapshot in a chat), saved in the media log. */
+export interface CaptureResult {
+  id: string;
+  kind: "capture";
+  /** Where they came from: "connector:<id>/<tool>". */
+  model: string;
+  images: GeneratedImage[];
+}
+
+/** One image to save as a capture: its bytes, or base64 (a data: URL too). */
+export interface CaptureImageInput {
+  bytes?: Uint8Array;
+  base64?: string;
+  mimeType?: string;
 }
 
 export interface MediaStatus {
@@ -91,7 +107,7 @@ export interface MediaServiceDeps {
   env?: () => Record<string, string | undefined>;
   fetch?: typeof fetch;
   recordUsage?: (u: { provider: string; model: string; inputTokens: number; outputTokens: number; cost: number }) => Promise<void>;
-  emit?: (payload: { id: string; kind: "generate" | "edit"; caller: string; callerId?: string; model: string; images: number; costUsd: number; status: "ok" | "error"; error?: string }) => void;
+  emit?: (payload: { id: string; kind: MediaLogKind; caller: string; callerId?: string; model: string; images: number; costUsd: number; status: "ok" | "error"; error?: string }) => void;
   /** A chat turn of the pipeline with an image attached, without tools (image analysis). */
   visionTurn?: (req: VisionTurnRequest) => Promise<{ text: string; model?: string; costUsd?: number }>;
   /** An image's size and a small preview (default: sharp when it is installed; undefined: none). */
@@ -202,6 +218,42 @@ export class MediaService {
       key = { ok: false, detail: (err as Error).message };
     }
     return { configured: true, model: formatImageModel(cfg), ...(def ? { gateway: { id: def.id, label: def.label } } : {}), key, ...base };
+  }
+
+  /**
+   * Save images a tool returned (a connector's camera snapshot, a screenshot) in the media log as a
+   * "capture" entry: no model call, no cost. `source` says where they came from ("connector:<id>/<tool>").
+   * Throws MediaError (400) when there is no image or one is not a PNG, JPEG, WebP or GIF.
+   */
+  async saveCapture(images: CaptureImageInput[], caller: MediaCaller, source: string, opts: { prompt?: string } = {}): Promise<CaptureResult> {
+    if (!images.length) throw new MediaError("There is no image to save", 400);
+    if (images.length > MEDIA_LIMITS.maxReferenceImages) throw new MediaError(`At most ${MEDIA_LIMITS.maxReferenceImages} images at once`, 400);
+    const decoded = images.map((img, i) => {
+      let bytes = img.bytes;
+      let mime = img.mimeType;
+      if (!bytes) {
+        const raw = img.base64 ?? "";
+        if (raw.startsWith("data:")) mime ??= /^data:([^;,]+)/.exec(raw)?.[1];
+        bytes = new Uint8Array(Buffer.from(raw.startsWith("data:") ? raw.slice(raw.indexOf(",") + 1) : raw, "base64"));
+      }
+      if (!bytes.byteLength) throw new MediaError(`Image ${i + 1} is empty`, 400);
+      if (bytes.byteLength > MEDIA_LIMITS.maxOutputBytes) throw new MediaError(`Image ${i + 1} is larger than ${MEDIA_LIMITS.maxOutputBytes / 1024 / 1024} MB`, 400);
+      const mimeType = sniffImageMime(bytes) ?? mime;
+      if (!mimeType || !IMAGE_EXTENSIONS[mimeType]) throw new MediaError(`Image ${i + 1} is not a PNG, JPEG, WebP or GIF`, 400);
+      return { bytes, mimeType };
+    });
+    const id = newId();
+    const model = source.trim().slice(0, 200) || "capture";
+    const prompt = (opts.prompt?.trim() || `Returned by ${model}`).slice(0, MEDIA_LIMITS.storedPromptChars);
+    const assets = await this.saveAssets(id, decoded);
+    this.record({
+      id, at: new Date().toISOString(), kind: "capture", caller, status: "ok", model, prompt, n: assets.length,
+      latencyMs: 0, costUsd: 0, usage: { images: assets.length }, assets,
+    });
+    return {
+      id, kind: "capture", model,
+      images: assets.map((a) => ({ ...a, file: join(this.deps.polpoDir(), a.path), url: mediaImageApiPath(id, a.index) })),
+    };
   }
 
   /** Generate images from a prompt (and reference images). Throws MediaError (400, 409, 429, 502, 504). */
@@ -484,4 +536,27 @@ export function registerMediaService(polpoDir: string, service: MediaService): v
 
 export function mediaServiceFor(polpoDir: string): MediaService | undefined {
   return services.get(polpoDir);
+}
+
+/** "img_…#2" (or "media img_…#2"): a media log image, as a file another tool may send. */
+const MEDIA_REF = /^(?:media\s+)?(img_[a-z0-9]{6,40})(?:#(\d{1,3}))?$/;
+
+export function isMediaRef(ref: string): boolean {
+  return MEDIA_REF.test(ref.trim());
+}
+
+/**
+ * A media log image named by its ref ("img_…#0"): its file on disk, a readable file name and its
+ * type. Channel tools take it where they take a workspace file (the media log is under .polpo,
+ * which they never read). Undefined when it is not a ref or there is no such image.
+ */
+export function resolveMediaRef(polpoDir: string, ref: string): { file: string; filename: string; mimeType: string } | undefined {
+  const m = MEDIA_REF.exec(ref.trim());
+  if (!m) return undefined;
+  const store = mediaServiceFor(polpoDir)?.store ?? new FileMediaLogStore(() => polpoDir);
+  const index = m[2] ? Number(m[2]) : 0;
+  const asset = store.get(m[1]!)?.assets.find((a) => a.index === index);
+  const file = asset ? store.assetFile(asset.path) : undefined;
+  if (!asset || !file) return undefined;
+  return { file, filename: `${m[1]}-${index}.${IMAGE_EXTENSIONS[asset.mimeType] ?? "png"}`, mimeType: asset.mimeType };
 }

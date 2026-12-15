@@ -62,7 +62,7 @@ const where = {
   topic: Type.Optional(Type.Number({ description: "A forum topic of the group" })),
 };
 const fileRef = {
-  file: Type.Optional(Type.String({ description: "A file of your workspace (path)" })),
+  file: Type.Optional(Type.String({ description: "A file of your workspace (path), or a media image by ref (img_…#0: an image a connector tool returned)" })),
   url: Type.Optional(Type.String({ description: "Or an https URL Telegram downloads itself" })),
 };
 

@@ -12,7 +12,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { isMediaId, type MediaLogEntry, type MediaLogPage } from "@polpo-ai/core/media";
+import { isMediaId, type MediaLogEntry, type MediaLogKind, type MediaLogPage } from "@polpo-ai/core/media";
 
 function readJson<T>(path: string): T | undefined {
   try { return JSON.parse(readFileSync(path, "utf-8")) as T; } catch { return undefined; }
@@ -80,7 +80,7 @@ export class FileMediaLogStore {
   }
 
   /** Newest first, filtered; the cursor is an offset. */
-  list(o: { limit?: number; cursor?: string; caller?: string; callerId?: string; status?: "ok" | "error"; kind?: "generate" | "edit" } = {}): MediaLogPage {
+  list(o: { limit?: number; cursor?: string; caller?: string; callerId?: string; status?: "ok" | "error"; kind?: MediaLogKind } = {}): MediaLogPage {
     const all = this.index().filter((d) => (!o.caller || d.caller.kind === o.caller) && (!o.callerId || d.caller.id === o.callerId)
       && (!o.status || d.status === o.status) && (!o.kind || d.kind === o.kind));
     const offset = o.cursor && /^\d+$/.test(o.cursor) ? Number(o.cursor) : 0;
