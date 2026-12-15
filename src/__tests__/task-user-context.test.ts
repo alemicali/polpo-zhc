@@ -25,7 +25,7 @@ const settings = {
 
 // an agent with everything that must not reach an app's user: its own computer (default), an egress
 // proxy for its browser, a sandbox egress, the memory and vault below
-const agent = { name: "helper", model: "anthropic:claude-sonnet-4-5", browserEgress: "office", computers: ["agent-box"], defaultComputer: "agent-box", sandbox: { egress: "home" } };
+const agent = { name: "helper", model: "anthropic:claude-sonnet-4-6", browserEgress: "office", computers: ["agent-box"], defaultComputer: "agent-box", sandbox: { egress: "home" } };
 
 function orchestrator(o: { agent?: any; task?: any; providers?: string[] } = {}) {
   const task: any = {
@@ -188,6 +188,6 @@ describe("the engine for a user's task run", () => {
   });
 
   test("never starts on this server: without a remote machine the engine refuses", () => {
-    expect(() => spawnEngine({ ...helper, model: "anthropic:claude-sonnet-4-5" } as AgentConfig, task, dir, { polpoDir: dir } as any)).toThrow(/fresh remote machine/);
+    expect(() => spawnEngine({ ...helper, model: "anthropic:claude-sonnet-4-6" } as AgentConfig, task, dir, { polpoDir: dir } as any)).toThrow(/fresh remote machine/);
   });
 });
