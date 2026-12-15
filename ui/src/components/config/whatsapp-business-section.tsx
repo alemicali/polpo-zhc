@@ -554,6 +554,7 @@ export function WaBusinessLive({ channel }: { channel: string }) {
  * and erase a contact with its messages (a GDPR request), after a confirmation.
  */
 export function WaBusinessContacts({ channel }: { channel: string }) {
+  const { status: chStatus } = useWaBusinessStatus(channel);
   const { contacts, isLoading, error, setOptIn, erase, setBlocked } = useWaContacts(channel);
   const [open, setOpen] = useState<string | null>(null);
   const openContact = contacts.find((c) => c.waId === open) ?? null;
@@ -623,7 +624,7 @@ export function WaBusinessContacts({ channel }: { channel: string }) {
           void run(waId, () => erase(waId), "Contact erased").then(() => setErasing(null));
         }}
       />
-      <WaContactSheet channel={channel} contact={openContact} onOpenChange={(o) => { if (!o) setOpen(null); }} setOptIn={setOptIn} setBlocked={setBlocked} erase={erase} />
+      <WaContactSheet channel={channel} contact={openContact} onOpenChange={(o) => { if (!o) setOpen(null); }} setOptIn={setOptIn} setBlocked={setBlocked} erase={erase} directSend={!!chStatus?.capabilities?.directSend} />
     </div>
   );
 }

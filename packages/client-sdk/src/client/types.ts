@@ -4305,6 +4305,8 @@ export interface WaBusinessStatus {
     marketingMessagesApi: boolean;
     profilePhoto: boolean;
     sharedRoutes: string[];
+    /** Direct Send (utility messages without a template) is switched on. */
+    directSend?: boolean;
   };
   lastAccountEvent?: { field: string; summary: string; at: string };
 }
@@ -4635,6 +4637,9 @@ export interface WaBusinessGroup {
   /** get only, groups with approval. */
   joinRequests?: WaBusinessGroupJoinRequest[];
 }
+
+/** Cart and catalog in the chat. */
+export interface WaBusinessCommerce { cartEnabled: boolean; catalogVisible: boolean }
 
 /** The WhatsApp Business app on the same number (coexistence) and its sync. */
 export interface WaBusinessCoexistence {

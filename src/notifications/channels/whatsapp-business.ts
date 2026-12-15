@@ -638,6 +638,34 @@ export class WaGraphClient {
     await this.request("DELETE", `${this.o.phoneNumberId}/message_qrdls/${encodeURIComponent(code)}`);
   }
 
+  // ── Direct Send and commerce settings ──
+
+  /** A utility / authentication message without a template (Direct Send); the wamid. */
+  async sendDirect(to: string, d: { category: "utility" | "authentication"; text: string; button?: { text: string; url: string }; templateName?: string }): Promise<string> {
+    const body = d.button
+      ? { type: "interactive", interactive: { type: "cta_url", body: { text: d.text }, action: { name: "cta_url", parameters: { display_text: d.button.text, url: d.button.url } } } }
+      : { type: "text", text: { body: d.text } };
+    return this.sendPayload(to, { ...body, category: d.category, ...(d.templateName ? { direct_send_config: { template_name: d.templateName } } : {}) });
+  }
+
+  /** The templates Meta generated from Direct Sends. */
+  async listGeneratedTemplates(): Promise<WaTemplate[]> {
+    const r = await this.request<{ data?: any[] }>("GET", `${this.o.wabaId}/message_templates?source=AUTO_GENERATED&fields=${TEMPLATE_FIELDS}&limit=100`);
+    return (r.data ?? []).map(toTemplate);
+  }
+
+  /** Cart and catalog in the chat. */
+  async commerceSettings(): Promise<{ cartEnabled: boolean; catalogVisible: boolean }> {
+    const r = await this.request<{ data?: Array<{ is_cart_enabled?: boolean; is_catalog_visible?: boolean }> }>("GET", `${this.o.phoneNumberId}/whatsapp_commerce_settings`);
+    const d = r.data?.[0] ?? {};
+    return { cartEnabled: d.is_cart_enabled !== false, catalogVisible: d.is_catalog_visible === true };
+  }
+
+  async setCommerceSettings(o: { cartEnabled?: boolean; catalogVisible?: boolean }): Promise<void> {
+    if (o.cartEnabled !== undefined) await this.request("POST", `${this.o.phoneNumberId}/whatsapp_commerce_settings?is_cart_enabled=${o.cartEnabled}`);
+    if (o.catalogVisible !== undefined) await this.request("POST", `${this.o.phoneNumberId}/whatsapp_commerce_settings?is_catalog_visible=${o.catalogVisible}`);
+  }
+
   // ── Coexistence (WhatsApp Business app on the same number) and thread control ──
 
   /** Whether the number is also on the WhatsApp Business app. */

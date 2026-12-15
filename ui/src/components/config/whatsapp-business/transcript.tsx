@@ -432,10 +432,11 @@ export function WaMessageBubble({ channel, m, all, onReply, onReact, onMarkRead 
       <div className={cn("group max-w-[85%] space-y-1 rounded-lg border px-3 py-2",
         out ? "border-primary/20 bg-primary/5" : "border-border/60 bg-muted/30",
         m.status === "failed" && "border-destructive/40")}>
-        {(m.context?.forwarded || m.edited || m.revoked || m.referral || m.context?.referredProduct || (out && m.sentBy) || (!out && m.participant) || m.imported) && (
+        {(m.context?.forwarded || m.edited || m.revoked || m.referral || m.context?.referredProduct || (out && m.sentBy) || (!out && m.participant) || m.imported || m.type === "direct") && (
           <div className="flex flex-wrap items-center gap-1.5 text-micro text-muted-foreground">
             {out && m.sentBy && <span>{m.sentBy}</span>}
             {m.imported && <span data-testid="wabiz-imported">From the app's history</span>}
+            {m.type === "direct" && <span data-testid="wabiz-direct">Direct Send</span>}
             {!out && m.participant && <span className="font-medium text-foreground" data-testid="wabiz-participant">{m.participant.name ?? m.participant.id}</span>}
             {m.context?.forwarded && <span className="inline-flex items-center gap-0.5" data-testid="wabiz-forwarded"><Forward className="h-3 w-3" />{m.context.frequentlyForwarded ? "Forwarded many times" : "Forwarded"}</span>}
             {m.edited && <span className="inline-flex items-center gap-0.5" data-testid="wabiz-edited"><Pencil className="h-3 w-3" />Edited</span>}

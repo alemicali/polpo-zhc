@@ -47,7 +47,7 @@ import { basename, extname, join } from "node:path";
 import {
   WABIZ_MEDIA_LIMITS, WABIZ_PROCESSED_TTL_MS, WABIZ_SECRET_KINDS, WABIZ_SECRET_REF_FIELD, WABIZ_VAULT_OWNER, WABIZ_WINDOW_MS,
   canSendFreeForm, dayStartIso, isBsuid, isPhoneWaId, maskPhone, mediaKindFor, mediaProblem, newContact, normalizeWaId, optInKeyword, optOutKeyword,
-  resolveWaBusinessSettings, wabizChatId, wabizVaultService, waIdFromChat, windowClosesAt,
+  resolveWaBusinessSettings, directSendProblem, type WaBizDirectSend, wabizChatId, wabizVaultService, waIdFromChat, windowClosesAt,
   type ResolvedWaBusinessSettings, type WaBizContact, type WaBizMedia, type WaBizMediaKind, type WaBizMessage, type WaBizOutbound,
   type WaBizSecretKind, type WaBizTemplateInput, type WaBusinessStore,
 } from "@polpo-ai/core/whatsapp-business";
@@ -170,6 +170,8 @@ export interface WaBizChannelStatus {
     marketingMessagesApi: boolean;
     profilePhoto: boolean;
     sharedRoutes: string[];
+    /** Direct Send (utility messages without a template) is switched on. */
+    directSend?: boolean;
   };
   lastAccountEvent?: { field: string; summary: string; at: string };
 }
@@ -1872,6 +1874,14 @@ export class WaBusinessService implements WaBusinessNotifier {
     if (o.categories && !s.allowedCategories.includes(t.category as never)) {
       throw new WaBizPolicyError(`Template ${t.name} is ${t.category}: this channel allows ${s.allowedCategories.join(", ")} (business.allowedCategories)`, "CATEGORY");
     }
+    await this.checkCaps(name, sentBy);
+    return t;
+  }
+
+  /** The day's caps on business-initiated messages (all, and per agent). */
+  private async checkCaps(name: string, sentBy: string): Promise<void> {
+    const s = this.settings(name);
+    const store = this.o.store();
     const since = dayStartIso(this.now());
     const total = await store.countBusinessInitiated(name, since);
     if (total >= s.limits.businessInitiatedPerDay) {
@@ -1882,7 +1892,67 @@ export class WaBusinessService implements WaBusinessNotifier {
       const mine = await store.countBusinessInitiated(name, since, sentBy);
       if (mine >= perAgent) throw new WaBizPolicyError(`Daily cap reached for ${sentBy}: ${mine}/${perAgent} today (business.limits.perAgentPerDay)`, "CAP_REACHED");
     }
-    return t;
+  }
+
+  /** Every check of a Direct Send (switched on, its content, block, opt-out, category allowed, caps). */
+  private async checkDirect(name: string, waId: string, d: WaBizDirectSend, sentBy: string): Promise<void> {
+    const s = this.settings(name);
+    if (!s.directSend) throw new WaBizPolicyError(`Direct Send is off on ${name} (business.directSend; Meta allows it from a messaging limit of 100,000)`, "NOT_CONFIGURED");
+    const p = directSendProblem(d);
+    if (p) throw new WaBizPolicyError(p, "INVALID");
+    const contact = await this.o.store().getContact(name, waId);
+    if (contact?.blocked) throw new WaBizPolicyError(`${maskPhone(waId)} is blocked on ${name}: unblock them first`, "BLOCKED");
+    if (contact?.optOut) throw new WaBizPolicyError(`${maskPhone(waId)} opted out (${contact.optOut.keyword}, ${contact.optOut.at.slice(0, 10)}): no business-initiated messages`, "OPTED_OUT");
+    if (d.category === "authentication" && !isPhoneWaId(await this.address(name, waId))) throw new WaBizPolicyError("Authentication messages need the person's phone number (not a username)", "INVALID");
+    const cat = d.category.toUpperCase();
+    if (!s.allowedCategories.includes(cat as never)) throw new WaBizPolicyError(`${cat} messages are not allowed on this channel (business.allowedCategories: ${s.allowedCategories.join(", ")})`, "CATEGORY");
+    await this.checkCaps(name, sentBy);
+  }
+
+  /**
+   * Direct Send: a utility (or authentication) message outside the window without a template —
+   * Meta generates the template. Same rules as a template; agents queue for approval like templates.
+   */
+  async sendDirect(name: string, to: string, d: WaBizDirectSend, o: { sentBy: string; approval: "queue" | "direct"; reason?: string }): Promise<WaBizSendResult> {
+    this.need(name);
+    const waId = await this.resolveId(name, waIdFromChat(to));
+    if (!waId) throw new WaBizPolicyError("No recipient", "NOT_FOUND");
+    await this.checkDirect(name, waId, d, o.sentBy);
+    const store = this.o.store();
+    const text = d.button ? `${d.text}\n[${d.button.text}: ${d.button.url}]` : d.text;
+    if (o.approval === "queue" && this.settings(name).approveTemplates) {
+      const id = `pending_${this.now().toString(36)}${randomBytes(4).toString("hex")}`;
+      const at = this.iso();
+      await store.saveMessage({
+        id, channel: name, waId, direction: "out", type: "direct", initiated: "business", sentBy: o.sentBy, status: "pending_approval", text, bodyLength: text.length,
+        statuses: [{ status: "pending_approval", at }],
+        pending: { template: "(direct send)", language: "", params: [], requestedBy: o.sentBy, requestedAt: at, ...(o.reason ? { reason: o.reason } : {}), direct: d },
+        content: { direct: d }, createdAt: at, updatedAt: at,
+      });
+      this.emitStatus(name, id, "pending_approval", "out", waId);
+      return { status: "pending_approval", id, note: `Waiting for an operator's approval (Settings → Channels → ${name}, or the API / MCP): id ${id}` };
+    }
+    const id = await this.graph(name).sendDirect(await this.address(name, waId), d);
+    await this.saveOutbound(name, waId, [id], { type: "direct", initiated: "business", sentBy: o.sentBy, text, bodyLength: text.length, content: { direct: d } });
+    return { status: "sent", ids: [id] };
+  }
+
+  /** The templates Meta generated from Direct Sends. */
+  async generatedTemplates(name: string): Promise<WaTemplate[]> {
+    this.need(name);
+    return this.graph(name).listGeneratedTemplates();
+  }
+
+  async commerceSettings(name: string): Promise<{ cartEnabled: boolean; catalogVisible: boolean }> {
+    this.need(name);
+    return this.graph(name).commerceSettings();
+  }
+
+  /** Cart and catalog in the chat (the catalog itself is linked in Commerce Manager). */
+  async setCommerceSettings(name: string, o: { cartEnabled?: boolean; catalogVisible?: boolean }): Promise<{ cartEnabled: boolean; catalogVisible: boolean }> {
+    this.need(name);
+    await this.graph(name).setCommerceSettings(o);
+    return this.graph(name).commerceSettings();
   }
 
   /**
@@ -1934,8 +2004,14 @@ export class WaBusinessService implements WaBusinessNotifier {
     if (!m || m.channel !== name || m.status !== "pending_approval" || !m.pending) throw new WaBizPolicyError(`No send waiting for approval with id ${id}`, "NOT_FOUND");
     const input: WaBizTemplateInput = m.pending.components ?? { body: m.pending.params };
     // the rules are checked again: the contact may have opted out, the day's cap may be used up
-    const t = await this.checkTemplate(name, m.waId, m.pending.template, m.pending.language, input, m.sentBy ?? "polpo", { categories: true });
-    const wamid = await this.graph(name).sendTemplate(await this.address(name, m.waId), t, input, { marketing: this.settings(name).marketingMessagesApi && t.category === "MARKETING" });
+    let wamid: string;
+    if (m.pending.direct) {
+      await this.checkDirect(name, m.waId, m.pending.direct, m.sentBy ?? "polpo");
+      wamid = await this.graph(name).sendDirect(await this.address(name, m.waId), m.pending.direct);
+    } else {
+      const t = await this.checkTemplate(name, m.waId, m.pending.template, m.pending.language, input, m.sentBy ?? "polpo", { categories: true });
+      wamid = await this.graph(name).sendTemplate(await this.address(name, m.waId), t, input, { marketing: this.settings(name).marketingMessagesApi && t.category === "MARKETING" });
+    }
     await store.deleteMessage(id);
     const at = this.iso();
     await store.saveMessage({
@@ -2305,7 +2381,7 @@ export class WaBusinessService implements WaBusinessNotifier {
       ...(templates ? { templates } : {}),
       capabilities: {
         media: s.media, ...(s.catalogId ? { catalogId: s.catalogId } : {}), ...(s.payments ? { payments: { market: s.payments.market } } : {}),
-        marketingMessagesApi: s.marketingMessagesApi, profilePhoto: !!s.appId, sharedRoutes: Object.keys(s.sharedRoutes),
+        marketingMessagesApi: s.marketingMessagesApi, profilePhoto: !!s.appId, sharedRoutes: Object.keys(s.sharedRoutes), directSend: s.directSend,
       },
       ...(lastAccount ? { lastAccountEvent: { field: lastAccount.field, summary: lastAccount.summary, at: lastAccount.at } } : {}),
     };

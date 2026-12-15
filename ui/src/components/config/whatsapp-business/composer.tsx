@@ -20,7 +20,7 @@ import {
   templatePreviewText, type TemplateNeeds,
 } from "./wabiz-lib";
 
-export type ComposerMode = "text" | "media" | "buttons" | "list" | "cta" | "location_request" | "request_contact_info" | "location" | "template";
+export type ComposerMode = "text" | "media" | "buttons" | "list" | "cta" | "location_request" | "request_contact_info" | "location" | "template" | "direct";
 
 const MODES: Array<{ mode: ComposerMode; label: string; window: boolean }> = [
   { mode: "text", label: "Text", window: true },
@@ -32,6 +32,7 @@ const MODES: Array<{ mode: ComposerMode; label: string; window: boolean }> = [
   { mode: "request_contact_info", label: "Ask phone number", window: true },
   { mode: "location", label: "Location", window: true },
   { mode: "template", label: "Template", window: false },
+  { mode: "direct", label: "Direct Send", window: false },
 ];
 
 function Counter({ value, max }: { value: string; max: number }) {
@@ -56,16 +57,19 @@ export interface WaComposerProps {
   onClearReply?: () => void;
   send: (message: WaBizOutbound, file?: WaBizFileInput) => Promise<unknown>;
   sendTemplate: (input: { template: string; language?: string; components?: WaBizTemplateInput; queue?: boolean; reason?: string }) => Promise<WaBusinessSendResult>;
+  /** Direct Send (the channel has it on): a utility message outside the window without a template. */
+  sendDirect?: (input: { text: string; button?: { text: string; url: string } }) => Promise<WaBusinessSendResult>;
 }
 
-export function WaComposer({ windowOpen, optedOut, blocked, templates, replyTo, onClearReply, send, sendTemplate }: WaComposerProps) {
+export function WaComposer({ windowOpen, optedOut, blocked, templates, replyTo, onClearReply, send, sendTemplate, sendDirect }: WaComposerProps) {
   const [mode, setMode] = useState<ComposerMode>(windowOpen ? "text" : "template");
-  const active = !windowOpen && mode !== "template" ? "template" : mode;
+  const active = (!windowOpen && mode !== "template" && mode !== "direct") || (mode === "direct" && !sendDirect) ? "template" : mode;
+  const modes = MODES.filter((m) => m.mode !== "direct" || !!sendDirect);
   if (blocked) return <p className="text-caption text-warning" data-testid="wabiz-composer-blocked">This contact is blocked: unblock it to write.</p>;
   return (
     <div className="space-y-2" data-testid="wabiz-composer">
       <div className="flex flex-wrap gap-1" role="tablist" aria-label="Message type">
-        {MODES.map((m) => {
+        {modes.map((m) => {
           const disabled = m.window && !windowOpen;
           return (
             <Button key={m.mode} type="button" role="tab" aria-selected={active === m.mode} size="sm" variant={active === m.mode ? "default" : "outline"} className="h-7 text-xs"
@@ -84,7 +88,37 @@ export function WaComposer({ windowOpen, optedOut, blocked, templates, replyTo, 
       )}
       {active === "template"
         ? <TemplateComposer templates={templates} optedOut={!!optedOut} sendTemplate={sendTemplate} />
+        : active === "direct" && sendDirect ? <DirectComposer optedOut={!!optedOut} sendDirect={sendDirect} />
         : <FreeFormComposer mode={active} replyTo={replyTo?.id} send={async (m, f) => { await send(m, f); onClearReply?.(); }} />}
+    </div>
+  );
+}
+
+/** Direct Send: utility content only (Meta makes the template; marketing is refused and penalised). */
+function DirectComposer({ optedOut, sendDirect }: { optedOut: boolean; sendDirect: NonNullable<WaComposerProps["sendDirect"]> }) {
+  const [text, setText] = useState("");
+  const [btnText, setBtnText] = useState("");
+  const [btnUrl, setBtnUrl] = useState("");
+  const { busy, run } = useSending();
+  const withButton = !!(btnText.trim() || btnUrl.trim());
+  const problem = optedOut ? "This contact opted out: no business-initiated messages"
+    : !text.trim() ? "Write the message" : text.length > 1024 ? "At most 1,024 characters"
+      : withButton && (!btnText.trim() || btnText.length > 20) ? "Button text: 1 to 20 characters"
+        : withButton && !/^https:\/\/\S+$/.test(btnUrl.trim()) ? "Button link: an https URL" : undefined;
+  return (
+    <div className="space-y-2" data-testid="wabiz-direct-composer">
+      <p className="text-micro text-muted-foreground">A utility message (an update, a reminder, a confirmation — never promotion) without a template: Meta makes the template and bills it as utility.</p>
+      <Field label="Message" hint={<Counter value={text} max={1024} />}>
+        <Textarea rows={3} className="text-xs" value={text} onChange={(e) => setText(e.target.value)} data-testid="wabiz-direct-text" />
+      </Field>
+      <div className="flex gap-1.5">
+        <Input className="h-8 w-32 text-xs" placeholder="Button (optional)" maxLength={20} value={btnText} onChange={(e) => setBtnText(e.target.value)} />
+        <Input className="h-8 text-xs" placeholder="https://…" value={btnUrl} onChange={(e) => setBtnUrl(e.target.value)} />
+      </div>
+      <SendBar problem={problem} busy={busy} onSend={() => void run(async () => {
+        const r = await sendDirect({ text: text.trim(), ...(withButton ? { button: { text: btnText.trim(), url: btnUrl.trim() } } : {}) });
+        if (r.status === "pending_approval") toast.info("Waiting for approval");
+      }, "Sent", () => { setText(""); setBtnText(""); setBtnUrl(""); })} />
     </div>
   );
 }

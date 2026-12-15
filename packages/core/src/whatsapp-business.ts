@@ -111,6 +111,11 @@ export interface WaBusinessSettings {
    * answers: INIT opens the first screen, data_exchange completes the flow with the data.
    */
   flowEndpoints?: Record<string, string>;
+  /**
+   * Direct Send: utility messages outside the 24-hour window without a template (Meta generates it).
+   * Meta allows it from a messaging limit of 100,000; off by default.
+   */
+  directSend?: boolean;
   /** The WhatsApp Business app on the same number (coexistence). */
   coexistence?: {
     /** After someone writes from the app, the agent stays quiet in that chat for this long (default 30, 0: never). */
@@ -154,6 +159,7 @@ export interface ResolvedWaBusinessSettings {
   groups: { agentReplies: boolean };
   calling: { onIncoming: "ring" | "reject" | "forward"; forwardUrl?: string };
   coexistence: { pauseAgentMinutes: number };
+  directSend: boolean;
 }
 
 export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): ResolvedWaBusinessSettings {
@@ -179,6 +185,7 @@ export function resolveWaBusinessSettings(b: WaBusinessSettings | undefined): Re
     sharedRoutes: { ...(b?.sharedApp?.routes ?? {}) },
     flowEndpoints: { ...(b?.flowEndpoints ?? {}) },
     groups: { agentReplies: b?.groups?.agentReplies !== false },
+    directSend: b?.directSend === true,
     coexistence: { pauseAgentMinutes: Number.isFinite(b?.coexistence?.pauseAgentMinutes) && b!.coexistence!.pauseAgentMinutes! >= 0 ? Math.min(b!.coexistence!.pauseAgentMinutes!, 7 * 24 * 60) : 30 },
     calling: {
       onIncoming: b?.calling?.onIncoming === "reject" || (b?.calling?.onIncoming === "forward" && b.calling.forwardUrl) ? b.calling.onIncoming : "ring",
@@ -521,6 +528,8 @@ export interface WaBizMessage {
     template: string; language: string; params: string[]; requestedBy: string; requestedAt: string; reason?: string;
     /** Every component's parameters (header, named body parameters, buttons, carousel cards). */
     components?: WaBizTemplateInput;
+    /** A Direct Send waiting for approval instead of a template. */
+    direct?: WaBizDirectSend;
   };
   /** Image, audio, voice note, video, document or sticker. */
   media?: WaBizMedia;
@@ -593,6 +602,29 @@ export function windowClosesAt(contact: Pick<WaBizContact, "lastInboundAt"> | un
 export function dayStartIso(now = Date.now()): string {
   const d = new Date(now);
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
+}
+
+/** Direct Send: a utility (or authentication) message without a template; Meta makes the template. */
+export interface WaBizDirectSend {
+  category: "utility" | "authentication";
+  text: string;
+  /** A call-to-action link button. */
+  button?: { text: string; url: string };
+  /** The name Meta gives the template it generates (else auto_generated_…). */
+  templateName?: string;
+}
+
+/** What is wrong with a Direct Send before Meta sees it. */
+export function directSendProblem(d: WaBizDirectSend): string | undefined {
+  if (d.category !== "utility" && d.category !== "authentication") return "category: utility or authentication (marketing cannot be sent this way)";
+  if (!d.text?.trim()) return "text: the message";
+  if (d.text.length > 1024) return "text: at most 1,024 characters";
+  if (d.button) {
+    if (!d.button.text?.trim() || d.button.text.length > 20) return "button.text: 1 to 20 characters";
+    if (!/^https:\/\/\S+$/.test(d.button.url ?? "")) return "button.url: an https link";
+  }
+  if (d.templateName !== undefined && !/^[a-z0-9_]{1,512}$/.test(d.templateName)) return "templateName: lowercase letters, digits and underscores";
+  return undefined;
 }
 
 export function newContact(channel: string, waId: string, at = nowIso()): WaBizContact {

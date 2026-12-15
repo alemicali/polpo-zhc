@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Ban, Copy, ExternalLink, ImageUp, KeyRound, Loader2, Pencil, Plus, QrCode, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows, useWaGroups, useWaCalling, useWaCoexistence,
+  useWaAccountEvents, useWaAnalytics, useWaAutomation, useWaBlocked, useWaBusinessProfile, useWaBusinessStatus, useWaPhone, useWaQrCodes, useWaTemplates, useWaUsername, useWaFlows, useWaGroups, useWaCalling, useWaCoexistence, useWaCommerce,
   type WaBusinessAnalyticsKind, type WaBusinessAnalyticsQuery, type WaBusinessPhoneAction, type WaBusinessStatus, type WaBusinessTemplate,
   type WaBusinessTemplateDefinition, type WaBusinessGroup, type WaBusinessCallPermission, type WaBusinessFlow, type WaFlowCategory, type WaFlowValidationError,
 } from "@polpo-ai/react";
@@ -712,6 +712,39 @@ export function WaCoexistencePanel({ channel }: { channel: string }) {
   );
 }
 
+// ── Commerce and Direct Send ─────────────────────────────────────────
+
+export function WaCommercePanel({ channel, directSend }: { channel: string; directSend?: boolean }) {
+  const { commerce, error, update, generatedTemplates } = useWaCommerce(channel);
+  const { busy, run } = useRun();
+  const [generated, setGenerated] = useState<WaBusinessTemplate[] | null>(null);
+  return (
+    <div className="space-y-2 rounded-md border border-border/40 p-2.5" data-testid="wabiz-commerce">
+      <p className="text-xs font-medium">Shop in the chat</p>
+      {error && <p className="text-caption text-destructive">{error.message}</p>}
+      {commerce && (["catalogVisible", "cartEnabled"] as const).map((k) => (
+        <label key={k} className="flex items-center justify-between gap-2 text-xs">
+          {k === "catalogVisible" ? "Show the catalog (store button)" : "Cart"}
+          <Switch checked={commerce[k]} disabled={busy === k} data-testid={`wabiz-commerce-${k}`}
+            onCheckedChange={(v) => void run(k, () => update({ [k]: v }), "Saved")} />
+        </label>
+      ))}
+      <div className="border-t border-border/40 pt-2">
+        <div className="flex items-center gap-2">
+          <p className="text-xs font-medium">Direct Send</p>
+          <Badge variant="outline" className={cn("font-normal", directSend ? TONE.success : TONE.muted)}>{directSend ? "on" : "off"}</Badge>
+          {directSend && <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs" disabled={busy === "gen"} data-testid="wabiz-direct-generated"
+            onClick={() => void run("gen", async () => setGenerated(await generatedTemplates()), "Loaded")}>Templates Meta made</Button>}
+        </div>
+        <p className="text-micro text-muted-foreground">Utility messages outside the window without a template — Meta makes the template. Needs a messaging limit of 100,000 (business.directSend).</p>
+        {generated && (generated.length
+          ? generated.map((t) => <div key={`${t.name}-${t.language}`} className="flex items-center gap-2 text-caption"><span className="min-w-0 flex-1 truncate font-mono">{t.name}</span><span className="text-muted-foreground">{t.language}</span><Badge variant="outline" className={cn("font-normal", TONE[templateStatusTone(t.status)])}>{t.status.toLowerCase()}</Badge></div>)
+          : <p className="text-caption text-muted-foreground">None yet.</p>)}
+      </div>
+    </div>
+  );
+}
+
 // ── Calls ────────────────────────────────────────────────────────────
 
 const WEEK = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] as const;
@@ -1060,7 +1093,7 @@ export function WaBusinessManage({ channel }: { channel: string }) {
       <TabsContent value="flows"><WaFlowsPanel channel={channel} /></TabsContent>
       <TabsContent value="groups"><WaGroupsPanel channel={channel} /></TabsContent>
       <TabsContent value="calls"><WaCallingPanel channel={channel} /></TabsContent>
-      <TabsContent value="phone" className="space-y-3"><WaUsernamePanel channel={channel} /><WaCoexistencePanel channel={channel} />{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
+      <TabsContent value="phone" className="space-y-3"><WaUsernamePanel channel={channel} /><WaCoexistencePanel channel={channel} /><WaCommercePanel channel={channel} directSend={!!status?.capabilities?.directSend} />{status ? <WaPhonePanel channel={channel} status={status} /> : <p className="text-caption text-muted-foreground">Loading…</p>}</TabsContent>
       <TabsContent value="analytics"><WaAnalyticsPanel channel={channel} /></TabsContent>
       <TabsContent value="account"><WaAccountEventsList channel={channel} /></TabsContent>
       <TabsContent value="blocked"><WaBlockedList channel={channel} /></TabsContent>

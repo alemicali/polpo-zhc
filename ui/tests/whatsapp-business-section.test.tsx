@@ -365,6 +365,21 @@ describe("composer", () => {
     expect(p.send).toHaveBeenCalledWith({ type: "media", kind: "image", caption: "ecco", replyTo: "wamid.9" }, { data: "aGk=", mimeType: "image/png", filename: "hi.png" });
   });
 
+  test("Direct Send: offered outside the window only when the channel has it, utility text with an optional link button", async () => {
+    const plain = props({ windowOpen: false });
+    await act(async () => root.render(<WaComposer {...plain} />));
+    expect(byText("Direct Send")).toBeUndefined();
+    const sendDirect = vi.fn(async () => ({ status: "sent" as const, ids: ["w"] }));
+    const p = props({ windowOpen: false, sendDirect });
+    await act(async () => root.render(<WaComposer {...p} />));
+    await click(byText("Direct Send"));
+    expect(q("wabiz-composer-problem")?.textContent).toBe("Write the message");
+    await type(q("wabiz-direct-text"), "Il tuo ordine è partito");
+    expect(q("wabiz-composer-problem")).toBeNull();
+    await click(q("wabiz-composer-send"));
+    expect(sendDirect).toHaveBeenCalledWith({ text: "Il tuo ordine è partito" });
+  });
+
   test("list and link button validation", async () => {
     const p = props();
     await act(async () => root.render(<WaComposer {...p} />));

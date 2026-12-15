@@ -82,6 +82,9 @@ function graphStub() {
     if (path.startsWith(`${WABA}/message_templates`) && (init?.method ?? "GET") === "GET") return json(200, { data: TEMPLATES });
     if (path.startsWith(`${WABA}/message_templates`) && init?.method === "POST") return json(200, { id: "t9", status: "PENDING", category: body.category });
     if (path.startsWith(`${WABA}/message_templates`) && init?.method === "DELETE") return json(200, { success: true });
+    if (path.startsWith(`${PHONE_ID}/whatsapp_commerce_settings`)) {
+      return init?.method === "POST" ? json(200, { success: true }) : json(200, { data: [{ is_cart_enabled: true, is_catalog_visible: false, id: "cs1" }] });
+    }
     if (path === `${PHONE_ID}/messages` && body?.status === "read") return json(200, { success: true });
     if (path === `${PHONE_ID}/messages` || path === `${PHONE_ID}/marketing_messages`) return json(200, { messages: [{ id: `wamid.out${++n}` }] });
     if (path === `${PHONE_ID}/media`) return json(200, { id: "media.up1" });
@@ -763,7 +766,7 @@ describe("MCP: the whatsapp-business toolset end to end", () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["polpo_wabiz_send_media", "polpo_wabiz_send_interactive", "polpo_wabiz_send_flow", "polpo_wabiz_send_products",
       "polpo_wabiz_send_order", "polpo_wabiz_react", "polpo_wabiz_template_manage", "polpo_wabiz_profile", "polpo_wabiz_block", "polpo_wabiz_analytics", "polpo_wabiz_phone", "polpo_wabiz_show",
-      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows", "polpo_wabiz_groups", "polpo_wabiz_calling", "polpo_wabiz_handover", "polpo_wabiz_coexistence"]));
+      "polpo_wabiz_automation", "polpo_wabiz_qr", "polpo_wabiz_username", "polpo_wabiz_flows", "polpo_wabiz_groups", "polpo_wabiz_calling", "polpo_wabiz_handover", "polpo_wabiz_coexistence", "polpo_wabiz_send_direct", "polpo_wabiz_commerce"]));
     const unconfirmed = await client.callTool({ name: "polpo_wabiz_send_interactive", arguments: { to: CUSTOMER, message: { type: "location_request", body: "Dove sei?" } } });
     expect(unconfirmed.isError).toBe(true);
     expect(textOf(unconfirmed)).toContain("confirm: true");
@@ -1112,5 +1115,43 @@ describe("WhatsApp Business app on the same number, and who answers a conversati
     await post(r, text("wamid.t2", "un'altra cosa"));
     expect(handle).toHaveBeenCalledTimes(1);
     await expect(r.service.threadControl("shop", CUSTOMER, "pass", { targetRole: "boss" as any })).rejects.toThrow(/targetRole/);
+  });
+});
+
+describe("Direct Send and the shop in the chat", () => {
+  it("sends a utility message outside the window without a template, with the same rules as templates", async () => {
+    const off = await rig();
+    await expect(off.service.sendDirect("shop", CUSTOMER, { category: "utility", text: "Il tuo ordine A1 è partito" }, { sentBy: "operator", approval: "direct" }))
+      .rejects.toMatchObject({ code: "NOT_CONFIGURED" });
+
+    const r = await rig({ config: { business: { directSend: true, limits: { businessInitiatedPerDay: 2 } } } });
+    const sent = await r.service.sendDirect("shop", CUSTOMER, { category: "utility", text: "Il tuo ordine A1 è partito", button: { text: "Traccia", url: "https://shop.example.com/t/A1" }, templateName: "order_shipped" },
+      { sentBy: "operator", approval: "direct" });
+    expect(sent.status).toBe("sent");
+    const body = r.graph.sends().at(-1)!.body;
+    expect(body).toMatchObject({ category: "utility", type: "interactive", direct_send_config: { template_name: "order_shipped" },
+      interactive: { type: "cta_url", action: { parameters: { display_text: "Traccia", url: "https://shop.example.com/t/A1" } } } });
+    expect(await r.store.getMessage((sent as { ids: string[] }).ids[0]!)).toMatchObject({ type: "direct", initiated: "business", direction: "out" });
+
+    await expect(r.service.sendDirect("shop", CUSTOMER, { category: "marketing" as any, text: "Saldi!" }, { sentBy: "operator", approval: "direct" })).rejects.toMatchObject({ code: "INVALID" });
+    await expect(r.service.sendDirect("shop", CUSTOMER, { category: "authentication", text: "Codice 1234" }, { sentBy: "operator", approval: "direct" })).rejects.toMatchObject({ code: "CATEGORY" });
+
+    // agents wait for approval, and approval sends the same message
+    const q = await r.service.sendDirect("shop", CUSTOMER, { category: "utility", text: "Promemoria: ritiro domani" }, { sentBy: "polpo", approval: "queue", reason: "reminder" });
+    expect(q.status).toBe("pending_approval");
+    const before = r.graph.sends().length;
+    await r.service.approve("shop", (q as { id: string }).id, "alice");
+    expect(r.graph.sends().length).toBe(before + 1);
+    expect(r.graph.sends().at(-1)!.body).toMatchObject({ category: "utility", type: "text", text: { body: "Promemoria: ritiro domani" } });
+    // the day's cap counts Direct Sends
+    await expect(r.service.sendDirect("shop", CUSTOMER, { category: "utility", text: "Ancora" }, { sentBy: "operator", approval: "direct" })).rejects.toMatchObject({ code: "CAP_REACHED" });
+  });
+
+  it("reads and changes the cart and catalog, one setting per call", async () => {
+    const r = await rig();
+    expect(await r.service.commerceSettings("shop")).toEqual({ cartEnabled: true, catalogVisible: false });
+    await r.service.setCommerceSettings("shop", { catalogVisible: true, cartEnabled: false });
+    const posts = r.graph.calls.filter((c) => c.method === "POST" && c.url.includes("whatsapp_commerce_settings")).map((c) => c.url.split("?")[1]);
+    expect(posts).toEqual(["is_cart_enabled=false", "is_catalog_visible=true"]);
   });
 });

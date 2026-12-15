@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-wabiz-direct-send",
+    date: "2026-12-15",
+    kind: "new",
+    title: "WhatsApp: messaggi di servizio senza template e negozio in chat",
+    summary: "Con Direct Send mandi un aggiornamento o un promemoria anche fuori dalle 24 ore, senza preparare un template. E scegli se mostrare catalogo e carrello nella chat.",
+    body: [
+      "- Direct Send: fuori dalle 24 ore scrivi un messaggio di servizio (aggiornamento d'ordine, promemoria, conferma) e Meta crea il template da solo. Serve un limite di 100.000 messaggi; mai promozioni.",
+      "- Valgono le stesse regole dei template: chi si è disiscritto non lo riceve, i limiti giornalieri contano, gli agenti aspettano l'approvazione.",
+      "- Nella scheda Telefono, «Negozio in chat»: mostra il catalogo e attiva o spegni il carrello.",
+    ].join("\n"),
+    cta: { label: "Apri i canali", to: "/config?section=channels" },
+  },
+  {
     id: "2026-12-15-wabiz-coexistence",
     date: "2026-12-15",
     kind: "new",
