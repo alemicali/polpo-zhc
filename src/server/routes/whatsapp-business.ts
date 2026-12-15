@@ -102,7 +102,7 @@ const orderItem = z.object({ retailerId: z.string().optional(), name: z.string()
 /** Every free-form message type (inside the 24-hour window). */
 export const WaBizOutboundSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), text: z.string().min(1).max(20_000), previewUrl: z.boolean().optional(), ...replyTo }),
-  z.object({ type: z.literal("media"), kind: mediaKind, link: z.string().url().optional(), mediaId: z.string().optional(), caption: z.string().max(1024).optional(), filename: z.string().max(240).optional(), ...replyTo }),
+  z.object({ type: z.literal("media"), kind: mediaKind, link: z.string().url().optional(), mediaId: z.string().optional(), caption: z.string().max(1024).optional(), filename: z.string().max(240).optional(), voice: z.boolean().optional(), ...replyTo }),
   z.object({ type: z.literal("location"), latitude: z.number(), longitude: z.number(), name: z.string().optional(), address: z.string().optional(), ...replyTo }),
   z.object({ type: z.literal("contacts"), contacts: z.array(z.object({
     name: z.string().min(1), firstName: z.string().optional(), lastName: z.string().optional(),

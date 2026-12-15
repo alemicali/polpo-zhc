@@ -1218,6 +1218,8 @@ export interface ChannelGatewayConfig {
   endpoint?: string;
   /** Endpoint in task mode: what the person reads while the task runs (its result follows). */
   endpointAck?: string;
+  /** Live progress while the agent works: "tools" sends a short line per notable step; "off" (default) only typing. */
+  progress?: "off" | "tools";
   /** Conversation pipe: deliver chat replies through another channel (e.g. in from a webhook, out on Telegram). */
   replyTo?: { channel: string; chatId?: string; echoInbound?: boolean };
   /** "mentions" (default) or "intent": also answer group messages a classifier judges are for this agent. */
@@ -4436,7 +4438,7 @@ export interface WaBizOrderItem {
  */
 export type WaBizOutbound = { replyTo?: string } & (
   | { type: "text"; text: string; previewUrl?: boolean }
-  | { type: "media"; kind: WaBizMediaKind; link?: string; mediaId?: string; caption?: string; filename?: string }
+  | { type: "media"; kind: WaBizMediaKind; link?: string; mediaId?: string; caption?: string; filename?: string; voice?: boolean }
   | { type: "location"; latitude: number; longitude: number; name?: string; address?: string }
   | { type: "contacts"; contacts: WaBizSharedContact[] }
   | { type: "reaction"; messageId: string; emoji: string }

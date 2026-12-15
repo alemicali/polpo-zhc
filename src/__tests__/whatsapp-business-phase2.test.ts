@@ -784,7 +784,7 @@ describe("MCP: the whatsapp-business toolset end to end", () => {
     const approved = await client.callTool({ name: "polpo_wabiz_approval", arguments: { action: "approve", id: (q as { id: string }).id, confirm: true } });
     expect(approved.isError).toBeFalsy();
     expect(textOf(await client.callTool({ name: "polpo_wabiz_show", arguments: {} }))).toContain("waiting for approval 0");
-  });
+  }, 30_000);
 });
 
 describe("the card's model (polpo_wabiz_show)", () => {

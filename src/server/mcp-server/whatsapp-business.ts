@@ -323,18 +323,20 @@ function registerWaBusinessRichTools(tool: Register, deps: McpDeps, pickChannel:
       media_id: z.string().optional().describe("Or a Meta media id already uploaded"),
       caption: z.string().max(1024).optional().describe("A caption (images, videos, documents)"),
       filename: z.string().max(240).optional().describe("The name shown for a document"),
+      voice: z.boolean().optional().describe("audio only: send it as a voice note (OGG/Opus mono up to 512 KB), with play bar and transcription"),
       reply_to: replyToParam,
       confirm: confirmParam("send it (after the person saw it and agreed)"),
     },
     outputSchema: sentOut,
     annotations: SEND,
     scope: "polpo:messages",
-  }, async ({ channel, to, kind, file, link, media_id, caption, filename, reply_to, confirm }) => {
+  }, async ({ channel, to, kind, file, link, media_id, caption, filename, voice, reply_to, confirm }) => {
     if (!file && !link && !media_id) return fail("Give file, link or media_id.");
     return sendMessage(channel, to, {
       type: "media", kind, ...(link ? { link } : {}), ...(media_id ? { mediaId: media_id } : {}), ...(caption ? { caption } : {}),
       ...(kind === "document" && (filename ?? file?.filename) ? { filename: filename ?? file?.filename } : {}), ...(reply_to ? { replyTo: reply_to } : {}),
-    }, confirm, `a ${kind}`, file);
+      ...(voice && kind === "audio" ? { voice: true } : {}),
+    }, confirm, voice ? "a voice note" : `a ${kind}`, file);
   });
 
   tool("whatsapp-business", "polpo_wabiz_send_interactive", {

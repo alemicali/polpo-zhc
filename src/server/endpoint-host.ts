@@ -10,7 +10,7 @@
 import { parseAgentRef, type Task } from "@polpo-ai/core";
 import { computeTaskCost } from "@polpo-ai/core/task-cost";
 import {
-  TURN_MAX_STEPS_HEADER, TURN_TOOLS_HEADER, TURN_USER_CONTEXT_HEADER, internalCallHeaders,
+  TURN_MAX_STEPS_HEADER, TURN_TOOLS_HEADER, TURN_USER_CONTEXT_HEADER, internalCallHeaders, toolProgressDetail,
 } from "@polpo-ai/server";
 import type { Orchestrator } from "../core/orchestrator.js";
 import { connectorManagerFor } from "../mcp/runtime.js";
@@ -145,7 +145,7 @@ export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
         if (typeof delta === "string" && delta) { text += delta; onEvent({ type: "text", delta }); }
         const call = choice?.tool_call;
         if (call?.id && (call.state === "calling" || call.state === "completed" || call.state === "error")) {
-          onEvent({ type: "tool", id: String(call.id), name: String(call.name ?? "tool"), state: call.state });
+          onEvent({ type: "tool", id: String(call.id), name: String(call.name ?? "tool"), state: call.state, ...(call.state === "calling" ? toolProgressDetail(call.arguments) : {}) });
         }
       }
       return { text: text.trim() };

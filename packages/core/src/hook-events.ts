@@ -172,6 +172,7 @@ const EVENT_CATALOG: { [K in PolpoEvent]: Omit<HookEventDef, "name"> } = {
   "approval:rejected": { label: "Approval rejected", description: "A person rejected an approval with feedback; the task goes back for revision.", category: "approval", placeholders: ["requestId", "taskId", "feedback", "rejectionCount", "resolvedBy"] },
   "delay:started": { label: "Delay started", description: "A mission delay started its timer.", category: "delay", placeholders: ["missionId", "group", "delayName", "duration", "expiresAt"] },
   "delay:expired": { label: "Delay expired", description: "A mission delay expired; blocked tasks can start.", category: "delay", placeholders: ["missionId", "group", "delayName"] },
+  "chat:tool": { label: "Chat tool started", description: "A chat turn started a tool (progress shown on messaging channels).", category: "session", placeholders: ["sessionId", "name", "detail"] },
   "chat:turn-started": { label: "Chat turn started", description: "The server started a chat turn on its own (queue, steer, fork, send now).", category: "session", placeholders: ["sessionId", "turnId", "reason"] },
   "chat:queue-updated": { label: "Chat queue updated", description: "A chat session's prompt queue changed.", category: "session", placeholders: ["sessionId"] },
   "agent:message": { label: "Agents talked", description: "An agent asked another or handed it work during a chat: started, answered or failed.", category: "agent", placeholders: ["from", "to", "kind", "status", "message", "answer"] },

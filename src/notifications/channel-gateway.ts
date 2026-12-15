@@ -43,6 +43,7 @@ import type { InboundGroup } from "./telegram-groups.js";
 import type { GroupIntentArbiter, IntentCandidate } from "./group-intent.js";
 import type { ConversationCheckTarget, RoomKind, RoomMessage, RoomStore, VoiceReplyMode } from "@polpo-ai/core";
 import { synthesizeSpeech, transcribeSpeech } from "../tools/audio-tools.js";
+import { progressLanguage, progressSender, statusProgressLine, toolProgressLine, type ProgressLanguage } from "./tool-progress.js";
 import { reactionHint, reactionOf, telegramFilesHint } from "./telegram-reactions.js";
 import { loadAgentVaultEntries, resolveAgentVault } from "../vault/index.js";
 import { speechVaultFor } from "./speech-vault.js";
@@ -241,6 +242,8 @@ export interface ChannelEndpointRunner {
     endpoint: string; channel: string; user: string; session: string; message: string;
     media?: ChannelContentPart[];
     onStarted?: (mode: "turn" | "task") => void;
+    /** Each step of the run as it starts (tools, task activity): progress for the person writing. */
+    onStep?: (step: { kind: string; label: string; detail?: string }) => void;
   }): Promise<ChannelEndpointResult>;
   /** Erase a user: conversations, memory, runs and files (a person's "delete my data"). */
   erase(request: { endpoint: string; channel: string; user: string }): Promise<void>;
@@ -255,7 +258,12 @@ export interface ChannelEndpointResult { text: string; files?: ChannelOutboundFi
 const ERASE_REQUEST = /^\/?(?:cancella i miei dati|elimina i miei dati|delete my data|forget me|forget)\s*[.!]?$/i;
 
 /** Runs one chat turn and returns the reply. The host persists both messages. */
-export type ChannelChatRunner = (request: ChannelChatRequest) => Promise<{ text: string; files?: ChannelOutboundFile[] }>;
+export type ChannelChatRunner = (request: ChannelChatRequest) => Promise<{
+  text: string;
+  files?: ChannelOutboundFile[];
+  /** One question with choices (ask_user): channels with native buttons show them instead of a numbered list. */
+  ask?: { text: string; options: string[] };
+}>;
 
 /** Compacts a session's context now (manual /compact) and says what it did. */
 export type ChannelCompactRunner = (request: { agent?: string; sessionId: string; messages: ChannelChatRequest["messages"]; focus?: string }) =>
@@ -276,6 +284,8 @@ export interface ChannelInvite {
 const INVITE_TTL_MS = 15 * 60 * 1000;
 /** Replies longer than this are cut; channels split the rest into several messages. */
 const MAX_REPLY_CHARS = 16_000;
+/** How often the typing indicator is renewed while a turn runs (channels throttle it further: WhatsApp 20 s). */
+const TYPING_KEEPALIVE_MS = 4_500;
 /** Per-file limit of the chat attachment store (saveChatUserMessage). */
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 const VISION_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -431,16 +441,39 @@ export class ChannelGateway {
   }
 
   /**
-   * Voice replies (Telegram): the answering agent's preference (Polpo's settings for Polpo), "off" by
+   * While a turn runs: the typing indicator kept alive (it fades after seconds on every channel) and,
+   * with gateway.progress "tools", one short line per notable step ("🔎 Searching the web…"), throttled.
+   */
+  private liveTurn(msg: InboundMessage): { progress?: ReturnType<typeof progressSender>; lang: ProgressLanguage; stopTyping: () => void; stop: () => void } {
+    const target = this.sendTarget(msg);
+    const timer = this.onTyping
+      ? setInterval(() => { void this.onTyping!(msg.chatId, target).catch(() => undefined); }, TYPING_KEEPALIVE_MS)
+      : undefined;
+    timer?.unref?.();
+    const send = this.partialOverride.get(msg.chatId)
+      ?? (this.onPartialResponse ? (text: string) => this.onPartialResponse!(msg.chatId, text, target) : undefined);
+    const progress = this.gatewayConfig.progress === "tools" && send ? progressSender(send) : undefined;
+    return {
+      progress,
+      lang: progressLanguage(msg.text ?? ""),
+      stopTyping: () => { if (timer) clearInterval(timer); },
+      stop: () => { if (timer) clearInterval(timer); progress?.close(); },
+    };
+  }
+
+  /**
+   * Voice replies (Telegram, WhatsApp Business as voice notes): the answering agent's preference (Polpo's settings for Polpo), "off" by
    * default; "voice" speaks the answer to a voice message, "always" every answer. The text stays as the
    * caption. Without a text-to-speech provider (OpenAI, ElevenLabs keys or edge-tts) it stays text.
    */
   private async withVoice(msg: InboundMessage, conversation: string, reply: string | GatewayReply | undefined): Promise<string | GatewayReply | undefined> {
-    if (msg.channel !== "telegram" || !reply) return reply;
+    if ((msg.channel !== "telegram" && msg.channel !== "whatsapp-business") || !reply) return reply;
     const out = typeof reply === "string" ? { text: reply } : reply;
     // a lone emoji becomes a reaction, not something to say
     if (!out.text.trim() || out.buttons || out.forceReply || out.deliveredTo || reactionOf(out.text)) return reply;
-    const agent = await this.getActiveAgent(conversation);
+    // a channel answered by an endpoint speaks as the endpoint's agent
+    const endpoint = this.gatewayConfig.endpoint;
+    const agent = endpoint ? this.orchestrator.getChannelEndpointRunner?.()?.label(endpoint) : await this.getActiveAgent(conversation);
     const mode: VoiceReplyMode = agent
       ? (await this.orchestrator.getAgents()).find((a) => a.name === agent)?.voiceReplies ?? "off"
       : this.orchestrator.getConfig()?.settings?.voiceReplies ?? "off";
@@ -1863,7 +1896,14 @@ export class ChannelGateway {
     if (this.onTyping) await this.onTyping(msg.chatId, this.sendTarget(msg)).catch(() => undefined);
     let accepted!: (mode: "turn" | "task") => void;
     const started = new Promise<"turn" | "task">(r => { accepted = r; });
-    const result = runner.run({ endpoint, channel, user, session, message, ...(media.length ? { media } : {}), onStarted: mode => accepted(mode) });
+    const live = this.liveTurn(msg);
+    const onStep = live.progress
+      ? (step: { kind: string; label: string; detail?: string }) => live.progress!.push(step.kind === "tool"
+        ? toolProgressLine(step.label, step.detail, live.lang)
+        : step.kind === "status" ? statusProgressLine(step.label) : undefined)
+      : undefined;
+    const result = runner.run({ endpoint, channel, user, session, message, ...(media.length ? { media } : {}), onStarted: mode => accepted(mode), ...(onStep ? { onStep } : {}) });
+    void result.finally(() => live.stop()).catch(() => undefined);
     const failed = (err: unknown): string => {
       this.log("warn", `${msg.channel}: endpoint ${endpoint} did not answer ${user}: ${err instanceof Error ? err.message : String(err)}`);
       return this.customerMode ? "" : `The assistant could not answer: ${err instanceof Error ? err.message : String(err)}`;
@@ -1880,6 +1920,8 @@ export class ChannelGateway {
       try { return asReply(await result); } catch (err) { return failed(err); }
     }
     // A task: acknowledged now, the result follows in this chat (the channel handler is free meanwhile).
+    // No typing for the length of a task: its progress lines (if shown) say it is working.
+    live.stopTyping();
     const target = this.sendTarget(msg);
     void result.then(asReply, failed).then(async (reply) => {
       const out: GatewayReply = typeof reply === "string" ? { text: reply } : reply;
@@ -1922,7 +1964,23 @@ export class ChannelGateway {
     messages.push({ role: "user", content: attachments.length > 0 ? attachmentContent(heard.text, attachments.slice(0, 5)) : heard.text });
 
     if (this.onTyping) await this.onTyping(msg.chatId, this.sendTarget(msg));
-    const { text, files = [] } = await runner({ agent, sessionId, messages, origin: this.checkTarget(msg) });
+    const live = this.liveTurn(msg);
+    const onTool = (e: { sessionId: string; name: string; detail?: string }) => {
+      if (e.sessionId === sessionId) live.progress?.push(toolProgressLine(e.name, e.detail, live.lang));
+    };
+    if (live.progress) this.orchestrator.on("chat:tool", onTool);
+    let turn: Awaited<ReturnType<typeof runner>>;
+    try {
+      turn = await runner({ agent, sessionId, messages, origin: this.checkTarget(msg) });
+    } finally {
+      if (live.progress) this.orchestrator.off("chat:tool", onTool);
+      live.stop();
+    }
+    const { text, files = [] } = turn;
+    // a question with choices: WhatsApp shows them as buttons (or a list); a tap answers with the option
+    if (turn.ask && msg.channel === "whatsapp-business" && files.length === 0) {
+      return { text: turn.ask.text || text, buttons: turn.ask.options.map(o => [{ text: o, data: o }]) };
+    }
 
     const body = text.trim();
     if (!body && files.length === 0) this.log("warn", `${who} ended a turn without a reply (session ${sessionId})`);

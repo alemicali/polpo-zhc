@@ -172,6 +172,8 @@ export interface EndpointRunStep {
   state?: "running" | "done" | "error";
   /** Tool call id (turn mode): its "running" step becomes "done" / "error". */
   ref?: string;
+  /** A tool step's one safe detail: a URL's host, a search query or a file name. */
+  detail?: string;
 }
 
 export interface EndpointRunFile {

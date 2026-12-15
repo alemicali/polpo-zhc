@@ -7149,6 +7149,9 @@
                 "type": "string",
                 "maxLength": 240
               },
+              "voice": {
+                "type": "boolean"
+              },
               "replyTo": {
                 "type": "string",
                 "description": "Quote this message (its wamid)"
@@ -50521,6 +50524,13 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 500
+                      },
+                      "progress": {
+                        "type": "string",
+                        "enum": [
+                          "off",
+                          "tools"
+                        ]
                       },
                       "replyTo": {
                         "type": "object",

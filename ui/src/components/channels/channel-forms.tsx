@@ -910,6 +910,18 @@ export function InboundGatewayForm({ config, onChange, channelName, otherChannel
               />
             </Field>
           )}
+          <Field label="Live progress" hint="While the agent works: only the typing indicator, or also a short line per step (🔎 searching the web, 🧭 opening a site…), at most one every few seconds.">
+            <Select
+              value={gateway.progress ?? "off"}
+              onValueChange={(v) => updateGateway({ progress: v === "tools" ? "tools" : undefined })}
+            >
+              <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="off" className="text-xs">Typing indicator only</SelectItem>
+                <SelectItem value="tools" className="text-xs">Typing + a line per step</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
           {!forCustomers && <Field label="Replies go to" hint="Conversation pipe: answer here, or deliver replies through another channel (e.g. in from Shortcuts, out on Telegram).">
             <Select
               value={gateway.replyTo?.channel ?? "__origin__"}

@@ -21,7 +21,7 @@ export { scheduleRoutes } from "./routes/schedules.js";
 export { watcherRoutes } from "./routes/watchers.js";
 export { stateRoutes } from "./routes/state.js";
 export { healthRoutes } from "./routes/health.js";
-export { completionRoutes, CHAT_ORIGIN_HEADER, AGENT_CHAIN_HEADER, TURN_TOOLS_HEADER, TURN_MAX_STEPS_HEADER, TURN_USER_CONTEXT_HEADER, turnUserScope, USER_CONTEXT_PREAMBLE, turnToolAllowlist, EMPTY_REPLY_NUDGE, STEP_LIMIT_NUDGE, type CompletionRouteDeps, type TokenUsageRecord } from "./routes/completions.js";
+export { completionRoutes, CHAT_ORIGIN_HEADER, AGENT_CHAIN_HEADER, TURN_TOOLS_HEADER, TURN_MAX_STEPS_HEADER, TURN_USER_CONTEXT_HEADER, turnUserScope, USER_CONTEXT_PREAMBLE, turnToolAllowlist, EMPTY_REPLY_NUDGE, STEP_LIMIT_NUDGE, toolProgressDetail, type CompletionRouteDeps, type TokenUsageRecord } from "./routes/completions.js";
 export { checkToolCalls, invalidArgumentsResult, type ToolArgumentsValidator } from "./tool-arguments.js";
 export { carryContextCheckpoint, checkpointText, contextCheckpointProjection, type CarryContextCheckpointResult, type CheckpointSession, inspectContextCheckpoint, loadContextCheckpoint, saveContextCheckpoint, type ContextCheckpoint, type ContextCheckpointInspection, type ContextCheckpointStore } from "./context-checkpoint.js";
 export { createSessionCompaction, type SessionCompaction, type SessionCompactorOptions } from "./session-compactor.js";
