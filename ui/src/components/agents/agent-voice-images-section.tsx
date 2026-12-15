@@ -4,6 +4,7 @@
  * ("gateway:provider/model"; "codex-cli:gpt-image" is the ChatGPT subscription). Saved to the
  * agent's draft like the rest of the page (PATCH /agents/:name).
  */
+import { SPEECH_MODELS } from "@/lib/speech-models";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, Mic, Play } from "lucide-react";
 import { toast } from "sonner";
@@ -17,7 +18,7 @@ import { useAgentDetail } from "./agent-detail-context";
 type Mode = "off" | "voice" | "always";
 type Gender = "" | "male" | "female";
 type Provider = "" | "openai" | "elevenlabs" | "edge";
-interface Draft { mode: Mode; gender: Gender; name: string; provider: Provider; imageModel: string }
+interface Draft { mode: Mode; gender: Gender; name: string; provider: Provider; model: string; imageModel: string }
 
 const selectClass = "h-8 rounded-md border border-input bg-background px-2 text-xs";
 const CHATGPT_IMAGE_MODEL = "codex-cli:gpt-image";
@@ -25,10 +26,10 @@ const CHATGPT_IMAGE_MODEL = "codex-cli:gpt-image";
 export function AgentVoiceImagesSection() {
   const { state: { agent }, actions: { refetch }, meta: { agentName } } = useAgentDetail();
   const { updateAgent } = useAgents();
-  const a = agent as typeof agent & { voiceReplies?: Mode; voice?: { gender?: "male" | "female"; name?: string; provider?: Provider }; imageModel?: string };
+  const a = agent as typeof agent & { voiceReplies?: Mode; voice?: { gender?: "male" | "female"; name?: string; provider?: Provider; model?: string }; imageModel?: string };
   const stored: Draft = useMemo(() => ({
-    mode: a.voiceReplies ?? "off", gender: a.voice?.gender ?? "", name: a.voice?.name ?? "", provider: a.voice?.provider ?? "", imageModel: a.imageModel ?? "",
-  }), [a.voiceReplies, a.voice?.gender, a.voice?.name, a.voice?.provider, a.imageModel]);
+    mode: a.voiceReplies ?? "off", gender: a.voice?.gender ?? "", name: a.voice?.name ?? "", provider: a.voice?.provider ?? "", model: a.voice?.model ?? "", imageModel: a.imageModel ?? "",
+  }), [a.voiceReplies, a.voice?.gender, a.voice?.name, a.voice?.provider, a.voice?.model, a.imageModel]);
   const [draft, setDraft] = useState<Draft>(stored);
   const [saving, setSaving] = useState(false);
   useEffect(() => { setDraft(stored); }, [stored]);
@@ -38,12 +39,19 @@ export function AgentVoiceImagesSection() {
   const [playing, setPlaying] = useState<string | null>(null);
   const listed = voices?.voices ?? [];
   const pickedKey = draft.name ? `${draft.provider || listed.find((v) => v.id === draft.name)?.provider || ""}:${draft.name}` : "";
+  // the model belongs to the first service: the chosen one, else the picked voice's
+  const firstService = draft.provider || pickedKey.split(":")[0] || "";
+  const modelService = firstService === "elevenlabs" || firstService === "openai" ? firstService : undefined;
   const play = async () => {
-    const v = listed.find((x) => `${x.provider}:${x.id}` === pickedKey);
+    // a listed voice, or one typed by id (a Voice Library voice) with its service chosen
+    const v: { provider: "openai" | "elevenlabs" | "edge"; id: string; previewUrl?: string } | undefined = listed.find((x) => `${x.provider}:${x.id}` === pickedKey)
+      ?? (draft.name.trim() && draft.provider ? { provider: draft.provider, id: draft.name.trim() } : undefined);
     if (!v) return;
     setPlaying(pickedKey);
     try {
-      const src = v.previewUrl ?? await preview(v.provider, v.id).then((p) => `data:${p.mimeType};base64,${p.audio}`);
+      // with a model chosen the sample is spoken with it (the service's ready preview uses another)
+      const withModel = v.provider === modelService && !!draft.model;
+      const src = (!withModel ? v.previewUrl : undefined) ?? await preview(v.provider, v.id, undefined, v.provider === modelService ? draft.model || undefined : undefined).then((p) => `data:${p.mimeType};base64,${p.audio}`);
       const audio = new Audio(src);
       audio.onended = () => setPlaying(null);
       await audio.play();
@@ -60,7 +68,7 @@ export function AgentVoiceImagesSection() {
     setSaving(true);
     try {
       const voice = draft.gender || draft.name.trim() || draft.provider
-        ? { ...(draft.gender ? { gender: draft.gender } : {}), ...(draft.name.trim() ? { name: draft.name.trim() } : {}), ...(draft.provider ? { provider: draft.provider } : {}) }
+        ? { ...(draft.gender ? { gender: draft.gender } : {}), ...(draft.name.trim() ? { name: draft.name.trim() } : {}), ...(draft.provider ? { provider: draft.provider } : {}), ...(draft.model && modelService ? { model: draft.model } : {}) }
         : null;
       await updateAgent(agentName, { voiceReplies: draft.mode, voice, imageModel: draft.imageModel.trim() || null } as Parameters<typeof updateAgent>[1]);
       await refetch();
@@ -120,7 +128,7 @@ export function AgentVoiceImagesSection() {
                   </optgroup>
                 ))}
               </select>
-              <Button type="button" size="sm" variant="outline" className="h-8 text-xs" aria-label="Listen" disabled={!pickedKey || !!playing || !listed.some((x) => `${x.provider}:${x.id}` === pickedKey)}
+              <Button type="button" size="sm" variant="outline" className="h-8 text-xs" aria-label="Listen" disabled={!pickedKey || !!playing || !(listed.some((x) => `${x.provider}:${x.id}` === pickedKey) || (draft.name.trim() && draft.provider))}
                 onClick={() => void play()} data-testid="agent-voice-play">
                 {playing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
               </Button>
@@ -142,6 +150,17 @@ export function AgentVoiceImagesSection() {
               <option value="edge">Edge (free)</option>
             </select>
           </label>
+          {modelService && (
+            <label className="flex flex-wrap items-center justify-between gap-2">
+              <span>Model</span>
+              <select aria-label="Speech model" className={selectClass} value={draft.model} data-testid="agent-voice-model"
+                onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))}>
+                <option value="">Default</option>
+                {SPEECH_MODELS[modelService].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                {draft.model && !SPEECH_MODELS[modelService].some(([id]) => id === draft.model) && <option value={draft.model}>{draft.model}</option>}
+              </select>
+            </label>
+          )}
           <p className="text-caption text-muted-foreground">
             A voice name is the service's own: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id, from its Voice Library) or Edge (it-IT-DiegoNeural…).
             A service is used only when its key is set (the agent's vault: openai or elevenlabs, field key); Edge needs none.

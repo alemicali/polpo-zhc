@@ -567,6 +567,12 @@ export interface AgentVoice {
   name?: string;
   /** The text-to-speech service to use first when its key is set (default: the one `name` belongs to, else OpenAI, ElevenLabs, Edge). */
   provider?: "openai" | "elevenlabs" | "edge";
+  /**
+   * The service's speech model, for the first service (`provider`, else the one `name` belongs to):
+   * ElevenLabs eleven_v4, eleven_v3, eleven_multilingual_v2 (default)…; OpenAI tts-1 (default),
+   * tts-1-hd, gpt-4o-mini-tts. Edge has none.
+   */
+  model?: string;
 }
 
 /** What is wrong with an agent's voice (undefined: fine). */
@@ -577,6 +583,7 @@ export function agentVoiceProblem(v: unknown): string | undefined {
   if (o.gender !== undefined && o.gender !== "male" && o.gender !== "female") return "voice.gender: male or female";
   if (o.name !== undefined && (typeof o.name !== "string" || !/^[A-Za-z0-9_-]{2,64}$/.test(o.name))) return "voice.name: a provider's voice name (letters, digits, - and _)";
   if (o.provider !== undefined && o.provider !== "openai" && o.provider !== "elevenlabs" && o.provider !== "edge") return "voice.provider: openai, elevenlabs or edge";
+  if (o.model !== undefined && (typeof o.model !== "string" || !/^[A-Za-z0-9._-]{2,64}$/.test(o.model))) return "voice.model: the service's model id (eleven_v4, tts-1…)";
   return undefined;
 }
 

@@ -2287,7 +2287,7 @@ export class PolpoClient {
   }
 
   /** A short sample in a voice (base64 audio). */
-  previewVoice(req: { provider: SpeechProvider; voice: string; agent?: string; text?: string; language?: string }): Promise<SpeechVoicePreview> {
+  previewVoice(req: { provider: SpeechProvider; voice: string; agent?: string; text?: string; language?: string; model?: string }): Promise<SpeechVoicePreview> {
     return this.post("/voices/preview", req);
   }
 

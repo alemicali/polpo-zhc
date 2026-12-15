@@ -796,7 +796,7 @@ export interface Pipeline {
 }
 
 /** An agent's speaking voice: a gender or a provider's voice name. */
-export interface AgentVoice { gender?: "male" | "female"; name?: string; provider?: "openai" | "elevenlabs" | "edge" }
+export interface AgentVoice { gender?: "male" | "female"; name?: string; provider?: "openai" | "elevenlabs" | "edge"; /** The service's speech model (eleven_v4, tts-1…). */ model?: string }
 
 export interface AgentConfig {
   name: string;

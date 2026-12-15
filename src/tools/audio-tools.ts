@@ -780,17 +780,20 @@ export async function synthesizeSpeech(
   /** The text's language ("it", "en"…): edge-tts picks that language's native voice. */
   language?: string,
   /** The agent's voice: a gender or a provider's voice name. */
-  voice?: { gender?: "male" | "female"; name?: string; provider?: "openai" | "elevenlabs" | "edge" },
+  voice?: { gender?: "male" | "female"; name?: string; provider?: "openai" | "elevenlabs" | "edge"; model?: string },
 ): Promise<{ data: Buffer; mimeType: string; filename: string; provider: string } | null> {
   const openai = vault?.getKey("openai", "key") ?? process.env.OPENAI_API_KEY;
   const elevenlabs = vault?.getKey("elevenlabs", "key") ?? process.env.ELEVENLABS_API_KEY;
-  for (const provider of speechProviderOrder(voice)) {
+  const order = speechProviderOrder(voice);
+  // the chosen model belongs to the first service: a fallback service uses its own default
+  const modelFor = (p: "openai" | "elevenlabs") => (voice?.model && order[0] === p ? voice.model : undefined);
+  for (const provider of order) {
     if (provider === "openai" && openai) {
-      const data = await openAISpeech(text, openai, { model: "tts-1", voice: speechVoice("openai", voice), format: "opus" }, signal);
+      const data = await openAISpeech(text, openai, { model: modelFor("openai") ?? "tts-1", voice: speechVoice("openai", voice), format: "opus" }, signal);
       return { data, mimeType: "audio/ogg", filename: "voice.ogg", provider: "openai" };
     }
     if (provider === "elevenlabs" && elevenlabs) {
-      const data = await elevenLabsSpeech(text, elevenlabs, { model: "eleven_multilingual_v2", voiceId: speechVoice("elevenlabs", voice), outputFormat: "mp3_44100_128" }, signal);
+      const data = await elevenLabsSpeech(text, elevenlabs, { model: modelFor("elevenlabs") ?? "eleven_multilingual_v2", voiceId: speechVoice("elevenlabs", voice), outputFormat: "mp3_44100_128" }, signal);
       return { data, mimeType: "audio/mpeg", filename: "voice.mp3", provider: "elevenlabs" };
     }
     if (provider === "edge") break;

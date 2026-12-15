@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-agent-voice-model",
+    date: "2026-12-15",
+    kind: "improved",
+    title: "La voce dell'agente: scegli anche il modello",
+    summary: "Per ElevenLabs e OpenAI scegli con quale modello parla l'agente, per esempio Eleven v4, e lo ascolti prima di salvare.",
+    body: "Nella scheda **Tools**, **Voice and images**, con il servizio ElevenLabs o OpenAI compare **Model**: Eleven v4, v4 Turbo, v3, Multilingual v2 o Flash per ElevenLabs; tts-1, tts-1-hd o gpt-4o-mini-tts per OpenAI. ▶ fa sentire la voce con quel modello.\n\nPuoi anche scrivere l'id di una voce della Voice Library di ElevenLabs e ascoltarla. Usarle via API richiede un piano ElevenLabs a pagamento.",
+  },
+  {
     id: "2026-12-15-telegram-miniapps-stars",
     date: "2026-12-15",
     kind: "new",
