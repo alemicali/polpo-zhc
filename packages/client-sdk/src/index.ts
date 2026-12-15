@@ -431,6 +431,7 @@ export type {
   TelegramMediaKind,
   TelegramFileRef,
   TelegramOutbound,
+  TelegramManageAction,
   TelegramChats,
   TelegramSendRequest,
   TelegramSendResult,

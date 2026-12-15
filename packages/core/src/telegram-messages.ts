@@ -169,3 +169,63 @@ export function telegramOutboundSummary(m: TelegramOutbound): string {
     case "keyboard": return m.remove ? `${m.text}\n[keyboard removed]` : `${m.text}\n[reply buttons: ${(m.buttons ?? []).flat().map((b) => (b.request ? `${b.text} (shares ${b.request})` : b.text)).join(", ")}]`;
   }
 }
+
+/**
+ * Managing what is already in a Telegram chat: a bot's own message (edit its text, delete it),
+ * pinned messages, and a forum group's topics. Sent by a bot that is in the chat; pinning and
+ * topics need the bot to be an admin with those rights.
+ */
+export type TelegramManageAction =
+  | { action: "edit"; messageId: number; text: string }
+  | { action: "delete"; messageId: number }
+  | { action: "pin"; messageId: number; silent?: boolean }
+  | { action: "unpin"; messageId?: number }
+  | { action: "topic_create"; name: string; iconColor?: number }
+  | { action: "topic_rename"; topic: number; name: string }
+  | { action: "topic_close"; topic: number }
+  | { action: "topic_reopen"; topic: number }
+  | { action: "topic_delete"; topic: number };
+
+export const TELEGRAM_MANAGE_ACTIONS = ["edit", "delete", "pin", "unpin", "topic_create", "topic_rename", "topic_close", "topic_reopen", "topic_delete"] as const;
+/** The colours Telegram allows for a new topic's icon. */
+export const TELEGRAM_TOPIC_COLORS = [0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2, 0xFB6F5F] as const;
+
+/** Why an action cannot be done as given, or undefined. */
+export function telegramManageProblem(a: unknown): string | undefined {
+  if (!a || typeof a !== "object") return "action: an object";
+  const o = a as Record<string, unknown>;
+  if (!TELEGRAM_MANAGE_ACTIONS.includes(o.action as never)) return `action: ${TELEGRAM_MANAGE_ACTIONS.join(", ")}`;
+  const id = (k: string, required: boolean) => {
+    const v = o[k];
+    if (v === undefined) return required ? `${k}: required` : undefined;
+    return Number.isInteger(v) && (v as number) > 0 ? undefined : `${k}: a positive integer`;
+  };
+  switch (o.action) {
+    case "edit":
+      return id("messageId", true) ?? (typeof o.text === "string" && o.text.trim() && o.text.length <= 4096 ? undefined : "text: 1–4096 characters");
+    case "delete": case "pin": return id("messageId", true);
+    case "unpin": return id("messageId", false);
+    case "topic_create":
+      if (typeof o.name !== "string" || !o.name.trim() || o.name.length > 128) return "name: 1–128 characters";
+      return o.iconColor === undefined || TELEGRAM_TOPIC_COLORS.includes(o.iconColor as never) ? undefined
+        : `iconColor: one of ${TELEGRAM_TOPIC_COLORS.map((c) => `0x${c.toString(16).toUpperCase()}`).join(", ")}`;
+    case "topic_rename":
+      return id("topic", true) ?? (typeof o.name === "string" && o.name.trim() && o.name.length <= 128 ? undefined : "name: 1–128 characters");
+    default: return id("topic", true);
+  }
+}
+
+/** One line for logs and confirmations ("delete message 42"). */
+export function telegramManageSummary(a: TelegramManageAction): string {
+  switch (a.action) {
+    case "edit": return `edit message ${a.messageId} to: ${a.text.length > 120 ? `${a.text.slice(0, 117)}…` : a.text}`;
+    case "delete": return `delete message ${a.messageId}`;
+    case "pin": return `pin message ${a.messageId}${a.silent ? " (silently)" : ""}`;
+    case "unpin": return a.messageId ? `unpin message ${a.messageId}` : "unpin the latest pinned message";
+    case "topic_create": return `create the topic "${a.name}"`;
+    case "topic_rename": return `rename topic ${a.topic} to "${a.name}"`;
+    case "topic_close": return `close topic ${a.topic}`;
+    case "topic_reopen": return `reopen topic ${a.topic}`;
+    case "topic_delete": return `delete topic ${a.topic} and all its messages`;
+  }
+}

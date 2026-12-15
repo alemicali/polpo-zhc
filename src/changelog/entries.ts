@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-telegram-manage",
+    date: "2026-12-15",
+    kind: "new",
+    title: "Telegram: modifica, fissa e gestisci gli argomenti",
+    summary: "Gli agenti correggono o cancellano i propri messaggi, fissano quelli importanti e creano gli argomenti nei gruppi con i topic.",
+    body: "Un agente può modificare il testo di un messaggio che ha mandato, cancellarlo, fissarne uno in cima alla chat e, nei gruppi con gli argomenti, crearne di nuovi, rinominarli, chiuderli, riaprirli o eliminarli. Per fissare e per gli argomenti il bot deve essere amministratore del gruppo.\n\nLo stesso si fa da **Channels**, nella scheda del canale Telegram, alla voce **Manage the chat**. La cancellazione chiede conferma.",
+  },
+  {
     id: "2026-12-15-progress-lines",
     date: "2026-12-15",
     kind: "improved",

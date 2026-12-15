@@ -13,10 +13,12 @@
  *   telegram_send_dice      an animated dice, darts, ball… emoji
  *   telegram_send_keyboard  reply buttons under the typing box (choices; share location / contact; open a Mini App)
  *   telegram_send_invoice   a payment request in Telegram Stars (only where the channel's starsPayments is on)
+ *   telegram_message        edit or delete a message you sent, pin or unpin a message
+ *   telegram_topic          create, rename, close, reopen or delete a forum group's topic
  */
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import type { ConversationCheckTarget, TelegramOutbound } from "@polpo-ai/core";
+import type { ConversationCheckTarget, TelegramManageAction, TelegramOutbound } from "@polpo-ai/core";
 
 export interface TelegramToolContext {
   /** Where this turn came from (a Telegram chat or topic). */
@@ -25,6 +27,8 @@ export interface TelegramToolContext {
   agent?: string;
   resolveChatTarget(to: string, opts?: { agent?: string; topic?: number }): Promise<ConversationCheckTarget>;
   sendRichToChat(target: ConversationCheckTarget, message: TelegramOutbound, agent?: string): Promise<{ bot: string; ids: number[] }>;
+  /** Edit, delete, pin, topics (orchestrator.manageTelegram); absent: no telegram_message / telegram_topic. */
+  manageChat?(target: ConversationCheckTarget, action: TelegramManageAction, opts: { agent?: string; ownOnly?: boolean }): Promise<{ bot: string; topic?: number }>;
   /** The turn's chat was answered with an own message (link buttons): the final text is not sent again. */
   noteTurnReply?(target: ConversationCheckTarget): void;
   /** Stars payments are on (the turn's channel, or any channel for a turn elsewhere): the invoice tool. */
@@ -40,6 +44,7 @@ export interface TelegramToolContext {
 export const TELEGRAM_TOOL_NAMES = [
   "telegram_send_media", "telegram_send_album", "telegram_send_place", "telegram_send_contact",
   "telegram_send_poll", "telegram_send_buttons", "telegram_send_dice", "telegram_send_keyboard", "telegram_send_invoice",
+  "telegram_message", "telegram_topic",
 ] as const;
 
 /** Which of them an agent gets: all without an allowedTools list, else those it names (telegram_* works). */
@@ -229,6 +234,65 @@ export function createTelegramTools(ctx: TelegramToolContext, granted?: Set<stri
       ...(p.payload ? { payload: p.payload } : {}), ...(p.photo_url ? { photoUrl: p.photo_url } : {}),
     }, true),
   });
+  if (ctx.manageChat) {
+    const manage = ctx.manageChat;
+    const run = async (p: { to?: string; topic?: number }, action: TelegramManageAction, done: (r: { bot: string; topic?: number }, where: string) => string) => {
+      try {
+        const target = await targetOf(p, ctx);
+        const r = await manage(target, action, { ...(ctx.agent ? { agent: ctx.agent } : {}), ownOnly: true });
+        return text(done(r, shown(target, ctx.origin)), { bot: r.bot, ...(r.topic !== undefined ? { topic: r.topic } : {}) });
+      } catch (err) {
+        return text(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+    all.push({
+      name: "telegram_message",
+      label: "Telegram: edit, delete or pin a message",
+      description: "Change a message already in a Telegram chat, by its id (the message number a telegram_send_* tool returned, or one you read): "
+        + "edit — replace the text of a message you sent (Markdown); delete — remove a message you sent; pin / unpin — pin a message at the top of the chat "
+        + "(in groups the bot must be an admin allowed to pin; unpin without an id takes away the latest pin). "
+        + (ctx.locked ? "Here only edit and delete, of your own messages in this chat." : "Only your own messages can be edited or deleted."),
+      parameters: Type.Object({
+        ...(ctx.locked ? {} : where),
+        action: ctx.locked ? Type.Union([Type.Literal("edit"), Type.Literal("delete")]) : Type.Union([Type.Literal("edit"), Type.Literal("delete"), Type.Literal("pin"), Type.Literal("unpin")]),
+        message_id: Type.Optional(Type.Number({ description: "The message's id (required except for unpin)" })),
+        text: Type.Optional(Type.String({ description: "edit: the new text (Markdown)" })),
+        silent: Type.Optional(Type.Boolean({ description: "pin: without notifying the members" })),
+      }),
+      execute: (_id: string, p: any) => {
+        if (ctx.locked && p.action !== "edit" && p.action !== "delete") return Promise.resolve(text("Error: here you can only edit or delete your own messages"));
+        if (p.action !== "unpin" && !p.message_id) return Promise.resolve(text("Error: message_id is required"));
+        const action: TelegramManageAction = p.action === "edit" ? { action: "edit", messageId: p.message_id, text: p.text ?? "" }
+          : p.action === "delete" ? { action: "delete", messageId: p.message_id }
+          : p.action === "pin" ? { action: "pin", messageId: p.message_id, ...(p.silent ? { silent: true } : {}) }
+          : { action: "unpin", ...(p.message_id ? { messageId: p.message_id } : {}) };
+        const verb = { edit: "Edited", delete: "Deleted", pin: "Pinned", unpin: "Unpinned" }[p.action as "edit"];
+        return run(p, action, (_r, w) => `${verb} ${p.message_id ? `message ${p.message_id}` : "the latest pinned message"} in ${w}.`);
+      },
+    });
+    if (!ctx.locked) all.push({
+      name: "telegram_topic",
+      label: "Telegram: manage a group's topics",
+      description: "Manage the topics of a Telegram group with topics on (a forum): create a topic (you get its number: send to it with `topic`), rename, "
+        + "close (no new messages), reopen, or delete one with all its messages. The bot must be an admin allowed to manage topics.",
+      parameters: Type.Object({
+        to: where.to,
+        action: Type.Union([Type.Literal("create"), Type.Literal("rename"), Type.Literal("close"), Type.Literal("reopen"), Type.Literal("delete")]),
+        topic: Type.Optional(Type.Number({ description: "The topic's number (all but create)" })),
+        name: Type.Optional(Type.String({ description: "create / rename: the topic's name (up to 128 characters)" })),
+      }),
+      execute: (_id: string, p: any) => {
+        if (p.action !== "create" && !p.topic) return Promise.resolve(text("Error: topic is required"));
+        const action: TelegramManageAction = p.action === "create" ? { action: "topic_create", name: p.name ?? "" }
+          : p.action === "rename" ? { action: "topic_rename", topic: p.topic, name: p.name ?? "" }
+          : { action: `topic_${p.action}` as "topic_close", topic: p.topic };
+        // the group itself, not one of its topics: the topic is the subject here
+        return run({ to: p.to }, action, (r, w) => p.action === "create"
+          ? `Created the topic "${p.name}" in ${w}${r.topic !== undefined ? ` (topic ${r.topic}: send to it with topic: ${r.topic})` : ""}.`
+          : `Topic ${p.topic} ${{ rename: `renamed to "${p.name}"`, close: "closed", reopen: "reopened", delete: "deleted" }[p.action as "close"]} in ${w}.`);
+      },
+    });
+  }
   const tools = granted ? all.filter((t) => granted.has(t.name)) : all;
   if (ctx.locked && ctx.generateImage && ctx.sendPhotos && ctx.origin) {
     const gen = ctx.generateImage;

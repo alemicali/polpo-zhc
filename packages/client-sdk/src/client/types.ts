@@ -5267,6 +5267,18 @@ export interface SpeechVoicePreview { provider: string; mimeType: string; /** ba
 
 export type TelegramMediaKind = "photo" | "video" | "audio" | "document" | "animation" | "sticker" | "voice";
 export interface TelegramFileRef { file?: string; url?: string }
+/** Change what is already in a Telegram chat: a bot's message, pins, a forum group's topics. */
+export type TelegramManageAction =
+  | { action: "edit"; messageId: number; text: string }
+  | { action: "delete"; messageId: number }
+  | { action: "pin"; messageId: number; silent?: boolean }
+  | { action: "unpin"; messageId?: number }
+  | { action: "topic_create"; name: string; iconColor?: number }
+  | { action: "topic_rename"; topic: number; name: string }
+  | { action: "topic_close"; topic: number }
+  | { action: "topic_reopen"; topic: number }
+  | { action: "topic_delete"; topic: number };
+
 export type TelegramOutbound =
   | ({ type: "media"; kind: TelegramMediaKind; caption?: string; spoiler?: boolean } & TelegramFileRef)
   | { type: "album"; items: Array<{ kind: "photo" | "video"; caption?: string } & TelegramFileRef> }

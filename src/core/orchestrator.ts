@@ -311,6 +311,61 @@ export class Orchestrator extends TypedEmitter {
     return this.telegramEvents.list(opts);
   }
 
+  /** Messages the bots sent with rich sends, per bot and chat (newest last, capped): an agent deletes only these. */
+  private telegramSent = new Map<string, number[]>();
+
+  private noteTelegramSent(bot: string, chatId: string, ids: number[]): void {
+    const key = `${bot}\u0000${chatId}`;
+    const list = [...(this.telegramSent.get(key) ?? []), ...ids].slice(-500);
+    this.telegramSent.set(key, list);
+  }
+
+  /** The bot that sent a message to this chat, when it was a rich send of this run. */
+  private telegramSender(chatId: string, messageId: number): string | undefined {
+    for (const [key, ids] of this.telegramSent) {
+      const [bot, chat] = key.split("\u0000");
+      if (chat === chatId && ids.includes(messageId)) return bot;
+    }
+    return undefined;
+  }
+
+  /**
+   * Manage what is already in a Telegram chat or forum group: edit or delete a bot's message, pin
+   * or unpin, create, rename, close, reopen or delete a topic. `ownOnly` (an agent's tool): delete
+   * only messages a bot sent here since the server started. Returns the bot and a new topic's id.
+   */
+  async manageTelegram(
+    target: ConversationCheckTarget, action: import("@polpo-ai/core").TelegramManageAction,
+    opts: { agent?: string; ownOnly?: boolean } = {},
+  ): Promise<{ bot: string; topic?: number }> {
+    const { telegramManageProblem, telegramManageSummary } = await import("@polpo-ai/core/telegram-messages");
+    const problem = telegramManageProblem(action);
+    if (problem) throw new Error(problem);
+    const messageId = "messageId" in action ? action.messageId : undefined;
+    const sender = messageId !== undefined ? this.telegramSender(target.chatId, messageId) : undefined;
+    if (opts.ownOnly && action.action === "delete" && !sender) {
+      throw new Error(`Message ${action.messageId} is not one you sent here (only messages sent since the server started can be deleted)`);
+    }
+    const order = sender ? [sender, ...botOrder(this.chatBots(), target, opts.agent).filter((k) => k !== sender)] : botOrder(this.chatBots(), target, opts.agent);
+    const errors: string[] = [];
+    for (const key of order) {
+      const poller = this.telegramPollersByChannel.get(key);
+      if (!poller) continue;
+      const r = await poller.manage(target.chatId, action);
+      if (!r.ok) {
+        errors.push(`${key}: ${r.error}`);
+        continue;
+      }
+      if (action.action === "delete" && sender) {
+        const k = `${sender}\u0000${target.chatId}`;
+        this.telegramSent.set(k, (this.telegramSent.get(k) ?? []).filter((id) => id !== action.messageId));
+      }
+      this.emit("log", { level: "info", message: `[telegram] "${key}" chat ${target.chatId}: ${telegramManageSummary(action)}` });
+      return { bot: key, ...(r.topic !== undefined ? { topic: r.topic } : {}) };
+    }
+    throw new Error(errors.length ? `Telegram refused it (${errors.join("; ")})` : "No Telegram bot is running on this instance");
+  }
+
   /** Telegram channels whose bot takes payments in Stars (gateway.starsPayments). */
   telegramStarsChannels(): string[] {
     return [...this.telegramPollersByChannel].filter(([, p]) => p.paymentsOn).map(([k]) => k);
@@ -2519,6 +2574,7 @@ export class Orchestrator extends TypedEmitter {
         if (!/chat not found|bot was blocked|not a member|kicked|forbidden|have no rights/i.test(r.error)) break;
         continue;
       }
+      this.noteTelegramSent(key, target.chatId, r.ids);
       if (target.conversation) await this.channelGateways.get(key)?.recordConversationReport(target.conversation, telegramOutboundSummary(message));
       return { bot: key, ids: r.ids };
     }

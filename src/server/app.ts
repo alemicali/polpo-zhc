@@ -730,6 +730,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
             starsPayments: o.telegramStarsChannels().includes(tgOrigin.channel),
             resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
             sendRichToChat: (t, m, a) => o.sendRichToChat(t, m, a),
+            manageChat: (t, action, opts) => o.manageTelegram(t, action, opts),
             noteTurnReply: (t) => o.noteTelegramTurnReply(t),
             ...(media ? {
               generateImage: async (req: { prompt: string; size?: string }) => {
@@ -1058,6 +1059,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
             starsPayments: tgOrigin ? o.telegramStarsChannels().includes(tgOrigin.channel) : o.telegramStarsChannels().length > 0,
             resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
             sendRichToChat: (t, m, a) => o.sendRichToChat(t, m, a),
+            manageChat: (t, action, opts) => o.manageTelegram(t, action, opts),
             noteTurnReply: (t) => o.noteTelegramTurnReply(t),
           }, granted).filter((tool) => !existingToolNames.has(tool.name)));
         }
@@ -2528,6 +2530,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
     sendToChat: (target, text, agent, files) => o.sendToChat(target, text, agent, files),
     sendRichToChat: (target, message, agent) => o.sendRichToChat(target, message, agent),
+    manageChat: (target, action, agent) => o.manageTelegram(target, action, agent ? { agent } : {}),
     telegramEvents: (opts) => o.getTelegramEvents(opts),
     refundStars: (channel, userId, chargeId) => o.refundTelegramStars(channel, userId, chargeId),
   })));

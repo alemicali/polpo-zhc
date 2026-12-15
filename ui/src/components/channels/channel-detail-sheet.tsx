@@ -7,7 +7,7 @@
  * with its name first.
  */
 import { useState } from "react";
-import { AlertTriangle, Activity, ArrowRightLeft, BookOpen, Building2, CheckCircle2, CircleDashed, Contact, Info, KeyRound, Loader2, PlugZap, Radio, Send, Settings2, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
+import { AlertTriangle, Activity, ArrowRightLeft, BookOpen, Building2, CheckCircle2, CircleDashed, Contact, Info, KeyRound, Loader2, PlugZap, Radio, Send, Settings2, ShieldCheck, Smartphone, Trash2, Wrench } from "lucide-react";
 import type { NotificationChannelConfig, NotificationChannelType } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { WaBusinessContacts, WaBusinessLive, WaBusinessManage } from "@/componen
 import { SlackConnection } from "./slack-connection";
 import { ApnsSection } from "./apns-section";
 import { TelegramComposer } from "./telegram-composer";
+import { TelegramManager } from "./telegram-manager";
 import { TelegramEvents } from "./telegram-events";
 import { cn } from "@/lib/utils";
 import {
@@ -250,6 +251,12 @@ function SheetBody({ target, channels, live, onOpenChange, onSave, onCreated, on
         {saved?.type === "telegram" && (
           <SheetSection title="Send a message" icon={Send} testId="section-telegram-send">
             <TelegramComposer />
+          </SheetSection>
+        )}
+
+        {saved?.type === "telegram" && (
+          <SheetSection title="Manage the chat" icon={Wrench} testId="section-telegram-manage">
+            <TelegramManager />
           </SheetSection>
         )}
 
