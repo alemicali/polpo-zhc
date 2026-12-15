@@ -70,6 +70,10 @@ export { useExternalTasks, useExternalAgents } from "./hooks/use-external-work.j
 export type { UseExternalTasksReturn, UseExternalAgentsReturn } from "./hooks/use-external-work.js";
 export { useGenerateImage, useMediaLog } from "./hooks/use-media.js";
 export type { UseGenerateImageReturn, UseMediaLogReturn } from "./hooks/use-media.js";
+export { useVoices } from "./hooks/use-voices.js";
+export type { UseVoicesReturn } from "./hooks/use-voices.js";
+export { useTelegram } from "./hooks/use-telegram.js";
+export type { UseTelegramReturn } from "./hooks/use-telegram.js";
 export { useBackup } from "./hooks/use-backup.js";
 export type { UseBackupReturn } from "./hooks/use-backup.js";
 export { useOutputsStorage } from "./hooks/use-outputs-storage.js";
@@ -161,6 +165,7 @@ export {
   isTaskNotReached,
   countTaskOutcomes,
 } from "@polpo-ai/sdk";
+export type { SpeechProvider, SpeechVoice, SpeechVoices, SpeechVoicePreview, TelegramOutbound, TelegramChats, TelegramSendRequest, TelegramSendResult } from "@polpo-ai/sdk";
 
 // Re-export all types from client SDK
 export type {

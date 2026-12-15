@@ -688,7 +688,7 @@ export function edgeTtsAvailable(): boolean {
   return resolveEdgeTtsBin() !== null;
 }
 
-export { resolveEdgeVoice };
+export { resolveEdgeVoice, EDGE_VOICES };
 
 async function speakEdgeTts(
   fs: FileSystem,
@@ -748,7 +748,7 @@ async function edgeTtsSpeech(bin: string, text: string, voice: string, ext: stri
  * messages use), else ElevenLabs, else the free edge-tts when installed (MP3); null when none works.
  */
 /** Each provider's voice for an agent's voice: its own name when it is that provider's, else by gender. */
-const OPENAI_VOICES = new Set(["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"]);
+const OPENAI_VOICES = new Set(["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]);
 export function speechVoice(provider: "openai" | "elevenlabs", voice?: { gender?: "male" | "female"; name?: string }): string {
   const name = voice?.name?.trim();
   if (provider === "openai") {
@@ -760,6 +760,19 @@ export function speechVoice(provider: "openai" | "elevenlabs", voice?: { gender?
   return voice?.gender === "male" ? "pNInz6obpgDQGcFmaJgB" : "21m00Tcm4TlvDq8ikWAM";
 }
 
+/**
+ * Which TTS provider to try first: the agent's own choice (voice.provider), else the one its voice
+ * name belongs to (an ElevenLabs voice id, an Edge "xx-XX-NameNeural"), else OpenAI, ElevenLabs, Edge.
+ * A provider without a key is skipped; Edge (no key) is always last.
+ */
+export function speechProviderOrder(voice?: { name?: string; provider?: "openai" | "elevenlabs" | "edge" }): Array<"openai" | "elevenlabs" | "edge"> {
+  const name = voice?.name?.trim() ?? "";
+  const first = voice?.provider
+    ?? (/^[A-Za-z0-9]{20}$/.test(name) ? "elevenlabs" : /^[a-z]{2,3}-[A-Z]{2}-\w+Neural$/.test(name) ? "edge" : OPENAI_VOICES.has(name.toLowerCase()) ? "openai" : undefined);
+  const order: Array<"openai" | "elevenlabs" | "edge"> = ["openai", "elevenlabs", "edge"];
+  return first ? [first, ...order.filter((p) => p !== first)] : order;
+}
+
 export async function synthesizeSpeech(
   text: string,
   vault?: ResolvedVault,
@@ -767,17 +780,20 @@ export async function synthesizeSpeech(
   /** The text's language ("it", "en"…): edge-tts picks that language's native voice. */
   language?: string,
   /** The agent's voice: a gender or a provider's voice name. */
-  voice?: { gender?: "male" | "female"; name?: string },
+  voice?: { gender?: "male" | "female"; name?: string; provider?: "openai" | "elevenlabs" | "edge" },
 ): Promise<{ data: Buffer; mimeType: string; filename: string; provider: string } | null> {
   const openai = vault?.getKey("openai", "key") ?? process.env.OPENAI_API_KEY;
-  if (openai) {
-    const data = await openAISpeech(text, openai, { model: "tts-1", voice: speechVoice("openai", voice), format: "opus" }, signal);
-    return { data, mimeType: "audio/ogg", filename: "voice.ogg", provider: "openai" };
-  }
   const elevenlabs = vault?.getKey("elevenlabs", "key") ?? process.env.ELEVENLABS_API_KEY;
-  if (elevenlabs) {
-    const data = await elevenLabsSpeech(text, elevenlabs, { model: "eleven_multilingual_v2", voiceId: speechVoice("elevenlabs", voice), outputFormat: "mp3_44100_128" }, signal);
-    return { data, mimeType: "audio/mpeg", filename: "voice.mp3", provider: "elevenlabs" };
+  for (const provider of speechProviderOrder(voice)) {
+    if (provider === "openai" && openai) {
+      const data = await openAISpeech(text, openai, { model: "tts-1", voice: speechVoice("openai", voice), format: "opus" }, signal);
+      return { data, mimeType: "audio/ogg", filename: "voice.ogg", provider: "openai" };
+    }
+    if (provider === "elevenlabs" && elevenlabs) {
+      const data = await elevenLabsSpeech(text, elevenlabs, { model: "eleven_multilingual_v2", voiceId: speechVoice("elevenlabs", voice), outputFormat: "mp3_44100_128" }, signal);
+      return { data, mimeType: "audio/mpeg", filename: "voice.mp3", provider: "elevenlabs" };
+    }
+    if (provider === "edge") break;
   }
   const edge = resolveEdgeTtsBin();
   if (edge) {

@@ -120,6 +120,7 @@ import type { CliLauncher } from "../cli-engine/process.js";
 import { roomRoutes } from "./routes/rooms.js";
 import { learningRoutes } from "./routes/learning.js";
 import { checkRoutes, telegramRoutes } from "./routes/checks.js";
+import { voicesRoutes } from "./routes/voices.js";
 import { driveRoutes } from "./routes/drive.js";
 import { syncRoutes } from "./routes/sync.js";
 import { browserDashboardRoutes } from "./routes/browser-dashboard.js";
@@ -229,6 +230,14 @@ export interface AppOptions {
  * from Hono context.  This lets the cloud data-plane wire stores directly
  * without needing the full Orchestrator class.
  */
+/** The rich Telegram tools, for an agent answering on Telegram. */
+function telegramRichHint(): string {
+  return "If you have the telegram_send_* tools you can answer here with photos, videos and files (telegram_send_media, telegram_send_album), "
+    + "a place or a live location (telegram_send_place), a contact card, a poll or quiz, link buttons or a dice; leave `to` empty for this chat. "
+    + "Your answer itself is sent for you: never send it again with send_message, and never describe what you sent. "
+    + "If you have image_generate here, it makes an image and sends it to this chat as a photo.";
+}
+
 /** What an agent answering on WhatsApp Business is told about the channel (its answer goes back as WhatsApp messages). */
 function waBusinessTurnPrompt(): string {
   return "## Channel\nThis turn comes from a WhatsApp Business chat: your answer is sent as a WhatsApp message (Markdown becomes WhatsApp formatting). "
@@ -702,6 +711,35 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
             } : {}),
           }));
         }
+        // a Telegram chat answered by the endpoint: photos, places, polls, link buttons… and images it
+        // makes, to that chat only (https URLs, never the workspace)
+        const tgOrigin = telegramOrigin(context.origin);
+        if (tgOrigin) {
+          const { createTelegramTools } = await import("../tools/telegram-tools.js");
+          const { mediaServiceFor } = await import("../media/service.js");
+          const media = mediaServiceFor(o.getPolpoDir());
+          const { readFile: readImage } = await import("node:fs/promises");
+          userTools.push(...createTelegramTools({
+            origin: tgOrigin, agent: agentConfig.name, locked: true,
+            resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
+            sendRichToChat: (t, m, a) => o.sendRichToChat(t, m, a),
+            noteTurnReply: (t) => o.noteTelegramTurnReply(t),
+            ...(media ? {
+              generateImage: async (req: { prompt: string; size?: string }) => {
+                const r = await media.generateImage({ prompt: req.prompt, ...(req.size ? { size: req.size } : {}), ...(agentConfig.imageModel ? { model: agentConfig.imageModel } : {}) },
+                  { kind: "agent", id: agentConfig.name, label: `${agentConfig.name} · Telegram` });
+                return Promise.all(r.images.map(async (img) => ({ data: await readImage(img.file), mimeType: img.mimeType, filename: img.file.split("/").pop() ?? "image.png" })));
+              },
+              sendPhotos: async (t, photos, caption) => {
+                const uploads = new Map(photos.map((p, i) => [`generated-${i}`, p] as const));
+                const message = photos.length === 1
+                  ? { type: "media" as const, kind: "photo" as const, file: "generated-0", ...(caption ? { caption } : {}) }
+                  : { type: "album" as const, items: photos.slice(0, 10).map((_, i) => ({ kind: "photo" as const, file: `generated-${i}`, ...(i === 0 && caption ? { caption } : {}) })) };
+                return (await o.sendRichToChat(t, message, agentConfig.name, uploads)).ids;
+              },
+            } : {}),
+          }));
+        }
         try {
           const { tools: connectorTools } = await connectorManagerFor(o).toolsFor(agentConfig.name, agentConfig.allowedTools, agentConfig.connectorTools);
           const taken = new Set(userTools.map((t) => t.name));
@@ -972,7 +1010,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         const messagingGranted = chatMessagingToolsGranted(agentConfig.allowedTools);
         tools.push(...createConversationCheckTools(() => ({
           manager: o.getConversationCheckManager(), sessionId: context?.sessionId?.(), agent: agentConfig.name, origin: telegramOrigin(context?.origin),
-          chats: o, ...(agentConfig.identity?.timezone ? { timezone: agentConfig.identity.timezone } : {}),
+          chats: o, noteTurnReply: (t: import("@polpo-ai/core").ConversationCheckTarget) => o.noteTelegramTurnReply(t), ...(agentConfig.identity?.timezone ? { timezone: agentConfig.identity.timezone } : {}),
           ...(agentConfig.drive?.enabled ? {
             autonomy: agentConfig.drive.autonomy ?? "balanced",
             reflecting: () => !!drive?.isReflecting(agentConfig.name, context?.sessionId?.()),
@@ -999,6 +1037,22 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
           },
         }, agentConfig.allowedTools)
           .filter((tool) => !existingToolNames.has(tool.name)));
+      }
+      // Rich Telegram messages (photos, albums, places, polls, link buttons…): in a turn from Telegram for
+      // every agent that may use them, elsewhere only when allowedTools names them
+      if (o.chatBots().length > 0) {
+        const { createTelegramTools, telegramToolsGranted } = await import("../tools/telegram-tools.js");
+        const tgOrigin = telegramOrigin(context?.origin);
+        const named = !!agentConfig.allowedTools?.some((t: string) => t.toLowerCase().startsWith("telegram_"));
+        const granted = telegramToolsGranted(agentConfig.allowedTools);
+        if (granted.size && (tgOrigin || named)) {
+          tools.push(...createTelegramTools({
+            ...(tgOrigin ? { origin: tgOrigin } : {}), agent: agentConfig.name,
+            resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
+            sendRichToChat: (t, m, a) => o.sendRichToChat(t, m, a),
+            noteTurnReply: (t) => o.noteTelegramTurnReply(t),
+          }, granted).filter((tool) => !existingToolNames.has(tool.name)));
+        }
       }
       // Talking to other agents in the middle of the chat (nobody waits: answers arrive live)
       if (agentTalk && !existingToolNames.has("ask_agent")) {
@@ -1086,7 +1140,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     // only Telegram turns carry an origin (see ChannelGateway.checkTarget)
     channelTurnPrompt: (origin: import("@polpo-ai/core").ConversationCheckTarget) => (isWaBusinessOrigin(origin)
       ? waBusinessTurnPrompt()
-      : `## Channel\nThis turn comes from Telegram: your answer is sent as a Telegram message. ${reactionHint()}\n${telegramFilesHint()}`),
+      : `## Channel\nThis turn comes from Telegram: your answer is sent as a Telegram message. ${reactionHint()}\n${telegramFilesHint()}\n${telegramRichHint()}`),
     resolveOrchestratorContext: async () => {
       const { buildChatSystemPrompt } = await import("../llm/prompts.js");
       const { resolveModel, resolveModelSpec, buildStreamOpts } = await import("../llm/pi-client.js");
@@ -2459,6 +2513,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     chatBots: () => o.chatBots(),
     resolveChatTarget: (to, opts) => o.resolveChatTarget(to, opts),
     sendToChat: (target, text, agent, files) => o.sendToChat(target, text, agent, files),
+    sendRichToChat: (target, message, agent) => o.sendRichToChat(target, message, agent),
+  })));
+
+  authed.route("/voices", voicesRoutes(() => ({
+    agentVault: async (agent: string) => {
+      if (!(await o.getAgents()).some((a) => a.name === agent)) return undefined;
+      const { loadAgentVaultEntries, resolveAgentVault } = await import("../vault/index.js");
+      return resolveAgentVault(await loadAgentVaultEntries(o.getVaultStore(), agent));
+    },
   })));
 
   authed.route("/background-waits", backgroundWaitRoutes(o));

@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-15-telegram-rich",
+    date: "2026-12-15",
+    kind: "new",
+    title: "Telegram: messaggi ricchi e la voce dell'agente scelta ascoltando",
+    summary: "Su Telegram agenti e bot mandano foto, album, posizioni, contatti, sondaggi, pulsanti e dadi, e rispondono una volta sola. La voce dell'agente si sceglie da un elenco, ascoltandola.",
+    body: "**Telegram**\n\n- Agenti e bot mandano foto, video, file, GIF, sticker, vocali, album, posizioni (anche in diretta), luoghi, contatti, sondaggi e quiz, pulsanti con link e dadi.\n- Dalla scheda del canale Telegram, **Send a message**, li mandi anche tu.\n- Se l'agente ha già risposto con i suoi messaggi, il testo finale non arriva una seconda volta; dopo un vocale non arriva lo stesso testo.\n- Gli endpoint su Telegram possono creare immagini e mandarle in chat.\n\n**La voce dell'agente**\n\nNella scheda **Tools**, **Voice and images**, **Pick a voice** elenca le voci dei servizi disponibili (ElevenLabs con le voci del tuo account, OpenAI, Edge gratuito): premi ▶ per ascoltarla. Le voci ElevenLabs compaiono quando la sua chiave è nel vault dell'agente.",
+  },
+  {
     id: "2026-12-15-agent-voice-images",
     date: "2026-12-15",
     kind: "new",

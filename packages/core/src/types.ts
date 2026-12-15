@@ -565,6 +565,8 @@ export interface AgentVoice {
   gender?: "male" | "female";
   /** A voice of the provider in use: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id), Edge (it-IT-DiegoNeural…). */
   name?: string;
+  /** The text-to-speech service to use first when its key is set (default: the one `name` belongs to, else OpenAI, ElevenLabs, Edge). */
+  provider?: "openai" | "elevenlabs" | "edge";
 }
 
 /** What is wrong with an agent's voice (undefined: fine). */
@@ -574,6 +576,7 @@ export function agentVoiceProblem(v: unknown): string | undefined {
   const o = v as Record<string, unknown>;
   if (o.gender !== undefined && o.gender !== "male" && o.gender !== "female") return "voice.gender: male or female";
   if (o.name !== undefined && (typeof o.name !== "string" || !/^[A-Za-z0-9_-]{2,64}$/.test(o.name))) return "voice.name: a provider's voice name (letters, digits, - and _)";
+  if (o.provider !== undefined && o.provider !== "openai" && o.provider !== "elevenlabs" && o.provider !== "edge") return "voice.provider: openai, elevenlabs or edge";
   return undefined;
 }
 

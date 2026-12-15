@@ -424,6 +424,16 @@ export type {
   WaBusinessWebhookOverride,
   WaBusinessAccountEvent,
   WaBusinessLiveEvent,
+  SpeechProvider,
+  SpeechVoice,
+  SpeechVoices,
+  SpeechVoicePreview,
+  TelegramMediaKind,
+  TelegramFileRef,
+  TelegramOutbound,
+  TelegramChats,
+  TelegramSendRequest,
+  TelegramSendResult,
 } from "./client/types.js";
 
 export type { StoreState, PolpoStats, AssessmentProgressEntry, AssessmentCheckStatus } from "./store/types.js";

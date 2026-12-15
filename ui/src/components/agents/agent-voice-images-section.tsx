@@ -5,9 +5,9 @@
  * agent's draft like the rest of the page (PATCH /agents/:name).
  */
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Mic } from "lucide-react";
+import { Loader2, Mic, Play } from "lucide-react";
 import { toast } from "sonner";
-import { useAgents } from "@polpo-ai/react";
+import { useAgents, useVoices } from "@polpo-ai/react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,8 @@ import { useAgentDetail } from "./agent-detail-context";
 
 type Mode = "off" | "voice" | "always";
 type Gender = "" | "male" | "female";
-interface Draft { mode: Mode; gender: Gender; name: string; imageModel: string }
+type Provider = "" | "openai" | "elevenlabs" | "edge";
+interface Draft { mode: Mode; gender: Gender; name: string; provider: Provider; imageModel: string }
 
 const selectClass = "h-8 rounded-md border border-input bg-background px-2 text-xs";
 const CHATGPT_IMAGE_MODEL = "codex-cli:gpt-image";
@@ -24,13 +25,33 @@ const CHATGPT_IMAGE_MODEL = "codex-cli:gpt-image";
 export function AgentVoiceImagesSection() {
   const { state: { agent }, actions: { refetch }, meta: { agentName } } = useAgentDetail();
   const { updateAgent } = useAgents();
-  const a = agent as typeof agent & { voiceReplies?: Mode; voice?: { gender?: "male" | "female"; name?: string }; imageModel?: string };
+  const a = agent as typeof agent & { voiceReplies?: Mode; voice?: { gender?: "male" | "female"; name?: string; provider?: Provider }; imageModel?: string };
   const stored: Draft = useMemo(() => ({
-    mode: a.voiceReplies ?? "off", gender: a.voice?.gender ?? "", name: a.voice?.name ?? "", imageModel: a.imageModel ?? "",
-  }), [a.voiceReplies, a.voice?.gender, a.voice?.name, a.imageModel]);
+    mode: a.voiceReplies ?? "off", gender: a.voice?.gender ?? "", name: a.voice?.name ?? "", provider: a.voice?.provider ?? "", imageModel: a.imageModel ?? "",
+  }), [a.voiceReplies, a.voice?.gender, a.voice?.name, a.voice?.provider, a.imageModel]);
   const [draft, setDraft] = useState<Draft>(stored);
   const [saving, setSaving] = useState(false);
   useEffect(() => { setDraft(stored); }, [stored]);
+
+  // the voices of the services available for this agent (Italian first: the instances speak it)
+  const { voices, isLoading: voicesLoading, preview } = useVoices(agentName);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const listed = voices?.voices ?? [];
+  const pickedKey = draft.name ? `${draft.provider || listed.find((v) => v.id === draft.name)?.provider || ""}:${draft.name}` : "";
+  const play = async () => {
+    const v = listed.find((x) => `${x.provider}:${x.id}` === pickedKey);
+    if (!v) return;
+    setPlaying(pickedKey);
+    try {
+      const src = v.previewUrl ?? await preview(v.provider, v.id).then((p) => `data:${p.mimeType};base64,${p.audio}`);
+      const audio = new Audio(src);
+      audio.onended = () => setPlaying(null);
+      await audio.play();
+    } catch (e) {
+      setPlaying(null);
+      toast.error((e as Error).message);
+    }
+  };
 
   const nameOk = !draft.name.trim() || /^[A-Za-z0-9_-]{2,64}$/.test(draft.name.trim());
   const dirty = JSON.stringify(draft) !== JSON.stringify(stored);
@@ -38,7 +59,9 @@ export function AgentVoiceImagesSection() {
   const save = async () => {
     setSaving(true);
     try {
-      const voice = draft.gender || draft.name.trim() ? { ...(draft.gender ? { gender: draft.gender } : {}), ...(draft.name.trim() ? { name: draft.name.trim() } : {}) } : null;
+      const voice = draft.gender || draft.name.trim() || draft.provider
+        ? { ...(draft.gender ? { gender: draft.gender } : {}), ...(draft.name.trim() ? { name: draft.name.trim() } : {}), ...(draft.provider ? { provider: draft.provider } : {}) }
+        : null;
       await updateAgent(agentName, { voiceReplies: draft.mode, voice, imageModel: draft.imageModel.trim() || null } as Parameters<typeof updateAgent>[1]);
       await refetch();
       toast.success("Voice and images saved");
@@ -76,7 +99,53 @@ export function AgentVoiceImagesSection() {
                 onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
             </div>
           </div>
-          <p className="text-caption text-muted-foreground">A voice name is the provider's own: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id) or Edge (it-IT-DiegoNeural…).</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>Pick a voice</span>
+            <div className="flex gap-1.5">
+              <select aria-label="Pick a voice" className={`${selectClass} max-w-64`} value={pickedKey} data-testid="agent-voice-pick" disabled={voicesLoading}
+                onChange={(e) => {
+                  const v = listed.find((x) => `${x.provider}:${x.id}` === e.target.value);
+                  setDraft((d) => (v
+                    ? { ...d, name: v.id, provider: v.provider, gender: v.gender === "male" || v.gender === "female" ? v.gender : d.gender }
+                    : { ...d, name: "", provider: "" }));
+                }}>
+                <option value="">{voicesLoading ? "Loading voices…" : "By gender only"}</option>
+                {(["elevenlabs", "openai", "edge"] as const).filter((p) => listed.some((v) => v.provider === p)).map((p) => (
+                  <optgroup key={p} label={p === "elevenlabs" ? "ElevenLabs" : p === "openai" ? "OpenAI" : "Edge (free)"}>
+                    {listed.filter((v) => v.provider === p).map((v) => (
+                      <option key={`${p}:${v.id}`} value={`${p}:${v.id}`}>
+                        {v.name}{v.gender ? ` · ${v.gender}` : ""}{v.language ? ` · ${v.language}` : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <Button type="button" size="sm" variant="outline" className="h-8 text-xs" aria-label="Listen" disabled={!pickedKey || !!playing || !listed.some((x) => `${x.provider}:${x.id}` === pickedKey)}
+                onClick={() => void play()} data-testid="agent-voice-play">
+                {playing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+              </Button>
+            </div>
+          </div>
+          {voices && !voices.providers.elevenlabs && (
+            <p className="text-caption text-muted-foreground" data-testid="agent-voice-no-elevenlabs">
+              ElevenLabs voices appear here once its key is in this agent's vault (service elevenlabs, field key).
+            </p>
+          )}
+          {voices?.errors?.map((e) => <p key={e} className="text-caption text-warning">{e}</p>)}
+          <label className="flex flex-wrap items-center justify-between gap-2">
+            <span>Speech service</span>
+            <select aria-label="Speech service" className={selectClass} value={draft.provider} data-testid="agent-voice-provider"
+              onChange={(e) => setDraft((d) => ({ ...d, provider: e.target.value as Provider }))}>
+              <option value="">Automatic</option>
+              <option value="elevenlabs">ElevenLabs</option>
+              <option value="openai">OpenAI</option>
+              <option value="edge">Edge (free)</option>
+            </select>
+          </label>
+          <p className="text-caption text-muted-foreground">
+            A voice name is the service's own: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id, from its Voice Library) or Edge (it-IT-DiegoNeural…).
+            A service is used only when its key is set (the agent's vault: openai or elevenlabs, field key); Edge needs none.
+          </p>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>Image model</span>
             <div className="flex gap-1.5">

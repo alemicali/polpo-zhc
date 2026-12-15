@@ -184,6 +184,47 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
       { sent: true, channel, ...(channelName ? { name: channelName } : {}), ...(id ? { message_id: String(id) } : {}), ...(d.to ? { to: d.to } : recipients[0] ? { to: recipients[0] } : {}) });
   });
 
+  const tgFile = { file: z.string().min(1).optional().describe("A file of the agents' workspace"), url: z.string().url().optional().describe("Or an https URL Telegram downloads") };
+  tool("channels", "polpo_telegram_send", {
+    title: "Send a rich Telegram message",
+    description: "Send a rich message on Telegram to a group, topic or person (name or id from polpo_channels_list), as Polpo or an agent's bot: "
+      + "media (photo, video, audio, document, animation, sticker, voice; a workspace file or an https URL, with a caption), an album (2–10 photos or videos), "
+      + "a location (live for live_period seconds), a venue (title and address), a contact card, a poll or quiz (2–12 options), a message with link buttons, "
+      + "or a dice (🎲 🎯 🏀 ⚽ 🎳 🎰). Plain text and files: polpo_message_send. It is real and cannot be undone: show the person the message, then call with confirm: true.",
+    inputSchema: {
+      to: z.string().min(1).describe("A group, topic or person: name or id"),
+      topic: z.number().int().optional().describe("A forum topic of the group"),
+      agent: z.string().optional().describe("Send as this agent's bot (default Polpo's)"),
+      message: z.discriminatedUnion("type", [
+        z.object({ type: z.literal("media"), kind: z.enum(["photo", "video", "audio", "document", "animation", "sticker", "voice"]), ...tgFile, caption: z.string().max(1024).optional(), spoiler: z.boolean().optional() }),
+        z.object({ type: z.literal("album"), items: z.array(z.object({ kind: z.enum(["photo", "video"]), ...tgFile, caption: z.string().max(1024).optional() })).min(2).max(10) }),
+        z.object({ type: z.literal("location"), latitude: z.number(), longitude: z.number(), livePeriod: z.number().int().optional().describe("Seconds, 60–86400: a live location") }),
+        z.object({ type: z.literal("venue"), latitude: z.number(), longitude: z.number(), title: z.string().min(1), address: z.string().min(1) }),
+        z.object({ type: z.literal("contact"), phone: z.string(), firstName: z.string().min(1), lastName: z.string().optional() }),
+        z.object({ type: z.literal("poll"), question: z.string().min(1).max(300), options: z.array(z.string().min(1).max(100)).min(2).max(12), multiple: z.boolean().optional(), anonymous: z.boolean().optional(),
+          quiz: z.object({ correct: z.number().int().min(0), explanation: z.string().max(200).optional() }).optional() }),
+        z.object({ type: z.literal("buttons"), text: z.string().min(1), buttons: z.array(z.array(z.object({ text: z.string().min(1).max(64), url: z.string() })).min(1)).min(1) }),
+        z.object({ type: z.literal("dice"), emoji: z.enum(["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"]).optional() }),
+      ]).describe("What to send"),
+      confirm: confirmParam("the message"),
+    },
+    outputSchema: { sent: z.boolean(), bot: z.string().optional(), ids: z.array(z.number()).optional() },
+    annotations: { ...UPDATE, idempotentHint: false },
+  }, async ({ to, topic, agent, message, confirm }) => {
+    if (agent) {
+      const unknown = await unknownAgents(deps, [agent]);
+      if (unknown) return fail(unknown);
+    }
+    if (confirm !== true) {
+      const { telegramOutboundSummary } = await import("@polpo-ai/core/telegram-messages");
+      return fail(`Ready to send, not sent:\nTelegram to ${to}${topic !== undefined ? ` (topic ${topic})` : ""}${agent ? ` as ${agent}` : ""}: ${short(telegramOutboundSummary(message as never), 600)}\nShow it to the person; if they agree, call again with confirm: true.`);
+    }
+    const r = await apiSend(deps, "POST", "/telegram/send", { to, message, ...(agent ? { agent } : {}), ...(topic !== undefined ? { topic } : {}) });
+    if (!r.ok) return apiError(r, "Sending on Telegram");
+    const d = r.data as { bot?: string; ids?: number[] };
+    return ok(`Sent on Telegram to ${to}${d.ids?.length ? ` (message ${d.ids.join(", ")})` : ""}.`, { sent: true, ...(d.bot ? { bot: d.bot } : {}), ...(d.ids ? { ids: d.ids } : {}) });
+  });
+
   // ── Notification history ──
 
   tool("channels", "polpo_notifications_list", {

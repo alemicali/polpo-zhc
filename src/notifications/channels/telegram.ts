@@ -1,5 +1,7 @@
 import { markdownToTelegramHtml, splitMarkdown } from "../telegram-format.js";
 import { reactionOf } from "../telegram-reactions.js";
+import { sentIds, telegramCall, type TelegramUpload } from "../telegram-rich.js";
+import type { TelegramOutbound } from "@polpo-ai/core/telegram-messages";
 import type { NotificationChannel, Notification, OutcomeAttachment } from "../types.js";
 import type { NotificationChannelConfig } from "../../core/types.js";
 import { basename } from "node:path";
@@ -653,7 +655,15 @@ export class TelegramCallbackPoller {
         return;
       }
       const wroteVoice = media.some((ref) => ref.kind === "voice" || ref.kind === "audio");
-      const response = await gateway.handleInboundMessage(senderId, chatId, text, senderName, messageId, attachments, group, wroteVoice);
+      const turnKey = `${chatId}|${target?.threadId ?? ""}`;
+      this.turnReplies.delete(turnKey);
+      let response = await gateway.handleInboundMessage(senderId, chatId, text, senderName, messageId, attachments, group, wroteVoice);
+      // the agent already answered here with its own messages (send_message, link buttons…): its final
+      // text reports that ("I sent you the link"), it is not a second answer; its files still go
+      if (response && this.turnReplies.delete(turnKey)) {
+        const files = typeof response === "string" ? undefined : response.files;
+        response = files?.length ? { text: "", files } : undefined;
+      }
       // a reply that is a single emoji is a reaction on the message it answers (text if Telegram refuses it)
       const plain = typeof response === "string" ? response
         : response && !response.buttons && !response.forceReply && !response.files?.length ? response.text : undefined;
@@ -661,18 +671,50 @@ export class TelegramCallbackPoller {
       if (reaction && await this.react(chatId, Number(messageId), reaction)) return;
       if (typeof response === "string") await this.sendMarkdown(chatId, response, undefined, undefined, target);
       else if (response) {
-        // a voice reply carries the text as caption when it fits; otherwise the text follows as a message
+        // a voice reply carries the text as caption when it fits; a longer one is said, not written again
+        // (the same words twice would be a second answer): the text goes only when the voice fails
         const caption = response.voice ? markdownToTelegramHtml(response.text) : "";
         const fits = caption.length <= TELEGRAM_CAPTION_LIMIT;
         const voiceSent = !!response.voice && await this.sendVoice(chatId, response.voice, fits ? caption : undefined, target);
-        const captioned = voiceSent && fits;
-        if (!captioned && (response.text.trim() || response.buttons || response.forceReply)) {
+        // (a reply with buttons or a reply prompt never becomes a voice: channel-gateway withVoice)
+        if (!voiceSent && (response.text.trim() || response.buttons || response.forceReply)) {
           await this.sendMarkdown(chatId, response.text, response.buttons, response.forceReply, target);
         }
         for (const file of response.files ?? []) await this.sendDocument(chatId, file.path, file.filename, target);
       }
     } finally {
       clearInterval(typingInterval);
+    }
+  }
+
+  /** Chats whose agent answered with its own messages during the running turn (chatId|threadId). */
+  private readonly turnReplies = new Set<string>();
+
+  /** The agent answered this chat with its own tools (send_message, telegram_send_buttons…): its final text is not sent again. */
+  noteTurnReply(chatId: string, threadId?: number): void {
+    this.turnReplies.add(`${chatId}|${threadId ?? ""}`);
+  }
+
+  /**
+   * A rich message (media, album, place, contact, poll, link buttons, dice). `files`: the workspace
+   * files it names, already read. Returns the sent message ids, or the reason Telegram refused it.
+   */
+  async sendRich(chatId: string, message: TelegramOutbound, files?: Map<string, TelegramUpload>, target?: TelegramSendTarget): Promise<{ ok: true; ids: number[] } | { ok: false; error: string }> {
+    let call;
+    try {
+      call = telegramCall(chatId, message, files, target);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${this.botToken}/${call.method}`, call.form
+        ? { method: "POST", body: call.form }
+        : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(call.json) });
+      const data = await res.json().catch(() => null) as { ok?: boolean; result?: unknown; description?: string } | null;
+      if (data?.ok) return { ok: true, ids: sentIds(data.result) };
+      return { ok: false, error: data?.description ?? `HTTP ${res.status}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 

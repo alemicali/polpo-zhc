@@ -184,7 +184,7 @@ export function isUserContextTool(pattern: string): boolean {
   // a connector's tools: one named connector (mcp__<id>__<tool> or mcp__<id>__*), never every connector
   if (pattern.startsWith("mcp__")) return /^mcp__[A-Za-z0-9][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)*__(?:\*|[A-Za-z0-9][A-Za-z0-9_.-]*)$/.test(pattern);
   // every WhatsApp answering tool at once (they exist only on the person's own WhatsApp chat)
-  if (pattern === "wabiz_*") return true;
+  if (pattern === "wabiz_*" || pattern === "telegram_*") return true;
   return USER_CONTEXT_TOOLS.includes(pattern);
 }
 

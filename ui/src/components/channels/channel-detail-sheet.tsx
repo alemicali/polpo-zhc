@@ -7,7 +7,7 @@
  * with its name first.
  */
 import { useState } from "react";
-import { AlertTriangle, Activity, ArrowRightLeft, BookOpen, Building2, CheckCircle2, CircleDashed, Contact, Info, KeyRound, Loader2, PlugZap, Radio, Settings2, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
+import { AlertTriangle, Activity, ArrowRightLeft, BookOpen, Building2, CheckCircle2, CircleDashed, Contact, Info, KeyRound, Loader2, PlugZap, Radio, Send, Settings2, ShieldCheck, Smartphone, Trash2 } from "lucide-react";
 import type { NotificationChannelConfig, NotificationChannelType } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { ChannelLogo } from "@/components/shared/channel-logo";
 import { WaBusinessContacts, WaBusinessLive, WaBusinessManage } from "@/components/config/whatsapp-business-section";
 import { SlackConnection } from "./slack-connection";
 import { ApnsSection } from "./apns-section";
+import { TelegramComposer } from "./telegram-composer";
 import { cn } from "@/lib/utils";
 import {
   CHANNEL_NAME_RE, CHANNEL_STATE_LABEL, channelEntry, channelState, channelSupportsInbound, defaultChannelConfig, nextChannelName,
@@ -242,6 +243,12 @@ function SheetBody({ target, channels, live, onOpenChange, onSave, onCreated, on
           <SheetSection title="This browser" icon={Radio} testId="section-push">
             <PushBrowserControls hasPushChannel={!!saved} />
             {!saved && <p className="text-caption text-muted-foreground">Add the channel first, then enable notifications for this browser.</p>}
+          </SheetSection>
+        )}
+
+        {saved?.type === "telegram" && (
+          <SheetSection title="Send a message" icon={Send} testId="section-telegram-send">
+            <TelegramComposer />
           </SheetSection>
         )}
 

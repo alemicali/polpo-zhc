@@ -11,6 +11,7 @@
  *   GET    /telegram/chats                   the groups, topics and people the bots can write to, and the bots
  *   POST   /telegram/send                    { to, text?, files?, agent?, topic? }: send now
  */
+import { telegramOutboundProblem, type TelegramOutbound } from "@polpo-ai/core/telegram-messages";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 import type { ConversationCheckTarget, SessionStore } from "@polpo-ai/core";
@@ -163,12 +164,15 @@ export interface TelegramRoutesDeps {
   chatBots?: () => ChatBot[];
   resolveChatTarget?: (to: string, opts?: { agent?: string; topic?: number }) => Promise<ConversationCheckTarget>;
   sendToChat?: (target: ConversationCheckTarget, text: string, agent?: string, files?: string[]) => Promise<string>;
+  sendRichToChat?: (target: ConversationCheckTarget, message: TelegramOutbound, agent?: string) => Promise<{ bot: string; ids: number[] }>;
 }
 
 const SendSchema = z.object({
   to: z.string().min(1).max(300),
   text: z.string().max(20_000).optional(),
   files: z.array(z.string().min(1)).max(10).optional(),
+  /** A rich message (media, album, location, venue, contact, poll, buttons, dice): core/telegram-messages.ts. */
+  message: z.record(z.string(), z.unknown()).optional(),
   agent: z.string().min(1).optional(),
   topic: z.number().int().optional(),
 }).strict();
@@ -189,9 +193,18 @@ export function telegramRoutes(getDeps: () => TelegramRoutesDeps): OpenAPIHono {
     const parsed = SendSchema.safeParse(await c.req.json().catch(() => undefined));
     if (!parsed.success) return fail(c, 400, parsed.error.issues[0]?.message ?? "Invalid message");
     const b = parsed.data;
-    if (!b.text?.trim() && !b.files?.length) return fail(c, 400, "Nothing to send (text or files)");
+    if (b.message) {
+      if (b.text || b.files?.length) return fail(c, 400, "A rich message goes alone (no text or files with it)");
+      const problem = telegramOutboundProblem(b.message);
+      if (problem) return fail(c, 400, problem);
+      if (!d.sendRichToChat) return fail(c, 503, "Rich messages are not available here");
+    } else if (!b.text?.trim() && !b.files?.length) return fail(c, 400, "Nothing to send (text, files or message)");
     try {
       const target = await d.resolveChatTarget(b.to, { ...(b.agent ? { agent: b.agent } : {}), ...(b.topic !== undefined ? { topic: b.topic } : {}) });
+      if (b.message) {
+        const r = await d.sendRichToChat!(target, b.message as unknown as TelegramOutbound, b.agent);
+        return c.json({ ok: true, data: { sent: true, bot: r.bot, ids: r.ids, to: { chatId: target.chatId, ...(target.name ? { name: target.name } : {}), ...(target.threadId !== undefined ? { threadId: target.threadId } : {}) } } });
+      }
       const bot = await d.sendToChat(target, b.text ?? "", b.agent, b.files ?? []);
       return c.json({ ok: true, data: { sent: true, bot, to: { chatId: target.chatId, ...(target.name ? { name: target.name } : {}), ...(target.threadId !== undefined ? { threadId: target.threadId } : {}) } } });
     } catch (err) {
