@@ -23,6 +23,8 @@ export interface ToolCallInfo {
   state: ToolState;
   /** An edit's unified diff (coding chats: Edit, Write, apply_patch…). */
   diff?: string;
+  /** Images the tool returned (a connector's camera snapshot), saved in the media log. */
+  images?: Array<{ mediaId: string; index: number; url: string; mimeType: string }>;
 }
 
 /** Convert tool_name to "Tool name" (sentence case, like the rest of the line). */

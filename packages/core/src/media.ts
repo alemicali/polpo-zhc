@@ -409,15 +409,22 @@ export interface MediaAsset {
   thumbPath?: string;
 }
 
+/**
+ * What made an entry's images: the image model (generate, edit), or a tool that returned them
+ * (capture: a connector's camera snapshot or screenshot in a chat, no model and no cost).
+ */
+export type MediaLogKind = "generate" | "edit" | "capture";
+export const MEDIA_LOG_KINDS: readonly MediaLogKind[] = ["generate", "edit", "capture"];
+
 /** A request in the media log: its provenance and its images (the variants, grouped). */
 export interface MediaLogEntry {
   id: string;
   at: string;
-  kind: "generate" | "edit";
+  kind: MediaLogKind;
   caller: MediaCaller;
   status: "ok" | "error";
   error?: string;
-  /** "gateway:model" that answered (the fallback's when it answered). */
+  /** "gateway:model" that answered (the fallback's when it answered); a capture: its source, "connector:<id>/<tool>". */
   model: string;
   gateway?: string;
   /** The fallback answered because the image model failed. */

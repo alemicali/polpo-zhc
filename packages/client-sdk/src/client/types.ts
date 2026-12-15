@@ -3188,6 +3188,16 @@ export type ChatMessageSegment =
   | { type: "thinking"; content: string }
   | { type: "tool"; toolId: string };
 
+/** An image a tool returned in a chat (a connector's camera snapshot…), saved in the media log. */
+export interface ToolCallImage {
+  /** The media log entry (img_…): /media?image=<mediaId> on the dashboard. */
+  mediaId: string;
+  index: number;
+  /** Its API path (GET, authenticated): client.mediaImageUrl(mediaId, index) builds a full URL. */
+  url: string;
+  mimeType: string;
+}
+
 export interface ToolCallEvent {
   /** Tool call ID from the LLM */
   id: string;
@@ -3203,6 +3213,8 @@ export interface ToolCallEvent {
   progress?: ToolCallProgress;
   /** Current state of the tool call */
   state: ToolCallState;
+  /** Images the tool returned (with the result), shown to the person. */
+  images?: ToolCallImage[];
 }
 
 export interface ChatCompletionChunk {

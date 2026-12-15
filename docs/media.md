@@ -183,6 +183,17 @@ by default; MCP `polpo_chat_session_delete`, `delete_files` default true) remove
 The gateway's usage and cost are recorded as **token usage** with source `image`, like every model
 call. Event `media:generated` on every logged request.
 
+### Captures: images connector tools return in chats
+
+When a connector tool returns images in a chat (a 3D printer's camera snapshot), they are saved in
+the log as an entry of kind `capture` (`MediaService.saveCapture(images, caller, source)`): no model
+call and no cost, `model` is where they came from (`connector:<id>/<tool>`), `prompt` says so, the
+caller is the chat's (`chat` for Polpo's, `agent` + its name for an agent's, with the `sessionId`), and
+the images, previews and hashes are stored as for generated ones. The Media page marks them
+"From a connector"; `GET /api/v1/media/images?kind=capture` and MCP `polpo_media_log` `kind: "capture"`
+list only them. Channel tools send one by its media ref (`img_…#0`). See
+[connectors.md](connectors.md#images-from-connector-tools-in-chats) for what the chat does with them.
+
 ## Surfaces
 
 - **REST**: `POST /api/v1/media/images` (generate), `POST /api/v1/media/images/edits`,

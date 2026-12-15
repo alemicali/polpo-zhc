@@ -25,6 +25,17 @@ Google's Gmail MCP reads messages but cannot fetch their attachments. Polpo adds
 
 To hand a file to a connector tool that takes base64 (a printer's `data_base64`, an upload), the agent passes the string `$file:<path>`: Polpo replaces it with the file's content before the call. The path is resolved like the agent's file tools and must be inside its allowed paths (Polpo's chat: only its own connector files); 20 MB in all per call. Example, printing a Vinted label: `download_attachment { message_id }` → `print_document { source: { data_base64: "$file:/…/Vinted-Label.pdf" }, … }`.
 
+## Images from connector tools in chats
+
+A connector tool can return images (MCP `ImageContent`, or an image `resource`): a 3D printer's `camera_snapshot`, a screenshot, a chart. In a task run the agent gets them as image content. In a **chat** (Polpo's chat, an agent's chat, an agent endpoint's chat, and the Telegram / WhatsApp Business conversations served by the same pipeline):
+
+- each image is saved in the instance's media log as a `capture` entry (see [media.md](media.md#captures-images-connector-tools-return-in-chats)): no model, no cost, `model` `connector:<id>/<tool>`, the chat's caller and session;
+- the tool result the model reads names each one instead of `[image image/jpeg]`: `[image 1 (image/jpeg): media img_…#0 — shown to the person in this chat; file .polpo/media/images/img_…/0.jpg]`;
+- a model that takes images (pi-ai `Model.input` includes `"image"`) also gets the images themselves with the tool result, so it can say what it sees; other models get the text only;
+- the person sees them on the tool call: the SSE `tool_call` chunk with the result carries `images: [{ mediaId, index, url, mimeType }]`, kept with the stored message (`toolCalls[].images`), and the dashboard chat shows the thumbnails (a click opens the Media page).
+
+In a Telegram or WhatsApp Business chat the person sees nothing until the image is sent there: the text tells the model to send it by its media ref, which `telegram_send_media` (`file: "img_…#0"`), `send_message` (`files`) and `wabiz_send_media` (`path`) accept (they never read `.polpo` otherwise). An agent endpoint's channel chat cannot send files: the text says the person does not see it.
+
 ## Adding a connector
 
 From the dashboard (**Connectors** in the sidebar: browse the catalog, connect, choose who can use each connector and set per-tool policy; an agent's **Tools & Skills** tab grants or revokes its connectors), from Polpo's chat ("connect Linear", "give Marco access to Notion"), or with the API:

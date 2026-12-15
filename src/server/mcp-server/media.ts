@@ -87,19 +87,21 @@ export function registerMediaTools(tool: Register, deps: McpDeps): void {
   tool("core", "polpo_media_log", {
     title: "The media log",
     description: "The media log (every image request: who asked — the API, MCP, Polpo's chat, an agent and its task, a mission's image node — the prompt, the model, the size, "
-      + "the seed, the cost, its images), newest first; with id, one request with its provenance; with nodes, missions' image nodes.",
+      + "the seed, the cost, its images), newest first; also the images connector tools returned in chats (kind capture: a camera snapshot, no cost); "
+      + "with id, one request with its provenance; with nodes, missions' image nodes.",
     inputSchema: {
       id: z.string().optional().describe("One request (img_…)"),
       nodes: z.boolean().optional().describe("Missions' image nodes instead of the log"),
       caller: z.enum(["api", "mcp", "chat", "agent", "mission", "playground"]).optional().describe("Only requests by this kind of caller"),
       caller_id: z.string().optional().describe("An agent's name, a mission id…"),
       status: z.enum(["ok", "error"]).optional().describe("Only requests that succeeded (ok) or failed (error)"),
+      kind: z.enum(["generate", "edit", "capture"]).optional().describe("Only generated, edited, or captured images (returned by a connector tool in a chat)"),
       limit: z.number().int().min(1).max(100).optional().describe("Default 20"),
       cursor: z.string().optional().describe("next_cursor of the previous page"),
     },
     outputSchema: { entries: z.array(looseObject).optional(), entry: looseObject.optional(), nodes: z.array(looseObject).optional(), next_cursor: z.string().nullable().optional(), total: z.number().optional() },
     annotations: READ,
-  }, async ({ id, nodes, caller, caller_id, status, limit, cursor }) => {
+  }, async ({ id, nodes, caller, caller_id, status, kind, limit, cursor }) => {
     if (nodes) {
       const r = await apiGet(deps, "/media/nodes");
       if (!r.ok) return apiError(r, "Listing image nodes");
@@ -119,7 +121,7 @@ export function registerMediaTools(tool: Register, deps: McpDeps): void {
         ...e.assets.map((a) => `- image ${a.index}: .polpo/${a.path} (${a.mimeType}, ${(a.bytes / 1024).toFixed(0)} KB)`),
       ].join("\n"), { entry: e as unknown as Record<string, unknown> });
     }
-    const r = await apiGet(deps, `/media/images${qs({ limit: limit ?? 20, cursor, caller, callerId: caller_id, status })}`);
+    const r = await apiGet(deps, `/media/images${qs({ limit: limit ?? 20, cursor, caller, callerId: caller_id, status, kind })}`);
     if (!r.ok) return apiError(r, "Listing the media log");
     const p = r.data as { entries: Entry[]; nextCursor?: string; total: number };
     return ok(`${p.entries.map(mediaLine).join("\n") || "No images yet (polpo_image_generate)."}${p.nextCursor ? `\n(more: cursor ${p.nextCursor})` : ""}`,

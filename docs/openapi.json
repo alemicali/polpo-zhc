@@ -2056,8 +2056,10 @@
             "type": "string",
             "enum": [
               "generate",
-              "edit"
-            ]
+              "edit",
+              "capture"
+            ],
+            "description": "generate / edit: the image model; capture: images a connector tool returned in a chat (no cost)"
           },
           "caller": {
             "type": "object",
@@ -31359,7 +31361,8 @@
               "type": "string",
               "enum": [
                 "generate",
-                "edit"
+                "edit",
+                "capture"
               ]
             },
             "required": false,

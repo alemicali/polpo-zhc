@@ -28,7 +28,7 @@ import { PLACEMENT_INFO, toolPlacement } from "@/lib/sandbox-api";
 import { EnvFromVaultChips } from "@/components/ai-elements/env-from-vault-chips";
 import { envFromVaultRefs } from "@/components/ai-elements/env-from-vault";
 import { describeTool, isRunning, toolErrorReason, type ToolCallInfo } from "./tool-summary";
-import { ToolKindDetails, ToolKindIcon, ToolLineBadges, ToolPreview, ToolThumbStrip } from "./tool-cards";
+import { ToolKindDetails, ToolKindIcon, ToolLineBadges, ToolMediaImages, ToolPreview, ToolThumbStrip } from "./tool-cards";
 import { fileInfoOf, planItemsOf, agentAnswerOf, agentQuestionOf, toolKind } from "./tool-kinds";
 import { ToolBrowserContext, useToolBrowserContext } from "./tool-context";
 
@@ -440,6 +440,8 @@ export function ToolInvocation({
 
         {/* the page, screenshot, images, answer or results: visible without opening the call */}
         <ToolPreview tool={tool} ctx={browserCtx} onOpenImage={openImage} expanded={open} />
+        {/* images the tool returned (a connector's camera snapshot), kept in the media log */}
+        {tool.images?.length ? <ToolMediaImages images={tool.images} label={summary.text} /> : null}
 
         <CollapsibleContent>
           <div
@@ -549,6 +551,7 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
 
           {/* collapsed: the screenshots and images these calls made, as thumbnails */}
           {!open && <ToolThumbStrip tools={listTools} onOpen={openImage} />}
+          {!open && <ToolMediaImages images={listTools.flatMap((t) => t.images ?? [])} />}
 
           <CollapsibleContent>
             <div className="mt-1 min-w-0 rounded-control bg-muted/30 px-2.5 py-1">

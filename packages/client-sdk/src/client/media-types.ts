@@ -75,10 +75,13 @@ export interface MediaCaller {
   triggerId?: string;
 }
 
+/** generate / edit: made by the image model; capture: images a tool returned in a chat (a connector's camera snapshot), no cost. */
+export type MediaLogKind = "generate" | "edit" | "capture";
+
 export interface MediaLogEntry {
   id: string;
   at: string;
-  kind: "generate" | "edit";
+  kind: MediaLogKind;
   caller: MediaCaller;
   status: "ok" | "error";
   error?: string;

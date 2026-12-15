@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { useEvents } from "./use-events.js";
-import type { EditImageRequest, GenerateImageRequest, MediaCallerKind, MediaLogPage, MediaResult, MediaStatus } from "@polpo-ai/sdk";
+import type { EditImageRequest, GenerateImageRequest, MediaCallerKind, MediaLogKind, MediaLogPage, MediaResult, MediaStatus } from "@polpo-ai/sdk";
 
 export interface UseGenerateImageReturn {
   /** Generate images; resolves with them (or rejects: 409 when no image model is configured). */
@@ -58,7 +58,7 @@ export interface UseMediaLogReturn {
 }
 
 /** The media log (newest first, filtered) and the configuration status, live. */
-export function useMediaLog(o: { limit?: number; caller?: MediaCallerKind; callerId?: string; status?: "ok" | "error"; kind?: "generate" | "edit" } = {}): UseMediaLogReturn {
+export function useMediaLog(o: { limit?: number; caller?: MediaCallerKind; callerId?: string; status?: "ok" | "error"; kind?: MediaLogKind } = {}): UseMediaLogReturn {
   const { client } = usePolpoContext();
   const [page, setPage] = useState<MediaLogPage | undefined>(undefined);
   const [status, setStatus] = useState<MediaStatus | undefined>(undefined);

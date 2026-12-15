@@ -75,7 +75,7 @@ import { STORAGE_ORCHESTRATOR_TOOLS, executeStorageTool } from "../tools/storage
 import { CONNECTOR_TOOLS, executeConnectorTool } from "../tools/connector-tools.js";
 import { bridgedReadOnly, bridgedTools, BRIDGED_TOOLS, executeBridgedTool, isBridgedTool } from "./polpo-mcp-bridge.js";
 import { connectorManagerFor, connectorRedirectUri, currentConnectorPerson } from "../mcp/runtime.js";
-import { isMcpToolName, toolResultText } from "../mcp/tools.js";
+import { isMcpToolName } from "../mcp/tools.js";
 import { computerContext, normalizeSandboxSettings, unknownComputersProblem, type EffectiveSandbox } from "@polpo-ai/core/sandbox";
 import { normalizeConnectorTools, describeTaskToolScope, normalizeTalksTo, talksToProblem, type AgentTalksTo, AGENT_NOTIFY_TOOL, agentNotifyChannelWarnings, agentNotifyChannelsProblems, allowedToolsInclude, describeAgentNotifyAllowlist, normalizeAgentNotifyChannels } from "@polpo-ai/core";
 import { TaskToolScopeError } from "../core/task-tool-scope.js";
@@ -113,6 +113,8 @@ export interface OrchestratorToolExecutionContext {
   origin?: import("@polpo-ai/core").ConversationCheckTarget;
   /** Agents already in an agent-to-agent exchange that led to this turn. */
   chain?: string[];
+  /** A connector tool returned images: saved in the media log, shown to the person, seen by a model that takes images. */
+  onImages?: (images: import("../mcp/chat-images.js").ChatToolImage[]) => void;
 }
 
 
@@ -3379,7 +3381,14 @@ export async function executeOrchestratorTool(
           const { tools } = await connectorManagerFor(polpo).toolsFor(undefined, undefined, undefined, { person: currentConnectorPerson() });
           const tool = tools.find((t) => t.name === toolName);
           if (!tool) return `Unknown or unavailable connector tool: ${toolName}`;
-          return toolResultText(await tool.execute(nanoid(), args as never));
+          const { chatToolResultText } = await import("../mcp/chat-images.js");
+          const { mediaServiceFor } = await import("../media/service.js");
+          return chatToolResultText(await tool.execute(nanoid(), args as never), {
+            media: mediaServiceFor(polpo.getPolpoDir()),
+            caller: { kind: "chat", id: "polpo", label: "Polpo's chat", ...(context.sessionId ? { sessionId: context.sessionId } : {}) },
+            ...(context.origin ? { channel: polpo.getConfig()?.settings?.notifications?.channels?.[context.origin.channel]?.type === "whatsapp-business" ? "whatsapp-business" as const : "telegram" as const } : {}),
+            ...(context.onImages ? { onImages: context.onImages } : {}),
+          });
         }
         return `Unknown tool: ${toolName}`;
     }

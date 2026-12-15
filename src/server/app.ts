@@ -144,7 +144,8 @@ import { endpointServiceFor, type EndpointRunner } from "../endpoints/service.js
 import { createEndpointHost } from "./endpoint-host.js";
 import { createTriggerActionHost } from "./trigger-action-host.js";
 import type { TriggerActionHost } from "../triggers/actions.js";
-import { isMcpToolName, toolResultText } from "../mcp/tools.js";
+import { isMcpToolName } from "../mcp/tools.js";
+import { chatToolResultText, type ChatImageChannel, type ChatToolImage } from "../mcp/chat-images.js";
 import { connectorLabel } from "../mcp/view.js";
 import { AgentTalk } from "./agent-talk.js";
 import { deliverAgentReplyToTask } from "./agent-talk-task.js";
@@ -558,6 +559,14 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   const isWaBusinessOrigin = (origin: import("@polpo-ai/core").ConversationCheckTarget) =>
     o.getConfig()?.settings?.notifications?.channels?.[origin.channel]?.type === "whatsapp-business";
   const telegramOrigin = (origin: import("@polpo-ai/core").ConversationCheckTarget | undefined) => (origin && !isWaBusinessOrigin(origin) ? origin : undefined);
+  /** A channel turn: how its person gets the images a connector tool returned (undefined: the dashboard or the API shows them). */
+  const imageChannelOf = (origin: import("@polpo-ai/core").ConversationCheckTarget | undefined, locked = false): ChatImageChannel | undefined =>
+    !origin ? undefined : locked ? "unsendable" : isWaBusinessOrigin(origin) ? "whatsapp-business" : "telegram";
+  /** A connector tool's result in a chat: its images saved in the media log, named in the text, handed to the turn (onImages). */
+  const connectorResultText = async (result: any, caller: import("@polpo-ai/core").MediaCaller, opts: { channel?: ChatImageChannel; onImages?: (images: ChatToolImage[]) => void }) => {
+    const { mediaServiceFor } = await import("../media/service.js");
+    return chatToolResultText(result, { media: mediaServiceFor(o.getPolpoDir()), caller, ...opts });
+  };
   const completionApp = completionRoutes(() => ({
     turnScheduler,
     contextCheckpoints: o.getContextCheckpointStore(),
@@ -757,12 +766,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         }
         const byName = new Map(userTools.map((t) => [t.name, t]));
         const { nanoid } = await import("nanoid");
-        const userExecutor = async (name: string, args: Record<string, unknown>): Promise<string> => {
+        const userExecutor = async (name: string, args: Record<string, unknown>, exec?: { sessionId?: string; onImages?: (images: ChatToolImage[]) => void }): Promise<string> => {
           const tool = byName.get(name);
           if (!tool) return `Error: the tool "${name}" is not available.`;
           try {
             const result = await tool.execute(nanoid(), args as any);
-            return isMcpToolName(name) ? toolResultText(result) : result.content.map((c: any) => c.text ?? "").join("");
+            if (!isMcpToolName(name)) return result.content.map((c: any) => c.text ?? "").join("");
+            const sessionId = exec?.sessionId ?? context.sessionId?.();
+            return await connectorResultText(result, { kind: "agent", id: agentConfig.name, label: `${agentConfig.name} · endpoint chat`, ...(sessionId ? { sessionId } : {}) },
+              { channel: imageChannelOf(context.origin, true), ...(exec?.onImages ? { onImages: exec.onImages } : {}) });
           } catch (err: any) {
             return `Error: ${err?.message ?? String(err)}`;
           }
@@ -1037,8 +1049,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         const { readFile: readWorkspaceFile } = await import("node:fs/promises");
         tools.push(...createWabizTools({
           service: () => o.getWaBusiness(), sender: agentConfig.name, ...(origin ? { origin } : {}),
-          // only the agents' workspace is shareable, never .polpo or files named like credentials
+          // only the agents' workspace is shareable, never .polpo or files named like credentials;
+          // and the media log's images by ref ("img_…#0": a connector's camera snapshot in this chat)
           readFile: async (path: string) => {
+            const { resolveMediaRef } = await import("../media/service.js");
+            const media = resolveMediaRef(o.getPolpoDir(), path);
+            if (media) return { data: await readWorkspaceFile(media.file), filename: media.filename };
             const resolved = resolveSharedFile(path, [o.getAgentWorkDir()]);
             if (!resolved) throw new Error(`Cannot send ${path}: not a file in the agents' workspace`);
             return { data: await readWorkspaceFile(resolved), filename: basename(resolved) };
@@ -1088,7 +1104,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         tools.push(renderWidgetTool);
       }
       const toolMap = new Map(tools.map((t: any) => [t.name, t]));
-      const executor = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      const executor = async (name: string, args: Record<string, unknown>, exec?: { sessionId?: string; onImages?: (images: ChatToolImage[]) => void }): Promise<string> => {
         if (name === "render_widget") {
           // Validate args; errori sono restituiti come tool result così
           // il modello può ritentare nello stesso turn (stesso pattern
@@ -1113,7 +1129,11 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         try {
           const result = await tool.execute(nanoid(), args as any);
           // a password generated in this chat (vault_create_login) never comes back through a tool's output
-          if (isMcpToolName(name)) return chatSecrets.mask(toolResultText(result));
+          if (isMcpToolName(name)) {
+            const sessionId = exec?.sessionId ?? context?.sessionId?.();
+            return chatSecrets.mask(await connectorResultText(result, { kind: "agent", id: agentConfig.name, label: `${agentConfig.name} · chat`, ...(sessionId ? { sessionId } : {}) },
+              { channel: imageChannelOf(context?.origin), ...(exec?.onImages ? { onImages: exec.onImages } : {}) }));
+          }
           return chatSecrets.mask(result.content.map((c: any) => c.text ?? "").join(""));
         } catch (err: any) {
           return chatSecrets.mask(`Error: ${err.message}`);
@@ -1127,8 +1147,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // SIDE_EFFECT_GATED_TOOLS in src/llm/orchestrator-tools.ts.
       const isInteractive = (name: string) => name === "ask_user" || isClientSideChatTool(name) || isSideEffectGated(name);
       // Whatever the agent's tools change is attributed to the agent
-      const attributed = (name: string, args: Record<string, unknown>) =>
-        withEventOrigin({ source: "agent", by: agentConfig.name }, () => executor(name, args));
+      const attributed = (name: string, args: Record<string, unknown>, exec?: { sessionId?: string; onImages?: (images: ChatToolImage[]) => void }) =>
+        withEventOrigin({ source: "agent", by: agentConfig.name }, () => executor(name, args, exec));
       // agent suites: a case's tool mocks answer before anything runs (no side effect)
       return { tools, executor: suiteToolExecutor(attributed), isInteractive };
     },
@@ -1175,7 +1195,11 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         const connectorTool = connectorToolMap.get(name);
         if (!connectorTool) return executeOrchestratorTool(name, args, o, context);
         try {
-          return toolResultText(await connectorTool.execute(`polpo-${Date.now()}`, args as any));
+          const result = await connectorTool.execute(`polpo-${Date.now()}`, args as any);
+          const by = currentEventOrigin()?.by;
+          return await connectorResultText(result, {
+            kind: "chat", id: "polpo", label: "Polpo's chat", ...(by ? { by } : {}), ...(context?.sessionId ? { sessionId: context.sessionId } : {}),
+          }, { channel: imageChannelOf(context?.origin), ...(context?.onImages ? { onImages: context.onImages } : {}) });
         } catch (err) {
           return `Error: ${err instanceof Error ? err.message : String(err)}`;
         }

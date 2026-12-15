@@ -276,6 +276,16 @@ export interface ToolCallInfo {
   state: ToolCallState;
   /** An edit's unified diff (coding chats: Edit, Write, apply_patch…). */
   diff?: string;
+  /** Images the tool returned (a connector's camera snapshot), saved in the media log. */
+  images?: ToolCallImageInfo[];
+}
+
+/** An image a tool returned in the chat: its media log entry and API path. */
+export interface ToolCallImageInfo {
+  mediaId: string;
+  index: number;
+  url: string;
+  mimeType: string;
 }
 
 /** Ordered segment — text, model thinking, or a tool invocation */
@@ -914,6 +924,7 @@ export function useChat() {
               if (tc.arguments !== undefined) existing.arguments = tc.arguments;
               if (tc.result !== undefined) existing.result = tc.result;
               if (tc.progress !== undefined) existing.progress = tc.progress;
+              if (tc.images !== undefined) existing.images = tc.images;
               const segIdx = segments.findIndex((s) => s.type === "tool" && s.tool.id === tc.id);
               if (segIdx >= 0) {
                 (segments[segIdx] as { type: "tool"; tool: ToolCallInfo }).tool = { ...existing };
@@ -1437,6 +1448,7 @@ export function useChat() {
               if (tc.arguments !== undefined) existing.arguments = tc.arguments;
               if (tc.result !== undefined) existing.result = tc.result;
               if (tc.progress !== undefined) existing.progress = tc.progress;
+              if (tc.images !== undefined) existing.images = tc.images;
               // Also update the segment in-place
               const segIdx = segments.findIndex((s) => s.type === "tool" && s.tool.id === tc.id);
               if (segIdx >= 0) {

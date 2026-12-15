@@ -321,3 +321,26 @@ describe("thinking", () => {
     expect(thinking).toMatchObject({ type: "thinking", durationMs: 7_500 });
   });
 });
+
+describe("images a connector tool returned in the chat", () => {
+  const shot = tool({
+    id: "cam", name: "mcp__printer__camera_snapshot", arguments: {},
+    result: "[image 1 (image/jpeg): media img_abcdef123#0 — shown to the person in this chat; file .polpo/media/images/img_abcdef123/0.jpg]",
+    images: [{ mediaId: "img_abcdef123", index: 0, url: "/api/v1/media/images/img_abcdef123/0", mimeType: "image/jpeg" }],
+  });
+
+  test("the call shows their previews, each opening its entry on the Media page", async () => {
+    await render(<ToolInvocation tool={shot} />);
+    const links = qa("[data-testid=tool-media-image]");
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute("href")).toBe("/media?image=img_abcdef123");
+    expect(links[0].querySelector("img")!.getAttribute("src")).toContain("/api/v1/media/images/img_abcdef123/0?thumb=1");
+  });
+
+  test("a collapsed group of calls shows them too; a call without images shows none", async () => {
+    await render(<ToolCallGroup tools={[shot, tool({ id: "r", name: "read", arguments: { path: "a.txt" }, result: "x" })]} />);
+    expect(qa("[data-testid=tool-media-image]")).toHaveLength(1);
+    await render(<ToolInvocation tool={tool({ name: "read", result: "x" })} />);
+    expect(q("[data-testid=tool-media-images]")).toBeNull();
+  });
+});
