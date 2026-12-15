@@ -2460,6 +2460,55 @@ export class Orchestrator extends TypedEmitter {
   }
 
   /**
+   * Send a rich message (media, album, place, contact, poll, link buttons, dice) to a Telegram chat,
+   * by its bot or, when Telegram refuses, the agent's other bots. Workspace files are read here (only
+   * from the agents' workspace). A group's message joins its transcript. Returns the bot and the ids.
+   */
+  async sendRichToChat(
+    target: ConversationCheckTarget, message: import("@polpo-ai/core").TelegramOutbound, agent?: string,
+    /** Bytes for files the message names that are not in the workspace (generated images). */
+    uploads?: Map<string, { data: Buffer; filename: string; mimeType?: string }>,
+  ): Promise<{ bot: string; ids: number[] }> {
+    const { telegramOutboundProblem, telegramOutboundFiles, telegramOutboundSummary } = await import("@polpo-ai/core/telegram-messages");
+    const problem = telegramOutboundProblem(message);
+    if (problem) throw new Error(problem);
+    const { readFile, stat } = await import("node:fs/promises");
+    const files = new Map<string, { data: Buffer; filename: string; mimeType?: string }>();
+    for (const asked of telegramOutboundFiles(message)) {
+      const given = uploads?.get(asked);
+      if (given) {
+        files.set(asked, given);
+        continue;
+      }
+      const path = resolveSharedFile(asked, [this.getAgentWorkDir()]);
+      if (!path) throw new Error(`Cannot send ${asked}: not a file in the agents' workspace`);
+      if ((await stat(path)).size > 50 * 1024 * 1024) throw new Error(`${basename(path)} is too large for Telegram (max 50 MB)`);
+      files.set(asked, { data: await readFile(path), filename: basename(path) });
+    }
+    const thread = target.threadId !== undefined ? { threadId: target.threadId } : undefined;
+    const errors: string[] = [];
+    for (const key of botOrder(this.chatBots(), target, agent)) {
+      const poller = this.telegramPollersByChannel.get(key);
+      if (!poller) continue;
+      const r = await poller.sendRich(target.chatId, message, files, thread);
+      if (!r.ok) {
+        errors.push(`${key}: ${r.error}`);
+        // a message Telegram refuses for what it is (not for who sends it) fails the same on every bot
+        if (!/chat not found|bot was blocked|not a member|kicked|forbidden|have no rights/i.test(r.error)) break;
+        continue;
+      }
+      if (target.conversation) await this.channelGateways.get(key)?.recordConversationReport(target.conversation, telegramOutboundSummary(message));
+      return { bot: key, ids: r.ids };
+    }
+    throw new Error(errors.length ? `Telegram refused it (${errors.join("; ")})` : "No Telegram bot is running on this instance");
+  }
+
+  /** An agent answered this Telegram chat with its own messages during the running turn: its final text is not sent again. */
+  noteTelegramTurnReply(target: ConversationCheckTarget): void {
+    this.telegramPollersByChannel.get(target.channel)?.noteTurnReply(target.chatId, target.threadId);
+  }
+
+  /**
    * The group intent classifier (TypeSafe Jev), one for the instance: Telegram groups and web
    * rooms. It reads the room's persisted transcript.
    */

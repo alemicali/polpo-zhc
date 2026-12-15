@@ -19482,6 +19482,14 @@
                       "name": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9_-]{2,64}$"
+                      },
+                      "provider": {
+                        "type": "string",
+                        "enum": [
+                          "openai",
+                          "elevenlabs",
+                          "edge"
+                        ]
                       }
                     },
                     "additionalProperties": false
@@ -19951,6 +19959,14 @@
                       "name": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9_-]{2,64}$"
+                      },
+                      "provider": {
+                        "type": "string",
+                        "enum": [
+                          "openai",
+                          "elevenlabs",
+                          "edge"
+                        ]
                       }
                     },
                     "additionalProperties": false

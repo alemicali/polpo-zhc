@@ -87,6 +87,8 @@ export interface CheckToolContext {
   reflecting?: () => boolean;
   /** Record what the agent did at a reflection, for its journal. */
   noteAction?: (action: string) => void;
+  /** A message to the turn's own chat is the answer: the final text is not sent again. */
+  noteTurnReply?: (target: ConversationCheckTarget) => void;
 }
 
 function where(target: ConversationCheckTarget | undefined, origin?: ConversationCheckTarget): string {
@@ -250,6 +252,7 @@ export async function execSendMessage(args: Record<string, unknown>, ctx: CheckT
       return `Proposed ${check.id}: the message to ${where(target)} waits for a yes (confirm_check, or the agent's page).`;
     }
     const bot = await ctx.chats.sendToChat(target, text, ctx.agent, files);
+    if (text && ctx.origin && target.chatId === ctx.origin.chatId && target.threadId === ctx.origin.threadId) ctx.noteTurnReply?.(target);
     ctx.noteAction?.(`wrote to ${target.name ?? target.chatId}: ${text.slice(0, 120)}${files.length ? ` (+${files.length} file${files.length === 1 ? "" : "s"})` : ""}`);
     return `Sent to ${where(target, ctx.origin)}${files.length ? ` with ${files.length} file${files.length === 1 ? "" : "s"}` : ""} (bot ${bot}).`;
   } catch (err) {

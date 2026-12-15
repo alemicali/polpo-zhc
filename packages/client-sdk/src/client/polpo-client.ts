@@ -7,6 +7,7 @@ import type {
   ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
+import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, TelegramChats, TelegramSendRequest, TelegramSendResult } from "./types.js";
 import { PolpoApiError } from "./errors.js";
 import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
 import type {
@@ -2277,6 +2278,27 @@ export class PolpoClient {
 
   async listWaBusinessGeneratedTemplates(channel: string): Promise<WaBusinessTemplate[]> {
     return (await this.get<{ templates: WaBusinessTemplate[] }>(`/whatsapp-business/${encodeURIComponent(channel)}/generated-templates`)).templates;
+  }
+
+  /** The voices an agent can speak with, per text-to-speech service available here. */
+  listVoices(opts: { agent?: string; provider?: SpeechProvider; language?: string } = {}): Promise<SpeechVoices> {
+    const q = new URLSearchParams(Object.entries(opts).filter(([, v]) => v) as [string, string][]).toString();
+    return this.get(`/voices${q ? `?${q}` : ""}`);
+  }
+
+  /** A short sample in a voice (base64 audio). */
+  previewVoice(req: { provider: SpeechProvider; voice: string; agent?: string; text?: string; language?: string }): Promise<SpeechVoicePreview> {
+    return this.post("/voices/preview", req);
+  }
+
+  /** The Telegram bots and the groups, topics and people they can write to. */
+  getTelegramChats(): Promise<TelegramChats> {
+    return this.get("/telegram/chats");
+  }
+
+  /** Send on Telegram: text and files, or one rich message (media, album, place, contact, poll, link buttons, dice). */
+  sendTelegram(req: TelegramSendRequest): Promise<TelegramSendResult> {
+    return this.post("/telegram/send", req);
   }
 
   getWaBusinessCommerce(channel: string): Promise<WaBusinessCommerce> {

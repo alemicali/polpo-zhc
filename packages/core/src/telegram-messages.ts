@@ -1,0 +1,134 @@
+/**
+ * Rich Telegram messages an agent, Polpo or the API can send to a chat (Bot API): media and albums,
+ * places, contact cards, polls and quizzes, link buttons, dice. Pure data and checks, shared by the
+ * server (channels/telegram.ts builds the Bot API call), the tools, REST and MCP.
+ */
+
+export type TelegramMediaKind = "photo" | "video" | "audio" | "document" | "animation" | "sticker" | "voice";
+
+/** A file: a path in the agents' workspace, or an https URL Telegram fetches itself. */
+export interface TelegramFileRef {
+  file?: string;
+  url?: string;
+}
+
+export type TelegramOutbound =
+  | { type: "media"; kind: TelegramMediaKind; caption?: string; spoiler?: boolean } & TelegramFileRef
+  | { type: "album"; items: Array<{ kind: "photo" | "video"; caption?: string } & TelegramFileRef> }
+  | { type: "location"; latitude: number; longitude: number; livePeriod?: number }
+  | { type: "venue"; latitude: number; longitude: number; title: string; address: string }
+  | { type: "contact"; phone: string; firstName: string; lastName?: string }
+  | { type: "poll"; question: string; options: string[]; multiple?: boolean; anonymous?: boolean; quiz?: { correct: number; explanation?: string } }
+  | { type: "buttons"; text: string; buttons: Array<Array<{ text: string; url: string }>> }
+  | { type: "dice"; emoji?: TelegramDice };
+
+export const TELEGRAM_DICE = ["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"] as const;
+export type TelegramDice = (typeof TELEGRAM_DICE)[number];
+
+/** Bot API limits. */
+export const TELEGRAM_LIMITS = {
+  text: 4096, caption: 1024, albumMin: 2, albumMax: 10,
+  pollQuestion: 300, pollOptionsMin: 2, pollOptionsMax: 12, pollOption: 100, quizExplanation: 200,
+  buttonText: 64, buttonsMax: 100, venueTitle: 256, liveMin: 60, liveMax: 86400,
+} as const;
+
+const KINDS: readonly TelegramMediaKind[] = ["photo", "video", "audio", "document", "animation", "sticker", "voice"];
+
+function fileProblem(f: TelegramFileRef, where: string): string | undefined {
+  const file = f.file?.trim();
+  const url = f.url?.trim();
+  if (!file && !url) return `${where}: give a file (a path in the workspace) or a url`;
+  if (file && url) return `${where}: a file or a url, not both`;
+  if (url && !/^https:\/\/[^\s]+$/i.test(url)) return `${where}: the url must be https`;
+  return undefined;
+}
+
+const finite = (n: unknown) => typeof n === "number" && Number.isFinite(n);
+
+/** What is wrong with a rich message (undefined: it can be sent). */
+export function telegramOutboundProblem(m: unknown): string | undefined {
+  if (!m || typeof m !== "object") return "a message: { type, … }";
+  const o = m as TelegramOutbound;
+  const L = TELEGRAM_LIMITS;
+  switch (o.type) {
+    case "media":
+      if (!KINDS.includes(o.kind)) return `kind: one of ${KINDS.join(", ")}`;
+      if (o.caption && o.caption.length > L.caption) return `caption: at most ${L.caption} characters`;
+      if (o.caption && (o.kind === "sticker")) return "a sticker has no caption";
+      return fileProblem(o, "media");
+    case "album": {
+      if (!Array.isArray(o.items) || o.items.length < L.albumMin || o.items.length > L.albumMax) return `an album holds ${L.albumMin}–${L.albumMax} photos or videos`;
+      for (const [i, it] of o.items.entries()) {
+        if (it.kind !== "photo" && it.kind !== "video") return `items[${i}].kind: photo or video`;
+        if (it.caption && it.caption.length > L.caption) return `items[${i}].caption: at most ${L.caption} characters`;
+        const p = fileProblem(it, `items[${i}]`);
+        if (p) return p;
+      }
+      return undefined;
+    }
+    case "location":
+    case "venue":
+      if (!finite(o.latitude) || Math.abs(o.latitude) > 90) return "latitude: −90…90";
+      if (!finite(o.longitude) || Math.abs(o.longitude) > 180) return "longitude: −180…180";
+      if (o.type === "location") {
+        if (o.livePeriod !== undefined && (!Number.isInteger(o.livePeriod) || o.livePeriod < L.liveMin || o.livePeriod > L.liveMax)) return `livePeriod: ${L.liveMin}–${L.liveMax} seconds`;
+        return undefined;
+      }
+      if (!o.title?.trim() || o.title.length > L.venueTitle) return `title: 1–${L.venueTitle} characters`;
+      if (!o.address?.trim() || o.address.length > L.venueTitle) return `address: 1–${L.venueTitle} characters`;
+      return undefined;
+    case "contact":
+      if (!/^\+?[0-9 ()-]{5,32}$/.test(o.phone ?? "")) return "phone: a phone number";
+      if (!o.firstName?.trim() || o.firstName.length > 64) return "firstName: 1–64 characters";
+      if (o.lastName && o.lastName.length > 64) return "lastName: at most 64 characters";
+      return undefined;
+    case "poll": {
+      if (!o.question?.trim() || o.question.length > L.pollQuestion) return `question: 1–${L.pollQuestion} characters`;
+      if (!Array.isArray(o.options) || o.options.length < L.pollOptionsMin || o.options.length > L.pollOptionsMax) return `options: ${L.pollOptionsMin}–${L.pollOptionsMax}`;
+      if (o.options.some((x) => typeof x !== "string" || !x.trim() || x.length > L.pollOption)) return `each option: 1–${L.pollOption} characters`;
+      if (new Set(o.options.map((x) => x.trim().toLowerCase())).size !== o.options.length) return "options must differ";
+      if (o.quiz) {
+        if (!Number.isInteger(o.quiz.correct) || o.quiz.correct < 0 || o.quiz.correct >= o.options.length) return "quiz.correct: the index of the right option";
+        if (o.quiz.explanation && o.quiz.explanation.length > L.quizExplanation) return `quiz.explanation: at most ${L.quizExplanation} characters`;
+        if (o.multiple) return "a quiz has one right answer (no multiple)";
+      }
+      return undefined;
+    }
+    case "buttons": {
+      if (!o.text?.trim() || o.text.length > L.text) return `text: 1–${L.text} characters`;
+      const all = Array.isArray(o.buttons) ? o.buttons.flat() : [];
+      if (!all.length || all.length > L.buttonsMax) return `buttons: 1–${L.buttonsMax} link buttons in rows`;
+      for (const b of all) {
+        if (!b?.text?.trim() || b.text.length > L.buttonText) return `button text: 1–${L.buttonText} characters`;
+        if (!/^(https:\/\/|tg:\/\/)[^\s]+$/i.test(b.url ?? "")) return `button "${b.text}": an https:// or tg:// link`;
+      }
+      return undefined;
+    }
+    case "dice":
+      if (o.emoji !== undefined && !(TELEGRAM_DICE as readonly string[]).includes(o.emoji)) return `emoji: one of ${TELEGRAM_DICE.join(" ")}`;
+      return undefined;
+    default:
+      return "type: media, album, location, venue, contact, poll, buttons or dice";
+  }
+}
+
+/** The workspace files a message needs uploaded. */
+export function telegramOutboundFiles(m: TelegramOutbound): string[] {
+  if (m.type === "media") return m.file ? [m.file] : [];
+  if (m.type === "album") return m.items.flatMap((i) => (i.file ? [i.file] : []));
+  return [];
+}
+
+/** One line for transcripts and tool results ("[poll: Pizza o sushi? — Pizza / Sushi]"). */
+export function telegramOutboundSummary(m: TelegramOutbound): string {
+  switch (m.type) {
+    case "media": return `[${m.kind}${m.caption ? `: ${m.caption}` : ""}]`;
+    case "album": return `[album: ${m.items.length} ${m.items.every((i) => i.kind === "photo") ? "photos" : "items"}]`;
+    case "location": return `[${m.livePeriod ? "live " : ""}location: ${m.latitude}, ${m.longitude}]`;
+    case "venue": return `[place: ${m.title}, ${m.address}]`;
+    case "contact": return `[contact: ${[m.firstName, m.lastName].filter(Boolean).join(" ")}]`;
+    case "poll": return `[${m.quiz ? "quiz" : "poll"}: ${m.question} — ${m.options.join(" / ")}]`;
+    case "buttons": return `${m.text}\n[links: ${m.buttons.flat().map((b) => b.text).join(", ")}]`;
+    case "dice": return `[${m.emoji ?? "🎲"}]`;
+  }
+}

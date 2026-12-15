@@ -96,6 +96,7 @@ const agentFields = {
   voice: z.object({
     gender: z.enum(["male", "female"]).optional().describe("Each provider's male or female voice"),
     name: z.string().regex(/^[A-Za-z0-9_-]{2,64}$/).optional().describe("A provider's own voice: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id), Edge (it-IT-DiegoNeural…)"),
+    provider: z.enum(["openai", "elevenlabs", "edge"]).optional().describe("The text-to-speech service to use first when its key is set (ElevenLabs: its key in the agent's vault, service elevenlabs, or ELEVENLABS_API_KEY); default: the one the name belongs to"),
   }).optional().describe("Its voice when it speaks (voice replies)"),
   imageModel: z.string().max(200).optional().describe("Its image model, 'gateway:provider/model' (e.g. 'codex-cli:gpt-image': the ChatGPT subscription; '' for Settings → Media): image_generate uses it, also on WhatsApp chats answered by its endpoint"),
   browserEgress: z.string().regex(/^[A-Za-z0-9_-]*$/, "the name of an egress proxy").optional()
@@ -289,6 +290,28 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
     const warnings = (r.data as { warnings?: string[] } | undefined)?.warnings ?? [];
     return ok(`Created agent ${body.name}${body.role ? `: ${body.role}` : ""}.${warnings.length ? `\n⚠ ${warnings.join("\n⚠ ")}` : ""}`,
       { agent: (created.ok ? created.agent : body) as Record<string, unknown>, ...(warnings.length ? { warnings } : {}) });
+  });
+
+  tool("team", "polpo_voices_list", {
+    title: "List voices",
+    description: "The voices an agent can speak with in its voice replies, per text-to-speech service that works here: ElevenLabs (the voices of the account whose key is in the agent's vault, "
+      + "service elevenlabs, or ELEVENLABS_API_KEY), OpenAI (its key), Edge (free, edge-tts). Each voice's id goes in polpo_agent_update voice.name (with voice.provider). "
+      + "language (e.g. it) narrows Edge and ElevenLabs. The dashboard's agent page (Tools → Voice and images) plays a sample of each.",
+    inputSchema: {
+      agent: z.string().min(1).optional().describe("Whose keys to use (default: the server's)"),
+      provider: z.enum(["openai", "elevenlabs", "edge"]).optional().describe("Only this service's voices"),
+      language: z.string().max(16).optional().describe("A language code, e.g. it: narrows Edge and ElevenLabs"),
+    },
+    outputSchema: { providers: looseObject, voices: z.array(looseObject), errors: z.array(z.string()).optional() },
+    annotations: READ,
+  }, async ({ agent, provider, language }) => {
+    const r = await apiGet(deps, `/voices${qs({ agent, provider, language })}`);
+    if (!r.ok) return apiError(r, "Listing the voices");
+    const d = r.data as { providers: Record<string, boolean>; voices: Array<{ provider: string; id: string; name: string; gender?: string; language?: string; description?: string }>; errors?: string[] };
+    const on = Object.entries(d.providers).filter(([, v]) => v).map(([k]) => k);
+    const lines = d.voices.slice(0, 60).map((v) => `- ${v.provider} ${v.id}: ${v.name}${v.gender ? `, ${v.gender}` : ""}${v.language ? `, ${v.language}` : ""}${v.description ? ` (${v.description})` : ""}`);
+    return ok(`Services here: ${on.join(", ") || "none"}.${d.voices.length > 60 ? ` ${d.voices.length} voices, the first 60:` : ""}\n${lines.join("\n")}${d.errors?.length ? `\n⚠ ${d.errors.join("; ")}` : ""}`,
+      { providers: d.providers, voices: d.voices, ...(d.errors ? { errors: d.errors } : {}) });
   });
 
   tool("team", "polpo_agent_update", {

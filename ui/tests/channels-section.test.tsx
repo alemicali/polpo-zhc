@@ -18,6 +18,7 @@ const wabizStatus = {
   limits: { businessInitiatedPerDay: 50, perAgentPerDay: {} }, lastEventAt: new Date(Date.now() - 5 * 60_000).toISOString(),
 };
 const live = vi.hoisted(() => ({
+  telegramSend: vi.fn(async () => ({ sent: true, bot: "telegram", to: { chatId: "42", name: "Ada" } })),
   slack: [] as Array<Record<string, unknown>>,
   setSecrets: (() => {}) as (...a: unknown[]) => unknown,
   peers: [] as Array<Record<string, unknown>>,
@@ -35,6 +36,7 @@ vi.mock("@polpo-ai/react", () => ({
     status: channel === "shop" || !channel ? wabizStatus : undefined, channels: [wabizStatus], isLoading: false, error: null, refetch: vi.fn(async () => {}),
   }),
   useEvents: () => ({ events: [] }),
+  useTelegram: () => ({ chats: { bots: [{ key: "telegram" }], chats: [{ id: "42", kind: "person", name: "Ada" }] }, isLoading: false, error: null, refetch: vi.fn(), send: live.telegramSend }),
   useSlackStatus: (channel?: string) => {
     const channels = live.slack.filter((c) => !channel || c.channel === channel);
     return { channels, status: channels[0], isLoading: false, error: null, refetch: vi.fn(), setSecrets: live.setSecrets, removeSecret: vi.fn(), test: vi.fn(async () => true) };

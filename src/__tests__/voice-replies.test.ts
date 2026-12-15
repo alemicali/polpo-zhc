@@ -110,11 +110,11 @@ describe("TelegramCallbackPoller voice replies", () => {
     expect(sent.some((s) => s.method === "sendMessage")).toBe(false);
   });
 
-  it("a text too long for a caption follows the voice message as a message", async () => {
+  it("a text too long for a caption is said, not written again", async () => {
     const { handle, sent } = poller("a".repeat(1500));
     await handle();
     expect(sent.find((s) => s.method === "sendVoice")!.body.caption).toBeUndefined();
-    expect(sent.some((s) => s.method === "sendMessage")).toBe(true);
+    expect(sent.some((s) => s.method === "sendMessage")).toBe(false);
   });
 });
 

@@ -796,7 +796,7 @@ export interface Pipeline {
 }
 
 /** An agent's speaking voice: a gender or a provider's voice name. */
-export interface AgentVoice { gender?: "male" | "female"; name?: string }
+export interface AgentVoice { gender?: "male" | "female"; name?: string; provider?: "openai" | "elevenlabs" | "edge" }
 
 export interface AgentConfig {
   name: string;
@@ -5231,3 +5231,62 @@ export interface ExternalCompleteRequest {
   outcomes?: ExternalOutcomeInput[];
   usage?: ExternalUsageInput;
 }
+
+// ─── Voices (GET /voices, POST /voices/preview) ───
+
+export type SpeechProvider = "openai" | "elevenlabs" | "edge";
+
+export interface SpeechVoice {
+  provider: SpeechProvider;
+  /** What goes in the agent's voice.name. */
+  id: string;
+  name: string;
+  gender?: "male" | "female" | "neutral";
+  language?: string;
+  description?: string;
+  /** A sample the service hosts (ElevenLabs). */
+  previewUrl?: string;
+}
+
+export interface SpeechVoices {
+  /** Which services can speak here (a key in the agent's vault or the server, or edge-tts). */
+  providers: Record<SpeechProvider, boolean>;
+  voices: SpeechVoice[];
+  errors?: string[];
+}
+
+export interface SpeechVoicePreview { provider: string; mimeType: string; /** base64 */ audio: string }
+
+// ─── Telegram (GET /telegram/chats, POST /telegram/send) ───
+
+export type TelegramMediaKind = "photo" | "video" | "audio" | "document" | "animation" | "sticker" | "voice";
+export interface TelegramFileRef { file?: string; url?: string }
+export type TelegramOutbound =
+  | ({ type: "media"; kind: TelegramMediaKind; caption?: string; spoiler?: boolean } & TelegramFileRef)
+  | { type: "album"; items: Array<{ kind: "photo" | "video"; caption?: string } & TelegramFileRef> }
+  | { type: "location"; latitude: number; longitude: number; livePeriod?: number }
+  | { type: "venue"; latitude: number; longitude: number; title: string; address: string }
+  | { type: "contact"; phone: string; firstName: string; lastName?: string }
+  | { type: "poll"; question: string; options: string[]; multiple?: boolean; anonymous?: boolean; quiz?: { correct: number; explanation?: string } }
+  | { type: "buttons"; text: string; buttons: Array<Array<{ text: string; url: string }>> }
+  | { type: "dice"; emoji?: "🎲" | "🎯" | "🏀" | "⚽" | "🎳" | "🎰" };
+
+export interface TelegramChats {
+  bots: Array<{ key: string; agent?: string }>;
+  chats: Array<{ id: string; kind: string; name: string; [k: string]: unknown }>;
+}
+
+export interface TelegramSendRequest {
+  /** A group, topic or person: name or id. */
+  to: string;
+  topic?: number;
+  /** Send as this agent's bot. */
+  agent?: string;
+  /** Plain text (Markdown) and workspace files… */
+  text?: string;
+  files?: string[];
+  /** …or one rich message. */
+  message?: TelegramOutbound;
+}
+
+export interface TelegramSendResult { sent: boolean; bot: string; ids?: number[]; to: { chatId: string; name?: string; threadId?: number } }

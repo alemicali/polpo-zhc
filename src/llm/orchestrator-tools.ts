@@ -944,6 +944,7 @@ const agentLearningParam = Type.Optional(Type.Object({
 const agentVoiceParam = Type.Optional(Type.Object({
   gender: Type.Optional(Type.Union([Type.Literal("male"), Type.Literal("female")], { description: "Each provider's male or female voice" })),
   name: Type.Optional(Type.String({ description: "A provider's own voice: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id), Edge (it-IT-DiegoNeural…)" })),
+  provider: Type.Optional(Type.Union([Type.Literal("openai"), Type.Literal("elevenlabs"), Type.Literal("edge")], { description: "The text-to-speech service to use first when its key is set" })),
 }, { description: "Its voice when it speaks (voice replies). Omit to keep current." }));
 const agentImageModelParam = Type.Optional(Type.String({
   description: "Its image model, 'gateway:provider/model' (e.g. 'codex-cli:gpt-image': the ChatGPT subscription); '' for Settings → Media. Omit to keep current.",

@@ -264,4 +264,7 @@ export const USER_CONTEXT_TOOLS: readonly string[] = [
   "wabiz_send", "wabiz_send_media", "wabiz_send_interactive", "wabiz_send_flow", "wabiz_send_products", "wabiz_react",
   // the same chat: an image made with the agent's image model, sent to that person
   "image_generate",
+  // only in a turn from a Telegram chat answered by the endpoint, and only to that chat (https URLs, no workspace)
+  "telegram_send_media", "telegram_send_album", "telegram_send_place", "telegram_send_contact",
+  "telegram_send_poll", "telegram_send_buttons", "telegram_send_dice",
 ];

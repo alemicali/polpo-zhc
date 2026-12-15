@@ -1,0 +1,211 @@
+/**
+ * Rich Telegram messages from an agent: photos, videos, files and albums, places, contact cards,
+ * polls and quizzes, link buttons, dice. By default to the chat the turn came from; with `to`, any
+ * chat the bots know (list_chats). In an endpoint's turn (locked) only to that chat, and only from
+ * URLs (the workspace is not the user's); there image_generate makes an image and sends it.
+ *
+ *   telegram_send_media     a photo, video, audio, file, GIF, sticker or voice note (workspace file or https URL)
+ *   telegram_send_album     2–10 photos or videos in one message
+ *   telegram_send_place     a map pin, a live location, or a place with its name and address
+ *   telegram_send_contact   a contact card
+ *   telegram_send_poll      a poll (one or more answers) or a quiz
+ *   telegram_send_buttons   a message with link buttons
+ *   telegram_send_dice      an animated dice, darts, ball… emoji
+ */
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { Type } from "typebox";
+import type { ConversationCheckTarget, TelegramOutbound } from "@polpo-ai/core";
+
+export interface TelegramToolContext {
+  /** Where this turn came from (a Telegram chat or topic). */
+  origin?: ConversationCheckTarget;
+  /** The agent sending; absent for Polpo. */
+  agent?: string;
+  resolveChatTarget(to: string, opts?: { agent?: string; topic?: number }): Promise<ConversationCheckTarget>;
+  sendRichToChat(target: ConversationCheckTarget, message: TelegramOutbound, agent?: string): Promise<{ bot: string; ids: number[] }>;
+  /** The turn's chat was answered with an own message (link buttons): the final text is not sent again. */
+  noteTurnReply?(target: ConversationCheckTarget): void;
+  /** An endpoint's turn: only the turn's chat, never workspace files. */
+  locked?: boolean;
+  /** The agent's image generation (its image model): image_generate in a locked turn. */
+  generateImage?: (req: { prompt: string; size?: string }) => Promise<Array<{ data: Buffer; mimeType: string; filename: string }>>;
+  /** Send generated images (bytes) to the turn's chat. */
+  sendPhotos?(target: ConversationCheckTarget, photos: Array<{ data: Buffer; mimeType: string; filename: string }>, caption?: string): Promise<number[]>;
+}
+
+export const TELEGRAM_TOOL_NAMES = [
+  "telegram_send_media", "telegram_send_album", "telegram_send_place", "telegram_send_contact",
+  "telegram_send_poll", "telegram_send_buttons", "telegram_send_dice",
+] as const;
+
+/** Which of them an agent gets: all without an allowedTools list, else those it names (telegram_* works). */
+export function telegramToolsGranted(allowedTools: readonly string[] | undefined): Set<string> {
+  if (!allowedTools) return new Set(TELEGRAM_TOOL_NAMES);
+  const matches = (pattern: string, name: string) => {
+    const p = pattern.toLowerCase();
+    return p === "*" || p === name || (p.endsWith("*") && name.startsWith(p.slice(0, -1)));
+  };
+  return new Set(TELEGRAM_TOOL_NAMES.filter((n) => allowedTools.some((a) => matches(a, n))));
+}
+
+const where = {
+  to: Type.Optional(Type.String({ description: "A group, topic or person (name or id from list_chats); empty: this chat" })),
+  topic: Type.Optional(Type.Number({ description: "A forum topic of the group" })),
+};
+const fileRef = {
+  file: Type.Optional(Type.String({ description: "A file of your workspace (path)" })),
+  url: Type.Optional(Type.String({ description: "Or an https URL Telegram downloads itself" })),
+};
+
+const text = (t: string, details: Record<string, unknown> = {}) => ({ content: [{ type: "text" as const, text: t }], details });
+
+async function targetOf(p: { to?: string; topic?: number }, ctx: TelegramToolContext): Promise<ConversationCheckTarget> {
+  const to = p.to?.trim();
+  const here = !to || ["here", "this chat", "this group"].includes(to.toLowerCase());
+  if (ctx.locked) {
+    if (!ctx.origin) throw new Error("This conversation is not a Telegram chat");
+    if (!here) throw new Error("You can only answer the person you are talking to");
+    return ctx.origin;
+  }
+  if (here) {
+    if (!ctx.origin) throw new Error("Say where to send it (`to`: a group, topic or person from list_chats)");
+    if (p.topic !== undefined && ctx.origin.conversation) {
+      const group = ctx.origin.conversation.replace(/:topic:\d+$/, "");
+      return { ...ctx.origin, threadId: p.topic, conversation: `${group}:topic:${p.topic}` };
+    }
+    return ctx.origin;
+  }
+  return ctx.resolveChatTarget(to!, { ...(ctx.agent ? { agent: ctx.agent } : {}), ...(p.topic !== undefined ? { topic: p.topic } : {}) });
+}
+
+const sameChat = (a: ConversationCheckTarget, b?: ConversationCheckTarget) => !!b && a.chatId === b.chatId && a.threadId === b.threadId;
+const shown = (t: ConversationCheckTarget, origin?: ConversationCheckTarget) => (sameChat(t, origin) ? "this chat" : t.name ? `"${t.name}"` : t.chatId);
+
+export function createTelegramTools(ctx: TelegramToolContext, granted?: Set<string>): AgentTool<any>[] {
+  const send = async (p: { to?: string; topic?: number }, message: TelegramOutbound, answers = false) => {
+    try {
+      if (ctx.locked && (message.type === "media" ? !!message.file : message.type === "album" && message.items.some((i) => i.file))) {
+        throw new Error("Here only https URLs can be sent, not workspace files");
+      }
+      const target = await targetOf(p, ctx);
+      const r = await ctx.sendRichToChat(target, message, ctx.agent);
+      // link buttons carry an answer of their own: the turn's final text would repeat it
+      if (answers && sameChat(target, ctx.origin)) ctx.noteTurnReply?.(target);
+      return text(`Sent to ${shown(target, ctx.origin)} (bot ${r.bot}, message ${r.ids.join(", ")}).`, { ids: r.ids, bot: r.bot });
+    } catch (err) {
+      return text(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const all: AgentTool<any>[] = [
+    {
+      name: "telegram_send_media",
+      label: "Telegram: send a photo, video or file",
+      description: "Send a photo, video, audio, file (document), GIF (animation), sticker or voice note on Telegram, with an optional caption (Markdown, up to 1024 characters). "
+        + "From your workspace (file) or an https URL. Then say a word about it in your reply, without repeating the caption.",
+      parameters: Type.Object({
+        ...where,
+        kind: Type.Union(["photo", "video", "audio", "document", "animation", "sticker", "voice"].map((k) => Type.Literal(k)), { description: "What it is" }),
+        ...fileRef,
+        caption: Type.Optional(Type.String()),
+        spoiler: Type.Optional(Type.Boolean({ description: "Photo / video / GIF hidden under a spoiler" })),
+      }),
+      execute: (_id: string, p: any) => send(p, { type: "media", kind: p.kind, ...(p.file ? { file: p.file } : {}), ...(p.url ? { url: p.url } : {}), ...(p.caption ? { caption: p.caption } : {}), ...(p.spoiler ? { spoiler: true } : {}) }),
+    },
+    {
+      name: "telegram_send_album",
+      label: "Telegram: send an album",
+      description: "Send 2–10 photos or videos as one album on Telegram (each from your workspace or an https URL, each with an optional caption).",
+      parameters: Type.Object({
+        ...where,
+        items: Type.Array(Type.Object({ kind: Type.Union([Type.Literal("photo"), Type.Literal("video")]), ...fileRef, caption: Type.Optional(Type.String()) }), { minItems: 2, maxItems: 10 }),
+      }),
+      execute: (_id: string, p: any) => send(p, { type: "album", items: p.items }),
+    },
+    {
+      name: "telegram_send_place",
+      label: "Telegram: send a place",
+      description: "Send a place on Telegram: a map pin (latitude, longitude), a live location that follows for `live_minutes`, or a named place (title and address: a shop, a meeting point).",
+      parameters: Type.Object({
+        ...where,
+        latitude: Type.Number(), longitude: Type.Number(),
+        title: Type.Optional(Type.String({ description: "The place's name (with address)" })),
+        address: Type.Optional(Type.String()),
+        live_minutes: Type.Optional(Type.Number({ description: "A live location for this long (1–1440 minutes)" })),
+      }),
+      execute: (_id: string, p: any) => send(p, p.title || p.address
+        ? { type: "venue", latitude: p.latitude, longitude: p.longitude, title: p.title ?? "", address: p.address ?? "" }
+        : { type: "location", latitude: p.latitude, longitude: p.longitude, ...(p.live_minutes ? { livePeriod: Math.round(p.live_minutes * 60) } : {}) }),
+    },
+    {
+      name: "telegram_send_contact",
+      label: "Telegram: send a contact",
+      description: "Send a contact card on Telegram (a phone number with a name): the person can call or save it with a tap.",
+      parameters: Type.Object({ ...where, phone: Type.String({ description: "With country code, e.g. +39 333 1234567" }), first_name: Type.String(), last_name: Type.Optional(Type.String()) }),
+      execute: (_id: string, p: any) => send(p, { type: "contact", phone: p.phone, firstName: p.first_name, ...(p.last_name ? { lastName: p.last_name } : {}) }),
+    },
+    {
+      name: "telegram_send_poll",
+      label: "Telegram: send a poll",
+      description: "Send a poll on Telegram (2–12 options; multiple: several answers; anonymous: votes not shown) or a quiz (quiz_correct: the right option's index from 0, "
+        + "explanation shown after answering). Votes arrive to you as messages.",
+      parameters: Type.Object({
+        ...where,
+        question: Type.String(), options: Type.Array(Type.String(), { minItems: 2, maxItems: 12 }),
+        multiple: Type.Optional(Type.Boolean()), anonymous: Type.Optional(Type.Boolean()),
+        quiz_correct: Type.Optional(Type.Number()), explanation: Type.Optional(Type.String()),
+      }),
+      execute: (_id: string, p: any) => send(p, {
+        type: "poll", question: p.question, options: p.options,
+        ...(p.multiple ? { multiple: true } : {}), ...(p.anonymous ? { anonymous: true } : {}),
+        ...(p.quiz_correct !== undefined ? { quiz: { correct: p.quiz_correct, ...(p.explanation ? { explanation: p.explanation } : {}) } } : {}),
+      }),
+    },
+    {
+      name: "telegram_send_buttons",
+      label: "Telegram: send link buttons",
+      description: "Send a message with link buttons on Telegram (rows of { text, url }: https or tg:// links: a site, a booking page, a map). "
+        + "In this chat it is your answer: do not repeat it in your reply.",
+      parameters: Type.Object({
+        ...where,
+        text: Type.String({ description: "The message (Markdown)" }),
+        buttons: Type.Array(Type.Array(Type.Object({ text: Type.String(), url: Type.String() }))),
+      }),
+      execute: (_id: string, p: any) => send(p, { type: "buttons", text: p.text, buttons: p.buttons }, true),
+    },
+    {
+      name: "telegram_send_dice",
+      label: "Telegram: roll a dice",
+      description: "Send an animated emoji with a random result on Telegram: 🎲 dice (default), 🎯 darts, 🏀 basketball, ⚽ football, 🎳 bowling, 🎰 slot machine. Fun for games and draws.",
+      parameters: Type.Object({ ...where, emoji: Type.Optional(Type.Union(["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"].map((e) => Type.Literal(e)))) }),
+      execute: (_id: string, p: any) => send(p, { type: "dice", ...(p.emoji ? { emoji: p.emoji } : {}) }),
+    },
+  ];
+  const tools = granted ? all.filter((t) => granted.has(t.name)) : all;
+  if (ctx.locked && ctx.generateImage && ctx.sendPhotos && ctx.origin) {
+    const gen = ctx.generateImage;
+    const sendPhotos = ctx.sendPhotos;
+    const origin = ctx.origin;
+    tools.push({
+      name: "image_generate",
+      label: "Make an image and send it",
+      description: "Make an image from a description and send it to the person you are talking to on Telegram (it arrives as a photo). "
+        + "Describe the subject, style and setting in detail; size e.g. 1024x1024 or 1536x1024. Then say a word about it in your reply.",
+      parameters: Type.Object({
+        prompt: Type.String({ description: "What the image shows, in detail" }),
+        size: Type.Optional(Type.String({ description: "WIDTHxHEIGHT, e.g. 1024x1024 (default), 1536x1024, 1024x1536" })),
+        caption: Type.Optional(Type.String({ description: "A short caption under the photo" })),
+      }),
+      execute: async (_id: string, p: { prompt: string; size?: string; caption?: string }) => {
+        try {
+          const images = await gen({ prompt: p.prompt, ...(p.size ? { size: p.size } : {}) });
+          if (!images.length) return text("Error: no image came back");
+          const ids = await sendPhotos(origin, images, p.caption?.slice(0, 1024));
+          return text(`Image sent to this chat (message ${ids.join(", ")}).`, { ids });
+        } catch (err) {
+          return text(`Error: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      },
+    } as AgentTool<any>);
+  }
+  return tools;
+}
