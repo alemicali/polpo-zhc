@@ -29,9 +29,26 @@ Surfaces:
 - **SDK** `client.sendTelegram()`, `client.getTelegramChats()`; React `useTelegram()`.
 - **Dashboard**: the Telegram channel's sheet, **Send a message**.
 - **Agents**: `telegram_send_media`, `telegram_send_album`, `telegram_send_place`,
-  `telegram_send_contact`, `telegram_send_poll`, `telegram_send_buttons`, `telegram_send_dice`.
+  `telegram_send_contact`, `telegram_send_poll`, `telegram_send_buttons`, `telegram_send_dice`,
+  `telegram_send_keyboard`.
   In a Telegram chat they write to that chat by default, or to another chat by name. An agent with
   an `allowedTools` list gets only the ones it names (`telegram_*` for all).
+
+## Reply buttons: choices, location, contact
+
+`{ type: "keyboard", text, buttons: [[{ text, request? }]], placeholder?, once?, remove? }` puts
+buttons under the person's typing box. A tap sends the button's text, or with `request:
+"location"` their position and with `request: "contact"` their contact card with the phone number
+(they arrive as `[location: …]` / `[contact card: …]`). The keyboard hides once used (`once: false`
+keeps it); `remove: true` takes it away. Agents use `telegram_send_keyboard`; REST, MCP, SDK and the
+dashboard send it like any rich message.
+
+## Live replies
+
+With **Live replies** on (channel settings, `gateway.liveReplies: true`; MCP `polpo_channel_setup`
+`live_replies`), the answer appears while the agent writes it: one message, updated about once a
+second (Telegram's edit limit) with a ▍ cursor, which then becomes the final formatted answer. An
+answer that is not plain text (a voice reply, buttons, files, a reaction) replaces it. Off by default.
 
 ## What people send, and what happens to messages
 

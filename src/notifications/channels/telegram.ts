@@ -685,6 +685,10 @@ export class TelegramCallbackPoller {
         : response && !response.buttons && !response.forceReply && !response.files?.length ? response.text : undefined;
       const reaction = plain !== undefined ? reactionOf(plain) : undefined;
       if (reaction && await this.react(chatId, Number(messageId), reaction)) return;
+      // live replies: the message being written becomes the answer when it is plain text
+      if (plain !== undefined && plain.trim() && !(typeof response === "object" && response.voice)
+        && await this.finalizeDraft(chatId, turnKey, plain)) return;
+      await this.discardDraft(turnKey);
       if (typeof response === "string") await this.sendMarkdown(chatId, response, undefined, undefined, target);
       else if (response) {
         // a voice reply carries the text as caption when it fits; a longer one is said, not written again
@@ -700,6 +704,7 @@ export class TelegramCallbackPoller {
       }
     } finally {
       clearInterval(typingInterval);
+      await this.discardDraft(`${chatId}|${target?.threadId ?? ""}`);
     }
   }
 
@@ -909,7 +914,100 @@ export class TelegramCallbackPoller {
 
   /** Send a partial response as a separate message (for multi-turn tool loops). */
   async sendPartial(chatId: string, text: string, target?: TelegramSendTarget): Promise<void> {
+    // a live draft of this text becomes the message; the next part starts a new draft
+    // (tool progress lines are other messages: the draft goes on)
+    const key = `${chatId}|${target?.threadId ?? ""}`;
+    const draft = this.drafts.get(key);
+    if (draft && draft.text.trim() === text.trim() && await this.finalizeDraft(chatId, key, text)) return;
     await this.sendMarkdown(chatId, text, undefined, undefined, target);
+  }
+
+  // ─── Live replies: one message updated while the answer is written ───
+
+  private readonly drafts = new Map<string, LiveDraft>();
+
+  /** The answer so far (gateway.liveReplies): shown in one message, updated about every second. */
+  liveText(chatId: string, text: string, target?: TelegramSendTarget): void {
+    const key = `${chatId}|${target?.threadId ?? ""}`;
+    let d = this.drafts.get(key);
+    if (!d) {
+      d = { chatId, target, text: "", shown: "", last: 0 };
+      this.drafts.set(key, d);
+    }
+    if (d.closed) return;
+    d.text = text;
+    if (d.timer || d.busy) return;
+    const wait = Math.max(0, LIVE_EDIT_MS - (Date.now() - d.last));
+    d.timer = setTimeout(() => { d!.timer = undefined; d!.busy = this.flushDraft(d!); }, wait);
+    d.timer.unref?.();
+  }
+
+  private async flushDraft(d: LiveDraft): Promise<void> {
+    try {
+      const body = d.text.trim();
+      if (d.closed || body.length < LIVE_MIN_CHARS || body === d.shown) return;
+      // plain text while it grows (half-written Markdown is not valid HTML), with a cursor
+      const preview = (body.length > 4000 ? body.slice(0, 4000) + "…" : body) + " ▍";
+      if (d.id === undefined) {
+        const r = await this.api("sendMessage", {
+          chat_id: d.chatId, text: preview, ...(d.target?.threadId !== undefined ? { message_thread_id: d.target.threadId } : {}),
+          ...(d.target?.replyTo !== undefined ? { reply_parameters: { message_id: d.target.replyTo, allow_sending_without_reply: true } } : {}),
+        });
+        if (r.ok) d.id = (r.result as { message_id?: number }).message_id;
+      } else {
+        await this.api("editMessageText", { chat_id: d.chatId, message_id: d.id, text: preview });
+      }
+      d.shown = body;
+      d.last = Date.now();
+    } finally {
+      d.busy = undefined;
+      // more text arrived while sending: show it at the next tick
+      if (!d.closed && d.text.trim() !== d.shown && !d.timer) this.liveText(d.chatId, d.text, d.target);
+    }
+  }
+
+  /** Stop updating a draft; returns its message id (undefined: nothing was shown). */
+  private async takeDraft(key: string): Promise<number | undefined> {
+    const d = this.drafts.get(key);
+    if (!d) return undefined;
+    d.closed = true;
+    if (d.timer) clearTimeout(d.timer);
+    await d.busy;
+    this.drafts.delete(key);
+    return d.id;
+  }
+
+  /** The draft becomes the final text (formatted); false when there was none or it does not fit. */
+  private async finalizeDraft(chatId: string, key: string, markdown: string): Promise<boolean> {
+    const id = await this.takeDraft(key);
+    if (id === undefined) return false;
+    const html = markdownToTelegramHtml(markdown);
+    if (html.length <= 4096) {
+      if ((await this.api("editMessageText", { chat_id: chatId, message_id: id, text: html, parse_mode: "HTML" })).ok) return true;
+      if (markdown.length <= 4096 && (await this.api("editMessageText", { chat_id: chatId, message_id: id, text: markdown })).ok) return true;
+    }
+    await this.api("deleteMessage", { chat_id: chatId, message_id: id });
+    return false;
+  }
+
+  /** The answer is not plain text (voice, buttons, files) or there is none: the draft goes away. */
+  private async discardDraft(key: string): Promise<void> {
+    const d = this.drafts.get(key);
+    const id = await this.takeDraft(key);
+    if (id !== undefined && d) await this.api("deleteMessage", { chat_id: d.chatId, message_id: id });
+  }
+
+  /** One Bot API call; never throws. */
+  private async api(method: string, body: Record<string, unknown>): Promise<{ ok: boolean; result?: unknown; description?: string }> {
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${this.botToken}/${method}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => null) as { ok?: boolean; result?: unknown; description?: string } | null;
+      return { ok: !!data?.ok, result: data?.result, ...(data?.description ? { description: data.description } : {}) };
+    } catch (err) {
+      return { ok: false, description: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   /** Upload a local file as a document; failures are reported to the chat instead of being lost. */
@@ -1218,6 +1316,23 @@ export interface TelegramReply {
   /** The reply spoken: sent as a voice message, the text as its caption. */
   voice?: { data: Buffer; mimeType: string; filename: string };
 }
+
+/** A live reply being written: one message, edited as the text grows. */
+interface LiveDraft {
+  chatId: string;
+  target?: TelegramSendTarget;
+  id?: number;
+  text: string;
+  shown: string;
+  last: number;
+  timer?: ReturnType<typeof setTimeout>;
+  busy?: Promise<void>;
+  closed?: boolean;
+}
+/** Telegram allows about one edit a second per chat. */
+const LIVE_EDIT_MS = 1100;
+/** A draft starts once there is something to read. */
+const LIVE_MIN_CHARS = 12;
 
 /** Bot API limit for media captions (characters). */
 const TELEGRAM_CAPTION_LIMIT = 1024;

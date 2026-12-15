@@ -34,6 +34,7 @@ function routeView(name: string, c: Channel): Record<string, unknown> {
     ...(g.replyTo ? { reply_to: g.replyTo } : {}),
     ...(g.progress ? { progress: g.progress } : {}),
     ...(g.groupReplies ? { group_replies: g.groupReplies } : {}), ...(g.intentThreshold !== undefined ? { intent_threshold: g.intentThreshold } : {}),
+    ...(g.liveReplies ? { live_replies: true } : {}),
     ...(g.sessionMode ? { session_mode: g.sessionMode } : {}), ...(g.sessionIdleMinutes !== undefined ? { session_idle_minutes: g.sessionIdleMinutes } : {}),
     ...(g.agentSessions ? { agent_sessions: g.agentSessions } : {}),
     dm_policy: g.dmPolicy ?? defaultDmPolicy(c.type),
@@ -122,6 +123,7 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
       }).nullable().optional().describe("Deliver replies through another channel; null: reply here"),
       group_replies: z.enum(["mentions", "intent"]).optional().describe("In groups: mentions, replies and commands only, or also what a classifier judges is for this agent"),
       intent_threshold: z.number().min(0).max(1).optional().describe("group_replies intent: how sure the classifier must be"),
+      live_replies: z.boolean().optional().describe("Telegram: the answer appears while it is being written (one message, updated about every second)"),
       session_mode: z.enum(["per-peer", "shared"]).optional().describe("Each person their own session, or the web UI's latest"),
       session_idle_minutes: z.number().int().min(0).optional().describe("Minutes of quiet before a new session (0: never)"),
       agent_sessions: z.record(z.string(), z.object({
@@ -148,7 +150,7 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     const before = current.gateway ?? {};
     const g: Gateway = { ...before };
     const touched = Object.entries(a).some(([k, v]) => k !== "channel" && v !== undefined);
-    if (!touched) return fail("Nothing to change: give inbound, agent, endpoint, endpoint_ack, progress, reply_to, group_replies, intent_threshold, session_mode, session_idle_minutes or agent_sessions.");
+    if (!touched) return fail("Nothing to change: give inbound, agent, endpoint, endpoint_ack, progress, reply_to, group_replies, intent_threshold, live_replies, session_mode, session_idle_minutes or agent_sessions.");
     g.enableInbound = a.inbound ?? true;
     if (a.agent === null) delete g.agent; else if (a.agent !== undefined) { g.agent = a.agent; delete g.endpoint; }
     if (a.endpoint === null) delete g.endpoint; else if (a.endpoint !== undefined) { g.endpoint = a.endpoint; delete g.agent; }
@@ -158,6 +160,7 @@ export function registerChannelSetupTools(tool: Register, deps: McpDeps): void {
     else if (a.reply_to) g.replyTo = { channel: a.reply_to.channel, ...(a.reply_to.chat_id ? { chatId: a.reply_to.chat_id } : {}), ...(a.reply_to.echo_inbound !== undefined ? { echoInbound: a.reply_to.echo_inbound } : {}) };
     if (a.group_replies !== undefined) g.groupReplies = a.group_replies;
     if (a.intent_threshold !== undefined) g.intentThreshold = a.intent_threshold;
+    if (a.live_replies !== undefined) { if (a.live_replies) g.liveReplies = true; else delete g.liveReplies; }
     if (a.session_mode !== undefined) g.sessionMode = a.session_mode;
     if (a.session_idle_minutes !== undefined) g.sessionIdleMinutes = a.session_idle_minutes;
     if (a.agent_sessions) {

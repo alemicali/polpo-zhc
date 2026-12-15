@@ -1233,6 +1233,8 @@ export interface ChannelGatewayConfig {
   replyTo?: { channel: string; chatId?: string; echoInbound?: boolean };
   /** "mentions" (default) or "intent": also answer group messages a classifier judges are for this agent. */
   groupReplies?: "mentions" | "intent";
+  /** Telegram: the answer appears while it is being written. Default off. */
+  liveReplies?: boolean;
   /** groupReplies "intent": how sure the classifier must be (0–1). Default 0.7. */
   intentThreshold?: number;
   /** Who may use slash commands: all (default), operators, none. */
@@ -5269,7 +5271,8 @@ export type TelegramOutbound =
   | { type: "contact"; phone: string; firstName: string; lastName?: string }
   | { type: "poll"; question: string; options: string[]; multiple?: boolean; anonymous?: boolean; quiz?: { correct: number; explanation?: string } }
   | { type: "buttons"; text: string; buttons: Array<Array<{ text: string; url: string }>> }
-  | { type: "dice"; emoji?: "🎲" | "🎯" | "🏀" | "⚽" | "🎳" | "🎰" };
+  | { type: "dice"; emoji?: "🎲" | "🎯" | "🏀" | "⚽" | "🎳" | "🎰" }
+  | { type: "keyboard"; text: string; buttons?: Array<Array<{ text: string; request?: "location" | "contact" }>>; placeholder?: string; once?: boolean; remove?: boolean };
 
 export interface TelegramChats {
   bots: Array<{ key: string; agent?: string }>;

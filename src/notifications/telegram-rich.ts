@@ -88,6 +88,19 @@ export function telegramCall(chatId: string, m: TelegramOutbound, files: Map<str
       };
     case "dice":
       return { method: "sendDice", json: { ...base, ...(m.emoji ? { emoji: m.emoji } : {}) } };
+    case "keyboard":
+      return {
+        method: "sendMessage",
+        json: {
+          ...base, text: markdownToTelegramHtml(m.text), parse_mode: "HTML",
+          reply_markup: m.remove ? { remove_keyboard: true } : {
+            keyboard: (m.buttons ?? []).map((row) => row.map((b) => ({
+              text: b.text, ...(b.request === "location" ? { request_location: true } : b.request === "contact" ? { request_contact: true } : {}),
+            }))),
+            resize_keyboard: true, one_time_keyboard: m.once ?? true, ...(m.placeholder ? { input_field_placeholder: m.placeholder } : {}),
+          },
+        },
+      };
   }
 }
 

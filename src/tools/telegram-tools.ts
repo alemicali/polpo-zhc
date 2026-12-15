@@ -11,6 +11,7 @@
  *   telegram_send_poll      a poll (one or more answers) or a quiz
  *   telegram_send_buttons   a message with link buttons
  *   telegram_send_dice      an animated dice, darts, ball… emoji
+ *   telegram_send_keyboard  reply buttons under the typing box (choices; share location / contact)
  */
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
@@ -35,7 +36,7 @@ export interface TelegramToolContext {
 
 export const TELEGRAM_TOOL_NAMES = [
   "telegram_send_media", "telegram_send_album", "telegram_send_place", "telegram_send_contact",
-  "telegram_send_poll", "telegram_send_buttons", "telegram_send_dice",
+  "telegram_send_poll", "telegram_send_buttons", "telegram_send_dice", "telegram_send_keyboard",
 ] as const;
 
 /** Which of them an agent gets: all without an allowedTools list, else those it names (telegram_* works). */
@@ -178,6 +179,28 @@ export function createTelegramTools(ctx: TelegramToolContext, granted?: Set<stri
       description: "Send an animated emoji with a random result on Telegram: 🎲 dice (default), 🎯 darts, 🏀 basketball, ⚽ football, 🎳 bowling, 🎰 slot machine. Fun for games and draws.",
       parameters: Type.Object({ ...where, emoji: Type.Optional(Type.Union(["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"].map((e) => Type.Literal(e)))) }),
       execute: (_id: string, p: any) => send(p, { type: "dice", ...(p.emoji ? { emoji: p.emoji } : {}) }),
+    },
+    {
+      name: "telegram_send_keyboard",
+      label: "Telegram: reply buttons",
+      description: "Ask with buttons under the person's typing box on Telegram: a tap answers with the button's text, or shares their location "
+        + "(request: location) or contact card with phone number (request: contact) — e.g. [[{ text: \"📍 Send my position\", request: \"location\" }]]. "
+        + "The keyboard hides once used; remove: true takes it away. In this chat it is your answer: do not repeat it in your reply.",
+      parameters: Type.Object({
+        ...where,
+        text: Type.String({ description: "The question (Markdown)" }),
+        buttons: Type.Optional(Type.Array(Type.Array(Type.Object({
+          text: Type.String(),
+          request: Type.Optional(Type.Union([Type.Literal("location"), Type.Literal("contact")], { description: "Share the location or the contact card" })),
+        })))),
+        placeholder: Type.Optional(Type.String({ description: "Hint in the typing box (up to 64 characters)" })),
+        keep: Type.Optional(Type.Boolean({ description: "Keep the keyboard after a tap (default: it hides)" })),
+        remove: Type.Optional(Type.Boolean({ description: "Take the keyboard away" })),
+      }),
+      execute: (_id: string, p: any) => send(p, {
+        type: "keyboard", text: p.text, ...(p.buttons ? { buttons: p.buttons } : {}), ...(p.placeholder ? { placeholder: p.placeholder } : {}),
+        ...(p.keep ? { once: false } : {}), ...(p.remove ? { remove: true } : {}),
+      }, true),
     },
   ];
   const tools = granted ? all.filter((t) => granted.has(t.name)) : all;
