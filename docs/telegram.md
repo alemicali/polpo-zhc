@@ -60,14 +60,17 @@ What is already in a chat can be changed, as Polpo or an agent's bot:
 - **edit** the text of a message the bot sent, **delete** a message, **pin** one at the top of the
   chat (optionally without notifying) or **unpin** (without an id: the latest pin);
 - in a group with topics on (a forum): **create** a topic (its number comes back, to send to it with
-  `topic`), **rename**, **close**, **reopen** or **delete** one with all its messages.
+  `topic`), **rename**, set its **icon**, **close**, **reopen** or **delete** one with all its messages.
+  A topic's icon is a colour or one of Telegram's own topic emoji (🔧 💡 ⚙️ 🎮 …; asking for another
+  one lists them): Telegram does not take an uploaded image. For a topic's picture, send an image there
+  and pin it.
 
 Pinning and topics need the bot to be an admin with those rights. Agents get `telegram_message`
 (edit, delete, pin, unpin) and `telegram_topic`; an agent deletes only messages a bot sent there
 since the server started (rich sends: the ids its tools returned), and in an endpoint's chat it can
 only edit or delete its own messages. Everywhere else: REST `POST /telegram/manage { to, agent?, action }`
 with `action` one of `{ action: "edit", messageId, text }`, `delete`, `pin` (`silent?`), `unpin`,
-`topic_create` (`name`, `iconColor?`), `topic_rename`, `topic_close`, `topic_reopen`, `topic_delete`
+`topic_create` (`name`, `iconColor?`, `icon?`), `topic_rename`, `topic_icon` (`topic`, `icon`), `topic_close`, `topic_reopen`, `topic_delete`
 (`topic`); MCP `polpo_telegram_manage` (deleting needs `confirm`), Polpo's chat `telegram_manage`,
 SDK `client.manageTelegram()`, React `useTelegram().manage`, and **Manage the chat** in the
 channel's sheet (deleting asks again).

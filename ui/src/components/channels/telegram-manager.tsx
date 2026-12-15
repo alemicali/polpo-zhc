@@ -65,6 +65,7 @@ export function TelegramManager() {
         {fields.message && <Input className="h-8 w-36 text-xs" inputMode="numeric" placeholder={fields.message === "optional" ? "Message id (optional)" : "Message id"} value={f.messageId ?? ""} onChange={set("messageId")} />}
         {fields.topic && <Input className="h-8 w-28 text-xs" inputMode="numeric" placeholder="Topic number" value={f.topic ?? ""} onChange={set("topic")} />}
         {fields.name && <Input className="h-8 flex-1 text-xs" placeholder="Topic name" value={f.name ?? ""} onChange={set("name")} />}
+        {fields.icon && <Input className="h-8 w-40 text-xs" placeholder={kind === "topic_icon" ? "Icon: 🔧 💡 ⚙️ …" : "Icon (optional): 🔧 💡 ⚙️ …"} value={f.icon ?? ""} onChange={set("icon")} />}
         {fields.silent && (
           <label className="flex items-center gap-1 text-muted-foreground">
             <input type="checkbox" checked={f.silent === "1"} onChange={(e) => setF((x) => ({ ...x, silent: e.target.checked ? "1" : "" }))} /> Silently

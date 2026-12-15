@@ -274,22 +274,25 @@ export function createTelegramTools(ctx: TelegramToolContext, granted?: Set<stri
       name: "telegram_topic",
       label: "Telegram: manage a group's topics",
       description: "Manage the topics of a Telegram group with topics on (a forum): create a topic (you get its number: send to it with `topic`), rename, "
-        + "close (no new messages), reopen, or delete one with all its messages. The bot must be an admin allowed to manage topics.",
+        + "set its icon (one of Telegram's topic emoji, e.g. 🔧 💡 ⚙️ 🎮 📰; a wrong one lists them), close (no new messages), reopen, or delete one with all its messages. "
+        + "The bot must be an admin allowed to manage topics.",
       parameters: Type.Object({
         to: where.to,
-        action: Type.Union([Type.Literal("create"), Type.Literal("rename"), Type.Literal("close"), Type.Literal("reopen"), Type.Literal("delete")]),
+        action: Type.Union([Type.Literal("create"), Type.Literal("rename"), Type.Literal("icon"), Type.Literal("close"), Type.Literal("reopen"), Type.Literal("delete")]),
         topic: Type.Optional(Type.Number({ description: "The topic's number (all but create)" })),
         name: Type.Optional(Type.String({ description: "create / rename: the topic's name (up to 128 characters)" })),
+        icon: Type.Optional(Type.String({ description: "create / icon: the topic's icon, one emoji of Telegram's topic icons" })),
       }),
       execute: (_id: string, p: any) => {
         if (p.action !== "create" && !p.topic) return Promise.resolve(text("Error: topic is required"));
-        const action: TelegramManageAction = p.action === "create" ? { action: "topic_create", name: p.name ?? "" }
+        const action: TelegramManageAction = p.action === "create" ? { action: "topic_create", name: p.name ?? "", ...(p.icon ? { icon: p.icon } : {}) }
           : p.action === "rename" ? { action: "topic_rename", topic: p.topic, name: p.name ?? "" }
+          : p.action === "icon" ? { action: "topic_icon", topic: p.topic, icon: p.icon ?? "" }
           : { action: `topic_${p.action}` as "topic_close", topic: p.topic };
         // the group itself, not one of its topics: the topic is the subject here
         return run({ to: p.to }, action, (r, w) => p.action === "create"
           ? `Created the topic "${p.name}" in ${w}${r.topic !== undefined ? ` (topic ${r.topic}: send to it with topic: ${r.topic})` : ""}.`
-          : `Topic ${p.topic} ${{ rename: `renamed to "${p.name}"`, close: "closed", reopen: "reopened", delete: "deleted" }[p.action as "close"]} in ${w}.`);
+          : `Topic ${p.topic} ${{ rename: `renamed to "${p.name}"`, icon: `now has the icon ${p.icon}`, close: "closed", reopen: "reopened", delete: "deleted" }[p.action as "close"]} in ${w}.`);
       },
     });
   }

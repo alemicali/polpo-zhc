@@ -812,6 +812,20 @@ export class TelegramCallbackPoller {
     await this.api("answerPreCheckoutQuery", { pre_checkout_query_id: q.id, ok, ...(ok ? {} : { error_message: "Payments are not active for this bot." }) });
   }
 
+  private topicIcons?: Map<string, string>;
+
+  /** A topic icon by its emoji: Telegram allows only its own set (getForumTopicIconStickers), read once. */
+  private async topicIcon(emoji: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+    if (!this.topicIcons?.size) {
+      const r = await this.api("getForumTopicIconStickers", {});
+      if (!r.ok) return { ok: false, error: r.description ?? "Telegram did not give its topic icons" };
+      const stickers = (r.result ?? []) as Array<{ emoji?: string; custom_emoji_id?: string }>;
+      this.topicIcons = new Map(stickers.filter((s) => s.emoji && s.custom_emoji_id).map((s) => [s.emoji!.replace(/\uFE0F/g, ""), s.custom_emoji_id!]));
+    }
+    const id = this.topicIcons.get(emoji.trim().replace(/\uFE0F/g, ""));
+    return id ? { ok: true, id } : { ok: false, error: `${emoji} is not one of Telegram's topic icons: ${[...this.topicIcons.keys()].join(" ")}` };
+  }
+
   /**
    * Manage what is already in a chat: edit or delete one of this bot's messages, pin or unpin,
    * create, rename, close, reopen or delete a forum topic. `topic` is set for topic_create.
@@ -829,12 +843,20 @@ export class TelegramCallbackPoller {
       case "pin": r = await call("pinChatMessage", { message_id: a.messageId, ...(a.silent ? { disable_notification: true } : {}) }, "pin the message"); break;
       case "unpin": r = await call("unpinChatMessage", a.messageId ? { message_id: a.messageId } : {}, "unpin"); break;
       case "topic_create": {
-        r = await call("createForumTopic", { name: a.name, ...(a.iconColor ? { icon_color: a.iconColor } : {}) }, "create the topic");
+        const icon = a.icon ? await this.topicIcon(a.icon) : undefined;
+        if (icon && !icon.ok) return icon;
+        r = await call("createForumTopic", { name: a.name, ...(a.iconColor ? { icon_color: a.iconColor } : {}), ...(icon?.ok ? { icon_custom_emoji_id: icon.id } : {}) }, "create the topic");
         if (!r.ok) return r;
         const topic = (r.result as { message_thread_id?: number } | undefined)?.message_thread_id;
         return { ok: true, ...(topic !== undefined ? { topic } : {}) };
       }
       case "topic_rename": r = await call("editForumTopic", { message_thread_id: a.topic, name: a.name }, "rename the topic"); break;
+      case "topic_icon": {
+        const icon = await this.topicIcon(a.icon);
+        if (!icon.ok) return icon;
+        r = await call("editForumTopic", { message_thread_id: a.topic, icon_custom_emoji_id: icon.id }, "change the topic's icon");
+        break;
+      }
       case "topic_close": r = await call("closeForumTopic", { message_thread_id: a.topic }, "close the topic"); break;
       case "topic_reopen": r = await call("reopenForumTopic", { message_thread_id: a.topic }, "reopen the topic"); break;
       case "topic_delete": r = await call("deleteForumTopic", { message_thread_id: a.topic }, "delete the topic"); break;
