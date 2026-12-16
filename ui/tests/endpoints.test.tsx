@@ -338,7 +338,7 @@ test("an endpoint with OpenAI and voice: their addresses, the ElevenLabs agent, 
   await tab("Test");
   await click($('[data-testid="voice-start"]')!);
   expect(state.calls.find((c) => c.fn === "startVoiceSession")!.args).toEqual(["support-9f8e7d6c", { user: "dashboard" }]);
-  expect(voice.started[0]).toMatchObject({ conversationToken: "rtc", connectionType: "webrtc", dynamicVariables: { polpo_token: "put_x" } });
+  expect(voice.started[0]).toMatchObject({ signedUrl: "wss://x", connectionType: "websocket", dynamicVariables: { polpo_token: "put_x" } });
   expect($('[data-testid="voice-transcript"]')!.textContent).toContain("Ciao!");
   await click($('[data-testid="voice-stop"]')!);
   expect(voice.ended).toBe(1);

@@ -368,11 +368,17 @@ function VoiceTest({ e, user, session }: { e: AgentEndpoint; user: string; sessi
       const creds = await startVoiceSession({ ...(user.trim() ? { user: user.trim() } : {}), ...(session.trim() ? { session: session.trim() } : {}) });
       const { Conversation } = await import("@elevenlabs/client");
       call.current = await Conversation.startSession({
-        conversationToken: creds.conversationToken,
-        connectionType: "webrtc",
+        // WebSocket: audio plays through the page's AudioContext (the WebRTC path stayed silent in the dashboard)
+        signedUrl: creds.signedUrl,
+        connectionType: "websocket",
         dynamicVariables: creds.dynamicVariables,
         onConnect: () => setStatus("connected"),
-        onDisconnect: () => { call.current = null; setStatus("idle"); },
+        onDisconnect: (d: { reason: string; message?: string; closeReason?: string }) => {
+          call.current = null;
+          setStatus("idle");
+          if (d.reason === "error") toast.error(`Voice: the call ended — ${d.message ?? d.closeReason ?? "error"}`);
+          else if (d.reason === "agent") toast.info(`Voice: ElevenLabs ended the call${d.closeReason ? ` (${d.closeReason})` : ""}`);
+        },
         onError: (message: string) => toast.error(`Voice: ${message}`),
         onModeChange: ({ mode: m }: { mode: "listening" | "speaking" }) => setMode(m),
         onMessage: ({ message, source }: { message: string; source: "user" | "ai" }) => setLines((l) => [...l.slice(-30), { role: source === "ai" ? "agent" : "user", text: message }]),
