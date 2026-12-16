@@ -875,6 +875,7 @@ import { createSearchTools, ALL_SEARCH_TOOL_NAMES } from "./search-tools.js";
 import { createWhatsAppTools, ALL_WHATSAPP_TOOL_NAMES } from "./whatsapp-tools.js";
 import { createPhoneTools, ALL_PHONE_TOOL_NAMES } from "./phone-tools.js";
 import { createAttachmentTools, ALL_ATTACHMENT_TOOL_NAMES } from "./attachment-tools.js";
+import { createComputerFileTools, serverAttachmentsDir, ALL_COMPUTER_FILE_TOOL_NAMES } from "./computer-file-tools.js";
 import { ALL_OUTCOME_TOOL_NAMES } from "./outcome-tools.js";
 
 export type { BrowserToolName } from "./browser-tools.js";
@@ -929,9 +930,12 @@ export const ALL_EXTENDED_TOOL_NAMES: string[] = [
   ...ALL_PHONE_TOOL_NAMES,
   ...ALL_INK_TOOL_NAMES,
   ...ALL_ATTACHMENT_TOOL_NAMES,
+  ...ALL_COMPUTER_FILE_TOOL_NAMES,
 ];
 
 export interface CreateAllToolsOptions {
+  /** Where chat and channel attachments are saved on this server (default: <workDir>/workspace/attachments). */
+  attachmentsDir?: string;
   /** Working directory for the agent */
   cwd: string;
   /** Tool name filter — only include tools with these names.
@@ -1063,6 +1067,10 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
     tools.push(...createInkTools(options.polpoDir, allowedTools));
   }
 
+  // Files people send (chat and channel attachments) and connector downloads are saved on this server
+  const serverFiles = { cwd, attachmentsDir: options.attachmentsDir ?? serverAttachmentsDir(cwd, options.polpoDir) };
+  const onRemoteComputer = !!options.fs && await shellIsRemote(options.shell);
+
   // Browser tools — activated when any browser_* tool is in allowedTools
   if (browserRequested) {
     tools.push(...createBrowserTools(cwd, browserSession, allowedTools, options.browserProfileDir, toolOutputDir, allowedPaths, options.browserNetwork, {
@@ -1071,7 +1079,13 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
       ...(options.browserIdentity ? { identity: options.browserIdentity } : {}),
       ...(options.browserDesktop ? { desktop: options.browserDesktop } : {}),
       ...(options.cardPayments ? { cardPayments: options.cardPayments } : {}),
+      serverFiles,
     }));
+  }
+
+  // A remote computer: files move between this server and the computer (copy_to_computer / copy_from_computer)
+  if (onRemoteComputer && options.fs) {
+    tools.push(...createComputerFileTools({ fs: options.fs, roots: serverFiles, ...(allowedPaths ? { computerRoots: allowedPaths } : {}) }));
   }
 
   // Email tools — activated when any email_* tool is in allowedTools

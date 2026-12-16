@@ -1,0 +1,168 @@
+/**
+ * Files between Polpo's server and an agent's remote computer: what people send in chat is saved on
+ * the server, the agent's browser and files are on the computer. copy_to_computer / copy_from_computer
+ * move a file across, browser_upload attaches chat files to a page (copied to the computer first).
+ */
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { FileEntry, FileStat, FileSystem } from "@polpo-ai/core/filesystem";
+import type { Shell, ShellOptions, ShellResult } from "@polpo-ai/core/shell";
+
+vi.mock("node:child_process", async (orig) => {
+  const actual = await orig<typeof import("node:child_process")>();
+  return { ...actual, execFileSync: vi.fn() };
+});
+
+import { COMPUTER_INBOX, createComputerFileTools, serverAttachmentsDir } from "../tools/computer-file-tools.js";
+import { AGENT_BROWSER_CHECK_COMMAND, createBrowserTools } from "../tools/browser-tools.js";
+import { createAllTools } from "../tools/system-tools.js";
+
+/** The remote computer's files (in memory). */
+class MemoryFs implements FileSystem {
+  files = new Map<string, Uint8Array>();
+  dirs = new Set<string>(["/", "/tmp", "/home", "/home/daytona"]);
+  async readFile(path: string) { return new TextDecoder().decode(await this.readFileBuffer(path)); }
+  async writeFile(path: string, content: string) { await this.writeFileBuffer(path, new TextEncoder().encode(content)); }
+  async readFileBuffer(path: string) {
+    const data = this.files.get(path);
+    if (!data) throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+    return data;
+  }
+  async writeFileBuffer(path: string, data: Uint8Array) {
+    if (!this.dirs.has(dirname(path))) throw new Error(`ENOENT: parent of ${path}`);
+    this.files.set(path, new Uint8Array(data));
+  }
+  async exists(path: string) { return this.files.has(path) || this.dirs.has(path); }
+  async readdir(path: string) { return (await this.readdirWithTypes(path)).map((e) => e.name); }
+  async readdirWithTypes(path: string): Promise<FileEntry[]> {
+    return [...this.files.keys()].filter((f) => dirname(f) === path).map((f) => ({ name: f.slice(path.length + 1), isDirectory: false, isFile: true }));
+  }
+  async mkdir(path: string) { for (let p = path; p !== "/"; p = dirname(p)) this.dirs.add(p); }
+  async remove(path: string) { this.files.delete(path); }
+  async stat(path: string): Promise<FileStat> {
+    const data = this.files.get(path);
+    if (data) return { size: data.byteLength, isFile: true, isDirectory: false };
+    if (this.dirs.has(path)) return { size: 0, isFile: false, isDirectory: true };
+    throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
+  }
+  async rename(a: string, b: string) { this.files.set(b, this.files.get(a)!); this.files.delete(a); }
+}
+
+/** The remote computer's shell: agent-browser answers success and the commands are kept. */
+class FakeVmShell implements Shell {
+  commands: string[] = [];
+  async isRemote() { return true; }
+  async execute(command: string, _opts?: ShellOptions): Promise<ShellResult> {
+    this.commands.push(command);
+    if (command === AGENT_BROWSER_CHECK_COMMAND) return { stdout: "/usr/bin/agent-browser\n", stderr: "", exitCode: 0 };
+    return { stdout: JSON.stringify({ success: true, data: {} }), stderr: "", exitCode: 0 };
+  }
+}
+
+const text = (r: any) => r.content.map((c: any) => c.text ?? "").join("\n");
+const tool = (tools: any[], name: string) => {
+  const t = tools.find((x) => x.name === name);
+  if (!t) throw new Error(`no tool ${name}`);
+  return t;
+};
+
+let root: string;
+let workDir: string;
+let attachments: string;
+let photo: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "polpo-xfer-"));
+  workDir = join(root, "workspace");
+  attachments = join(workDir, "attachments");
+  mkdirSync(join(attachments, "session1"), { recursive: true });
+  mkdirSync(join(root, ".polpo"), { recursive: true });
+  photo = join(attachments, "session1", "abc.jpg");
+  writeFileSync(photo, Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]));
+});
+afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+describe("copy_to_computer / copy_from_computer", () => {
+  test("a chat attachment goes to the computer, byte for byte", async () => {
+    const fs = new MemoryFs();
+    const tools = createComputerFileTools({ fs, roots: { cwd: workDir, attachmentsDir: attachments } });
+    const r = await tool(tools, "copy_to_computer").execute("1", { path: photo });
+    const target = /Copied to your computer: (\S+) /.exec(text(r))![1]!;
+    expect(target.startsWith(`${COMPUTER_INBOX}/`)).toBe(true);
+    expect(target.endsWith("/abc.jpg")).toBe(true);
+    expect(Buffer.from(fs.files.get(target)!)).toEqual(readFileSync(photo));
+
+    // a destination of the computer, relative to the working directory on the server
+    const r2 = await tool(tools, "copy_to_computer").execute("2", { path: "attachments/session1/abc.jpg", to: "/home/daytona/Downloads/cappotto.jpg" });
+    expect(text(r2)).toContain("/home/daytona/Downloads/cappotto.jpg");
+    expect(fs.files.has("/home/daytona/Downloads/cappotto.jpg")).toBe(true);
+  });
+
+  test("only the server's working directory and attachments, only the computer's usable folders", async () => {
+    const fs = new MemoryFs();
+    const tools = createComputerFileTools({ fs, roots: { cwd: workDir, attachmentsDir: attachments } });
+    writeFileSync(join(root, "secret.txt"), "x");
+    expect(text(await tool(tools, "copy_to_computer").execute("1", { path: join(root, "secret.txt") }))).toMatch(/not a file on Polpo's server you can use/);
+    expect(text(await tool(tools, "copy_to_computer").execute("2", { path: "/etc/passwd" }))).toMatch(/not a file on Polpo's server you can use/);
+    expect(text(await tool(tools, "copy_to_computer").execute("3", { path: photo, to: "/etc/x.jpg" }))).toMatch(/outside the computer's folders/);
+    expect(text(await tool(tools, "copy_to_computer").execute("4", { path: photo, to: "relative.jpg" }))).toMatch(/absolute path of the computer/);
+    expect(fs.files.size).toBe(0);
+  });
+
+  test("a computer file comes back with the attachments, where $file: reads it", async () => {
+    const fs = new MemoryFs();
+    await fs.mkdir("/home/daytona/Downloads");
+    await fs.writeFileBuffer("/home/daytona/Downloads/fattura.pdf", new Uint8Array([37, 80, 68, 70]));
+    const tools = createComputerFileTools({ fs, roots: { cwd: workDir, attachmentsDir: attachments } });
+    const r = await tool(tools, "copy_from_computer").execute("1", { path: "/home/daytona/Downloads/fattura.pdf" });
+    const target = /Copied to Polpo's server: (\S+) /.exec(text(r))![1]!;
+    expect(target.startsWith(join(attachments, "computer"))).toBe(true);
+    expect(readFileSync(target)).toEqual(Buffer.from([37, 80, 68, 70]));
+    expect(text(await tool(tools, "copy_from_computer").execute("2", { path: "/home/daytona/Downloads/nope.pdf" }))).toMatch(/^Error: ENOENT/);
+  });
+
+  test("the attachments folder is <workDir>/workspace/attachments, workDir being .polpo's parent", () => {
+    expect(serverAttachmentsDir(workDir, join(root, ".polpo"))).toBe(attachments);
+  });
+});
+
+describe("browser_upload", () => {
+  test("on a remote computer, chat files are copied there and attached with agent-browser upload", async () => {
+    const fs = new MemoryFs();
+    await fs.mkdir("/home/daytona/Pictures");
+    await fs.writeFileBuffer("/home/daytona/Pictures/pacco.jpg", new Uint8Array([9]));
+    const shell = new FakeVmShell();
+    const tools = createBrowserTools(workDir, "atlas", ["browser_upload"], undefined, "/vm/out", undefined, undefined, {
+      shell, fs, headed: false, serverFiles: { cwd: workDir, attachmentsDir: attachments },
+    });
+    const r = await tool(tools, "browser_upload").execute("1", { selector: "input[type=file]", files: [photo, "/home/daytona/Pictures/pacco.jpg"] });
+    expect(text(r)).toMatch(/^Attached 2 files to input\[type=file\]/);
+    const copied = [...fs.files.keys()].find((f) => f.startsWith(`${COMPUTER_INBOX}/`))!;
+    expect(copied.endsWith("/abc.jpg")).toBe(true);
+    const upload = shell.commands.find((c) => c.includes("'upload'"))!;
+    expect(upload).toContain(`'upload' 'input[type=file]' '${copied}' '/home/daytona/Pictures/pacco.jpg'`);
+  });
+
+  test("a file that is neither on the computer nor among the server's files is refused before the browser", async () => {
+    const shell = new FakeVmShell();
+    const tools = createBrowserTools(workDir, "atlas", ["browser_upload"], undefined, "/vm/out", undefined, undefined, {
+      shell, fs: new MemoryFs(), headed: false, serverFiles: { cwd: workDir, attachmentsDir: attachments },
+    });
+    const r = await tool(tools, "browser_upload").execute("1", { selector: "@e3", files: ["/home/daytona/missing.jpg"] });
+    expect(text(r)).toMatch(/not a file on Polpo's server you can use|There is no file/);
+    expect(shell.commands.some((c) => c.includes("'upload'"))).toBe(false);
+  });
+});
+
+describe("createAllTools", () => {
+  test("an agent on a remote computer gets the copy tools and browser_upload with browser_*; one on this server does not", async () => {
+    const remote = await createAllTools({ cwd: workDir, polpoDir: join(root, ".polpo"), allowedTools: ["read", "browser_*"], shell: new FakeVmShell(), fs: new MemoryFs() } as any);
+    const names = remote.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["copy_to_computer", "copy_from_computer", "browser_upload"]));
+    const local = await createAllTools({ cwd: workDir, polpoDir: join(root, ".polpo"), allowedTools: ["read", "browser_*"] } as any);
+    expect(local.map((t) => t.name)).not.toContain("copy_to_computer");
+    expect(local.map((t) => t.name)).toContain("browser_upload");
+  });
+});

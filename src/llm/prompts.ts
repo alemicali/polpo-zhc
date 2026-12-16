@@ -23,7 +23,7 @@ function describeAgentCapabilities(agent: AgentConfig, skillPool?: SkillInfo[]):
   const caps: string[] = ["read, write, edit, bash, glob, grep, ls, http_fetch, http_download, register_outcome, vault_get, vault_list"];
   const allowed = agent.allowedTools ?? [];
   const hasPattern = (prefix: string) => allowed.some(t => t.toLowerCase().startsWith(prefix));
-  if (hasPattern("browser_")) caps.push("browser_navigate/snapshot/click/fill/eval/set_user_agent (browser tools via agent-browser)");
+  if (hasPattern("browser_")) caps.push("browser_navigate/snapshot/click/fill/eval/set_user_agent/upload (browser tools via agent-browser)");
   if (hasPattern("email_")) caps.push("email_send, email_draft, email_verify, email_list, email_read, email_search, email_count, email_download_attachment");
   if (hasPattern("image_")) caps.push("image_generate / image_edit (the instance's image model, Settings → Media), image_analyze (a chat turn with the image)");
   if (hasPattern("video_")) caps.push("video_generate (fal.ai Wan 2.2 text-to-video)");
@@ -1725,7 +1725,7 @@ export async function buildChatSystemPrompt(
     ``,
     `CRITICAL — When writing task descriptions:`,
     `- For browser automation in a TASK (agent does it): "Use browser_navigate then browser_screenshot" (requires browser_* in allowedTools)`,
-    `- For browser automation IN CHAT (you do it yourself for the user, live): use browser_navigate, browser_snapshot, browser_click, browser_fill, browser_get, browser_screenshot, and browser_set_user_agent. They run on the fixed "orchestrator" session visible in Browser Automation. Use browser_set_user_agent when the user asks to emulate a specific client. Call browser_navigate first, then browser_snapshot to discover @ref ids, then browser_click/browser_fill. Don't create a task or hand off to an agent for these.`,
+    `- For browser automation IN CHAT (you do it yourself for the user, live): use browser_navigate, browser_snapshot, browser_click, browser_fill, browser_get, browser_screenshot, browser_set_user_agent and browser_upload (attach files people sent in chat to a page's file input). They run on the fixed "orchestrator" session visible in Browser Automation. Use browser_set_user_agent when the user asks to emulate a specific client. Call browser_navigate first, then browser_snapshot to discover @ref ids, then browser_click/browser_fill. Don't create a task or hand off to an agent for these.`,
     `- For HTTP/API calls: "Use http_fetch to call the API" (always available). For simple lookups,`,
     `  you can also call http_fetch directly yourself instead of creating a task.`,
     `- For email: "Use email_send" to send immediately or "Use email_draft" to save a draft (requires email_* in allowedTools + vault credentials)`,
