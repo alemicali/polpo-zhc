@@ -15,6 +15,7 @@ import { isBetaPath } from "@/lib/beta";
 import { MobileNavSheet } from "./mobile-nav-sheet";
 import { MobileSearchButton } from "@/components/search/sidebar-search-button";
 import { ChatTabs } from "./chat-tabs";
+import { ChatComputerPanelToggle } from "@/components/computer-panel/computer-panel-toggle";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelWithEngine, EngineMark } from "@/components/shared/model-with-engine";
 import { useAgents } from "@polpo-ai/react";
@@ -104,6 +105,7 @@ function ChatHeaderCenter() {
       </div>
 
       <div className="flex shrink-0 items-center justify-end gap-1">
+        {!inGroup && <ChatComputerPanelToggle />}
         {!inGroup && messages.length > 0 && (
           <span className="rounded-pill bg-muted px-2 py-0.5 text-micro font-medium leading-4 text-muted-foreground">
             {messages.length}
@@ -185,6 +187,7 @@ export function Header() {
           lives at the bottom of the sidebar (and of the MobileNavSheet drawer); the look is
           desktop-only: on mobile it lives in the drawer. */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        {isOnChatPage && <ChatComputerPanelToggle className="lg:hidden" />}
         <MobileSearchButton className="lg:hidden" />
         <HeaderMoreMenu />
         {/* Chat sidebar toggle — hidden on /chat page and on mobile */}

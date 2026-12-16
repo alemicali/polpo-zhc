@@ -33,6 +33,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-computer-panel",
+    date: "2026-12-16",
+    kind: "new",
+    title: "Vedi lo schermo dell'agente mentre lavora",
+    summary: "In chat e nella pagina di un'attività c'è un pannello a destra con il computer che l'agente sta usando e tutti i passi che fa nel browser.",
+    body: [
+      "- **Dove si trova**: in alto a destra nella chat e nella pagina di un'attività c'è un nuovo pulsante con lo schermo. Un pallino vuol dire che l'agente ha usato un computer o il browser; se lampeggia, lo sta usando proprio adesso.",
+      "- **Si apre da solo** la prima volta che l'agente apre il browser o usa un computer in quella conversazione o attività. Se lo chiudi lì, resta chiuso; il pulsante lo riapre quando vuoi. Sul telefono il pannello si apre a tutto schermo.",
+      "- **Il computer**: se l'agente lavora su un computer vedi il suo schermo in diretta, se è acceso, in pausa o in avvio, e puoi **prendere il controllo** e poi **restituirlo**, come nella pagina del computer (c'è anche il collegamento per aprirla).",
+      "- **I passi nel browser**: ogni pagina aperta, ogni clic, ogni testo scritto e ogni foto dello schermo, in ordine, con l'ora e se è andato bene. Cliccando un passo vedi la foto a grandezza piena, l'indirizzo della pagina (si apre in una nuova scheda) e i dettagli di cosa ha fatto. Le password restano nascoste.",
+      "- Funziona anche dopo: aprendo una conversazione o un'attività già finita ritrovi tutti i passi che l'agente ha fatto.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri la chat", to: "/chat" },
+  },
+  {
     id: "2026-12-15-readable-notifications",
     date: "2026-12-15",
     kind: "improved",
