@@ -33,6 +33,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-computer-file-transfer",
+    date: "2026-12-16",
+    kind: "new",
+    title: "Gli agenti allegano i file che gli mandi nelle pagine web",
+    summary: "Foto e documenti mandati in chat arrivano sul computer dell'agente e li può allegare su Vinted, Subito, nei moduli e nei messaggi.",
+    body: "I file che mandi in chat restano sul server di Polpo, mentre il browser dell'agente sta sul suo computer: prima non poteva allegarli. Ora l'agente:\n\n- allega i file in una pagina web (foto in un messaggio o in un annuncio, un documento in un modulo) con **browser_upload**, copiandoli da solo sul suo computer;\n- copia un file sul suo computer con **copy_to_computer**, per usarlo con programmi o script;\n- riporta un file dal suo computer a Polpo con **copy_from_computer**, per passarlo a un connettore.\n\nAnche Polpo può allegare file con il suo browser.",
+    highlight: true,
+  },
+  {
     id: "2026-12-16-chat-title-once",
     date: "2026-12-16",
     kind: "fixed",

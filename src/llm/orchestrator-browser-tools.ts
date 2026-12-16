@@ -17,8 +17,10 @@
 
 import { Type } from "typebox";
 import type { Tool } from "@earendil-works/pi-ai";
-import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
+import { isPathAllowed } from "../tools/path-sandbox.js";
+import { serverAttachmentsDir } from "../tools/computer-file-tools.js";
 import { execChromeBrowserAsync as execBrowserAsync } from "../tools/browser-tools.js";
 import { getCdpTarget } from "../core/browser-cdp-state.js";
 import type { Orchestrator } from "../core/orchestrator.js";
@@ -106,9 +108,20 @@ export const browserSetUserAgentTool: Tool = {
   }),
 };
 
+export const browserUploadTool: Tool = {
+  name: "browser_upload",
+  description: "Attach files to a web page's file input (photos to a message or a listing, a document to a form) without the file chooser: "
+    + "the files people sent in chat ([file: …] in their message) or files of the workspace. Point it at the input[type=file] "
+    + "(snapshot shows it; when a button opens the chooser the input is usually next to it, hidden), then check the page shows the files.",
+  parameters: Type.Object({
+    selector: Type.String({ description: "The file input: a ref from snapshot (e.g. '@e7') or a CSS selector (e.g. 'input[type=file]')" }),
+    files: Type.Array(Type.String(), { minItems: 1, maxItems: 20, description: "Paths of the files: as they appear in the message ([file: …]) or in the workspace" }),
+  }),
+};
+
 export const ALL_ORCHESTRATOR_BROWSER_TOOLS: Tool[] = [
   browserNavigateTool, browserSnapshotTool, browserClickTool,
-  browserFillTool, browserGetTool, browserScreenshotTool, browserSetUserAgentTool,
+  browserFillTool, browserGetTool, browserScreenshotTool, browserSetUserAgentTool, browserUploadTool,
 ];
 
 export const ORCHESTRATOR_BROWSER_TOOL_NAMES = new Set(
@@ -188,6 +201,24 @@ export async function executeOrchestratorBrowserTool(
         cdpPort ? { session } : base,
       );
       return summarize(r);
+    }
+    case "browser_upload": {
+      const sel = String(args.selector ?? "");
+      const files = Array.isArray(args.files) ? args.files.map(String) : [];
+      if (!sel) return "Error: 'selector' is required.";
+      if (files.length === 0) return "Error: 'files' is required.";
+      // the browser runs here: the workspace's files (chat attachments are in it) as they are
+      const cwd = polpo.getAgentWorkDir();
+      const roots = [cwd, serverAttachmentsDir(cwd, polpo.getPolpoDir())];
+      const paths: string[] = [];
+      for (const file of files) {
+        const full = resolve(cwd, file);
+        if (!isPathAllowed(full, roots)) return `Error: "${file}" is outside the files you can attach (${roots.join(", ")}).`;
+        if (!existsSync(full)) return `Error: there is no file "${file}".`;
+        paths.push(full);
+      }
+      const r = await execBrowserAsync(["upload", sel, ...paths], { ...base, timeout: 60_000 });
+      return r.success ? `Attached ${paths.length} file(s) to ${sel}: ${paths.join(", ")}. Check the page shows them before sending.` : summarize(r);
     }
     default:
       return `Error: Unknown orchestrator browser tool "${name}".`;

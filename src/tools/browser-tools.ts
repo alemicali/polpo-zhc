@@ -27,12 +27,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync, spawn as spawnChild } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import type { FileSystem } from "@polpo-ai/core/filesystem";
 import type { Shell } from "@polpo-ai/core/shell";
 import { withHostTempDir, writeBytes } from "./tool-fs.js";
 import { assertWebUrl } from "./browser-url-guard.js";
-import { assertPathAllowed, resolveAllowedPaths, TOOL_PATH_HINT } from "./path-sandbox.js";
+import { assertPathAllowed, isPathAllowed, resolveAllowedPaths, TOOL_PATH_HINT } from "./path-sandbox.js";
+import { computerPath, copyServerFileToComputer, type ServerFileRoots } from "./computer-file-tools.js";
 import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { resolveToolOutputDir, withToolOutputOffload } from "./tool-output.js";
@@ -575,6 +576,10 @@ export function browserPromptNote(o: { headed?: boolean; computer?: { id: string
       + "with your profile and sign-ins). Scripts can drive it over CDP (GET $CDP_URL/json/list, PUT $CDP_URL/json/new?<url>), e.g. a skill's Python CDP client. "
       + `Open the browser first (browser_navigate) if CDP_URL is not set; in a shell without it, \`agent-browser --session ${session} get cdp-url\` gives ws://127.0.0.1:PORT/…, whose http://127.0.0.1:PORT is the same endpoint.`,
   ];
+  lines.push("- To attach files to a page (photos to a message or a listing, a document to a form) use browser_upload on the page's file input: "
+    + "it takes the files people sent you in chat ([file: …]) as they are, never the file chooser."
+    + (o.computer ? " Files people send are saved on Polpo's server, not on your computer: copy_to_computer copies one there "
+      + "(for programs or scripts), copy_from_computer brings a file of your computer back to the server (for `$file:` in a connector call)." : ""));
   if (o.headed) lines.push(`- Your browser is headed: its window is on ${o.computer ? `computer "${o.computer.name ?? o.computer.id}"'s` : "this server's"} virtual display (DISPLAY is set in your commands), which a person can watch live.`);
   if (o.takeover) {
     lines.push("- When a site needs a person (a login with their password, a 2FA code, a CAPTCHA, a consent only they can give), do not ask for the password or the code: "
@@ -1074,6 +1079,38 @@ export function agentBrowserAutofillPage(exec: BrowserExec): AutofillPage {
   };
 }
 
+// ─── Tool: browser_upload ───
+
+const BrowserUploadSchema = Type.Object({
+  selector: Type.String({ description: "The page's file input: a ref from snapshot (e.g. '@e7') or a CSS selector (e.g. 'input[type=file]'), also when it is hidden behind an «Add photos» button" }),
+  files: Type.Array(Type.String(), {
+    minItems: 1, maxItems: 20,
+    description: "The files to attach: what people sent you as it appears in their message ([file: …], saved on Polpo's server), files of your working directory, or absolute paths of your computer",
+  }),
+});
+
+function createBrowserUploadTool(exec: BrowserExec, stage: (files: string[]) => Promise<string[]>): AgentTool<typeof BrowserUploadSchema> {
+  return {
+    name: "browser_upload",
+    label: "Browser Upload",
+    description: "Attach files to a web page's file input (photos to a message or a listing, a document to a form) without the file chooser. "
+      + "Files people sent you in chat are on Polpo's server: they are copied to your computer by this tool. Point it at the input[type=file] "
+      + "(snapshot shows it; when a button opens the chooser, the input is usually next to it, hidden), then check the page shows the files.",
+    parameters: BrowserUploadSchema,
+    async execute(_id, params, signal) {
+      let paths: string[];
+      try {
+        paths = await stage(params.files);
+      } catch (err) {
+        return browserResult({ success: false, error: err instanceof Error ? err.message : String(err), raw: "" });
+      }
+      const result = await exec(["upload", params.selector, ...paths], { signal, timeout: 60_000 });
+      if (!result.success) return browserResult(result);
+      return { content: [{ type: "text", text: `Attached ${paths.length} file${paths.length === 1 ? "" : "s"} to ${params.selector}: ${paths.join(", ")}. Check the page shows ${paths.length === 1 ? "it" : "them"} before sending.` }], details: { files: paths } };
+    },
+  };
+}
+
 // ─── Factory ───
 
 export type BrowserToolName =
@@ -1081,14 +1118,14 @@ export type BrowserToolName =
   | "browser_type" | "browser_press" | "browser_screenshot" | "browser_get"
   | "browser_select" | "browser_hover" | "browser_scroll" | "browser_wait"
   | "browser_eval" | "browser_close" | "browser_back" | "browser_forward"
-  | "browser_reload" | "browser_tabs" | "browser_set_user_agent" | "browser_autofill";
+  | "browser_reload" | "browser_tabs" | "browser_set_user_agent" | "browser_autofill" | "browser_upload";
 
 export const ALL_BROWSER_TOOL_NAMES: BrowserToolName[] = [
   "browser_navigate", "browser_snapshot", "browser_click", "browser_fill",
   "browser_type", "browser_press", "browser_screenshot", "browser_get",
   "browser_select", "browser_hover", "browser_scroll", "browser_wait",
   "browser_eval", "browser_close", "browser_back", "browser_forward",
-  "browser_reload", "browser_tabs", "browser_set_user_agent", "browser_autofill",
+  "browser_reload", "browser_tabs", "browser_set_user_agent", "browser_autofill", "browser_upload",
 ];
 
 /**
@@ -1210,9 +1247,11 @@ export function createBrowserTools(
     desktop?: BrowserDesktop;
     /** browser_autofill with a card: the approval step and the spending log (unset: cards cannot be filled). */
     cardPayments?: CardPaymentAccess;
+    /** Files on this server browser_upload may attach (chat attachments, the working directory): copied to a remote computer first. */
+    serverFiles?: ServerFileRoots;
   } = {},
 ): AgentTool<any>[] {
-  const { shell, fs, vault, egress, headed, control, identity, desktop, cardPayments } = runtime;
+  const { shell, fs, vault, egress, headed, control, identity, desktop, cardPayments, serverFiles } = runtime;
   const inSandbox = () => shellIsRemote(shell);
   const profileName = profileDir ? browserProfileName(profileDir) : undefined;
   const exec: BrowserExec = async (args, options = {}) => {
@@ -1254,6 +1293,31 @@ export function createBrowserTools(
     if (options.saves) await mkdir(dirname(options.saves), { recursive: true }).catch(() => undefined);
     return execAgentBrowser(args, hostOptions);
   };
+  // browser_upload: each file where the browser runs (a remote computer: server files are copied there first)
+  const stageUploads = async (files: string[]): Promise<string[]> => {
+    const remoteBrowser = !!shell && await inSandbox();
+    const staged: string[] = [];
+    for (const file of files) {
+      if (remoteBrowser) {
+        if (!fs) throw new Error("This computer's files cannot be reached from here.");
+        // a file of the computer: as it is
+        if (posix.isAbsolute(file) && await fs.exists(file).catch(() => false)) {
+          staged.push(computerPath(file, allowedPaths));
+          continue;
+        }
+        if (!serverFiles) throw new Error(`There is no file "${file}" on your computer.`);
+        staged.push((await copyServerFileToComputer(fs, serverFiles, file)).path);
+        continue;
+      }
+      // the browser runs on this server
+      const full = resolve(cwd, file);
+      const roots = [...(allowedPaths ?? [cwd]), ...(serverFiles ? [serverFiles.cwd, serverFiles.attachmentsDir] : [])];
+      if (!isPathAllowed(full, roots)) throw new Error(`"${file}" is outside the files you can attach (${roots.join(", ")}).`);
+      if (!existsSync(full)) throw new Error(`There is no file "${file}".`);
+      staged.push(full);
+    }
+    return staged;
+  };
   const factories: Record<BrowserToolName, () => AgentTool<any>> = {
     browser_navigate: () => createBrowserNavigateTool(exec),
     browser_snapshot: () => createBrowserSnapshotTool(exec),
@@ -1275,6 +1339,7 @@ export function createBrowserTools(
     browser_tabs: () => createBrowserTabsTool(exec),
     browser_set_user_agent: () => createBrowserSetUserAgentTool(exec),
     browser_autofill: () => createBrowserAutofillTool(() => ({ page: agentBrowserAutofillPage(exec), vault, ...(cardPayments ? { cardPayments } : {}) })),
+    browser_upload: () => createBrowserUploadTool(exec, stageUploads),
   };
 
   const names = allowedTools
