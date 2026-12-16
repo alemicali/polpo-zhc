@@ -13,8 +13,9 @@
  * The server keeps one manager per .polpo dir (`getConnectorManager`); a task runner process makes its own.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
@@ -67,6 +68,12 @@ export interface ConnectorManagerOptions {
   listTtlMs?: number;
   /** stdio connectors' working directory (default: the .polpo dir). */
   cwd?: string;
+  /**
+   * Files people sent in chats and channels (`<workDir>/workspace/attachments`): `$file:` may read
+   * them too, so Polpo (or an agent answering a channel) can hand a received G-code or PDF to a
+   * connector tool. Relative paths resolve against the workspace (`attachments/...`).
+   */
+  attachmentsDir?: string;
   /** Look custom connectors' icons up on create / connect / list (the server; off in task runners). */
   autoDiscoverIcons?: boolean;
   /** Tests: the network for icon discovery. */
@@ -697,7 +704,8 @@ export class ConnectorManager {
 
   /**
    * The default files of a caller without its own (Polpo's chat, the API): a folder of this instance,
-   * `.polpo/tmp/connector-files/<agent>`. `$file:` reads only inside it.
+   * `.polpo/tmp/connector-files/<agent>`. `$file:` reads only inside it and, when the instance has a
+   * workspace, the files people sent in chats and channels (`workspace/attachments`).
    */
   localFiles(agent?: string): ConnectorFiles {
     const dir = join(this.options.polpoDir, "tmp", "connector-files", (agent ?? "polpo").replace(/[^a-zA-Z0-9_-]/g, "_") || "polpo");
@@ -709,9 +717,13 @@ export class ConnectorManager {
         await writeFile(path, bytes);
         return path;
       },
-      async read(path) {
-        const full = resolve(dir, path);
-        if (!isPathAllowed(full, [dir])) throw new Error(`"${path}" is outside the files this caller can pass (${dir})`);
+      read: async (path) => {
+        const attachments = this.options.attachmentsDir;
+        const roots = attachments ? [dir, attachments] : [dir];
+        let full = resolve(dir, path);
+        // a path relative to the workspace ("attachments/telegram-…/1.gcode"), as channel messages show it
+        if (attachments && (!isPathAllowed(full, roots) || !existsSync(full))) full = resolve(dirname(attachments), path);
+        if (!isPathAllowed(full, roots)) throw new Error(`"${path}" is outside the files this caller can pass (${roots.join(", ")})`);
         const bytes = await readFile(full);
         if (bytes.byteLength > MAX_CONNECTOR_FILE_BYTES) throw new Error(`${path} is over ${MAX_CONNECTOR_FILE_BYTES} bytes`);
         return bytes;
