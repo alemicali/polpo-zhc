@@ -11798,6 +11798,10 @@
                     "type": "string",
                     "description": "Deprecated. Ignored."
                   },
+                  "voice": {
+                    "type": "boolean",
+                    "description": "A spoken turn of a voice call from the chat (agent-direct mode, the agent's voiceCall enabled): the reply is spoken aloud, so the agent is told to answer briefly as plain speech, and the turn runs on the voice call's engine when it has one. Ignored otherwise."
+                  },
                   "compact": {
                     "type": "object",
                     "properties": {
@@ -19608,6 +19612,38 @@
                     },
                     "additionalProperties": false
                   },
+                  "voiceCall": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "voiceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{2,64}$"
+                      },
+                      "language": {
+                        "type": "string",
+                        "pattern": "^[a-z]{2,3}$"
+                      },
+                      "ttsModel": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._-]{2,64}$"
+                      },
+                      "silenceSecs": {
+                        "type": "number",
+                        "minimum": 0.3,
+                        "maximum": 3
+                      },
+                      "engine": {
+                        "$ref": "#/components/schemas/EngineSelection"
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ],
+                    "additionalProperties": false
+                  },
                   "imageModel": {
                     "type": "string",
                     "maxLength": 200
@@ -20087,6 +20123,39 @@
                         "pattern": "^[A-Za-z0-9._-]{2,64}$"
                       }
                     },
+                    "additionalProperties": false
+                  },
+                  "voiceCall": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "voiceId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{2,64}$"
+                      },
+                      "language": {
+                        "type": "string",
+                        "pattern": "^[a-z]{2,3}$"
+                      },
+                      "ttsModel": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9._-]{2,64}$"
+                      },
+                      "silenceSecs": {
+                        "type": "number",
+                        "minimum": 0.3,
+                        "maximum": 3
+                      },
+                      "engine": {
+                        "$ref": "#/components/schemas/EngineSelection"
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ],
                     "additionalProperties": false
                   },
                   "imageModel": {
@@ -53660,6 +53729,378 @@
                   "properties": {
                     "ok": {
                       "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voice-calls/{agent}/session": {
+      "post": {
+        "tags": [
+          "Voice calls"
+        ],
+        "summary": "Start a voice call with an agent",
+        "description": "Single-use ElevenLabs tokens for a realtime voice call from the chat: the browser hears with Scribe realtime and speaks with the TTS WebSocket; the turns are chat turns sent with `voice: true`. The agent's voiceCall must be enabled; the ElevenLabs key is its vault's (service elevenlabs) or ELEVENLABS_API_KEY and never leaves the server.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "agent",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The call's tokens and settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "agent": {
+                          "type": "string"
+                        },
+                        "sttToken": {
+                          "type": "string",
+                          "description": "Single-use ElevenLabs token for Scribe realtime (15 minutes)"
+                        },
+                        "sttModel": {
+                          "type": "string"
+                        },
+                        "ttsToken": {
+                          "type": "string",
+                          "description": "Single-use ElevenLabs token for the TTS WebSocket (stream-input, 15 minutes)"
+                        },
+                        "voiceId": {
+                          "type": "string"
+                        },
+                        "ttsModel": {
+                          "type": "string"
+                        },
+                        "language": {
+                          "type": "string"
+                        },
+                        "silenceSecs": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "agent",
+                        "sttToken",
+                        "sttModel",
+                        "ttsToken",
+                        "voiceId",
+                        "ttsModel",
+                        "language",
+                        "silenceSecs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No ElevenLabs key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Voice calls are off for the agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "ElevenLabs refused a token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voice-calls/{agent}/tts-token": {
+      "post": {
+        "tags": [
+          "Voice calls"
+        ],
+        "summary": "Another TTS token for a voice call",
+        "description": "A single-use ElevenLabs token for one more TTS WebSocket of a running call (each spoken reply opens its own; a token serves one connection, 15 minutes).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "agent",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ttsToken": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ttsToken"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No ElevenLabs key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Voice calls are off for the agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "ElevenLabs refused the token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     },
                     "error": {
                       "type": "string"

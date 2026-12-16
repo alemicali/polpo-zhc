@@ -33,6 +33,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-chat-voice-call",
+    date: "2026-12-16",
+    kind: "new",
+    title: "Chiama un agente dalla chat",
+    summary: "Premi il telefono nella chat e parli con l'agente dal vivo, nella stessa conversazione.",
+    body: [
+      "Nella chat con un agente ora c'è il pulsante **chiamata**: lo premi e ci parli dal vivo. Quello che dici diventa un messaggio della conversazione e l'agente ti risponde **a voce**, mentre scrive. Testo e voce restano nella **stessa chat**: puoi scrivere, chiamare e tornare a scrivere.",
+      "",
+      "- L'agente lavora come sempre, con i suoi **strumenti**, la sua memoria e il suo vault.",
+      "- Se parli mentre risponde, **si ferma** e ascolta.",
+      "- La barra della chiamata mostra cosa sta facendo, quello che stai dicendo e **quanto ha impiegato** a rispondere.",
+      "",
+      "Si attiva per ogni agente da **Agente → Tools → Voice calls**: la voce ElevenLabs, la lingua, quanto silenzio chiude il tuo turno e, se vuoi, un **modello più veloce** solo per le risposte a voce. Serve la chiave ElevenLabs nel vault dell'agente: resta sul server, il browser riceve solo token usa e getta. Lo trovi anche dalle API, da MCP e dalla chat di Polpo.",
+    ].join("\n"),
+    highlight: true,
+  },
+  {
     id: "2026-12-16-endpoint-turn-timings",
     date: "2026-12-16",
     kind: "improved",

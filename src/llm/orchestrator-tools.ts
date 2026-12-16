@@ -69,7 +69,7 @@ import { getAppRegistryRuntime } from "../server/app-runtime-manager.js";
 import { DATA_ORCHESTRATOR_TOOLS, executeDataTool } from "../tools/data-tools.js";
 import { ARTIFACT_TOOLS, executeArtifactTool, workspaceFileReader } from "../tools/artifact-tools.js";
 import { getArtifactStore } from "../server/artifact-runtime.js";
-import { engineSelectionProblemFor } from "../server/engine-host.js";
+import { endpointEngineProblemFor, engineSelectionProblemFor } from "../server/engine-host.js";
 import { BRAIN_ORCHESTRATOR_TOOLS, executeCompanyBrainTool } from "../tools/company-brain-tools.js";
 import { STORAGE_ORCHESTRATOR_TOOLS, executeStorageTool } from "../tools/storage-tools.js";
 import { CONNECTOR_TOOLS, executeConnectorTool } from "../tools/connector-tools.js";
@@ -948,6 +948,14 @@ const agentVoiceParam = Type.Optional(Type.Object({
   name: Type.Optional(Type.String({ description: "A provider's own voice: OpenAI (onyx, nova, alloy…), ElevenLabs (a voice id), Edge (it-IT-DiegoNeural…)" })),
   provider: Type.Optional(Type.Union([Type.Literal("openai"), Type.Literal("elevenlabs"), Type.Literal("edge")], { description: "The text-to-speech service to use first when its key is set" })),
 }, { description: "Its voice when it speaks (voice replies). Omit to keep current." }));
+const agentVoiceCallParam = Type.Optional(Type.Union([Type.Object({
+  enabled: Type.Boolean({ description: "The call button in the chat: talk with the agent live (ElevenLabs in the browser, turns run here)" }),
+  voiceId: Type.Optional(Type.String({ description: "ElevenLabs voice id (default: its ElevenLabs voice, else ElevenLabs' default)" })),
+  language: Type.Optional(Type.String({ description: "ISO 639-1 language (default it)" })),
+  ttsModel: Type.Optional(Type.String({ description: "ElevenLabs speech model (default eleven_flash_v2_5)" })),
+  silenceSecs: Type.Optional(Type.Number({ minimum: 0.3, maximum: 3, description: "Seconds of silence that end what the user says (default 0.6)" })),
+  engine: Type.Optional(Type.Unknown({ description: "The engine of spoken turns over the agent's: a profile id or { profile?, gateway?, model?, params? }, e.g. { model: \"openai-codex:gpt-6-luna\", params: { effort: \"minimal\" } }; must run on Polpo's engine" })),
+}), Type.Null()], { description: "Realtime voice calls from the chat (needs an ElevenLabs key in its vault, service elevenlabs, or ELEVENLABS_API_KEY); null turns them off. Omit to keep current." }));
 const agentImageModelParam = Type.Optional(Type.String({
   description: "Its image model, 'gateway:provider/model' (e.g. 'codex-cli:gpt-image': the ChatGPT subscription); '' for Settings → Media. Omit to keep current.",
 }));
@@ -1184,6 +1192,7 @@ const addAgentTool: Tool = {
     learning: agentLearningParam,
     voiceReplies: agentVoiceRepliesParam,
     voice: agentVoiceParam,
+    voiceCall: agentVoiceCallParam,
     imageModel: agentImageModelParam,
     drive: agentDriveParam,
   }),
@@ -1275,6 +1284,7 @@ const updateAgentTool: Tool = {
     learning: agentLearningParam,
     voiceReplies: agentVoiceRepliesParam,
     voice: agentVoiceParam,
+    voiceCall: agentVoiceCallParam,
     imageModel: agentImageModelParam,
     drive: agentDriveParam,
     publish: Type.Optional(Type.Boolean({ description: "Agents are versioned: false keeps the change in the draft (publish later: agent_publish); true publishes a new version. Default: the instance setting (normally publish and deploy)" })),
@@ -4835,6 +4845,14 @@ async function engineProfileProblemOf(polpo: Orchestrator, selection: unknown): 
   return problem ? `Error: engineProfile: ${problem}. engines_list shows the profiles.` : null;
 }
 
+/** Why a voice call's engine cannot run the agent's spoken turns, as an answer; null when it can (or has none). */
+async function voiceCallEngineProblemOf(polpo: Orchestrator, args: Record<string, unknown>): Promise<string | null> {
+  const engine = (args.voiceCall as { engine?: unknown } | null | undefined)?.engine;
+  if (engine === undefined || engine === null) return null;
+  const problem = await endpointEngineProblemFor(polpo, String(args.name ?? args.agent ?? ""), engine as never, "turn");
+  return problem ? `Error: voiceCall.engine: ${problem}. engines_list shows the profiles.` : null;
+}
+
 /** An engine the settings refuse (harness not enabled, no computer that can run it) as an answer the model can act on. */
 function engineError(err: unknown): string | null {
   if (!(err instanceof Error) || err.name !== "HarnessConfigError") return null;
@@ -4872,6 +4890,7 @@ async function execAddAgent(polpo: Orchestrator, args: Record<string, unknown>):
     learning: args.learning as AgentConfig["learning"] | undefined,
     voiceReplies: args.voiceReplies as AgentConfig["voiceReplies"] | undefined,
     ...(args.voice ? { voice: args.voice as AgentConfig["voice"] } : {}),
+    ...(args.voiceCall ? { voiceCall: args.voiceCall as AgentConfig["voiceCall"] } : {}),
     ...(typeof args.imageModel === "string" && args.imageModel.trim() ? { imageModel: args.imageModel.trim() } : {}),
     drive: args.drive as AgentConfig["drive"] | undefined,
   };
@@ -4879,6 +4898,8 @@ async function execAddAgent(polpo: Orchestrator, args: Record<string, unknown>):
   if ("error" in platform) return platform.error;
   const profileProblem = await engineProfileProblemOf(polpo, args.engineProfile);
   if (profileProblem) return profileProblem;
+  const voiceEngineProblem = await voiceCallEngineProblemOf(polpo, args);
+  if (voiceEngineProblem) return voiceEngineProblem;
   // Strip undefined values so addAgent only receives explicitly set fields
   const cleaned = Object.fromEntries(Object.entries({ ...config, ...platform.fields }).filter(([, v]) => v !== undefined));
   try {
@@ -4950,6 +4971,7 @@ async function execUpdateAgent(polpo: Orchestrator, args: Record<string, unknown
     if (bad) return `Error: ${bad}`;
     updates.voice = args.voice as AgentConfig["voice"];
   }
+  if (args.voiceCall !== undefined) updates.voiceCall = (args.voiceCall ?? undefined) as AgentConfig["voiceCall"];
   if (typeof args.imageModel === "string") updates.imageModel = args.imageModel.trim() || undefined;
   let sandboxNote = "";
   if (args.sandbox !== undefined) {
@@ -4972,6 +4994,8 @@ async function execUpdateAgent(polpo: Orchestrator, args: Record<string, unknown
   if ("error" in platform) return platform.error;
   const profileProblem = await engineProfileProblemOf(polpo, args.engineProfile);
   if (profileProblem) return profileProblem;
+  const voiceEngineProblem = await voiceCallEngineProblemOf(polpo, args);
+  if (voiceEngineProblem) return voiceEngineProblem;
   Object.assign(updates, platform.fields);
 
   // versioned: the draft, then (flags or the instance setting) publish and deploy

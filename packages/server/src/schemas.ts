@@ -812,6 +812,15 @@ export const AgentVoiceSchema = z.object({
   model: z.string().regex(/^[A-Za-z0-9._-]{2,64}$/).optional(),
 }).strict();
 
+export const AgentVoiceCallSchema = z.object({
+  enabled: z.boolean(),
+  voiceId: z.string().regex(/^[A-Za-z0-9_-]{2,64}$/).optional(),
+  language: z.string().regex(/^[a-z]{2,3}$/).optional(),
+  ttsModel: z.string().regex(/^[A-Za-z0-9._-]{2,64}$/).optional(),
+  silenceSecs: z.number().min(0.3).max(3).optional(),
+  engine: EngineSelectionSchema.optional(),
+}).strict();
+
 export const AddAgentSchema = z.object({
   name: z.string().min(1).refine((n) => !n.trim().startsWith("$"), { message: 'Agent names starting with "$" are reserved' }),
   role: z.string().optional(),
@@ -857,6 +866,8 @@ export const AddAgentSchema = z.object({
   notifyRateLimit: z.number().int().min(1).max(60).optional(),
   voiceReplies: z.enum(["off", "voice", "always"]).optional(),
   voice: AgentVoiceSchema.optional(),
+  /** Realtime voice calls from the chat. */
+  voiceCall: AgentVoiceCallSchema.optional(),
   imageModel: z.string().max(200).optional(),
   learning: z.object({
     enabled: z.boolean().optional(),
@@ -897,6 +908,8 @@ export const UpdateAgentSchema = z.object({
   voiceReplies: z.enum(["off", "voice", "always"]).optional(),
   /** Its voice when it speaks: male / female or a provider's voice name; null clears it. */
   voice: AgentVoiceSchema.nullable().optional(),
+  /** Realtime voice calls from the chat (enabled, voiceId, language, ttsModel, silenceSecs, engine); null clears it (off). */
+  voiceCall: AgentVoiceCallSchema.nullable().optional(),
   /** Its image model ("gateway:provider/model", e.g. "codex-cli:gpt-image"); null or "" clears it (Settings → Media). */
   imageModel: z.string().max(200).nullable().optional(),
   /** Learning from its conversations (memory, own skills); off by default. */

@@ -7,7 +7,7 @@ import type {
   ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
-import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, TelegramChats, TelegramEvent, TelegramManageAction, TelegramSendRequest, TelegramSendResult } from "./types.js";
+import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, VoiceCallSession, TelegramChats, TelegramEvent, TelegramManageAction, TelegramSendRequest, TelegramSendResult } from "./types.js";
 import { PolpoApiError } from "./errors.js";
 import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
 import type {
@@ -382,6 +382,8 @@ export class ChatCompletionStream implements AsyncIterable<ChatCompletionChunk> 
     if (this.req.sessionId) {
       headers["x-session-id"] = this.req.sessionId;
     }
+    // a spoken turn may follow an interrupted one: wait briefly for it to let go of the chat
+    if (this.req.voice) headers["x-polpo-lease-wait"] = "8000";
     const { sessionId: _, ...body } = this.req;
     const res = await this.fetchFn(this.url, {
       method: "POST",
@@ -2294,6 +2296,20 @@ export class PolpoClient {
   /** A short sample in a voice (base64 audio). */
   previewVoice(req: { provider: SpeechProvider; voice: string; agent?: string; text?: string; language?: string; model?: string }): Promise<SpeechVoicePreview> {
     return this.post("/voices/preview", req);
+  }
+
+  /**
+   * Start a voice call with an agent from the chat: single-use ElevenLabs tokens (15 minutes) for
+   * Scribe realtime and the TTS WebSocket, and the call's settings. Then send each spoken turn with
+   * chatCompletionsStream({ agent, voice: true, … }). Its voiceCall must be enabled.
+   */
+  startVoiceCall(agent: string): Promise<VoiceCallSession> {
+    return this.post(`/voice-calls/${encodeURIComponent(agent)}/session`);
+  }
+
+  /** One more single-use TTS token for a running voice call (each spoken reply opens its own TTS WebSocket). */
+  voiceCallTtsToken(agent: string): Promise<{ ttsToken: string }> {
+    return this.post(`/voice-calls/${encodeURIComponent(agent)}/tts-token`);
   }
 
   /** The Telegram bots and the groups, topics and people they can write to. */

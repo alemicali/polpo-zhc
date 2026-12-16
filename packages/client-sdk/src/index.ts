@@ -428,6 +428,8 @@ export type {
   SpeechProvider,
   SpeechVoice,
   SpeechVoices,
+  AgentVoiceCall,
+  VoiceCallSession,
   SpeechVoicePreview,
   TelegramMediaKind,
   TelegramFileRef,

@@ -122,6 +122,7 @@ import { roomRoutes } from "./routes/rooms.js";
 import { learningRoutes } from "./routes/learning.js";
 import { checkRoutes, telegramRoutes } from "./routes/checks.js";
 import { voicesRoutes } from "./routes/voices.js";
+import { voiceCallRoutes } from "./routes/voice-calls.js";
 import { driveRoutes } from "./routes/drive.js";
 import { syncRoutes } from "./routes/sync.js";
 import { browserDashboardRoutes } from "./routes/browser-dashboard.js";
@@ -590,10 +591,13 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     getAgents: () => o.getAgents(),
     // "writer@draft" (the Tests tab's smoke run): the draft over the live agent's runtime fields
     // a suite case's variant (agent suites): its per-run overrides on top (nothing is saved)
-    resolveAgent: async (name: string, ref?: string, opts?: { engine?: Record<string, unknown> }) => {
+    resolveAgent: async (name: string, ref?: string, opts?: { engine?: Record<string, unknown>; voice?: boolean }) => {
       // an agent endpoint's own engine (TURN_ENGINE_HEADER): the cascade level over the agent's
       let endpointEngine: import("@polpo-ai/core").EngineSelection | undefined;
       try { endpointEngine = opts?.engine ? parseEngineSelection(opts.engine, "engine") : undefined; } catch { endpointEngine = undefined; }
+      // a spoken turn of a voice call from the chat: the call's engine (same level), set on the server
+      const voiceEngine = (agent: any): import("@polpo-ai/core").EngineSelection | undefined =>
+        opts?.voice && !endpointEngine && agent?.voiceCall?.enabled && agent.voiceCall.engine ? agent.voiceCall.engine : undefined;
       // a suite role played by a model + engine block: its ephemeral agent (this turn only)
       const roleAgent = currentSuiteCase()?.roleAgent;
       if (roleAgent && name === roleAgent.name && !ref) return { agent: roleAgent };
@@ -602,7 +606,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const withOverrides = async <T extends { agent: any } | undefined>(r: T): Promise<T> => {
         if (!r) return r;
         const agent = overrides ? applySuiteOverrides(r.agent, overrides) : r.agent;
-        return { ...r, agent: await materializeAgentEngine(o, agent, endpointEngine ? { endpoint: endpointEngine } : {}) };
+        const engine = endpointEngine ?? voiceEngine(agent);
+        return { ...r, agent: await materializeAgentEngine(o, agent, engine ? { endpoint: engine } : {}) };
       };
       if (ref !== "draft") return withOverrides(await o.getAgentVersioning().resolve(name, ref));
       const live = (await o.getAgents()).find((a) => a.name === name);
@@ -2024,6 +2029,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     computerIds: () => (o.getConfig()?.settings?.computers ?? []).map((c) => c.id),
     notificationChannelIds: () => Object.keys(o.getConfig()?.settings?.notifications?.channels ?? {}),
     engineSelectionProblem: async (selection) => engineSelectionProblemFor(o, selection),
+    voiceEngineProblem: async (agent, selection) => endpointEngineProblemFor(o, agent, selection as import("@polpo-ai/core").EngineSelection, "turn"),
     fs: new NodeFileSystem(),
     versions: {
       versioning: () => o.getAgentVersioning(),
@@ -2579,6 +2585,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       if (!(await o.getAgents()).some((a) => a.name === agent)) return undefined;
       const { loadAgentVaultEntries, resolveAgentVault } = await import("../vault/index.js");
       return resolveAgentVault(await loadAgentVaultEntries(o.getVaultStore(), agent));
+    },
+  })));
+
+  authed.route("/voice-calls", voiceCallRoutes(() => ({
+    agent: async (name: string) => (await o.getAgents()).find((a) => a.name === name),
+    apiKey: async (agent: string) => {
+      const { loadAgentVaultEntries, resolveAgentVault } = await import("../vault/index.js");
+      const key = resolveAgentVault(await loadAgentVaultEntries(o.getVaultStore(), agent)).getKey("elevenlabs", "key");
+      return key || process.env.ELEVENLABS_API_KEY || undefined;
     },
   })));
 

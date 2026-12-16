@@ -64,6 +64,7 @@ export const AGENT_FIELD_CLASSIFICATION: Record<keyof Required<AgentConfig>, Age
   // behaviour settings
   voiceReplies: "versioned",
   voice: "versioned",
+  voiceCall: "versioned",
   imageModel: "versioned",
   learning: "versioned",
   drive: "versioned",

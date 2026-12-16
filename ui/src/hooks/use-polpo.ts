@@ -1199,7 +1199,7 @@ export function useChat() {
 
   // Core streaming function (shared between send and answerQuestions)
   const streamCompletion = useCallback(
-    async (assistantId: string, options: { sessionKey: string; requestSessionId?: string; agent?: string | null; userMessageId?: string; onAccepted?: () => void }) => {
+    async (assistantId: string, options: { sessionKey: string; requestSessionId?: string; agent?: string | null; userMessageId?: string; onAccepted?: () => void; voice?: boolean }) => {
       let streamSessionKey = options.sessionKey;
       const requestHistory = conversationBySessionRef.current.get(streamSessionKey) ?? [];
       const requestContent = [...requestHistory].reverse().find(m => m.role === "user")?.content;
@@ -1207,6 +1207,8 @@ export function useChat() {
         messages: conversationBySessionRef.current.get(streamSessionKey) ?? [],
         sessionId: options.requestSessionId,
         ...(options.agent ? { agent: options.agent } : {}),
+        // a spoken turn of a voice call: plain short speech, the call's engine (server side)
+        ...(options.voice && options.agent ? { voice: true } : {}),
       });
       streamsBySessionRef.current.set(streamSessionKey, stream);
       setSessionStreaming(streamSessionKey, true);
@@ -1771,7 +1773,7 @@ export function useChat() {
   const appendUserAndStream = useCallback(async (
     userContent: string,
     conversationContent: ChatCompletionMessage["content"] = userContent,
-    opts?: { forceNew?: boolean; onAccepted?: () => void },
+    opts?: { forceNew?: boolean; onAccepted?: () => void; voice?: boolean },
   ) => {
     const sessionKey = activeSessionKeyRef.current;
     const requestSessionId = opts?.forceNew || isLocalNewSessionKey(sessionKey)
@@ -1797,7 +1799,7 @@ export function useChat() {
     appendConversation(sessionKey, { role: "user", content: conversationContent });
 
     try {
-      await streamCompletion(assistantId, { sessionKey, requestSessionId, agent, userMessageId: userMsg.attachments?.length ? userMsg.id : undefined, onAccepted: opts?.onAccepted });
+      await streamCompletion(assistantId, { sessionKey, requestSessionId, agent, userMessageId: userMsg.attachments?.length ? userMsg.id : undefined, onAccepted: opts?.onAccepted, ...(opts?.voice ? { voice: true } : {}) });
     } catch (e) {
       if ((e as { status?: number }).status === 409 && !isLocalNewSessionKey(sessionKey)) {
         // Another response is running in this chat (started by the server or another device).
@@ -1910,7 +1912,7 @@ export function useChat() {
   }, [sessions]);
 
   const send = useCallback(
-    async (message: string, images?: { url: string; mimeType: string; filename?: string }[], context?: string, options?: { onAccepted?: () => void }) => {
+    async (message: string, images?: { url: string; mimeType: string; filename?: string }[], context?: string, options?: { onAccepted?: () => void; voice?: boolean }) => {
       // `/compact [focus]` is a command, not a message
       const compactCommand = !images?.length && /^\/compact(?:\s+([\s\S]*))?$/i.exec(message.trim());
       if (compactCommand) {
@@ -1938,7 +1940,7 @@ export function useChat() {
 
       const forceNew = wantsNewSessionRef.current;
       wantsNewSessionRef.current = false;
-      await appendUserAndStream(message, content, { forceNew, onAccepted: options?.onAccepted });
+      await appendUserAndStream(message, content, { forceNew, onAccepted: options?.onAccepted, ...(options?.voice ? { voice: true } : {}) });
     },
     [appendUserAndStream, clearSessionPending, compactContext]
   );

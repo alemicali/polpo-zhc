@@ -129,7 +129,8 @@ export interface ChatStateValue {
 
 /** Stable action callbacks — never change identity (wrapped in useCallback upstream) */
 export interface ChatActionsValue {
-  send: (message: string, images?: { url: string; mimeType: string }[], context?: string, options?: { onAccepted?: () => void }) => Promise<void>;
+  /** options.voice: a spoken turn of a voice call (agent chats only). */
+  send: (message: string, images?: { url: string; mimeType: string }[], context?: string, options?: { onAccepted?: () => void; voice?: boolean }) => Promise<void>;
   stop: () => void;
   answerQuestions: (answers: AskUserAnswer[]) => Promise<void>;
   respondToMission: (action: MissionPreviewAction, feedback?: string) => Promise<{ missionId?: string; error?: string }>;
