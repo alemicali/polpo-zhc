@@ -134,7 +134,7 @@ describe("agent endpoint tools over MCP", () => {
     expect(text(unsafe)).toMatch(/not available to an app's users: run_command/);
 
     const listed = await work.call("polpo_endpoints_list");
-    expect(text(listed)).toMatch(new RegExp(`Support \\[${e.id}\\] · agent helper · turn mode · POST .* · no active key`));
+    expect(text(listed)).toMatch(new RegExp(`Support \\[${e.id}\\] · agent helper · turn mode · runs · POST .* · no active key`));
     expect(listed.structuredContent.endpoints).toHaveLength(1);
 
     // the key: its secret in this answer only

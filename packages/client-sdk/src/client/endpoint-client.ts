@@ -5,7 +5,7 @@
  */
 import { watchLive, apiErrorOf, type LiveState, type LiveConnectionStatus, type LiveWatch } from "./live.js";
 import type {
-  EndpointMessage, EndpointRun, EndpointRunFilters, EndpointRunPage, EndpointRunRequest, EndpointRunSummary, EndpointSession, EndpointUserToken,
+  EndpointMessage, EndpointRun, EndpointRunFilters, EndpointRunPage, EndpointRunRequest, EndpointRunSummary, EndpointSession, EndpointUserToken, EndpointVoiceSession,
 } from "./endpoint-types.js";
 
 export interface AgentEndpointClientConfig {
@@ -108,6 +108,21 @@ export class AgentEndpointClient {
   /** A user token for a browser (server keys only). */
   mintToken(o: { user: string; session?: string; ttlSeconds?: number }): Promise<EndpointUserToken> {
     return this.call("POST", "/tokens", o);
+  }
+
+  /**
+   * Start a voice call (the endpoint's voice protocol): with a server key, for `user`; with a
+   * user token, for its user. Open it with the ElevenLabs client SDK:
+   * `Conversation.startSession({ conversationToken, connectionType: "webrtc", dynamicVariables })`
+   * (or `{ signedUrl, dynamicVariables }` for WebSocket). The credentials expire in minutes.
+   */
+  startVoiceSession(o: { user?: string; session?: string } = {}): Promise<EndpointVoiceSession> {
+    return this.call("POST", "/voice/session", o);
+  }
+
+  /** The endpoint's OpenAI-compatible base URL (protocol openai): give it to any OpenAI client with this token as API key. */
+  get openAiBaseUrl(): string {
+    return `${this.url}/v1`;
   }
 
   /** Erase a user: conversations, memory, runs, files (server keys only). */

@@ -448,6 +448,16 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       },
       emit: (kind, payload) => orchestrator.emit(kind === "changed" ? "endpoint:changed" : "endpoint:run", payload as never),
       log: (level, message) => orchestrator.emit("log", { level, message }),
+      // the voice protocol: the agent's ElevenLabs key (vault, service elevenlabs), else the instance's
+      elevenLabsKey: async (agent) => {
+        const store = orchestrator?.getVaultStore?.();
+        if (store) {
+          const { loadAgentVaultEntries, resolveAgentVault } = await import("../vault/index.js");
+          const key = resolveAgentVault(await loadAgentVaultEntries(store, agent)).getKey("elevenlabs", "key");
+          if (key) return key;
+        }
+        return process.env.ELEVENLABS_API_KEY || undefined;
+      },
     });
   };
   const endpointRouteDeps = {

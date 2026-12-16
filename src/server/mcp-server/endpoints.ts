@@ -41,7 +41,7 @@ const runsUrl = (e: AgentEndpointView) => `${e.url}/runs`;
 export const endpointLine = (e: AgentEndpointView) => {
   const s = e.stats;
   const n = activeKeys(e);
-  return `- ${e.name} [${e.id}]${e.enabled ? "" : " (disabled)"} · agent ${e.agent}${e.agentVersion ? `@${e.agentVersion}` : ""} · ${e.mode} mode · POST ${runsUrl(e)}`
+  return `- ${e.name} [${e.id}]${e.enabled ? "" : " (disabled)"} · agent ${e.agent}${e.agentVersion ? `@${e.agentVersion}` : ""} · ${e.mode} mode · ${(e.protocols ?? ["runs"]).join(" + ")} · POST ${runsUrl(e)}`
     + ` · ${n ? `${n} active key${n > 1 ? "s" : ""}` : "no active key"} · ${s.runs} runs (${s.active} active), ${s.users} users · ${usd(s.todayUsd)} today, ${usd(s.monthUsd)} this month`
     + `${s.lastRunAt ? ` · last run ${at(s.lastRunAt)}` : ""}`;
 };
@@ -66,6 +66,11 @@ const endpointDetail = (e: AgentEndpointView) => [
   e.mode === "turn"
     ? `turn mode: answers in the request within ${e.limits.syncTimeoutSeconds}s (else 202 and a run to watch), at most ${e.limits.maxSteps} tool steps; tools: ${e.tools.length ? e.tools.join(", ") : "none"}`
     : `task mode: a task on a fresh ${e.task?.provider ?? "daytona"} machine per run${e.task?.effort ? `, effort ${e.task.effort}` : ""}, at most ${e.task?.timeoutMinutes ?? "?"} min; connectors: ${e.connectors?.length ? e.connectors.join(", ") : "none"}`,
+  `protocols: ${(e.protocols ?? ["runs"]).map((p) => `${p}${e.urls?.[p] ? ` ${e.urls[p]}` : ""}`).join(" · ")}`,
+  (e.protocols ?? []).includes("openai") ? `openai: POST ${e.urls?.openai}/chat/completions (OpenAI Chat Completions, stream or not; the last user message is the turn; user = the body's user, conversation = metadata.session or header x-polpo-session; any OpenAI client: ElevenLabs custom LLM, Vapi, LiveKit, SDKs)` : "",
+  e.voice && (e.protocols ?? []).includes("voice")
+    ? `voice: ElevenLabs agent ${e.voice.agentId ?? "(not created)"}${e.voice.syncError ? ` (sync error: ${e.voice.syncError})` : ""} · language ${e.voice.language} · voice ${e.voice.voiceId ?? "ElevenLabs default"} · first message ${e.voice.firstMessage ? `"${short(e.voice.firstMessage, 120)}"` : "none (it waits)"} · tool filler ${e.voice.toolFiller ? `"${e.voice.toolFiller}"` : "none"} · calls up to ${Math.round(e.voice.maxDurationSeconds / 60)} min. An app starts a call with POST ${e.urls?.voice} { user, session } (server key or user token) and opens it with the returned signedUrl or conversationToken plus dynamicVariables (ElevenLabs client SDK); try it with polpo_endpoint_voice_session`
+    : "",
   e.instructions ? `instructions: ${short(e.instructions, 600)}` : "no extra instructions",
   e.inputSchema ? `input schema: ${short(JSON.stringify(e.inputSchema), 400)}` : "",
   e.outputSchema ? `output schema (the run's output is that JSON): ${short(JSON.stringify(e.outputSchema), 400)}` : "",
@@ -102,12 +107,23 @@ const definitionShape = {
   }).nullable().optional().describe("Task mode options; null: the defaults"),
   limits: limitsInput.optional().describe("Only the limits given change"),
   allowed_origins: z.array(z.string()).max(20).optional().describe("Browser origins allowed to call with a user token, e.g. https://app.example.com ([]: none, server to server only)"),
+  protocols: z.array(z.enum(["runs", "openai", "voice"])).min(1).optional().describe("How it can be called, one or more (default [runs]): runs = POST {url}/runs with reactive watch (every mode); openai = OpenAI Chat Completions at {url}/v1 (turn mode; any OpenAI client, ElevenLabs custom LLM, Vapi, LiveKit); voice = a realtime voice call through ElevenLabs Agents answered by this agent (turn mode, needs openai; Polpo creates and keeps the ElevenLabs agent; the ElevenLabs key: the agent's vault, service elevenlabs, field key, or ELEVENLABS_API_KEY)"),
+  voice: z.object({
+    voice_id: z.string().nullable().optional().describe("ElevenLabs voice id (polpo_voices_list provider elevenlabs); null: ElevenLabs' default"),
+    language: z.string().optional().describe("ISO 639-1 of speech and voice (default it)"),
+    first_message: z.string().max(500).nullable().optional().describe("Said when the call starts; null: it waits for the user"),
+    tts_model: z.string().nullable().optional().describe("ElevenLabs TTS model id; null: the default"),
+    tool_filler: z.string().max(200).nullable().optional().describe("Said at once when the agent uses a tool before answering, e.g. \"Un attimo, controllo.\"; null: none"),
+    max_duration_seconds: z.number().int().min(30).max(7200).optional().describe("Longest call (default 900)"),
+  }).nullable().optional().describe("The voice protocol's settings (only the ones given change)"),
 };
 type Def = {
   description?: string | null; enabled?: boolean; agent_version?: string | null; mode?: "turn" | "task"; instructions?: string | null;
   input_schema?: Record<string, unknown> | null; output_schema?: Record<string, unknown> | null; tools?: string[]; connectors?: string[] | null;
   task?: { provider?: "daytona" | "e2b"; effort?: "low" | "medium" | "high" | "xhigh"; timeout_minutes?: number } | null;
   limits?: z.infer<typeof limitsInput>; allowed_origins?: string[];
+  protocols?: Array<"runs" | "openai" | "voice">;
+  voice?: { voice_id?: string | null; language?: string; first_message?: string | null; tts_model?: string | null; tool_filler?: string | null; max_duration_seconds?: number } | null;
 };
 const LIMIT_KEYS: Array<[keyof z.infer<typeof limitsInput>, string]> = [
   ["sync_timeout_seconds", "syncTimeoutSeconds"], ["max_steps", "maxSteps"], ["rate_limit_per_minute", "rateLimitPerMinute"],
@@ -125,6 +141,12 @@ const definitionBody = (d: Def): Record<string, unknown> => ({
   } } : {}),
   ...(d.limits ? { limits: Object.fromEntries(LIMIT_KEYS.filter(([k]) => d.limits![k] !== undefined).map(([k, rest]) => [rest, d.limits![k]])) } : {}),
   ...(d.allowed_origins ? { allowedOrigins: d.allowed_origins } : {}),
+  ...(d.protocols ? { protocols: d.protocols } : {}),
+  ...(d.voice !== undefined ? { voice: d.voice === null ? null : {
+    ...(d.voice.voice_id !== undefined ? { voiceId: d.voice.voice_id } : {}), ...(d.voice.language ? { language: d.voice.language } : {}),
+    ...(d.voice.first_message !== undefined ? { firstMessage: d.voice.first_message } : {}), ...(d.voice.tts_model !== undefined ? { ttsModel: d.voice.tts_model } : {}),
+    ...(d.voice.tool_filler !== undefined ? { toolFiller: d.voice.tool_filler } : {}), ...(d.voice.max_duration_seconds ? { maxDurationSeconds: d.voice.max_duration_seconds } : {}),
+  } } : {}),
 });
 
 const idParam = z.string().min(1).describe("The endpoint's id (polpo_endpoints_list)");
@@ -392,6 +414,28 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
       run.error ? `error: ${run.error}` : "",
       ended ? "" : `Still ${run.status}: follow it with polpo_endpoint_run_get run_id ${run.id}.`,
     ].filter(Boolean).join("\n"), { run: run as unknown as Record<string, unknown> });
+  });
+
+  tool("endpoints", "polpo_endpoint_voice_session", {
+    title: "Start a test voice call",
+    description: "The voice protocol from here: credentials to open a realtime voice call with the endpoint's agent (ElevenLabs Agents does speech and voice, the agent answers), as a test user whose turns are test runs. "
+      + "Returns the ElevenLabs agent id, a WebSocket signed URL and a WebRTC conversation token (both short-lived) and the dynamic variables to start the conversation with (the ElevenLabs client SDK: startSession({ signedUrl | conversationToken, dynamicVariables })). "
+      + "They open a call: give them only to the person who will talk. The endpoint needs the voice protocol (polpo_endpoint_update protocols).",
+    inputSchema: {
+      id: idParam,
+      user: z.string().optional().describe("The test user (default dashboard): the call sees only this user's memory and conversation"),
+      session: z.string().optional().describe("The user's conversation (default: default)"),
+    },
+    outputSchema: { session: looseObject },
+    annotations: { ...WRITE, openWorldHint: true },
+  }, async ({ id, user, session }) => {
+    const r = await apiSend(deps, "POST", `/endpoints/${enc(id)}/voice/session`, { ...(user ? { user } : {}), ...(session ? { session } : {}) });
+    if (!r.ok) return notFound(r, "Starting the voice call", id);
+    const v = r.data as { agentId: string; signedUrl: string; conversationToken: string; user: string; session: string; expiresAt: string; dynamicVariables: Record<string, string> };
+    return ok([
+      `Voice call ready for user ${v.user}, conversation ${v.session} (ElevenLabs agent ${v.agentId}; the user token lasts until ${at(v.expiresAt)}).`,
+      "Open it with the ElevenLabs client SDK: startSession({ signedUrl, dynamicVariables }) for WebSocket, or { conversationToken, dynamicVariables } for WebRTC. The signed URL and token expire in a few minutes.",
+    ].join("\n"), { session: v as unknown as Record<string, unknown> });
   });
 
   // ── Users ──

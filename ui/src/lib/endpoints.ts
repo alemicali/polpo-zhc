@@ -2,7 +2,7 @@
  * Agent endpoints in the dashboard: run status tones, the curl examples, which tools are safe for
  * a user, and the form ⇄ AgentEndpointInput conversion the create dialog and Settings share.
  */
-import type { AgentEndpoint, AgentEndpointInput, EndpointLimits, EndpointMode, EndpointRunStatus, EndpointTaskOptions } from "@polpo-ai/react";
+import type { AgentEndpoint, AgentEndpointInput, EndpointLimits, EndpointMode, EndpointProtocol, EndpointRunStatus, EndpointTaskOptions } from "@polpo-ai/react";
 
 export type EndpointTab = "overview" | "settings" | "keys" | "runs" | "test" | "users";
 export const ENDPOINT_TABS: EndpointTab[] = ["overview", "settings", "keys", "runs", "test", "users"];
@@ -91,6 +91,32 @@ export function curlRunExample(e: Pick<AgentEndpoint, "url" | "mode" | "inputSch
 }
 
 /** A curl that mints a short-lived user token for a browser (server keys only). */
+export const PROTOCOLS: Array<{ id: EndpointProtocol; label: string; hint: string }> = [
+  { id: "runs", label: "Runs API", hint: "POST /runs with a key or user token; follow a run live (text, steps, output). Every mode." },
+  { id: "openai", label: "OpenAI compatible", hint: "Chat Completions at /v1 (stream or not): any OpenAI client, ElevenLabs custom LLM, Vapi, LiveKit. Turn mode." },
+  { id: "voice", label: "Voice (ElevenLabs)", hint: "A realtime voice call answered by this agent: Polpo creates and keeps an ElevenLabs agent whose brain is this endpoint. Needs OpenAI compatible." },
+];
+
+/** An OpenAI Chat Completions call to the endpoint. */
+export function curlOpenAiExample(e: Pick<AgentEndpoint, "url">): string {
+  return [
+    `curl ${sq(`${e.url}/v1/chat/completions`)}`,
+    "  -H 'Authorization: Bearer <pak_ key>'",
+    "  -H 'content-type: application/json'",
+    `  -d ${sq(JSON.stringify({ model: "polpo", user: "user-123", metadata: { session: "chat-1" }, stream: true, messages: [{ role: "user", content: "Hello!" }] }))}`,
+  ].join(" \\\n");
+}
+
+/** Start a voice call for one user: the app's backend hands the result to the ElevenLabs client SDK. */
+export function curlVoiceExample(e: Pick<AgentEndpoint, "url">): string {
+  return [
+    `curl -X POST ${sq(`${e.url}/voice/session`)}`,
+    "  -H 'Authorization: Bearer <pak_ key>'",
+    "  -H 'content-type: application/json'",
+    `  -d ${sq(JSON.stringify({ user: "user-123", session: "call-1" }))}`,
+  ].join(" \\\n");
+}
+
 export function curlTokenExample(e: Pick<AgentEndpoint, "url">): string {
   return [
     `curl -X POST ${sq(`${e.url}/tokens`)}`,
@@ -141,6 +167,8 @@ export interface EndpointFormState {
   timeoutMinutes: string;
   limits: Partial<Record<keyof EndpointLimits, string>>;
   allowedOrigins: string;
+  protocols: EndpointProtocol[];
+  voice: { voiceId: string; language: string; firstMessage: string; ttsModel: string; toolFiller: string; maxDurationMinutes: string };
 }
 
 const pretty = (v: unknown) => (v === undefined ? "" : JSON.stringify(v, null, 2));
@@ -165,6 +193,12 @@ export function formOf(e?: AgentEndpoint): EndpointFormState {
     timeoutMinutes: e?.task?.timeoutMinutes ? String(e.task.timeoutMinutes) : "",
     limits: Object.fromEntries(LIMIT_FIELDS.map((f) => [f.key, e?.limits?.[f.key] !== undefined ? String(e.limits[f.key]) : ""])),
     allowedOrigins: (e?.allowedOrigins ?? []).join("\n"),
+    protocols: e?.protocols ?? ["runs"],
+    voice: {
+      voiceId: e?.voice?.voiceId ?? "", language: e?.voice?.language ?? "it", firstMessage: e?.voice?.firstMessage ?? "",
+      ttsModel: e?.voice?.ttsModel ?? "", toolFiller: e?.voice?.toolFiller ?? "",
+      maxDurationMinutes: e?.voice?.maxDurationSeconds ? String(Math.round(e.voice.maxDurationSeconds / 60)) : "15",
+    },
   };
 }
 
@@ -206,6 +240,16 @@ export function inputOf(f: EndpointFormState): { input: AgentEndpointInput & { n
   if (task && minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1)) errors.push("Time limit: a whole number of minutes from 1");
   // only the tools of the chosen mode (a switch of mode drops the others)
   const tools = [...new Set([...f.tools, ...extra])].filter((t) => isUserSafeTool(t, f.mode));
+  const protocols = PROTOCOLS.map((p) => p.id).filter((p) => f.protocols.includes(p));
+  if (!protocols.length) errors.push("Protocols: pick at least one");
+  if (task && protocols.some((p) => p !== "runs")) errors.push("Protocols: OpenAI compatible and Voice need turn mode");
+  const voiceOn = protocols.includes("voice");
+  if (voiceOn && !protocols.includes("openai")) errors.push("Protocols: Voice needs OpenAI compatible (ElevenLabs calls the endpoint as an OpenAI model)");
+  if (voiceOn && outputSchema) errors.push("Voice: an output schema makes the agent answer JSON, which would be spoken: remove it");
+  const voiceMinutes = Number(f.voice.maxDurationMinutes || "15");
+  if (voiceOn && (!Number.isInteger(voiceMinutes) || voiceMinutes < 1 || voiceMinutes > 120)) errors.push("Voice: longest call, 1–120 minutes");
+  if (voiceOn && !/^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(f.voice.language.trim())) errors.push("Voice: language, an ISO 639-1 code (it, en…)");
+  const opt = (v: string) => (v.trim() ? v.trim() : null);
   const input: AgentEndpointInput & { name: string; agent: string } = {
     name: f.name.trim(),
     description: f.description.trim() ? f.description.trim() : null,
@@ -220,6 +264,11 @@ export function inputOf(f: EndpointFormState): { input: AgentEndpointInput & { n
     outputSchema,
     limits,
     allowedOrigins: origins,
+    protocols,
+    ...(voiceOn ? { voice: {
+      voiceId: opt(f.voice.voiceId), language: f.voice.language.trim(), firstMessage: opt(f.voice.firstMessage),
+      ttsModel: opt(f.voice.ttsModel), toolFiller: opt(f.voice.toolFiller), maxDurationSeconds: voiceMinutes * 60,
+    } } : {}),
   };
   return { input, errors };
 }

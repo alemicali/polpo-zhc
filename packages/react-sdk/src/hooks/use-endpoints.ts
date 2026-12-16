@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { useEvents } from "./use-events.js";
 import type {
-  AgentEndpoint, AgentEndpointInput, EndpointKeyView, EndpointRun, EndpointRunFilters, EndpointRunPage, EndpointRunRequest, EndpointRunSummary,
+  AgentEndpoint, AgentEndpointInput, EndpointKeyView, EndpointRun, EndpointRunFilters, EndpointRunPage, EndpointRunRequest, EndpointRunSummary, EndpointVoiceSession,
   EndpointSession, EndpointUserSummary,
 } from "@polpo-ai/sdk";
 
@@ -87,6 +87,8 @@ export interface UseEndpointReturn {
   revokeTokens: () => Promise<void>;
   /** A run from the dashboard (no key, marked test). */
   test: (req: EndpointRunRequest) => Promise<EndpointRun>;
+  /** A test voice call (voice protocol): credentials for the ElevenLabs client SDK. */
+  startVoiceSession: (o?: { user?: string; session?: string }) => Promise<EndpointVoiceSession>;
   cancelRun: (runId: string) => Promise<EndpointRun>;
   /** Erase a user of an app (key): conversations, memory, runs, files. */
   eraseUser: (user: string, keyId: string) => Promise<{ runs: number; sessions: number }>;
@@ -130,9 +132,10 @@ export function useEndpoint(id: string | undefined): UseEndpointReturn {
   const updateKey = useCallback(async (keyId: string, o: { name?: string; dailyUsd?: number | null; monthlyUsd?: number | null }) => after(client.updateEndpointKey(need(), keyId, o)), [client, need, after]);
   const revokeTokens = useCallback(async () => { await after(client.revokeEndpointTokens(need())); }, [client, need, after]);
   const test = useCallback(async (req: EndpointRunRequest) => after(client.testEndpoint(need(), req)), [client, need, after]);
+  const startVoiceSession = useCallback(async (o: { user?: string; session?: string } = {}) => client.startEndpointVoiceSession(need(), o), [client, need]);
   const cancelRun = useCallback(async (runId: string) => after(client.cancelEndpointRun(need(), runId)), [client, need, after]);
   const eraseUser = useCallback(async (user: string, keyId: string) => after(client.eraseEndpointUser(need(), user, keyId)), [client, need, after]);
-  return { endpoint, isLoading, error, refetch, update, remove, createKey, rotateKey, revokeKey, updateKey, revokeTokens, test, cancelRun, eraseUser };
+  return { endpoint, isLoading, error, refetch, update, remove, createKey, rotateKey, revokeKey, updateKey, revokeTokens, test, startVoiceSession, cancelRun, eraseUser };
 }
 
 export interface UseEndpointRunsReturn {

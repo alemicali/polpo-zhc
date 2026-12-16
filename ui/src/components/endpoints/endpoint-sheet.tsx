@@ -2,10 +2,10 @@
  * An agent endpoint's sheet: Overview (URL, curl examples, on/off, stats, delete), Settings (the
  * definition: endpoint-form.tsx), Keys (one per app: create → the secret shown once, rotate with
  * an overlap, budgets, revoke; revoke every user token), Runs (by status, a run live), Test (a run
- * from the dashboard) and Users (per app, with erasure).
+ * from the dashboard, and a voice call when the voice protocol is on) and Users (per app, with erasure).
  */
-import { useMemo, useState } from "react";
-import { Ban, KeyRound, Loader2, Pencil, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Ban, KeyRound, Loader2, Mic, Pencil, PhoneOff, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useEndpoint, useEndpointRuns, useEndpointUsers } from "@polpo-ai/react";
 import type { AgentEndpoint, AgentEndpointInput, EndpointKeyView, EndpointRunStatus, EndpointRun } from "@polpo-ai/react";
@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { CopyBox } from "@/components/triggers/trigger-sheet";
 import { parseJson } from "@/lib/triggers";
-import { type EndpointTab, RUN_STATUSES, RUN_STATUS_LABEL, ago, curlRunExample, curlTokenExample, formOf, inputOf, usd, when } from "@/lib/endpoints";
+import { type EndpointTab, RUN_STATUSES, RUN_STATUS_LABEL, ago, curlOpenAiExample, curlRunExample, curlTokenExample, curlVoiceExample, formOf, inputOf, usd, when } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 import { EndpointForm, Field } from "./endpoint-form";
 import { RunStatusBadge, RunView } from "./run-view";
@@ -48,6 +48,7 @@ function Section({ title, description, children, actions }: { title: string; des
 
 function OverviewTab({ e, save, onDelete }: { e: AgentEndpoint; save: Save; onDelete: () => void }) {
   const local = e.url.startsWith("/");
+  const protocols = e.protocols ?? ["runs"];
   return (
     <div className="space-y-5">
       <Section title="URL" description="Callers POST to <url>/runs with a key (Authorization: Bearer pak_…), or from a browser with a user token their backend mints.">
@@ -55,14 +56,31 @@ function OverviewTab({ e, save, onDelete }: { e: AgentEndpoint; save: Save; onDe
         {local
           ? <p className="text-xs text-warning">POLPO_PUBLIC_URL is not set: callers need the instance's public address in front of this path.</p>
           : <p className="text-caption text-muted-foreground">Behind Tailscale Funnel the path <code>/&lt;instance&gt;/a/</code> must be published (see docs/agent-endpoints.md).</p>}
-        <p className="text-xs font-medium">Start a run (server key)</p>
-        <CopyBox text={curlRunExample(e)} label="curl" multiline />
+        {protocols.includes("runs") && (<>
+          <p className="text-xs font-medium">Start a run (server key)</p>
+          <CopyBox text={curlRunExample(e)} label="curl" multiline />
+          <p className="text-caption text-muted-foreground">
+            In a React app: <code>useRun({"{ url: runUrl, token }"})</code> from <code>@polpo-ai/react</code> follows a run live (text, steps, output); <code>useRuns</code> a conversation's runs.
+          </p>
+        </>)}
         <p className="text-xs font-medium">A user token for a browser</p>
         <CopyBox text={curlTokenExample(e)} label="token-curl" multiline />
-        <p className="text-caption text-muted-foreground">
-          In a React app: <code>useRun({"{ url: runUrl, token }"})</code> from <code>@polpo-ai/react</code> follows a run live (text, steps, output); <code>useRuns</code> a conversation's runs.
-        </p>
       </Section>
+      {protocols.includes("openai") && (
+        <Section title="OpenAI compatible" description="Any OpenAI client: base URL below, the key as API key, the user in `user`, the conversation in metadata.session (or header x-polpo-session). Only the last user message is the turn: the conversation lives in Polpo.">
+          <CopyBox text={e.urls?.openai ?? `${e.url}/v1`} label="openai-url" />
+          <CopyBox text={curlOpenAiExample(e)} label="openai-curl" multiline />
+        </Section>
+      )}
+      {protocols.includes("voice") && (
+        <Section title="Voice" description="A realtime call through ElevenLabs Agents, answered by this agent. The app's backend starts a call for a user; the browser or phone opens it with the ElevenLabs client SDK (startSession with signedUrl or conversationToken, plus dynamicVariables).">
+          {e.voice?.syncError
+            ? <p className="text-xs text-destructive" data-testid="voice-sync-error">ElevenLabs: {e.voice.syncError}</p>
+            : <p className="text-caption text-muted-foreground">ElevenLabs agent <code>{e.voice?.agentId ?? "—"}</code>{e.voice?.syncedAt ? `, in step since ${when(e.voice.syncedAt)}` : ""}. Language {e.voice?.language}{e.voice?.voiceId ? `, voice ${e.voice.voiceId}` : ""}.</p>}
+          <CopyBox text={curlVoiceExample(e)} label="voice-curl" multiline />
+          <p className="text-caption text-muted-foreground">Try it in Test.</p>
+        </Section>
+      )}
       {e.mode === "task" && (
         <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground" data-testid="task-mode-notice">
           Task mode: each run is a task for that user alone, on a fresh {e.task?.provider === "e2b" ? "E2B" : "Daytona"} machine made for it — their memory only, no vault, only the endpoint's tools. A run answers 202: watch it (live view or GET the run).
@@ -326,7 +344,59 @@ function TestTab({ e }: { e: AgentEndpoint }) {
         }}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />} Run</Button>
       </Section>
       {last && <Section title="Result"><RunView key={last.id} endpointId={e.id} runId={last.id} /></Section>}
+      {(e.protocols ?? []).includes("voice") && <VoiceTest e={e} user={user} session={session} />}
     </div>
+  );
+}
+
+type VoiceCall = { endSession: () => Promise<void>; setMicMuted: (m: boolean) => void };
+
+/** A test voice call from the dashboard: the ElevenLabs client SDK (loaded only here), the turns are test runs. */
+function VoiceTest({ e, user, session }: { e: AgentEndpoint; user: string; session: string }) {
+  const { startVoiceSession } = useEndpoint(e.id);
+  const call = useRef<VoiceCall | null>(null);
+  const [status, setStatus] = useState<"idle" | "connecting" | "connected">("idle");
+  const [mode, setMode] = useState<"listening" | "speaking">("listening");
+  const [lines, setLines] = useState<Array<{ role: "user" | "agent"; text: string }>>([]);
+  useEffect(() => () => { void call.current?.endSession(); }, []);
+  const stop = () => { void call.current?.endSession(); call.current = null; setStatus("idle"); };
+  const start = async () => {
+    setStatus("connecting");
+    setLines([]);
+    try {
+      await navigator.mediaDevices.getUserMedia({ audio: true });
+      const creds = await startVoiceSession({ ...(user.trim() ? { user: user.trim() } : {}), ...(session.trim() ? { session: session.trim() } : {}) });
+      const { Conversation } = await import("@elevenlabs/client");
+      call.current = await Conversation.startSession({
+        conversationToken: creds.conversationToken,
+        connectionType: "webrtc",
+        dynamicVariables: creds.dynamicVariables,
+        onConnect: () => setStatus("connected"),
+        onDisconnect: () => { call.current = null; setStatus("idle"); },
+        onError: (message: string) => toast.error(`Voice: ${message}`),
+        onModeChange: ({ mode: m }: { mode: "listening" | "speaking" }) => setMode(m),
+        onMessage: ({ message, source }: { message: string; source: "user" | "ai" }) => setLines((l) => [...l.slice(-30), { role: source === "ai" ? "agent" : "user", text: message }]),
+      }) as unknown as VoiceCall;
+    } catch (err) {
+      toast.error((err as Error).message);
+      setStatus("idle");
+    }
+  };
+  return (
+    <Section title="Voice call" description="A live call with the agent through ElevenLabs, as the user and session above. Its turns are test runs (under Runs).">
+      {e.voice?.syncError && <p className="text-xs text-destructive">ElevenLabs: {e.voice.syncError}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {status === "idle"
+          ? <Button size="sm" onClick={() => void start()} disabled={!e.voice?.agentId} data-testid="voice-start"><Mic className="h-3.5 w-3.5" /> Start call</Button>
+          : <Button size="sm" variant="outline" onClick={stop} data-testid="voice-stop">{status === "connecting" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PhoneOff className="h-3.5 w-3.5" />} End call</Button>}
+        {status === "connected" && <Badge variant="outline" className={cn("font-normal", mode === "speaking" ? "border-info/30 bg-info/10 text-info" : "")}>{mode === "speaking" ? "Speaking" : "Listening"}</Badge>}
+      </div>
+      {lines.length > 0 && (
+        <div className="space-y-1 rounded-md border p-2 text-xs" data-testid="voice-transcript">
+          {lines.map((l, i) => <p key={i}><span className="font-medium">{l.role === "agent" ? e.name : "You"}:</span> {l.text}</p>)}
+        </div>
+      )}
+    </Section>
   );
 }
 

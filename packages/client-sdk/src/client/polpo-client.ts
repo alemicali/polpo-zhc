@@ -11,7 +11,7 @@ import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, TelegramChats, T
 import { PolpoApiError } from "./errors.js";
 import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
 import type {
-  AgentEndpoint, AgentEndpointInput, EndpointKeyView, EndpointRun, EndpointRunFilters, EndpointRunPage, EndpointRunRequest, EndpointSession, EndpointUserSummary,
+  AgentEndpoint, AgentEndpointInput, EndpointKeyView, EndpointRun, EndpointRunFilters, EndpointRunPage, EndpointRunRequest, EndpointSession, EndpointUserSummary, EndpointVoiceSession,
 } from "./endpoint-types.js";
 import type {
   CloneMigrationResult, EngineConfigChange, EngineProfile, EngineResolution, EngineSelection, EnginesView, GatewayBudgetStatus, GatewayView, ModelGateway,
@@ -2065,6 +2065,11 @@ export class PolpoClient {
   /** A run from the dashboard (no key, marked test): a turn is awaited up to the sync timeout. */
   testEndpoint(id: string, req: EndpointRunRequest): Promise<EndpointRun> {
     return this.post(`/endpoints/${encodeURIComponent(id)}/test`, req);
+  }
+
+  /** A test voice call from the dashboard: ElevenLabs credentials to open it (its turns are test runs). */
+  startEndpointVoiceSession(id: string, o: { user?: string; session?: string } = {}): Promise<EndpointVoiceSession> {
+    return this.post(`/endpoints/${encodeURIComponent(id)}/voice/session`, o);
   }
 
   getEndpointUsers(id: string, o: { keyId?: string } = {}): Promise<EndpointUserSummary[]> {
