@@ -115,6 +115,8 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { useChatState, useChatActions, useChatInputDisabled } from "@/hooks/chat-context";
+import { ChatComputerPanel } from "@/components/computer-panel/chat-computer-panel";
+import { ChatComputerPanelToggle } from "@/components/computer-panel/computer-panel-toggle";
 import { setChatPageSessionsOpen, useChatPageSessionsOpen } from "@/hooks/chat-context";
 import { budgetText } from "@/lib/mission-preview";
 import { WhatsAppPreviewCard, EmailPreviewCard } from "@/components/send-preview-card";
@@ -2231,6 +2233,7 @@ function ChatToolbar({
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-1">
+          <ChatComputerPanelToggle className="h-7 w-7 rounded-md" />
           {messages.length > 0 && (
             <span className="hidden rounded-pill bg-muted/70 px-2 py-0.5 text-micro font-medium leading-4 text-muted-foreground min-[430px]:inline-flex">
               {messages.length}
@@ -3968,6 +3971,9 @@ export function ChatPage({ compact, embedded }: { compact?: boolean; embedded?: 
               </>
             )}
           </div>
+          {/* Computer and browser: the screen the agent uses and its browser steps (a sheet when
+              the chat is a narrow column: compact sidebar, chat-first panel) */}
+          {!activeRoomId && <ChatComputerPanel compact={compact || embedded} />}
         </>
       )}
       <NewGroupDialog

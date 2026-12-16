@@ -99,6 +99,10 @@ import { TaskQueueBanner } from "@/components/tasks/task-queue";
 import { TaskExternalBanner } from "@/components/tasks/task-external-claim";
 import { TaskCancelledBanner } from "@/components/tasks/task-cancelled";
 import { TaskChatView } from "@/components/tasks/task-chat-view";
+import { ComputerSidePanel } from "@/components/computer-panel/computer-side-panel";
+import { ComputerPanelToggle } from "@/components/computer-panel/computer-panel-toggle";
+import { activityFromRunEntries, lastNamedComputer, NOT_A_REMOTE_COMPUTER } from "@/lib/computer-activity";
+import { useComputerPanel } from "@/lib/computer-panel-store";
 import { SegmentedControl, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { groupActivityRuns, type ActivityRunGroup } from "@/lib/task-transcript";
 import { defaultTaskTab, parseExecutionView, parseTaskTab, readExecutionView, writeExecutionView, type TaskDetailTab, type TaskExecutionView } from "@/lib/task-execution-view";
@@ -912,6 +916,13 @@ export function TaskDetailPage() {
   const [openedOn, setOpenedOn] = useState<{ taskId: string; tab: TaskDetailTab } | null>(null);
   if (task && openedOn?.taskId !== task.id) setOpenedOn({ taskId: task.id, tab: defaultTaskTab(task.status) });
 
+  // The run's activity (Execution and the computer and browser panel): live while it runs
+  const taskActive = task?.status === "in_progress" || task?.status === "assigned";
+  const activity = useTaskActivity(taskId ?? null, { pollIntervalMs: taskActive ? 1000 : 0 });
+  const panelItems = useMemo(() => activityFromRunEntries(activity.entries, taskActive), [activity.entries, taskActive]);
+  const panelLive = panelItems.some((i) => i.state === "running");
+  const panel = useComputerPanel(taskId ? `task:${taskId}` : null, { count: panelItems.length, live: panelLive }, !activity.isLoading);
+
   // ── File preview state ──
   const { previewState, openPreview, closePreview } = useFilePreview();
   // the run card shows the computer's live status (cached state: no provider call)
@@ -971,8 +982,13 @@ export function TaskDetailPage() {
     }, { replace: true });
   };
 
+  // the computer the latest run used (a remote one: its live view), else the one its calls named
+  const runComputer = task.runs?.at(-1)?.computer;
+  const panelComputerId = runComputer && !NOT_A_REMOTE_COMPUTER.has(runComputer.id) ? runComputer.id : lastNamedComputer(panelItems) ?? runComputer?.id;
+
   return (
-    <PageFill className="gap-4">
+    <PageFill className="flex-row">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
       <KillTaskDialog target={killOpen ? { id: task.id, title: task.title, status: task.status } : null} tasks={allTasks}
         onCancel={() => setKillOpen(false)} onConfirm={(choice) => void confirmKill(choice)} />
       {/* Slim header: back, title, status, the actions. Everything else is in Details. */}
@@ -990,6 +1006,7 @@ export function TaskDetailPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+          <ComputerPanelToggle open={panel.open} count={panelItems.length} live={panelLive} onToggle={panel.toggle} />
           {task.status === "draft" && (
             <Button variant="outline" size="sm" disabled={!!actionPending} onClick={() => handleAction(queueTask, "Queued")}>
               {actionPending === "Queued" ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Zap className="h-3.5 w-3.5 mr-1.5" />} Queue
@@ -2310,7 +2327,7 @@ export function TaskDetailPage() {
 
         {/* Execution tab — the run as a log or as a chat, and where to steer / continue it */}
         <TabsContent value="execution" className="mt-4 flex-1 min-h-0 overflow-hidden flex flex-col" data-testid="task-execution-tab">
-          <TaskExecutionTab task={task} process={process} agent={agentConfig} />
+          <TaskExecutionTab task={task} process={process} agent={agentConfig} activity={activity} />
         </TabsContent>
 
         {/* Rules tab — applied notification rules for this task */}
@@ -2329,6 +2346,17 @@ export function TaskDetailPage() {
 
       {/* File preview dialog */}
       <FilePreviewDialog preview={previewState} onClose={closePreview} />
+    </div>
+      {/* Computer and browser: the screen the run uses and its browser steps */}
+      <ComputerSidePanel
+        open={panel.open}
+        onOpenChange={panel.setOpen}
+        items={panelItems}
+        computerId={panelComputerId}
+        computerName={runComputer?.name}
+        live={panelLive}
+        className="ml-4 rounded-card border"
+      />
     </PageFill>
   );
 }
@@ -2337,7 +2365,7 @@ export function TaskDetailPage() {
  * Execution: the run as the event Log or as a Chat (the choice kept per person; ?view= wins), the
  * live activity of a running task, and the controls to steer or continue it (only here).
  */
-function TaskExecutionTab({ task, process, agent }: { task: Task; process?: AgentProcess; agent?: AgentConfig }) {
+function TaskExecutionTab({ task, process, agent, activity }: { task: Task; process?: AgentProcess; agent?: AgentConfig; activity: TaskActivity }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [savedView, setSavedView] = useState<TaskExecutionView>(readExecutionView);
   const view = parseExecutionView(searchParams.get("view")) ?? savedView;
@@ -2352,8 +2380,6 @@ function TaskExecutionTab({ task, process, agent }: { task: Task; process?: Agen
     }, { replace: true });
   };
 
-  const isActive = task.status === "in_progress" || task.status === "assigned";
-  const activity = useTaskActivity(task.id, { pollIntervalMs: isActive ? 1000 : 0 });
   const steeringAvailable = taskSteering(task, process).isAvailable;
   const taskDirections = useTaskDirections(steeringAvailable || view === "chat" ? task.id : null, {
     pollIntervalMs: steeringAvailable ? 1_000 : 0,
@@ -2385,7 +2411,7 @@ function TaskExecutionTab({ task, process, agent }: { task: Task; process?: Agen
       ) : (
         <>
           <TaskDirectionComposer task={task} process={process} taskDirections={taskDirections} />
-          <ActivityPanel activity={activity} isActive={isActive} />
+          <ActivityPanel activity={activity} isActive={task.status === "in_progress" || task.status === "assigned"} />
         </>
       )}
     </div>

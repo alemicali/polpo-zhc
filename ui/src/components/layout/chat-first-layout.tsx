@@ -90,6 +90,7 @@ import { BetaBadge } from "@/components/shared/beta-badge";
 import { isBetaPath } from "@/lib/beta";
 import { PersistentPageOutlet } from "./persistent-page-outlet";
 import { ChatTabs } from "./chat-tabs";
+import { ChatComputerPanelToggle } from "@/components/computer-panel/computer-panel-toggle";
 import { ChatRoomRouteSync } from "./chat-room-route-sync";
 import { NewChatMenu } from "@/components/groups/new-chat-menu";
 import { applyChatLinkParams, requestNewGroup, setActiveChatRoom } from "@/hooks/use-chat-room";
@@ -254,6 +255,7 @@ function ChatPanelHeader() {
         </div>
       </div>
       <div className="flex items-center gap-1">
+        <ChatComputerPanelToggle />
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
