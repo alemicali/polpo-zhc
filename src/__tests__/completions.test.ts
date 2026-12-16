@@ -1028,6 +1028,41 @@ describe("live verification fixes", () => {
     expect(call).toMatchObject({ state: "completed", result: 'Session title set to: "Weather Report".' });
   });
 
+  test("set_session_title is offered on the first turn and again only when the user asks to rename", async () => {
+    const offered: boolean[] = [];
+    const turns = (title: string) => {
+      const next = mockTurnSequence([mockToolCallResponse("set_session_title", { title }), mockTextResponse("ok")]);
+      return (_model: unknown, context: any) => {
+        if (offered.length === 0 || context?.messages?.at(-1)?.role === "user") {
+          offered.push((context?.tools ?? []).some((t: any) => t.name === "set_session_title"));
+        }
+        return next();
+      };
+    };
+    const titleOf = async (sid: string) => {
+      const sessions = (await (await app.request("/api/v1/chat/sessions")).json()).data;
+      return (Array.isArray(sessions) ? sessions : sessions.sessions).find((s: any) => s.id === sid)?.title;
+    };
+
+    setStreamImpl(turns("Weather Report"));
+    const first = await postCompletions({ messages: [{ role: "user", content: "weather report please" }], stream: false }, { "x-session-id": "new" });
+    const sid = first.headers.get("x-session-id")!;
+    expect(await titleOf(sid)).toBe("Weather Report");
+
+    // a model that retitles the chat anyway: not offered, and the title stays
+    setStreamImpl(turns("Something Else"));
+    await postCompletions({ messages: [{ role: "user", content: "and tomorrow?" }], stream: false }, { "x-session-id": sid });
+    expect(await titleOf(sid)).toBe("Weather Report");
+    const history = (await (await app.request(`/api/v1/chat/sessions/${sid}/messages`)).json()).data.messages;
+    expect(history.flatMap((m: any) => m.toolCalls ?? []).filter((t: any) => t.name === "set_session_title").at(-1))
+      .toMatchObject({ result: "Not renamed: the chat already has its title. Rename it only when the user asks." });
+
+    setStreamImpl(turns("Forecast"));
+    await postCompletions({ messages: [{ role: "user", content: "rinomina la chat in Forecast" }], stream: false }, { "x-session-id": sid });
+    expect(await titleOf(sid)).toBe("Forecast");
+    expect(offered).toEqual([true, false, true]);
+  });
+
   test("non-streaming usage is this request's provider usage, summed over its steps (not a constant estimate)", async () => {
     setStreamImpl(mockTurnSequence([mockTextResponse("one step")]));
     const one = (await parseJson(await postCompletions({ messages: [{ role: "user", content: "a" }], stream: false }))).usage;

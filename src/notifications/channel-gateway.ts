@@ -1665,7 +1665,8 @@ export class ChannelGateway {
       // Progressive tool discovery, as in the web chat: optional areas load on demand
       // (tools_search / tools_load); what earlier turns loaded or used starts loaded.
       const progressive = new ProgressiveToolSet({
-        tools: [...ALL_ORCHESTRATOR_TOOLS, ...connectorTools] as typeof ALL_ORCHESTRATOR_TOOLS,
+        // set_session_title renames web chats only: a channel conversation keeps its title
+        tools: [...ALL_ORCHESTRATOR_TOOLS.filter((tool) => tool.name !== "set_session_title"), ...connectorTools] as typeof ALL_ORCHESTRATOR_TOOLS,
         mode: progressiveModeFor(undefined, settings?.tools),
         threshold: settings?.tools?.progressiveThreshold,
         groups: POLPO_TOOL_GROUPS,

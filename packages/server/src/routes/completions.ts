@@ -304,6 +304,11 @@ const chatCompletionsRoute = createRoute({
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
+/** The user asks to rename or retitle the chat (Italian or English). */
+export function asksToRenameSession(text: string): boolean {
+  return /\b(rinomin\w*|renam\w*|retitl\w*)\b|\b(titolo|title)\b/i.test(text);
+}
+
 /** Extract plain text from a content field (string or content-part array). */
 function extractText(content: z.infer<typeof messageSchema>["content"]): string {
   if (typeof content === "string") return content;
@@ -1051,11 +1056,16 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       }
     }
 
-    // First-turn nudge: inject a system addendum telling the agent to call
-    // `set_session_title` once it's done responding. The tool is available
-    // on every turn but we only force it here — later turns rely on the
-    // tool's own description to remind the model not to re-rename unless
-    // the user explicitly asks. Applied after fullSystemPrompt is built.
+    // The title is set once, on the first turn. Later turns get `set_session_title` only when the
+    // user asks to rename the chat: offered every turn, some models (gpt-6.x) retitle the chat on
+    // every reply despite the tool description.
+    const lastUserText = (() => {
+      const last = [...body.messages].reverse().find(m => m.role === "user");
+      return last ? extractText(last.content) : "";
+    })();
+    const titleOffered = isFirstTurn || asksToRenameSession(lastUserText);
+    if (!titleOffered) effectiveTools = effectiveTools.filter((t: any) => t?.name !== "set_session_title");
+    // First-turn nudge: the agent calls `set_session_title` once it's done responding.
     // A chat without the tool (a test suite's judge or simulated user: no tools) is not asked to.
     if (isFirstTurn && effectiveTools.some((t: any) => t?.name === "set_session_title")) {
       fullSystemPrompt = `${fullSystemPrompt}\n\n## First-turn directive\nThis is the FIRST message of a brand new chat session. After completing your response (or as your final tool call), you MUST call \`set_session_title\` with a SHORT (≤50 chars), meaningful title summarising what the user is asking. Do not over-think it — one line in Title Case. On future turns do NOT call set_session_title unless the user explicitly asks for a rename.`;
@@ -1442,6 +1452,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
      * streaming and the non-streaming path. The result text goes back to the model.
      */
     const renameSessionFromTool = async (args: Record<string, unknown>): Promise<{ resultText: string; isErr: boolean; title?: string }> => {
+      // a model that remembers the tool from earlier turns: the title stays as it is
+      if (!titleOffered) return { resultText: "Not renamed: the chat already has its title. Rename it only when the user asks.", isErr: false };
       const title = (typeof args.title === "string" ? args.title : "").trim().slice(0, 80);
       if (!title) return { resultText: "Error: title must be a non-empty string.", isErr: true };
       if (!sessionId) return { resultText: "Error: no session in context — cannot rename.", isErr: true };
