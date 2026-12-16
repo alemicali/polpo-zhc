@@ -6,6 +6,7 @@ import {
   NO_PERSON, callerConnectorIdentity, connectorAccountsOf, connectorFallbackOn, connectorGrants, connectorIdentityLabel, isIdentityConnector, ORG_CONNECTOR_IDENTITY,
   type AgentConnectorTools, type ConnectorAccount, type ConnectorChangedEvent, type ConnectorConfig, type PolpoSettings, type VaultStore,
 } from "@polpo-ai/core";
+import { join } from "node:path";
 import { getConnectorManager, type ConnectorManager } from "./manager.js";
 import { currentEventOrigin } from "../core/events.js";
 import { connectorLabel } from "./view.js";
@@ -16,6 +17,8 @@ export { CONNECTOR_OAUTH_CALLBACK_PATH, CONNECTOR_CLIENT_METADATA_PATH, clientMe
 
 export interface ConnectorHost {
   getPolpoDir(): string;
+  /** The project's working directory: its `workspace/attachments` are files `$file:` may pass. */
+  getWorkDir?(): string;
   getVaultStore?(): VaultStore | undefined;
   getConfig?(): { settings?: PolpoSettings } | null | undefined;
   emit(event: "connector:changed", payload: ConnectorChangedEvent): unknown;
@@ -25,6 +28,7 @@ export interface ConnectorHost {
 export function connectorManagerFor(host: ConnectorHost): ConnectorManager {
   return getConnectorManager({
     polpoDir: host.getPolpoDir(),
+    ...(host.getWorkDir ? { attachmentsDir: join(host.getWorkDir(), "workspace", "attachments") } : {}),
     vaultStore: host.getVaultStore?.(),
     settings: () => host.getConfig?.()?.settings ?? undefined,
     emit: (event) => { host.emit("connector:changed", event); },

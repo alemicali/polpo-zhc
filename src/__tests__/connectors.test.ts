@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -417,6 +417,27 @@ describe("connection manager", () => {
     writeFileSync(secret, "not yours");
     await expect(echo.execute("2", { text: `$file:${secret}` })).rejects.toThrow(/outside/);
     rmSync(secret, { force: true });
+  });
+
+  it("lets $file: pass the files people sent in chats and channels (workspace/attachments)", async () => {
+    const { manager } = setup();
+    const workDir = mkdtempSync(join(tmpdir(), "polpo-work-"));
+    const attachmentsDir = join(workDir, "workspace", "attachments");
+    manager.configure({ ...(manager as any).options, attachmentsDir });
+    const group = join(attachmentsDir, "telegram-group-1001");
+    mkdirSync(group, { recursive: true });
+    writeFileSync(join(group, "88-1.gcode"), "G28\nG1 X10");
+    const expected = Buffer.from("G28\nG1 X10").toString("base64");
+    await add(manager, { id: "fake", name: "Fake", url: `${base}/mcp`, access: { agents: [], polpo: true } });
+    const echo = (await manager.toolsFor(undefined)).tools.find((t) => t.name === "mcp__fake__echo")!;
+    // the absolute path a channel message shows, and the workspace-relative one
+    expect((await echo.execute("1", { text: `$file:${join(group, "88-1.gcode")}` })).content[0]).toEqual({ type: "text", text: `echo: ${expected}` });
+    expect((await echo.execute("2", { text: "$file:attachments/telegram-group-1001/88-1.gcode" })).content[0]).toEqual({ type: "text", text: `echo: ${expected}` });
+    // the rest of the workspace stays out
+    writeFileSync(join(workDir, "workspace", "notes.txt"), "private");
+    await expect(echo.execute("3", { text: `$file:${join(workDir, "workspace", "notes.txt")}` })).rejects.toThrow(/outside/);
+    await expect(echo.execute("4", { text: "$file:attachments/../notes.txt" })).rejects.toThrow(/outside/);
+    rmSync(workDir, { recursive: true, force: true });
   });
 
   it("gives each agent (and Polpo) only the connectors granted to it, filtered by allowedTools", async () => {

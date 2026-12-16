@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-connector-file-attachments",
+    date: "2026-12-16",
+    kind: "fixed",
+    title: "I file ricevuti in chat arrivano ai connettori",
+    summary: "Un file mandato in un gruppo Telegram o in chat, come un G-code, ora si può passare a un connettore, per esempio quello della stampante.",
+    body: "Polpo e gli agenti possono consegnare a uno strumento di un connettore i file che le persone mandano in chat e sui canali (un G-code in un gruppo Telegram, un PDF). Il file passa direttamente dal server al connettore, senza passare dal modello. Prima si potevano passare solo i file salvati dai connettori stessi.",
+  },
+  {
     id: "2026-12-16-computer-panel",
     date: "2026-12-16",
     kind: "new",
