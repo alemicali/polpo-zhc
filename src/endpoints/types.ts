@@ -8,6 +8,7 @@
  * (answered with a run to watch). Runs are watched reactively: `GET /a/{id}/runs/{run}/watch` is
  * a snapshot followed by versioned JSON Patch operations.
  */
+import type { EngineSelection } from "@polpo-ai/core";
 
 /** How an endpoint runs its agent: one chat turn, or a task on a fresh remote machine. */
 export type EndpointMode = "turn" | "task";
@@ -165,6 +166,13 @@ export interface AgentEndpoint {
   /** A published version of it (absent: its production version at each run). */
   agentVersion?: string;
   mode: EndpointMode;
+  /**
+   * The engine its runs use, over the agent's (the "endpoint" level of the engine cascade,
+   * docs/engine-profiles.md): an engine profile and / or harness, gateway, model, params (effort…).
+   * Absent: the agent's engine. Turn mode runs on Polpo's engine, so it must resolve to it; task
+   * mode takes a profile, a model and params.effort (the task's engine override).
+   */
+  engine?: EngineSelection;
   /** How it can be called (absent: ["runs"]). */
   protocols?: EndpointProtocol[];
   /** The voice protocol's settings (present when it is or was enabled). */

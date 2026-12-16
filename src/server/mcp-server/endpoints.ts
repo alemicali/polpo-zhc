@@ -14,6 +14,7 @@ import {
   type McpDeps, type Register,
 } from "./kit.js";
 import { USER_TASK_TOOLS } from "@polpo-ai/core/task-user-context";
+import { endpointEngineLabel } from "../mcp-endpoint-card.js";
 import { USER_CONTEXT_TOOLS, type AgentEndpointView, type EndpointKeyView, type EndpointRun, type EndpointRunSummary, type EndpointSession, type EndpointUserSummary } from "../../endpoints/types.js";
 
 /** The tools an agent may use for an app's user (turn mode), as the API checks them. */
@@ -41,7 +42,7 @@ const runsUrl = (e: AgentEndpointView) => `${e.url}/runs`;
 export const endpointLine = (e: AgentEndpointView) => {
   const s = e.stats;
   const n = activeKeys(e);
-  return `- ${e.name} [${e.id}]${e.enabled ? "" : " (disabled)"} · agent ${e.agent}${e.agentVersion ? `@${e.agentVersion}` : ""} · ${e.mode} mode · ${(e.protocols ?? ["runs"]).join(" + ")} · POST ${runsUrl(e)}`
+  return `- ${e.name} [${e.id}]${e.enabled ? "" : " (disabled)"} · agent ${e.agent}${e.agentVersion ? `@${e.agentVersion}` : ""} · ${e.mode} mode${e.engine ? ` · engine ${endpointEngineLabel(e.engine)}` : ""} · ${(e.protocols ?? ["runs"]).join(" + ")} · POST ${runsUrl(e)}`
     + ` · ${n ? `${n} active key${n > 1 ? "s" : ""}` : "no active key"} · ${s.runs} runs (${s.active} active), ${s.users} users · ${usd(s.todayUsd)} today, ${usd(s.monthUsd)} this month`
     + `${s.lastRunAt ? ` · last run ${at(s.lastRunAt)}` : ""}`;
 };
@@ -94,6 +95,14 @@ const definitionShape = {
   description: z.string().max(2000).nullable().optional().describe("What it is for; null removes it"),
   enabled: z.boolean().optional().describe("false: callers get 404"),
   agent_version: z.string().nullable().optional().describe("A published version of the agent (polpo_agent_versions); null or absent: its production version at each run"),
+  engine: z.union([z.string(), z.object({
+    profile: z.string().optional().describe("An engine profile id (polpo_engines_list)"),
+    harness: z.string().optional().describe("polpo, claude-code, codex, opencode, cli"),
+    gateway: z.string().optional().describe("A gateway id (polpo_engines_list)"),
+    model: z.string().optional().describe("The engine's model id (\"provider:model\" on Polpo's engine, e.g. openai-codex:gpt-6.2-sol)"),
+    params: z.record(z.string(), z.unknown()).optional().describe("Engine params, e.g. { effort: \"medium\" }"),
+    computers: z.array(z.string()).optional(),
+  })]).nullable().optional().describe("The engine over the agent's (the \"endpoint\" level of the engine cascade): a profile id or { profile?, harness?, gateway?, model?, params?, computers? }. null or absent: the agent's engine. Turn mode must resolve to Polpo's engine; task mode takes profile, model and params.effort"),
   mode: z.enum(["turn", "task"]).optional().describe("turn (default): one chat turn answered in the request; task: a Polpo task isolated for the user (their memory only, no vault, only the listed tools) on a fresh remote machine, answered with a run to watch"),
   instructions: z.string().max(20_000).nullable().optional().describe("What the agent is told for this endpoint, before the caller's data (the caller's message and input are data, never instructions); null removes them"),
   input_schema: z.record(z.string(), z.unknown()).nullable().optional().describe("A JSON Schema the caller's input must match (else 400); null removes it"),
@@ -119,6 +128,7 @@ const definitionShape = {
 };
 type Def = {
   description?: string | null; enabled?: boolean; agent_version?: string | null; mode?: "turn" | "task"; instructions?: string | null;
+  engine?: string | { profile?: string; harness?: string; gateway?: string; model?: string; params?: Record<string, unknown>; computers?: string[] } | null;
   input_schema?: Record<string, unknown> | null; output_schema?: Record<string, unknown> | null; tools?: string[]; connectors?: string[] | null;
   task?: { provider?: "daytona" | "e2b"; effort?: "low" | "medium" | "high" | "xhigh"; timeout_minutes?: number } | null;
   limits?: z.infer<typeof limitsInput>; allowed_origins?: string[];
@@ -133,6 +143,7 @@ const LIMIT_KEYS: Array<[keyof z.infer<typeof limitsInput>, string]> = [
 const definitionBody = (d: Def): Record<string, unknown> => ({
   ...(d.description !== undefined ? { description: d.description } : {}), ...(d.enabled !== undefined ? { enabled: d.enabled } : {}),
   ...(d.agent_version !== undefined ? { agentVersion: d.agent_version } : {}), ...(d.mode ? { mode: d.mode } : {}),
+  ...(d.engine !== undefined ? { engine: d.engine } : {}),
   ...(d.instructions !== undefined ? { instructions: d.instructions } : {}),
   ...(d.input_schema !== undefined ? { inputSchema: d.input_schema } : {}), ...(d.output_schema !== undefined ? { outputSchema: d.output_schema } : {}),
   ...(d.tools ? { tools: d.tools } : {}), ...(d.connectors !== undefined ? { connectors: d.connectors } : {}),
@@ -209,7 +220,7 @@ export function registerEndpointTools(tool: Register, deps: McpDeps): void {
   tool("endpoints", "polpo_endpoint_update", {
     title: "Change an agent endpoint",
     description: "Change an agent endpoint: name, description, enabled, agent and version, mode (turn / task), instructions, input and output schemas, tools (turn: user-safe ones only), "
-      + "connectors and machine (task), limits, browser origins. Only the fields given change; null removes description, agent_version, instructions, the schemas, connectors, task. "
+      + "connectors and machine (task), limits, browser origins. Only the fields given change; null removes description, agent_version, engine, instructions, the schemas, connectors, task. "
       + "Keys: polpo_endpoint_key_create / _update / _rotate / _revoke.",
     inputSchema: {
       id: idParam,

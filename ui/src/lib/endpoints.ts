@@ -169,6 +169,64 @@ export interface EndpointFormState {
   allowedOrigins: string;
   protocols: EndpointProtocol[];
   voice: { voiceId: string; language: string; firstMessage: string; ttsModel: string; toolFiller: string; maxDurationMinutes: string };
+  /** Its engine over the agent's: off = the agent's (the default). */
+  engine: EndpointEngineForm;
+}
+
+/** The engine fields: a profile and / or harness, gateway, model, effort, other params (JSON). "" = not set. */
+export interface EndpointEngineForm {
+  own: boolean;
+  profile: string;
+  harness: string;
+  gateway: string;
+  model: string;
+  effort: string;
+  /** Other engine params, a JSON object (effort aside). */
+  params: string;
+}
+
+/** An endpoint's engine in one line ("profile x · model y · effort medium"); undefined: the agent's. */
+export function engineLabel(sel: AgentEndpoint["engine"] | undefined): string | undefined {
+  if (!sel) return undefined;
+  const params = Object.entries(sel.params ?? {}).map(([k, v]) => (k === "effort" ? `effort ${v}` : `${k} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`));
+  const parts = [sel.profile ? `profile ${sel.profile}` : "", sel.harness ?? "", sel.gateway ? `via ${sel.gateway}` : "", sel.model ?? "", ...params,
+    sel.computers?.length ? `computers ${sel.computers.join(", ")}` : ""].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
+}
+
+export function engineFormOf(sel: AgentEndpoint["engine"] | undefined): EndpointEngineForm {
+  const { effort, ...rest } = (sel?.params ?? {}) as Record<string, unknown>;
+  return {
+    own: !!sel, profile: sel?.profile ?? "", harness: sel?.harness ?? "", gateway: sel?.gateway ?? "", model: sel?.model ?? "",
+    effort: typeof effort === "string" ? effort : "", params: Object.keys(rest).length ? JSON.stringify(rest, null, 2) : "",
+  };
+}
+
+/** The engine selection of the form (null: the agent's), or what is wrong with it for this mode. */
+export function engineOf(f: EndpointEngineForm, mode: EndpointMode, errors: string[]): Exclude<AgentEndpointInput["engine"], string | undefined> {
+  if (!f.own) return null;
+  let params: Record<string, unknown> = {};
+  if (f.params.trim()) {
+    try {
+      const v = JSON.parse(f.params) as unknown;
+      if (!v || typeof v !== "object" || Array.isArray(v)) errors.push("Engine: other params, a JSON object");
+      else params = v as Record<string, unknown>;
+    } catch (err) {
+      errors.push(`Engine: other params, ${(err as Error).message}`);
+    }
+  }
+  if (f.effort) params = { ...params, effort: f.effort };
+  const sel = {
+    ...(f.profile ? { profile: f.profile } : {}), ...(f.harness ? { harness: f.harness } : {}), ...(f.gateway ? { gateway: f.gateway } : {}),
+    ...(f.model.trim() ? { model: f.model.trim() } : {}), ...(Object.keys(params).length ? { params } : {}),
+  } as NonNullable<Exclude<AgentEndpointInput["engine"], string>>;
+  if (!Object.keys(sel).length) errors.push("Engine: pick a profile, a model or an effort (or use the agent's)");
+  if (mode === "turn" && f.harness && f.harness !== "polpo") errors.push("Engine: turn mode runs on Polpo's engine (harness Polpo, or none)");
+  if (mode === "task") {
+    if (f.harness || f.gateway) errors.push("Engine: task mode takes a profile, a model and an effort");
+    if (Object.keys(params).some((k) => k !== "effort")) errors.push("Engine: task mode takes effort only among the params");
+  }
+  return sel;
 }
 
 const pretty = (v: unknown) => (v === undefined ? "" : JSON.stringify(v, null, 2));
@@ -199,6 +257,7 @@ export function formOf(e?: AgentEndpoint): EndpointFormState {
       ttsModel: e?.voice?.ttsModel ?? "", toolFiller: e?.voice?.toolFiller ?? "",
       maxDurationMinutes: e?.voice?.maxDurationSeconds ? String(Math.round(e.voice.maxDurationSeconds / 60)) : "15",
     },
+    engine: engineFormOf(e?.engine),
   };
 }
 
@@ -250,12 +309,15 @@ export function inputOf(f: EndpointFormState): { input: AgentEndpointInput & { n
   if (voiceOn && (!Number.isInteger(voiceMinutes) || voiceMinutes < 1 || voiceMinutes > 120)) errors.push("Voice: longest call, 1–120 minutes");
   if (voiceOn && !/^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(f.voice.language.trim())) errors.push("Voice: language, an ISO 639-1 code (it, en…)");
   const opt = (v: string) => (v.trim() ? v.trim() : null);
+  const engine = engineOf(f.engine, f.mode, errors);
+  if (task && f.engine.own && f.engine.effort && f.effort) errors.push("Engine effort and task effort: set one");
   const input: AgentEndpointInput & { name: string; agent: string } = {
     name: f.name.trim(),
     description: f.description.trim() ? f.description.trim() : null,
     agent: f.agent,
     agentVersion: f.agentVersion || null,
     mode: f.mode,
+    engine,
     tools,
     connectors: null,
     task: task ? { provider: f.provider, ...(f.effort ? { effort: f.effort } : {}), ...(minutes ? { timeoutMinutes: minutes } : {}) } : null,

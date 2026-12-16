@@ -83,13 +83,14 @@ instance default of that harness) and one per CLI (`cli-claude`, `cli-codex`).
 A run's engine is resolved level by level, later levels winning:
 
 ```
-instance → agent → mission → mission per-agent → task → run
+instance → agent → endpoint → mission → mission per-agent → task → run
 ```
 
 | level | where |
 |---|---|
 | instance | `settings.defaultEngineProfile` — only for agents with no engine and no model of their own |
 | agent | `agent.engineProfile` (a profile id or `{ profile?, model?, params?, … }`); without it, the agent's own engine configuration (`engine` / `model` / `reasoning`), projected |
+| endpoint | an [agent endpoint](agent-endpoints.md#engine)'s `engine` — only for the runs of that endpoint (turn mode: Polpo's engine) |
 | mission | the mission document's `engineProfile` |
 | mission per-agent | the mission document's `agentEngineProfiles[<agent>]` |
 | task | `Task.engineOverride { profile?, effort?, model? }` |

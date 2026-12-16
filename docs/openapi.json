@@ -7019,6 +7019,46 @@
             ],
             "description": "turn: one chat turn in the user's context (answered in the request, streamed); task: a Polpo task on a fresh remote machine"
           },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "profile": {
+                    "type": "string"
+                  },
+                  "harness": {
+                    "type": "string"
+                  },
+                  "gateway": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "params": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "nullable": true
+                    }
+                  },
+                  "computers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "nullable": true
+              }
+            ],
+            "description": "The engine over the agent's (the \"endpoint\" level of the engine cascade, docs/engine-profiles.md): a profile id or { profile?, harness?, gateway?, model?, params: { effort… }, computers? }. null / absent: the agent's engine. Turn mode must resolve to Polpo's engine; task mode takes profile, model and params.effort"
+          },
           "instructions": {
             "type": "string",
             "nullable": true
@@ -66181,7 +66221,7 @@
           "Agent endpoints"
         ],
         "summary": "Change an agent endpoint",
-        "description": "Only the fields given change; null clears description, agentVersion, instructions, inputSchema, outputSchema, connectors, task.",
+        "description": "Only the fields given change; null clears description, agentVersion, engine, instructions, inputSchema, outputSchema, connectors, task.",
         "parameters": [
           {
             "schema": {

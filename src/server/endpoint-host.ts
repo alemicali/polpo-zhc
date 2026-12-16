@@ -10,7 +10,7 @@
 import { parseAgentRef, type Task } from "@polpo-ai/core";
 import { computeTaskCost } from "@polpo-ai/core/task-cost";
 import {
-  TURN_MAX_STEPS_HEADER, TURN_TOOLS_HEADER, TURN_USER_CONTEXT_HEADER, internalCallHeaders, toolProgressDetail, CHAT_ORIGIN_HEADER,
+  TURN_ENGINE_HEADER, TURN_MAX_STEPS_HEADER, TURN_TOOLS_HEADER, TURN_USER_CONTEXT_HEADER, internalCallHeaders, toolProgressDetail, CHAT_ORIGIN_HEADER,
 } from "@polpo-ai/server";
 import type { Orchestrator } from "../core/orchestrator.js";
 import { connectorManagerFor } from "../mcp/runtime.js";
@@ -123,6 +123,8 @@ export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
           [TURN_MAX_STEPS_HEADER]: String(t.maxSteps),
           [TURN_TOOLS_HEADER]: encodeURIComponent(JSON.stringify(t.tools)),
           [TURN_USER_CONTEXT_HEADER]: encodeURIComponent(t.memoryScope),
+          // the endpoint's engine, over the agent's (the cascade's "endpoint" level)
+          ...(t.engine ? { [TURN_ENGINE_HEADER]: encodeURIComponent(JSON.stringify(t.engine)) } : {}),
           ...(t.origin ? { [CHAT_ORIGIN_HEADER]: encodeURIComponent(JSON.stringify(t.origin)) } : {}),
           ...internalCallHeaders(),
           ...auth(),
@@ -177,7 +179,12 @@ export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
         // a machine of its own for every run: users never share files
         sandbox: { provider: t.task.provider, computer: "ephemeral", isolation: "fresh" } as any,
         maxDuration: t.task.timeoutMinutes * 60_000,
-        ...(t.task.effort ? { engineOverride: { effort: t.task.effort } } : {}),
+        // the endpoint's engine (profile, model, effort) or the task options' effort, over the agent's
+        ...(() => {
+          const effort = (t.engine?.params?.effort as typeof t.task.effort | undefined) ?? t.task.effort;
+          const o = { ...(t.engine?.profile ? { profile: t.engine.profile } : {}), ...(t.engine?.model ? { model: t.engine.model } : {}), ...(effort ? { effort } : {}) };
+          return Object.keys(o).length ? { engineOverride: o } : {};
+        })(),
         toolScope: { connectors: t.connectors.length ? t.connectors : "none" },
         // isolated for the app's user (task-user-context.ts)
         userContext: t.userContext,

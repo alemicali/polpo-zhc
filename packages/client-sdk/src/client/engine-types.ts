@@ -7,7 +7,7 @@ export type ModelGatewayKind = "provider-api" | "bedrock" | "vertex" | "vercel-a
 export type ModelGatewaySource = "settings" | "custom-provider" | "env" | "oauth";
 export type EngineHarness = "polpo" | "claude-code" | "codex" | "opencode" | "cli";
 export type EngineEffort = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-export type EngineLevel = "instance" | "agent" | "mission" | "mission-agent" | "task" | "run";
+export type EngineLevel = "instance" | "agent" | "endpoint" | "mission" | "mission-agent" | "task" | "run";
 
 export interface EngineVaultRef { owner: string; service: string }
 export interface GatewayBudgetLevel { atPercent: number; action: "alert" | "hold-new" }

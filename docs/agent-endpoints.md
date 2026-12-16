@@ -38,6 +38,28 @@ The owner picks the mode of each endpoint:
 
 Task mode runs **isolated for the user** — see [The user context (task mode)](#the-user-context-task-mode).
 
+## Engine
+
+By default an endpoint thinks with **its agent's engine**. `engine` overrides it for this endpoint
+only, with the same selection the rest of Polpo uses (a profile id, or `{ profile?, harness?,
+gateway?, model?, params?, computers? }`): it is the **endpoint** level of the
+[engine cascade](engine-profiles.md#the-cascade), over the agent's and under a mission's, a task's
+and a run's. A level that names a profile resets what is above it; without one its fields merge over
+the agent's (e.g. the agent's engine with another model and effort).
+
+| Mode | What `engine` may set |
+|---|---|
+| `turn` | anything that resolves to Polpo's engine (harness `polpo`): profile, gateway, model, params (`effort`…) |
+| `task` | `profile`, `model`, `params.effort` (the task's engine override); not with `task.effort` too |
+
+`null` goes back to the agent's engine. The selection is checked on save (unknown or disabled
+profile, a profile not on Polpo's engine in turn mode). Example — a voice endpoint on a faster model
+than its agent's:
+
+```json
+{ "engine": { "model": "openai-codex:gpt-6.2-sol", "params": { "effort": "medium" } } }
+```
+
 ## The user context (turn mode)
 
 A turn for a user:

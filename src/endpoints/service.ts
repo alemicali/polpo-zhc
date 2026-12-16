@@ -5,8 +5,8 @@
  */
 import { isUserTaskTool, USER_TASK_TOOLS, type TaskUserContext } from "@polpo-ai/core/task-user-context";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { validateJsonSchema } from "@polpo-ai/core";
-import type { VaultStore } from "@polpo-ai/core";
+import { parseEngineSelection, validateJsonSchema } from "@polpo-ai/core";
+import type { EngineSelection, VaultStore } from "@polpo-ai/core";
 import { LiveHub, type LiveMessage } from "./live.js";
 import { ElevenLabsError, deleteAgent, startCredentials, upsertAgent, VOICE_TOKEN_VARIABLE, type FetchLike } from "./elevenlabs.js";
 import { FileEndpointStore, isEndpointId, sessionKey, summarizeRun, userDirName } from "./store.js";
@@ -57,6 +57,8 @@ export interface EndpointRunner {
   turn(o: {
     agent: string; agentVersion?: string; sessionId: string; content: string | Array<{ type: "text"; text: string } | TurnMediaPart>; system?: string;
     tools: string[]; maxSteps: number; memoryScope: string; signal: AbortSignal;
+    /** The endpoint's engine, over the agent's (absent: the agent's). */
+    engine?: EngineSelection;
     /** The messaging chat the turn answers (channel turns only). */
     origin?: { channel: string; chatId: string };
   }, onEvent: (e: TurnEvent) => void): Promise<{ text: string }>;
@@ -66,6 +68,8 @@ export interface EndpointRunner {
   startTask(o: {
     title: string; description: string; agent: string; agentVersion?: string; origin: Record<string, unknown>;
     task: EndpointTaskOptions; connectors: string[];
+    /** The endpoint's engine, as the task's engine override (profile, model, params.effort). */
+    engine?: EngineSelection;
     userContext: TaskUserContext;
   }): Promise<{ taskId: string }>;
   taskSnapshot(taskId: string): Promise<TaskSnapshot | undefined>;
@@ -96,6 +100,12 @@ export interface EndpointServiceDeps {
    */
   /** Task mode (runs isolated for the user, task-user-context.ts); false turns it off. Default: on. */
   taskMode?: boolean;
+  /**
+   * Why an endpoint's engine cannot run its agent in this mode (unknown or disabled profile, unknown
+   * gateway, an engine that cannot run, turn mode off Polpo's engine); null when it can. Absent: only
+   * the selection's shape is checked.
+   */
+  engineProblem?: (agent: string, engine: EngineSelection, mode: EndpointMode) => Promise<string | null>;
   /** The ElevenLabs API key for the voice protocol (the agent's vault, service elevenlabs, or ELEVENLABS_API_KEY). */
   elevenLabsKey?: (agent: string) => Promise<string | undefined>;
   /** HTTP for ElevenLabs (tests replace it). */
@@ -113,6 +123,8 @@ export interface EndpointInput {
   agent?: string;
   agentVersion?: string | null;
   mode?: EndpointMode;
+  /** The engine over the agent's: a profile id or { profile?, harness?, gateway?, model?, params?, computers? } (null: the agent's). */
+  engine?: EngineSelection | string | null;
   instructions?: string | null;
   inputSchema?: Record<string, unknown> | null;
   outputSchema?: Record<string, unknown> | null;
@@ -527,10 +539,34 @@ export class EndpointService {
       if (p.includes("voice") && next.outputSchema) problems.push("protocols: voice cannot have an output schema (the reply is spoken)");
       if (p.includes("voice")) next.voice ??= { provider: "elevenlabs", language: "it", maxDurationSeconds: VOICE_LIMITS.defaultMaxDurationSeconds };
     }
+    if (input.engine !== undefined) {
+      if (input.engine === null) delete next.engine;
+      else {
+        try {
+          const sel = parseEngineSelection(input.engine, "engine");
+          if (sel) next.engine = sel; else delete next.engine;
+        } catch (err) {
+          problems.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
+    // task mode carries it as the task's engine override: a profile, a model, an effort
+    if (next.engine && next.mode === "task") {
+      const extra = Object.keys(next.engine).filter((k) => !["profile", "model", "params"].includes(k))
+        .concat(Object.keys(next.engine.params ?? {}).filter((k) => k !== "effort").map((k) => `params.${k}`));
+      if (extra.length) problems.push(`engine: task mode takes profile, model and params.effort (not ${extra.join(", ")})`);
+      if (next.engine.params?.effort && !["low", "medium", "high", "xhigh"].includes(next.engine.params.effort)) problems.push("engine.params.effort: low, medium, high or xhigh in task mode");
+      if (next.engine.params?.effort && next.task?.effort) problems.push("engine.params.effort and task.effort: set one");
+    }
     // the agent (and version) must exist
     if (input.agent !== undefined || input.agentVersion !== undefined) {
       const why = await this.runner().checkAgent(next.agent, next.agentVersion);
       if (why) problems.push(`agent: ${why}`);
+    }
+    // the engine must run this agent in this mode
+    if (next.engine && !problems.length && (input.engine !== undefined || input.agent !== undefined || input.mode !== undefined) && this.deps.engineProblem) {
+      const why = await this.deps.engineProblem(next.agent, next.engine, next.mode).catch((err) => errText(err));
+      if (why) problems.push(`engine: ${why}`);
     }
     if (next.mode === "task" && !next.task) next.task = { provider: "daytona", timeoutMinutes: ENDPOINT_LIMITS.defaultTaskTimeoutMinutes };
     if (problems.length) throw new EndpointError(`Invalid endpoint: ${problems.join("; ")}`, 400, "invalid_endpoint", problems);
@@ -1226,6 +1262,7 @@ export class EndpointService {
       agent: e.agent, ...(e.agentVersion ? { agentVersion: e.agentVersion } : {}), sessionId: chatSessionId!, content,
       ...(e.instructions || req.voice ? { system: [e.instructions, req.voice ? VOICE_TURN_NOTE : undefined].filter(Boolean).join("\n\n") } : {}),
       tools: e.tools, maxSteps: e.limits.maxSteps, memoryScope, signal: a.abort.signal,
+      ...(e.engine ? { engine: e.engine } : {}),
       ...(req.origin ? { origin: req.origin } : {}),
     }, onEvent);
 
@@ -1301,6 +1338,7 @@ export class EndpointService {
       origin: { kind: "endpoint", endpointId: e.id, runId: run.id, endpointName: e.name, keyId: run.keyId, ...(run.user !== ANONYMOUS_USER ? { user: run.user } : {}), depth: 1 },
       task: e.task ?? { provider: "daytona", timeoutMinutes: ENDPOINT_LIMITS.defaultTaskTimeoutMinutes },
       connectors: taskConnectors(e),
+      ...(e.engine ? { engine: e.engine } : {}),
       // isolated for this user: their memory only, no vault, only these tools, a fresh machine
       userContext: { memoryScope: userMemoryScope(e.id, run.keyId, run.user), tools: taskTools(e), endpointId: e.id },
     });

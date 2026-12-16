@@ -178,6 +178,8 @@ export interface EngineLevelsInput {
   agent: EngineAgentInput;
   mission?: EngineMissionInput;
   task?: { engineOverride?: TaskEngineOverride };
+  /** An agent endpoint's engine (AgentEndpoint.engine): over the agent's, under a task's. */
+  endpoint?: EngineSelection;
 }
 
 export interface EngineLevels {
@@ -205,12 +207,13 @@ export function engineLevelsFor(i: EngineLevelsInput): EngineLevels {
   const levels: EngineSelectionLevel[] = [
     { level: "instance", selection: instanceSel },
     { level: "agent", selection: agentSel ?? (bare && catalog.defaultProfile ? undefined : legacyAgent) },
+    { level: "endpoint", selection: i.endpoint },
     { level: "mission", selection: missionSel },
     { level: "mission-agent", selection: missionAgentSel },
     { level: "task", selection: taskSel },
     { level: "run", selection: runSel },
   ];
-  const profileDriven = !!agentSel || !!missionSel || !!missionAgentSel || !!taskOverride?.profile || !!runSel || (bare && !!catalog.defaultProfile);
+  const profileDriven = !!agentSel || !!i.endpoint || !!missionSel || !!missionAgentSel || !!taskOverride?.profile || !!runSel || (bare && !!catalog.defaultProfile);
   return { levels, profileDriven };
 }
 
