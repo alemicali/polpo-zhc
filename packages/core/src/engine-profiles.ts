@@ -105,9 +105,9 @@ export interface EngineSelection {
   computers?: string[];
 }
 
-export type EngineLevel = "instance" | "agent" | "mission" | "mission-agent" | "task" | "run";
-/** The cascade, first to last (a later level wins). */
-export const ENGINE_LEVELS: readonly EngineLevel[] = ["instance", "agent", "mission", "mission-agent", "task", "run"];
+export type EngineLevel = "instance" | "agent" | "endpoint" | "mission" | "mission-agent" | "task" | "run";
+/** The cascade, first to last (a later level wins). "endpoint": an agent endpoint's own engine (docs/agent-endpoints.md). */
+export const ENGINE_LEVELS: readonly EngineLevel[] = ["instance", "agent", "endpoint", "mission", "mission-agent", "task", "run"];
 
 export interface EngineSelectionLevel {
   level: EngineLevel;

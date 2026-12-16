@@ -429,6 +429,10 @@ const inputSchema = z.object({
   agent: z.string(),
   agentVersion: z.string().nullable().openapi({ description: "A published version (absent: production at each run)" }),
   mode: z.enum(["turn", "task"]).openapi({ description: "turn: one chat turn in the user's context (answered in the request, streamed); task: a Polpo task on a fresh remote machine" }),
+  engine: z.union([z.string(), z.object({
+    profile: z.string().optional(), harness: z.string().optional(), gateway: z.string().optional(), model: z.string().optional(),
+    params: z.record(z.string(), z.unknown()).optional(), computers: z.array(z.string()).optional(),
+  })]).nullable().openapi({ description: "The engine over the agent's (the \"endpoint\" level of the engine cascade, docs/engine-profiles.md): a profile id or { profile?, harness?, gateway?, model?, params: { effort… }, computers? }. null / absent: the agent's engine. Turn mode must resolve to Polpo's engine; task mode takes profile, model and params.effort" }),
   instructions: z.string().nullable(),
   inputSchema: any.nullable(),
   outputSchema: any.nullable(),
@@ -495,7 +499,7 @@ export function endpointAdminRoutes(deps: EndpointRouteDeps): OpenAPIHono {
   }));
 
   app.openapi(createRoute({ method: "patch", path: "/{id}", tags: T, summary: "Change an agent endpoint",
-    description: "Only the fields given change; null clears description, agentVersion, instructions, inputSchema, outputSchema, connectors, task.",
+    description: "Only the fields given change; null clears description, agentVersion, engine, instructions, inputSchema, outputSchema, connectors, task.",
     request: { params: idParam, ...body(inputSchema) }, responses: { 200: json(okOf(endpointSchema), "Changed"), ...errors } }),
   (c) => guard(c, async () => c.json({ ok: true as const, data: await need().update(c.req.valid("param").id, c.req.valid("json") as never) as never }, 200)));
 

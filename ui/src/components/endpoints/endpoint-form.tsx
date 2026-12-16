@@ -3,11 +3,13 @@
  * version, the mode, instructions, input / output JSON Schemas, the tools a user may reach (turn
  * mode: only user-safe ones and connectors' tools), connectors and machine (task mode), limits and
  * the browser origins allowed to call with a user token, and how it can be called (runs, OpenAI
- * compatible, voice through ElevenLabs, with the voice's settings).
+ * compatible, voice through ElevenLabs, with the voice's settings), and its engine: the agent's by
+ * default, or its own over it (the "endpoint" level of the engine cascade: profile, harness,
+ * gateway, model, effort, other params).
  */
 import { useMemo } from "react";
 import { AlertTriangle } from "lucide-react";
-import { useAgents, useAgentVersions, useConnectors, connectorLabel } from "@polpo-ai/react";
+import { useAgents, useAgentVersions, useConnectors, useEngines, connectorLabel } from "@polpo-ai/react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -15,7 +17,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { parseJson } from "@/lib/triggers";
 import { LIMIT_FIELDS, MODES, PROTOCOLS, connectorTools, toolsFor, type EndpointFormState } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
+import { HARNESS_LABELS, profileSummary } from "@/lib/engines";
+import { effortsFor } from "@/lib/agent-engine-summary";
 
+const NONE = "__none__";
 const PRODUCTION = "__production__";
 const NO_EFFORT = "__agent__";
 
@@ -61,6 +66,14 @@ export function EndpointForm({ form, onChange, errors }: { form: EndpointFormSta
   const set = <K extends keyof EndpointFormState>(k: K, v: EndpointFormState[K]) => onChange({ ...form, [k]: v });
   const toggle = (list: string[], id: string, on: boolean) => (on ? [...new Set([...list, id])] : list.filter((x) => x !== id));
   const versionItems = useMemo(() => (versions?.versions ?? []).map((v) => v.version), [versions]);
+  const { engines } = useEngines();
+  const eng = form.engine;
+  const setEngine = (patch: Partial<EndpointFormState["engine"]>) => set("engine", { ...eng, ...patch });
+  const profiles = engines?.profiles ?? [];
+  const gateways = engines?.gateways ?? [];
+  const chosenProfile = profiles.find((p) => p.id === eng.profile);
+  const harnessOptions = form.mode === "turn" ? (["polpo"] as const) : [];
+  const efforts = effortsFor(eng.harness || chosenProfile?.harness || "polpo");
 
   return (
     <div className="space-y-5" data-testid="endpoint-form">
@@ -142,6 +155,78 @@ export function EndpointForm({ form, onChange, errors }: { form: EndpointFormSta
         <Field label="Instructions" hint="What the agent is told for this endpoint, before the caller's message and input.">
           <Textarea rows={4} value={form.instructions} onChange={(e) => set("instructions", e.target.value)} aria-label="Instructions" />
         </Field>
+      </FormSection>
+
+      <FormSection title="Engine" description="What the agent thinks with on this endpoint. By default the agent's own engine; set one here to override it for this endpoint only (it sits over the agent's in the engine cascade, like a mission's). Turn mode runs on Polpo's engine.">
+        <div className="space-y-3" data-testid="endpoint-engine">
+          <Field label="Engine">
+            <Select value={eng.own ? "own" : "agent"} onValueChange={(v) => setEngine({ own: v === "own" })}>
+              <SelectTrigger className="h-8" aria-label="Engine"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="agent">The agent&apos;s engine</SelectItem>
+                <SelectItem value="own">Its own (over the agent&apos;s)</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          {eng.own && (
+            <div className="space-y-3 rounded-md border p-3" data-testid="endpoint-engine-fields">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Profile" hint="Empty: keep the agent's, change only what is set below.">
+                  <Select value={eng.profile || NONE} onValueChange={(v) => setEngine({ profile: v === NONE ? "" : v })}>
+                    <SelectTrigger className="h-8" aria-label="Engine profile"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>None</SelectItem>
+                      {eng.profile && !chosenProfile && <SelectItem value={eng.profile}>{eng.profile} (unknown)</SelectItem>}
+                      {profiles.map((p) => <SelectItem key={p.id} value={p.id}>{p.label ?? p.id} · {profileSummary(p, gateways)}{p.enabled === false ? " (disabled)" : ""}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Model" hint={'The engine\'s model id: "provider:model" on Polpo\'s engine. Empty: the profile\'s or the agent\'s.'}>
+                  <Input className="h-8 font-mono text-caption" value={eng.model} onChange={(e) => setEngine({ model: e.target.value })} aria-label="Engine model" placeholder="openai-codex:gpt-6.2-sol" />
+                </Field>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="Effort" hint="Empty: as the profile or the agent.">
+                  <Select value={eng.effort || NONE} onValueChange={(v) => setEngine({ effort: v === NONE ? "" : v })}>
+                    <SelectTrigger className="h-8" aria-label="Engine effort"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>As before</SelectItem>
+                      {efforts.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                {form.mode === "turn" ? (
+                  <>
+                    <Field label="Harness" hint="Turn mode: Polpo's engine.">
+                      <Select value={eng.harness || NONE} onValueChange={(v) => setEngine({ harness: v === NONE ? "" : v })}>
+                        <SelectTrigger className="h-8" aria-label="Engine harness"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NONE}>As before</SelectItem>
+                          {harnessOptions.map((h) => <SelectItem key={h} value={h}>{HARNESS_LABELS[h]}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field label="Gateway" hint="Empty: by the model's provider.">
+                      <Select value={eng.gateway || NONE} onValueChange={(v) => setEngine({ gateway: v === NONE ? "" : v })}>
+                        <SelectTrigger className="h-8" aria-label="Engine gateway"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NONE}>As before</SelectItem>
+                          {eng.gateway && !gateways.some((g) => g.id === eng.gateway) && <SelectItem value={eng.gateway}>{eng.gateway} (unknown)</SelectItem>}
+                          {gateways.map((g) => <SelectItem key={g.id} value={g.id}>{g.label ?? g.id}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  </>
+                ) : null}
+              </div>
+              {form.mode === "turn" && (
+                <Field label="Other params" hint="Optional engine params as JSON (effort aside), e.g. { &quot;maxTurns&quot;: 20 }.">
+                  <Textarea rows={2} className="font-mono text-caption" value={eng.params} onChange={(e) => setEngine({ params: e.target.value })} aria-label="Engine params" spellCheck={false} />
+                </Field>
+              )}
+            </div>
+          )}
+        </div>
       </FormSection>
 
       <FormSection title="Contract" description="JSON Schemas: callers' input that does not match is refused (400); with an output schema the agent answers JSON that matches, in the run's output.">

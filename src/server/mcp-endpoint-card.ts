@@ -6,6 +6,16 @@
  * without MCP Apps. Never a secret: keys show their hint only.
  */
 import type { AgentEndpointView, EndpointRunSummary } from "../endpoints/types.js";
+import type { EngineSelection } from "@polpo-ai/core";
+
+/** An endpoint's engine in one line ("profile x · model y · effort medium"); undefined: the agent's. */
+export function endpointEngineLabel(sel: EngineSelection | undefined): string | undefined {
+  if (!sel) return undefined;
+  const params = Object.entries(sel.params ?? {}).map(([k, v]) => (k === "effort" ? `effort ${v}` : `${k} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`));
+  const parts = [sel.profile ? `profile ${sel.profile}` : "", sel.harness ?? "", sel.gateway ? `via ${sel.gateway}` : "", sel.model ?? "", ...params,
+    sel.computers?.length ? `computers ${sel.computers.join(", ")}` : ""].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
+}
 
 export interface EndpointCardKey { createdAt: number; seq: number }
 type Appearance = { light?: Record<string, string>; dark?: Record<string, string> };
@@ -56,6 +66,8 @@ export interface EndpointDetailCard {
     capabilities: string;
     /** The voice protocol: ElevenLabs agent, language, voice, or its sync error. */
     voice?: string;
+    /** Its engine over the agent's (absent: the agent's). */
+    engine?: string;
     inputSchema: boolean; outputSchema: boolean;
     allowedOrigins: string[];
     keys: EndpointCardKeyRow[];
@@ -99,6 +111,7 @@ export function buildEndpointDetailCard(o: { endpoint: AgentEndpointView; runs: 
     endpoint: {
       ...summary(e), ...(e.description ? { description: e.description } : {}),
       capabilities,
+      ...(endpointEngineLabel(e.engine) ? { engine: endpointEngineLabel(e.engine) } : {}),
       ...(e.voice && (e.protocols ?? []).includes("voice") ? { voice: e.voice.syncError ? `⚠ ${e.voice.syncError}` : [`ElevenLabs ${e.voice.agentId ?? "—"}`, e.voice.language, e.voice.voiceId ?? "", e.voice.firstMessage ? `“${e.voice.firstMessage.slice(0, 60)}”` : ""].filter(Boolean).join(" · ") } : {}),
       inputSchema: !!e.inputSchema, outputSchema: !!e.outputSchema, allowedOrigins: e.allowedOrigins,
       keys: e.keys.map((k) => {
@@ -131,6 +144,7 @@ export function endpointCardText(card: EndpointCard): string {
   const e = card.endpoint;
   return [
     `${e.name} [${e.id}]${e.enabled ? "" : " (disabled)"} · agent ${e.agent}${e.agentVersion ? `@${e.agentVersion}` : ""} · ${e.mode} mode`,
+    `engine: ${e.engine ?? "the agent's"}`,
     ...e.protocols.map((p) => (p === "runs" ? `POST ${e.runsUrl}` : `${p}: POST ${e.urls[p] ?? ""}${p === "openai" ? "/chat/completions" : ""}`)),
     e.voice ? `voice: ${e.voice}` : "",
     e.description ?? "",

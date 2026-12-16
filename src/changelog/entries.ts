@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-endpoint-engine",
+    date: "2026-12-16",
+    kind: "new",
+    title: "Un motore per ogni endpoint",
+    summary: "Un endpoint usa il motore del suo agente, oppure uno suo: profilo, modello, ragionamento.",
+    body: "Ogni endpoint di un agente usa di base il **motore dell'agente**. Da **Impostazioni → Motore** puoi dargliene uno suo, solo per quell'endpoint: un profilo, un modello, il livello di ragionamento, il gateway e gli altri parametri, gli stessi che usi altrove. Utile per esempio per una chiamata vocale, che vuole risposte rapide: lo stesso agente può rispondere con un modello più veloce e un ragionamento medio. In modalità turno il motore resta quello di Polpo; in modalità task puoi scegliere profilo, modello e ragionamento. Lo trovi anche dalle API, da MCP e dalla chat di Polpo.",
+  },
+  {
     id: "2026-12-16-endpoint-protocols-voice",
     date: "2026-12-16",
     kind: "new",

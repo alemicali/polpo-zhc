@@ -2,6 +2,7 @@
  * Agent endpoints (docs/agent-endpoints.md): a public API for one agent. These mirror the server's
  * src/endpoints/types.ts (views only: a key's hash never leaves the server).
  */
+import type { EngineSelection } from "./engine-types.js";
 
 /**
  * How an endpoint answers: "turn" (one chat turn in the user's context, answered in the request)
@@ -135,6 +136,11 @@ export interface AgentEndpoint {
   /** A published version (absent: the agent's production version at each run). */
   agentVersion?: string;
   mode: EndpointMode;
+  /**
+   * The engine its runs use, over the agent's (the "endpoint" level of the engine cascade): a
+   * profile and / or harness, gateway, model, params (effort…). Absent: the agent's engine.
+   */
+  engine?: Exclude<EngineSelection, string>;
   instructions?: string;
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
@@ -168,6 +174,8 @@ export interface AgentEndpointInput {
   agent?: string;
   agentVersion?: string | null;
   mode?: EndpointMode;
+  /** The engine over the agent's: a profile id or a selection (null: the agent's). Turn mode must resolve to Polpo's engine; task mode takes profile, model, params.effort. */
+  engine?: EngineSelection | null;
   instructions?: string | null;
   inputSchema?: Record<string, unknown> | null;
   outputSchema?: Record<string, unknown> | null;

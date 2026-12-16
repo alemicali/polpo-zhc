@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { CopyBox } from "@/components/triggers/trigger-sheet";
 import { parseJson } from "@/lib/triggers";
-import { type EndpointTab, RUN_STATUSES, RUN_STATUS_LABEL, ago, curlOpenAiExample, curlRunExample, curlTokenExample, curlVoiceExample, formOf, inputOf, usd, when } from "@/lib/endpoints";
+import { type EndpointTab, RUN_STATUSES, RUN_STATUS_LABEL, ago, curlOpenAiExample, curlRunExample, curlTokenExample, curlVoiceExample, engineLabel, formOf, inputOf, usd, when } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 import { EndpointForm, Field } from "./endpoint-form";
 import { RunStatusBadge, RunView } from "./run-view";
@@ -95,7 +95,7 @@ function OverviewTab({ e, save, onDelete }: { e: AgentEndpoint; save: Save; onDe
           <Badge variant="outline" className="font-normal">{usd(e.stats.todayUsd)} today</Badge>
           <Badge variant="outline" className="font-normal">{usd(e.stats.monthUsd)} this month</Badge>
         </div>
-        <p className="text-caption text-muted-foreground">Last run: {e.stats.lastRunAt ? when(e.stats.lastRunAt) : "none yet"}. Agent <code>{e.agent}</code>{e.agentVersion ? ` v${e.agentVersion}` : " (production)"}, {e.mode} mode.</p>
+        <p className="text-caption text-muted-foreground">Last run: {e.stats.lastRunAt ? when(e.stats.lastRunAt) : "none yet"}. Agent <code>{e.agent}</code>{e.agentVersion ? ` v${e.agentVersion}` : " (production)"}, {e.mode} mode. Engine: <span data-testid="endpoint-engine-line">{engineLabel(e.engine) ?? "the agent's"}</span>.</p>
       </Section>
       <Section title="Danger zone">
         <p className="text-caption text-muted-foreground">Created {when(e.createdAt)}{e.createdBy ? ` by ${e.createdBy}` : ""}.</p>

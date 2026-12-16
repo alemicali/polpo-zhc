@@ -31,10 +31,10 @@ export const GATEWAY_KINDS = Object.keys(GATEWAY_KIND_LABELS) as ModelGatewayKin
 export const ENGINE_EFFORTS: EngineEffort[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 export const TRACE_LEVEL_LABELS: Record<string, string> = {
-  instance: "instance", agent: "agent", mission: "mission", "mission-agent": "mission (agent)", task: "task", run: "run",
+  instance: "instance", agent: "agent", endpoint: "endpoint", mission: "mission", "mission-agent": "mission (agent)", task: "task", run: "run",
 };
 /** The cascade, in order (later levels win). */
-export const TRACE_LEVELS = ["instance", "agent", "mission", "mission-agent", "task", "run"] as const;
+export const TRACE_LEVELS = ["instance", "agent", "endpoint", "mission", "mission-agent", "task", "run"] as const;
 
 /** The profile id a selection names (a string, or { profile }); undefined for none or overrides only. */
 export function selectionProfileId(sel: EngineSelection | null | undefined): string | undefined {

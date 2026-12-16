@@ -537,7 +537,7 @@ export interface CompletionRouteDeps {
   channelTurnPrompt?: (origin: ConversationCheckTarget) => string | undefined;
   getAgents: () => Promise<any[]>;
   /** The agent a chat uses: production's config, or a published version ("name@1.2.0" in `agent`). */
-  resolveAgent?: (name: string, ref?: string) => Promise<{ agent: any; version?: string } | undefined>;
+  resolveAgent?: (name: string, ref?: string, opts?: { engine?: Record<string, unknown> }) => Promise<{ agent: any; version?: string } | undefined>;
   getConfig: () => any;
   getMemoryStore: () => any;
   getSessionStore: () => any;
@@ -663,6 +663,22 @@ export const TURN_TOOLS_HEADER = "x-polpo-turn-tools";
 /** The most tool-loop steps a turn may take; honoured only on internal calls (it only lowers the limit). */
 export const TURN_MAX_STEPS_HEADER = "x-polpo-turn-max-steps";
 /**
+ * The engine a turn runs on (URI-encoded JSON engine selection: an agent endpoint's own engine, over
+ * the agent's in the cascade); honoured only on internal calls, handed to resolveAgent.
+ */
+export const TURN_ENGINE_HEADER = "x-polpo-turn-engine";
+
+/** The engine selection of TURN_ENGINE_HEADER (parsed by the host), or undefined when absent or malformed. */
+export function turnEngineSelection(header: string | undefined): Record<string, unknown> | undefined {
+  if (!header) return undefined;
+  try {
+    const value = JSON.parse(decodeURIComponent(header)) as unknown;
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/**
  * A turn for a user of an app (an agent endpoint, docs/agent-endpoints.md): the URI-encoded memory
  * scope of that user. Honoured only on internal calls. The turn sees nothing of the instance: the
  * user's memory instead of the agent's, no drive, no instance notes (mailboxes, computers,
@@ -764,6 +780,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
     const chain = internal ? (c.req.header(AGENT_CHAIN_HEADER) ?? "").split(",").map((a: string) => a.trim()).filter(Boolean).slice(0, 10) : [];
     /** A turn for a user of an app: their memory scope (internal calls only). */
     const userScope = internal ? turnUserScope(c.req.header(TURN_USER_CONTEXT_HEADER)) : undefined;
+    /** The turn's own engine (an agent endpoint's; internal calls only). */
+    const turnEngine = internal ? turnEngineSelection(c.req.header(TURN_ENGINE_HEADER)) : undefined;
     /**
      * Claim the session's lease: synchronously when free (or handed over by the scheduler via
      * x-polpo-lease), otherwise wait only when the caller asked to (x-polpo-lease-wait, ms).
@@ -834,7 +852,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       let agentConfig: any;
       if (deps.resolveAgent) {
         try {
-          agentConfig = (await deps.resolveAgent(body.agent!, agentRef))?.agent;
+          agentConfig = (await deps.resolveAgent(body.agent!, agentRef, turnEngine ? { engine: turnEngine } : undefined))?.agent;
         } catch (err) {
           return c.json({ error: { message: err instanceof Error ? err.message : String(err), type: "invalid_request_error", code: "agent_version_not_found" } }, 404);
         }

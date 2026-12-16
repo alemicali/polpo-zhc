@@ -42,6 +42,7 @@ vi.mock("@polpo-ai/react", async () => {
     useAgents: () => ({ agents: [{ name: "support" }, { name: "dev" }] }),
     useAgentVersions: () => ({ data: { versions: [{ version: "3" }, { version: "2" }], state: { production: "3" } } }),
     useConnectors: () => ({ connectors: [{ id: "crm", name: "CRM" }] }),
+    useEngines: () => ({ engines: { profiles: [{ id: "fast-voice", harness: "polpo", model: "openai-codex:gpt-6.2-sol" }], gateways: [{ id: "oauth-openai-codex", label: "ChatGPT" }], defaultProfile: "polpo" } }),
     connectorLabel: (c: { name?: string; id: string }) => c.name ?? c.id,
     useEndpoints: () => {
       useVersion();
@@ -312,6 +313,23 @@ test("protocols: runs by default; OpenAI and voice need turn mode, voice needs O
   expect(input.voice).toEqual({ voiceId: null, language: "it", firstMessage: "Ciao!", ttsModel: null, toolFiller: "Un attimo.", maxDurationSeconds: 600 });
   // voice off: no voice settings sent
   expect(inputOf({ ...base, protocols: ["openai"] }).input.voice).toBeUndefined();
+});
+
+test("engine: the agent's by default; its own (profile, model, effort, params) over it, checked per mode", () => {
+  expect(formOf().engine.own).toBe(false);
+  const base = { ...formOf(), name: "x", agent: "support" };
+  expect(inputOf(base).input.engine).toBeNull();
+  const own = { ...base.engine, own: true, model: " openai-codex:gpt-6.2-sol ", effort: "medium" };
+  const { input, errors } = inputOf({ ...base, engine: own });
+  expect(errors).toEqual([]);
+  expect(input.engine).toEqual({ model: "openai-codex:gpt-6.2-sol", params: { effort: "medium" } });
+  expect(inputOf({ ...base, engine: { ...base.engine, own: true } }).errors.join("\n")).toMatch(/pick a profile/);
+  expect(inputOf({ ...base, engine: { ...own, harness: "codex" } }).errors.join("\n")).toMatch(/Polpo's engine/);
+  expect(inputOf({ ...base, engine: { ...own, params: "[1]" } }).errors.join("\n")).toMatch(/JSON object/);
+  expect(inputOf({ ...base, mode: "task", engine: { ...own, gateway: "gw" } }).errors.join("\n")).toMatch(/task mode takes/);
+  expect(inputOf({ ...base, mode: "task", effort: "low", engine: own }).errors.join("\n")).toMatch(/set one/);
+  // round trip from the stored selection
+  expect(formOf(endpoint({ engine: { profile: "fast-voice", params: { effort: "low", maxTurns: 4 } } })).engine).toMatchObject({ own: true, profile: "fast-voice", effort: "low", params: expect.stringContaining("maxTurns") });
 });
 
 test("an endpoint with OpenAI and voice: their addresses, the ElevenLabs agent, settings saved, a test call", async () => {

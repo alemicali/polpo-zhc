@@ -125,6 +125,18 @@ describe("cascade at run time", () => {
     expect(claude.agent.model).toBe("anthropic:claude-sonnet-4-5");
   });
 
+  it("an endpoint's engine: over the agent's (model and effort for this endpoint only), under a task's", () => {
+    const r = resolveRunEngine({ catalog: c, agent: writer, endpoint: { model: "openai-codex:gpt-6.2-sol", params: { effort: "medium" } } });
+    expect(r.profileDriven).toBe(true);
+    expect(r.problem).toBeUndefined();
+    expect(r.agent).toMatchObject({ name: "writer", role: "Writer", model: "openai-codex:gpt-6.2-sol", reasoning: "medium" });
+    expect(r.resolved.trace.map((t) => t.level)).toContain("endpoint");
+    // a profile named by the endpoint runs that profile; a task's choice still wins over it
+    const p = resolveRunEngine({ catalog: c, agent: nina, endpoint: { profile: "nina-sol" }, task: { engineOverride: { effort: "low" } } });
+    expect(p.agent.engine).toEqual({ harness: "codex", effort: "low" });
+    expect(p.resolved.profile).toBe("nina-sol");
+  });
+
   it("partial override on the same profile (the common case): mission profile, task effort", () => {
     const r = resolveRunEngine({ catalog: c, agent: nina, mission: { engineProfile: "nina-sol" }, task: { engineOverride: { effort: "low" } } });
     expect(r.agent.engine).toEqual({ harness: "codex", effort: "low" });

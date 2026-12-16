@@ -28,7 +28,7 @@ interface FakeOpts {
 
 function fakeRunner(o: FakeOpts = {}) {
   const replies = [...(o.replies ?? ["Hello there"])];
-  const calls: { content: string; memoryScope: string; tools: string[]; sessionId: string; system?: string }[] = [];
+  const calls: { content: string; memoryScope: string; tools: string[]; sessionId: string; system?: string; engine?: unknown }[] = [];
   const sessions = new Map<string, string>();
   const erased: string[] = [];
   const deletedSessions: string[] = [];
@@ -42,7 +42,7 @@ function fakeRunner(o: FakeOpts = {}) {
     createSession: async ({ scope }) => { const id = `s${sessions.size + 1}`; sessions.set(id, scope); return id; },
     deleteSession: async (id) => { deletedSessions.push(id); },
     turn: async (t, onEvent: (e: TurnEvent) => void) => {
-      calls.push({ content: t.content, memoryScope: t.memoryScope, tools: t.tools, sessionId: t.sessionId, ...(t.system ? { system: t.system } : {}) });
+      calls.push({ content: t.content, memoryScope: t.memoryScope, tools: t.tools, sessionId: t.sessionId, ...(t.system ? { system: t.system } : {}), ...(t.engine ? { engine: t.engine } : {}) });
       if (o.failWith) throw new Error(o.failWith);
       onEvent({ type: "turn", turnId: "turn-1" });
       onEvent({ type: "tool", id: "c1", name: "memory_get", state: "calling" });
@@ -195,6 +195,46 @@ describe("keys and user tokens", () => {
     await expect(svc.authenticate(e.id, `put_${forged}.${sig}`)).rejects.toMatchObject({ status: 401 });
     await svc.rotateSigningSecret(e.id);
     await expect(svc.authenticate(e.id, token)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe("engine", () => {
+  it("runs on the agent's engine by default, on its own when set (the cascade's endpoint level), back to the agent's on null", async () => {
+    const { e, secret } = await endpointWithKey();
+    expect(e.engine).toBeUndefined();
+    const { endpoint, caller } = await svc.authenticate(e.id, secret);
+    await settle(e.id, (await svc.startRun(endpoint, caller, { message: "hi", user: "u-1" })).run.id);
+    expect(fake.calls[0]!.engine).toBeUndefined();
+
+    const sol = await svc.update(e.id, { engine: { model: "openai-codex:gpt-6.2-sol", params: { effort: "medium" } } });
+    expect(sol.engine).toEqual({ model: "openai-codex:gpt-6.2-sol", params: { effort: "medium" } });
+    const again = await svc.authenticate(e.id, secret);
+    await settle(e.id, (await svc.startRun(again.endpoint, again.caller, { message: "hi", user: "u-1" })).run.id);
+    expect(fake.calls[1]!.engine).toEqual({ model: "openai-codex:gpt-6.2-sol", params: { effort: "medium" } });
+
+    // a profile id is a selection too
+    expect((await svc.update(e.id, { engine: "fast-voice" })).engine).toEqual({ profile: "fast-voice" });
+    expect((await svc.update(e.id, { engine: null })).engine).toBeUndefined();
+  });
+
+  it("refuses a malformed selection, task-mode fields it cannot carry, and what the host says cannot run", async () => {
+    const { e } = await endpointWithKey();
+    await expect(svc.update(e.id, { engine: { model: "x", nope: 1 } as never })).rejects.toMatchObject({ status: 400 });
+    const task = await svc.create({ name: "Reports", agent: "helper", mode: "task", engine: { profile: "sol", params: { effort: "low" } } });
+    expect(task.engine).toEqual({ profile: "sol", params: { effort: "low" } });
+    await expect(svc.update(task.id, { engine: { gateway: "bedrock-us-east-1" } })).rejects.toMatchObject({ status: 400 });
+    await expect(svc.update(task.id, { engine: { params: { effort: "high" } }, task: { effort: "low" } })).rejects.toMatchObject({ status: 400 });
+
+    const checked = new EndpointService({
+      polpoDir: () => dir, vault: () => undefined, publicBase: () => "https://polpo.example.com", runner: () => fake.runner, now: () => clock,
+      engineProblem: async (_agent, sel, mode) => (mode === "turn" && sel.harness === "codex" ? "turn mode runs on Polpo's engine" : null),
+    });
+    try {
+      await expect(checked.create({ name: "Voice", agent: "helper", engine: { harness: "codex" } as never })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("turn mode runs on Polpo's engine") });
+      expect((await checked.create({ name: "Voice", agent: "helper", engine: { model: "openai-codex:gpt-6.2-sol" } })).engine).toEqual({ model: "openai-codex:gpt-6.2-sol" });
+    } finally {
+      checked.close();
+    }
   });
 });
 
