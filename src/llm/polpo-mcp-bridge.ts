@@ -283,6 +283,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_endpoint_run_get", name: "endpoint_run_get", group: "endpoints" },
   { mcp: "polpo_endpoint_run_cancel", name: "endpoint_run_cancel", group: "endpoints" },
   { mcp: "polpo_endpoint_test", name: "endpoint_test", group: "endpoints" },
+  { mcp: "polpo_endpoint_voice_session", name: "endpoint_voice_session", group: "endpoints" },
   { mcp: "polpo_endpoint_users", name: "endpoint_users", group: "endpoints" },
   { mcp: "polpo_endpoint_user_erase", name: "endpoint_user_erase", group: "endpoints" },
   // Decisions: typed judgments with probabilities from the decision model (decide), the log, mission nodes waiting for a person
