@@ -15,9 +15,10 @@ import {
   VOICE_LIMITS, isTerminalRunStatus, protocolsOf,
   type EndpointProtocol, type EndpointVoice,
   type AgentEndpoint, type AgentEndpointView, type EndpointKey, type EndpointKeyView, type EndpointLimits, type EndpointMode,
-  type EndpointRun, type EndpointRunFile, type EndpointRunPage, type EndpointRunStatus, type EndpointRunStep, type EndpointSession,
+  type EndpointRun, type EndpointRunFile, type EndpointRunPage, type EndpointRunStatus, type EndpointRunStep, type EndpointRunTimings, type EndpointSession,
   type EndpointStats, type EndpointTaskOptions, type EndpointUserSummary,
 } from "./types.js";
+import { timingsText } from "./timings.js";
 
 export class EndpointError extends Error {
   constructor(message: string, readonly status: number, readonly code = "invalid_request", readonly details?: string[]) {
@@ -28,6 +29,8 @@ export class EndpointError extends Error {
 // ── The host: what runs the agent ──
 
 export type TurnEvent =
+  /** The turn was sent to the agent (its conversation and history ready). */
+  | { type: "sent" }
   | { type: "turn"; turnId: string }
   | { type: "text"; delta: string }
   | { type: "tool"; id: string; name: string; state: "calling" | "completed" | "error"; detail?: string };
@@ -250,6 +253,8 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}�
 interface ActiveRun {
   abort: AbortController;
   turnId?: string;
+  /** Turn mode: when each phase was reached (epoch ms), for run.timings. */
+  marks?: { received: number; voice?: boolean; started?: number; sent?: number; answering?: number; firstText?: number };
   unwatch?: () => void;
   persistTimer?: ReturnType<typeof setTimeout>;
   publishTimer?: ReturnType<typeof setTimeout>;
@@ -650,12 +655,24 @@ export class EndpointService {
    * A new turn of a spoken conversation while the previous one is still being written (the person
    * interrupted): the old one is cancelled, so the new one is not refused as "session busy".
    */
-  async interruptSession(caller: Caller, req: { user?: string; session?: string }): Promise<void> {
+  /**
+   * Stop the reply still being written in a conversation (a spoken turn that interrupts it). The
+   * new turn does not wait for the stopped one to unwind: the conversation's lock in the turn
+   * pipeline keeps the two in order. Returns how many runs were stopped.
+   */
+  async interruptSession(caller: Caller, req: { user?: string; session?: string }): Promise<number> {
     const { user, session } = this.resolveUser(caller, req);
     const busy = [...this.live.values()].filter((r) => r.endpointId === caller.endpointId && r.keyId === caller.keyId
-      && r.user === user && r.session === session && this.active.has(r.id));
-    for (const r of busy) await this.cancel(caller.endpointId, r.id).catch(() => undefined);
-    if (busy.length) await this.waitSessionIdle(caller, user, session, 5000);
+      && r.user === user && r.session === session && this.active.has(r.id) && !isTerminalRunStatus(r.status));
+    await Promise.all(busy.map((r) => this.cancel(caller.endpointId, r.id).catch(() => undefined)));
+    return busy.length;
+  }
+
+  /** Note what happened before a run started (a spoken turn's interruption), for run.timings. */
+  noteInterrupt(id: string, runId: string, ms: number, cancelled: number): void {
+    const run = this.live.get(runId);
+    if (!run || run.endpointId !== id || !cancelled) return;
+    run.timings = { ...run.timings, interruptMs: Math.round(ms), cancelled };
   }
 
   // ── Keys ──
@@ -985,7 +1002,8 @@ export class EndpointService {
     }
 
     this.checkLimits(e, caller, user);
-    const mine = [...this.live.values()].filter((r) => r.endpointId === e.id && r.keyId === caller.keyId && r.user === user);
+    // a run already stopped (a spoken turn's interruption) no longer counts while it unwinds
+    const mine = [...this.live.values()].filter((r) => r.endpointId === e.id && r.keyId === caller.keyId && r.user === user && !isTerminalRunStatus(r.status));
     if (mine.length >= e.limits.maxActiveRunsPerUser) throw new EndpointError(`This user has ${mine.length} runs going: wait for one to end`, 429, "too_many_active_runs");
     if (e.mode === "turn" && mine.some((r) => r.session === session)) throw new EndpointError("A reply is being written in this conversation: wait for it, or use another session", 409, "session_busy");
 
@@ -1199,6 +1217,18 @@ export class EndpointService {
     if (isTerminalRunStatus(run.status)) return;
     run.status = status;
     run.endedAt = iso(this.now());
+    const m = this.active.get(run.id)?.marks;
+    if (m) {
+      const span = (from?: number, to?: number) => (from !== undefined && to !== undefined && to >= from ? Math.round(to - from) : undefined);
+      const end = this.now();
+      const t = {
+        ...run.timings,
+        prepareMs: span(m.started, m.sent), setupMs: span(m.sent, m.answering), modelMs: span(m.answering, m.firstText),
+        firstTextMs: span(m.received, m.firstText), totalMs: span(m.received, end),
+      };
+      run.timings = Object.fromEntries(Object.entries(t).filter(([, v]) => v !== undefined));
+      if (m.voice) this.log("info", `${e.id}/${run.id} voice turn ${status}: ${timingsText(run.timings)}`);
+    }
     if (o.error) run.error = o.error;
     if (o.detail) (run as EndpointRun & { errorDetail?: string }).errorDetail = clip(o.detail, 2000);
     if (status === "failed" && o.detail) this.log("warn", `${e.id}/${run.id} failed: ${clip(o.detail, 300)}`);
@@ -1234,17 +1264,22 @@ export class EndpointService {
     run.chatSessionId = chatSessionId;
     run.status = "running";
     run.startedAt = iso(this.now());
+    a.marks = { received: Date.parse(run.createdAt), started: this.now(), ...(req.voice ? { voice: true } : {}) };
     this.changed(e, run, true);
     this.touchSession(e.id, run, this.now());
 
     const before = (await runner.sessionCost(chatSessionId).catch(() => undefined)) ?? 0;
     const memoryScope = userMemoryScope(e.id, run.keyId, run.user);
     const onEvent = (ev: TurnEvent) => {
-      if (ev.type === "turn") { a.turnId = ev.turnId; return; }
+      if (ev.type === "sent") { if (a.marks && !a.marks.sent) a.marks.sent = this.now(); return; }
+      if (ev.type === "turn") { a.turnId = ev.turnId; if (a.marks && !a.marks.answering) a.marks.answering = this.now(); return; }
       if (ev.type === "text") {
         if (run.text.length >= ENDPOINT_LIMITS.maxTextChars) return;
+        const first = !run.text;
+        if (first && a.marks && !a.marks.firstText) a.marks.firstText = this.now();
         run.text = (run.text + ev.delta).slice(0, ENDPOINT_LIMITS.maxTextChars);
-        this.changed(e, run);
+        // the first words go out at once (a voice starts speaking on them); the rest is batched
+        this.changed(e, run, first);
         return;
       }
       const at = iso(this.now());

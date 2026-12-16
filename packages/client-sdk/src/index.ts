@@ -18,7 +18,7 @@ export type { JsonPatchOp, LiveMessage, LiveState, SSEFrame, LiveConnectionStatu
 export { ENDPOINT_PROTOCOLS, ENDPOINT_TERMINAL_STATUSES, ENDPOINT_USER_TOOLS, ENDPOINT_TASK_TOOLS, ENDPOINT_CONNECTOR_TOOL, isEndpointUserTool, isEndpointRunEnded } from "./client/endpoint-types.js";
 export type {
   EndpointMode, EndpointProtocol, EndpointVoice, EndpointVoiceSession, EndpointRunStatus, EndpointBudget, EndpointKeyView, EndpointTaskOptions, EndpointLimits, EndpointStats, AgentEndpoint, AgentEndpointInput,
-  EndpointRunStep, EndpointRunFile, EndpointRun, EndpointRunSummary, EndpointRunPage, EndpointRunFilters, EndpointSession, EndpointUserSummary,
+  EndpointRunStep, EndpointRunFile, EndpointRun, EndpointRunTimings, EndpointRunSummary, EndpointRunPage, EndpointRunFilters, EndpointSession, EndpointUserSummary,
   EndpointRunRequest, EndpointUserToken, EndpointMessage, EndpointChangedEvent, EndpointRunEvent,
 } from "./client/endpoint-types.js";
 

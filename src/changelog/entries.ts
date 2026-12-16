@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-endpoint-turn-timings",
+    date: "2026-12-16",
+    kind: "improved",
+    title: "Chiamate vocali più pronte, e i tempi di ogni risposta",
+    summary: "Quando interrompi l'agente al telefono riparte subito; ogni risposta mostra dove è andato il tempo.",
+    body: "Nelle chiamate vocali, se interrompi l'agente mentre parla, la nuova risposta parte **subito**, senza aspettare che quella interrotta si chiuda. Le prime parole arrivano alla voce appena il modello le scrive.\n\nOgni risposta di un endpoint mostra anche **dove è andato il tempo**: preparazione della conversazione, avvio dell'agente, prime parole del modello, totale. Li vedi aprendo la run in **Runs**, e anche da MCP e dalle API.",
+  },
+  {
     id: "2026-12-16-endpoint-engine",
     date: "2026-12-16",
     kind: "new",

@@ -309,8 +309,11 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
       isStream = req.stream;
       const runReq = { message: req.message, ...(req.user ? { user: req.user } : {}), ...(req.session ? { session: req.session } : {}), ...(voice ? { voice: true } : {}) };
       // a spoken turn that interrupts the reply being said: that reply is dropped
-      if (voice) await svc.interruptSession(caller, runReq);
+      const t0 = Date.now();
+      const stopped = voice ? await svc.interruptSession(caller, runReq) : 0;
+      const interruptMs = Date.now() - t0;
       run = (await svc.startRun(e, caller, runReq)).run;
+      if (stopped) svc.noteInterrupt(e.id, run.id, interruptMs, stopped);
     } catch (err) { return fail(c, err); }
     const id = `chatcmpl-${run.id}`, model = e.id, created = Math.floor(Date.now() / 1000);
     c.header("x-run-id", run.id);

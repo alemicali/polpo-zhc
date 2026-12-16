@@ -15,6 +15,7 @@ import {
 } from "./kit.js";
 import { USER_TASK_TOOLS } from "@polpo-ai/core/task-user-context";
 import { endpointEngineLabel } from "../mcp-endpoint-card.js";
+import { timingsText } from "../../endpoints/timings.js";
 import { USER_CONTEXT_TOOLS, type AgentEndpointView, type EndpointKeyView, type EndpointRun, type EndpointRunSummary, type EndpointSession, type EndpointUserSummary } from "../../endpoints/types.js";
 
 /** The tools an agent may use for an app's user (turn mode), as the API checks them. */
@@ -56,7 +57,8 @@ export const keyLine = (k: EndpointKeyView) => {
 export const runLine = (r: EndpointRunSummary | EndpointRun) => {
   const preview = "preview" in r ? r.preview : "text" in r ? r.text : undefined;
   return `- ${r.id} ${at(r.createdAt)} ${r.status}${r.test ? " (test)" : ""} · ${r.mode} · user ${r.user} · session ${r.session} · key ${r.keyId}`
-    + `${r.costUsd ? ` · ${usd(r.costUsd)}` : ""}${r.taskId ? ` · task ${r.taskId}` : ""}${r.error ? ` · error: ${short(r.error, 160)}` : ""}${preview ? ` · "${short(preview, 120)}"` : ""}`;
+    + `${r.costUsd ? ` · ${usd(r.costUsd)}` : ""}${r.taskId ? ` · task ${r.taskId}` : ""}${r.error ? ` · error: ${short(r.error, 160)}` : ""}${preview ? ` · "${short(preview, 120)}"` : ""}`
+    + `${"timings" in r && r.timings ? ` · timings: ${timingsText(r.timings)}` : ""}`;
 };
 
 const curl = (e: AgentEndpointView) => `curl -X POST '${runsUrl(e)}' -H 'Authorization: Bearer <pak_… key>' -H 'content-type: application/json' -d '{"message":"Hello","user":"user-123"}'`;
