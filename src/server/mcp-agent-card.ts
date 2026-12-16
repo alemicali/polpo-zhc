@@ -81,6 +81,8 @@ export interface AgentCard {
     /** The published version production runs (agent versions), and whether its draft has unpublished changes. */
     version?: string;
     draftChanges?: boolean;
+    /** Voice calls from the chat are on (voiceCall.enabled). */
+    voiceCall?: boolean;
     /** Its colour: the look's agent colour 1…10 (identity.color, else from its name), for the avatar. */
     color: number;
   };
@@ -128,6 +130,7 @@ export interface AgentCardInput {
     connectorTools?: Record<string, "*" | string[]>;
     /** GET /agents/{name}: production version and draft state. */
     versioning?: { production?: string; draft?: { hasChanges?: boolean } };
+    voiceCall?: { enabled?: boolean };
   };
   tasks: Array<{
     id: string; title: string; status: string; assignTo?: string; updatedAt?: string; createdAt?: string;
@@ -282,6 +285,7 @@ export function buildAgentCard(input: AgentCardInput): AgentCard {
       ...(agent.defaultComputer ? { computer: computerLabel({ id: agent.defaultComputer, kind: agent.defaultComputer === "host" ? "host" : "computer" }) } : {}),
       ...(agent.versioning?.production ? { version: agent.versioning.production } : {}),
       ...(agent.versioning?.draft?.hasChanges ? { draftChanges: true } : {}),
+      ...(agent.voiceCall?.enabled ? { voiceCall: true } : {}),
       color: agentColorIndex(agent.name, agent.identity?.color),
     },
     status: waitingTasks + proposals > 0 ? "waiting" : active ? "working" : "idle",

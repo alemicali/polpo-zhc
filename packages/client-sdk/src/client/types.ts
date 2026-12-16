@@ -797,6 +797,33 @@ export interface Pipeline {
 
 /** An agent's speaking voice: a gender or a provider's voice name. */
 export interface AgentVoice { gender?: "male" | "female"; name?: string; provider?: "openai" | "elevenlabs" | "edge"; /** The service's speech model (eleven_v4, tts-1…). */ model?: string }
+/** Realtime voice calls from the chat (docs/chat-voice.md). */
+export interface AgentVoiceCall {
+  enabled: boolean;
+  /** ElevenLabs voice id (default: the agent's ElevenLabs voice, else ElevenLabs' default). */
+  voiceId?: string;
+  /** ISO 639-1 (default "it"). */
+  language?: string;
+  /** ElevenLabs speech model (default eleven_flash_v2_5). */
+  ttsModel?: string;
+  /** Seconds of silence that end what you say (0.3–3, default 0.6). */
+  silenceSecs?: number;
+  /** The engine of spoken turns, over the agent's. */
+  engine?: import("./engine-types.js").EngineSelection;
+}
+/** A voice call's session: single-use ElevenLabs tokens (15 minutes) and the call's settings. */
+export interface VoiceCallSession {
+  agent: string;
+  /** Scribe realtime (speech to text). */
+  sttToken: string;
+  sttModel: string;
+  /** TTS WebSocket (text to speech). */
+  ttsToken: string;
+  voiceId: string;
+  ttsModel: string;
+  language: string;
+  silenceSecs: number;
+}
 
 export interface AgentConfig {
   name: string;
@@ -804,6 +831,8 @@ export interface AgentConfig {
   voiceReplies?: "off" | "voice" | "always";
   /** Its voice when it speaks (voice replies). */
   voice?: AgentVoice;
+  /** Realtime voice calls from the chat. */
+  voiceCall?: AgentVoiceCall;
   /** Its image model, "gateway:provider/model" (e.g. "codex-cli:gpt-image": the ChatGPT subscription). */
   imageModel?: string;
   /** The agent level of the outputs cascade for its tasks (absent: inherit the instance's). */
@@ -2219,6 +2248,8 @@ export interface UpdateAgentRequest {
   voiceReplies?: "off" | "voice" | "always";
   /** null clears it. */
   voice?: AgentVoice | null;
+  /** Realtime voice calls from the chat; null turns them off. */
+  voiceCall?: AgentVoiceCall | null;
   /** null or "" clears it (Settings → Media). */
   imageModel?: string | null;
   /** The agent level of the outputs cascade; null: inherit again. */
@@ -3128,6 +3159,8 @@ export interface ChatCompletionRequest {
   sessionId?: string;
   /** Target a specific agent by name for direct conversation. Uses the agent's own model, system prompt, and coding tools. Omit to talk to the orchestrator (default). */
   agent?: string;
+  /** A spoken turn of a voice call (agent mode, its voiceCall enabled): short plain-speech reply, the call's engine. */
+  voice?: boolean;
 }
 
 export interface ChatCompletionChoice {

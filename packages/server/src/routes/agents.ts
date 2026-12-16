@@ -160,6 +160,8 @@ export function agentRoutes(getDeps: () => {
   notificationChannelIds?: () => string[];
   /** Why an engine selection (agent.engineProfile) cannot be used (unknown profile, gateway…): null when it can. */
   engineSelectionProblem?: (selection: unknown) => Promise<string | null>;
+  /** Why a voice call's engine cannot run the agent's spoken turns (it must resolve and land on Polpo's engine); null when it can. */
+  voiceEngineProblem?: (agent: string, selection: unknown) => Promise<string | null>;
   /**
    * Agent versioning (draft → publish → deploy). Absent: updates are written live as before.
    */
@@ -287,6 +289,10 @@ export function agentRoutes(getDeps: () => {
       const problem = await deps.engineSelectionProblem?.(body.engineProfile);
       if (problem) return c.json({ ok: false, error: `engineProfile: ${problem}`, code: "INVALID_ENGINE_PROFILE" }, 400);
     }
+    if (body.voiceCall?.engine) {
+      const problem = await deps.voiceEngineProblem?.(body.name, body.voiceCall.engine);
+      if (problem) return c.json({ ok: false, error: `voiceCall.engine: ${problem}`, code: "INVALID_ENGINE_PROFILE" }, 400);
+    }
     const teamName = c.req.query("team");
 
     try {
@@ -316,6 +322,7 @@ export function agentRoutes(getDeps: () => {
         ...(body.outputStorage ? { outputStorage: body.outputStorage } : {}),
         ...(body.voiceReplies !== undefined && { voiceReplies: body.voiceReplies }),
         ...(body.voice ? { voice: body.voice } : {}),
+        ...(body.voiceCall ? { voiceCall: body.voiceCall } : {}),
         ...(body.imageModel?.trim() ? { imageModel: body.imageModel.trim() } : {}),
         ...(body.progressiveTools !== undefined && { progressiveTools: body.progressiveTools }),
         ...(normalizeConnectorTools(body.connectorTools) ? { connectorTools: normalizeConnectorTools(body.connectorTools) } : {}),
@@ -685,6 +692,10 @@ export function agentRoutes(getDeps: () => {
       const problem = await deps.engineSelectionProblem?.(body.engineProfile);
       if (problem) return c.json({ ok: false, error: `engineProfile: ${problem}`, code: "INVALID_ENGINE_PROFILE" }, 400);
     }
+    if (body.voiceCall?.engine) {
+      const problem = await deps.voiceEngineProblem?.(name, body.voiceCall.engine);
+      if (problem) return c.json({ ok: false, error: `voiceCall.engine: ${problem}`, code: "INVALID_ENGINE_PROFILE" }, 400);
+    }
 
     // Handle reportsTo: empty string clears it
     let reportsTo: string | undefined = undefined;
@@ -711,6 +722,7 @@ export function agentRoutes(getDeps: () => {
       ...(body.connectorTools !== undefined && { connectorTools: normalizeConnectorTools(body.connectorTools) }),
       ...(body.voiceReplies !== undefined && { voiceReplies: body.voiceReplies }),
       ...(body.voice !== undefined && { voice: body.voice && (body.voice.gender || body.voice.name) ? body.voice : undefined }),
+      ...(body.voiceCall !== undefined && { voiceCall: body.voiceCall ?? undefined }),
       ...(body.imageModel !== undefined && { imageModel: body.imageModel?.trim() || undefined }),
       ...(body.learning !== undefined && { learning: body.learning }),
       ...(body.drive !== undefined && { drive: body.drive }),

@@ -162,6 +162,7 @@ import { GroupSidebarSection } from "@/components/groups/group-list";
 import { ChatHistoryList, type ChatHistoryListProps } from "@/components/chat/chat-history-list";
 import type { HistorySurface } from "@/components/chat/history-styles";
 import { useMemberDirectory } from "@/components/groups/use-member-directory";
+import { VoiceCallBar, VoiceCallButton, useVoiceCall } from "@/components/chat/voice-call";
 import { useGroups } from "@/hooks/use-rooms";
 import {
   closeNewGroup,
@@ -3309,6 +3310,9 @@ function ChatInput({ embedded = false }: { embedded?: boolean } = {}) {
   const isOrchestratorChat = !currentAgentName || currentAgentName === "orchestrator";
   const selectedAgentConfig = currentAgentName && agents ? agents.find((a) => a.name === currentAgentName) : undefined;
   const recipientName = selectedAgentConfig?.identity?.displayName ?? selectedAgentConfig?.name ?? orchestratorName;
+  // realtime voice call (agents with voiceCall enabled): spoken turns of this chat
+  const voiceCallAgent = !isOrchestratorChat && selectedAgentConfig?.voiceCall?.enabled ? currentAgentName : null;
+  const voiceCall = useVoiceCall(voiceCallAgent);
 
   const mentionAgents = useMemo(
     () => (isOrchestratorChat ? agents : []),
@@ -3518,6 +3522,7 @@ function ChatInput({ embedded = false }: { embedded?: boolean } = {}) {
             </div>
           </DialogContent>
         </Dialog>
+        <VoiceCallBar call={voiceCall} name={recipientName} />
         <MentionPopover
           ref={mentionRef}
           textareaRef={textareaRef}
@@ -3600,9 +3605,10 @@ function ChatInput({ embedded = false }: { embedded?: boolean } = {}) {
                 </button>
               </div>
               <div className="flex min-w-0 items-center gap-1">
+                {voiceCallAgent && <VoiceCallButton call={voiceCall} disabled={inputDisabled} />}
                 <MicButton
                   onTranscript={setTextareaValue}
-                  disabled={inputDisabled}
+                  disabled={inputDisabled || voiceCall.active}
                   onListeningChange={setIsRecording}
                 />
                 <Tooltip>

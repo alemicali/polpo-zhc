@@ -24,6 +24,7 @@ import { categoryEnabled, getToolMeta, getSkillMeta, toolCategories } from "@/li
 import { AgentConnectorsSection } from "@/components/connectors/agent-connectors-section";
 import { AgentNotificationsSection } from "./agent-notifications-section";
 import { AgentVoiceImagesSection } from "./agent-voice-images-section";
+import { AgentVoiceCallSection } from "./agent-voice-call-section";
 
 
 export function AgentToolsTab() {
@@ -184,6 +185,7 @@ export function AgentToolsTab() {
 
         {/* Voice replies, its voice and its image model */}
         <AgentVoiceImagesSection />
+        <AgentVoiceCallSection />
 
         {/* Allowed Paths */}
         {agent.allowedPaths && agent.allowedPaths.length > 0 && (

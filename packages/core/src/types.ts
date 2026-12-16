@@ -575,6 +575,27 @@ export interface AgentVoice {
   model?: string;
 }
 
+/**
+ * Talking with the agent in a realtime voice call from the chat (docs/chat-voice.md): the browser
+ * hears (ElevenLabs Scribe realtime) and speaks (ElevenLabs streaming TTS) with single-use tokens
+ * the server mints from the agent's ElevenLabs key; the turns are ordinary chat turns of the same
+ * conversation, marked spoken.
+ */
+export interface AgentVoiceCall {
+  /** The call button in the chat composer: off by default. */
+  enabled: boolean;
+  /** ElevenLabs voice id (default: the agent's voice name when it is an ElevenLabs one, else ElevenLabs' default voice). */
+  voiceId?: string;
+  /** ISO 639-1 language of the call (default "it"). */
+  language?: string;
+  /** ElevenLabs speech model (default eleven_flash_v2_5, the fastest). */
+  ttsModel?: string;
+  /** Seconds of silence that end what you say (0.3–3, default 0.6). */
+  silenceSecs?: number;
+  /** The engine of spoken turns, over the agent's (e.g. a faster model): a profile id or a selection. */
+  engine?: import("./engine-profiles.js").EngineSelection;
+}
+
 /** What is wrong with an agent's voice (undefined: fine). */
 export function agentVoiceProblem(v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined;
@@ -692,6 +713,8 @@ export interface AgentConfig {
   voiceReplies?: VoiceReplyMode;
   /** Its voice when it speaks (voice replies): male / female or a provider's voice name. */
   voice?: AgentVoice;
+  /** Realtime voice calls from the chat (off by default). */
+  voiceCall?: AgentVoiceCall;
   /**
    * Its image model, "gateway:provider/model" (e.g. "codex-cli:gpt-image": the ChatGPT subscription):
    * image_generate / image_edit use it when they are not given one. Default: Settings → Media.

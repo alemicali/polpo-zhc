@@ -99,6 +99,18 @@ const agentFields = {
     provider: z.enum(["openai", "elevenlabs", "edge"]).optional().describe("The text-to-speech service to use first when its key is set (ElevenLabs: its key in the agent's vault, service elevenlabs, or ELEVENLABS_API_KEY); default: the one the name belongs to"),
     model: z.string().regex(/^[A-Za-z0-9._-]{2,64}$/).optional().describe("The first service's speech model: ElevenLabs eleven_v4, eleven_v4_turbo, eleven_v3, eleven_multilingual_v2 (default), eleven_flash_v2_5; OpenAI tts-1 (default), tts-1-hd, gpt-4o-mini-tts"),
   }).optional().describe("Its voice when it speaks (voice replies)"),
+  voiceCall: z.object({
+    enabled: z.boolean().describe("The call button in the chat: talk with the agent live (ElevenLabs speech recognition and voice in the browser, the turns run here)"),
+    voiceId: z.string().regex(/^[A-Za-z0-9_-]{2,64}$/).optional().describe("ElevenLabs voice id (default: its voice when an ElevenLabs one, else ElevenLabs' default)"),
+    language: z.string().regex(/^[a-z]{2,3}$/).optional().describe("ISO 639-1 language of the call (default it)"),
+    ttsModel: z.string().regex(/^[A-Za-z0-9._-]{2,64}$/).optional().describe("ElevenLabs speech model (default eleven_flash_v2_5, the fastest)"),
+    silenceSecs: z.number().min(0.3).max(3).optional().describe("Seconds of silence that end what the user says (default 0.6)"),
+    engine: z.union([z.string(), z.object({
+      profile: z.string().optional(), gateway: z.string().optional(),
+      model: z.string().optional().describe("\"provider:model\" on Polpo's engine, e.g. openai-codex:gpt-6-luna"),
+      params: z.record(z.string(), z.unknown()).optional().describe("e.g. { effort: \"minimal\" }"),
+    })]).optional().describe("The engine of spoken turns over the agent's (a faster model answers sooner): a profile id or { profile?, gateway?, model?, params? }; it must run on Polpo's engine"),
+  }).nullable().optional().describe("Realtime voice calls from the chat (needs an ElevenLabs key: the agent's vault, service elevenlabs, field key, or ELEVENLABS_API_KEY); null turns them off"),
   imageModel: z.string().max(200).optional().describe("Its image model, 'gateway:provider/model' (e.g. 'codex-cli:gpt-image': the ChatGPT subscription; '' for Settings → Media): image_generate uses it, also on WhatsApp chats answered by its endpoint"),
   browserEgress: z.string().regex(/^[A-Za-z0-9_-]*$/, "the name of an egress proxy").optional()
     .describe("Where its browser goes out to the internet: the name of a proxy in the settings' egress proxies (polpo_config_get); '' for direct"),
@@ -345,7 +357,7 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
     const before = await loadAgent(deps, name);
     if (!before.ok) return before.status === 404 ? fail(`There is no agent "${name}". Find the name with polpo_agents_list.`) : apiError(before, `Reading agent ${name}`);
     const body = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one field (role, model, systemPrompt, allowedTools, connector_tools, notifyChannels, notifyRateLimit, skills, identity, reportsTo, talksTo, maxTurns, voiceReplies, voice, imageModel, browserEgress, browserHeaded, defaultComputer, engine, engineProfile, output_storage).");
+    if (Object.keys(body).length === 0) return fail("Nothing to change: give at least one field (role, model, systemPrompt, allowedTools, connector_tools, notifyChannels, notifyRateLimit, skills, identity, reportsTo, talksTo, maxTurns, voiceReplies, voice, voiceCall, imageModel, browserEgress, browserHeaded, defaultComputer, engine, engineProfile, output_storage).");
     const egress = await unknownEgress(deps, patch.browserEgress as string | undefined);
     if (egress) return fail(egress);
     const r = await apiSend(deps, "PATCH", `/agents/${enc(name)}`, { ...body, ...flags });

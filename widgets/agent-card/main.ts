@@ -30,7 +30,7 @@ const STRINGS = {
     working: "Working", idle: "Free", waiting: "Waiting for you",
     workingOn: "Working on", lastDone: "Last finished", noTask: "No tasks yet",
     today: "Today", done: "done", failed: "failed", toApprove: "to approve",
-    next: "Next", nothingPlanned: "Nothing planned", toConfirm: "to confirm",
+    next: "Next", nothingPlanned: "Nothing planned", toConfirm: "to confirm", voiceCall: "voice calls", voiceCallHint: "Talk with it live from the chat (the call button)",
     goal: "Main goal", noGoal: "No goals yet", driveOff: "Goals and initiative are off",
     open: "Open", askUpdate: "Ask for an update", askUpdateText: (n: string) => `Ask ${n} how it's going and what it's working on.`,
     overview: "Overview", tasks: "Tasks", goals: "Goals", routine: "Routine",
@@ -50,7 +50,7 @@ const STRINGS = {
     working: "Al lavoro", idle: "Libero", waiting: "In attesa di te",
     workingOn: "Sta lavorando a", lastDone: "Ultimo concluso", noTask: "Ancora nessun task",
     today: "Oggi", done: "fatti", failed: "falliti", toApprove: "da approvare",
-    next: "Prossimo", nothingPlanned: "Niente in programma", toConfirm: "da confermare",
+    next: "Prossimo", nothingPlanned: "Niente in programma", toConfirm: "da confermare", voiceCall: "chiamate vocali", voiceCallHint: "Ci parli dal vivo dalla chat (il pulsante chiamata)",
     goal: "Obiettivo principale", noGoal: "Ancora nessun obiettivo", driveOff: "Obiettivi e iniziativa spenti",
     open: "Apri", askUpdate: "Chiedi un aggiornamento", askUpdateText: (n: string) => `Chiedi a ${n} come sta andando e a cosa sta lavorando.`,
     overview: "Panoramica", tasks: "Task", goals: "Obiettivi", routine: "Routine",
@@ -149,7 +149,9 @@ function header(c: AgentCard, s: Strings): HTMLElement {
       c.agent.engine ? h("div", { class: "role marks agent-model" }, modelWithEngine(c.agent.engine.modelLabel, c.agent.engine),
         c.agent.computer ? h("span", { class: "muted" }, `· ${s.on} ${c.agent.computer}`) : null,
         // the version production runs (agent versions)
-        c.agent.version ? h("span", { class: "muted agent-version", title: c.agent.draftChanges ? "draft has unpublished changes" : "production" }, `· v${c.agent.version}${c.agent.draftChanges ? "*" : ""}`) : null) : null),
+        c.agent.version ? h("span", { class: "muted agent-version", title: c.agent.draftChanges ? "draft has unpublished changes" : "production" }, `· v${c.agent.version}${c.agent.draftChanges ? "*" : ""}`) : null,
+        // voice calls from the chat are on
+        c.agent.voiceCall ? h("span", { class: "muted agent-voice-call", title: s.voiceCallHint }, `· ${s.voiceCall}`) : null) : null),
     h("span", { class: `chip chip-${c.status === "working" ? "info" : c.status === "waiting" ? "warning" : "neutral"}` }, s[c.status]));
 }
 

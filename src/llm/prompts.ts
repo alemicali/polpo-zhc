@@ -2087,6 +2087,8 @@ export async function buildChatSystemPrompt(
     `  freedom: any group, topic or person the bots have met, once, every N minutes or on a cron, whoever asks and from`,
     `  wherever. If their own bot is not in that chat another bot of the instance sends it.`,
     `- **Voice replies**: update_agent voiceReplies, or set_voice_replies (theirs or yours).`,
+    `- **Voice calls from the chat**: update_agent voiceCall { enabled, voiceId?, language?, ttsModel?, silenceSecs?, engine? } puts a call`,
+    `  button in its chats (ElevenLabs in the browser, the key in its vault: elevenlabs/key); engine can be a faster model for spoken turns.`,
     `- **Drive** (off by default): an agent with a drive pursues a purpose on its own initiative, among people. It reflects`,
     `  on its chats and groups (also what it only read) every so often and daily, keeps a self-portrait (its personality,`,
     `  the people who matter, open threads), and decides by itself when to write, to whom, or what to plan for later`,

@@ -222,6 +222,9 @@ const completionRequestSchema = z.object({
   project: z.string().optional().openapi({
     description: "Deprecated. Ignored.",
   }),
+  voice: z.boolean().optional().openapi({
+    description: "A spoken turn of a voice call from the chat (agent-direct mode, the agent's voiceCall enabled): the reply is spoken aloud, so the agent is told to answer briefly as plain speech, and the turn runs on the voice call's engine when it has one. Ignored otherwise.",
+  }),
   compact: z.object({
     focus: z.string().max(500).optional().openapi({ description: "What the summary should pay particular attention to." }),
   }).optional().openapi({
@@ -537,7 +540,8 @@ export interface CompletionRouteDeps {
   channelTurnPrompt?: (origin: ConversationCheckTarget) => string | undefined;
   getAgents: () => Promise<any[]>;
   /** The agent a chat uses: production's config, or a published version ("name@1.2.0" in `agent`). */
-  resolveAgent?: (name: string, ref?: string, opts?: { engine?: Record<string, unknown> }) => Promise<{ agent: any; version?: string } | undefined>;
+  /** opts.voice: a spoken turn (its agent's voiceCall engine, when no turn engine is given). */
+  resolveAgent?: (name: string, ref?: string, opts?: { engine?: Record<string, unknown>; voice?: boolean }) => Promise<{ agent: any; version?: string } | undefined>;
   getConfig: () => any;
   getMemoryStore: () => any;
   getSessionStore: () => any;
@@ -667,6 +671,9 @@ export const TURN_MAX_STEPS_HEADER = "x-polpo-turn-max-steps";
  * the agent's in the cascade); honoured only on internal calls, handed to resolveAgent.
  */
 export const TURN_ENGINE_HEADER = "x-polpo-turn-engine";
+
+/** The system note of a spoken turn (a voice call from the chat): the reply is read aloud. */
+export const SPOKEN_TURN_NOTE = "This is a live voice call: your reply is spoken aloud. Answer briefly and naturally, as plain speech: no markdown, lists, tables, links, code or emoji.";
 
 /** The engine selection of TURN_ENGINE_HEADER (parsed by the host), or undefined when absent or malformed. */
 export function turnEngineSelection(header: string | undefined): Record<string, unknown> | undefined {
@@ -852,7 +859,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       let agentConfig: any;
       if (deps.resolveAgent) {
         try {
-          agentConfig = (await deps.resolveAgent(body.agent!, agentRef, turnEngine ? { engine: turnEngine } : undefined))?.agent;
+          const resolveOpts = { ...(turnEngine ? { engine: turnEngine } : {}), ...(body.voice ? { voice: true } : {}) };
+          agentConfig = (await deps.resolveAgent(body.agent!, agentRef, Object.keys(resolveOpts).length ? resolveOpts : undefined))?.agent;
         } catch (err) {
           return c.json({ error: { message: err instanceof Error ? err.message : String(err), type: "invalid_request_error", code: "agent_version_not_found" } }, 404);
         }
@@ -863,6 +871,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
         return c.json({ error: { message: `Agent "${body.agent}" not found`, type: "invalid_request_error", code: "agent_not_found" } }, 404);
       }
 
+      // a spoken turn (voice call from the chat): answer as plain, short speech
+      if (body.voice && agentConfig.voiceCall?.enabled) extraSystemParts.push(SPOKEN_TURN_NOTE);
       // a user's turn never runs a CLI program (it would reach this machine): Polpo's engine
       cliRunner = userScope ? undefined : deps.cliChat?.(agentConfig, { chain });
       agentCompactionSettings = agentConfig.compaction;

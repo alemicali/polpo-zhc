@@ -961,6 +961,23 @@ describe("empty replies (non-streaming, what channels use)", () => {
     expect(calls).toHaveLength(2);
   });
 
+  test("a spoken turn (voice: true) tells an agent with voice calls on to answer as plain speech", async () => {
+    await orchestrator.addAgent({ name: "agent-voice", role: "Voice agent", voiceCall: { enabled: true } });
+    const prompts: string[] = [];
+    setStreamImpl((...args: unknown[]) => {
+      prompts.push((args[1] as { systemPrompt: string }).systemPrompt);
+      return mockTextStream("Ciao!");
+    });
+    await parseJson(await postCompletions({ agent: "agent-voice", voice: true, stream: false, messages: [{ role: "user", content: "ciao" }] }));
+    await parseJson(await postCompletions({ agent: "agent-voice", stream: false, messages: [{ role: "user", content: "ciao" }] }));
+    // calls off: the flag is ignored
+    await parseJson(await postCompletions({ agent: "agent-1", voice: true, stream: false, messages: [{ role: "user", content: "ciao" }] }));
+    expect(prompts[0]).toContain("This is a live voice call");
+    expect(prompts[1]).not.toContain("This is a live voice call");
+    expect(prompts[2]).not.toContain("This is a live voice call");
+    await orchestrator.removeAgent("agent-voice");
+  });
+
   test("at the step limit the agent answers once more, without tools, instead of nothing", async () => {
     await orchestrator.addAgent({ name: "agent-2", role: "Short agent", maxTurns: 2 });
     const calls: unknown[][] = [];

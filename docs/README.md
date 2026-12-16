@@ -34,6 +34,8 @@ Subscription usage — how much of each Claude Code / ChatGPT plan account is us
 
 Triggers — public endpoints (`POST /hooks/{id}`) that receive form submissions and webhooks: secret / HMAC / IP authentication, a versioned contract, filter, dedupe, rate limit, mapping, the delivery log and test tools, and the Tailscale Funnel path — are documented in [triggers.md](triggers.md). Actions on deliveries arrive later with the action engine.
 
+Voice calls from the chat — talk with an agent live from the dashboard (ElevenLabs speech recognition and voice in the browser with single-use tokens, the turns run here in the same conversation; per-agent `voiceCall`) — are documented in [chat-voice.md](chat-voice.md).
+
 Agent endpoints — a public API for one agent (`POST /a/{id}/runs`) that answers in its users' context (their memory and conversations, user-safe tools only), as a chat turn or as a task on a fresh remote machine: server keys and user tokens, budgets and limits, input/output JSON Schemas, runs watched live as snapshot + JSON Patch, user erasure — are documented in [agent-endpoints.md](agent-endpoints.md).
 
 The official WhatsApp Business channel (Meta Cloud API: setup, the 24-hour window, templates, approvals, the Funnel command, retention) is documented in [whatsapp-business.md](whatsapp-business.md).
