@@ -1641,6 +1641,20 @@ export class ChannelGateway {
           ? `\n\n## Caller context\nName: ${peer.displayName ?? "Unknown"}\nChannel: ${peer.channel}\nPeer ID: ${peer.id}`
           : "";
       const channelContext = msg.channel === "telegram" ? `\n\n## Channel\n${reactionHint()}\n${telegramFilesHint()}` : "";
+      // Connectors granted to Polpo: their tools and prompt lines, as in the web chat and media turns
+      // (before, a text-only channel turn had none: Polpo could use a printer only when a file came with the message)
+      const { connectorTools, connectorSection } = await (async () => {
+        try {
+          const { connectorManagerFor, connectorsPromptSection, currentConnectorPerson } = await import("../mcp/runtime.js");
+          const manager = connectorManagerFor(this.orchestrator);
+          const person = currentConnectorPerson();
+          const granted = await manager.toolsFor(undefined, undefined, undefined, { person });
+          return { connectorTools: granted.tools, connectorSection: connectorsPromptSection(manager.store.list(), undefined, granted.notes, undefined, person) };
+        } catch (err) {
+          this.log("warn", `connectors: ${err instanceof Error ? err.message : String(err)}`);
+          return { connectorTools: [], connectorSection: "" };
+        }
+      })();
 
       // Resolve model
       const settings = this.orchestrator.getConfig()?.settings;
@@ -1651,7 +1665,7 @@ export class ChannelGateway {
       // Progressive tool discovery, as in the web chat: optional areas load on demand
       // (tools_search / tools_load); what earlier turns loaded or used starts loaded.
       const progressive = new ProgressiveToolSet({
-        tools: ALL_ORCHESTRATOR_TOOLS,
+        tools: [...ALL_ORCHESTRATOR_TOOLS, ...connectorTools] as typeof ALL_ORCHESTRATOR_TOOLS,
         mode: progressiveModeFor(undefined, settings?.tools),
         threshold: settings?.tools?.progressiveThreshold,
         groups: POLPO_TOOL_GROUPS,
@@ -1659,7 +1673,7 @@ export class ChannelGateway {
       });
       const turnTools = progressive.initialTools({ plainMeta: true }) as typeof ALL_ORCHESTRATOR_TOOLS;
       const progressiveSection = progressive.promptSection();
-      const turnPrompt = systemPrompt + peerContext + channelContext + (progressiveSection ? `\n\n${progressiveSection}` : "");
+      const turnPrompt = systemPrompt + (connectorSection ? `\n\n${connectorSection}` : "") + peerContext + channelContext + (progressiveSection ? `\n\n${progressiveSection}` : "");
       /** Calls that keep tools loaded next turn (names only; tools_load with its names). */
       const loadCalls: ToolCallInfo[] = [];
 
