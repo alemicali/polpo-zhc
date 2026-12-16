@@ -17,6 +17,9 @@ export interface EndpointCardSummary {
   mode: "turn" | "task";
   /** Where apps POST: {url}/runs. */
   runsUrl: string;
+  /** How it can be called (runs, openai, voice) and where. */
+  protocols: Array<"runs" | "openai" | "voice">;
+  urls: { runs?: string; openai?: string; voice?: string };
   stats: EndpointCardStats;
   activeKeys: number;
   /** Something the owner must know (no active key: nobody can call it). */
@@ -51,6 +54,8 @@ export interface EndpointDetailCard {
     description?: string;
     /** turn: its tools; task: its machine and connectors. */
     capabilities: string;
+    /** The voice protocol: ElevenLabs agent, language, voice, or its sync error. */
+    voice?: string;
     inputSchema: boolean; outputSchema: boolean;
     allowedOrigins: string[];
     keys: EndpointCardKeyRow[];
@@ -69,6 +74,7 @@ function summary(e: AgentEndpointView): EndpointCardSummary {
   return {
     id: e.id, name: e.name, enabled: e.enabled, agent: e.agent, ...(e.agentVersion ? { agentVersion: e.agentVersion } : {}),
     mode: e.mode, runsUrl: `${e.url}/runs`,
+    protocols: e.protocols ?? ["runs"], urls: e.urls ?? { runs: `${e.url}/runs` },
     stats: {
       runs: e.stats.runs, active: e.stats.active, users: e.stats.users, todayUsd: e.stats.todayUsd, monthUsd: e.stats.monthUsd,
       ...(e.stats.lastRunAt ? { lastRunAt: e.stats.lastRunAt } : {}),
@@ -92,7 +98,9 @@ export function buildEndpointDetailCard(o: { endpoint: AgentEndpointView; runs: 
     kind: "endpoint", key: o.key, generatedAt: new Date().toISOString(),
     endpoint: {
       ...summary(e), ...(e.description ? { description: e.description } : {}),
-      capabilities, inputSchema: !!e.inputSchema, outputSchema: !!e.outputSchema, allowedOrigins: e.allowedOrigins,
+      capabilities,
+      ...(e.voice && (e.protocols ?? []).includes("voice") ? { voice: e.voice.syncError ? `⚠ ${e.voice.syncError}` : [`ElevenLabs ${e.voice.agentId ?? "—"}`, e.voice.language, e.voice.voiceId ?? "", e.voice.firstMessage ? `“${e.voice.firstMessage.slice(0, 60)}”` : ""].filter(Boolean).join(" · ") } : {}),
+      inputSchema: !!e.inputSchema, outputSchema: !!e.outputSchema, allowedOrigins: e.allowedOrigins,
       keys: e.keys.map((k) => {
         const budget = [k.budget?.dailyUsd !== undefined ? `${money(k.budget.dailyUsd)}/day` : "", k.budget?.monthlyUsd !== undefined ? `${money(k.budget.monthlyUsd)}/month` : ""].filter(Boolean).join(" · ");
         return {
@@ -117,13 +125,14 @@ const statsLine = (s: EndpointCardStats) => `${s.runs} runs (${s.active} active)
 export function endpointCardText(card: EndpointCard): string {
   if (card.kind === "endpoints") {
     if (!card.endpoints.length) return "No agent endpoints yet (polpo_endpoint_create).";
-    return card.endpoints.map((e) => `- ${e.name} [${e.id}]${e.enabled ? "" : " (disabled)"} · ${e.agent} · ${e.mode} · POST ${e.runsUrl} · ${statsLine(e.stats)}`
+    return card.endpoints.map((e) => `- ${e.name} [${e.id}]${e.enabled ? "" : " (disabled)"} · ${e.agent} · ${e.mode} · ${e.protocols.join(" + ")} · POST ${e.runsUrl} · ${statsLine(e.stats)}`
       + `${e.stats.lastRunAt ? ` · last run ${at(e.stats.lastRunAt)}` : ""}${e.warning ? ` · ⚠ ${e.warning}` : ""}`).join("\n");
   }
   const e = card.endpoint;
   return [
     `${e.name} [${e.id}]${e.enabled ? "" : " (disabled)"} · agent ${e.agent}${e.agentVersion ? `@${e.agentVersion}` : ""} · ${e.mode} mode`,
-    `POST ${e.runsUrl}`,
+    ...e.protocols.map((p) => (p === "runs" ? `POST ${e.runsUrl}` : `${p}: POST ${e.urls[p] ?? ""}${p === "openai" ? "/chat/completions" : ""}`)),
+    e.voice ? `voice: ${e.voice}` : "",
     e.description ?? "",
     `${e.mode === "turn" ? "tools" : "task"}: ${e.capabilities}${e.inputSchema ? " · input schema" : ""}${e.outputSchema ? " · output schema" : ""}`,
     statsLine(e.stats),

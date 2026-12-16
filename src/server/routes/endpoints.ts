@@ -20,16 +20,22 @@
  *   POST   /a/:id/tokens                     { user, session?, ttlSeconds? } → a user token (server keys)
  *   DELETE /a/:id/users/:user                erase the user: conversations, memory, runs, files (server keys)
  *
+ * Protocols (the endpoint's `protocols`; the routes above but tokens, users and sessions are "runs"):
+ *   POST   /a/:id/v1/chat/completions        openai: OpenAI Chat Completions compatible, streamed or not
+ *   GET    /a/:id/v1/models                  openai: the one model (the endpoint)
+ *   POST   /a/:id/voice/session              voice: { user?, session? } → ElevenLabs credentials to start a call
+ *
  * Authenticated (/api/v1/endpoints): definitions, keys, runs, users, test runs.
  */
 import { Hono, type Context } from "hono";
-import { streamSSE } from "hono/streaming";
+import { stream, streamSSE } from "hono/streaming";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { currentEventOrigin } from "../../core/events.js";
 import { readCapped } from "./triggers.js";
 import { EndpointError, publicRun, type Caller, type EndpointService } from "../../endpoints/service.js";
 import type { LiveMessage } from "../../endpoints/live.js";
-import type { AgentEndpoint } from "../../endpoints/types.js";
+import { protocolsOf, type AgentEndpoint, type EndpointProtocol, type EndpointRun } from "../../endpoints/types.js";
+import { VOICE_TOKEN_HEADER, VOICE_TURN_HEADER } from "../../endpoints/elevenlabs.js";
 
 export interface EndpointRouteDeps {
   service: () => EndpointService | undefined;
@@ -49,8 +55,45 @@ const fail = (c: Context, err: unknown): any => {
 const bearerOf = (c: Context): string | undefined => {
   const h = c.req.header("authorization");
   if (h && /^bearer\s+/i.test(h)) return h.replace(/^bearer\s+/i, "").trim();
-  return c.req.header("x-api-key")?.trim() || undefined;
+  // the voice protocol: ElevenLabs sends the call's user token back in this header
+  return c.req.header("x-api-key")?.trim() || c.req.header(VOICE_TOKEN_HEADER)?.trim() || undefined;
 };
+
+/** The endpoint answers this way only when its owner turned the protocol on. */
+const requireProtocol = (e: AgentEndpoint, p: EndpointProtocol) => {
+  if (!protocolsOf(e).includes(p)) throw new EndpointError(`The ${p} protocol is not enabled on this endpoint`, 404, "protocol_disabled");
+};
+
+/** The text of an OpenAI message's content (a string, or parts of which the text ones count). */
+export function openAiText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map((p) => (p && typeof p === "object" && (p as { type?: string }).type === "text" && typeof (p as { text?: unknown }).text === "string") ? (p as { text: string }).text : "").filter(Boolean).join("\n");
+  return "";
+}
+
+/** The body of POST /v1/chat/completions: the last user message is the turn (Polpo keeps the conversation). */
+export function parseChatCompletion(body: Record<string, unknown>, headers: { session?: string }): { message: string; user?: string; session?: string; stream: boolean } {
+  const messages = body.messages;
+  if (!Array.isArray(messages) || !messages.length) throw new EndpointError("messages: a non-empty list", 400, "invalid_request");
+  const last = messages[messages.length - 1] as { role?: unknown; content?: unknown } | null;
+  if (!last || typeof last !== "object" || last.role !== "user") throw new EndpointError("The last message must be the user's (the endpoint keeps the conversation itself)", 400, "invalid_request");
+  const message = openAiText(last.content).trim();
+  if (!message) throw new EndpointError("The user's message has no text", 400, "invalid_request");
+  const meta = body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) ? body.metadata as Record<string, unknown> : {};
+  const session = headers.session ?? (typeof meta.session === "string" ? meta.session : undefined);
+  return {
+    message,
+    ...(typeof body.user === "string" && body.user ? { user: body.user } : {}),
+    ...(session ? { session } : {}),
+    stream: body.stream === true,
+  };
+}
+
+const chunk = (id: string, model: string, created: number, delta: Record<string, unknown>, finish: string | null = null) =>
+  `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+
+/** What a failed spoken turn says (the caller hears it instead of silence). */
+const voiceSorry = (language?: string) => (language ?? "").startsWith("it") ? "Scusa, qualcosa è andato storto. Riprova tra poco." : "Sorry, something went wrong. Please try again in a moment.";
 
 /** Live views open at once per key (each holds a connection): a key cannot exhaust the server. */
 const MAX_WATCHERS_PER_KEY = 50;
@@ -128,7 +171,7 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
   app.options("/:id/*", async (c) => {
     await corsFor(c, c.req.param("id"));
     c.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-    c.header("Access-Control-Allow-Headers", "authorization, content-type, idempotency-key, last-event-id");
+    c.header("Access-Control-Allow-Headers", "authorization, content-type, idempotency-key, last-event-id, x-polpo-session");
     c.header("Access-Control-Max-Age", "600");
     return c.body(null, 204);
   });
@@ -148,6 +191,7 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
   app.post("/:id/runs", async (c) => {
     const svc = c.get("svc"), e = c.get("endpoint"), caller = c.get("caller");
     try {
+      requireProtocol(e, "runs");
       const ct = c.req.header("content-type") ?? "";
       if (!/^application\/json\b/i.test(ct)) throw new EndpointError("Send JSON (content-type: application/json)", 415, "unsupported_media_type");
       const raw = await readCapped(c.req.raw, e.limits.maxInputBytes);
@@ -176,6 +220,7 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
 
   app.get("/:id/runs", (c) => {
     try {
+      requireProtocol(c.get("endpoint"), "runs");
       const q = c.req.query();
       const limit = q.limit ? Number(q.limit) : undefined;
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) throw new EndpointError("limit: 1–200", 400);
@@ -189,7 +234,7 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
 
   app.get("/:id/runs/:runId/watch", (c) => {
     const svc = c.get("svc"), caller = c.get("caller"), runId = c.req.param("runId");
-    try { svc.getRunFor(caller, runId); } catch (err) { return fail(c, err); }
+    try { requireProtocol(c.get("endpoint"), "runs"); svc.getRunFor(caller, runId); } catch (err) { return fail(c, err); }
     const have = lastEventVersion(c);
     return sseOf(c, (send) => svc.watchRun(caller, runId, send, have), `${caller.endpointId}:${caller.keyId}`);
   });
@@ -221,7 +266,7 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
     const svc = c.get("svc"), caller = c.get("caller");
     const q = c.req.query();
     // resolve now so a bad user/session is a 400, not a broken stream
-    try { svc.chatSessionOf(caller, q.user, q.session); } catch (err) { return fail(c, err); }
+    try { requireProtocol(c.get("endpoint"), "runs"); svc.chatSessionOf(caller, q.user, q.session); } catch (err) { return fail(c, err); }
     const have = lastEventVersion(c);
     return sseOf(c, (send) => svc.watchSession(caller, { user: q.user, session: q.session }, send, have), `${caller.endpointId}:${caller.keyId}`);
   });
@@ -236,6 +281,109 @@ export function endpointPublicRoutes(deps: EndpointRouteDeps): Hono<PublicEnv> {
       const all = chat && deps.messages ? await deps.messages(chat) : [];
       const messages = all.filter((m) => m.role === "user" || m.role === "assistant").map((m) => ({ id: m.id, role: m.role, content: m.content, ts: m.ts }));
       return c.json({ messages });
+    } catch (err) { return fail(c, err); }
+  });
+
+  // ── openai: OpenAI Chat Completions compatible (ElevenLabs custom LLM, Vapi, LiveKit, SDKs) ──
+
+  app.get("/:id/v1/models", (c) => {
+    const e = c.get("endpoint");
+    try { requireProtocol(e, "openai"); } catch (err) { return fail(c, err); }
+    return c.json({ object: "list", data: [{ id: e.id, object: "model", created: Math.floor(Date.parse(e.createdAt) / 1000), owned_by: "polpo" }] });
+  });
+
+  app.post("/:id/v1/chat/completions", async (c) => {
+    const svc = c.get("svc"), e = c.get("endpoint"), caller = c.get("caller");
+    let run: EndpointRun;
+    let isStream: boolean;
+    const voice = c.req.header(VOICE_TURN_HEADER) === "1" && protocolsOf(e).includes("voice");
+    try {
+      requireProtocol(e, "openai");
+      if (!/^application\/json\b/i.test(c.req.header("content-type") ?? "")) throw new EndpointError("Send JSON (content-type: application/json)", 415, "unsupported_media_type");
+      // a client sends the whole conversation each time: the cap is wider than a run's input
+      const body = await smallJson(c, Math.max(e.limits.maxInputBytes, 1024 * 1024));
+      const req = parseChatCompletion(body, { session: c.req.header("x-polpo-session") ?? undefined });
+      isStream = req.stream;
+      const runReq = { message: req.message, ...(req.user ? { user: req.user } : {}), ...(req.session ? { session: req.session } : {}), ...(voice ? { voice: true } : {}) };
+      // a spoken turn that interrupts the reply being said: that reply is dropped
+      if (voice) await svc.interruptSession(caller, runReq);
+      run = (await svc.startRun(e, caller, runReq)).run;
+    } catch (err) { return fail(c, err); }
+    const id = `chatcmpl-${run.id}`, model = e.id, created = Math.floor(Date.now() / 1000);
+    c.header("x-run-id", run.id);
+
+    if (!isStream) {
+      const done = await svc.waitRun(e.id, run.id, e.limits.syncTimeoutSeconds * 1000);
+      if (!done || !["completed", "failed", "cancelled"].includes(done.status)) {
+        await svc.cancel(e.id, run.id).catch(() => undefined);
+        return c.json({ error: { message: `No answer within ${e.limits.syncTimeoutSeconds} s`, code: "timeout" } }, 504);
+      }
+      if (done.status !== "completed") return c.json({ error: { message: done.error ?? `The run ${done.status}`, code: done.status } }, 502);
+      return c.json({
+        id, object: "chat.completion", created, model,
+        choices: [{ index: 0, message: { role: "assistant", content: done.text }, finish_reason: "stop" }],
+        ...(done.costUsd !== undefined ? { polpo: { run: done.id, costUsd: done.costUsd } } : {}),
+      });
+    }
+
+    c.header("Content-Type", "text/event-stream");
+    c.header("Cache-Control", "no-cache");
+    c.header("Connection", "keep-alive");
+    return stream(c, async (s) => {
+      let sent = "";
+      let fillerSent = false;
+      let closed = false;
+      let wake: (() => void) | undefined;
+      const write = async (text: string) => { if (!closed) await s.write(text).catch(() => { closed = true; }); };
+      s.onAbort(() => {
+        closed = true; wake?.();
+        // the caller hung up (or was interrupted): the reply is no longer wanted
+        void svc.cancel(e.id, run.id).catch(() => undefined);
+      });
+      await write(chunk(id, model, created, { role: "assistant", content: "" }));
+      const stop = svc.watchRun(caller, run.id, () => wake?.());
+      try {
+        for (;;) {
+          const now = svc.getRunState(e.id, run.id);
+          if (now) {
+            if (now.text.startsWith(sent) && now.text.length > sent.length) {
+              await write(chunk(id, model, created, { content: now.text.slice(sent.length) }));
+              sent = now.text;
+            }
+            if (voice && !fillerSent && !sent && e.voice?.toolFiller && now.steps.some((st) => st.kind === "tool")) {
+              fillerSent = true;
+              await write(chunk(id, model, created, { content: `${e.voice.toolFiller} ` }));
+            }
+            if (["completed", "failed", "cancelled"].includes(now.status)) {
+              if (now.status === "failed" && !sent) {
+                if (voice) await write(chunk(id, model, created, { content: voiceSorry(e.voice?.language) }));
+                else await write(`data: ${JSON.stringify({ error: { message: now.error ?? "The run failed", code: "run_failed" } })}\n\n`);
+              }
+              break;
+            }
+          }
+          if (closed) break;
+          // every change of the run wakes the loop; a second at most in between
+          await new Promise<void>((r) => { wake = r; setTimeout(r, 1000); });
+          wake = undefined;
+        }
+        await write(chunk(id, model, created, {}, "stop"));
+        await write("data: [DONE]\n\n");
+      } finally {
+        stop();
+      }
+    });
+  });
+
+  // ── voice: a realtime call (ElevenLabs Agents) answered by the endpoint's agent ──
+
+  app.post("/:id/voice/session", async (c) => {
+    try {
+      const body = await smallJson(c, 4096) as { user?: string; session?: string };
+      return c.json(await c.get("svc").voiceSession(c.get("endpoint"), c.get("caller"), {
+        ...(body.user !== undefined ? { user: body.user } : {}),
+        ...(body.session !== undefined ? { session: body.session } : {}),
+      }), 201);
     } catch (err) { return fail(c, err); }
   });
 
@@ -286,13 +434,27 @@ const inputSchema = z.object({
   task: z.object({ provider: z.enum(["daytona", "e2b"]), effort: z.enum(["low", "medium", "high", "xhigh"]).optional(), timeoutMinutes: z.number().int() }).partial().nullable(),
   limits: limitsSchema,
   allowedOrigins: z.array(z.string()),
+  protocols: z.array(z.enum(["runs", "openai", "voice"])).openapi({ description: "How it can be called, one or more: runs (POST /a/{id}/runs, the default), openai (OpenAI Chat Completions at /a/{id}/v1, turn mode), voice (a realtime call through ElevenLabs Agents, needs openai)" }),
+  voice: z.object({
+    voiceId: z.string().nullable().openapi({ description: "ElevenLabs voice id (null: ElevenLabs' default)" }),
+    language: z.string().openapi({ description: "ISO 639-1, e.g. it" }),
+    firstMessage: z.string().nullable().openapi({ description: "Said when the call starts (null: it waits for the user)" }),
+    ttsModel: z.string().nullable(),
+    toolFiller: z.string().nullable().openapi({ description: "Said at once when the agent starts a tool before answering, e.g. \"Un attimo, controllo.\"" }),
+    maxDurationSeconds: z.number().int(),
+  }).partial().nullable().openapi({ description: "The voice protocol's settings; Polpo keeps an ElevenLabs agent in step with them (the ElevenLabs key: the agent's vault, service elevenlabs, or ELEVENLABS_API_KEY)" }),
 }).partial().openapi("AgentEndpointInput");
 const keySchema = z.object({
   id: z.string(), name: z.string(), hint: z.string(), status: z.enum(["active", "revoked"]),
   budget: z.object({ dailyUsd: z.number().optional(), monthlyUsd: z.number().optional() }).optional(),
   createdAt: z.string(), lastUsedAt: z.string().optional(), revokedAt: z.string().optional(), previousUntil: z.string().optional(),
 }).openapi("AgentEndpointKey");
-const endpointSchema = inputSchema.extend({ id: z.string(), url: z.string(), keys: z.array(keySchema), stats: any, createdAt: z.string(), updatedAt: z.string() }).openapi("AgentEndpoint");
+const endpointSchema = inputSchema.extend({
+  id: z.string(), url: z.string(),
+  urls: z.object({ runs: z.string().optional(), openai: z.string().optional(), voice: z.string().optional() }).openapi({ description: "The enabled protocols' addresses" }),
+  voice: any.optional().openapi({ description: "Voice settings, with the ElevenLabs agentId, syncedAt and syncError" }),
+  keys: z.array(keySchema), stats: any, createdAt: z.string(), updatedAt: z.string(),
+}).openapi("AgentEndpoint");
 
 export function endpointAdminRoutes(deps: EndpointRouteDeps): OpenAPIHono {
   const app = new OpenAPIHono();
@@ -396,6 +558,17 @@ export function endpointAdminRoutes(deps: EndpointRouteDeps): OpenAPIHono {
   app.openapi(createRoute({ method: "post", path: "/{id}/runs/{runId}/cancel", tags: T, summary: "Cancel a run",
     request: { params: runParams }, responses: { 200: json(okOf(any), "The run"), ...errors } }),
   (c) => guard(c, async () => { const p = c.req.valid("param"); return c.json({ ok: true as const, data: await need().cancelFor(admin(p.id), p.runId) as never }, 200); }));
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/voice/session", tags: T, summary: "Start a test voice call",
+    description: "The voice protocol from the dashboard: ElevenLabs credentials (signed URL, WebRTC token) and the dynamic variables to start a call with the endpoint's agent, as a test user (its turns are test runs).",
+    request: { params: idParam, ...body(z.object({ user: z.string().optional(), session: z.string().optional() })) },
+    responses: { 201: json(okOf(any), "Credentials to start the call"), ...errors } }),
+  (c) => guard(c, async () => {
+    const id = c.req.valid("param").id, svc = need();
+    const b = c.req.valid("json");
+    const data = await svc.voiceSession(svc.require(id), admin(id), { user: b.user ?? "dashboard", ...(b.session ? { session: b.session } : {}) });
+    return c.json({ ok: true as const, data: data as never }, 201);
+  }));
 
   app.openapi(createRoute({ method: "post", path: "/{id}/test", tags: T, summary: "Test the endpoint",
     description: "A run from the dashboard (no key; marked test, not counted in a key's budget). Waits for a turn up to the sync timeout.",

@@ -6880,11 +6880,33 @@
           {
             "type": "object",
             "properties": {
+              "voice": {
+                "type": "object",
+                "additionalProperties": {
+                  "nullable": true
+                },
+                "description": "Voice settings, with the ElevenLabs agentId, syncedAt and syncError"
+              },
               "id": {
                 "type": "string"
               },
               "url": {
                 "type": "string"
+              },
+              "urls": {
+                "type": "object",
+                "properties": {
+                  "runs": {
+                    "type": "string"
+                  },
+                  "openai": {
+                    "type": "string"
+                  },
+                  "voice": {
+                    "type": "string"
+                  }
+                },
+                "description": "The enabled protocols' addresses"
               },
               "keys": {
                 "type": "array",
@@ -6908,6 +6930,7 @@
             "required": [
               "id",
               "url",
+              "urls",
               "keys",
               "stats",
               "createdAt",
@@ -7085,6 +7108,51 @@
             "items": {
               "type": "string"
             }
+          },
+          "protocols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "runs",
+                "openai",
+                "voice"
+              ]
+            },
+            "description": "How it can be called, one or more: runs (POST /a/{id}/runs, the default), openai (OpenAI Chat Completions at /a/{id}/v1, turn mode), voice (a realtime call through ElevenLabs Agents, needs openai)"
+          },
+          "voice": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "voiceId": {
+                "type": "string",
+                "nullable": true,
+                "description": "ElevenLabs voice id (null: ElevenLabs' default)"
+              },
+              "language": {
+                "type": "string",
+                "description": "ISO 639-1, e.g. it"
+              },
+              "firstMessage": {
+                "type": "string",
+                "nullable": true,
+                "description": "Said when the call starts (null: it waits for the user)"
+              },
+              "ttsModel": {
+                "type": "string",
+                "nullable": true
+              },
+              "toolFiller": {
+                "type": "string",
+                "nullable": true,
+                "description": "Said at once when the agent starts a tool before answering, e.g. \"Un attimo, controllo.\""
+              },
+              "maxDurationSeconds": {
+                "type": "integer"
+              }
+            },
+            "description": "The voice protocol's settings; Polpo keeps an ElevenLabs agent in step with them (the ElevenLabs key: the agent's vault, service elevenlabs, or ELEVENLABS_API_KEY)"
           }
         }
       },
@@ -67306,6 +67374,140 @@
         "responses": {
           "200": {
             "description": "The run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "nullable": true
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such endpoint (or key, run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "details": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/endpoints/{id}/voice/session": {
+      "post": {
+        "tags": [
+          "Agent endpoints"
+        ],
+        "summary": "Start a test voice call",
+        "description": "The voice protocol from the dashboard: ElevenLabs credentials (signed URL, WebRTC token) and the dynamic variables to start a call with the endpoint's agent, as a test user (its turns are test runs).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "user": {
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Credentials to start the call",
             "content": {
               "application/json": {
                 "schema": {

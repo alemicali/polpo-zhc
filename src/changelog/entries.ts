@@ -33,6 +33,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-endpoint-protocols-voice",
+    date: "2026-12-16",
+    kind: "new",
+    title: "Parla a voce con un agente, in tempo reale",
+    summary: "Un endpoint può rispondere anche come modello OpenAI e in chiamata vocale con ElevenLabs: scegli tu quali protocolli attivare.",
+    body: [
+      "Ogni endpoint ora ha i suoi **protocolli**, uno o più, da Impostazioni → Protocols:",
+      "",
+      "- **Runs API**: quello di sempre, con esecuzioni da seguire dal vivo.",
+      "- **Compatibile OpenAI**: l'endpoint diventa un modello OpenAI (`/v1/chat/completions`). Qualunque app o piattaforma che accetta un LLM personalizzato può usarlo, e la conversazione resta in Polpo con memoria e strumenti dell'utente.",
+      "- **Voce (ElevenLabs)**: una chiamata vocale dal vivo, con riconoscimento della voce, interruzioni e voce sintetica di ElevenLabs. Risponde il tuo agente. Polpo crea e tiene aggiornato l'agente ElevenLabs per te.",
+      "",
+      "Per la voce puoi scegliere lingua, voce, la frase d'apertura e quella da dire mentre l'agente controlla qualcosa. La chiave ElevenLabs va nel vault dell'agente (servizio `elevenlabs`). Ogni chiamata è legata a un solo utente: l'agente vede solo la sua memoria.",
+      "",
+      "Provala da **Test → Voice call**.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri gli endpoint", to: "/endpoints" },
+  },
+  {
     id: "2026-12-16-computer-file-transfer",
     date: "2026-12-16",
     kind: "new",

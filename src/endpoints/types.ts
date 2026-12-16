@@ -13,6 +13,47 @@
 export type EndpointMode = "turn" | "task";
 export const ENDPOINT_MODES: readonly EndpointMode[] = ["turn", "task"];
 
+/**
+ * How an endpoint can be called (one or more, chosen by its owner):
+ *   runs    the endpoint's own API (POST /a/{id}/runs, reactive watch): every mode
+ *   openai  OpenAI Chat Completions compatible (POST /a/{id}/v1/chat/completions): turn mode only
+ *   voice   a realtime voice conversation (ElevenLabs Agents does speech, turn-taking and voice;
+ *           the agent answers through the openai protocol): turn mode only, needs openai
+ */
+export type EndpointProtocol = "runs" | "openai" | "voice";
+export const ENDPOINT_PROTOCOLS: readonly EndpointProtocol[] = ["runs", "openai", "voice"];
+export const DEFAULT_PROTOCOLS: readonly EndpointProtocol[] = ["runs"];
+export const protocolsOf = (e: { protocols?: EndpointProtocol[] }): EndpointProtocol[] => e.protocols?.length ? e.protocols : [...DEFAULT_PROTOCOLS];
+
+/** The voice protocol: an ElevenLabs agent that speaks with the endpoint's agent as its brain. */
+export interface EndpointVoice {
+  provider: "elevenlabs";
+  /** The ElevenLabs agent Polpo created for this endpoint (it keeps it in sync, deletes it with the endpoint). */
+  agentId?: string;
+  /** ElevenLabs voice id (absent: ElevenLabs' default voice). */
+  voiceId?: string;
+  /** Language of speech recognition and voice (ISO 639-1, e.g. "it"). */
+  language: string;
+  /** What the agent says when the call starts (absent: it waits for the user). */
+  firstMessage?: string;
+  /** ElevenLabs TTS model (absent: ElevenLabs' default for the language). */
+  ttsModel?: string;
+  /** Said at once when the agent starts a tool before answering (absent: silence until the answer). */
+  toolFiller?: string;
+  /** Longest call (seconds). */
+  maxDurationSeconds: number;
+  /** Last sync with ElevenLabs, and why it failed. */
+  syncedAt?: string;
+  syncError?: string;
+}
+
+export const VOICE_LIMITS = {
+  defaultMaxDurationSeconds: 15 * 60,
+  maxMaxDurationSeconds: 2 * 60 * 60,
+  maxFirstMessageChars: 500,
+  maxFillerChars: 200,
+} as const;
+
 export type EndpointRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 export const TERMINAL_RUN_STATUSES: readonly EndpointRunStatus[] = ["completed", "failed", "cancelled"];
 export const isTerminalRunStatus = (s: EndpointRunStatus): boolean => TERMINAL_RUN_STATUSES.includes(s);
@@ -124,6 +165,10 @@ export interface AgentEndpoint {
   /** A published version of it (absent: its production version at each run). */
   agentVersion?: string;
   mode: EndpointMode;
+  /** How it can be called (absent: ["runs"]). */
+  protocols?: EndpointProtocol[];
+  /** The voice protocol's settings (present when it is or was enabled). */
+  voice?: EndpointVoice;
   /** What the agent is told for this endpoint, before the caller's data. */
   instructions?: string;
   /** JSON Schema the caller's `input` must match (400 otherwise). */
@@ -153,6 +198,8 @@ export type AgentEndpointView = Omit<AgentEndpoint, "keys"> & {
   keys: EndpointKeyView[];
   /** POST <url>/runs. */
   url: string;
+  /** The enabled protocols' addresses. */
+  urls: { runs?: string; openai?: string; voice?: string };
   stats: EndpointStats;
 };
 

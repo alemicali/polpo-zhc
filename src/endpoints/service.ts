@@ -8,10 +8,12 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { validateJsonSchema } from "@polpo-ai/core";
 import type { VaultStore } from "@polpo-ai/core";
 import { LiveHub, type LiveMessage } from "./live.js";
+import { ElevenLabsError, deleteAgent, startCredentials, upsertAgent, VOICE_TOKEN_VARIABLE, type FetchLike } from "./elevenlabs.js";
 import { FileEndpointStore, isEndpointId, sessionKey, summarizeRun, userDirName } from "./store.js";
 import {
-  ANONYMOUS_USER, DEFAULT_SESSION, ENDPOINT_LIMITS, ENDPOINT_MODES, SESSION_ID_PATTERN, USER_CONTEXT_TOOLS, USER_ID_PATTERN,
-  isTerminalRunStatus,
+  ANONYMOUS_USER, DEFAULT_SESSION, ENDPOINT_LIMITS, ENDPOINT_MODES, ENDPOINT_PROTOCOLS, SESSION_ID_PATTERN, USER_CONTEXT_TOOLS, USER_ID_PATTERN,
+  VOICE_LIMITS, isTerminalRunStatus, protocolsOf,
+  type EndpointProtocol, type EndpointVoice,
   type AgentEndpoint, type AgentEndpointView, type EndpointKey, type EndpointKeyView, type EndpointLimits, type EndpointMode,
   type EndpointRun, type EndpointRunFile, type EndpointRunPage, type EndpointRunStatus, type EndpointRunStep, type EndpointSession,
   type EndpointStats, type EndpointTaskOptions, type EndpointUserSummary,
@@ -94,6 +96,10 @@ export interface EndpointServiceDeps {
    */
   /** Task mode (runs isolated for the user, task-user-context.ts); false turns it off. Default: on. */
   taskMode?: boolean;
+  /** The ElevenLabs API key for the voice protocol (the agent's vault, service elevenlabs, or ELEVENLABS_API_KEY). */
+  elevenLabsKey?: (agent: string) => Promise<string | undefined>;
+  /** HTTP for ElevenLabs (tests replace it). */
+  fetch?: FetchLike;
 }
 
 export const TASK_MODE_UNAVAILABLE = "Task mode is not available yet: task runs need an isolation profile of their own (the agent's memory, vault and tools must not reach an app's users). Use turn mode.";
@@ -115,6 +121,10 @@ export interface EndpointInput {
   task?: Partial<EndpointTaskOptions> | null;
   limits?: Partial<EndpointLimits>;
   allowedOrigins?: string[];
+  /** How it can be called: runs, openai, voice (one or more). */
+  protocols?: EndpointProtocol[];
+  /** The voice protocol's settings (null: forget them). */
+  voice?: Partial<Pick<EndpointVoice, "voiceId" | "language" | "firstMessage" | "ttsModel" | "toolFiller" | "maxDurationSeconds">> | null;
 }
 
 export interface RunRequest {
@@ -136,6 +146,8 @@ export interface RunRequest {
    * WhatsApp tools answer only there. Internal only, like media.
    */
   origin?: { channel: string; chatId: string };
+  /** A spoken turn (the voice protocol): the reply is said aloud. Internal only. */
+  voice?: boolean;
 }
 
 export type TurnMediaPart =
@@ -213,6 +225,9 @@ export function runContent(endpoint: AgentEndpoint, req: RunRequest): string {
   return parts.join("\n\n");
 }
 
+/** A spoken turn: the reply goes to a voice, not a screen. */
+export const VOICE_TURN_NOTE = "This is a live voice call: your reply is spoken aloud. Answer briefly and naturally, as plain speech: no markdown, lists, tables, links, code or emoji.";
+
 const outputInstruction = (schema: Record<string, unknown>) => [
   "Your final answer is read by a program: reply with only one JSON value that matches this JSON Schema, with no text around it.",
   "```json", JSON.stringify(schema, null, 2), "```",
@@ -274,9 +289,19 @@ export class EndpointService {
     return `${base}/a/${id}`;
   }
 
+  /** The enabled protocols' addresses. */
+  urls(e: AgentEndpoint): AgentEndpointView["urls"] {
+    const p = protocolsOf(e), base = this.url(e.id);
+    return {
+      ...(p.includes("runs") ? { runs: `${base}/runs` } : {}),
+      ...(p.includes("openai") ? { openai: `${base}/v1` } : {}),
+      ...(p.includes("voice") ? { voice: `${base}/voice/session` } : {}),
+    };
+  }
+
   view(e: AgentEndpoint): AgentEndpointView {
     const { keys, ...rest } = e;
-    return { ...rest, keys: keys.map((k) => keyView(k)), url: this.url(e.id), stats: this.stats(e.id) };
+    return { ...rest, protocols: protocolsOf(e), keys: keys.map((k) => keyView(k)), url: this.url(e.id), urls: this.urls(e), stats: this.stats(e.id) };
   }
 
   stats(id: string): EndpointStats {
@@ -321,6 +346,7 @@ export class EndpointService {
       ...(by ? { createdBy: by } : {}),
     };
     const e = await this.apply(base, input);
+    await this.syncVoice(undefined, e);
     this.store.save(e);
     this.deps.emit?.("changed", { id: e.id, action: "created" });
     return this.view(e);
@@ -330,6 +356,7 @@ export class EndpointService {
     const current = this.require(id);
     const next = await this.apply(current, input);
     next.updatedAt = iso(this.now());
+    await this.syncVoice(current, next);
     this.store.save(next);
     if (next.limits.runRetention < current.limits.runRetention) {
       const all = this.store.allRunSummaries(id);
@@ -347,6 +374,7 @@ export class EndpointService {
     // users' conversations and memories go with it
     for (const s of Object.values(this.store.sessions(id))) await this.eraseUserData(e, s.keyId, s.user).catch(() => undefined);
     await this.deps.vault()?.remove(VAULT_OWNER, vaultService(id)).catch(() => false);
+    if (e.voice?.agentId) await this.dropVoiceAgent(e, e.voice.agentId).catch((err) => this.log("warn", `${id}: the ElevenLabs agent ${e.voice?.agentId} was not deleted: ${errText(err)}`));
     const ok = this.store.remove(id);
     this.deps.emit?.("changed", { id, action: "deleted" });
     return ok;
@@ -458,6 +486,47 @@ export class EndpointService {
         else next.allowedOrigins = [...new Set(input.allowedOrigins)];
       }
     }
+    if (input.protocols !== undefined) {
+      if (!Array.isArray(input.protocols) || !input.protocols.length || input.protocols.some((p) => !ENDPOINT_PROTOCOLS.includes(p))) problems.push(`protocols: one or more of ${ENDPOINT_PROTOCOLS.join(", ")}`);
+      else next.protocols = ENDPOINT_PROTOCOLS.filter((p) => input.protocols!.includes(p));
+    }
+    if (input.voice !== undefined) {
+      if (input.voice === null) { if (!protocolsOf(next).includes("voice")) delete next.voice; }
+      else if (typeof input.voice !== "object" || Array.isArray(input.voice)) problems.push("voice: an object");
+      else {
+        const v = input.voice;
+        const cur: EndpointVoice = next.voice ?? { provider: "elevenlabs", language: "it", maxDurationSeconds: VOICE_LIMITS.defaultMaxDurationSeconds };
+        const text = (k: "voiceId" | "firstMessage" | "ttsModel" | "toolFiller", max: number, pattern?: RegExp) => {
+          const val = v[k];
+          if (val === undefined) return;
+          if (val === null || (typeof val === "string" && !val.trim())) { delete cur[k]; return; }
+          if (typeof val !== "string" || val.length > max || (pattern && !pattern.test(val))) { problems.push(`voice.${k}: ${pattern ? "not valid" : `at most ${max} characters`}`); return; }
+          cur[k] = val.trim();
+        };
+        text("voiceId", 64, /^[A-Za-z0-9_-]{1,64}$/);
+        text("ttsModel", 64, /^[A-Za-z0-9_.-]{1,64}$/);
+        text("firstMessage", VOICE_LIMITS.maxFirstMessageChars);
+        text("toolFiller", VOICE_LIMITS.maxFillerChars);
+        if (v.language !== undefined) {
+          if (typeof v.language !== "string" || !/^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(v.language)) problems.push("voice.language: an ISO 639-1 code, e.g. it or en");
+          else cur.language = v.language;
+        }
+        if (v.maxDurationSeconds !== undefined) {
+          const d = v.maxDurationSeconds;
+          if (!Number.isInteger(d) || d < 30 || d > VOICE_LIMITS.maxMaxDurationSeconds) problems.push(`voice.maxDurationSeconds: 30–${VOICE_LIMITS.maxMaxDurationSeconds}`);
+          else cur.maxDurationSeconds = d;
+        }
+        next.voice = cur;
+      }
+    }
+    {
+      // the openai and voice protocols are one chat turn per call; voice speaks through openai
+      const p = protocolsOf(next);
+      if (next.mode !== "turn" && (p.includes("openai") || p.includes("voice"))) problems.push("protocols: openai and voice need turn mode");
+      if (p.includes("voice") && !p.includes("openai")) problems.push("protocols: voice needs openai too (ElevenLabs talks to the agent through it)");
+      if (p.includes("voice") && next.outputSchema) problems.push("protocols: voice cannot have an output schema (the reply is spoken)");
+      if (p.includes("voice")) next.voice ??= { provider: "elevenlabs", language: "it", maxDurationSeconds: VOICE_LIMITS.defaultMaxDurationSeconds };
+    }
     // the agent (and version) must exist
     if (input.agent !== undefined || input.agentVersion !== undefined) {
       const why = await this.runner().checkAgent(next.agent, next.agentVersion);
@@ -466,6 +535,91 @@ export class EndpointService {
     if (next.mode === "task" && !next.task) next.task = { provider: "daytona", timeoutMinutes: ENDPOINT_LIMITS.defaultTaskTimeoutMinutes };
     if (problems.length) throw new EndpointError(`Invalid endpoint: ${problems.join("; ")}`, 400, "invalid_endpoint", problems);
     return next;
+  }
+
+  // ── Voice (ElevenLabs) ──
+
+  private fetchFn(): FetchLike { return this.deps.fetch ?? ((input, init) => fetch(input, init)); }
+
+  private async elevenLabsKey(e: AgentEndpoint): Promise<string> {
+    const key = await this.deps.elevenLabsKey?.(e.agent).catch(() => undefined);
+    if (!key) throw new EndpointError(`voice: no ElevenLabs API key: put it in the vault of "${e.agent}" (service elevenlabs, field key) or set ELEVENLABS_API_KEY`, 400, "no_voice_key");
+    return key;
+  }
+
+  private async dropVoiceAgent(e: AgentEndpoint, agentId: string): Promise<void> {
+    const key = await this.deps.elevenLabsKey?.(e.agent).catch(() => undefined);
+    if (!key) throw new Error("no ElevenLabs API key");
+    await deleteAgent(this.fetchFn(), key, agentId);
+  }
+
+  /**
+   * Keep the endpoint's ElevenLabs agent in step with its definition: created when the voice
+   * protocol is turned on, updated when what it says or how changes, deleted when it is turned off.
+   * A failure refuses the change (nothing is saved).
+   */
+  private async syncVoice(prev: AgentEndpoint | undefined, next: AgentEndpoint): Promise<void> {
+    const wants = protocolsOf(next).includes("voice");
+    const oldAgent = prev?.voice?.agentId ?? next.voice?.agentId;
+    if (!wants) {
+      if (oldAgent) {
+        await this.dropVoiceAgent(prev ?? next, oldAgent).catch((err) => this.log("warn", `${next.id}: the ElevenLabs agent ${oldAgent} was not deleted: ${errText(err)}`));
+        if (next.voice) { delete next.voice.agentId; delete next.voice.syncedAt; delete next.voice.syncError; }
+      }
+      return;
+    }
+    const voice = next.voice!;
+    const shape = (e: AgentEndpoint | undefined) => e && JSON.stringify([e.name, e.agent, protocolsOf(e).includes("voice"), e.voice?.voiceId, e.voice?.language, e.voice?.firstMessage, e.voice?.ttsModel, e.voice?.maxDurationSeconds]);
+    const base = this.url(next.id);
+    if (prev?.voice?.agentId && !prev.voice.syncError && shape(prev) === shape(next) && prev.voice.syncedAt) return;
+    if (!/^https:\/\//.test(base)) throw new EndpointError("voice: ElevenLabs needs this instance's public HTTPS address (publish /a/ with Tailscale Funnel)", 400, "no_public_url");
+    const key = await this.elevenLabsKey(next);
+    try {
+      voice.agentId = await upsertAgent(this.fetchFn(), key, { name: `Polpo · ${next.name}`.slice(0, 100), llmUrl: `${base}/v1`, model: next.id, voice });
+      voice.syncedAt = iso(this.now());
+      delete voice.syncError;
+    } catch (err) {
+      if (err instanceof ElevenLabsError) throw new EndpointError(`voice: ${err.message}`, 502, "voice_sync_failed");
+      throw err;
+    }
+  }
+
+  /**
+   * Start a voice call for a user: a user token for this one conversation (it reaches ElevenLabs as
+   * a dynamic variable and comes back on every turn), and ElevenLabs' credentials to open the call
+   * (a WebSocket signed URL and a WebRTC token).
+   */
+  async voiceSession(e: AgentEndpoint, caller: Caller, req: { user?: string; session?: string }): Promise<{
+    agentId: string; signedUrl: string; conversationToken: string; conversationId?: string;
+    dynamicVariables: Record<string, string>; user: string; session: string; expiresAt: string;
+  }> {
+    if (!protocolsOf(e).includes("voice")) throw new EndpointError("The voice protocol is not enabled on this endpoint", 404, "protocol_disabled");
+    const agentId = e.voice?.agentId;
+    if (!agentId) throw new EndpointError("The voice protocol is not set up yet: save the endpoint again", 503, "voice_not_ready");
+    const { user, session } = this.resolveUser(caller, { ...(req.user !== undefined ? { user: req.user } : {}), ...(req.session !== undefined ? { session: req.session } : {}) });
+    this.checkLimits(e, caller, user);
+    const ttl = Math.min(ENDPOINT_LIMITS.maxTokenTtlSeconds, (e.voice?.maxDurationSeconds ?? VOICE_LIMITS.defaultMaxDurationSeconds) + 600);
+    const minted = await this.signToken(e.id, caller.keyId, user, session, ttl);
+    const key = await this.elevenLabsKey(e);
+    try {
+      const creds = await startCredentials(this.fetchFn(), key, agentId);
+      return { agentId, ...creds, dynamicVariables: { [VOICE_TOKEN_VARIABLE]: minted.token }, user, session, expiresAt: minted.expiresAt };
+    } catch (err) {
+      if (err instanceof ElevenLabsError) throw new EndpointError(`The voice call could not start: ${err.message}`, 502, "voice_unavailable");
+      throw err;
+    }
+  }
+
+  /**
+   * A new turn of a spoken conversation while the previous one is still being written (the person
+   * interrupted): the old one is cancelled, so the new one is not refused as "session busy".
+   */
+  async interruptSession(caller: Caller, req: { user?: string; session?: string }): Promise<void> {
+    const { user, session } = this.resolveUser(caller, req);
+    const busy = [...this.live.values()].filter((r) => r.endpointId === caller.endpointId && r.keyId === caller.keyId
+      && r.user === user && r.session === session && this.active.has(r.id));
+    for (const r of busy) await this.cancel(caller.endpointId, r.id).catch(() => undefined);
+    if (busy.length) await this.waitSessionIdle(caller, user, session, 5000);
   }
 
   // ── Keys ──
@@ -641,6 +795,11 @@ export class EndpointService {
     if (bearer.startsWith("put_")) {
       const claims = await this.verifyToken(e, bearer);
       if (!claims) throw deny();
+      // a voice call started from the dashboard (only the admin API mints these): a test, like its runs
+      if (claims.k === TEST_KEY) {
+        if (!e.enabled) throw disabled();
+        return { endpoint: e, caller: { endpointId: id, keyId: TEST_KEY, kind: "token", user: claims.u, ...(claims.s ? { session: claims.s } : {}) } };
+      }
       const key = e.keys.find((k) => k.id === claims.k && !k.revokedAt && !k.channel);
       if (!key) throw deny();
       if (!e.enabled) throw disabled();
@@ -678,9 +837,13 @@ export class EndpointService {
     const session = o.session === undefined ? undefined : checkSession(o.session);
     const ttl = o.ttlSeconds ?? ENDPOINT_LIMITS.defaultTokenTtlSeconds;
     if (!Number.isInteger(ttl) || ttl < 30 || ttl > ENDPOINT_LIMITS.maxTokenTtlSeconds) throw new EndpointError(`ttlSeconds: 30–${ENDPOINT_LIMITS.maxTokenTtlSeconds}`, 400);
-    const secret = (await this.signingSecret(caller.endpointId, true))!;
+    return this.signToken(caller.endpointId, caller.keyId, user, session, ttl);
+  }
+
+  private async signToken(endpointId: string, keyId: string, user: string, session: string | undefined, ttl: number): Promise<{ token: string; expiresAt: string; user: string; session?: string }> {
+    const secret = (await this.signingSecret(endpointId, true))!;
     const exp = Math.floor(this.now() / 1000) + ttl;
-    const payload = b64url(JSON.stringify({ e: caller.endpointId, k: caller.keyId, u: user, ...(session ? { s: session } : {}), x: exp }));
+    const payload = b64url(JSON.stringify({ e: endpointId, k: keyId, u: user, ...(session ? { s: session } : {}), x: exp }));
     const sig = createHmac("sha256", secret).update(payload).digest("base64url");
     return { token: `put_${payload}.${sig}`, expiresAt: iso(exp * 1000), user, ...(session ? { session } : {}) };
   }
@@ -810,7 +973,7 @@ export class EndpointService {
       ...(o.idempotencyKey ? { idempotencyKey: o.idempotencyKey } : {}),
       version: 1,
       createdAt: iso(now),
-      ...(caller.kind === "admin" ? { test: true } : {}),
+      ...(caller.kind === "admin" || caller.keyId === TEST_KEY ? { test: true } : {}),
     };
     this.live.set(run.id, run);
     this.store.saveRun(run, e.limits.runRetention);
@@ -1061,7 +1224,7 @@ export class EndpointService {
     };
     const turn = (content: string | Array<{ type: "text"; text: string } | TurnMediaPart>) => runner.turn({
       agent: e.agent, ...(e.agentVersion ? { agentVersion: e.agentVersion } : {}), sessionId: chatSessionId!, content,
-      ...(e.instructions ? { system: e.instructions } : {}),
+      ...(e.instructions || req.voice ? { system: [e.instructions, req.voice ? VOICE_TURN_NOTE : undefined].filter(Boolean).join("\n\n") } : {}),
       tools: e.tools, maxSteps: e.limits.maxSteps, memoryScope, signal: a.abort.signal,
       ...(req.origin ? { origin: req.origin } : {}),
     }, onEvent);

@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@ai-sdk/react": "^3.0.88",
+    "@elevenlabs/client": "1.38.0",
     "@iconify-json/logos": "^1.2.11",
     "@iconify/react": "^6.0.2",
     "@lobehub/icons": "^2.46.0",

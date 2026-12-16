@@ -9,6 +9,39 @@
  * endpoint's tools, on a fresh Daytona/E2B machine per run; the run answers 202 to watch).
  */
 export type EndpointMode = "turn" | "task";
+/** How an endpoint can be called: runs (POST /runs + watch), openai (Chat Completions at /v1), voice (ElevenLabs Agents call). */
+export type EndpointProtocol = "runs" | "openai" | "voice";
+export const ENDPOINT_PROTOCOLS: readonly EndpointProtocol[] = ["runs", "openai", "voice"];
+
+/** The voice protocol's settings: Polpo keeps an ElevenLabs agent (agentId) whose brain is the endpoint. */
+export interface EndpointVoice {
+  provider: "elevenlabs";
+  agentId?: string;
+  voiceId?: string;
+  /** ISO 639-1. */
+  language: string;
+  firstMessage?: string;
+  ttsModel?: string;
+  /** Said at once when the agent uses a tool before answering. */
+  toolFiller?: string;
+  maxDurationSeconds: number;
+  syncedAt?: string;
+  syncError?: string;
+}
+
+/** Credentials for one voice call: open it with the ElevenLabs client SDK (signedUrl or conversationToken, plus dynamicVariables). */
+export interface EndpointVoiceSession {
+  agentId: string;
+  /** WebSocket, short-lived. */
+  signedUrl: string;
+  /** WebRTC, short-lived. */
+  conversationToken: string;
+  conversationId?: string;
+  dynamicVariables: Record<string, string>;
+  user: string;
+  session: string;
+  expiresAt: string;
+}
 export type EndpointRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export const ENDPOINT_TERMINAL_STATUSES: readonly EndpointRunStatus[] = ["completed", "failed", "cancelled"];
@@ -116,6 +149,11 @@ export interface AgentEndpoint {
   keys: EndpointKeyView[];
   /** POST <url>/runs. */
   url: string;
+  /** How it can be called (default ["runs"]). */
+  protocols: EndpointProtocol[];
+  /** The enabled protocols' addresses. */
+  urls: { runs?: string; openai?: string; voice?: string };
+  voice?: EndpointVoice;
   stats: EndpointStats;
   createdAt: string;
   updatedAt: string;
@@ -138,6 +176,10 @@ export interface AgentEndpointInput {
   task?: Partial<EndpointTaskOptions> | null;
   limits?: Partial<EndpointLimits>;
   allowedOrigins?: string[];
+  protocols?: EndpointProtocol[];
+  voice?: Partial<Pick<EndpointVoice, "language" | "maxDurationSeconds">> & {
+    voiceId?: string | null; firstMessage?: string | null; ttsModel?: string | null; toolFiller?: string | null;
+  } | null;
 }
 
 export interface EndpointRunStep {

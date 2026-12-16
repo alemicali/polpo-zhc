@@ -14,6 +14,18 @@ const state = vi.hoisted(() => ({
   bump() { state.listeners.forEach((l) => l()); },
 }));
 
+const voice = vi.hoisted(() => ({ started: [] as unknown[], ended: 0 }));
+vi.mock("@elevenlabs/client", () => ({
+  Conversation: {
+    startSession: async (o: { onConnect?: (p: { conversationId: string }) => void; onMessage?: (p: { message: string; source: string }) => void }) => {
+      voice.started.push(o);
+      o.onConnect?.({ conversationId: "conv_1" });
+      o.onMessage?.({ message: "Ciao!", source: "ai" });
+      return { endSession: async () => { voice.ended++; }, setMicMuted: () => {} };
+    },
+  },
+}));
+
 vi.mock("@polpo-ai/react", async () => {
   const React = await import("react");
   const useVersion = () => {
@@ -56,6 +68,10 @@ vi.mock("@polpo-ai/react", async () => {
         updateKey: async (keyId: string, o: unknown) => { call("updateKey", id, keyId, o); },
         revokeTokens: async () => { call("revokeTokens", id); },
         test: async (req: unknown) => { call("test", id, req); return state.live!; },
+        startVoiceSession: async (o: unknown) => {
+          call("startVoiceSession", id, o);
+          return { agentId: "agent_x", signedUrl: "wss://x", conversationToken: "rtc", dynamicVariables: { polpo_token: "put_x" }, user: "dashboard", session: "default", expiresAt: "2026-12-16T20:00:00Z" };
+        },
         cancelRun: async () => {},
         eraseUser: async (user: string, keyId: string) => { call("eraseUser", id, user, keyId); return { runs: 4, sessions: 2 }; },
         update: async () => undefined, remove: async () => {},
@@ -281,4 +297,49 @@ test("task mode: picked like turn, with its own tools and machine settings, save
   await click(buttons("Save").at(-1)!);
   const [, input] = state.calls.find((c) => c.fn === "updateEndpoint")!.args as [string, Record<string, unknown>];
   expect(input).toMatchObject({ mode: "task", tools: ["bash", "mcp__crm__*"], task: { provider: "daytona", timeoutMinutes: 45 } });
+});
+
+test("protocols: runs by default; OpenAI and voice need turn mode, voice needs OpenAI and no output schema", () => {
+  expect(formOf().protocols).toEqual(["runs"]);
+  const base = { ...formOf(), name: "x", agent: "support" };
+  expect(inputOf({ ...base, protocols: ["voice", "runs", "openai"] }).input.protocols).toEqual(["runs", "openai", "voice"]);
+  expect(inputOf({ ...base, protocols: [] }).errors.join("\n")).toMatch(/at least one/);
+  expect(inputOf({ ...base, protocols: ["voice"] }).errors.join("\n")).toMatch(/Voice needs OpenAI/);
+  expect(inputOf({ ...base, mode: "task", protocols: ["openai"] }).errors.join("\n")).toMatch(/turn mode/);
+  expect(inputOf({ ...base, protocols: ["openai", "voice"], outputSchema: '{"type":"object"}' }).errors.join("\n")).toMatch(/spoken/);
+  const { input, errors } = inputOf({ ...base, protocols: ["openai", "voice"], voice: { ...base.voice, firstMessage: " Ciao! ", toolFiller: "Un attimo.", maxDurationMinutes: "10" } });
+  expect(errors).toEqual([]);
+  expect(input.voice).toEqual({ voiceId: null, language: "it", firstMessage: "Ciao!", ttsModel: null, toolFiller: "Un attimo.", maxDurationSeconds: 600 });
+  // voice off: no voice settings sent
+  expect(inputOf({ ...base, protocols: ["openai"] }).input.voice).toBeUndefined();
+});
+
+test("an endpoint with OpenAI and voice: their addresses, the ElevenLabs agent, settings saved, a test call", async () => {
+  state.endpoints = [endpoint({
+    protocols: ["runs", "openai", "voice"],
+    urls: { runs: "https://host.ts.net/lumea/a/support-9f8e7d6c/runs", openai: "https://host.ts.net/lumea/a/support-9f8e7d6c/v1", voice: "https://host.ts.net/lumea/a/support-9f8e7d6c/voice/session" },
+    voice: { provider: "elevenlabs", agentId: "agent_x", language: "it", maxDurationSeconds: 900, syncedAt: "2026-12-16T10:00:00Z" },
+  })];
+  voice.started = []; voice.ended = 0;
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => ({}) } });
+  await render("/endpoints?endpoint=support-9f8e7d6c");
+  expect($('[data-testid="copy-openai-url"]')!.textContent).toBe("https://host.ts.net/lumea/a/support-9f8e7d6c/v1");
+  expect($('[data-testid="copy-openai-curl"]')!.textContent).toContain("/v1/chat/completions");
+  expect($('[data-testid="copy-voice-curl"]')!.textContent).toContain("/voice/session");
+  expect(document.body.textContent).toContain("agent_x");
+
+  await tab("Settings");
+  expect($('[data-testid="voice-fields"]')).not.toBeNull();
+  await type($<HTMLInputElement>('input[aria-label="First message"]')!, "Ciao!");
+  await click(buttons("Save").at(-1)!);
+  const [, input] = state.calls.find((c) => c.fn === "updateEndpoint")!.args as [string, Record<string, unknown>];
+  expect(input).toMatchObject({ protocols: ["runs", "openai", "voice"], voice: { firstMessage: "Ciao!", language: "it", maxDurationSeconds: 900 } });
+
+  await tab("Test");
+  await click($('[data-testid="voice-start"]')!);
+  expect(state.calls.find((c) => c.fn === "startVoiceSession")!.args).toEqual(["support-9f8e7d6c", { user: "dashboard" }]);
+  expect(voice.started[0]).toMatchObject({ conversationToken: "rtc", connectionType: "webrtc", dynamicVariables: { polpo_token: "put_x" } });
+  expect($('[data-testid="voice-transcript"]')!.textContent).toContain("Ciao!");
+  await click($('[data-testid="voice-stop"]')!);
+  expect(voice.ended).toBe(1);
 });

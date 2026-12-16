@@ -83,6 +83,40 @@ Per endpoint (`limits`): requests per minute per key and per user, runs going at
 
 Other users' runs, conversations, memory and files (another user of the same app, the same user id in another app, another endpoint); the agent's own memory, the shared memory, the instance's chats, drive, tasks, files, vault, mailboxes and computers; this machine's addresses (`http_fetch` reaches only the public internet); why a run failed inside the instance (`error` is a generic sentence, `errorDetail` is for the owner); internal ids (chat sessions, idempotency hashes). `src/__tests__/agent-endpoints.test.ts` ("isolation…", "hardening") and `src/__tests__/public-fetch.test.ts` check each of these.
 
+## Protocols
+
+An endpoint answers through one or more protocols (`protocols`, default `["runs"]`), chosen in Settings → Protocols, `polpo_endpoint_update { protocols }` or `PATCH /api/v1/endpoints/{id}`. A protocol that is off answers `404 protocol_disabled`.
+
+| Protocol | Address | Modes | For |
+|---|---|---|---|
+| `runs` | `/a/{id}/runs` | turn, task | Polpo's own API: runs with steps, files and output, watched live (below) |
+| `openai` | `/a/{id}/v1` | turn | OpenAI Chat Completions: any OpenAI client or platform that takes a custom LLM (ElevenLabs, Vapi, LiveKit, Pipecat, SDKs) |
+| `voice` | `/a/{id}/voice/session` | turn, needs `openai` | a realtime voice call through ElevenLabs Agents, answered by this agent |
+
+Keys, user tokens, users, conversations, memory, limits, budgets and erasure are the same whatever the protocol: a turn through `openai` or `voice` is a run like any other (listed under Runs, counted in budgets).
+
+### OpenAI compatible
+
+`POST /a/{id}/v1/chat/completions` with the key as API key (`Authorization: Bearer pak_…` or `put_…`). `GET /a/{id}/v1/models` lists the endpoint as its one model (any `model` is accepted).
+
+- **The conversation lives in Polpo.** Only the last message, which must be the user's, is the turn; earlier messages and `system` messages are ignored (the agent's instructions and the conversation's history are Polpo's). Text parts of a content array are joined.
+- `user` (body) is the app's user (a user token's own user wins); the conversation is header `x-polpo-session` or `metadata.session` (default `default`).
+- `stream: true`: `text/event-stream` of `chat.completion.chunk` (first the role, then the text as it is written, then `finish_reason: "stop"`) and `data: [DONE]`. Closing the stream cancels the run. Without stream: `chat.completion`, waiting up to the sync timeout (then `504`, the run cancelled); a failed run is `502`. The response carries `polpo: { run, costUsd }`.
+
+### Voice (ElevenLabs Agents)
+
+ElevenLabs does the call (WebRTC or WebSocket, speech recognition, turn taking, interruptions, voice); the agent answers every turn through the endpoint's OpenAI address. Turning `voice` on makes Polpo create an ElevenLabs agent (`voice.agentId`, named "Polpo · <endpoint>") and keep it in step with the settings:
+
+- `voice.language` (default `it`), `voice.voiceId` (ElevenLabs' default when absent), `voice.ttsModel`, `voice.firstMessage` (said when the call starts; absent: it waits for the user), `voice.toolFiller` (said at once when the agent uses a tool before answering, e.g. "Un attimo, controllo."), `voice.maxDurationSeconds` (30–7200, default 900).
+- The ElevenLabs key: the agent's vault (service `elevenlabs`, field `key`), else `ELEVENLABS_API_KEY`. ElevenLabs must reach the instance: `POLPO_PUBLIC_URL` must be https and `/a/` published (Funnel).
+- Turning voice off, or deleting the endpoint, deletes the ElevenLabs agent. A failure to sync is refused (`502 voice_sync_failed`) and nothing is saved.
+
+**A call.** The app's backend (server key, for `user`) or a browser (user token, for its user) calls `POST /a/{id}/voice/session { user?, session? }` → `201 { agentId, signedUrl, conversationToken, dynamicVariables, user, session, expiresAt }`, and opens the call with the ElevenLabs client SDK: `Conversation.startSession({ conversationToken, connectionType: "webrtc", dynamicVariables })` (or `{ signedUrl, dynamicVariables }` for WebSocket). `signedUrl` and `conversationToken` expire in minutes; `AgentEndpointClient.startVoiceSession()` in `@polpo-ai/sdk` does the first call.
+
+**Security.** The ElevenLabs agent has authentication on: a call starts only with credentials Polpo issued. `dynamicVariables.polpo_token` is a user token for that user and conversation (valid for the call's longest duration plus 10 minutes); ElevenLabs sends it back on every turn in header `x-polpo-token`, so each turn runs as that user, with their memory only and the endpoint's tools.
+
+**Spoken turns** (header `x-polpo-voice: 1`, which the ElevenLabs agent sends): the agent is told its reply is spoken (plain speech, short, no markdown or lists); a new turn of the same conversation cancels the one still answering (the user interrupted); a failed turn says a short apology instead of an error. Calls from the dashboard (Test → Voice call, `polpo_endpoint_voice_session`) are test runs.
+
 ## Public API
 
 Base: `<public URL>/a/{id}` (behind Tailscale Funnel publish `/<instance>/a/`). `Authorization: Bearer pak_…` or `put_…` (or `x-api-key`).
@@ -101,8 +135,11 @@ Base: `<public URL>/a/{id}` (behind Tailscale Funnel publish `/<instance>/a/`). 
 | `GET` | `/sessions/{session}/messages` | the conversation's messages (turn mode) |
 | `POST` | `/tokens` | server keys: a user token |
 | `DELETE` | `/users/{user}` | server keys: erase the user (below) |
+| `GET` | `/v1/models` | protocol `openai`: the endpoint as a model |
+| `POST` | `/v1/chat/completions` | protocol `openai` (above) |
+| `POST` | `/voice/session` | protocol `voice`: `{ user?, session? }` → credentials for an ElevenLabs call (above) |
 
-Errors: `{ "error": { "message", "code", "details"? } }` with `400`, `401` (also for an unknown endpoint), `402`, `403`, `404`, `409`, `413`, `415`, `429`.
+Errors: `{ "error": { "message", "code", "details"? } }` with `400`, `401` (also for an unknown endpoint), `402`, `403`, `404`, `409`, `413`, `415`, `429`; the OpenAI and voice routes also `502`, `503`, `504`. `/runs` and `/watch` need protocol `runs`.
 
 ### A run
 
@@ -143,7 +180,7 @@ A messaging channel (WhatsApp Business, Telegram, Slack, a webhook, WhatsApp) ca
 
 ## Admin API
 
-`/api/v1/endpoints` (the instance's auth): list, create, get, change, delete; keys (create → secret once, change name/budgets, rotate, revoke); revoke all user tokens; runs (list, get with `errorDetail`, watch, cancel); `POST /{id}/test` (a run from the dashboard, marked `test`, outside any key's budget); users, conversations, erase a user. Events on the instance bus: `endpoint:changed`, `endpoint:run`. The same is available as MCP tools (`polpo_endpoint_*`), Polpo's chat tools and the dashboard page **Endpoints**.
+`/api/v1/endpoints` (the instance's auth): list, create, get, change, delete; keys (create → secret once, change name/budgets, rotate, revoke); revoke all user tokens; runs (list, get with `errorDetail`, watch, cancel); `POST /{id}/test` (a run from the dashboard, marked `test`, outside any key's budget); `POST /{id}/voice/session` (a test voice call); users, conversations, erase a user. Events on the instance bus: `endpoint:changed`, `endpoint:run`. The same is available as MCP tools (`polpo_endpoint_*`), Polpo's chat tools and the dashboard page **Endpoints**.
 
 ## Storage
 

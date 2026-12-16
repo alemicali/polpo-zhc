@@ -2,7 +2,8 @@
  * An agent endpoint's definition (the create dialog and the Settings tab): the agent and its
  * version, the mode, instructions, input / output JSON Schemas, the tools a user may reach (turn
  * mode: only user-safe ones and connectors' tools), connectors and machine (task mode), limits and
- * the browser origins allowed to call with a user token.
+ * the browser origins allowed to call with a user token, and how it can be called (runs, OpenAI
+ * compatible, voice through ElevenLabs, with the voice's settings).
  */
 import { useMemo } from "react";
 import { AlertTriangle } from "lucide-react";
@@ -12,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { parseJson } from "@/lib/triggers";
-import { LIMIT_FIELDS, MODES, connectorTools, toolsFor, type EndpointFormState } from "@/lib/endpoints";
+import { LIMIT_FIELDS, MODES, PROTOCOLS, connectorTools, toolsFor, type EndpointFormState } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 
 const PRODUCTION = "__production__";
@@ -75,6 +76,48 @@ export function EndpointForm({ form, onChange, errors }: { form: EndpointFormSta
         </div>
         <p className="text-caption text-muted-foreground">{MODES.find((m) => m.id === form.mode)?.hint}</p>
         <Field label="Description"><Textarea rows={2} value={form.description} onChange={(e) => set("description", e.target.value)} aria-label="Description" /></Field>
+      </FormSection>
+
+      <FormSection title="Protocols" description="How apps can call it: one or more. OpenAI compatible and Voice work in turn mode.">
+        <div className="space-y-2" data-testid="endpoint-protocols">
+          {PROTOCOLS.map((p) => {
+            const off = form.mode === "task" && p.id !== "runs";
+            return (
+              <label key={p.id} className={cn("flex items-start gap-2 text-xs", off && "opacity-50")}>
+                <Checkbox className="mt-0.5" checked={form.protocols.includes(p.id)} disabled={off} aria-label={`Protocol ${p.id}`}
+                  onCheckedChange={(v) => {
+                    let next = toggle(form.protocols, p.id, v === true) as EndpointFormState["protocols"];
+                    // voice speaks through the OpenAI address: turning it on turns that on, turning that off turns voice off
+                    if (p.id === "voice" && v === true) next = toggle(next, "openai", true) as EndpointFormState["protocols"];
+                    if (p.id === "openai" && v !== true) next = next.filter((x) => x !== "voice");
+                    set("protocols", next);
+                  }} />
+                <span><span className="font-medium">{p.label}</span> <span className="block text-caption text-muted-foreground">{p.hint}</span></span>
+              </label>
+            );
+          })}
+        </div>
+        {form.protocols.includes("voice") && (
+          <div className="space-y-3 rounded-md border p-3" data-testid="voice-fields">
+            <p className="text-caption text-muted-foreground">
+              The ElevenLabs key comes from the agent's vault (service <code>elevenlabs</code>, field <code>key</code>) or ELEVENLABS_API_KEY; ElevenLabs reaches the endpoint at this instance's public address.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Language" hint="ISO 639-1"><Input className="h-8" value={form.voice.language} onChange={(e) => set("voice", { ...form.voice, language: e.target.value })} aria-label="Voice language" placeholder="it" /></Field>
+              <Field label="Voice id" hint="Empty: ElevenLabs' default"><Input className="h-8 font-mono text-caption" value={form.voice.voiceId} onChange={(e) => set("voice", { ...form.voice, voiceId: e.target.value })} aria-label="Voice id" /></Field>
+              <Field label="Longest call (min)"><Input className="h-8" inputMode="numeric" value={form.voice.maxDurationMinutes} onChange={(e) => set("voice", { ...form.voice, maxDurationMinutes: e.target.value.replace(/\D/g, "") })} aria-label="Longest call" /></Field>
+            </div>
+            <Field label="First message" hint="Said when the call starts. Empty: it waits for the user.">
+              <Input className="h-8" value={form.voice.firstMessage} onChange={(e) => set("voice", { ...form.voice, firstMessage: e.target.value })} aria-label="First message" placeholder="Ciao! Come posso aiutarti?" />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="While it works" hint="Said at once when the agent uses a tool before answering.">
+                <Input className="h-8" value={form.voice.toolFiller} onChange={(e) => set("voice", { ...form.voice, toolFiller: e.target.value })} aria-label="Tool filler" placeholder="Un attimo, controllo." />
+              </Field>
+              <Field label="TTS model" hint="Empty: ElevenLabs' default"><Input className="h-8 font-mono text-caption" value={form.voice.ttsModel} onChange={(e) => set("voice", { ...form.voice, ttsModel: e.target.value })} aria-label="TTS model" placeholder="eleven_flash_v2_5" /></Field>
+            </div>
+          </div>
+        )}
       </FormSection>
 
       <FormSection title="Agent" description="The agent that answers. A published version pins what callers get; production follows each deploy.">
