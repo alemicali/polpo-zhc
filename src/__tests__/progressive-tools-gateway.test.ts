@@ -33,6 +33,17 @@ vi.mock("../llm/orchestrator-tools.js", async (importOriginal) => ({
   executeOrchestratorTool: async (name: string) => { executed.push(name); return `${name} ran`; },
 }));
 
+vi.mock("../mcp/runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../mcp/runtime.js")>()),
+  connectorManagerFor: () => ({
+    toolsFor: async () => ({
+      tools: [{ name: "mcp__printer__import_gcode", label: "import_gcode", description: "Save a G-code on the printer's Pi", parameters: { type: "object", properties: {} } }],
+      notes: [],
+    }),
+    store: { list: () => [{ id: "printer", name: "Printer", enabled: true, status: "connected", access: { agents: [], polpo: true }, transport: { type: "http", url: "https://pi/mcp" }, auth: { type: "bearer" } }] },
+  }),
+}));
+
 const { ChannelGateway } = await import("../notifications/channel-gateway.js");
 const { FileSessionStore } = await import("../stores/file-session-store.js");
 
@@ -99,5 +110,17 @@ describe("channel turns: progressive tools for Polpo", () => {
     await g.handleMessage(message("and now?"));
     expect(names(requests[0].tools)).toContain("phone_list_calls");
     expect(names(requests[0].tools)).not.toContain("data_query");
+  });
+
+  it("offers the connectors granted to Polpo on a text-only turn", async () => {
+    const { g } = gateway();
+    script = mockTurnSequence([
+      mockToolCallResponse("mcp__printer__import_gcode", { filename: "plate.gcode" }),
+      mockTextResponse("Saved on the Pi."),
+    ]);
+    const reply = await g.handleMessage(message("import Davide's file"));
+    expect(reply).toBe("Saved on the Pi.");
+    expect(executed).toEqual(["mcp__printer__import_gcode"]);
+    expect(names(requests[1].tools).concat(requests[1].messages.filter((m) => m.toolsAdded).flatMap((m) => names(m.toolsAdded)))).toContain("mcp__printer__import_gcode");
   });
 });

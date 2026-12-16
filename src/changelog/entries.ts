@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-channel-connectors",
+    date: "2026-12-16",
+    kind: "fixed",
+    title: "Polpo usa i connettori anche su Telegram e WhatsApp",
+    summary: "Nei messaggi senza allegati Polpo non vedeva i connettori, per esempio quello della stampante: ora li usa sempre.",
+    body: "Quando gli scrivevi su Telegram o WhatsApp senza mandare un file, Polpo aveva solo i suoi strumenti di base e diceva che uno strumento di un connettore «non è disponibile da questa chat». Ora ha i connettori in ogni messaggio, come nella chat web.",
+  },
+  {
     id: "2026-12-16-connector-file-attachments",
     date: "2026-12-16",
     kind: "fixed",
