@@ -205,7 +205,7 @@ describe("voice protocol (ElevenLabs)", () => {
 
     // ElevenLabs calls the custom LLM with the token from the dynamic variable (no Authorization)
     toolFirst = true;
-    const turn = await post(`/${e.id}/v1/chat/completions`, { [VOICE_TOKEN_HEADER]: token, [VOICE_TURN_HEADER]: "1" }, { stream: true, messages: [{ role: "user", content: "Che tempo fa?" }] });
+    const turn = await post(`/${e.id}/v1/chat/completions`, { authorization: "Bearer elevenlabs-placeholder", [VOICE_TOKEN_HEADER]: token, [VOICE_TURN_HEADER]: "1" }, { stream: true, messages: [{ role: "user", content: "Che tempo fa?" }] });
     const text = (await turn.text()).split("\n\n").filter((l) => l && l !== "data: [DONE]").map((l) => JSON.parse(l.slice(6)).choices[0].delta.content ?? "").join("");
     expect(text).toBe("Un attimo. Ciao, come posso aiutarti?");
     expect(calls.at(-1)!.system).toContain(VOICE_TURN_NOTE);

@@ -53,10 +53,13 @@ const fail = (c: Context, err: unknown): any => {
 };
 
 const bearerOf = (c: Context): string | undefined => {
+  // the voice protocol: ElevenLabs sends the call's user token back in this header, next to an
+  // Authorization header of its own (its OpenAI client always sets one) — the call's token wins
+  const voice = c.req.header(VOICE_TOKEN_HEADER)?.trim();
+  if (voice) return voice;
   const h = c.req.header("authorization");
   if (h && /^bearer\s+/i.test(h)) return h.replace(/^bearer\s+/i, "").trim();
-  // the voice protocol: ElevenLabs sends the call's user token back in this header
-  return c.req.header("x-api-key")?.trim() || c.req.header(VOICE_TOKEN_HEADER)?.trim() || undefined;
+  return c.req.header("x-api-key")?.trim() || undefined;
 };
 
 /** The endpoint answers this way only when its owner turned the protocol on. */
