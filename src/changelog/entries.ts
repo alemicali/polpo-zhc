@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-16-chat-title-once",
+    date: "2026-12-16",
+    kind: "fixed",
+    title: "Il titolo della chat non cambia più a ogni risposta",
+    summary: "Gli agenti danno il titolo alla chat al primo messaggio e lo cambiano solo se glielo chiedi.",
+    body: "Alcuni modelli rinominavano la chat a ogni risposta. Ora il titolo si decide al primo messaggio; per cambiarlo basta chiederlo all'agente («rinomina la chat in…») o rinominarla dalla lista delle chat.",
+  },
+  {
     id: "2026-12-16-channel-connectors",
     date: "2026-12-16",
     kind: "fixed",
