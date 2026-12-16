@@ -239,7 +239,7 @@ describe("agent endpoint tools in Polpo's chat", () => {
   it("are bridged in the endpoints group, named as Polpo knows them; destructive ones need confirm", async () => {
     const { BRIDGED_TOOLS, executeBridgedTool, setPolpoApi } = await import("../llm/polpo-mcp-bridge.js");
     const ours = BRIDGED_TOOLS.filter((b) => b.mcp.startsWith("polpo_endpoint"));
-    expect(ours).toHaveLength(16);
+    expect(ours).toHaveLength(17);
     expect(new Set(ours.map((b) => b.group))).toEqual(new Set(["endpoints"]));
     setPolpoApi(api);
     try {
