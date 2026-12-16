@@ -235,8 +235,27 @@ export interface EndpointRun {
   createdAt: string;
   startedAt?: string;
   endedAt?: string;
+  /** Where a turn's time went (turn mode). */
+  timings?: EndpointRunTimings;
   /** A dashboard test run (no key). */
   test?: boolean;
+}
+
+/**
+ * Where a turn's time went, in milliseconds (turn mode). `interruptMs`: a spoken turn stopping the
+ * reply still being said (`cancelled` runs). `prepareMs`: start → the turn sent to the agent
+ * (conversation, history). `setupMs`: sent → the agent answering (the conversation's lock, engine
+ * and context). `modelMs`: then → the first text. `firstTextMs`: the run created → the first
+ * text. `totalMs`: the run created → its end.
+ */
+export interface EndpointRunTimings {
+  interruptMs?: number;
+  cancelled?: number;
+  prepareMs?: number;
+  setupMs?: number;
+  modelMs?: number;
+  firstTextMs?: number;
+  totalMs?: number;
 }
 
 export type EndpointRunSummary = Omit<EndpointRun, "input" | "text" | "output" | "steps" | "files"> & {

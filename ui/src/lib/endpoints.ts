@@ -2,6 +2,7 @@
  * Agent endpoints in the dashboard: run status tones, the curl examples, which tools are safe for
  * a user, and the form ⇄ AgentEndpointInput conversion the create dialog and Settings share.
  */
+import type { EndpointRun as AgentEndpointRun } from "@polpo-ai/react";
 import type { AgentEndpoint, AgentEndpointInput, EndpointLimits, EndpointMode, EndpointProtocol, EndpointRunStatus, EndpointTaskOptions } from "@polpo-ai/react";
 
 export type EndpointTab = "overview" | "settings" | "keys" | "runs" | "test" | "users";
@@ -192,6 +193,20 @@ export function engineLabel(sel: AgentEndpoint["engine"] | undefined): string | 
   const parts = [sel.profile ? `profile ${sel.profile}` : "", sel.harness ?? "", sel.gateway ? `via ${sel.gateway}` : "", sel.model ?? "", ...params,
     sel.computers?.length ? `computers ${sel.computers.join(", ")}` : ""].filter(Boolean);
   return parts.length ? parts.join(" · ") : undefined;
+}
+
+/** A run's timings in one line ("prepare 30 ms · setup 420 ms · model 610 ms · …"); "" when none. */
+export function timingsLine(t: AgentEndpointRun["timings"] | undefined): string {
+  if (!t) return "";
+  const ms = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${v} ms`);
+  return [
+    t.cancelled && t.interruptMs !== undefined ? `interrupt ${ms(t.interruptMs)} (${t.cancelled})` : "",
+    t.prepareMs !== undefined ? `prepare ${ms(t.prepareMs)}` : "",
+    t.setupMs !== undefined ? `setup ${ms(t.setupMs)}` : "",
+    t.modelMs !== undefined ? `model ${ms(t.modelMs)}` : "",
+    t.firstTextMs !== undefined ? `first text ${ms(t.firstTextMs)}` : "",
+    t.totalMs !== undefined ? `total ${ms(t.totalMs)}` : "",
+  ].filter(Boolean).join(" · ");
 }
 
 export function engineFormOf(sel: AgentEndpoint["engine"] | undefined): EndpointEngineForm {

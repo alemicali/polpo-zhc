@@ -137,7 +137,7 @@ ElevenLabs does the call (WebRTC or WebSocket, speech recognition, turn taking, 
 
 **Security.** The ElevenLabs agent has authentication on: a call starts only with credentials Polpo issued. `dynamicVariables.polpo_token` is a user token for that user and conversation (valid for the call's longest duration plus 10 minutes); ElevenLabs sends it back on every turn in header `x-polpo-token`, so each turn runs as that user, with their memory only and the endpoint's tools.
 
-**Spoken turns** (header `x-polpo-voice: 1`, which the ElevenLabs agent sends): the agent is told its reply is spoken (plain speech, short, no markdown or lists); a new turn of the same conversation cancels the one still answering (the user interrupted); a failed turn says a short apology instead of an error. Calls from the dashboard (Test → Voice call, `polpo_endpoint_voice_session`) are test runs.
+**Spoken turns** (header `x-polpo-voice: 1`, which the ElevenLabs agent sends): the agent is told its reply is spoken (plain speech, short, no markdown or lists); a new turn of the same conversation cancels the one still answering (the user interrupted) and starts at once, without waiting for the stopped one to unwind (the conversation's lock in the turn pipeline keeps them in order); a failed turn says a short apology instead of an error. Calls from the dashboard (Test → Voice call, `polpo_endpoint_voice_session`) are test runs.
 
 ## Public API
 
@@ -177,6 +177,8 @@ Errors: `{ "error": { "message", "code", "details"? } }` with `400`, `401` (also
 ```
 
 `error` is what the app's user may read; the owner sees the details (`errorDetail`) in the dashboard and the admin API.
+
+A turn run also says where its time went, `timings` (milliseconds): `interruptMs` and `cancelled` (a spoken turn stopping the reply being said), `prepareMs` (the conversation and its history), `setupMs` (the agent getting ready: the conversation's lock, engine, context), `modelMs` (then to the first words), `firstTextMs` and `totalMs` (from the run's creation). The dashboard shows them in the run, `polpo_endpoint_run` in its line; spoken turns also log them (`[endpoints] … voice turn …`).
 
 ## Watching (reactive views)
 

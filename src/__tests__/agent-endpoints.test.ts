@@ -44,7 +44,10 @@ function fakeRunner(o: FakeOpts = {}) {
     turn: async (t, onEvent: (e: TurnEvent) => void) => {
       calls.push({ content: t.content, memoryScope: t.memoryScope, tools: t.tools, sessionId: t.sessionId, ...(t.system ? { system: t.system } : {}), ...(t.engine ? { engine: t.engine } : {}) });
       if (o.failWith) throw new Error(o.failWith);
+      onEvent({ type: "sent" });
+      clock += 5;
       onEvent({ type: "turn", turnId: "turn-1" });
+      clock += 7;
       onEvent({ type: "tool", id: "c1", name: "memory_get", state: "calling" });
       onEvent({ type: "tool", id: "c1", name: "memory_get", state: "completed" });
       const reply = replies.length > 1 ? replies.shift()! : replies[0]!;
@@ -195,6 +198,35 @@ describe("keys and user tokens", () => {
     await expect(svc.authenticate(e.id, `put_${forged}.${sig}`)).rejects.toMatchObject({ status: 401 });
     await svc.rotateSigningSecret(e.id);
     await expect(svc.authenticate(e.id, token)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe("turn timings and interruptions", () => {
+  it("records where a turn's time went", async () => {
+    const { e, secret } = await endpointWithKey();
+    const { endpoint, caller } = await svc.authenticate(e.id, secret);
+    const done = await settle(e.id, (await svc.startRun(endpoint, caller, { message: "hi", user: "u-1" })).run.id);
+    expect(done.timings).toMatchObject({ prepareMs: 0, setupMs: 5, modelMs: 7, firstTextMs: 12, totalMs: 12 });
+  });
+
+  it("a spoken turn stops the reply being written and starts at once, without waiting for it to unwind", async () => {
+    makeService({ turnDelayMs: 5000 });
+    const { e, secret } = await endpointWithKey();
+    const { endpoint, caller } = await svc.authenticate(e.id, secret);
+    const first = (await svc.startRun(endpoint, caller, { message: "tell me a long story", user: "u-1", voice: true } as never)).run;
+    await vi.waitFor(() => expect(fake.calls.length).toBe(1));
+    // the stopped run is still unwinding (its turn has not returned yet)
+    fake.runner.turn = (async () => new Promise(() => {})) as never;
+    const stopped = await svc.interruptSession(caller, { user: "u-1" });
+    expect(stopped).toBe(1);
+    expect(svc.getRunState(e.id, first.id)?.status).toBe("cancelled");
+    const second = (await svc.startRun(endpoint, caller, { message: "no, stop", user: "u-1", voice: true } as never)).run;
+    svc.noteInterrupt(e.id, second.id, 42, stopped);
+    expect(second.status).not.toBe("failed");
+    expect(svc.getRunState(e.id, second.id)?.timings).toMatchObject({ interruptMs: 42, cancelled: 1 });
+    // nothing to stop: 0
+    await svc.cancel(e.id, second.id);
+    expect(await svc.interruptSession(caller, { user: "u-1" })).toBe(0);
   });
 });
 

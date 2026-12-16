@@ -41,7 +41,7 @@ export {
 export type {
   AgentEndpointClientConfig, WatchHandlers, JsonPatchOp, LiveMessage, LiveState, SSEFrame, LiveConnectionStatus, WatchLiveOptions, LiveWatch,
   EndpointMode, EndpointProtocol, EndpointVoice, EndpointVoiceSession, EndpointRunStatus, EndpointBudget, EndpointKeyView, EndpointTaskOptions, EndpointLimits, EndpointStats, AgentEndpoint, AgentEndpointInput,
-  EndpointRunStep, EndpointRunFile, EndpointRun, EndpointRunSummary, EndpointRunPage, EndpointRunFilters, EndpointSession, EndpointUserSummary,
+  EndpointRunStep, EndpointRunFile, EndpointRun, EndpointRunTimings, EndpointRunSummary, EndpointRunPage, EndpointRunFilters, EndpointSession, EndpointUserSummary,
   EndpointRunRequest, EndpointUserToken, EndpointMessage, EndpointChangedEvent, EndpointRunEvent,
 } from "@polpo-ai/sdk";
 export { useComputerDesktop, useComputerTakeovers } from "./hooks/use-computer-desktop.js";

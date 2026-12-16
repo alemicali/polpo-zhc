@@ -11,7 +11,7 @@ import type { EndpointRunStatus } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { JsonBlock } from "@/components/json-block";
-import { RUN_STATUS_CLASS, RUN_STATUS_LABEL, usd, when } from "@/lib/endpoints";
+import { RUN_STATUS_CLASS, RUN_STATUS_LABEL, timingsLine, usd, when } from "@/lib/endpoints";
 import { cn } from "@/lib/utils";
 
 export function RunStatusBadge({ status }: { status: EndpointRunStatus }) {
@@ -58,6 +58,11 @@ export function RunView({ endpointId, runId }: { endpointId: string; runId: stri
       <p className="tabular-nums text-muted-foreground">
         Created {when(run.createdAt)}{run.startedAt ? ` · started ${when(run.startedAt)}` : ""}{run.endedAt ? ` · ended ${when(run.endedAt)}` : ""} · cost {usd(run.costUsd)}{run.taskId ? ` · task ${run.taskId}` : ""}
       </p>
+      {timingsLine(run.timings) && (
+        <p className="tabular-nums text-muted-foreground" data-testid="run-timings" title="Where the turn's time went: stopping the reply being said, preparing the conversation, the agent getting ready (lock, engine, context), the model's first words">
+          Timings: {timingsLine(run.timings)}
+        </p>
+      )}
       {run.input !== undefined && run.input !== null && (
         <div><p className="mb-1 font-medium">Input{run.inputTruncated ? " (cut)" : ""}</p><JsonBlock data={run.input} /></div>
       )}

@@ -113,6 +113,7 @@ export function createEndpointHost(deps: EndpointHostDeps): EndpointRunner {
       // the conversation so far (this user's own session only), newest kept within a budget
       messages.push(...await historyOf(o, t.sessionId));
       messages.push({ role: "user", content: t.content });
+      onEvent({ type: "sent" });
       const res = await deps.completions.request(new Request("http://polpo.internal/", {
         method: "POST",
         signal: t.signal,
