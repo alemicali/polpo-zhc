@@ -1665,16 +1665,32 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     return { text: typeof content === "string" ? content : "" };
   });
 
-  // A recurring check runs as a turn of its own session (it remembers its earlier runs and keeps
-  // the "nothing to report" answers out of the chat it was asked in).
+  // A recurring check runs as a turn of the chat's check-runs session: one per chat, shared by all
+  // its checks (it remembers their earlier runs and keeps the "nothing to report" answers out of
+  // the chat they report to and out of the chat list, where it shows under that chat).
   o?.setConversationCheckRunner(async (check, signal) => {
     const sessions = o.getSessionStore();
     if (!sessions) throw new Error("Chat sessions are not available");
+    const { checkRunsScope } = await import("@polpo-ai/core");
+    // a check with no chat (it reports to a channel only) keeps a session of its own
+    const chatId = check.sessionId;
+    const scope = chatId ? checkRunsScope(chatId) : `check:${check.id}`;
     let runSessionId = check.runSessionId;
-    if (!runSessionId || !(await sessions.getSession(runSessionId))) {
-      runSessionId = await sessions.create(`Check: ${check.prompt.slice(0, 50)}`, check.agent, { scope: `check:${check.id}` });
+    const current = runSessionId ? await sessions.getSession(runSessionId) : undefined;
+    if (!current || (chatId && current.scope !== scope)) {
+      let shared: string | undefined;
+      for (const other of chatId ? await o.getConversationCheckManager()?.list({ sessionId: chatId }) ?? [] : []) {
+        if (other.id === check.id || !other.runSessionId) continue;
+        if ((await sessions.getSession(other.runSessionId))?.scope === scope) { shared = other.runSessionId; break; }
+      }
+      if (!shared) {
+        const chat = chatId ? await sessions.getSession(chatId) : undefined;
+        shared = await sessions.create(chatId ? `Checks · ${chat?.title ?? check.prompt.slice(0, 50)}` : `Check: ${check.prompt.slice(0, 50)}`, check.agent, { scope });
+      }
+      runSessionId = shared;
       await o.getConversationCheckManager()?.setRunSession(check.id, runSessionId);
     }
+    if (!runSessionId) throw new Error("No session for the check's runs");
     if (sessionLeases.isHeld(runSessionId)) return "deferred";
     const { CHECK_NOTHING_TO_REPORT } = await import("@polpo-ai/core");
     const kind = check.target?.conversation ? "the Telegram group" : check.target ? "the Telegram chat" : "the chat";

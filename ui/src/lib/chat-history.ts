@@ -21,6 +21,25 @@ export interface HistorySession {
   starred?: boolean;
   parentSessionId?: string;
   forkMessageId?: string;
+  /** "check-runs:<chat id>": where that chat's scheduled checks work (shown under it, not as a chat). */
+  scope?: string;
+}
+
+/** Same prefix as the server's CHECK_RUNS_SCOPE_PREFIX (@polpo-ai/core session-store). */
+const CHECK_RUNS_PREFIX = "check-runs:";
+
+/**
+ * The chats of the list, without the sessions where checks work: those come back by the id of
+ * the chat they report to (a run whose chat is gone stays out of the list).
+ */
+export function splitCheckRuns<T extends Pick<HistorySession, "id" | "scope">>(sessions: readonly T[]): { chats: T[]; runsOf: Map<string, T> } {
+  const chats: T[] = [];
+  const runsOf = new Map<string, T>();
+  for (const s of sessions) {
+    if (s.scope?.startsWith(CHECK_RUNS_PREFIX)) runsOf.set(s.scope.slice(CHECK_RUNS_PREFIX.length), s);
+    else chats.push(s);
+  }
+  return { chats, runsOf };
 }
 
 export interface HistorySection<T> {

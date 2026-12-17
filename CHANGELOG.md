@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **Check runs live under their chat** (2026-12-17). All the scheduled checks of a chat run in one shared session (scope `check-runs:<chat id>`, "Checks · <chat title>") instead of a "Check: …" chat per check; the chat list shows it as a "Checks" row under its chat, and deleting the chat deletes it. Checks with no chat (channel targets) keep a session of their own.
 - **Chat tool calls stay closed** (2026-12-17). Tool calls never open or close by themselves (streaming input, running, finishing): a group is one line, "Using 3 tools · what it is doing" then "Used 3 tools", and opens only on click. "Agent is working" is now one quiet line — a turning star, "Working…" and the seconds — in agent chats and coding chats.
 
 ### Added
