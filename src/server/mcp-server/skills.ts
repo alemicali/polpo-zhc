@@ -529,9 +529,23 @@ export function registerSkillTools(tool: Register, deps: McpDeps): void {
     { skill: { ...skill, files, versions: versions.length, ...(prod ? { current_version: prod.version, production: label(prod) } : {}), ...(draft ? { draft: draftView(draft) } : {}) } });
   });
 
+  tool("skills", "polpo_skill_guide", {
+    title: "How to write a skill",
+    description: "The skill-creator guide (Anthropic's official one, adapted for Polpo): how to capture the intent, write the name, "
+      + "description and instructions, check and improve a skill. Read it before polpo_skill_create or rewriting a skill with polpo_skill_update.",
+    inputSchema: {},
+    outputSchema: { guide: z.string(), source: z.string() },
+    annotations: READ,
+  }, async () => {
+    const r = await apiGet(deps, "/skills/guide");
+    if (!r.ok) return apiError(r, "Reading the skill guide");
+    const d = r.data as { guide: string; source: string };
+    return ok(d.guide, { guide: d.guide, source: d.source });
+  });
+
   tool("skills", "polpo_skill_create", {
     title: "Create a skill",
-    description: "Write a new skill: a name, when to use it (description) and its instructions (markdown). Assign it to agents with polpo_skill_assign.",
+    description: "Write a new skill: a name, when to use it (description) and its instructions (markdown). Write it the way polpo_skill_guide says. Assign it to agents with polpo_skill_assign.",
     inputSchema: {
       name: z.string().min(1).max(80).regex(SKILL_NAME, "letters, digits, '.', '_' and '-'").describe("A short unique name, e.g. weekly-report"),
       description: z.string().min(1).max(1000).describe("What it is for and when to use it (agents read this to decide)"),

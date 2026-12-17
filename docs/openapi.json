@@ -46083,6 +46083,51 @@
         }
       }
     },
+    "/api/v1/skills/guide": {
+      "get": {
+        "tags": [
+          "Skills"
+        ],
+        "summary": "Skill creator guide",
+        "description": "How to write a skill properly: Anthropic's official skill-creator, adapted for Polpo. Agents read it (skill_creator_guide) before creating or rewriting their own skills.",
+        "responses": {
+          "200": {
+            "description": "The guide (markdown) and its source",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "guide": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "guide",
+                        "source"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/skills": {
       "get": {
         "tags": [

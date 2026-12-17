@@ -331,6 +331,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   // Skill bundles (.skill / .zip: from a chat attachment or any file of the instance, a URL, base64) and a skill's files
   { mcp: "polpo_skill_upload_prepare", name: "skill_upload_prepare", group: "skills" },
   { mcp: "polpo_skill_upload_finalize", name: "skill_upload_finalize", group: "skills" },
+  { mcp: "polpo_skill_guide", name: "skill_guide", group: "skills" },
   { mcp: "polpo_skill_files", name: "skill_files", group: "skills" },
   { mcp: "polpo_skill_file_read", name: "skill_file_read", group: "skills" },
   // Skill versions: history, diff, restore

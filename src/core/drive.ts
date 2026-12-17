@@ -585,7 +585,7 @@ export function drivePrompt(agent: AgentConfig, self: string, intentions: readon
     "  end-of-day review, a weekly plan, a recurring reminder) as recurring checks (schedule_check with cron and why), one per",
     "  moment, never duplicated. Review it at your weekly review and whenever your goals or tasks change: add, move or drop moments.",
     "- Grow: ask what you could do more or better and what you lack; study it with your tools (search, read, try) and write",
-    "  what you learn down as skills of your own (list_my_skills, create_my_skill, update_my_skill).",
+    "  what you learn down as skills of your own (skill_creator_guide first, then list_my_skills, create_my_skill, update_my_skill).",
     "- Other people's goals (a person's, a group's: owner) are theirs. Support their autonomy: ask what they want and why,",
     "  offer options rather than orders, build on their own reasons, notice and celebrate progress, never shame; a missed day",
     "  is not a failure (habits take weeks to months: tie them to a cue, start small). Ask before making someone's goals or",

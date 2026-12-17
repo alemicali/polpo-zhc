@@ -41,6 +41,28 @@ For form fields see [the forms guide](references/forms.md). Run `scripts/fill.py
 on the machine); Polpo's own (the orchestrator's) in `.polpo/.agent/skills/` or `~/.polpo/.agent/skills/`.
 An agent gets a skill by assignment (Skills page, `polpo_skill_assign`, or `skills` in its config).
 
+## Writing a skill: the skill-creator guide
+
+Every skill written through Polpo follows one guide: Anthropic's official
+[skill-creator](https://github.com/anthropics/skills/tree/main/skills/skill-creator) (Apache License 2.0),
+adapted for Polpo (`src/llm/skill-creator-guide.ts`). It covers capturing the intent from the conversation,
+the name and a "pushy" description (what it does **and** when to use it), a lean body written in the
+imperative that explains the why, a dry run on realistic requests, and improving it with feedback. Polpo's
+changes to Anthropic's version: an assigned skill's whole body is loaded into the agent's prompt (so it
+must stay lean), a skill written from chat is a single `SKILL.md` (bundles are uploaded), and testing
+happens in the conversation instead of subagent evals, `claude -p` and the eval viewer.
+
+- **Agents** (every chat) have `skill_creator_guide`, `list_my_skills`, `create_my_skill` and
+  `update_my_skill`. They write a skill when someone explicitly asks them to learn something or turn it into
+  a skill, in a learning review, or for their drive. `create_my_skill` / `update_my_skill` refuse until the
+  guide was read in that turn. Turning off learning with skills (`learning.skills: false`, agent page →
+  Learning) removes the skill tools (unless the agent has a drive).
+- **Polpo's chat**: `create_agent_skill` / `create_orchestrator_skill` return the guide the first time
+  (also `get_skill("skill-creator")` and `skill_guide`).
+- **MCP**: `polpo_skill_guide`. **REST**: `GET /api/v1/skills/guide` → `{ guide, source }` (the guide plus
+  the notes for writing skills into a pool). **SDK**: `client.getSkillGuide()`, React `useSkillGuide()`.
+- **Dashboard**: Skills page → **How to write a skill**.
+
 ## Uploading a bundle (.skill / .zip / folder)
 
 A **`.skill`** file is a zip of the skill folder, as Anthropic's skill-creator packages it (the folder

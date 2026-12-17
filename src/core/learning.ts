@@ -310,8 +310,8 @@ export function reviewPrompt(agent: AgentConfig, transcript: string, count: numb
     "   outdated or duplicated; keep it concise.",
     skills
       ? "2. Skills: when you did (or were asked for) the same procedure more than once, or were corrected on how to do\n"
-        + "   something, write it down as a skill: list_my_skills first, then create_my_skill or update_my_skill\n"
-        + "   (only your own skills). One skill per procedure; do not duplicate."
+        + "   something, write it down as a skill: read skill_creator_guide and follow it, list_my_skills, then\n"
+        + "   create_my_skill or update_my_skill (only your own skills). One skill per procedure; do not duplicate."
       : "2. Skills: not for this review (memory only).",
     "Never store credentials, keys, tokens, vault values, or personal data about other people (phone numbers,",
     "emails, addresses) beyond what your work needs.",

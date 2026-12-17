@@ -32,11 +32,13 @@ import {
   Check,
   Users,
   Upload,
+  BookOpen,
 } from "lucide-react";
 import { useSkills, useAgents } from "@polpo-ai/react";
 import type { SkillWithAssignment, Team } from "@polpo-ai/react";
 import { cn } from "@/lib/utils";
 import { SkillUploadDialog } from "@/components/skills/skill-upload-dialog";
+import { SkillGuideDialog } from "@/components/skills/skill-guide-dialog";
 import { PageScroll } from "@/components/layout/page-scroll";
 
 // ── Helpers ──
@@ -482,6 +484,7 @@ export function SkillsPage() {
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set());
   const [selectedTags, setSelectedTags] = useState<Set<string>>(new Set());
   const [view, setView] = useState<ViewMode>("list");
+  const [guideOpen, setGuideOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const agentTeamMap = useMemo(() => buildAgentTeamMap(teams), [teams]);
@@ -620,6 +623,9 @@ export function SkillsPage() {
           <StatChip label="unassigned" value={stats.unassigned} />
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <Button variant="outline" size="sm" className="h-7" onClick={() => setGuideOpen(true)}>
+            <BookOpen className="h-3.5 w-3.5 mr-1.5" /> How to write a skill
+          </Button>
           <Button
             size="sm"
             className="h-7"
@@ -811,6 +817,7 @@ export function SkillsPage() {
         )}
       </div>
       <SkillUploadDialog open={uploadOpen} onOpenChange={setUploadOpen} />
+      <SkillGuideDialog open={guideOpen} onOpenChange={setGuideOpen} />
     </PageScroll>
   );
 }

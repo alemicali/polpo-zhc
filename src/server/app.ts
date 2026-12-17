@@ -1024,7 +1024,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       if (!existingToolNames.has("ask_user")) {
         tools.push(askUserTool);
       }
-      // Learning from its conversations: off by default; set_learning, and its own skills while learning
+      // Learning: set_learning, and its own skills (skill_creator_guide first) unless learning with skills is off
       if (!existingToolNames.has("set_learning")) {
         tools.push(...(await o.learningTools(agentConfig)).filter((tool) => !existingToolNames.has(tool.name)));
       }

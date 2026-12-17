@@ -33,6 +33,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-skill-creator-guide",
+    date: "2026-12-17",
+    kind: "improved",
+    title: "Gli agenti imparano una skill quando glielo chiedi, e la scrivono come si deve",
+    summary: "Chiedi a un agente di imparare una cosa e la salva come skill, seguendo la guida ufficiale di Anthropic adattata a Polpo.",
+    body: [
+      "Ora puoi dire a qualsiasi agente **«impara a fare questa cosa»** o **«fanne una skill»**: la salva come una sua skill e la usa le volte successive.",
+      "",
+      "- Prima di scriverla legge sempre la **guida ufficiale di Anthropic per creare le skill** (skill-creator), adattata a Polpo: capisce bene cosa deve fare e quando usarla, ti chiede quello che manca, la scrive corta e chiara, la prova su un caso reale e la migliora con quello che gli dici.",
+      "- Non serve più tenere acceso l'apprendimento: basta chiederglielo. Se l'apprendimento è acceso, quando rilegge le conversazioni usa la stessa guida.",
+      "- Anche Polpo, quando crea skill per gli agenti, segue la stessa guida.",
+      "",
+      "La guida si legge dalla pagina **Skills → How to write a skill**. Le skill che un agente crea restano sue e le vedi nella scheda **Learning**.",
+    ].join("\n"),
+    cta: { label: "Apri Skills", to: "/skills" },
+  },
+  {
     id: "2026-12-17-whatsapp-chat-look",
     date: "2026-12-17",
     kind: "improved",
