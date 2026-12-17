@@ -563,7 +563,7 @@ function WaChatBubble({ channel, m, all, first, onReply, onReact, onMarkRead }: 
             <span aria-hidden className={cn("absolute top-0 h-3 w-2",
               out ? "-right-2 bg-wa-bubble-out [clip-path:polygon(0_0,100%_0,0_100%)]" : "-left-2 bg-wa-bubble-in [clip-path:polygon(0_0,100%_0,100%_100%)]")} />
           )}
-          {first && name && <p className="px-0.5 pb-0.5 text-caption font-medium text-wa-accent" data-testid={out ? undefined : "wabiz-participant"}>{name}</p>}
+          {first && name && <p className={cn("px-0.5 pb-0.5 text-caption font-medium", out ? "text-wa-meta" : "text-wa-accent")} data-testid={out ? undefined : "wabiz-participant"}>{name}</p>}
           {flags.length > 0 && <p className="flex items-center gap-1 px-0.5 pb-0.5 text-micro italic text-wa-meta">{m.context?.forwarded && <Forward className="h-3 w-3" />}{flags.join(" · ")}</p>}
           {m.context?.id && (quoted || !str(c.reply)) && (
             <div className="mb-1 rounded-md border-l-4 border-wa-accent bg-wa-bubble-foreground/5 px-2 py-1 text-caption text-wa-meta" data-testid="wabiz-quoted">
