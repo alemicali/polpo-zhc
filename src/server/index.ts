@@ -23,6 +23,7 @@ import type { ServerConfig } from "./types.js";
 import { withEventOrigin } from "../core/events.js";
 import { getStorageRuntime, type StorageRuntime } from "../storage/runtime.js";
 import { configureRemoteProviders } from "../sandbox/remote-providers.js";
+import { configureSshComputers } from "../sandbox/ssh-adapter.js";
 import { TAILNET_STATE_FILE, configureTailnetEgress } from "../sandbox/tailnet-egress.js";
 import { tailnetEgressFor } from "@polpo-ai/core/sandbox";
 import { SandboxReaper } from "../sandbox/reaper.js";
@@ -107,6 +108,12 @@ export class PolpoServer {
     // Remote sandbox providers (Daytona, E2B): settings in settings.sandbox.providers, keys in
     // the vault entry each one references.
     configureRemoteProviders(o.getVaultStore(), () => o.getConfig()?.settings?.sandbox?.providers as Record<string, unknown> | undefined);
+    // SSH machines (computers of kind "ssh"): their connection settings, and the vault their keys are in
+    configureSshComputers({
+      vaultStore: o.getVaultStore() ?? undefined,
+      computers: () => o.getConfig()?.settings?.computers ?? [],
+      stateDir: join(polpoDir, "ssh"),
+    });
     // Tailscale in remote computers (egress through a tailnet-only proxy): the auth key's vault, and
     // each computer's tailnet egress from the current settings (brought up when it starts or resumes)
     // (healthy checks are shared with the task runners through .polpo/tailnet-egress.json)

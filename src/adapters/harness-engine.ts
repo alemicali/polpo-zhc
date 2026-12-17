@@ -26,7 +26,7 @@ import {
   harnessChatSandbox, isEphemeralRemoteSandbox, isRemoteComputer, loopGuardStepsOf,
   type AgentHarnessEngine, type PolpoSettings, type VaultRef,
 } from "@polpo-ai/core";
-import { daytonaApiVersion } from "@polpo-ai/core/sandbox";
+import { daytonaApiVersion, isRemoteSandboxProvider } from "@polpo-ai/core/sandbox";
 import type { AgentConfig, Task, TaskResult } from "../core/types.js";
 import type { AgentHandle, SpawnContext } from "../core/adapter.js";
 import { loadPolpoConfig } from "../core/config.js";
@@ -319,7 +319,7 @@ async function defaultOpenMachine(o: { agent: AgentConfig; cwd: string; ctx: Spa
   if ((computer && isRemoteComputer(computer)) || ephemeral) {
     const id = computer?.id ?? ephemeralMachineId(o.ctx.runId ?? "run");
     const what = computer ? `Computer "${computer.id}"` : `The ephemeral ${ephemeral === "daytona" ? "Daytona" : "E2B"} machine`;
-    if (computer && computer.kind !== "daytona") throw new Error(`${computer.kind} computers cannot run agent harnesses yet (computer "${computer.id}"): use a Daytona v2 computer`);
+    if (computer && computer.kind !== "daytona" && computer.kind !== "ssh") throw new Error(`${computer.kind} computers cannot run agent harnesses yet (computer "${computer.id}"): use a Daytona v2 computer or an SSH machine`);
     if (ephemeral === "e2b") throw new Error(`Agent harnesses do not run on ephemeral E2B sandboxes yet: ask for an ephemeral Daytona v2 machine (sandbox.provider "daytona")`);
     const ws = o.workspace;
     if (!(ws instanceof RemoteWorkspace)) throw new Error(`${what} is not reachable from this server (no Daytona API key here?)`);
@@ -565,7 +565,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
 
       // ── where it runs, and the agent's Polpo tools (run here) ──
       const outputDir = ctx.outputDir;
-      const remoteRun = ctx.sandbox?.provider === "daytona" || ctx.sandbox?.provider === "e2b";
+      const remoteRun = isRemoteSandboxProvider(ctx.sandbox?.provider);
       // an ephemeral machine is this run's alone: a fresh VM (never one another run released),
       // deleted when the run ends however it ends; labelled with the run, so the server's reaper
       // deletes it if this process dies first; its wall clock covers the task's time limit

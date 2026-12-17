@@ -11,6 +11,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { NETWORK_MODES } from "@/lib/sandbox-api";
+import { VaultRefPicker } from "@/components/vault/vault-ref-picker";
 import {
   DEFAULT_DESKTOP_SIZE, DESKTOP_SIZE_PRESETS, EGRESS_POLICY_LABELS, EMPTY_COMPUTER_FORM, computerInput, computersApi, formFromComputer, validateComputerForm,
   type Computer, type ComputerForm, type ComputerKind,
@@ -78,14 +79,17 @@ export function ComputerDialog({
   };
 
   const kind = form.kind;
+  // a machine Polpo makes (Daytona, E2B): image, idle stop, network rule, sign-in copy; an SSH machine has none of them
+  const managed = kind === "daytona" || kind === "e2b";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
         <DialogHeader className="shrink-0 border-b px-6 pb-4 pt-6 pr-12">
           <DialogTitle>{editing ? `Edit ${editing.name}` : "New computer"}</DialogTitle>
           <DialogDescription>
-            A machine an agent keeps between chats and tasks: its files, installed tools and browser profile stay. It stops by itself
-            when nobody uses it and is never deleted automatically.
+            {kind === "ssh"
+              ? "An always-on Linux machine of yours (a VPS, a cloud VM) that agents reach over SSH. Polpo never stops, resets or deletes anything on it."
+              : "A machine an agent keeps between chats and tasks: its files, installed tools and browser profile stay. It stops by itself when nobody uses it and is never deleted automatically."}
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
@@ -103,11 +107,41 @@ export function ComputerDialog({
               <select className={selectClass} value={kind} onChange={(e) => set("kind", e.target.value as ComputerKind)} aria-label="Runs on">
                 <option value="daytona">Daytona (v0: stops when idle; v2: hibernates, wakes in a few seconds)</option>
                 <option value="e2b">E2B (pauses when idle, memory kept)</option>
+                <option value="ssh">SSH machine (an always-on server of yours, e.g. OVH)</option>
                 <option value="host">This server</option>
               </select>
             </Field>
           )}
-          {kind !== "host" && (images.length > 0 || form.imageRef) && (
+          {kind === "ssh" && (
+            <div className="space-y-3" data-testid="computer-ssh-fields">
+              <div className="grid grid-cols-[1fr_6rem] gap-2">
+                <Field label="Host" hint="Host name or IP address" error={visible.sshHost}>
+                  <Input value={form.sshHost} onChange={(e) => set("sshHost", e.target.value.trim())} placeholder="51.75.1.2" aria-label="Host" aria-invalid={!!visible.sshHost} data-testid="computer-ssh-host" />
+                </Field>
+                <Field label="Port" error={visible.sshPort}>
+                  <Input inputMode="numeric" value={form.sshPort} onChange={(e) => set("sshPort", e.target.value)} placeholder="22" aria-label="Port" aria-invalid={!!visible.sshPort} />
+                </Field>
+              </div>
+              <Field label="User" hint="The user Polpo logs in as. Empty: root" error={visible.sshUser}>
+                <Input value={form.sshUser} onChange={(e) => set("sshUser", e.target.value.trim())} placeholder="root" aria-label="User" aria-invalid={!!visible.sshUser} />
+              </Field>
+              <div className="space-y-1">
+                <span className="text-xs font-medium">Private key</span>
+                <VaultRefPicker
+                  value={form.sshKeyOwner && form.sshKeyService ? { owner: form.sshKeyOwner, service: form.sshKeyService } : null}
+                  onChange={(ref) => setForm((f) => ({ ...f, sshKeyOwner: ref?.owner ?? "", sshKeyService: ref?.service ?? "" }))}
+                  placeholder="The vault entry with the private key" aria-label="Private key vault entry"
+                />
+                {visible.sshKeyService
+                  ? <span className="block text-xs text-destructive">{visible.sshKeyService}</span>
+                  : <span className="block text-xs text-muted-foreground">An entry with a privateKey field (OpenSSH or PEM, no passphrase). The key stays on the server: it is never shown or sent to agents.</span>}
+              </div>
+              <Field label="Host key" hint="Optional: a known_hosts line, ssh-ed25519 AAAA… or SHA256:…. Empty: the key seen on the first connection is remembered and a different one is refused.">
+                <Textarea rows={2} value={form.sshHostKey} onChange={(e) => set("sshHostKey", e.target.value)} placeholder="SHA256:…" aria-label="Host key" />
+              </Field>
+            </div>
+          )}
+          {managed && (images.length > 0 || form.imageRef) && (
             <div className="grid grid-cols-[1fr_8rem] gap-2" data-testid="computer-image-fields">
               <Field label="Computer image" hint={chosen ? chosen.description : "A ready-made image from Computers → Images, or none: the image by name below"}>
                 <select className={selectClass} value={form.imageRef} onChange={(e) => set("imageRef", e.target.value)} aria-label="Computer image">
@@ -146,7 +180,7 @@ export function ComputerDialog({
               <Input value={form.image} onChange={(e) => set("image", e.target.value)} placeholder="polpo-runner-…" />
             </Field>
           )}
-          {kind !== "host" && (
+          {managed && (
             <div className="grid grid-cols-2 gap-2">
               <Field label="Stop after (idle minutes)" error={visible.idleStopMinutes}>
                 <Input inputMode="numeric" value={form.idleStopMinutes} onChange={(e) => set("idleStopMinutes", e.target.value)} aria-invalid={!!visible.idleStopMinutes} />
@@ -158,7 +192,7 @@ export function ComputerDialog({
               )}
             </div>
           )}
-          {kind !== "host" && (
+          {managed && (
             <div className="space-y-2" data-testid="computer-network-fields">
               <Field label="Network" hint={NETWORK_MODES.find((m) => m.id === form.networkMode)?.description ?? "The agent's rule, else the instance's (Settings → Sandbox)"}>
                 <select className={selectClass} value={form.networkMode} onChange={(e) => set("networkMode", e.target.value as ComputerForm["networkMode"])} aria-label="Network">
@@ -248,7 +282,7 @@ export function ComputerDialog({
               )}
             </>
           )}
-          {kind !== "host" && (
+          {managed && (
             <Field
               label="Accessi conservati"
               hint="Il server tiene una copia cifrata degli accessi degli account CLI (Claude Code, Codex) e dei profili del browser di questo computer, e la rimette da sola quando la macchina viene ricreata dall'immagine (Recupera, Reset). Spento: nessuna copia (quella tenuta viene cancellata)."
@@ -262,7 +296,7 @@ export function ComputerDialog({
           {!editing && kind !== "host" && (
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.start} onChange={(e) => set("start", e.target.checked)} />
-              Create the machine now (otherwise on first use)
+              {kind === "ssh" ? "Check the connection now" : "Create the machine now (otherwise on first use)"}
             </label>
           )}
           {children}

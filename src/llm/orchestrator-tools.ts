@@ -79,7 +79,7 @@ import { CONNECTOR_TOOLS, executeConnectorTool } from "../tools/connector-tools.
 import { bridgedReadOnly, bridgedTools, BRIDGED_TOOLS, executeBridgedTool, isBridgedTool } from "./polpo-mcp-bridge.js";
 import { connectorManagerFor, connectorRedirectUri, currentConnectorPerson } from "../mcp/runtime.js";
 import { isMcpToolName } from "../mcp/tools.js";
-import { computerContext, normalizeSandboxSettings, unknownComputersProblem, type EffectiveSandbox } from "@polpo-ai/core/sandbox";
+import { computerContext, isRemoteComputer, normalizeSandboxSettings, unknownComputersProblem, type EffectiveSandbox } from "@polpo-ai/core/sandbox";
 import { normalizeConnectorTools, describeTaskToolScope, normalizeTalksTo, talksToProblem, type AgentTalksTo, AGENT_NOTIFY_TOOL, agentNotifyChannelWarnings, agentNotifyChannelsProblems, allowedToolsInclude, describeAgentNotifyAllowlist, normalizeAgentNotifyChannels } from "@polpo-ai/core";
 import { TaskToolScopeError } from "../core/task-tool-scope.js";
 import { TaskComputerError } from "@polpo-ai/core";
@@ -1589,11 +1589,20 @@ const computerCreateTool: Tool = {
   name: "computer_create",
   description: "Create a computer: a persistent machine (Daytona or E2B) an agent keeps between chats and tasks — files, installed tools and "
     + "browser profile stay. It is created on first use or with start: true; it stops after idleStopMinutes without use and is never deleted "
-    + "automatically. Then assign it to an agent with computer_assign. Ask the person first: a running machine costs money.",
+    + "automatically. kind ssh: an always-on Linux machine of the person's own (a VPS, a cloud VM such as OVH) reached over SSH with connection "
+    + "(host, user, the vault entry holding its private key): nothing is created, stopped or deleted on it. "
+    + "Then assign it to an agent with computer_assign. Ask the person first: a running machine costs money.",
   parameters: Type.Object({
     id: Type.String({ description: "Slug: lowercase letters, digits and -, e.g. \"nina\"" }),
     name: Type.Optional(Type.String({ description: "Display name" })),
-    kind: Type.Union([Type.Literal("daytona"), Type.Literal("e2b"), Type.Literal("host")], { description: "daytona or e2b (remote), host (this server, e.g. with an egress proxy)" }),
+    kind: Type.Union([Type.Literal("daytona"), Type.Literal("e2b"), Type.Literal("ssh"), Type.Literal("host")], { description: "daytona or e2b (remote, made by Polpo), ssh (an always-on machine of your own, reached over SSH: give connection), host (this server, e.g. with an egress proxy)" }),
+    connection: Type.Optional(Type.Object({
+      host: Type.String({ description: "Host name or IP address (no user, no port)" }),
+      port: Type.Optional(Type.Number({ description: "SSH port (default 22)" })),
+      user: Type.Optional(Type.String({ description: "The user Polpo logs in as (default root)" })),
+      keyRef: Type.Object({ owner: Type.String(), service: Type.String() }, { description: "The vault entry (agent + service) holding the private key, credential privateKey: never the key itself" }),
+      hostKey: Type.Optional(Type.String({ description: "Pin the machine's host key: a known_hosts line, \"ssh-ed25519 AAAA…\" or \"SHA256:…\" (default: the first key seen is remembered)" })),
+    }, { description: "kind ssh only (required there): how Polpo reaches the machine" })),
     snapshot: Type.Optional(Type.String({ description: "Daytona snapshot (default: the instance's)" })),
     image: Type.Optional(Type.String({ description: "Daytona Docker image instead of a snapshot" })),
     template: Type.Optional(Type.String({ description: "E2B template (default: the instance's)" })),
@@ -7980,10 +7989,10 @@ async function execComputersList(polpo: Orchestrator): Promise<string> {
   for (const c of t.computers()) {
     const live = await t.manager().refresh(c).catch((err) => ({ ...t.manager().live(c.id), status: "unknown" as const, lastError: (err as Error).message }));
     const users = t.core.computerUsers(c.id, agents).map((u) => `${u.name}${u.isDefault ? " (default)" : ""}`);
-    lines.push(`- ${c.id} "${c.name}" (${c.kind}${c.snapshot ? `, snapshot ${c.snapshot}` : c.image ? `, image ${c.image}` : c.template ? `, template ${c.template}` : ""}): ${live.status}`
+    lines.push(`- ${c.id} "${c.name}" (${c.kind}${c.connection ? `, ${t.core.sshAddress(c)}` : c.snapshot ? `, snapshot ${c.snapshot}` : c.image ? `, image ${c.image}` : c.template ? `, template ${c.template}` : ""}): ${live.status}`
       + `${live.lastUsedAt ? `, last used ${live.lastUsedAt}` : ""}${live.uptimeMinutes ? `, ${live.uptimeMinutes} min running so far` : ""}`
       + `${live.lastSnapshot ? `, last snapshot ${live.lastSnapshot.at}${snapshotSizes(live.lastSnapshot)}` : ""}`
-      + `${live.notice ? `, note: ${live.notice}` : ""}${live.lastError ? `, error: ${live.lastError}` : ""}; stops after ${t.core.computerIdleStopMinutes(c)} idle min; ${computerRunsText(c, loads.get(c.id))}; agents: ${users.join(", ") || "none"}`);
+      + `${live.notice ? `, note: ${live.notice}` : ""}${live.lastError ? `, error: ${live.lastError}` : ""}; ${c.kind === "ssh" ? "always on (never stopped or reset by Polpo)" : `stops after ${t.core.computerIdleStopMinutes(c)} idle min`}; ${computerRunsText(c, loads.get(c.id))}; agents: ${users.join(", ") || "none"}`);
   }
   return `Computers:\n${lines.join("\n")}`;
 }
@@ -7996,6 +8005,7 @@ async function execComputerCreate(polpo: Orchestrator, args: Record<string, unkn
     computer = t.core.parseComputer({
       id: args.id, name: args.name, kind: args.kind, snapshot: args.snapshot, image: args.image, template: args.template, egress: args.egress,
       egressMode: args.egressMode, egressFailurePolicy: args.egressFailurePolicy, egressDirect: args.egressDirect,
+      ...(args.connection !== undefined ? { connection: args.connection } : {}),
       ...(Object.keys(lifecycle).length ? { lifecycle } : {}), ...(args.maxConcurrentRuns !== undefined ? { maxConcurrentRuns: args.maxConcurrentRuns } : {}),
     });
   } catch (err) {
@@ -8015,7 +8025,7 @@ async function execComputerCreate(polpo: Orchestrator, args: Record<string, unkn
     catch (err) { return `Computer "${computer.id}" created, but it could not start: ${(err as Error).message}`; }
     return `Computer "${computer.id}" created and running. Assign it with computer_assign.`;
   }
-  return `Computer "${computer.id}" created (${computer.kind}${t.core.isRemoteComputer(computer) ? "; its machine is created on first use" : ""}). Assign it with computer_assign.`;
+  return `Computer "${computer.id}" created (${computer.kind}${computer.kind === "ssh" ? `; ${t.core.sshAddress(computer)}, checked on its first use (computer_start checks it now)` : t.core.isRemoteComputer(computer) ? "; its machine is created on first use" : ""}). Assign it with computer_assign.`;
 }
 
 async function execComputerAssign(polpo: Orchestrator, args: Record<string, unknown>): Promise<string> {
@@ -8072,7 +8082,7 @@ async function execEgressStatus(polpo: Orchestrator): Promise<string> {
   const unknown = agents.filter((a) => a.browserEgress && !proxies[a.browserEgress]).map((a) => `${a.name} (${a.browserEgress})`);
   // remote computers reach their proxy through Tailscale in their VM: what each one sees from there
   const settings = polpo.getConfig()?.settings;
-  const remote = (settings?.computers ?? []).filter((c) => (c.kind === "daytona" || c.kind === "e2b") && c.egress);
+  const remote = (settings?.computers ?? []).filter((c) => isRemoteComputer(c) && c.egress);
   const remoteLines: string[] = [];
   if (remote.length) {
     const t = await computerTools(polpo);

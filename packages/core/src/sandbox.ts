@@ -70,7 +70,11 @@ export interface Workspace {
 
 // ── Settings and the cascade ─────────────────────────────────────────────
 
-export type SandboxProviderId = "local" | "bwrap" | "docker" | "daytona" | "e2b";
+/**
+ * "ssh" is never chosen in the sandbox settings: it is the provider of runs on an SSH machine
+ * (a computer of kind "ssh"), set by the computer itself.
+ */
+export type SandboxProviderId = "local" | "bwrap" | "docker" | "daytona" | "e2b" | "ssh";
 /**
  * "unrestricted": the full network of this machine, local services included. "open": every
  * public destination, through the proxy (no loopback, private, Tailscale or metadata addresses).
@@ -82,7 +86,12 @@ export type SandboxNetworkMode = "deny" | "allowlist" | "open" | "unrestricted";
 export const LOCAL_PROVIDERS: ReadonlySet<SandboxProviderId> = new Set(["local", "bwrap", "docker"]);
 
 /** Isolation strength, weakest first: "tightening" means moving right. */
-export const PROVIDER_ISOLATION: Record<SandboxProviderId, number> = { local: 0, bwrap: 1, docker: 2, daytona: 3, e2b: 3 };
+export const PROVIDER_ISOLATION: Record<SandboxProviderId, number> = { local: 0, bwrap: 1, docker: 2, daytona: 3, e2b: 3, ssh: 3 };
+
+/** Whether a provider runs commands on a machine other than this server (Daytona, E2B, an SSH machine). */
+export function isRemoteSandboxProvider(provider: string | undefined): provider is RemoteSandboxProvider {
+  return provider === "daytona" || provider === "e2b" || provider === "ssh";
+}
 const NETWORK_STRICTNESS: Record<SandboxNetworkMode, number> = { unrestricted: 0, open: 1, allowlist: 2, deny: 3 };
 
 export interface SandboxNetwork {
@@ -175,8 +184,11 @@ export interface SandboxSettings {
 export type SandboxEgressScope = "browser" | "all";
 export const SANDBOX_EGRESS_SCOPES: readonly SandboxEgressScope[] = ["browser", "all"];
 
-/** The settings a workspace is created with, after the cascade. */
-export type RemoteSandboxProvider = "daytona" | "e2b";
+/**
+ * A provider whose machine is not this server. "daytona" and "e2b" also make ephemeral sandboxes
+ * (REMOTE_SANDBOX_PROVIDERS); "ssh" is only ever an SSH machine (a computer of kind "ssh").
+ */
+export type RemoteSandboxProvider = "daytona" | "e2b" | "ssh";
 // REMOTE_SANDBOX_PROVIDERS and normalizeSandboxSettings live in sandbox-settings.ts: computers.ts needs
 // them, and importing them from here would close a sandbox.ts <-> computers.ts import cycle.
 export { REMOTE_SANDBOX_PROVIDERS, normalizeSandboxSettings } from "./sandbox-settings.js";
@@ -695,8 +707,10 @@ function remoteComputerSandbox(
   if (context.available && !context.available.has(provider)) return undefined;
   const instance = cascade.instance ?? {};
   const agent = cascade.agent ?? {};
-  // a computer may serve several agents: its own rule, else the instance default (never one agent's)
-  const network: SandboxNetwork = computer.network ?? instance.network ?? { mode: "open" };
+  // a computer may serve several agents: its own rule, else the instance default (never one agent's).
+  // An SSH machine's network is its own (Polpo cannot restrict it): "unrestricted", so a task or
+  // mission asking for any rule gets an ephemeral sandbox that enforces it instead
+  const network: SandboxNetwork = computer.kind === "ssh" ? { mode: "unrestricted" } : computer.network ?? instance.network ?? { mode: "open" };
   for (const level of ["mission", "task"] as const) {
     const requested = cascade[level]?.network;
     if (requested && stricterNetwork(requested, network)) return undefined;

@@ -99,7 +99,7 @@ export function computerKindLabel(c: ComputerLike | undefined): string {
   if (!c) return "Host";
   const provider = c.provider === "daytona" || c.kind === "daytona"
     ? `Daytona${c.daytonaApi ? ` ${c.daytonaApi}` : ""}`
-    : c.provider === "e2b" || c.kind === "e2b" ? "E2B" : undefined;
+    : c.provider === "e2b" || c.kind === "e2b" ? "E2B" : c.provider === "ssh" || c.kind === "ssh" ? "SSH" : undefined;
   if (c.kind === "ephemeral") return provider ? `Ephemeral · ${provider}` : "Ephemeral";
   return provider ?? "Host";
 }

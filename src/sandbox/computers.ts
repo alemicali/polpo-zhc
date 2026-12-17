@@ -38,6 +38,7 @@ import { describeTunnel, type EgressTunnelStatus } from "./egress-tunnel.js";
 import { onComputerSshStarted } from "./computer-ssh.js";
 import { backupComputerLoginsIfDue, computerLoginBackups, computerLoginsDirtySince, loginHostOf, restoreComputerLogins } from "./computer-logins.js";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
+import { sshRemoteId } from "./ssh-adapter.js";
 
 /** A computer's machine as a host for the tailnet runtime (commands and uploads through the provider). */
 export function driverHost(driver: RemoteDriver): TailnetHost {
@@ -204,6 +205,8 @@ function snapshotView(x: ComputerSnapshotRecord): NonNullable<ComputerLive["last
 export function computerStatusOf(provider: RemoteSandboxProvider, state: string | undefined): ComputerStatus {
   const s = String(state ?? "").toLowerCase();
   if (provider === "e2b") return s === "running" ? "running" : s === "paused" ? "paused" : s ? "unknown" : "missing";
+  // an SSH machine is always on: it answers over SSH, or it does not (never missing: it is not Polpo's to lose)
+  if (provider === "ssh") return s === "running" ? "running" : "unreachable";
   switch (s) {
     case "started": return "running";
     case "stopped": return "stopped";
@@ -280,6 +283,38 @@ export class ComputerNotBrokenError extends Error {
   constructor(readonly computerId: string) {
     super(`Computer "${computerId}" is not broken: there is nothing to recover (a reset makes it a new machine from its image, deleting its disk and snapshots)`);
     this.name = "ComputerNotBrokenError";
+  }
+}
+
+/**
+ * An operation that does not exist for an SSH machine: Polpo never stops, restarts, resets or
+ * recreates it (it is always on, and its disk is yours).
+ */
+export class SshComputerOperationError extends Error {
+  constructor(readonly computerId: string, readonly op: "stop" | "restart" | "reset" | "recover") {
+    super(sshOperationMessage(computerId, op));
+    this.name = "SshComputerOperationError";
+  }
+}
+
+/** Why an operation is refused on an SSH machine (the routes and tools say the same). */
+export function sshOperationMessage(computerId: string, op: "stop" | "restart" | "reset" | "recover" | "snapshot" | "image"): string {
+  const why = {
+    stop: "it is always on: Polpo never stops it (turn it off from its own provider if you need to)",
+    restart: "it is always on: Polpo never restarts it (reboot it from its own provider if you need to)",
+    reset: "a reset deletes the machine's disk and makes a new one, and Polpo never deletes anything on your own machine. Clean it up from a terminal on it, or reinstall it at its provider",
+    recover: "there is no image to recreate it from: it is your own machine. Fix it from a terminal on it, or at its provider",
+    snapshot: "Polpo keeps no snapshots of your own machine (use its provider's backups)",
+    image: "it has no image: it is your own machine, as it is",
+  }[op];
+  return `Computer "${computerId}" is an SSH machine: ${why}`;
+}
+
+/** An SSH machine that does not answer over SSH (down, the network, a key or host key it refuses). */
+export class SshUnreachableError extends Error {
+  constructor(readonly computerId: string, reason: string) {
+    super(`Computer "${computerId}" (SSH machine) is unreachable: ${reason}`);
+    this.name = "SshUnreachableError";
   }
 }
 
@@ -578,6 +613,7 @@ export class ComputerManager {
     // broken (its snapshot cannot be restored): no provider call, no new attempt until it is recovered
     const broken = this.read()[c.id]?.broken;
     if (broken) throw new ComputerBrokenError(c.id, broken.reason);
+    if (c.kind === "ssh") return this.ensureSsh(c);
     try {
       const h = await this.hibernation(c);
       if (h) return await this.ensureHibernating(c, sandbox, h, onWarning, onProgress);
@@ -612,6 +648,28 @@ export class ComputerManager {
       if (!(err instanceof ComputerDeletedError) && !(err instanceof ComputerBrokenError)) await this.setStatus(c, "error", { lastError: (err as Error).message ?? String(err) }).catch(() => undefined);
       throw err;
     }
+  }
+
+  /**
+   * An SSH machine (always on, never created, started or stopped by Polpo): connected (the adapter
+   * checks it answers), "running"; one that does not answer is "unreachable" with the reason.
+   */
+  private async ensureSsh(c: ComputerConfig): Promise<RemoteDriver> {
+    const before = this.read()[c.id];
+    let driver: RemoteDriver;
+    try {
+      driver = await this.adapter("ssh").connect(sshRemoteId(c.id));
+    } catch (err) {
+      const message = (err as Error)?.message ?? String(err);
+      await this.setStatus(c, "unreachable", { lastError: message }).catch(() => undefined);
+      throw new SshUnreachableError(c.id, message);
+    }
+    const now = this.iso();
+    await this.setStatus(c, "running", { remoteId: driver.remoteId, lastUsedAt: now, lastError: undefined, ...(before?.createdAt ? {} : { createdAt: now }) });
+    // reached again (or for the first time): its tailnet daemons are checked (brought up when needed)
+    if (before?.status !== "running" || before.remoteId !== driver.remoteId) await this.started(c, driver);
+    else await this.guarded(c, driver);
+    return driver;
   }
 
   /**
@@ -799,6 +857,7 @@ export class ComputerManager {
    */
   async recover(c: ComputerConfig, sandbox: EffectiveSandbox): Promise<ComputerLive> {
     if (!isRemoteComputer(c)) throw new Error(`Computer "${c.id}" is this server: it cannot be recovered`);
+    if (c.kind === "ssh") throw new SshComputerOperationError(c.id, "recover");
     this.sandboxes.set(c.id, sandbox);
     this.assertWanted(c);
     return this.exclusive(c.id, async () => {
@@ -1132,7 +1191,7 @@ export class ComputerManager {
         return fn(await fresh(true));
       }
     };
-    const missing = (what: string) => new Error(`Computer "${c.id}" (${c.kind}) cannot ${what}: its provider has no process API here (agent harnesses need a Daytona v2 computer)`);
+    const missing = (what: string) => new Error(`Computer "${c.id}" (${c.kind}) cannot ${what}: its provider has no process API here (agent harnesses need a Daytona v2 computer or an SSH machine)`);
     return {
       get remoteId() { return inner.remoteId; },
       exec: (command, o) => use((d) => d.exec(command, o)),
@@ -1229,6 +1288,7 @@ export class ComputerManager {
    */
   async stop(c: ComputerConfig, why: "stop" | "idle" = "stop"): Promise<ComputerLive> {
     if (!isRemoteComputer(c)) throw new Error(`Computer "${c.id}" is this server: it cannot be stopped`);
+    if (c.kind === "ssh") throw new SshComputerOperationError(c.id, "stop");
     if (this.deleting.has(c.id)) return this.live(c.id);
     // its work is done: the sign-ins it may have gained are copied before it sleeps (server only; never blocks the stop)
     if (why === "idle") {
@@ -1265,6 +1325,7 @@ export class ComputerManager {
    */
   async beginStop(c: ComputerConfig): Promise<ComputerLive & { done: Promise<void> }> {
     if (!isRemoteComputer(c)) throw new Error(`Computer "${c.id}" is this server: it cannot be stopped`);
+    if (c.kind === "ssh") throw new SshComputerOperationError(c.id, "stop");
     if (this.deleting.has(c.id)) return { ...this.live(c.id), done: Promise.resolve() };
     const before = this.live(c.id);
     if (before.status === "running") await this.setStatus(c, "stopping", before.remoteId ? { remoteId: before.remoteId } : {});
@@ -1279,6 +1340,7 @@ export class ComputerManager {
   }
 
   async restart(c: ComputerConfig, sandbox: EffectiveSandbox): Promise<ComputerLive> {
+    if (c.kind === "ssh") throw new SshComputerOperationError(c.id, "restart");
     await this.stop(c);
     return this.start(c, sandbox);
   }
@@ -1286,6 +1348,8 @@ export class ComputerManager {
   /** Delete the machine (and, Daytona v2, every snapshot of it) and create a new one: everything on its disk is lost. */
   async reset(c: ComputerConfig, sandbox: EffectiveSandbox): Promise<ComputerLive> {
     if (!isRemoteComputer(c)) throw new Error(`Computer "${c.id}" is this server: it cannot be reset`);
+    // never: a reset deletes the machine's disk, and an SSH machine is yours
+    if (c.kind === "ssh") throw new SshComputerOperationError(c.id, "reset");
     this.sandboxes.set(c.id, sandbox);
     this.assertWanted(c);
     return this.exclusive(c.id, async () => {
@@ -1336,6 +1400,16 @@ export class ComputerManager {
   /** Its machines (leaving the tailnet first) and, where it hibernates, every snapshot of it. */
   private async removeMachines(c: ComputerConfig): Promise<void> {
     const provider = c.kind as RemoteSandboxProvider;
+    // an SSH machine is never deleted (nothing on it is touched): Polpo only forgets it. Its agent
+    // harness bridges stop, and a tailnet node Polpo set up on it leaves the tailnet
+    if (provider === "ssh") {
+      await liveHarnessSessions.beforeVmGoes(c.id, "disk", "reset");
+      const known = this.read()[c.id]?.remoteId;
+      if (c.egress && known && this.read()[c.id]?.status === "running") await this.leaveTailnet(c, known);
+      this.bump(c.id);
+      tailnetEgress.invalidate(c.id);
+      return;
+    }
     // its processes are lost: agent harnesses on it stop (their next turn starts a new bridge)
     await liveHarnessSessions.beforeVmGoes(c.id, "disk", "reset");
     const h = await this.hibernation(c);
@@ -1499,7 +1573,8 @@ export class ComputerManager {
     const state = this.read();
     const groups = new Map<RemoteSandboxProvider, ComputerConfig[]>();
     for (const c of computers) {
-      if (!isRemoteComputer(c) || this.deleting.has(c.id) || this.chains.has(c.id) || state[c.id]?.deletedAt) continue;
+      // an SSH machine is never recreated or deleted: it is checked when it is used or looked at
+      if (!isRemoteComputer(c) || c.kind === "ssh" || this.deleting.has(c.id) || this.chains.has(c.id) || state[c.id]?.deletedAt) continue;
       const p = c.kind as RemoteSandboxProvider;
       groups.set(p, [...(groups.get(p) ?? []), c]);
     }
@@ -1575,7 +1650,8 @@ export class ComputerManager {
   async idleTick(computers: readonly ComputerConfig[], sandboxFor?: (c: ComputerConfig) => EffectiveSandbox | { error: string } | undefined): Promise<void> {
     const state = this.read();
     for (const c of computers) {
-      if (!isRemoteComputer(c) || this.deleting.has(c.id)) continue;
+      // an SSH machine is always on: never stopped for being idle
+      if (!isRemoteComputer(c) || c.kind === "ssh" || this.deleting.has(c.id)) continue;
       const rt = state[c.id];
       if (rt?.status !== "running" || rt.deletedAt) continue;
       const now = this.now();

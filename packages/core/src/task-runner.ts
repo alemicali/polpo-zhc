@@ -5,7 +5,7 @@ import { agentMemoryScope } from "./memory-store.js";
 import { reachableAgents, resolveAgentLines } from "./agent-lines.js";
 import { remoteEgressProblem, tailnetEgressFor } from "./tailnet.js";
 import { userContextProblem, userContextSandbox } from "./task-user-context.js";
-import { agentEgressName, computerBrokenOf, computerContext, ephemeralMachineId, isEphemeralRemoteSandbox, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type EffectiveSandbox, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
+import { agentEgressName, computerBrokenOf, computerContext, ephemeralMachineId, isEphemeralRemoteSandbox, isRemoteSandboxProvider, normalizeSandboxSettings, normalizeTaskSandbox, resolveSandbox, SandboxVolumeGrantError, type EffectiveSandbox, type ResolvedSandboxVolume, type SandboxSettings } from "./sandbox.js";
 import type { RunRecord } from "./run-store.js";
 import { buildRunContext, finishRunContext, mergeRunContext, upsertTaskRun } from "./run-context.js";
 import { applyTaskEngineOverride, describeTaskEngineOverride, normalizeTaskEngineOverride, type TaskEngineOverride } from "./task-engine-override.js";
@@ -241,7 +241,7 @@ export class TaskRunner {
     for (const run of terminalRuns) {
       const runSandbox = (run.config as { sandbox?: { provider?: string } } | undefined)?.sandbox;
       // remote VMs report their own release (pooled or deleted, running time) from the runner
-      if (runSandbox?.provider && runSandbox.provider !== "daytona" && runSandbox.provider !== "e2b") {
+      if (runSandbox?.provider && !isRemoteSandboxProvider(runSandbox.provider)) {
         this.ctx.emitter.emit("sandbox:destroyed", {
           workspaceId: run.id, provider: runSandbox.provider,
           durationMs: Math.max(0, Date.now() - Date.parse(run.startedAt)), reason: run.status === "failed" ? "error" : "done",
@@ -1077,7 +1077,7 @@ export class TaskRunner {
         }
         sandbox = fit.sandbox;
       } else if (sandbox.volumes?.length && this.ctx.sandboxVolumes) {
-        volumes = await this.ctx.sandboxVolumes(agent.name, sandbox.volumes, sandbox.provider === "daytona" || sandbox.provider === "e2b" ? "remote" : "host", { ttlSeconds });
+        volumes = await this.ctx.sandboxVolumes(agent.name, sandbox.volumes, isRemoteSandboxProvider(sandbox.provider) ? "remote" : "host", { ttlSeconds });
       }
     } catch (err) {
       if (!(err instanceof SandboxVolumeGrantError)) throw err;

@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { splitHostPort, type DaytonaV2HibernateSettings, type EffectiveSandbox, type RemoteSandboxProvider, type SandboxNetwork } from "@polpo-ai/core/sandbox";
 import { remoteProviderCredentials } from "./remote-providers.js";
+import { SshAdapter } from "./ssh-adapter.js";
 
 export interface RemoteExecResult { exitCode: number; stdout: string; stderr: string; timedOut?: boolean }
 
@@ -725,7 +726,7 @@ const adapters = new Map<RemoteSandboxProvider, RemoteAdapter>();
 export function remoteAdapter(provider: RemoteSandboxProvider): RemoteAdapter {
   let adapter = adapters.get(provider);
   if (!adapter) {
-    adapter = provider === "daytona" ? new DaytonaAdapter() : new E2BAdapter();
+    adapter = provider === "daytona" ? new DaytonaAdapter() : provider === "ssh" ? new SshAdapter() : new E2BAdapter();
     adapters.set(provider, adapter);
   }
   return adapter;

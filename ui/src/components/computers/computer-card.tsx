@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Monitor } from "lucide-react";
+import { Monitor, Server } from "lucide-react";
 import { ACTION_META, PRIMARY_ACTIONS, actionLabel } from "@/components/computers/computer-actions";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/computers/status-badge";
@@ -15,7 +15,7 @@ import { EngineBadge } from "@/components/shared/run-context";
 import { CLI_NAMES, HARNESS_NAMES, type HarnessSession } from "@/lib/harnesses-api";
 import { computerBrand, formatUsd } from "@/lib/run-context";
 import {
-  availableActions, concurrencyFull, concurrencyText, formatLastUsed, formatSnapshot, formatUptime, kindLabel, type Computer, type ComputerAction,
+  availableActions, concurrencyFull, concurrencyText, formatLastUsed, formatSnapshot, formatUptime, kindLabel, sshAddressOf, type Computer, type ComputerAction,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
 import { EgressBadge } from "./egress-badge";
@@ -37,12 +37,12 @@ export function ComputerCard({
   /** Trailing buttons after the lifecycle actions (not shown for this server). */
   children?: ReactNode;
 }) {
-  const image = computer.snapshot ? `snapshot ${computer.snapshot}` : computer.image ? `image ${computer.image}` : computer.template ? `template ${computer.template}` : null;
+  const image = computer.connection ? sshAddressOf(computer) : computer.snapshot ? `snapshot ${computer.snapshot}` : computer.image ? `image ${computer.image}` : computer.template ? `template ${computer.template}` : null;
   return (
     <div id={`computer-${computer.id}`} data-testid={`computer-card-${computer.id}`} className="flex flex-col gap-3 rounded-card border bg-card p-4">
       <div className="flex items-start gap-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
-          {computer.kind === "host" ? <Monitor className="h-4 w-4" /> : <BrandIcon name={computerBrand({ kind: computer.kind })} size={20} />}
+          {computer.kind === "host" ? <Monitor className="h-4 w-4" /> : computer.kind === "ssh" ? <Server className="h-4 w-4" /> : <BrandIcon name={computerBrand({ kind: computer.kind })} size={20} />}
         </div>
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-1.5 font-medium leading-tight">
@@ -53,7 +53,7 @@ export function ComputerCard({
         </div>
         <StatusBadge computer={computer} />
       </div>
-      {computer.lastError && computer.status === "error" && <p className="text-xs text-destructive" role="alert">{computer.lastError}</p>}
+      {computer.lastError && (computer.status === "error" || computer.status === "unreachable") && <p className="text-xs text-destructive" role="alert">{computer.lastError}</p>}
       {computer.notice && <p className={computer.status === "deleted" ? "text-xs text-destructive" : "text-xs text-warning"} data-testid="computer-notice">{computer.notice}</p>}
       {computer.snapshotState && computer.snapshotState !== "active" && (
         <p className="text-xs text-warning" data-testid="computer-snapshot">

@@ -37,7 +37,7 @@ export interface RunComputerContext {
   /** "external": the work ran outside Polpo (an external agent's worker). */
   kind: ComputerKind | "ephemeral" | "external";
   /** Remote kinds: the provider service (Daytona v0 / v2, E2B). */
-  provider?: "daytona" | "e2b";
+  provider?: "daytona" | "e2b" | "ssh";
   daytonaApi?: "v0" | "v2";
   /** The provider's machine id (sandbox / VM id), when known. */
   remoteId?: string;
@@ -257,12 +257,12 @@ export function buildRunContext(i: BuildRunContextInput): TaskRunContext {
   const cli = agentCliEngine(i.agent);
   const provider = i.sandbox?.provider ?? "local";
   const c = i.sandbox?.computer;
-  const remote = provider === "daytona" || provider === "e2b";
+  const remote = provider === "daytona" || provider === "e2b" || provider === "ssh";
   const computer: RunComputerContext = c
     ? { id: c.id, ...(c.name ? { name: c.name } : {}), kind: c.kind }
     : remote ? { id: "ephemeral", kind: "ephemeral" } : { id: "host", kind: "host" };
   if (remote) {
-    computer.provider = provider as "daytona" | "e2b";
+    computer.provider = provider as "daytona" | "e2b" | "ssh";
     if (provider === "daytona") computer.daytonaApi = daytonaApi(i.settings);
     // an ephemeral machine: made for this run (its engine reports running, then destroyed)
     if (!c) {

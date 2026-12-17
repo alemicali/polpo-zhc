@@ -8,6 +8,7 @@
 
 import { isRateLimitError } from "@polpo-ai/core/rate-limit";
 import type { EffectiveSandbox, ResolvedSandboxVolume } from "@polpo-ai/core/sandbox";
+import { isRemoteSandboxProvider } from "@polpo-ai/core/sandbox";
 import { userTaskAllows, type TaskUserContext } from "@polpo-ai/core/task-user-context";
 import { createPublicHttpFetchTool } from "../tools/http-tools.js";
 import { createSearchTools } from "../tools/search-tools.js";
@@ -660,7 +661,7 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
   if (globalSkillsDir) effectiveAllowedPaths = [...(effectiveAllowedPaths ?? [cwd]), globalSkillsDir];
 
   // Volumes mounted on this machine: visible to file tools and commands at the same path
-  const remoteRun = ctx?.sandbox?.provider === "daytona" || ctx?.sandbox?.provider === "e2b";
+  const remoteRun = isRemoteSandboxProvider(ctx?.sandbox?.provider);
   const hostMounts = remoteRun ? [] : hostVolumeMounts(ctx?.volumes);
   if (hostMounts.length > 0) {
     effectiveAllowedPaths = [...(effectiveAllowedPaths ?? [cwd]), ...hostMounts.map((m) => m.hostPath!)];
@@ -1512,7 +1513,7 @@ export function sandboxPromptNote(sandbox: EffectiveSandbox | undefined, volumes
     sandbox.resources.memoryMb ? `${sandbox.resources.memoryMb} MB memory` : "",
     sandbox.resources.timeoutMin ? `${sandbox.resources.timeoutMin} min per command` : "",
   ].filter(Boolean).join(", ");
-  const remote = sandbox.provider === "daytona" || sandbox.provider === "e2b";
+  const remote = isRemoteSandboxProvider(sandbox.provider);
   const describe = (v: ResolvedSandboxVolume) => {
     const how = v.strategy === "mounted" ? "live" : v.access === "read-only" ? "a copy" : v.writeBack === "manual" ? "a copy, saved only when you call sandbox_volume_checkpoint" : "a copy, saved at the end (or earlier with sandbox_volume_checkpoint)";
     return `- volume "${v.name}": ${v.mountPath} (${v.access}, ${remote ? how : "live"})`;

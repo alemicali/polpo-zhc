@@ -799,3 +799,22 @@ test("the page opens on the running computers; the summary counts statuses and s
   expect($('[data-testid="computer-row-nina"]')).not.toBeNull();
   expect($('[data-testid="computers-count"]')!.textContent).toBe("4 computers");
 });
+
+test("an SSH machine: the form sends its connection (no defaults), no lifecycle or image; only a connection check as action", () => {
+  const form = { ...EMPTY_COMPUTER_FORM, id: "casa", name: "Atlas", kind: "ssh" as const, sshHost: "203.0.113.10", sshUser: "debian", sshKeyOwner: "polpo-infra", sshKeyService: "ovh-casa-ssh" };
+  expect(validateComputerForm(form)).toEqual({});
+  expect(validateComputerForm({ ...form, sshHost: "debian@203.0.113.10" })).toHaveProperty("sshHost");
+  expect(validateComputerForm({ ...form, sshPort: "70000" })).toHaveProperty("sshPort");
+  expect(validateComputerForm({ ...form, sshKeyService: "" })).toHaveProperty("sshKeyService");
+  expect(computerInput(form)).toEqual({
+    id: "casa", name: "Atlas", kind: "ssh", connection: { host: "203.0.113.10", user: "debian", keyRef: { owner: "polpo-infra", service: "ovh-casa-ssh" } },
+  });
+  expect(computerInput({ ...form, sshPort: "22", sshUser: "root", sshHostKey: "SHA256:abc" }).connection)
+    .toEqual({ host: "203.0.113.10", keyRef: { owner: "polpo-infra", service: "ovh-casa-ssh" }, hostKey: "SHA256:abc" });
+  const machine = { id: "casa", name: "Atlas", kind: "ssh", status: "unreachable", agents: [], connection: { host: "203.0.113.10", user: "debian", keyRef: { owner: "polpo-infra", service: "ovh-casa-ssh" } } } as unknown as Computer;
+  expect(availableActions(machine)).toEqual(["start"]);
+  expect(availableActions({ ...machine, status: "running" })).toEqual([]);
+  expect(kindLabel(machine)).toBe("SSH machine");
+  expect(formFromComputer(machine)).toMatchObject({ sshHost: "203.0.113.10", sshUser: "debian", sshKeyOwner: "polpo-infra", sshKeyService: "ovh-casa-ssh" });
+  expect(matchesComputer(machine, "203.0.113")).toBe(true);
+});

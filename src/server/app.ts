@@ -86,7 +86,7 @@ import { changelogRoutes } from "./routes/changelog.js";
 import { LiveActivityPusher } from "../notifications/apns/live-activities.js";
 import { apnsClientFor } from "../notifications/apns/client.js";
 import { liveActivityTokenStoreFor } from "../stores/notification-device-stores.js";
-import { agentEgressName, computerContext, computerDesktopSize, isRemoteComputer, tailnetEgressFor } from "@polpo-ai/core/sandbox";
+import { agentEgressName, computerContext, computerDesktopSize, isRemoteComputer, isRemoteSandboxProvider, tailnetEgressFor } from "@polpo-ai/core/sandbox";
 import { computerControlStore } from "../sandbox/computer-control.js";
 import { computerDesktopsFor } from "../sandbox/desktop.js";
 import { harnessUsageByTask } from "@polpo-ai/core/task-cost";
@@ -702,7 +702,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         mailboxes = resolveAgentVault(entries).listMailboxes();
       } catch { /* ignore — keep prompt without mailboxes section */ }
       const { sandbox, volumes } = await o.chatSandbox(agentConfig).catch(() => ({ sandbox: undefined, volumes: [] }));
-      const remote = sandbox?.provider === "daytona" || sandbox?.provider === "e2b";
+      const remote = isRemoteSandboxProvider(sandbox?.provider);
       // the connectors it may use (state from the last connection; tools come with resolveAgentTools)
       let connectorsNote = "";
       try {
@@ -1023,7 +1023,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // Cowork chats with hydrated read-write volumes: persist them on demand
       {
         const { sandbox: chatSbx, volumes: chatVolumes } = await o.chatSandbox(agentConfig).catch(() => ({ sandbox: undefined, volumes: [] as any[] }));
-        if ((chatSbx?.provider === "daytona" || chatSbx?.provider === "e2b") && chatVolumes.some((v: any) => v.remote && v.strategy === "hydrated" && v.access === "read-write")) {
+        if (isRemoteSandboxProvider(chatSbx?.provider) && chatVolumes.some((v: any) => v.remote && v.strategy === "hydrated" && v.access === "read-write")) {
           const { createSandboxVolumeCheckpointTool } = await import("../tools/sandbox-volume-tools.js");
           tools.push(createSandboxVolumeCheckpointTool((name) => o.checkpointChatVolume(agentConfig, context?.sessionId?.(), name)));
         }

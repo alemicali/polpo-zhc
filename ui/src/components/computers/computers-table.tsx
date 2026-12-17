@@ -5,7 +5,7 @@
  * the name, the status and the menu (the rest is on its page).
  */
 import type { KeyboardEvent, MouseEvent } from "react";
-import { ChevronRight, Monitor, MoreHorizontal, PanelRightOpen, Pencil, Trash2 } from "lucide-react";
+import { ChevronRight, Monitor, MoreHorizontal, PanelRightOpen, Pencil, Server, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -19,7 +19,7 @@ import { EngineBadge } from "@/components/shared/run-context";
 import { CLI_NAMES, HARNESS_NAMES, type HarnessSession } from "@/lib/harnesses-api";
 import { computerBrand } from "@/lib/run-context";
 import {
-  availableActions, formatLastUsed, formatSnapshotSummary, kindLabel, type Computer, type ComputerAction,
+  availableActions, computerSourceLabel, formatLastUsed, formatSnapshotSummary, kindLabel, type Computer, type ComputerAction,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
 
@@ -28,7 +28,7 @@ const stop = (e: MouseEvent | KeyboardEvent) => e.stopPropagation();
 function ComputerMark({ computer }: { computer: Computer }) {
   return (
     <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
-      {computer.kind === "host" ? <Monitor className="h-4 w-4" /> : <BrandIcon name={computerBrand({ kind: computer.kind })} size={18} />}
+      {computer.kind === "host" ? <Monitor className="h-4 w-4" /> : computer.kind === "ssh" ? <Server className="h-4 w-4" /> : <BrandIcon name={computerBrand({ kind: computer.kind })} size={18} />}
     </div>
   );
 }
@@ -100,7 +100,7 @@ export function ComputersTable({ computers, busy, agentEngines, sessions, onOpen
             const isBusy = busy === c.id;
             const actions = availableActions(c);
             const primary = actions[0];
-            const image = c.snapshot ?? c.image ?? c.template;
+            const image = computerSourceLabel(c);
             return (
               <TableRow
                 key={c.id}
