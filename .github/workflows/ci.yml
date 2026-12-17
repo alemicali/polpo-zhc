@@ -36,6 +36,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
+        env:
+          # the root project outgrew Node's default heap (OOM on 2026-12-17)
+          NODE_OPTIONS: --max-old-space-size=6144
 
   # Linux only: Polpo runs on Linux servers. macOS/Windows jobs were dropped to keep PRs fast;
   # add the OS back to a matrix here if the CLI or the desktop app is distributed on them.
