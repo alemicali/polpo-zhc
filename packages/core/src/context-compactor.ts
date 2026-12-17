@@ -83,7 +83,16 @@ export interface SummaryRequest {
   kind?: "history" | "turn";
   previousSummary?: string;
   focus?: string;
+  /** The conversation's topics (thread state): the summary keeps one section per topic. */
+  topics?: SummaryTopic[];
   signal?: AbortSignal;
+}
+
+/** A topic of the conversation, for a summary with one section per topic (docs/autonomy.md §8). */
+export interface SummaryTopic {
+  id: string;
+  title: string;
+  current?: boolean;
 }
 
 export interface SummaryResult {
@@ -351,6 +360,33 @@ const SUMMARY_FORMAT = `## Goal
 ## Durable Facts
 - [Facts worth remembering beyond this conversation: stable preferences, decisions, names, accounts, conventions. "(none)" if nothing]`;
 
+/** The per-topic part of a history summary's instructions (empty without topics). */
+function topicsInstruction(topics: SummaryTopic[] | undefined): string {
+  if (!topics?.length) return "";
+  const list = topics.slice(0, 12).map((t) => `- ${t.title.replace(/\s+/g, " ").slice(0, 80)} [${t.id}]${t.current ? " (current)" : ""}`).join("\n");
+  return "\n\nThis conversation moves between topics. Right before \"## Durable Facts\", add this section, with one subsection per topic below "
+    + "that the conversation touched (keep its [id] exactly), saying where that topic stands — what is done, what is open, the next step — in 1 to 4 lines:"
+    + "\n\n## Topics\n### <title> [<id>]\n- ...\n\n<topics>\n" + list + "\n</topics>";
+}
+
+/** The "## Topics" section of a summary: one entry per "### title [id]" subsection. */
+export function parseTopicSummaries(summary: string): Array<{ id?: string; title: string; text: string }> {
+  const m = /^##\s*Topics\s*$/im.exec(summary);
+  if (!m) return [];
+  const rest = summary.slice(m.index + m[0].length);
+  const end = /^##\s+\S/m.exec(rest);
+  const section = end ? rest.slice(0, end.index) : rest;
+  const out: Array<{ id?: string; title: string; text: string }> = [];
+  for (const block of section.split(/^###\s+/m).slice(1)) {
+    const [head = "", ...body] = block.split("\n");
+    const idm = /\[([a-z0-9-]+)\]\s*$/i.exec(head.trim());
+    const title = head.replace(/\[[^\]]*\]\s*$/, "").replace(/\(current\)/i, "").trim();
+    const text = body.join("\n").trim();
+    if (title && text) out.push({ ...(idm ? { id: idm[1] } : {}), title, text });
+  }
+  return out;
+}
+
 export function buildSummaryPrompt(request: Omit<SummaryRequest, "signal">): { systemPrompt: string; prompt: string } {
   const systemPrompt = "You are a context summarization assistant. You read a conversation between a user and an AI assistant (with its tool calls) and write a structured summary that another assistant will use to continue the work. Do NOT continue the conversation. Do NOT answer questions in it. Output ONLY the summary, in the same language as the conversation.";
   const conversation = `<conversation>\n${serializeForSummary(request.messages)}\n</conversation>`;
@@ -367,12 +403,12 @@ export function buildSummaryPrompt(request: Omit<SummaryRequest, "signal">): { s
   if (request.previousSummary) {
     return {
       systemPrompt,
-      prompt: `${conversation}\n\n<previous-summary>\n${request.previousSummary}\n</previous-summary>\n\nThe conversation above contains NEW messages that follow the previous summary. Update the summary: keep everything still relevant from the previous one, add new progress, decisions and context, move finished items to Done, update Next Steps. Anything you do not carry over is lost. Where the previous summary and the new messages disagree, the new messages win. Keep exact file paths, identifiers, commands and error messages.${focus}\n\nUse exactly this format:\n\n${SUMMARY_FORMAT}`,
+      prompt: `${conversation}\n\n<previous-summary>\n${request.previousSummary}\n</previous-summary>\n\nThe conversation above contains NEW messages that follow the previous summary. Update the summary: keep everything still relevant from the previous one, add new progress, decisions and context, move finished items to Done, update Next Steps. Anything you do not carry over is lost. Where the previous summary and the new messages disagree, the new messages win. Keep exact file paths, identifiers, commands and error messages.${focus}\n\nUse exactly this format:\n\n${SUMMARY_FORMAT}${topicsInstruction(request.topics)}`,
     };
   }
   return {
     systemPrompt,
-    prompt: `${conversation}\n\nSummarize the conversation above as a context checkpoint. Keep each section concise. Keep exact file paths, identifiers, commands and error messages.${focus}\n\nUse exactly this format:\n\n${SUMMARY_FORMAT}`,
+    prompt: `${conversation}\n\nSummarize the conversation above as a context checkpoint. Keep each section concise. Keep exact file paths, identifiers, commands and error messages.${focus}\n\nUse exactly this format:\n\n${SUMMARY_FORMAT}${topicsInstruction(request.topics)}`,
   };
 }
 

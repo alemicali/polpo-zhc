@@ -1948,6 +1948,8 @@ export interface PolpoSettings {
   staleThreshold?: number;
   defaultRetryPolicy?: RetryPolicy;
   enableVolatileTeams?: boolean;
+  /** Post-turn review of a chat's thread state (default true). */
+  threadReview?: boolean;
   volatileCleanup?: "on_complete" | "manual";
   maxFixAttempts?: number;
   maxQuestionRounds?: number;

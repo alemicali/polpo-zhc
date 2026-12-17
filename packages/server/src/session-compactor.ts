@@ -10,9 +10,12 @@ import {
   contextBudgetForModel,
   estimateContextTokens,
   parseSummary,
+  parseTopicSummaries,
   type CompactionInfo,
+  type SummaryTopic,
   type CompactionSettings,
 } from "@polpo-ai/core";
+import type { NewThreadEvent, ThreadRef, ThreadState } from "@polpo-ai/core/thread-state";
 import { redactSecrets } from "@polpo-ai/core/secret-redaction";
 import { inspectContextCheckpoint, saveContextCheckpoint, type ContextCheckpointStore } from "./context-checkpoint.js";
 
@@ -34,6 +37,10 @@ export interface SessionCompactorOptions {
   summaryModel?: (promptTokens: number) => any;
   /** Where durable facts go (agent scope for agent chats, shared for Polpo). */
   memory?: { store: { get(scope?: string): Promise<string>; append(line: string, scope?: string): Promise<void> }; scope?: string };
+  /** The conversation's topics (thread state): the summary keeps one section per topic. */
+  topics?: () => Promise<SummaryTopic[]>;
+  /** Each topic's part of a new summary (by id when the model kept it, else by title). */
+  onTopicSummaries?: (list: Array<{ id?: string; title: string; text: string }>) => Promise<void> | void;
   /** Emits context:compacted (the caller adds who/where). */
   onCompacted?: (info: CompactionInfo & { savedFacts?: number }) => void;
 }
@@ -61,7 +68,8 @@ export async function createSessionCompaction(opts: SessionCompactorOptions): Pr
     pinned: () => 0,
     baseTokens: () => estimateContextTokens({ systemPrompt: opts.systemPrompt(), messages: [], tools: opts.tools() }),
     summarize: opts.completeLLM ? async ({ messages, previousSummary, focus, signal, kind }) => {
-      const { systemPrompt, prompt } = buildSummaryPrompt({ messages, previousSummary, focus, kind });
+      const topics = kind === "turn" ? undefined : await opts.topics?.().catch(() => undefined);
+      const { systemPrompt, prompt } = buildSummaryPrompt({ messages, previousSummary, focus, kind, ...(topics?.length ? { topics } : {}) });
       const model = opts.summaryModel?.(Math.ceil((systemPrompt.length + prompt.length) / 3)) ?? opts.model;
       const response = await opts.completeLLM!(model, {
         systemPrompt,
@@ -70,6 +78,10 @@ export async function createSessionCompaction(opts: SessionCompactorOptions): Pr
       if (response?.stopReason === "error") throw new Error(response.errorMessage ?? "summary failed");
       const text = (response?.content ?? []).filter((block: any) => block.type === "text").map((block: any) => block.text).join("\n");
       const parsed = parseSummary(text);
+      if (topics?.length && opts.onTopicSummaries) {
+        const sections = parseTopicSummaries(parsed.summary);
+        if (sections.length) await Promise.resolve(opts.onTopicSummaries(sections)).catch(() => undefined);
+      }
       return { summary: parsed.summary, durableFacts: parsed.durableFacts, model: `${model?.provider}:${model?.id}` };
     } : undefined,
     onDurableFacts: async (facts) => {
@@ -111,3 +123,31 @@ export async function createSessionCompaction(opts: SessionCompactorOptions): Pr
     },
   };
 }
+
+/**
+ * Per-topic compaction for a conversation with a thread state (docs/autonomy.md §8): the summary
+ * keeps one section per open topic, and each section is saved as its topic's summary (shown in the
+ * header when the conversation comes back to that topic).
+ */
+export function threadTopicCompaction(
+  threadState: { get(t: ThreadRef): Promise<ThreadState>; append(t: ThreadRef, e: NewThreadEvent[], meta?: { agentName?: string }): Promise<unknown> },
+  thread: ThreadRef,
+  agentName?: string,
+): Pick<SessionCompactorOptions, "topics" | "onTopicSummaries"> {
+  return {
+    topics: async () => {
+      const st = await threadState.get(thread);
+      return st.topics.filter((t) => t.status !== "closed").slice(-12)
+        .map((t) => ({ id: t.id, title: t.title, ...(t.id === st.currentTopicId ? { current: true } : {}) }));
+    },
+    onTopicSummaries: async (sections) => {
+      const st = await threadState.get(thread);
+      const events: NewThreadEvent[] = sections.flatMap((x) => {
+        const topic = st.topics.find((t) => t.id === x.id) ?? st.topics.find((t) => t.title.toLowerCase() === x.title.toLowerCase());
+        return topic && topic.summary !== x.text ? [{ source: "review" as const, type: "topic.update" as const, payload: { id: topic.id, summary: x.text.slice(0, 4000) } }] : [];
+      });
+      if (events.length) await threadState.append(thread, events, agentName ? { agentName } : {});
+    },
+  };
+}
+

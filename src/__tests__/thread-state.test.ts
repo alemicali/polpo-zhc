@@ -100,3 +100,84 @@ describe("thread state stores", () => {
     }
   });
 });
+
+describe("per-topic compaction", () => {
+  it("the summary prompt asks for one section per topic; the sections are read back", async () => {
+    const { buildSummaryPrompt, parseTopicSummaries } = await import("@polpo-ai/core");
+    const { prompt } = buildSummaryPrompt({ messages: [{ role: "user", content: "hi" }] as any, topics: [{ id: "menu", title: "Menu", current: true }, { id: "prices", title: "Prices" }] });
+    expect(prompt).toContain("## Topics");
+    expect(prompt).toContain("- Menu [menu] (current)");
+    expect(buildSummaryPrompt({ messages: [{ role: "user", content: "hi" }] as any }).prompt).not.toContain("## Topics");
+    const summary = "## Goal\nX\n\n## Topics\n### Menu [menu]\n- Done: dishes\n- Next: photos\n### Prices (current) [prices]\nUp 10%\n\n## Next Steps\n1. go";
+    expect(parseTopicSummaries(summary)).toEqual([
+      { id: "menu", title: "Menu", text: "- Done: dishes\n- Next: photos" },
+      { id: "prices", title: "Prices", text: "Up 10%" },
+    ]);
+    expect(parseTopicSummaries("## Goal\nX")).toEqual([]);
+  });
+
+  it("each section is saved on its topic, and the header shows where the current topic stands", async () => {
+    const { threadTopicCompaction } = await import("@polpo-ai/server");
+    const dir = mkdtempSync(join(tmpdir(), "polpo-topics-"));
+    try {
+      const svc = new ThreadStateService(new FileThreadStateStore(dir), () => {});
+      const ref: ThreadRef = { kind: "session", id: "s1" };
+      await svc.append(ref, [
+        { source: "model", type: "topic.open", payload: { title: "Menu" } },
+        { source: "model", type: "topic.open", payload: { title: "Prices" } },
+      ]);
+      const hooks = threadTopicCompaction(svc, ref);
+      const topics = await hooks.topics!();
+      expect(topics.map((t) => t.title)).toEqual(["Menu", "Prices"]);
+      expect(topics.find((t) => t.title === "Prices")?.current).toBe(true);
+      const menuId = topics.find((t) => t.title === "Menu")!.id;
+      await hooks.onTopicSummaries!([{ id: menuId, title: "Menu", text: "Dishes done; photos next" }, { title: "prices", text: "Up 10%" }, { title: "Unknown", text: "x" }]);
+      const st = await svc.get(ref);
+      expect(st.topics.find((t) => t.id === menuId)?.summary).toBe("Dishes done; photos next");
+      expect(renderThreadHeader(st)).toContain("Where it stands: Up 10%");
+      // back on Menu: its summary comes back in the header
+      await svc.append(ref, [{ source: "model", type: "topic.switch", payload: { id: menuId } }]);
+      expect(renderThreadHeader(await svc.get(ref))).toContain("Where it stands: Dishes done; photos next");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("post-turn review", () => {
+  it("parses only the fields it may set; empty or broken answers change nothing", async () => {
+    const { parseThreadReview } = await import("@polpo-ai/core/thread-state");
+    expect(parseThreadReview('Sure: {"topic":"Prices","topic_summary":"Up 10%","facts":{"price":"12 €","bad":3},"close_topic":true}'))
+      .toEqual({ topic: "Prices", topic_summary: "Up 10%", facts: { price: "12 €" } });
+    expect(parseThreadReview("{}")).toBeUndefined();
+    expect(parseThreadReview("no json")).toBeUndefined();
+    expect(parseThreadReview("{broken")).toBeUndefined();
+  });
+
+  it("a missed topic switch and summary are recorded as review events; a goal already set stays", async () => {
+    const { reviewThreadTurn } = await import("@polpo-ai/server");
+    const dir = mkdtempSync(join(tmpdir(), "polpo-review-"));
+    try {
+      const svc = new ThreadStateService(new FileThreadStateStore(dir), () => {});
+      const ref: ThreadRef = { kind: "session", id: "s1" };
+      await svc.append(ref, [{ source: "model", type: "goal.set", payload: { text: "Open the shop" } }, { source: "model", type: "topic.open", payload: { title: "Menu" } }]);
+      let seen = "";
+      const completeLLM = async (_m: unknown, ctx: { messages: Array<{ content: Array<{ text: string }> }> }) => {
+        seen = ctx.messages[0].content[0].text;
+        return { content: [{ type: "text", text: '{"topic":"Prices","topic_summary":"Coffee up to 1.30","facts":{"coffee":"1.30 €"},"goal":"Something else"}' }] };
+      };
+      const events = await reviewThreadTurn({ threadState: svc, thread: ref, userText: "Now prices: coffee goes to 1.30", assistantText: "Done, coffee is 1.30 €.", completeLLM, model: { id: "cheap" } });
+      expect(seen).toContain("- Menu [menu] (current)");
+      expect(events.every((e) => e.source === "review")).toBe(true);
+      const st = await svc.get(ref);
+      expect(st.goal?.text).toBe("Open the shop");
+      expect(st.topics.find((t) => t.id === st.currentTopicId)?.title).toBe("Prices");
+      expect(st.topics.find((t) => t.id === st.currentTopicId)?.summary).toBe("Coffee up to 1.30");
+      expect(st.facts).toEqual(expect.arrayContaining([expect.objectContaining({ key: "coffee", value: "1.30 €" })]));
+      // a failing model changes nothing
+      expect(await reviewThreadTurn({ threadState: svc, thread: ref, userText: "x", assistantText: "y", completeLLM: async () => { throw new Error("down"); }, model: {} })).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

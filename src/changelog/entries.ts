@@ -33,6 +33,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-topics-remembered",
+    date: "2026-12-17",
+    kind: "improved",
+    title: "Le chat ricordano a che punto è ogni argomento",
+    summary: "Quando torni su un argomento, l'agente riprende da dove eravate rimasti, anche nelle conversazioni lunghe.",
+    body: [
+      "- Quando una chat lunga viene riassunta, ogni **argomento** ha il suo riepilogo: tornandoci sopra, l'agente sa a che punto era.",
+      "- Se l'agente dimentica di aggiornare il **Contesto**, dopo la risposta un modello economico segna l'argomento, a che punto è e i dati decisi (prezzi, nomi, date).",
+      "- Si può spegnere dalle impostazioni (Configurazione → Funzioni).",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-17-harness-autonomy",
     date: "2026-12-17",
     kind: "improved",

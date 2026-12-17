@@ -471,6 +471,7 @@ function parseSettings(raw: any): PolpoSettings {
   }
   if (raw?.modelAllowlist && typeof raw.modelAllowlist === "object") settings.modelAllowlist = raw.modelAllowlist;
   if (raw?.enableVolatileTeams != null) settings.enableVolatileTeams = raw.enableVolatileTeams;
+  if (typeof raw?.threadReview === "boolean") settings.threadReview = raw.threadReview;
   if (raw?.volatileCleanup) settings.volatileCleanup = raw.volatileCleanup;
   if (raw?.maxFixAttempts != null) settings.maxFixAttempts = raw.maxFixAttempts;
   if (raw?.maxQuestionRounds != null) settings.maxQuestionRounds = raw.maxQuestionRounds;

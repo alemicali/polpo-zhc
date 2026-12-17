@@ -39,7 +39,8 @@ import type { TurnOutcome, TurnScheduler } from "../turn-scheduler.js";
 import { sessionLeases } from "../session-lease.js";
 import { INTERNAL_CALL_HEADER, isInternalCall, isTrustedApiCall, TRUSTED_API_CALL_HEADER } from "../internal-call.js";
 import { type ContextCheckpointStore } from "../context-checkpoint.js";
-import { createSessionCompaction } from "../session-compactor.js";
+import { createSessionCompaction, threadTopicCompaction } from "../session-compactor.js";
+import { reviewThreadTurn } from "../thread-review.js";
 import type { TokenUsageRecord } from "@polpo-ai/core/token-usage";
 import { todayLine, type ConversationCheckTarget } from "@polpo-ai/core/conversation-checks";
 import { renderThreadHeader, threadUpdateToEvents, type NewThreadEvent, type ThreadRef, type ThreadState, type ThreadUpdateArgs } from "@polpo-ai/core/thread-state";
@@ -1464,6 +1465,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       completeLLM: deps.completeLLM,
       summaryModel: deps.resolveSummaryModel ? (promptTokens) => deps.resolveSummaryModel!(m, compactionSettings.model, promptTokens) : undefined,
       memory: deps.getMemoryStore?.() ? { store: deps.getMemoryStore(), scope: userScope ?? (agentMode && body.agent ? agentMemoryScope(body.agent) : undefined) } : undefined,
+      // per-topic compaction (docs/autonomy.md §8)
+      ...(threadRef && deps.threadState ? threadTopicCompaction(deps.threadState, threadRef, body.agent) : {}),
       onCompacted: (info) => deps.emit("context:compacted", {
         scope: "chat", ...(sessionId ? { sessionId } : {}), ...(body.agent ? { agentName: body.agent } : {}), ...info,
       }),
@@ -1530,6 +1533,24 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       }
     };
 
+    let threadUpdatedThisTurn = false;
+    /**
+     * Post-turn review (docs/autonomy.md §8): a turn that ended without thread_update gets a cheap
+     * model's look at the exchange (a missed topic switch, the topic's summary, settled facts).
+     * Off with settings.threadReview: false. Fire and forget.
+     */
+    const reviewThreadAfterTurn = (assistantText: string) => {
+      if (!threadOffered || threadUpdatedThisTurn || !threadRef || !deps.threadState || !deps.completeLLM) return;
+      if (deps.getConfig()?.settings?.threadReview === false) return;
+      if (piMessages.filter((m: any) => m.role === "user").length < 2) return;
+      const reviewModel = deps.resolveSummaryModel?.(m, compactionSettings.model, 2_000) ?? m;
+      void reviewThreadTurn({
+        threadState: deps.threadState, thread: threadRef, userText: lastUserText, assistantText,
+        completeLLM: deps.completeLLM, model: reviewModel,
+        ...(body.agent ? { agentName: body.agent } : {}), ...(userMessageId ? { messageId: userMessageId } : {}),
+      });
+    };
+
     /** thread_update: applied here (the route knows the session), in both paths. */
     const updateThreadFromTool = async (args: Record<string, unknown>): Promise<{ resultText: string; isErr: boolean }> => {
       if (!threadRef || !deps.threadState) return { resultText: "Error: this conversation has no thread state.", isErr: true };
@@ -1538,6 +1559,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
         const events = threadUpdateToEvents(args as ThreadUpdateArgs, before, userMessageId);
         if (!events.length) return { resultText: "Nothing to update: pass at least one field.", isErr: true };
         const { state } = await deps.threadState.append(threadRef, events, { ...(body.agent ? { agentName: body.agent } : {}) });
+        threadUpdatedThisTurn = true;
         return { resultText: `Thread state updated.\n${renderThreadHeader(state)}`, isErr: false };
       } catch (e: any) {
         return { resultText: `Error: ${e?.message ?? "update failed"}`, isErr: true };
@@ -2140,6 +2162,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
                 .catch((error) => console.warn("[completions] could not store the answer:", error instanceof Error ? error.message : error));
               deps.emit("message:added", { sessionId, messageId: assistantMsgId, role: "assistant" });
             }
+            if (!discarded && turnOutcome === "completed") reviewThreadAfterTurn(finalText);
             // A stopped turn hands its pending steers back to whoever pressed Stop (see /abort).
             const leftover = streamRegistry.closeSteering(turnId);
             if (turnOutcome !== "aborted") undelivered.push(...leftover);
@@ -2572,6 +2595,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
           await persistAssistantMessage(sessionStore, sessionId, assistantMsgId, finalText, safeToolCalls, segmentsAccum);
           deps.emit("message:added", { sessionId, messageId: assistantMsgId, role: "assistant" });
         }
+        if (turnOutcome === "completed") reviewThreadAfterTurn(finalText);
         if (sessionId) await deps.turnScheduler?.turnFinished(sessionId, turnOutcome);
       }
     }
