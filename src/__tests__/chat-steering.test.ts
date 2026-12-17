@@ -121,7 +121,7 @@ beforeAll(async () => {
   await writeFile(join(tmpDir, ".polpo", "polpo.json"), JSON.stringify({
     project: "test-steering",
     team: { name: "test-team", agents: [{ name: "agent-1", role: "Test agent" }] },
-    settings: { maxRetries: 2, logLevel: "quiet" },
+    settings: { maxRetries: 2, logLevel: "quiet", threadReview: false },
   }));
   const { Orchestrator: OrchestratorClass } = await import("../core/orchestrator.js");
   const { SSEBridge } = await import("../server/sse-bridge.js");

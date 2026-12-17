@@ -83,7 +83,7 @@ const POLPO_CONFIG = JSON.stringify({
       { name: "agent-1", role: "Test agent" },
     ],
   },
-  settings: { maxRetries: 2, logLevel: "quiet" },
+  settings: { maxRetries: 2, logLevel: "quiet", threadReview: false },
 }, null, 2);
 
 let tmpDir: string;
@@ -832,6 +832,38 @@ describe("POST /v1/chat/completions", () => {
   // ── Session persistence ─────────────────────────────
 
   describe("session persistence", () => {
+    test("a turn that did not update the thread state gets the post-turn review (settings.threadReview)", async () => {
+      const settings = (orchestrator.getConfig() as any).settings;
+      settings.threadReview = true;
+      try {
+        const reviewPrompts: string[] = [];
+        setStreamImpl((_model: unknown, context: any) => {
+          if (String(context?.systemPrompt ?? "").includes("You keep a conversation's thread state current")) {
+            reviewPrompts.push(JSON.stringify(context.messages));
+            return mockTextStream('{"topic":"Prices","topic_summary":"Coffee goes to 1.30","facts":{"coffee":"1.30 €"}}');
+          }
+          return mockTextStream("Done: coffee is 1.30 €.");
+        });
+        const res = await postCompletions({
+          messages: [{ role: "user", content: "Hi" }, { role: "assistant", content: "Hello!" }, { role: "user", content: "Coffee goes to 1.30" }],
+          stream: false,
+        }, { "x-session-id": "new" });
+        expect(res.status).toBe(200);
+        const sid = res.headers.get("x-session-id")!;
+        let state: any;
+        for (let i = 0; i < 50 && !state?.facts?.length; i++) {
+          await new Promise((r) => setTimeout(r, 20));
+          state = await orchestrator.getThreadState().get({ kind: "session", id: sid });
+        }
+        expect(reviewPrompts).toHaveLength(1);
+        expect(reviewPrompts[0]).toContain("Coffee goes to 1.30");
+        expect(state.topics.find((t: any) => t.id === state.currentTopicId)?.title).toBe("Prices");
+        expect(state.facts).toEqual(expect.arrayContaining([expect.objectContaining({ key: "coffee", value: "1.30 €" })]));
+      } finally {
+        settings.threadReview = false;
+      }
+    });
+
     test("returns x-session-id header", async () => {
       setStreamImpl(() => mockTextStream("Session test."));
 
