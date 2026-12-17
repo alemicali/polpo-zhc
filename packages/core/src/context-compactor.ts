@@ -127,7 +127,7 @@ export interface CompactorState {
   count: number;
 }
 
-const DEFAULT_PROTECTED_TOOLS = ["register_outcome", "memory_*", "vault_*", "skill*", "set_session_title"];
+const DEFAULT_PROTECTED_TOOLS = ["register_outcome", "memory_*", "vault_*", "skill*", "set_session_title", "thread_update"];
 const CLEARED_RESULT = "[Old tool result cleared to save context. Re-run the tool if you need this output again.]";
 /** Tool output kept untouched at the end of the conversation (OpenCode PRUNE_PROTECT). */
 const PRUNE_PROTECT_TOKENS = 40_000;

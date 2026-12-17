@@ -64,6 +64,8 @@ Agent harnesses (Claude Code and Codex as an agent's engine, inside its computer
 
 External agents — agents whose tasks Polpo does not run: an outside worker (a Claude Code subagent, a script, a person) claims, heartbeats, completes or releases them through `/api/v1/external` with a `polpo:external` key, and each completion is recorded as the task's run (tokens, actual cost, pay-as-you-go equivalent) — are documented in [external-agents.md](external-agents.md).
 
+Autonomy — effects, L0–L4 levels and their cascade (instance → team → agent → skill → thread → intent → action), unified approvals that resume the chat that asked, intents and the per-thread state (goal, topics, facts) — is specified in [autonomy.md](autonomy.md).
+
 Skills — the Agent Skills format, uploading `.skill` / `.zip` bundles (validation, limits, conflicts), browsing a skill's files, and how agents read bundled references and run scripts — are documented in [skills.md](skills.md).
 
 What a mission costs (every run of its tasks, by agent and engine) and its optional budget, which pauses it when spent, are documented in [missions.md](missions.md).

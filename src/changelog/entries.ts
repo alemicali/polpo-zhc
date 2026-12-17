@@ -33,6 +33,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-chat-context",
+    date: "2026-12-17",
+    kind: "new",
+    title: "Ogni conversazione ricorda dove siete arrivati",
+    summary: "Obiettivo, argomenti toccati e cose decise: l'agente li tiene aggiornati e tu li vedi nel pannello Contesto della chat.",
+    body: [
+      "Le chat e i task ora hanno uno **stato della conversazione**: l'obiettivo, gli argomenti di cui avete parlato (anche quando cambiate argomento e poi ci tornate), quello che è stato deciso (un prezzo, un nome, una data) e cosa aspetta una tua risposta.",
+      "",
+      "- L'agente lo tiene aggiornato da solo e lo rilegge a ogni messaggio, così non perde il filo nelle conversazioni lunghe.",
+      "- Nella chat, il pulsante **Contesto** (la bussola in alto) lo mostra: puoi chiudere un argomento, togliere una cosa decisa o l'obiettivo.",
+      "- Quando fai un ramo della chat, il ramo parte con lo stato com'era in quel punto.",
+      "- Vale per ogni motore (Polpo, Claude Code, Codex, OpenCode) ed è disponibile anche da API, MCP e SDK.",
+    ].join("\n"),
+    cta: { label: "Apri la chat", to: "/chat" },
+  },
+  {
     id: "2026-12-17-skills-every-runtime",
     date: "2026-12-17",
     kind: "fixed",

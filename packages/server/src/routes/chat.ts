@@ -8,6 +8,7 @@ import { streamRegistry } from "../stream-registry.js";
 import { withAttachmentLock } from "../attachment-lock.js";
 import type { TurnScheduler } from "../turn-scheduler.js";
 import { carryContextCheckpoint, type ContextCheckpointStore } from "../context-checkpoint.js";
+import type { ThreadRef } from "@polpo-ai/core/thread-state";
 
 /* ── Route definitions ─────────────────────────────────────────────── */
 
@@ -156,6 +157,11 @@ export interface ChatRouteDeps {
   removeAttachmentFile?: (path: string) => Promise<void>;
   /** Context checkpoints of chat sessions: a branch starts with its parent's when it still applies. */
   contextCheckpoints?: ContextCheckpointStore;
+  /** Conversations' thread state: copied to a branch, removed with the chat. */
+  threadState?: {
+    copy(from: ThreadRef, to: ThreadRef, opts?: { untilTs?: string }): Promise<number>;
+    remove(thread: ThreadRef): Promise<void>;
+  };
   /** Remove the media log entries (and images) a chat made; how many. */
   removeSessionMedia?: (sessionId: string) => Promise<number>;
 }
@@ -361,6 +367,7 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
     const live = streamRegistry.getActiveTurnForSession(id);
     if (live) streamRegistry.discard(live);
     await getDeps().chatQueueStore?.deleteSession(id).catch(() => undefined);
+    await getDeps().threadState?.remove({ kind: "session", id }).catch(() => undefined);
     getDeps().turnScheduler?.forget(id);
     getDeps().emit?.("session:deleted", { sessionId: id });
     return c.json({ ok: true, data: { deleted: true, ...(withFiles ? { attachments, media } : {}) } }, 200);
@@ -584,6 +591,9 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
     }
     emit?.("session:created", { sessionId: forkId, title: fork.session.title });
 
+    // The thread state (goal, topics, facts) as it stood at the branching message
+    await getDeps().threadState?.copy({ kind: "session", id }, { kind: "session", id: forkId }, { untilTs: (target as any).ts }).catch(() => 0);
+
     // The parent's context checkpoint, when it covers only copied messages: the branch's first
     // long turn starts from it instead of summarizing the whole history again.
     if (contextCheckpoints) {
@@ -653,6 +663,7 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
     }
     await sessionStore.deleteSession(id);
     await chatQueueStore?.deleteSession(id).catch(() => undefined);
+    await getDeps().threadState?.remove({ kind: "session", id }).catch(() => undefined);
     turnScheduler?.forget(id);
     emit?.("session:deleted", { sessionId: id });
     return c.json({ ok: true, data: { deleted: true, parentSessionId: parentId, forkMessageId: session.forkMessageId ?? null } });

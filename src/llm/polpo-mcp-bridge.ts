@@ -254,6 +254,8 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_chat_messages", name: "chat_messages", group: "chats" },
   { mcp: "polpo_chat_session_update", name: "chat_session_update", group: "chats" },
   { mcp: "polpo_chat_session_delete", name: "chat_session_delete", group: "chats" },
+  { mcp: "polpo_thread_get", name: "thread_get", group: "chats" },
+  { mcp: "polpo_thread_update", name: "thread_state_update", group: "chats" },
   // Automation
   { mcp: "polpo_schedule_run", name: "schedule_run", group: "automation" },
   { mcp: "polpo_check_update", name: "check_update", group: "automation" },

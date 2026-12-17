@@ -330,6 +330,10 @@
       "types": "./dist/token-usage.d.ts",
       "import": "./dist/token-usage.js"
     },
+    "./thread-state": {
+      "types": "./dist/thread-state.d.ts",
+      "import": "./dist/thread-state.js"
+    },
     "./context-checkpoint": {
       "types": "./dist/context-checkpoint.d.ts",
       "import": "./dist/context-checkpoint.js"

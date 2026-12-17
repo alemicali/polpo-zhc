@@ -73,6 +73,7 @@ import { getArtifactStore } from "../server/artifact-runtime.js";
 import { createStorageAgentTools } from "../tools/storage-tools.js";
 import { createCompanyBrainAgentTools } from "../tools/company-brain-tools.js";
 import { createDecisionTools } from "../tools/decision-tools.js";
+import { createThreadTools } from "../tools/thread-tools.js";
 import { createCostTools } from "../tools/cost-tools.js";
 import { createAgentNotifyTools } from "../tools/notify-tools.js";
 import { COMPUTER_TAKEOVER_TOOL, createComputerTakeoverTools } from "../tools/computer-takeover-tools.js";
@@ -1006,10 +1007,14 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
         if (head && head.role === "system" && typeof head.content === "string") agent.state.messages = [{ ...head, content: `${head.content}\n\n${note}` }, ...rest];
       }
 
+      // where the task's thread stands (goal, topics, facts) when it already has a state: a rerun,
+      // a continuation, a task that picked up from an earlier run
+      const threadHeader = ctx?.threadState ? await ctx.threadState.header().catch(() => "") : "";
+      const threadBlock = threadHeader ? `\n\n<thread-state>\n${threadHeader}\n</thread-state>` : "";
       if (ctx?.continuation) {
         const continuationPrompt = ctx.resumeMessages?.length
-          ? ctx.continuation.message
-          : `${buildPrompt(task, grantsTool(agentConfig, "bash"))}\n\n[Human direction]\n${ctx.continuation.message}`;
+          ? `${ctx.continuation.message}${threadBlock}`
+          : `${buildPrompt(task, grantsTool(agentConfig, "bash"))}\n\n[Human direction]\n${ctx.continuation.message}${threadBlock}`;
         const continuationMessage: AgentMessage = {
           role: "user",
           content: [{ type: "text", text: continuationPrompt }],
@@ -1018,7 +1023,7 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
         directionAcks.set(continuationMessage, ctx.continuation.directionIds);
         await agent.prompt(continuationMessage);
       } else {
-        await agent.prompt(buildPrompt(task, grantsTool(agentConfig, "bash")));
+        await agent.prompt(`${buildPrompt(task, grantsTool(agentConfig, "bash"))}${threadBlock}`);
       }
 
       // "Context too long" from the provider: compact harder and continue once.
@@ -1224,6 +1229,8 @@ export async function buildAgentToolset(o: {
     // server over the socket (ctx.decide); in the server process the instance's service directly.
     allTools.push(...createDecisionTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools,
       o.task ? { taskId: o.task.id, ...(ctx.runId ? { runId: ctx.runId } : {}) } : {}, ctx.decide));
+    // thread_update: the task's thread state (goal, topics, facts), through the server (docs/autonomy.md §8)
+    allTools.push(...createThreadTools(o.task ? ctx.threadState : undefined));
     // report_cost: external spend linked to the task and its mission (allowedTools "report_cost"); the
     // runner shares this machine's .polpo, so it appends to the file the server reads
     allTools.push(...createCostTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools,

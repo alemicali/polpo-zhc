@@ -100,6 +100,51 @@ export function registerChatTools(tool: Register, deps: McpDeps): void {
     return ok(`${sessionLine(await orchestratorLabel(deps))(session).slice(2)}\n\n${lines.join("\n\n") || "No messages."}${p.next_cursor ? `\n(older: cursor ${p.next_cursor})` : ""}`, { ...p, session });
   });
 
+  // Thread state (docs/autonomy.md §8): where a conversation stands, for a chat or a task
+  const threadKind = z.enum(["session", "task"]).optional().describe("session (a chat, default) or task (a task run)");
+  const threadText = (d: { header?: string }) => d.header || "This conversation has no thread state yet.";
+  tool("chat", "polpo_thread_get", {
+    title: "Get a conversation's thread state",
+    description: "Where a chat or a task stands: its goal, the topics touched (current, paused, closed, with summaries), the intents being pursued, "
+      + "what waits for a person and the facts settled. It is what the agent sees at the top of every turn.",
+    inputSchema: { id: z.string().min(1).describe("The chat session's id or the task's id"), kind: threadKind },
+    outputSchema: { thread: z.object({ kind: z.string(), id: z.string() }), state: z.any(), header: z.string() },
+    annotations: READ,
+  }, async ({ id, kind }) => {
+    const r = await apiGet(deps, `/threads/${kind ?? "session"}/${enc(id)}`);
+    if (!r.ok) return r.status === 404 ? fail(`There is no ${kind === "task" ? "task" : "chat session"} ${id}.`) : apiError(r, `Reading the thread of ${id}`);
+    const d = r.data as { thread: { kind: string; id: string }; state: unknown; header: string };
+    return ok(threadText(d), d as unknown as Record<string, unknown>);
+  });
+
+  tool("chat", "polpo_thread_update", {
+    title: "Update a conversation's thread state",
+    description: "Change where a chat or a task stands, as the person: its goal (and status), the current topic (opening or switching to one, with its goal, "
+      + "summary and entities), closing a topic, settled facts (set or unset) and a note. The agent sees it from its next turn.",
+    inputSchema: {
+      id: z.string().min(1).describe("The chat session's id or the task's id"),
+      kind: threadKind,
+      goal: z.string().max(500).nullable().optional().describe("The conversation's goal (null clears it)"),
+      goal_status: z.enum(["open", "done", "dropped"]).optional().describe("Mark the goal done or dropped (or open again)"),
+      topic: z.string().max(120).optional().describe("Switch to this topic (opened if new)"),
+      topic_goal: z.string().max(300).optional().describe("What the current topic aims at"),
+      topic_summary: z.string().max(1000).optional().describe("Where the current topic got"),
+      close_topic: z.union([z.boolean(), z.string()]).optional().describe("true closes the current topic, or the topic's id or title"),
+      facts: z.record(z.string(), z.string()).optional().describe("Settled facts, key → value"),
+      unset_facts: z.array(z.string()).optional().describe("Facts to drop, by key"),
+      note: z.string().max(500).optional().describe("A short note for the agent"),
+    },
+    outputSchema: { thread: z.object({ kind: z.string(), id: z.string() }), state: z.any(), header: z.string() },
+    annotations: UPDATE,
+  }, async ({ id, kind, ...update }) => {
+    const fields = Object.fromEntries(Object.entries(update).filter(([, v]) => v !== undefined));
+    if (!Object.keys(fields).length) return fail("Nothing to change: give at least one field.");
+    const r = await apiSend(deps, "POST", `/threads/${kind ?? "session"}/${enc(id)}`, { update: fields });
+    if (!r.ok) return r.status === 404 ? fail(`There is no ${kind === "task" ? "task" : "chat session"} ${id}.`) : apiError(r, `Updating the thread of ${id}`);
+    const d = r.data as { thread: { kind: string; id: string }; state: unknown; header: string };
+    return ok(`Updated.\n${threadText(d)}`, { thread: d.thread, state: d.state, header: d.header });
+  });
+
   tool("chat", "polpo_chat_session_update", {
     title: "Rename or star a chat session",
     description: "Rename a conversation, or star / unstar it (starred ones are shown first in the dashboard).",

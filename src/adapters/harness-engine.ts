@@ -1082,11 +1082,14 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       };
 
       // ── the turns: the task, then queued follow-ups ──
+      // where the task's thread stands (goal, topics, facts), when it has a state already
+      const threadHeader = !chat && ctx.threadState ? await ctx.threadState.header().catch(() => "") : "";
+      const threadBlock = threadHeader ? `\n\n<thread-state>\n${threadHeader}\n</thread-state>` : "";
       const first = chat
         ? chat.prompt
-        : ctx.continuation
+        : (ctx.continuation
         ? (wantResume ? ctx.continuation.message : `${buildPrompt(task, true)}\n\n[Human direction]\n${ctx.continuation.message}`)
-        : buildPrompt(task, true);
+        : buildPrompt(task, true)) + threadBlock;
       if (ctx.continuation && !chat) await handle.onDirectionApplied?.(ctx.continuation.directionIds);
       let prompt: string | undefined = first;
       let lastResult: HarnessTurnResult | undefined;

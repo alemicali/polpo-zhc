@@ -24,6 +24,7 @@ import {
   taskRoutes,
   missionRoutes,
   chatRoutes,
+  threadRoutes,
   notificationRoutes,
   approvalRoutes,
   playbookRoutes,
@@ -816,6 +817,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         askUserTool,
         validateRenderWidgetArgs,
         setSessionTitleTool,
+        threadUpdateTool,
       } = await import("../llm/orchestrator-tools.js");
       const { nanoid } = await import("nanoid");
       const { join } = await import("node:path");
@@ -1021,6 +1023,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       if (!existingToolNames.has("set_session_title")) {
         tools.push(setSessionTitleTool);
       }
+      // thread state (goal, topics, facts): applied by the route like set_session_title
+      if (!existingToolNames.has("thread_update")) tools.push(threadUpdateTool);
       // Structured clarification is a chat capability, not an
       // orchestrator-only capability. It is intentionally registered here
       // (agent-direct chat) and not in createAllTools, so autonomous task
@@ -1192,6 +1196,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     resolveSummaryModel: (conversation: any, configured: string | undefined, promptTokens: number) =>
       resolveSummaryModel(conversation, configured, promptTokens),
     // only Telegram turns carry an origin (see ChannelGateway.checkTarget)
+    threadState: o.getThreadState(),
     channelTurnPrompt: (origin: import("@polpo-ai/core").ConversationCheckTarget) => (isWaBusinessOrigin(origin)
       ? waBusinessTurnPrompt()
       : `## Channel\nThis turn comes from Telegram: your answer is sent as a Telegram message. ${reactionHint()}\n${telegramFilesHint()}\n${telegramRichHint()}`),
@@ -2457,6 +2462,14 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     emitDeleted: (roomId) => o.emit("room:deleted", { roomId }),
   })));
 
+  // Conversations' thread state: goal, topics, intents, pending approvals, facts (docs/autonomy.md §8)
+  authed.route("/threads", threadRoutes(() => ({
+    threadState: o.getThreadState(),
+    exists: async (t) => t.kind === "session"
+      ? !!(await o.getSessionStore()?.getSession(t.id))
+      : !!(await o.getStore().getTask(t.id)),
+  })));
+
   authed.route("/chat", chatRoutes(() => ({
     attachmentStore: o.getAttachmentStore() ?? new FileAttachmentStore(o.getPolpoDir()),
     sessionStore: o.getSessionStore(),
@@ -2464,6 +2477,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     chatQueueStore: o.getChatQueueStore(),
     turnScheduler,
     contextCheckpoints: o.getContextCheckpointStore(),
+    threadState: o.getThreadState(),
     removeAttachmentFile: async (path: string) => {
       // Only chat attachments, never anything else under the project.
       if (!CHAT_ATTACHMENT_PATH.test(path)) return;

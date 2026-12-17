@@ -211,6 +211,13 @@
       "when": 1797289015860,
       "tag": "0029_apns_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1797510761665,
+      "tag": "0030_thread_events",
+      "breakpoints": true
     }
   ]
 }

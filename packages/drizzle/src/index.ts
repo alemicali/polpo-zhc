@@ -106,6 +106,8 @@ import { DrizzleApnsTokenStore, DrizzleLiveActivityTokenStore } from "./stores/a
 import { DrizzlePushSubscriptionStore } from "./stores/push-subscription-store.js";
 import { DrizzleTokenUsageStore } from "./stores/token-usage-store.js";
 import { DrizzleContextCheckpointStore } from "./stores/context-checkpoint-store.js";
+import { DrizzleThreadStateStore } from "./stores/thread-state-store.js";
+import { threadEventsPg, threadEventsSqlite } from "./schema/thread-state.js";
 import { DrizzleAppRegistryStore } from "./stores/app-registry-store.js";
 import { DrizzleDataRegistryStore } from "./stores/data-registry-store.js";
 import { DrizzleStorageRegistryStore } from "./stores/storage-registry-store.js";
@@ -142,6 +144,7 @@ import type { PlaybookStore } from "@polpo-ai/core/playbook-store";
 import type { AttachmentStore } from "@polpo-ai/core/attachment-store";
 import type { TokenUsageStore } from "@polpo-ai/core/token-usage";
 import type { ContextCheckpointStore } from "@polpo-ai/core/context-checkpoint";
+import type { ThreadStateStore } from "@polpo-ai/core/thread-state";
 import type { AppRegistryStore } from "@polpo-ai/core/app-registry";
 import type { DataRegistryStore } from "@polpo-ai/core/data-registry";
 import type { StorageRegistryStore } from "@polpo-ai/core/storage-registry";
@@ -176,6 +179,7 @@ export interface DrizzleStores {
   pushSubscriptionStore: DrizzlePushSubscriptionStore;
   tokenUsageStore: DrizzleTokenUsageStore & TokenUsageStore;
   contextCheckpointStore: ContextCheckpointStore;
+  threadStateStore: ThreadStateStore;
   appRegistryStore: DrizzleAppRegistryStore & AppRegistryStore;
   dataRegistryStore: DrizzleDataRegistryStore & DataRegistryStore;
   storageRegistryStore: DrizzleStorageRegistryStore & StorageRegistryStore;
@@ -230,6 +234,7 @@ export function createPgStores(db: any): DrizzleStores {
     pushSubscriptionStore: new DrizzlePushSubscriptionStore(db, pushSubscriptionsPg, pushVapidPg, "pg"),
     tokenUsageStore: new DrizzleTokenUsageStore(db, tokenUsagePg, "pg"),
     contextCheckpointStore: new DrizzleContextCheckpointStore(db, contextCheckpointsPg, "pg"),
+    threadStateStore: new DrizzleThreadStateStore(db, threadEventsPg, "pg"),
     appRegistryStore: new DrizzleAppRegistryStore(db, appsPg, "pg"),
     dataRegistryStore: new DrizzleDataRegistryStore(db, { sources: dataSourcesPg, views: dataViewsPg, activity: dataActivityPg }, "pg"),
     storageRegistryStore: new DrizzleStorageRegistryStore(db, storageEntriesPg, "pg"),
@@ -285,6 +290,7 @@ export function createSqliteStores(db: any): DrizzleStores {
     pushSubscriptionStore: new DrizzlePushSubscriptionStore(db, pushSubscriptionsSqlite, pushVapidSqlite, "sqlite"),
     tokenUsageStore: new DrizzleTokenUsageStore(db, tokenUsageSqlite, "sqlite"),
     contextCheckpointStore: new DrizzleContextCheckpointStore(db, contextCheckpointsSqlite, "sqlite"),
+    threadStateStore: new DrizzleThreadStateStore(db, threadEventsSqlite, "sqlite"),
     appRegistryStore: new DrizzleAppRegistryStore(db, appsSqlite, "sqlite"),
     dataRegistryStore: new DrizzleDataRegistryStore(db, { sources: dataSourcesSqlite, views: dataViewsSqlite, activity: dataActivitySqlite }, "sqlite"),
     storageRegistryStore: new DrizzleStorageRegistryStore(db, storageEntriesSqlite, "sqlite"),
@@ -334,6 +340,7 @@ export const pgSchema = {
   pushVapid: pushVapidPg,
   tokenUsage: tokenUsagePg,
   contextCheckpoints: contextCheckpointsPg,
+  threadEvents: threadEventsPg,
   apps: appsPg,
   dataSources: dataSourcesPg,
   dataViews: dataViewsPg,
@@ -391,6 +398,7 @@ export const sqliteSchema = {
   pushVapid: pushVapidSqlite,
   tokenUsage: tokenUsageSqlite,
   contextCheckpoints: contextCheckpointsSqlite,
+  threadEvents: threadEventsSqlite,
   apps: appsSqlite,
   dataSources: dataSourcesSqlite,
   dataViews: dataViewsSqlite,

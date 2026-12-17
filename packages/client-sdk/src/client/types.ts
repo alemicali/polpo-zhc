@@ -5392,3 +5392,32 @@ export interface TelegramEvent {
   data: Record<string, unknown>;
   at: string;
 }
+
+// ── Thread state (docs/autonomy.md §8) ─────────────────────
+
+export type ThreadKind = "session" | "task";
+export interface ThreadRef { kind: ThreadKind; id: string }
+export interface ThreadTopicSpan { from: string; to?: string; fromMessageId?: string; toMessageId?: string }
+export interface ThreadTopic {
+  id: string; title: string; status: "active" | "paused" | "closed";
+  goal?: string; summary?: string; entities?: string[]; spans: ThreadTopicSpan[];
+}
+export interface ThreadState {
+  goal?: { text: string; criteria?: string; status: "open" | "done" | "dropped"; planItemId?: string };
+  topics: ThreadTopic[];
+  currentTopicId?: string;
+  intents: Array<{ intentId: string; title?: string; topicId?: string; status: string; step?: number; of?: number }>;
+  pending: Array<{ approvalId: string; title: string; topicId?: string }>;
+  facts: Array<{ key: string; value: string; topicId?: string }>;
+  notes: Array<{ ts: string; text: string; topicId?: string; source: string }>;
+  seq: number;
+  updatedAt?: string;
+}
+export interface ThreadEvent { id: string; thread: ThreadRef; seq: number; ts: string; source: string; type: string; payload: Record<string, unknown> }
+/** The fields thread_update takes; also what a person sends to change a thread. */
+export interface ThreadUpdate {
+  goal?: string | null; goal_criteria?: string; goal_status?: "open" | "done" | "dropped";
+  topic?: string; topic_goal?: string; topic_summary?: string; entities?: string[];
+  close_topic?: boolean | string; facts?: Record<string, string>; unset_facts?: string[]; note?: string;
+}
+export interface ThreadView { thread: ThreadRef; state: ThreadState; header: string }

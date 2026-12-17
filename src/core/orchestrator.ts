@@ -177,6 +177,8 @@ import { FilePlaybookStore } from "../stores/file-playbook-store.js";
 import { NodeSpawner } from "../adapters/node-spawner.js";
 import type { Spawner } from "./spawner.js";
 import { FileContextCheckpointStore } from "../stores/file-context-checkpoint-store.js";
+import { FileThreadStateStore } from "../stores/file-thread-state-store.js";
+import { ThreadStateService } from "./thread-state-service.js";
 import type { ContextCheckpointStore } from "@polpo-ai/core/context-checkpoint";
 import { databaseStoresFor } from "./storage.js";
 import { resolveToolOutputDir } from "../tools/tool-output.js";
@@ -409,6 +411,7 @@ export class Orchestrator extends TypedEmitter {
   private channelEndpointRunner?: ChannelEndpointRunner;
   private channelCompactRunner?: ChannelCompactRunner;
   private contextCheckpointStore?: ContextCheckpointStore;
+  private threadStateService?: ThreadStateService;
   private configWatcher?: FSWatcher;
   private configReloadTimer?: ReturnType<typeof setTimeout>;
   /** polpo.json as last applied (the watcher skips a change event when the file still reads the same). */
@@ -710,6 +713,15 @@ export class Orchestrator extends TypedEmitter {
     if (workspace.provider !== "daytona" && workspace.provider !== "e2b") {
       this.emit("sandbox:destroyed", { workspaceId: workspace.id, provider: workspace.provider, durationMs: 0, reason });
     }
+  }
+
+  /** Conversations' thread state: goal, topics, intents, pending approvals, facts (docs/autonomy.md §8). */
+  getThreadState(): ThreadStateService {
+    this.threadStateService ??= new ThreadStateService(
+      databaseStoresFor(this.polpoDir)?.threadStateStore ?? new FileThreadStateStore(this.polpoDir),
+      (event, payload) => this.emit(event, payload),
+    );
+    return this.threadStateService;
   }
 
   getContextCheckpointStore(): ContextCheckpointStore {
@@ -1434,6 +1446,11 @@ export class Orchestrator extends TypedEmitter {
             return { ...run, ...(task?.missionId ? { missionId: task.missionId } : {}) };
           },
         });
+      },
+      // a task run's thread state (thread_update, the header at the start of the run)
+      async (msg) => {
+        const { handleThreadWire } = await import("./thread-bridge.js");
+        return handleThreadWire(msg, { service: this.getThreadState(), run: (runId) => this.runStore.getRun(runId) });
       },
     );
     // card payments (browser_autofill): chats in this process, task runs over the socket above
