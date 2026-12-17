@@ -9,7 +9,7 @@
  * call), card payments (their approval rule). The gate does not ask twice for them.
  */
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { AutonomyCall, AutonomyContext, AutonomyResult, AutonomyRule, ConnectorToolMeta } from "@polpo-ai/core/autonomy";
+import { harnessBuiltinEffect, type AutonomyCall, type AutonomyContext, type AutonomyResult, type AutonomyRule, type ConnectorToolMeta } from "@polpo-ai/core/autonomy";
 import type { ApprovalOrigin } from "@polpo-ai/core";
 import type { AskOutcome, DecideOptions, DecideResult } from "./service.js";
 import { classifierOf, classify, preSubmitCheck, withTarget, withoutTarget } from "./browser-net.js";
@@ -104,4 +104,44 @@ export function wrapToolsWithGate(tools: AgentTool<any>[], g: GateContext): Agen
     };
     return wrapped;
   });
+}
+
+/**
+ * A harness's own built-in tool asked to run (Claude Code, OpenCode not in allow-all — docs/autonomy.md
+ * §7): Polpo's gate decides it like any call, by what the tool does (harnessBuiltinEffect). It runs on
+ * auto and notify; on ask, a task waits for the person (then goes on), a chat is told it waits; deny
+ * refuses. The tool's arguments cannot be changed from outside: an edited answer is given back as text.
+ */
+export async function decideHarnessBuiltin(
+  g: GateContext,
+  req: { toolName: string; input?: unknown; toolCallId?: string },
+  o: { onError: "allow" | "deny"; pending?: Map<string, string> },
+): Promise<{ approved: boolean; reason?: string }> {
+  const args = (req.input && typeof req.input === "object" ? req.input : {}) as Record<string, unknown>;
+  const call: AutonomyCall = { tool: req.toolName.toLowerCase(), args, effect: harnessBuiltinEffect(req.toolName) };
+  let result: DecideResult;
+  try {
+    result = await g.access.decide(call, { agent: g.agent, context: g.context, ...(g.thread ? { thread: g.thread } : {}) });
+  } catch (err) {
+    g.log?.(`[autonomy] ${req.toolName}: decision failed (${err instanceof Error ? err.message : String(err)})${o.onError === "allow" ? ", running it" : ""}`);
+    return o.onError === "allow" ? { approved: true } : { approved: false, reason: "The autonomy policy could not be read: not run." };
+  }
+  if (result.decision === "auto" || result.decision === "notify") return { approved: true };
+  if (result.decision === "deny") return { approved: false, reason: `Not allowed: ${result.reason}. Do not try another way to do the same thing; tell the person if it matters.` };
+  // the same command asked again while it waits: the same request, not a new one
+  const key = stableKey(call.tool, args);
+  const earlier = o.pending?.get(key);
+  const outcome = earlier
+    ? await g.access.settle(earlier, g.waitMs ?? 0)
+    : await g.access.ask(call, result, { agent: g.agent, origin: { ...g.origin, context: g.context, ...(req.toolCallId ? { toolCallId: req.toolCallId } : {}) }, ...(g.waitMs ? { waitMs: g.waitMs } : {}) });
+  if (outcome.status === "pending") o.pending?.set(key, outcome.approvalId); else o.pending?.delete(key);
+  if (outcome.status === "error") return { approved: false, reason: `This needs a person's approval, but it could not be asked: ${outcome.error}` };
+  if (outcome.status === "pending") {
+    return { approved: false, reason: `Waiting for a person's approval (request ${outcome.approvalId}: ${result.reason}). Go on with other work and try again later; do not do it another way.` };
+  }
+  if (outcome.status === "rejected") return { approved: false, reason: `The person said no${outcome.note ? `: ${outcome.note}` : "."} Do not do it another way.` };
+  if (outcome.answer === "edit" && outcome.editedArgs !== undefined) {
+    return { approved: false, reason: `The person approved it with changes: run it again with these arguments instead: ${JSON.stringify(outcome.editedArgs).slice(0, 2000)}` };
+  }
+  return { approved: true };
 }

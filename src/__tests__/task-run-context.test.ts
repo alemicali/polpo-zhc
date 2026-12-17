@@ -63,7 +63,7 @@ describe("run context recorded per task run", () => {
     const started = o.task.runs[0];
     expect(started).toMatchObject({
       status: "running", engine: "claude-code", model: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-      auth: { kind: "bedrock", region: "us-east-1" }, permissionMode: "allow-all", budgetUsd: 2,
+      auth: { kind: "bedrock", region: "us-east-1" }, permissionMode: "autonomy", budgetUsd: 2,
       computer: { id: "coder-box", name: "Coder box", kind: "daytona", provider: "daytona", daytonaApi: "v2" },
       sandbox: { provider: "daytona", ephemeral: false },
       egress: { mode: "proxy", proxy: "home", tailscale: true },

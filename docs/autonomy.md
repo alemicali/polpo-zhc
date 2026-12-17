@@ -403,3 +403,19 @@ interface Topic { id: string; title: string; status: "active" | "paused" | "clos
   intent with "Choose steps", chat cards include intents, the agent's Autonomy tab lists its
   intents (revoke, write a standing one).
 
+### Phase 5 — what shipped
+
+- **Harness alignment** (§7): when an agent's harness engine sets no `permissionMode`, the
+  built-ins' mode comes from its autonomy level for the run's context (after the ceilings):
+  L0 `allow-reads`; L1–L2 `allow-edits`; L3–L4 `allow-edits` on Claude Code and OpenCode, which ask
+  before other built-ins, and `allow-all` on Codex, which cannot ask (those levels run commands
+  alone). What the runtime asks about is decided by Polpo's gate (`decideHarnessBuiltin`): the
+  built-in's effect (`harnessBuiltinEffect`: Bash → execute, Edit/Write → write_local,
+  Read/WebFetch → read) and the tool name in lowercase, so the agent's `bash` rules apply to Claude
+  Code's `Bash`; auto/notify run, deny refuses with the reason, ask waits for the person in a task
+  (the same command asked again reuses the request). A mode the agent sets is kept, and its
+  requests are decided the same way. The run's context records `permissionMode: "autonomy"`; the
+  dashboard's engine picker defaults to "From its autonomy". CLI engines are unchanged.
+- **Harness plan mirrored**: a runtime's own todo list (Claude Code `TodoWrite`, OpenCode
+  `todowrite`) becomes a note in the task's thread state ("Plan: ✓ a · → b · ○ c").
+

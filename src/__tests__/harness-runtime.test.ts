@@ -45,7 +45,7 @@ const { toHarnessHostTools } = await import("../harness/host-tools.js");
 const { liveHarnessSessions } = await import("../harness/live-sessions.js");
 const { HarnessSessionStore, HARNESS_VAULT_OWNER } = await import("../harness/session-store.js");
 const { controlHarnessSession, harnessSessionViews, killBridgeCommand } = await import("../harness/control.js");
-const { spawnHarnessEngine } = await import("../adapters/harness-engine.js");
+const { spawnHarnessEngine, harnessTodoNote } = await import("../adapters/harness-engine.js");
 const { classifyHarnessError, harnessTurnFailure } = await import("../harness/errors.js");
 
 const dirs: string[] = [];
@@ -283,7 +283,7 @@ describe("harness engine (tasks)", () => {
   const task = { id: "t1", title: "Write notes", description: "Create notes.txt", expectations: [], status: "in_progress" } as any;
   const agent = { name: "ada", role: "dev", engine: { harness: "claude-code", maxBudgetUsd: 2 } } as any;
 
-  function setup(turns: Array<(session: any, onEvent: (e: any) => void, spec: any) => Promise<any>>, machineOpts: { remoteId?: () => string } = {}, runAgent: any = agent, realSdk = false) {
+  function setup(turns: Array<(session: any, onEvent: (e: any) => void, spec: any, x: any) => Promise<any>>, machineOpts: { remoteId?: () => string } = {}, runAgent: any = agent, realSdk = false, ctxExtra: Record<string, unknown> = {}) {
     const root = tmp("polpo-harness-engine-");
     const polpoDir = join(root, ".polpo");
     mkdirSync(polpoDir, { recursive: true });
@@ -307,7 +307,7 @@ describe("harness engine (tasks)", () => {
         created.push(o);
         const s: any = {
           sessionId: o.sessionId ?? "hs-1", workDir: root, isResume: !!o.resumeFrom,
-          turn: async (prompt: string, x: any) => { s.prompts = [...(s.prompts ?? []), prompt]; return turns[n++]!(s, x.onEvent, spec); },
+          turn: async (prompt: string, x: any) => { s.prompts = [...(s.prompts ?? []), prompt]; return turns[n++]!(s, x.onEvent, spec, x); },
           steer: async () => {}, detach: vi.fn(async () => ({ type: "resume-session", data: { bridge: { privateKey: "secret-key" } } })),
           stop: vi.fn(async () => ({ type: "resume-session", data: {} })), destroy: async () => {},
         };
@@ -315,7 +315,7 @@ describe("harness engine (tasks)", () => {
       },
     };
     const transcript: any[] = [];
-    const handle = spawnHarnessEngine(runAgent, task, root, { polpoDir, outputDir: join(polpoDir, "output", "t1"), vaultStore: vault } as any, {
+    const handle = spawnHarnessEngine(runAgent, task, root, { polpoDir, outputDir: join(polpoDir, "output", "t1"), vaultStore: vault, ...ctxExtra } as any, {
       settings: () => settings,
       openMachine: async () => ({ machine: machine as any, computerId: "nina", hold: () => () => {}, ...machineOpts }),
       runtimeFactory: (s) => { spec = s; return realSdk ? createSdkHarnessRuntime(s) : runtime as any; },
@@ -326,6 +326,57 @@ describe("harness engine (tasks)", () => {
   }
 
   const done = (text: string, cost = 0.05) => ({ text, finishReason: "stop", usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 80, cacheWriteTokens: 5, totalTokens: 120 }, costUsd: cost, runtimeSessionId: "cc-1" });
+
+  it("autonomy (docs/autonomy.md §7): the built-ins' mode comes from the level, Polpo's gate decides what the runtime asks", async () => {
+    const decided: any[] = [];
+    const autonomy = {
+      decide: async (call: any, o: any) => {
+        // the level probe: L4 capped by an L3 ceiling
+        if (o.dryRun) return { decision: "auto", reason: "", source: { layer: "level" }, level: "L4", ceiling: "L3", effect: call.effect };
+        decided.push({ tool: call.tool, effect: call.effect.effect, context: o.context, thread: o.thread });
+        return /rm -rf/.test(String(call.args?.command))
+          ? { decision: "deny", reason: "an agent rule", source: { layer: "agent" }, level: "L3", effect: call.effect }
+          : { decision: "auto", reason: "", source: { layer: "level" }, level: "L3", effect: call.effect };
+      },
+      ask: vi.fn(), settle: vi.fn(),
+    };
+    const answers: any[] = [];
+    const env = setup([async (_s, _onEvent, _spec, x) => {
+      // what Claude Code asks about outside allow-all
+      answers.push(await x.onApproval({ type: "tool-approval-request", approvalId: "a1", toolCallId: "c1", toolName: "Bash", input: { command: "ls" } }));
+      answers.push(await x.onApproval({ type: "tool-approval-request", approvalId: "a2", toolCallId: "c2", toolName: "Bash", input: { command: "rm -rf /" } }));
+      answers.push(await x.onApproval({ type: "tool-approval-request", approvalId: "a3", toolCallId: "c3", toolName: "WebFetch", input: { url: "https://x.it" } }));
+      return done("ok");
+    }], {}, agent, false, { autonomy });
+    const r = await env.handle.done;
+    expect(r.exitCode).toBe(0);
+    expect(env.getSpec().permissionMode).toBe("allow-edits");
+    expect(env.transcript.some((e: any) => /built-in tools in allow-edits \(autonomy L3\)/.test(e.message ?? ""))).toBe(true);
+    expect(answers[0]).toEqual({ approved: true });
+    expect(answers[1]).toMatchObject({ approved: false, reason: expect.stringContaining("Not allowed: an agent rule") });
+    expect(answers[2]).toEqual({ approved: true });
+    expect(decided).toEqual([
+      { tool: "bash", effect: "execute", context: "task", thread: { kind: "task", id: "t1" } },
+      { tool: "bash", effect: "execute", context: "task", thread: { kind: "task", id: "t1" } },
+      { tool: "webfetch", effect: "read", context: "task", thread: { kind: "task", id: "t1" } },
+    ]);
+    expect(autonomy.ask).not.toHaveBeenCalled();
+  });
+
+  it("the runtime's todo list becomes one note for the thread state", () => {
+    expect(harnessTodoNote("TodoWrite", { todos: [{ content: "Read the brief", status: "completed" }, { content: "Build  the\nhome", status: "in_progress" }, { content: "Publish", status: "pending" }] }))
+      .toBe("Plan: ✓ Read the brief · → Build the home · ○ Publish");
+    expect(harnessTodoNote("todowrite", { todos: [] })).toBeUndefined();
+    expect(harnessTodoNote("Bash", { command: "ls" })).toBeUndefined();
+  });
+
+  it("autonomy: a mode the agent sets is kept", async () => {
+    const autonomy = { decide: vi.fn(async (call: any) => ({ decision: "auto", reason: "", source: { layer: "level" }, level: "L3", effect: call.effect })), ask: vi.fn(), settle: vi.fn() };
+    const env = setup([async () => done("ok")], {}, { ...agent, engine: { ...agent.engine, permissionMode: "allow-all" } }, false, { autonomy });
+    await env.handle.done;
+    expect(env.getSpec().permissionMode).toBe("allow-all");
+    expect(autonomy.decide).not.toHaveBeenCalled();
+  });
 
   it("runs the task: transcript, activity, Polpo tools as host tools, outcomes, usage and cost", async () => {
     const env = setup([async (_s, onEvent, spec) => {
