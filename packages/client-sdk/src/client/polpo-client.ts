@@ -8,7 +8,7 @@ import type {
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
 import type { ThreadKind, ThreadRef, ThreadEvent, ThreadUpdate, ThreadView } from "./types.js";
-import type { ApprovalKind, AutonomyOverview, AutonomyPolicy, AgentAutonomy, AutonomyContext, AutonomyDecision, AutonomyDecisionKind, AutonomyDecisionRecord } from "./types.js";
+import type { ApprovalKind, AutonomyOverview, AutonomyPolicy, AgentAutonomy, AutonomyContext, AutonomyDecision, AutonomyDecisionKind, AutonomyDecisionRecord, Intent, IntentCreate, IntentStatus } from "./types.js";
 import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, VoiceCallSession, TelegramChats, TelegramEvent, TelegramManageAction, TelegramSendRequest, TelegramSendResult } from "./types.js";
 import { PolpoApiError } from "./errors.js";
 import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
@@ -1914,6 +1914,36 @@ export class PolpoClient {
     for (const [k, v] of Object.entries(filter)) if (v !== undefined && v !== "") params.set(k, String(v));
     const qs = params.toString();
     return this.get(`/autonomy/decisions${qs ? `?${qs}` : ""}`);
+  }
+
+  // ── Intents (docs/autonomy.md §5) ──
+
+  /** Agents' intents, newest first. status "open": not closed yet. */
+  getIntents(filter: { agent?: string; status?: IntentStatus | "open"; sessionId?: string; taskId?: string; limit?: number } = {}): Promise<{ intents: Intent[] }> {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(filter)) if (v !== undefined && v !== "") params.set(k, String(v));
+    const qs = params.toString();
+    return this.get(`/intents${qs ? `?${qs}` : ""}`);
+  }
+
+  /** One intent, with its steps. */
+  getIntent(id: string): Promise<{ intent: Intent; children: Intent[] }> {
+    return this.get(`/intents/${encodeURIComponent(id)}`);
+  }
+
+  /** Write an intent for an agent: active at once. */
+  createIntent(body: IntentCreate): Promise<{ intent: Intent; children: Intent[] }> {
+    return this.post("/intents", body);
+  }
+
+  /** Progress, evidence, or close it (completed, revoked). */
+  updateIntent(id: string, body: { step?: number; of?: number; note?: string; evidence?: { text?: string; links?: string[] }; status?: "completed" | "revoked" }): Promise<{ intent: Intent }> {
+    return this.patch(`/intents/${encodeURIComponent(id)}`, body);
+  }
+
+  /** Stop an intent and its steps: its calls ask again. */
+  revokeIntent(id: string): Promise<{ intent: Intent }> {
+    return this.post(`/intents/${encodeURIComponent(id)}/revoke`, {});
   }
 
   /** The monthly budget and every mission budget, with the thresholds reached. */

@@ -46,6 +46,8 @@ import { AUTOFILL_SCAN_SCRIPT, autofillConcealScript, createBrowserAutofillTool,
 import { decideEgress, decideRemoteEgress, execWithin, shellHost, type BrowserEgressConfig } from "./browser-egress.js";
 import { DESKTOP_DISPLAY, DESKTOP_SCREEN, desktopDisplayCommand, ensureDesktopDisplay, type DesktopOptions } from "../sandbox/desktop.js";
 import { waitForAgentControl, type ComputerControlStore } from "../sandbox/computer-control.js";
+import { classifyClick, domainOf } from "@polpo-ai/core/intents";
+import type { ClassifiedTarget } from "../autonomy/browser-net.js";
 import {
   AGENT_CHROME_PROFILES_DIR, agentChromeEnsureScript, agentChromeLauncherCommand, agentChromeLocale, agentChromePortCommand, agentChromeProfileName, hostChromeArgs,
   SANDBOX_CHROME_INSTALL_COMMAND,
@@ -656,8 +658,52 @@ const BrowserClickSchema = Type.Object({
   selector: Type.String({ description: "Element ref from snapshot (e.g. '@e2') or CSS selector" }),
 });
 
+/** A call's text from agent-browser's answer (a string, or { text | url | value | title }). */
+function dataText(r: BrowserCallResult): string {
+  if (!r.success) return "";
+  const d = r.data as unknown;
+  if (typeof d === "string") return d;
+  if (d && typeof d === "object") {
+    for (const k of ["text", "url", "value", "title", "result"]) {
+      const v = (d as Record<string, unknown>)[k];
+      if (typeof v === "string") return v;
+    }
+  }
+  return typeof r.raw === "string" ? r.raw.trim() : "";
+}
+
+const PAGE_SNAPSHOT_JS = "JSON.stringify([document.title, document.body ? document.body.innerText.slice(0, 60000) : '', ...Array.from(document.querySelectorAll('input,textarea,select')).slice(0, 300).map(function (e) { return e.value || ''; })])";
+
+/**
+ * The autonomy gate's view of a click (docs/autonomy.md §6.4): the element's label and the page,
+ * classified as buy, offer, publish, delete or send when it reads like one. `press` covers Enter on
+ * a checkout page. Undefined: an ordinary click.
+ */
+export function browserClickClassifier(exec: BrowserExec, kind: "click" | "press") {
+  return async (args: Record<string, unknown>): Promise<ClassifiedTarget | undefined> => {
+    const url = dataText(await exec(["get", "url"], { timeout: 5_000 }).catch(() => ({ success: false, raw: "" }) as BrowserCallResult));
+    let label: string | undefined;
+    if (kind === "press") {
+      if (!/^(enter|numpadenter)$/i.test(String(args.key ?? "").trim())) return undefined;
+      label = "submit";
+    } else {
+      const selector = typeof args.selector === "string" ? args.selector : "";
+      if (!selector) return undefined;
+      label = dataText(await exec(["get", "text", selector], { timeout: 5_000 }).catch(() => ({ success: false, raw: "" }) as BrowserCallResult)).trim();
+      if (!label) label = dataText(await exec(["get", "value", selector], { timeout: 5_000 }).catch(() => ({ success: false, raw: "" }) as BrowserCallResult)).trim();
+    }
+    const effect = classifyClick(label, url);
+    if (!effect || (kind === "press" && effect.effect !== "spend")) return undefined;
+    const domain = domainOf(url);
+    return {
+      effect, ...(label ? { label: label.slice(0, 200) } : {}), ...(url ? { url } : {}), ...(domain ? { domain } : {}),
+      snapshot: async () => dataText(await exec(["eval", PAGE_SNAPSHOT_JS], { timeout: 10_000 })),
+    };
+  };
+}
+
 function createBrowserClickTool(exec: BrowserExec): AgentTool<typeof BrowserClickSchema> {
-  return {
+  const tool: AgentTool<typeof BrowserClickSchema> = {
     name: "browser_click",
     label: "Browser Click",
     description: "Click an element. Use refs from snapshot (e.g. @e2) for reliable targeting.",
@@ -667,6 +713,7 @@ function createBrowserClickTool(exec: BrowserExec): AgentTool<typeof BrowserClic
       return browserResult(result);
     },
   };
+  return Object.assign(tool, { autonomyClassify: browserClickClassifier(exec, "click") });
 }
 
 // ─── Tool: browser_fill ───
@@ -735,7 +782,7 @@ const BrowserPressSchema = Type.Object({
 });
 
 function createBrowserPressTool(exec: BrowserExec): AgentTool<typeof BrowserPressSchema> {
-  return {
+  const tool: AgentTool<typeof BrowserPressSchema> = {
     name: "browser_press",
     label: "Browser Press Key",
     description: "Press a keyboard key. Supports modifiers like 'Control+a', 'Shift+Enter'.",
@@ -745,6 +792,7 @@ function createBrowserPressTool(exec: BrowserExec): AgentTool<typeof BrowserPres
       return browserResult(result);
     },
   };
+  return Object.assign(tool, { autonomyClassify: browserClickClassifier(exec, "press") });
 }
 
 // ─── Tool: browser_screenshot ───

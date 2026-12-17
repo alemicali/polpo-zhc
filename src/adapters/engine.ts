@@ -74,6 +74,7 @@ import { createStorageAgentTools } from "../tools/storage-tools.js";
 import { createCompanyBrainAgentTools } from "../tools/company-brain-tools.js";
 import { createDecisionTools } from "../tools/decision-tools.js";
 import { createThreadTools } from "../tools/thread-tools.js";
+import { createIntentTools, type IntentToolRunner } from "../tools/intent-tools.js";
 import { wrapToolsWithGate } from "../autonomy/gate.js";
 import { autonomyFor } from "../autonomy/service.js";
 import { directAutonomy } from "../autonomy/bridge.js";
@@ -1135,6 +1136,18 @@ function gateTools(tools: AgentTool<any>[], agent: string, ctx: SpawnContext, ta
   });
 }
 
+/** Where the intent tools go: the server over the socket (task runs), or the service here. */
+function intentRunner(agent: string, ctx: SpawnContext, task: Task | undefined, notifyOrigin: { sessionId?: string } | undefined): IntentToolRunner | undefined {
+  if (ctx.autonomy) return ctx.autonomy.intent ? (name, args, id) => ctx.autonomy!.intent!(name, args, id) : undefined;
+  const service = autonomyFor(ctx.polpoDir);
+  if (!service) return undefined;
+  const thread = task ? { kind: "task" as const, id: task.id } : notifyOrigin?.sessionId ? { kind: "session" as const, id: notifyOrigin.sessionId } : undefined;
+  return (name, args, toolCallId) => service.intentTool(name, args, {
+    agent, context: task ? (task.userContext ? "endpoint" : "task") : "chat", ...(thread ? { thread } : {}),
+    origin: task ? { taskId: task.id, ...(ctx.runId ? { runId: ctx.runId } : {}), toolCallId } : { ...(notifyOrigin?.sessionId ? { sessionId: notifyOrigin.sessionId } : {}), toolCallId },
+  });
+}
+
 export async function buildAgentToolset(o: {
   agentConfig: AgentConfig;
   cwd: string;
@@ -1257,6 +1270,8 @@ export async function buildAgentToolset(o: {
       o.task ? { taskId: o.task.id, ...(ctx.runId ? { runId: ctx.runId } : {}) } : {}, ctx.decide));
     // thread_update: the task's thread state (goal, topics, facts), through the server (docs/autonomy.md §8)
     allTools.push(...createThreadTools(o.task ? ctx.threadState : undefined));
+    // intents (docs/autonomy.md §5): proposed, approved once, then the calls inside run
+    allTools.push(...createIntentTools(intentRunner(agentConfig.name, ctx, o.task, o.notifyOrigin)));
     // report_cost: external spend linked to the task and its mission (allowedTools "report_cost"); the
     // runner shares this machine's .polpo, so it appends to the file the server reads
     allTools.push(...createCostTools(ctx.polpoDir, agentConfig.name, agentConfig.allowedTools,

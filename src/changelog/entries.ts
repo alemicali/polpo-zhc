@@ -33,6 +33,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-intents",
+    date: "2026-12-17",
+    kind: "new",
+    title: "Gli agenti ti chiedono il permesso una volta sola per un lavoro intero",
+    summary: "Prima di un lavoro con più passaggi l'agente ti propone il piano: lo approvi una volta e poi procede da solo, entro i limiti che hai visto.",
+    body: [
+      "Quando un agente deve fare un lavoro con più passaggi (per esempio **pubblicare un annuncio su Vinted**), ti propone prima il **piano**: cosa vuole ottenere, su quali siti, con quali strumenti e quante azioni definitive.",
+      "",
+      "- Lo approvi **una volta**, anche togliendo i passaggi che non vuoi; poi l'agente procede **senza chiederti ogni clic**.",
+      "- Se esce dal piano (un altro sito, un'azione in più) **si ferma e ti chiede**.",
+      "- I clic su **Acquista, Fai un'offerta, Pubblica, Invia, Elimina** passano sempre dal controllo; dentro un piano con prezzo e titolo concordati, la pagina deve mostrare quei valori prima del clic.",
+      "- Nella scheda **Autonomia** dell'agente vedi i suoi piani, li puoi revocare o scriverne uno **permanente** (per esempio: rispondere ai compratori su disponibilità e spedizione).",
+    ].join("\n"),
+    cta: { label: "Apri Approvazioni", to: "/approvals" },
+  },
+  {
     id: "2026-12-17-check-runs-under-chat",
     date: "2026-12-17",
     kind: "improved",

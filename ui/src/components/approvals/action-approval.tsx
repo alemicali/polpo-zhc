@@ -9,7 +9,7 @@ import { Link } from "react-router-dom";
 import { usePolpo } from "@polpo-ai/react";
 import type { ApprovalRequest } from "@polpo-ai/react";
 import { toast } from "sonner";
-import { Check, Infinity as InfinityIcon, MessageSquare, Pencil, ShieldQuestion, X, FileText, Loader2 } from "lucide-react";
+import { Check, Infinity as InfinityIcon, ListChecks, MessageSquare, Pencil, ShieldQuestion, X, FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -56,7 +56,14 @@ export function ActionPreview({ request }: { request: ApprovalRequest }) {
   );
 }
 
-type Mode = "idle" | "edit" | "no";
+type Mode = "idle" | "edit" | "no" | "steps";
+
+/** An intent's steps (composite intent): the person may leave some out before approving. */
+function intentSteps(request: ApprovalRequest): Array<{ id: string; goal: string }> {
+  if (request.kind !== "intent") return [];
+  const steps = (request.payload as { steps?: unknown } | null)?.steps;
+  return Array.isArray(steps) ? steps.filter((x): x is { id: string; goal: string } => !!x && typeof x.id === "string" && typeof x.goal === "string") : [];
+}
 
 /** The answers: once, always for this tool, with changes (the arguments as JSON), no (with a note). */
 export function ActionAnswers({ request, onResolved, compact }: { request: ApprovalRequest; onResolved?: () => void; compact?: boolean }) {
@@ -66,6 +73,8 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
   const [edited, setEdited] = useState(() => JSON.stringify(request.preview?.args ?? {}, null, 2));
   const [note, setNote] = useState("");
   const answers = request.answers ?? ["once", "always", "edit", "no"];
+  const steps = intentSteps(request);
+  const [kept, setKept] = useState<Set<string>>(() => new Set(steps.map((x) => x.id)));
 
   const run = async (key: string, work: () => Promise<unknown>, done: string) => {
     setBusy(key);
@@ -93,6 +102,11 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
     }
     void run("edit", () => client.approveRequest(request.id, { resolvedBy: "ui-operator", answer: "edit", editedArgs: args }), "Approved with your changes");
   };
+  const approveSteps = () => {
+    const skip = steps.filter((x) => !kept.has(x.id)).map((x) => x.id);
+    if (skip.length === steps.length) { toast.error("Keep at least one step, or answer No"); return; }
+    void run("steps", () => client.approveRequest(request.id, { resolvedBy: "ui-operator", answer: "edit", editedArgs: { skip } }), skip.length ? "Approved without the steps you left out" : "Approved");
+  };
   const refuse = () => run("no", () => client.rejectRequest(request.id, note.trim() || "No", "ui-operator"), "Refused: the agent is told");
 
   const spin = (key: string) => (busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null);
@@ -104,6 +118,27 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
         <Textarea value={edited} onChange={(e) => setEdited(e.target.value)} rows={Math.min(12, Math.max(4, edited.split("\n").length))} className="font-mono text-micro" aria-label="Arguments to run" />
         <div className="flex flex-wrap gap-2">
           <Button size={size} onClick={saveEdit} disabled={!!busy}>{spin("edit") ?? <Check className="h-3.5 w-3.5" />} Run with these</Button>
+          <Button size={size} variant="ghost" onClick={() => setMode("idle")} disabled={!!busy}>Back</Button>
+        </div>
+      </div>
+    );
+  }
+  if (mode === "steps") {
+    return (
+      <div className="space-y-2">
+        <ul className="space-y-1">
+          {steps.map((x, n) => (
+            <li key={x.id}>
+              <label className="flex items-start gap-2 text-xs">
+                <input type="checkbox" className="mt-0.5" checked={kept.has(x.id)} aria-label={`Step ${n + 1}: ${x.goal}`}
+                  onChange={(e) => setKept((cur) => { const next = new Set(cur); if (e.target.checked) next.add(x.id); else next.delete(x.id); return next; })} />
+                <span><span className="text-muted-foreground">Step {n + 1}.</span> {x.goal}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="flex flex-wrap gap-2">
+          <Button size={size} onClick={approveSteps} disabled={!!busy}>{spin("steps") ?? <Check className="h-3.5 w-3.5" />} Approve these steps</Button>
           <Button size={size} variant="ghost" onClick={() => setMode("idle")} disabled={!!busy}>Back</Button>
         </div>
       </div>
@@ -129,6 +164,9 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
           {spin("always") ?? <InfinityIcon className="h-3.5 w-3.5" />} Always
         </Button>
       )}
+      {answers.includes("edit") && steps.length > 1 && (
+        <Button size={size} variant="outline" onClick={() => setMode("steps")} disabled={!!busy}><ListChecks className="h-3.5 w-3.5" /> Choose steps</Button>
+      )}
       {answers.includes("edit") && request.preview?.args !== undefined && (
         <Button size={size} variant="outline" onClick={() => setMode("edit")} disabled={!!busy}><Pencil className="h-3.5 w-3.5" /> Edit</Button>
       )}
@@ -145,7 +183,7 @@ export function ChatApprovalCard({ request, onResolved }: { request: ApprovalReq
         <div className="flex items-start gap-2">
           <ShieldQuestion className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
           <div className="min-w-0">
-            <p className="text-micro text-muted-foreground">Needs your OK</p>
+            <p className="text-micro text-muted-foreground">{request.kind === "intent" ? "A plan to approve" : "Needs your OK"}</p>
             <h4 className="text-sm font-semibold leading-snug text-foreground">{request.preview?.title ?? request.gateName}</h4>
           </div>
         </div>

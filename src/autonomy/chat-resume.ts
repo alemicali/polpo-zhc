@@ -16,11 +16,13 @@ export interface ResolvedChatApproval {
   origin?: ApprovalOrigin;
   tool?: string;
   note?: string;
+  /** An intent's goal (kind "intent"). */
+  goal?: string;
 }
 
 /** The chat to continue, or undefined (not a chat's action, or a channel/endpoint conversation). */
 export function chatToContinue(e: ResolvedChatApproval): string | undefined {
-  if (e.kind !== "action" || !e.origin?.sessionId) return undefined;
+  if ((e.kind !== "action" && e.kind !== "intent") || !e.origin?.sessionId) return undefined;
   if (e.origin.context && e.origin.context !== "chat") return undefined;
   return e.origin.sessionId;
 }
@@ -29,6 +31,12 @@ export function chatToContinue(e: ResolvedChatApproval): string | undefined {
 export function approvalMessage(e: ResolvedChatApproval): string {
   const tool = e.tool ?? "the action";
   const head = `${APPROVAL_MESSAGE_PREFIX}${e.requestId}]`;
+  if (e.kind === "intent") {
+    const goal = e.goal ? `"${e.goal.slice(0, 200)}"` : "your intent";
+    return e.status === "approved"
+      ? `${head} Intent approved: ${goal}${e.answer === "edit" ? " (with the person's changes: check them with intent_list)" : ""}. Go on with it now; the calls inside it run without asking.`
+      : `${head} Intent not approved: ${goal}.${e.note ? ` The person said: "${e.note.slice(0, 500)}".` : ""} Do not do it; ask them what they prefer.`;
+  }
   if (e.status !== "approved") {
     return `${head} Not approved: ${tool}.${e.note ? ` The person said: "${e.note.slice(0, 500)}".` : ""} Do not do it another way; go on without it or ask them what they prefer.`;
   }

@@ -83,6 +83,8 @@ export interface AutonomyCall {
   amount?: number;
   /** Overrides the effect's audience when resolved per call. */
   audience?: Audience;
+  /** The browser page's domain (a classified click, §6.4). */
+  domain?: string;
 }
 
 /** An approved intent covering some calls (§5): the gate passes it when the call is inside. */
@@ -93,6 +95,8 @@ export interface AutonomyGrant {
   tools?: string[];
   effects?: Effect[];
   source: "intent" | "action";
+  /** An intent that includes irreversible actions: it also covers what would ask as irreversible. */
+  hard?: boolean;
 }
 
 export interface AutonomyInput {
@@ -413,8 +417,8 @@ export function resolveAutonomy(call: AutonomyCall, input: AutonomyInput, meta?:
   }
 
   // 5. an approved intent or an "always" answer raises it, up to the ceiling
-  if (decided.decision === "ask" && decided.layer !== "hard") {
-    const grant = (input.grants ?? []).find((g) => (!g.tools?.length || g.tools.some((t) => globMatch(t, call.tool))) && (!g.effects?.length || g.effects.includes(effect.effect)));
+  if (decided.decision === "ask") {
+    const grant = (input.grants ?? []).find((g) => (decided!.layer !== "hard" || g.hard) && (!g.tools?.length || g.tools.some((t) => globMatch(t, call.tool))) && (!g.effects?.length || g.effects.includes(effect.effect)));
     if (grant && RANK[cap] >= RANK[grant.decision]) {
       return result(grant.decision, grant.source === "intent" ? `inside the approved intent ${grant.id}` : `allowed always (${grant.id})`, grant.source, grant.id);
     }

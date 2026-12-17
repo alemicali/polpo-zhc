@@ -164,6 +164,7 @@ export interface PolpoEventMap {
   "chat:queue-updated": { sessionId: string };
   /** A conversation's thread state changed (goal, topics, intents, pending approvals, facts): docs/autonomy.md §8. */
   /** The autonomy gate decided a call that is not a plain read (docs/autonomy.md §6.2). */
+  "intent:updated": { intentId: string; agent: string; status: string; goal: string; sessionId?: string; taskId?: string; approvalId?: string };
   "autonomy:decided": { agent?: string; tool: string; decision: string; reason: string; source: string; context: string; sessionId?: string; taskId?: string; approvalId?: string };
   "thread:updated": { kind: "session" | "task"; id: string; seq: number; types: string[]; source: string; agentName?: string };
   /** Two agents talking during a chat: an exchange started ("working"), was answered or failed. */

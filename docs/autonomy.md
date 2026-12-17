@@ -371,3 +371,35 @@ interface Topic { id: string; title: string; status: "active" | "paused" | "clos
   is shown as a card with a Sign in button.
 - **SDK**: `useApprovals(status, { sessionId, taskId, kind })`; `approve` takes `answer` and
   `editedArgs`.
+
+### Phase 4 — what shipped
+
+- **Model** (`@polpo-ai/core/intents`): `Intent`, `IntentScope`, `intentCovers()` (inside /
+  deviated / outside), `classifyClick()`, `comparePreview()`. An irreversible call (publish, send,
+  pay, delete) is covered only when the scope names it (its effect or the exact tool), and up to
+  `maxIrreversible` when that is set. Stored in `.polpo/autonomy/intents.json` (`IntentService`,
+  `src/autonomy/intents.ts`); expired ones close on load.
+- **Agent tools** `intent_propose`, `intent_update`, `intent_list` in every toolset (task runs over
+  the autonomy wire, op `intent`; agent web chats; CLI chats). A proposal starts `active` at once
+  when the agent may already do every part of it alone and it is neither standing nor irreversible;
+  otherwise it is an approval of kind `intent` (gate `autonomy-intent`) with the scope as preview
+  fields and the steps in the payload. Approved → `active`; `edit` with `{ skip: [childId] }` leaves
+  steps out (revoked). The chat that proposed it goes on with `[approval:<id>] Intent approved: …`.
+- **Gate**: active intents of the thread (plus the agent's standing ones) become grants in
+  `resolveAutonomy` (layer `intent`; irreversible calls get `hard` grants, which pass the hard
+  rules); each covered call is counted. A call outside a live intent but in its family (same tools
+  or effect) is a deviation: it asks (`intent-deviated:<id>`), and a deviating step stops alone.
+- **Browser net**: `browser_click` / `browser_press` (Enter) carry a classifier: the target's label
+  and the page URL are matched against buy/pay/offer/publish/send/delete patterns (Italian and
+  English); a match gives the call its effect (spend, communicate, publish, delete) and domain, so
+  it goes through the gate even at high levels. The approval shows the element and the page. When
+  the call runs inside an intent with `scope.preview`, the page text and input values must show
+  every preview value (prices compared as numbers) or the click is refused with the difference.
+- **Surfaces**: REST `/intents` (GET list with agent / status / sessionId / taskId, GET `/{id}`
+  with steps, POST — written by a person, active at once —, PATCH progress / evidence / close,
+  POST `/{id}/revoke`), event `intent:updated`; MCP `polpo_intents_list`, `polpo_intent_create`,
+  `polpo_intent_update` (Polpo's chat through the bridge); SDK `getIntents`, `getIntent`,
+  `createIntent`, `updateIntent`, `revokeIntent`, React `useIntents`; UI: the approval card shows an
+  intent with "Choose steps", chat cards include intents, the agent's Autonomy tab lists its
+  intents (revoke, write a standing one).
+

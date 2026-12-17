@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DecisionLog, LevelTable, RuleRow, RulesEditor, Simulator } from "@/components/autonomy/autonomy-parts";
 import { CONTEXTS, CONTEXT_LABEL, LEVELS, selectClass } from "@/lib/autonomy";
+import { IntentsPanel } from "@/components/autonomy/intents-panel";
 import { useAgentDetail } from "./agent-detail-context";
 
 type Levels = Partial<Record<AutonomyContext, AutonomyLevel>>;
@@ -98,6 +99,10 @@ export function AgentAutonomyTab() {
             ))}
           </ul>
         ) : <p className="text-xs text-muted-foreground">Nothing yet: when a person answers &quot;always&quot; to a request, {agentName} does that alone from then on.</p>}
+      </CardContent></Card>
+
+      <Card><CardContent className="pt-4">
+        <IntentsPanel agent={agentName} />
       </CardContent></Card>
 
       <Card><CardContent className="space-y-2 pt-4">

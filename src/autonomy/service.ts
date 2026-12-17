@@ -16,6 +16,8 @@ import {
   type AutonomyResult, type AutonomyRule, type ConnectorToolMeta,
 } from "@polpo-ai/core/autonomy";
 import type { AgentConfig, ApprovalOrigin, ApprovalPreview, ApprovalRequest, Team } from "@polpo-ai/core";
+import type { IntentProposeArgs, IntentThreadRef, IntentUpdateArgs } from "@polpo-ai/core/intents";
+import { INTENT_APPROVAL_GATE, IntentService } from "./intents.js";
 
 const DIR = "autonomy";
 const LOG = "decisions.jsonl";
@@ -35,14 +37,16 @@ export interface AutonomyServiceDeps {
   agent(name: string): Promise<AgentConfig | undefined>;
   teams(): Promise<Team[]>;
   requestApproval(opts: {
-    gateId: string; gateName: string; payload?: unknown; kind: "action"; origin: ApprovalOrigin; preview: ApprovalPreview;
+    gateId: string; gateName: string; payload?: unknown; kind: "action" | "intent"; origin: ApprovalOrigin; preview: ApprovalPreview;
     decision: { reason: string; source: string }; answers: Array<"once" | "always" | "edit" | "no">;
   }): Promise<ApprovalRequest | null>;
   getApproval(id: string): Promise<ApprovalRequest | undefined>;
   /** Every request (to find the one a chat call already asked). */
   listApprovals?(): Promise<ApprovalRequest[]>;
   onApprovalResolved(listener: (e: { requestId: string; status: string; resolvedBy?: string }) => void): void;
-  emit?(event: "autonomy:decided", data: { agent?: string; tool: string; decision: string; reason: string; source: string; context: string; sessionId?: string; taskId?: string; approvalId?: string }): void;
+  emit?(event: "autonomy:decided" | "intent:updated", data: Record<string, unknown>): void;
+  /** The thread's ledger (thread state): intents are linked to their conversation. */
+  threadEvent?(thread: IntentThreadRef, type: "intent.link" | "intent.progress", payload: Record<string, unknown>, agent: string): Promise<void>;
   /** Poll interval while waiting (tests). */
   pollMs?: number;
 }
@@ -61,6 +65,9 @@ export interface DecideOptions {
   /** Skip the log (the simulator). */
   dryRun?: boolean;
 }
+
+/** A decision, with the intent whose preview the final submit must match (§6.4). */
+export type DecideResult = AutonomyResult & { intent?: { id: string; goal: string; preview?: Record<string, string> } };
 
 export interface AskOptions {
   origin: ApprovalOrigin;
@@ -102,8 +109,20 @@ export class AutonomyService {
   private always: Record<string, AutonomyRule[]> | undefined;
   private consumed: string[] | undefined;
 
+  readonly intents: IntentService;
+
   constructor(private deps: AutonomyServiceDeps) {
     deps.onApprovalResolved((e) => { void this.onResolved(e.requestId, e.status, e.resolvedBy); });
+    this.intents = new IntentService({
+      dir: () => this.dir(),
+      requestApproval: (opts) => deps.requestApproval(opts),
+      allowsAlone: async (agent, context, probe) => {
+        const r = resolveAutonomy({ tool: probe.tool, ...(probe.effect ? { effect: { effect: probe.effect } } : {}) }, await this.inputFor({ agent, context }));
+        return r.decision === "auto" || r.decision === "notify";
+      },
+      ...(deps.emit ? { emit: (event, data) => deps.emit!(event, data) } : {}),
+      ...(deps.threadEvent ? { threadEvent: deps.threadEvent } : {}),
+    });
   }
 
   private dir(): string {
@@ -202,8 +221,29 @@ export class AutonomyService {
     };
   }
 
-  async decide(call: AutonomyCall, o: DecideOptions): Promise<AutonomyResult> {
-    const result = resolveAutonomy(call, await this.inputFor(o), o.meta);
+  async decide(call: AutonomyCall, o: DecideOptions): Promise<DecideResult> {
+    // the thread's intents: inside one it runs (counted); outside one in the same family it asks
+    const check = this.intents.check(o.agent, o.thread, { tool: call.tool, ...(call.args ? { args: call.args } : {}), ...(call.effect ? { effect: call.effect } : {}), ...(call.domain ? { domain: call.domain } : {}), ...(call.amount !== undefined ? { amount: call.amount } : {}) });
+    const input = await this.inputFor({
+      ...o,
+      ...(check.grants.length ? { grants: [...check.grants, ...(o.grants ?? [])] } : {}),
+      ...(check.deviations.length ? { threadRules: [...(o.threadRules ?? []), ...check.deviations] } : {}),
+    });
+    const result: DecideResult = resolveAutonomy(call, input, o.meta);
+    // it asks anyway (the level, a hard limit): say it is because it left the intent
+    const dev = check.deviations[0];
+    if (dev && result.decision === "ask" && !result.source.ruleId?.startsWith("intent-deviated:")) {
+      result.reason = dev.note ?? result.reason;
+      result.source = { layer: "thread", ruleId: dev.id };
+    }
+    const inside = check.inside[0];
+    if (inside && call.domain && inside.intent.scope.preview && (result.decision === "auto" || result.decision === "notify")) {
+      result.intent = { id: inside.intent.id, goal: inside.intent.goal, preview: inside.intent.scope.preview };
+    }
+    if (!o.dryRun) {
+      if (inside && result.source.layer === "intent") this.intents.counted(inside.intent, { irreversible: inside.irreversible, ...(call.amount !== undefined ? { amount: call.amount } : {}) });
+      if (result.source.ruleId?.startsWith("intent-deviated:")) this.intents.deviate(result.source.ruleId.slice("intent-deviated:".length), result.reason);
+    }
     if (!o.dryRun && result.effect.effect !== "read") {
       this.log({
         agent: o.agent, context: o.context, ...(o.thread ? { thread: o.thread } : {}), tool: call.tool,
@@ -213,6 +253,22 @@ export class AutonomyService {
       });
     }
     return result;
+  }
+
+  // ── the agent's intent tools (intent_propose, intent_update, intent_list) ──
+
+  async intentTool(name: string, args: Record<string, unknown>, o: { agent: string; context: AutonomyContext; thread?: IntentThreadRef; origin: ApprovalOrigin }): Promise<string> {
+    if (name === "intent_list") return this.intents.describe(o.agent, o.thread, args?.all === true);
+    if (name === "intent_update") {
+      const r = this.intents.update(args as unknown as IntentUpdateArgs, { agent: o.agent });
+      return r.error ? `Error: ${r.error}` : `Updated: ${this.intents.describe(o.agent, o.thread, true).split("\n").find((l) => l.includes(r.intent!.id)) ?? r.intent!.id}`;
+    }
+    if (name !== "intent_propose") return `Error: unknown intent tool ${name}`;
+    const r = await this.intents.propose(args as unknown as IntentProposeArgs, o);
+    if (r.problems?.length) return `Error: the intent is not valid: ${r.problems.join("; ")}`;
+    if (r.intent.status === "active") return `Intent ${r.intent.id} is active (your autonomy already allows everything in it): go on. Report progress with intent_update, and close it with status completed when done.`;
+    return `Intent ${r.intent.id} is proposed: the person sees it${o.context === "chat" ? " as a card in this chat" : " in their Approvals"} (request ${r.intent.approvalId}). `
+      + (o.context === "chat" ? "Stop here and wait: when they answer, this conversation goes on by itself." : "Go on with what does not need it; its calls run once it is approved.");
   }
 
   // ── the log ──
@@ -304,6 +360,12 @@ export class AutonomyService {
 
   private async onResolved(requestId: string, status: string, resolvedBy?: string): Promise<void> {
     const req = await this.deps.getApproval(requestId).catch(() => undefined);
+    if (req?.gateId === INTENT_APPROVAL_GATE) {
+      this.intents.resolved(req);
+      const waiting = this.waiters.get(requestId);
+      if (waiting) for (const w of [...waiting]) w(status, resolvedBy);
+      return;
+    }
     if (req?.gateId === AUTONOMY_APPROVAL_GATE && req.kind === "action" && status === "approved" && req.resolution?.answer === "always" && req.origin?.agent && req.preview?.tool) {
       this.addAlways(req.origin.agent, {
         id: `always-${req.id}`, match: { tools: [req.preview.tool] }, decision: "auto",

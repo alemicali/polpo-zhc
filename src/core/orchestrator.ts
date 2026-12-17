@@ -1482,7 +1482,10 @@ export class Orchestrator extends TypedEmitter {
           this.on("approval:resolved", (e) => listener({ requestId: e.requestId, status: e.status, ...(e.resolvedBy ? { resolvedBy: e.resolvedBy } : {}) }));
           this.on("approval:timeout", (e) => listener({ requestId: e.requestId, status: "timeout" }));
         },
-        emit: (event, data) => this.emit(event, data),
+        emit: (event, data) => this.emit(event as never, data as never),
+        threadEvent: async (thread, type, payload, agent) => {
+          await this.getThreadState().append(thread, [{ source: "system", type, payload }], { agentName: agent });
+        },
       });
       this.unregisterAutonomy?.();
       this.unregisterAutonomy = registerAutonomy(this.polpoDir, this.autonomy);

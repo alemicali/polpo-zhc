@@ -1,5 +1,6 @@
 import { readCompletionStream } from "./completion-stream.js";
 import { autonomyRoutes } from "./routes/autonomy.js";
+import { intentRoutes } from "./routes/intents.js";
 import { cardSpendingFor } from "../vault/card-payments.js";
 import { readFile, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -577,7 +578,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         const req = await orchestrator.getApprovalRequest(e.requestId).catch(() => undefined);
         const sessionId = chatToContinue({ ...e, origin: req?.origin ?? e.origin });
         if (!req || !sessionId) return;
-        const content = approvalMessage({ ...e, ...(req.preview?.tool ? { tool: req.preview.tool } : {}), ...(req.note ? { note: req.note } : {}) });
+        const content = approvalMessage({
+          ...e, ...(req.preview?.tool ? { tool: req.preview.tool } : {}), ...(req.note ? { note: req.note } : {}),
+          ...(req.kind === "intent" && req.preview?.title ? { goal: req.preview.title.replace(/^.*? proposes: /, "") } : {}),
+        });
         await turnScheduler.continueWith(sessionId, { id: `approval-${req.id}`, content }, "approval");
       })().catch((err) => console.warn(`[autonomy] could not continue the chat after approval ${e.requestId}: ${err instanceof Error ? err.message : String(err)}`));
     });
@@ -1038,6 +1042,21 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       }
       // thread state (goal, topics, facts): applied by the route like set_session_title
       if (!existingToolNames.has("thread_update")) tools.push(threadUpdateTool);
+      // intents (docs/autonomy.md §5): what the agent sets out to do, approved once
+      if (!existingToolNames.has("intent_propose")) {
+        const { createIntentTools } = await import("../tools/intent-tools.js");
+        const { autonomyFor } = await import("../autonomy/service.js");
+        tools.push(...createIntentTools(async (name, args, toolCallId) => {
+          const service = autonomyFor(o.getPolpoDir());
+          if (!service) return "Error: intents are not available on this server.";
+          const sessionId = context?.sessionId?.();
+          return service.intentTool(name, args, {
+            agent: agentConfig.name, context: "chat",
+            ...(sessionId ? { thread: { kind: "session" as const, id: sessionId } } : {}),
+            origin: { ...(sessionId ? { sessionId } : {}), toolCallId },
+          });
+        }));
+      }
       // Structured clarification is a chat capability, not an
       // orchestrator-only capability. It is intentionally registered here
       // (agent-direct chat) and not in createAllTools, so autonomous task
@@ -1190,12 +1209,14 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // Whatever the agent's tools change is attributed to the agent
       // the autonomy gate decides each call before it runs (docs/autonomy.md §6.1)
       const metaByTool = new Map(tools.map((t: any) => [t.name, t.autonomyMeta]));
+      const classifierByTool = new Map(tools.filter((t: any) => typeof t.autonomyClassify === "function").map((t: any) => [t.name, t.autonomyClassify]));
       const attributed = (name: string, args: Record<string, unknown>, exec?: { sessionId?: string; toolCallId?: string; onImages?: (images: ChatToolImage[]) => void }) =>
         withEventOrigin({ source: "agent", by: agentConfig.name }, async () => {
           const { gateChatCall } = await import("../autonomy/chat-gate.js");
           const sessionId = exec?.sessionId ?? context?.sessionId?.();
           const verdict = await gateChatCall(o.getPolpoDir(), {
             agent: agentConfig.name, ...(sessionId ? { sessionId } : {}), ...(exec?.toolCallId ? { toolCallId: exec.toolCallId } : {}), tool: name, args, meta: metaByTool.get(name),
+            ...(classifierByTool.has(name) ? { classifier: classifierByTool.get(name) } : {}),
           });
           return verdict.run ? executor(name, verdict.args ?? args, exec) : verdict.text;
         });
@@ -2340,6 +2361,11 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       },
       agent: async (name) => (await o.getAgents()).find((a) => a.name === name),
       saveAgent: async (name, policy) => { await o.updateAgent(name, { autonomy: policy }); },
+    }));
+    // Intents: what an agent sets out to do, approved once (docs/autonomy.md §5)
+    authed.route("/intents", intentRoutes({
+      service: () => o.getAutonomy(),
+      agent: async (name) => (await o.getAgents()).find((a) => a.name === name),
     }));
   }
 

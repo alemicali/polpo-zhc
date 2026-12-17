@@ -159,6 +159,7 @@ describe("Polpo MCP server", () => {
       "polpo_approval_show", "polpo_connector_connect_show",
       "polpo_costs_summary", "polpo_costs_breakdown", "polpo_costs_by_provider", "polpo_costs_external", "polpo_cost_report", "polpo_costs_budget_get", "polpo_costs_budget_set", "polpo_costs_settings_update",
       "polpo_autonomy_get", "polpo_autonomy_update", "polpo_autonomy_simulate", "polpo_autonomy_decisions",
+      "polpo_intents_list", "polpo_intent_create", "polpo_intent_update",
       "polpo_external_tasks", "polpo_external_task_get", "polpo_external_claim", "polpo_external_heartbeat", "polpo_external_complete", "polpo_external_release",
       "polpo_costs_show",
       "polpo_coding_chats_list", "polpo_coding_chat_get", "polpo_coding_chat_start", "polpo_coding_chat_send", "polpo_coding_chat_control", "polpo_coding_chat_show",
