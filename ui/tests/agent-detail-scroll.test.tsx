@@ -26,6 +26,7 @@ const VERSIONS = many(40, (i) => ({ agent: "alessio", version: `1.${i}.0`, autho
 const DEPLOYS = many(40, (i) => ({ id: `d${i}`, agent: "alessio", pointer: "production", to: `1.${i}.0`, action: "deploy", actor: "person:ada@example.com", at: "2026-11-20T11:00:00.000Z" }));
 
 vi.mock("@polpo-ai/react", () => ({
+  useSessions: () => ({ sessions: [], isLoading: false, error: null }),
   useAgentTests: () => ({ history: HISTORY, latest: RUN, isLoading: false, running: null, error: null, refetch: async () => undefined,
     runAll: vi.fn(), runOne: vi.fn(), fix: vi.fn() }),
   useAgentVersions: () => ({

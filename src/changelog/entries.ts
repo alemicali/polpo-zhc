@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-agent-chats-tab",
+    date: "2026-12-17",
+    kind: "improved",
+    title: "Le chat di un agente, dalla sua pagina",
+    summary: "Nella pagina dell'agente c'è la scheda Chats: tutte le conversazioni con lui, e un clic le riapre.",
+    body: [
+      "Nella pagina di un agente, accanto a **Tasks**, ora c'è **Chats**: le conversazioni con quell'agente, dalla più recente, con il numero di messaggi, quando è stata usata l'ultima volta, le preferite e quelle dei canali.",
+      "",
+      "Un clic e la chat si riapre, pronta per continuare. Con tante chat c'è anche la ricerca per titolo.",
+    ].join("\n"),
+    cta: { label: "Vai agli agenti", to: "/agents" },
+  },
+  {
     id: "2026-12-17-whatsapp-page",
     date: "2026-12-17",
     kind: "new",
