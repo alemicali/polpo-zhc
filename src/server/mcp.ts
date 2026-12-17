@@ -71,6 +71,7 @@ import { registerApprovalCards } from "./mcp-server/approval-cards.js";
 import { registerConnectorConnectCards } from "./mcp-server/connector-connect-cards.js";
 import { registerCostTools } from "./mcp-server/costs.js";
 import { registerAutonomyTools } from "./mcp-server/autonomy.js";
+import { registerIntentTools } from "./mcp-server/intents.js";
 import { registerExternalWorkTools } from "./mcp-server/external.js";
 import { registerCostsCards } from "./mcp-server/costs-cards.js";
 import { registerCodingCard, registerCodingTools } from "./mcp-server/coding.js";
@@ -133,6 +134,7 @@ const declareAll: Declare = (tool, app, deps) => {
   registerConnectorConnectCards(app, deps);
   registerCostTools(tool, deps);
   registerAutonomyTools(tool, deps);
+  registerIntentTools(tool, deps);
   registerExternalWorkTools(tool, deps);
   registerCostsCards(app, deps);
   registerCodingTools(tool, deps);

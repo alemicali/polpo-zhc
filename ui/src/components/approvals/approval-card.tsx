@@ -95,7 +95,7 @@ function Header({ request, ctx, compact }: { request: ApprovalRequest; ctx?: App
         </span>
       </div>
       <h3 className={cn("font-semibold leading-snug text-foreground", compact ? "text-sm" : "text-body")}>{question}</h3>
-      {request.kind === "action" && <ActionOrigin request={request} />}
+      {(request.kind === "action" || request.kind === "intent") && <ActionOrigin request={request} />}
       {(ctx?.task || ctx?.mission || (ctx?.codes.length ?? 0) > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 text-micro text-muted-foreground">
           {ctx?.codes.map((c) => (
@@ -432,7 +432,7 @@ export function ApprovalCard({ request, onApprove, onReject, onResolved, highlig
   const attachments = ctx?.attachments ?? [];
   const payment = cardPaymentPayload(request.payload);
   // an agent's action (autonomy gate): its own preview and answers (once, always, edit, no)
-  const action = request.kind === "action";
+  const action = request.kind === "action" || request.kind === "intent";
 
   return (
     <Card

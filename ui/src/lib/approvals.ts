@@ -187,6 +187,8 @@ export function approvalNotice(content: string): { id: string; approved: boolean
   const m = /^\[approval:([\w-]+)\]\s*(.*)$/s.exec(content.trim());
   if (!m) return undefined;
   const rest = m[2];
+  const intent = /^Intent (not )?approved/i.exec(rest);
+  if (intent) return { id: m[1], approved: !intent[1], text: intent[1] ? "Intent not approved" : "Intent approved" };
   const approved = !/^Not approved/i.test(rest);
   const tool = /(?:approved(?: \(and allowed from now on\)| with their changes)?|Not approved:) ([\w.:-]+)/.exec(rest)?.[1]?.replace(/[.:]+$/, "");
   const how = /allowed from now on/.test(rest) ? "Approved, always" : /with their changes/.test(rest) ? "Approved with changes" : approved ? "Approved" : "Not approved";

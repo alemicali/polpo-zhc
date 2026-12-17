@@ -334,6 +334,10 @@
       "types": "./dist/autonomy.d.ts",
       "import": "./dist/autonomy.js"
     },
+    "./intents": {
+      "types": "./dist/intents.d.ts",
+      "import": "./dist/intents.js"
+    },
     "./thread-state": {
       "types": "./dist/thread-state.d.ts",
       "import": "./dist/thread-state.js"

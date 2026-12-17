@@ -10,6 +10,7 @@
  */
 import type { AutonomyContext, ConnectorToolMeta } from "@polpo-ai/core/autonomy";
 import { autonomyFor } from "./service.js";
+import { classify, preSubmitCheck, withTarget, withoutTarget, type ToolClassifier } from "./browser-net.js";
 
 export type ChatGateVerdict =
   | { run: true; args?: Record<string, unknown>; approvalId?: string }
@@ -23,28 +24,35 @@ const waitingText = (reason: string, approvalId: string) =>
 export async function gateChatCall(polpoDir: string, o: {
   agent?: string; sessionId?: string; context?: AutonomyContext; tool: string; args: Record<string, unknown>;
   meta?: ConnectorToolMeta & { ask?: boolean }; toolCallId?: string;
+  /** The tool's classifier (browser clicks, §6.4). */
+  classifier?: ToolClassifier;
 }): Promise<ChatGateVerdict> {
   const service = autonomyFor(polpoDir);
   if (!service) return { run: true };
   const context = o.context ?? "chat";
   try {
-    const result = await service.decide({ tool: o.tool, args: o.args }, {
+    const target = await classify(o.classifier, o.args);
+    const args = withTarget(o.args, target);
+    const result = await service.decide({ tool: o.tool, args, ...(target ? { effect: target.effect } : {}), ...(target?.domain ? { domain: target.domain } : {}) }, {
       ...(o.agent ? { agent: o.agent } : {}), context,
       ...(o.sessionId ? { thread: { kind: "session" as const, id: o.sessionId } } : {}),
       ...(o.meta ? { meta: o.meta } : {}),
       ...(o.meta?.ask ? { connectorRules: [{ id: `connector-ask:${o.tool}`, match: { tools: [o.tool] }, decision: "ask" as const, note: "The connector is set to ask before this tool" }] } : {}),
     });
     if (result.decision === "deny") return { run: false, text: `Not allowed: ${result.reason}. Do not try another way to do the same thing; tell the person if it matters.` };
-    if (result.decision !== "ask" || result.source.ruleId === "seed-chat-message-preview" || o.meta?.requiresApproval || o.tool === "browser_autofill") return { run: true };
+    if (result.decision !== "ask" || result.source.ruleId === "seed-chat-message-preview" || o.meta?.requiresApproval || o.tool === "browser_autofill") {
+      const mismatch = await preSubmitCheck(result, target);
+      return mismatch ? { run: false, text: mismatch } : { run: true };
+    }
 
     // the same call was already asked in this chat: its answer (once), or still waiting
     if (o.sessionId) {
-      const earlier = await service.findChatRequest(o.sessionId, o.tool, o.args);
+      const earlier = await service.findChatRequest(o.sessionId, o.tool, args);
       if (earlier?.status === "pending") return { run: false, text: waitingText(result.reason, earlier.id), approvalId: earlier.id };
       if (earlier?.status === "approved") {
         service.consume(earlier.id);
         const edited = earlier.resolution?.answer === "edit" && earlier.resolution.editedArgs && typeof earlier.resolution.editedArgs === "object"
-          ? earlier.resolution.editedArgs as Record<string, unknown> : undefined;
+          ? withoutTarget(earlier.resolution.editedArgs as Record<string, unknown>) : undefined;
         return { run: true, ...(edited ? { args: edited } : {}), approvalId: earlier.id };
       }
       if (earlier?.status === "rejected") {
@@ -53,14 +61,14 @@ export async function gateChatCall(polpoDir: string, o: {
       }
     }
 
-    const outcome = await service.ask({ tool: o.tool, args: o.args }, result, {
+    const outcome = await service.ask({ tool: o.tool, args }, result, {
       ...(o.agent ? { agent: o.agent } : {}),
       origin: { ...(o.sessionId ? { sessionId: o.sessionId } : {}), context, ...(o.toolCallId ? { toolCallId: o.toolCallId } : {}) },
       waitMs: 0,
     });
     if (outcome.status === "approved") {
       service.consume(outcome.approvalId);
-      return { run: true, ...(outcome.answer === "edit" && outcome.editedArgs && typeof outcome.editedArgs === "object" ? { args: outcome.editedArgs as Record<string, unknown> } : {}), approvalId: outcome.approvalId };
+      return { run: true, ...(outcome.answer === "edit" && outcome.editedArgs && typeof outcome.editedArgs === "object" ? { args: withoutTarget(outcome.editedArgs as Record<string, unknown>) } : {}), approvalId: outcome.approvalId };
     }
     if (outcome.status === "rejected") {
       service.consume(outcome.approvalId);

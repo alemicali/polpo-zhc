@@ -1655,6 +1655,34 @@ export interface AutonomyDecision {
   effect: { effect: AutonomyEffect; audience?: string; reversible?: string };
 }
 
+export type IntentStatus = "proposed" | "approved" | "rejected" | "active" | "completed" | "expired" | "revoked" | "deviated";
+
+/** What an intent covers (docs/autonomy.md §5). */
+export interface IntentScope {
+  tools?: string[]; effects?: AutonomyEffect[]; domains?: string[]; recipients?: string[];
+  maxActions?: number; maxIrreversible?: number; maxSpend?: number; expiresAt?: string;
+  /** Values the final submit must show. */
+  preview?: Record<string, string>;
+}
+
+/** What an agent set out to do, approved once: the calls inside it run without asking. */
+export interface Intent {
+  id: string; agent: string; thread?: { kind: "session" | "task"; id: string }; topicId?: string;
+  goal: string; outcome: string; scope: IntentScope; proof?: string; parentId?: string; standing?: boolean;
+  status: IntentStatus;
+  progress?: { step: number; of?: number; note?: string };
+  usage: { actions: number; irreversible: number; spent?: number };
+  evidence?: { text?: string; links?: string[]; media?: string[] };
+  approvalId?: string; createdAt: string; updatedAt: string; resolvedBy?: string; note?: string;
+}
+
+/** An intent a person writes for an agent (active at once). */
+export interface IntentCreate {
+  agent: string; goal: string; outcome: string; scope: IntentScope; proof?: string; standing?: boolean;
+  steps?: Array<{ goal: string; outcome: string; scope: IntentScope }>;
+  sessionId?: string; taskId?: string;
+}
+
 /** One entry of the decision log. */
 export interface AutonomyDecisionRecord {
   id: string; ts: string; agent?: string; context: AutonomyContext; thread?: { kind: "session" | "task"; id: string };

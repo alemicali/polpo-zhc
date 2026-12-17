@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import type { AgentAutonomy, AutonomyOverview } from "@polpo-ai/react";
+import type { AgentAutonomy, AutonomyOverview, Intent } from "@polpo-ai/react";
 
 const overview: AutonomyOverview = {
   policy: {},
@@ -17,12 +17,21 @@ const agent: AgentAutonomy = {
   always: [{ id: "always-apr_1", match: { tools: ["bash"] }, decision: "auto", note: "Always allowed by alessio" }],
   effectiveLevels: { chat: "L1", task: "L3", endpoint: "L1", channel_peer: "L1" },
 };
+const intents: Intent[] = [
+  { id: "int_a", agent: "ada", goal: "Answer buyers", outcome: "replies about shipping", standing: true, status: "active", scope: { tools: ["whatsapp_send"] },
+    usage: { actions: 3, irreversible: 0 }, createdAt: "2026-12-17T10:00:00Z", updatedAt: "2026-12-17T10:00:00Z" },
+  { id: "int_b", agent: "ada", goal: "List the lamp", outcome: "listed", status: "completed", scope: { domains: ["vinted.it"], effects: ["publish"], maxIrreversible: 1 },
+    usage: { actions: 4, irreversible: 1 }, thread: { kind: "task", id: "t1" }, createdAt: "2026-12-17T09:00:00Z", updatedAt: "2026-12-17T09:30:00Z" },
+];
+const createIntent = vi.fn(async (b: unknown) => ({ ...intents[0], ...(b as object) }) as Intent);
+const revokeIntent = vi.fn(async () => intents[0]);
 const save = vi.fn(async () => {});
 const forgetAlways = vi.fn(async () => {});
 const simulate = vi.fn(async () => ({ decision: "ask" as const, reason: "execute at L1", source: { layer: "level" }, level: "L1" as const, effect: { effect: "execute" as const } }));
 
 vi.mock("@polpo-ai/react", () => ({
   useAutonomy: (name?: string) => ({ overview, agent: name ? agent : undefined, decisions: [], isLoading: false, error: null, refetch: async () => {}, save, forgetAlways, simulate }),
+  useIntents: () => ({ intents, isLoading: false, error: null, refetch: async () => {}, create: createIntent, update: vi.fn(), revoke: revokeIntent }),
   useAgents: () => ({ agents: [{ name: "ada" }], teams: [{ name: "sales", agents: [] }] }),
 }));
 vi.mock("../src/components/agents/agent-detail-context", () => ({ useAgentDetail: () => ({ meta: { agentName: "ada" } }) }));
@@ -56,5 +65,24 @@ describe("autonomy UI", () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith({ level: { chat: "L1", task: "L2" } }));
     fireEvent.click(screen.getByRole("button", { name: "Forget always-apr_1" }));
     await waitFor(() => expect(forgetAlways).toHaveBeenCalledWith("always-apr_1"));
+  });
+
+  it("Agent tab: intents with status and usage, revoke an open one, write a standing one", async () => {
+    const { AgentAutonomyTab } = await import("../src/components/agents/agent-autonomy-tab");
+    render(<MemoryRouter><AgentAutonomyTab /></MemoryRouter>);
+    const rows = screen.getAllByTestId("intent-row");
+    expect(rows.map((r) => r.getAttribute("data-status"))).toEqual(["active", "completed"]);
+    expect(rows[0].textContent).toContain("Standing");
+    expect(rows[1].textContent).toContain("1/1 irreversible");
+    expect(screen.queryByRole("button", { name: "Revoke int_b" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Revoke int_a" }));
+    await waitFor(() => expect(revokeIntent).toHaveBeenCalledWith("int_a"));
+    fireEvent.click(screen.getByRole("button", { name: /Standing intent/ }));
+    fireEvent.change(screen.getByLabelText("Intent goal"), { target: { value: "Answer buyers on Subito" } });
+    fireEvent.change(screen.getByLabelText("Intent outcome"), { target: { value: "replies" } });
+    fireEvent.change(screen.getByLabelText("Intent tools"), { target: { value: "browser_*, whatsapp_send" } });
+    fireEvent.change(screen.getByLabelText("Intent irreversible actions"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: /Activate/ }));
+    await waitFor(() => expect(createIntent).toHaveBeenCalledWith({ agent: "ada", goal: "Answer buyers on Subito", outcome: "replies", standing: true, scope: { tools: ["browser_*", "whatsapp_send"], maxIrreversible: 0 } }));
   });
 });

@@ -51,6 +51,26 @@ describe("an action asked in a chat (web)", () => {
     expect(approvalOriginLink(request)).toEqual({ kind: "chat", to: "/chat?session=s1", label: "In the chat with ada" });
   });
 
+  it("an intent: the plan with its steps; the person leaves one out", async () => {
+    approveRequest.mockClear();
+    const { ChatApprovalCard } = await import("../src/components/approvals/action-approval");
+    const intentReq = {
+      ...request, id: "apr_9", gateId: "autonomy-intent", kind: "intent", answers: ["once", "edit", "no"],
+      preview: { title: "ada proposes: Sell two items", summary: "both listed", fields: [{ label: "Sites", value: "vinted.it, subito.it" }] },
+      payload: { kind: "autonomy_intent", intentId: "int_1", steps: [{ id: "int_2", goal: "List the lamp on Vinted" }, { id: "int_3", goal: "List the chair on Subito" }] },
+    } as unknown as ApprovalRequest;
+    render(<MemoryRouter><ChatApprovalCard request={intentReq} /></MemoryRouter>);
+    const card = screen.getByTestId("chat-approval-card");
+    expect(card.textContent).toContain("A plan to approve");
+    expect(card.textContent).toContain("vinted.it, subito.it");
+    expect(screen.queryByRole("button", { name: /Always/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Choose steps/ }));
+    fireEvent.click(screen.getByLabelText("Step 2: List the chair on Subito"));
+    fireEvent.click(screen.getByRole("button", { name: /Approve these steps/ }));
+    await waitFor(() => expect(approveRequest).toHaveBeenCalledWith("apr_9", { resolvedBy: "ui-operator", answer: "edit", editedArgs: { skip: ["int_3"] } }));
+    expect(approvalNotice("[approval:apr_9] Intent approved: \"Sell two items\". Go on with it now.")).toEqual({ id: "apr_9", approved: true, text: "Intent approved" });
+  });
+
   it("a connector sign-in becomes a card", () => {
     expect(connectorSignIn({ name: "connector_connect", arguments: { id: "gmail" }, state: "completed", result: "The person must open this link to authorize it (valid 10 minutes):\nhttps://accounts.example/auth?x=1" }))
       .toEqual({ id: "gmail", url: "https://accounts.example/auth?x=1" });

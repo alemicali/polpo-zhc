@@ -2651,7 +2651,9 @@ function ChatMessages() {
 
   // An agent's actions waiting for the person in this chat (docs/autonomy.md §4): each card sits
   // under the reply whose tool call asked; one whose call is not shown goes under the last reply.
-  const { pending: chatApprovals, refetch: refetchChatApprovals } = useApprovals("pending", { ...(sessionId ? { sessionId } : {}), kind: "action", skip: !sessionId });
+  const { pending: sessionApprovals, refetch: refetchChatApprovals } = useApprovals("pending", { ...(sessionId ? { sessionId } : {}), skip: !sessionId });
+  // an agent's actions and the plans (intents) it proposes here
+  const chatApprovals = useMemo(() => sessionApprovals.filter((r) => r.kind === "action" || r.kind === "intent"), [sessionApprovals]);
   const approvalsByMessage = useMemo(() => {
     const map = new Map<string, ApprovalRequest[]>();
     if (chatApprovals.length === 0) return map;
