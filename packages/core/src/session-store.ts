@@ -74,6 +74,17 @@ export interface Session {
 export const ENDPOINT_SCOPE_PREFIX = "endpoint:";
 export const isEndpointScope = (scope: string | undefined | null): boolean => !!scope && scope.startsWith(ENDPOINT_SCOPE_PREFIX);
 
+/**
+ * Where the scheduled checks of a chat do their work: one session per chat, shared by all its
+ * checks, so their runs (and the "nothing to report" answers) stay out of the chat and out of the
+ * chat list. The UI shows it under the chat it reports to; deleting the chat deletes it.
+ */
+export const CHECK_RUNS_SCOPE_PREFIX = "check-runs:";
+export const checkRunsScope = (sessionId: string): string => `${CHECK_RUNS_SCOPE_PREFIX}${sessionId}`;
+/** The chat a check-runs session reports to (undefined for any other session). */
+export const checkRunsParent = (scope: string | undefined | null): string | undefined =>
+  scope && scope.startsWith(CHECK_RUNS_SCOPE_PREFIX) ? scope.slice(CHECK_RUNS_SCOPE_PREFIX.length) || undefined : undefined;
+
 export interface CreateSessionOptions {
   scope?: string;
 }

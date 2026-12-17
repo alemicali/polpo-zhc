@@ -1486,6 +1486,18 @@ describe("Chat Sessions API", () => {
     expect(body.code).toBe("NOT_FOUND");
   });
 
+  test("deleting a chat deletes the session where its checks worked", async () => {
+    const sessionStore = orchestrator.getSessionStore()!;
+    const chat = await sessionStore.create("Annunci e vendite", "casa");
+    const runs = await sessionStore.create("Checks · Annunci e vendite", "casa", { scope: `check-runs:${chat}` });
+    const other = await sessionStore.create("Checks · other", "casa", { scope: "check-runs:someone-else" });
+    const res = await app.request(api(`/chat/sessions/${chat}`), { method: "DELETE" });
+    expect(res.status).toBe(200);
+    expect(await sessionStore.getSession(runs)).toBeFalsy();
+    expect(await sessionStore.getSession(other)).toBeTruthy();
+    await sessionStore.deleteSession(other);
+  });
+
   test("session lifecycle: create, list, get messages, delete", async () => {
     // Seed a session via orchestrator (avoids LLM dependency)
     const sessionStore = orchestrator.getSessionStore()!;
