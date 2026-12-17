@@ -98,6 +98,8 @@ function ContactDetails({ m, answeredBy, onErased }: { m: WaContactModel; answer
   );
 }
 
+const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+
 /** The open conversation: header, transcript (kept scrolled to the latest), composer; details beside it. */
 function Conversation({ channel, contact, answeredBy, directSend, fns, onBack, onErased }: {
   channel: string; contact: WaBusinessContact; answeredBy: string; directSend: boolean; fns: WaContactActionsFns; onBack: () => void; onErased: () => void;
@@ -138,7 +140,11 @@ function Conversation({ channel, contact, answeredBy, directSend, fns, onBack, o
           <Button size="sm" variant="outline" className="h-8 gap-1 text-xs xl:hidden" onClick={() => setDetailsOpen(true)}><Info className="h-3.5 w-3.5" /> Details</Button>
         </header>
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto bg-wa-wallpaper bg-[radial-gradient(var(--wa-wallpaper-pattern)_1.2px,transparent_1.2px)] bg-[length:18px_18px] px-4 py-2 sm:px-10" data-testid="wa-inbox-transcript"
-          onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+          // only the person unpins (wheel, touch, keys); a scroll that reaches the bottom pins again
+          onScroll={(e) => { if (nearBottom(e.currentTarget)) pinned.current = true; }}
+          onWheel={(e) => { const el = e.currentTarget; requestAnimationFrame(() => { pinned.current = nearBottom(el); }); }}
+          onTouchMove={(e) => { const el = e.currentTarget; requestAnimationFrame(() => { pinned.current = nearBottom(el); }); }}
+          onKeyDown={(e) => { const el = e.currentTarget; requestAnimationFrame(() => { pinned.current = nearBottom(el); }); }}>
           <div ref={content}><WaContactTranscript m={m} look="whatsapp" /></div>
         </div>
         <div className="border-t px-3 py-2">
