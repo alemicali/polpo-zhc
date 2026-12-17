@@ -63,7 +63,7 @@ export function EngineFields({
           if (v === "polpo") onChange("polpo");
           else if (v === "external") onChange("external");
           else if (v.startsWith("cli:")) onChange({ type: "cli", cli: v.slice(4) as CliId });
-          else onChange({ harness: v as HarnessId, permissionMode: "allow-all" });
+          else onChange({ harness: v as HarnessId });
         }}
       >
         <option value="polpo">Polpo</option>
@@ -107,7 +107,9 @@ export function EngineFields({
           {harness.harness === "opencode" && <OpenCodeUpstreamFields value={harness.openCode} onChange={(openCode) => set({ openCode })} />}
           <Input className="h-8 w-56 text-xs" placeholder={harness.openCode ? `Model (required, e.g. ${harness.openCode.auth === "ai-gateway" ? "moonshotai/kimi-k3" : openCodeModelExample(harness.openCode)})` : `Model (default: ${overview.harnesses.find((h) => h.id === harness.harness)?.model ?? (harness.harness === "opencode" ? "the setting's" : "the runtime's")})`}
             value={harness.model ?? ""} onChange={(e) => set({ model: e.target.value.trim() || undefined })} aria-label="Harness model" />
-          <select aria-label="Permission mode" className={selectClass} value={harness.permissionMode ?? "allow-all"} onChange={(e) => set({ permissionMode: e.target.value as HarnessPermissionMode })}>
+          <select aria-label="Permission mode" className={selectClass} value={harness.permissionMode ?? ""} onChange={(e) => set({ permissionMode: (e.target.value || undefined) as HarnessPermissionMode | undefined })}
+            title="What the runtime's own tools (shell, file edits) may do without asking. From its autonomy: Polpo's autonomy level decides, and asks you when the level says so.">
+            <option value="">From its autonomy</option>
             <option value="allow-all">Works unattended (allow all)</option>
             <option value="allow-edits">Edits only</option>
             <option value="allow-reads">Read only</option>

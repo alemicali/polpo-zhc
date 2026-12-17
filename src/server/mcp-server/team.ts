@@ -126,7 +126,7 @@ const agentFields = {
     z.object({
       harness: z.enum(["claude-code", "codex", "opencode"]).describe("The official agent runtime (it must be enabled: polpo_harnesses_get). opencode: any model, open-weight ones included (Kimi, GLM, Qwen on Bedrock or a gateway)"),
       model: z.string().max(200).optional().describe("Model id for the runtime (Bedrock: an inference profile id; OpenCode: the provider's id, e.g. global.moonshotai.kimi-k3.1); omit for the harness setting's"),
-      permissionMode: z.enum(["allow-all", "allow-edits", "allow-reads"]).optional().describe("What the runtime may do without asking (default allow-all: it works unattended in its computer)"),
+      permissionMode: z.enum(["allow-all", "allow-edits", "allow-reads"]).optional().describe("What the runtime's own tools (shell, file edits) may do without asking. Default: from the agent's autonomy level (L0 reads only; L1 and up edit files, and Polpo's autonomy gate decides each command — Codex, which cannot ask, runs them alone at L3–L4)"),
       effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional().describe("Reasoning effort"),
       maxBudgetUsd: z.number().positive().max(10000).optional().describe("Stop a run when its estimated spend passes this (USD), checked after every model step"),
       loopGuardSteps: z.number().int().min(0).max(100).optional()

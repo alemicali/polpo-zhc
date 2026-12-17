@@ -75,7 +75,7 @@ import { createCompanyBrainAgentTools } from "../tools/company-brain-tools.js";
 import { createDecisionTools } from "../tools/decision-tools.js";
 import { createThreadTools } from "../tools/thread-tools.js";
 import { createIntentTools, type IntentToolRunner } from "../tools/intent-tools.js";
-import { wrapToolsWithGate } from "../autonomy/gate.js";
+import { wrapToolsWithGate, type GateContext } from "../autonomy/gate.js";
 import { autonomyFor } from "../autonomy/service.js";
 import { directAutonomy } from "../autonomy/bridge.js";
 import { AUTONOMY_ASK_DEFAULT_WAIT_MS } from "../autonomy/service.js";
@@ -1119,11 +1119,11 @@ function taskStoreFor(polpoDir: string): { getAllTasks(): Promise<Task[]> } {
  * over the socket (ctx.autonomy); in the server process (chats on the CLI engine) the service
  * directly. Without either (tests, a bare runner), the tools are returned as they are.
  */
-function gateTools(tools: AgentTool<any>[], agent: string, ctx: SpawnContext, task: Task | undefined, notifyOrigin: { sessionId?: string } | undefined, log?: (line: string) => void): AgentTool<any>[] {
+export function autonomyGate(agent: string, ctx: SpawnContext, task: Task | undefined, notifyOrigin: { sessionId?: string } | undefined, log?: (line: string) => void): GateContext | undefined {
   const service = ctx.autonomy ? undefined : autonomyFor(ctx.polpoDir);
   const access = ctx.autonomy ?? (service ? directAutonomy(service) : undefined);
-  if (!access) return tools;
-  return wrapToolsWithGate(tools, {
+  if (!access) return undefined;
+  return {
     access, agent,
     context: task ? (task.userContext ? "endpoint" : "task") : "chat",
     ...(task ? { thread: { kind: "task" as const, id: task.id } } : notifyOrigin?.sessionId ? { thread: { kind: "session" as const, id: notifyOrigin.sessionId } } : {}),
@@ -1133,7 +1133,12 @@ function gateTools(tools: AgentTool<any>[], agent: string, ctx: SpawnContext, ta
     // a task run waits for the person (then goes on with "pending"); a chat does not block its turn
     waitMs: task ? AUTONOMY_ASK_DEFAULT_WAIT_MS : 0,
     ...(log ? { log } : {}),
-  });
+  };
+}
+
+function gateTools(tools: AgentTool<any>[], agent: string, ctx: SpawnContext, task: Task | undefined, notifyOrigin: { sessionId?: string } | undefined, log?: (line: string) => void): AgentTool<any>[] {
+  const gate = autonomyGate(agent, ctx, task, notifyOrigin, log);
+  return gate ? wrapToolsWithGate(tools, gate) : tools;
 }
 
 /** Where the intent tools go: the server over the socket (task runs), or the service here. */

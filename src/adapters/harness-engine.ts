@@ -36,7 +36,9 @@ import { WorkspaceFileSystem } from "../sandbox/workspace-fs.js";
 import { loadAgentSkills, type LoadedSkill } from "../llm/skills.js";
 import { readSkillTextFiles } from "../llm/skill-bundle.js";
 import { portableSkillDescription, portableSkillName, yamlScalar } from "../llm/skill-portability.js";
-import { buildAgentToolset, buildPrompt, collectOutcome, createActivity } from "./engine.js";
+import { autonomyGate, buildAgentToolset, buildPrompt, collectOutcome, createActivity } from "./engine.js";
+import { decideHarnessBuiltin } from "../autonomy/gate.js";
+import { AUTONOMY_LEVELS, harnessPermissionMode, type AutonomyLevel } from "@polpo-ai/core/autonomy";
 import { brokeredHarnessAuth, HarnessCredentialError, resolveHarnessAuth, scrubSecrets, type HarnessBrokering, type ResolvedHarnessAuth } from "../harness/credentials.js";
 import { captureCodexAuth, codexAuthSecrets, codexChatgptHome, hostHarnessHome, readMachineCodexAuth, seedCodexAuth } from "../harness/codex-chatgpt.js";
 import { classifyHarnessError, harnessTurnFailure, type HarnessFailure, type HarnessTurnOutcome } from "../harness/errors.js";
@@ -729,6 +731,23 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         agent: agentConfig, cwd, outputDir, agentsMd, connectorNote: toolset.connectorNote, hostTools: hostTools.map((t) => t.name), harness: engine.harness, ...(toolset.remoteRoots ? { remoteRoots: toolset.remoteRoots } : {}),
       }) + (chat?.note ? `\n\n${chat.note}` : "");
 
+      // the built-ins' permission mode (docs/autonomy.md §7): the agent's own, else from its autonomy
+      // level; what the runtime asks about, Polpo's gate decides
+      const gate = autonomyGate(agentConfig.name, ctx, chat ? undefined : task, chat ? { sessionId: chat.chatSessionId } : undefined, (line) => transcript({ type: "log", message: line }));
+      let permissionMode = engine.permissionMode;
+      if (!permissionMode) {
+        const probe = gate
+          ? await gate.access.decide({ tool: "bash", effect: { effect: "execute" } }, { agent: agentConfig.name, context: gate.context, ...(gate.thread ? { thread: gate.thread } : {}), dryRun: true }).catch(() => undefined)
+          : undefined;
+        const effective: AutonomyLevel | undefined = probe
+          ? (probe.ceiling && AUTONOMY_LEVELS.indexOf(probe.ceiling) < AUTONOMY_LEVELS.indexOf(probe.level) ? probe.ceiling : probe.level)
+          : undefined;
+        permissionMode = effective ? harnessPermissionMode(effective, engine.harness) : "allow-all";
+        if (permissionMode !== "allow-all") transcript({ type: "log", message: `${name}: built-in tools in ${permissionMode} (autonomy ${effective}); the rest is decided by Polpo's autonomy gate` });
+      }
+      const builtinPending = new Map<string, string>();
+      let lastTodoNote: string | undefined;
+
       const runtime = await (deps.runtimeFactory ?? defaultRuntimeFactory)({
         harness: engine.harness,
         id: agentConfig.name,
@@ -736,7 +755,7 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         instructions,
         tools: hostTools,
         skills,
-        permissionMode: engine.permissionMode ?? "allow-all",
+        permissionMode,
         ...(engine.effort ? { effort: engine.effort } : {}),
         ...(engine.maxBudgetUsd ? { maxBudgetUsd: engine.maxBudgetUsd } : {}),
         maxTurns: chat?.maxTurns ?? agentConfig.maxTurns ?? 150,
@@ -924,8 +943,14 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
             abortSignal: turnAbort.signal,
             onEvent: (e: HarnessEvent) => onEvent(e),
             onApproval: async (req) => {
-              transcript({ type: "log", message: `${name} asked to run ${req.toolName}: denied (permission mode ${engine.permissionMode ?? "allow-all"}; a task cannot ask a person)` });
-              return { approved: false, reason: "This agent runs unattended: its permission mode does not allow this action. Do it another way, or stop and say what you need." };
+              if (!gate) {
+                transcript({ type: "log", message: `${name} asked to run ${req.toolName}: denied (permission mode ${permissionMode}; a task cannot ask a person)` });
+                return { approved: false, reason: "This agent runs unattended: its permission mode does not allow this action. Do it another way, or stop and say what you need." };
+              }
+              // a mode the person chose keeps refusing when the policy cannot be read; a derived one runs (as allow-all did)
+              const r = await decideHarnessBuiltin(gate, req, { onError: engine.permissionMode ? "deny" : "allow", pending: builtinPending });
+              if (!r.approved) transcript({ type: "log", message: `${name} asked to run ${req.toolName}: not run — ${r.reason ?? "refused"}` });
+              return r;
             },
           });
         } catch (err) {
@@ -970,6 +995,14 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
               if (!list.includes(file.path)) list.push(file.path);
             }
             transcript({ type: "tool_use", tool: e.toolName, toolId: e.toolCallId, input: JSON.parse(scrub(JSON.stringify(e.input ?? {}))), ...(e.host ? { host: true } : {}) });
+            // the runtime's own plan (TodoWrite) goes to the task's thread state as a note (docs/autonomy.md §8)
+            if (!chat && !e.host && ctx.threadState) {
+              const plan = harnessTodoNote(e.toolName, e.input);
+              if (plan && plan !== lastTodoNote) {
+                lastTodoNote = plan;
+                void ctx.threadState.update({ note: scrub(plan) }).catch(() => undefined);
+              }
+            }
             break;
           }
           case "tool-result":
@@ -1253,3 +1286,21 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
 
   return handle;
 }
+
+/**
+ * A runtime's own todo list (Claude Code TodoWrite, OpenCode todowrite) as one line for the thread
+ * state: "Plan: ✓ a · → b · ○ c". Anything else: undefined.
+ */
+export function harnessTodoNote(toolName: string, input: unknown): string | undefined {
+  if (!/^todo_?write$/i.test(toolName)) return undefined;
+  const todos = (input as { todos?: unknown } | null)?.todos;
+  if (!Array.isArray(todos) || !todos.length) return undefined;
+  const mark = (st: unknown) => (st === "completed" ? "✓" : st === "in_progress" ? "→" : st === "cancelled" ? "✗" : "○");
+  const items = todos
+    .filter((t): t is { content: string; status?: string } => !!t && typeof (t as { content?: unknown }).content === "string")
+    .map((t) => `${mark(t.status)} ${t.content.replace(/\s+/g, " ").trim().slice(0, 80)}`);
+  if (!items.length) return undefined;
+  const line = `Plan: ${items.slice(0, 12).join(" · ")}${items.length > 12 ? ` · +${items.length - 12}` : ""}`;
+  return line.slice(0, 900);
+}
+

@@ -1095,7 +1095,7 @@ const agentEngineParam = Type.Optional(Type.Union([
       description: "The official agent runtime: Claude Code, Codex or OpenCode (any model, open-weight ones included) — it must be enabled: harnesses_get / harnesses_update",
     }),
     model: Type.Optional(Type.String({ description: "Model id for the runtime (Bedrock: an inference profile id; OpenCode: the provider's id, e.g. global.moonshotai.kimi-k3.1 on Bedrock); omit for the harness setting's" })),
-    permissionMode: Type.Optional(Type.Union([Type.Literal("allow-all"), Type.Literal("allow-edits"), Type.Literal("allow-reads")], { description: "What the runtime may do without asking (default allow-all: it works unattended in its computer)" })),
+    permissionMode: Type.Optional(Type.Union([Type.Literal("allow-all"), Type.Literal("allow-edits"), Type.Literal("allow-reads")], { description: "What the runtime's own tools (shell, file edits) may do without asking. Default: from the agent's autonomy level (L0 reads only; L1 and up edit files, and Polpo's autonomy gate decides each command — Codex, which cannot ask, runs them alone at L3–L4)" })),
     effort: Type.Optional(Type.Union([Type.Literal("low"), Type.Literal("medium"), Type.Literal("high"), Type.Literal("xhigh"), Type.Literal("max")], { description: "Reasoning effort" })),
     maxBudgetUsd: Type.Optional(Type.Number({ description: "Stop a run when its estimated spend passes this (USD), checked after every model step" })),
     loopGuardSteps: Type.Optional(Type.Integer({ minimum: 0, maximum: 100, description: "Loop guard: close a turn after this many model steps in a row without a tool call (the model repeating its final answer); the run completes with the last answer. 0: off. Default 3 for OpenCode, off for the others" })),

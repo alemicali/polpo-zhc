@@ -510,3 +510,31 @@ export interface AutonomyDecisionRecord {
   intentId?: string;
   outcome?: "ran" | "refused" | "asked" | "approved" | "rejected" | "timeout" | "error";
 }
+
+// ── Harness alignment (docs/autonomy.md §7) ──
+
+/** Harness runtimes that ask before a built-in tool when they are not in allow-all (Codex cannot). */
+export const HARNESSES_WITH_BUILTIN_APPROVALS: readonly string[] = ["claude-code", "opencode"];
+
+/**
+ * The permission mode of a harness's own built-ins for an autonomy level, when the agent sets none:
+ * L0 reads only; L1–L2 edit files, the rest asks Polpo; L3–L4 the same where the harness asks
+ * (Claude Code, OpenCode: Polpo's gate decides each command), allow-all where it cannot (Codex),
+ * since those levels run commands alone.
+ */
+export function harnessPermissionMode(level: AutonomyLevel, harness: string): "allow-reads" | "allow-edits" | "allow-all" {
+  if (level === "L0") return "allow-reads";
+  if (level === "L1" || level === "L2") return "allow-edits";
+  return HARNESSES_WITH_BUILTIN_APPROVALS.includes(harness) ? "allow-edits" : "allow-all";
+}
+
+const BUILTIN_READ = /^(read|glob|grep|ls|list|find|search|websearch|web_search|webfetch|web_fetch|fetch|todoread|todowrite|todo|task|agent|notebookread|view|lsp|codesearch)$/i;
+const BUILTIN_WRITE = /^(write|edit|multiedit|multi_edit|notebookedit|apply_patch|patch|create|str_replace|str_replace_editor|file_change)$/i;
+
+/** What a harness's built-in tool does (Bash, Edit, WebFetch…): anything unknown runs commands. */
+export function harnessBuiltinEffect(tool: string): ToolEffect {
+  const name = tool.replace(/^.*[.:/]/, "");
+  if (BUILTIN_READ.test(name)) return { effect: "read", reversible: "yes" };
+  if (BUILTIN_WRITE.test(name)) return { effect: "write_local", reversible: "yes" };
+  return { effect: "execute", reversible: "window" };
+}

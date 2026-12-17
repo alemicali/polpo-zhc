@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-harness-autonomy",
+    date: "2026-12-17",
+    kind: "improved",
+    title: "Claude Code, Codex e OpenCode seguono l'autonomia dell'agente",
+    summary: "Gli agenti che lavorano con Claude Code, Codex o OpenCode rispettano lo stesso livello di autonomia degli altri: i comandi passano dal controllo di Polpo.",
+    body: [
+      "- Se non scegli tu un permesso, il runtime segue il **livello di autonomia** dell'agente: a L0 legge soltanto, da L1 in su modifica i file.",
+      "- I comandi che Claude Code e OpenCode vogliono eseguire passano dal **controllo di Polpo**: valgono le regole dell'agente e, se il livello lo prevede, ti chiede il permesso.",
+      "- Codex non sa chiedere: da L3 in su esegue i comandi da solo, come prima.",
+      "- La lista di cose da fare del runtime compare nello **stato del lavoro** del task.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-17-intents",
     date: "2026-12-17",
     kind: "new",

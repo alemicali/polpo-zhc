@@ -103,3 +103,22 @@ describe("validation", () => {
     expect(bad.join("\n")).toMatch(/repeated/);
   });
 });
+
+describe("harness alignment (docs/autonomy.md §7)", () => {
+  it("the built-ins' mode by level and harness; what each built-in does", async () => {
+    const { harnessPermissionMode, harnessBuiltinEffect } = await import("@polpo-ai/core/autonomy");
+    expect(harnessPermissionMode("L0", "claude-code")).toBe("allow-reads");
+    expect(harnessPermissionMode("L1", "codex")).toBe("allow-edits");
+    expect(harnessPermissionMode("L2", "opencode")).toBe("allow-edits");
+    expect(harnessPermissionMode("L3", "claude-code")).toBe("allow-edits");
+    expect(harnessPermissionMode("L4", "opencode")).toBe("allow-edits");
+    // Codex cannot ask about its built-ins: L3–L4 run commands alone
+    expect(harnessPermissionMode("L3", "codex")).toBe("allow-all");
+    expect(harnessBuiltinEffect("Bash").effect).toBe("execute");
+    expect(harnessBuiltinEffect("MultiEdit").effect).toBe("write_local");
+    expect(harnessBuiltinEffect("apply_patch").effect).toBe("write_local");
+    expect(harnessBuiltinEffect("WebFetch").effect).toBe("read");
+    expect(harnessBuiltinEffect("grep").effect).toBe("read");
+    expect(harnessBuiltinEffect("mcp__x__y").effect).toBe("execute");
+  });
+});

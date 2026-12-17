@@ -302,7 +302,8 @@ export function buildRunContext(i: BuildRunContextInput): TaskRunContext {
     const model = harness.model ?? h?.model;
     if (model) ctx.model = model;
     if (h?.auth) ctx.auth = { kind: h.auth, ...(h.region ? { region: h.region } : {}), ...(h.provider ? { provider: h.provider } : {}) };
-    ctx.permissionMode = harness.permissionMode ?? "allow-all";
+    // unset: the built-ins follow the autonomy level, decided at run time (docs/autonomy.md §7)
+    ctx.permissionMode = harness.permissionMode ?? "autonomy";
     if (harness.effort) ctx.effort = harness.effort;
     if (harness.maxBudgetUsd) ctx.budgetUsd = harness.maxBudgetUsd;
   } else if (cli) {
