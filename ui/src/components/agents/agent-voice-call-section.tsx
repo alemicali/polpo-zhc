@@ -36,7 +36,7 @@ function draftOf(c: AgentVoiceCall | undefined): Draft {
 }
 
 /** The voiceCall to save, or an error. */
-export function voiceCallOf(d: Draft): { value: AgentVoiceCall | null } | { error: string } {
+function voiceCallOf(d: Draft): { value: AgentVoiceCall | null } | { error: string } {
   if (!d.enabled && !d.voiceId && !d.language && !d.ttsModel && !d.silenceSecs && !d.model && !d.effort && !d.profile) return { value: null };
   const silence = d.silenceSecs.trim() ? Number(d.silenceSecs) : undefined;
   if (silence !== undefined && !(silence >= 0.3 && silence <= 3)) return { error: "End of turn: 0.3 to 3 seconds" };
