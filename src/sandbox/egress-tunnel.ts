@@ -34,7 +34,7 @@
  *     any packet reached nft. tailscaled was locked out of its own control plane on every machine
  *     blocked before it had joined (a computer recreated by recover / reset, 2026-12-06). The uid
  *     exemption has no such problem: ip rule 107 (uidrange) is part of that lookup;
- *   - ip rules: 100 fwmark 0x77 → main; 101-104 replies from the providers' control daemons
+ *   - ip rules: 100 fwmark 0x77 → main; 101-104 replies from the providers' control daemons (109: sshd's, for SSH machines)
  *     (source ports) → main; 105/106 DNS → main; 107 the network user (uid exemption only) → main;
  *     110 169.254.0.0/16 (Daytona's control traffic arrives from there) → main; 111 the uplink's
  *     subnet → main; 112 loopback → main; 120 → 77;
@@ -76,7 +76,7 @@ export const TUN2SOCKS_SHA256: Readonly<Record<"amd64" | "arm64", string>> = {
 const DIR = "/tmp/polpo-tailnet";
 export const EGRESS_TUNNEL_SCRIPT_FILE = `${DIR}/tunnel.sh`;
 /** What the VM's tunnel.sh must contain to be current (an older one is uploaded again). */
-export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v6";
+export const EGRESS_TUNNEL_SCRIPT_VERSION = "polpo-tunnel v7";
 export const EGRESS_TUNNEL_DEVICE = "polpo0";
 export const EGRESS_TUNNEL_TABLE = 77;
 export const EGRESS_TUNNEL_MARK = "0x77";
@@ -85,7 +85,7 @@ export const EGRESS_TUNNEL_NFT_TABLE = "polpo_egress";
 /** The nft table that rejects what leaves through the device while blocked (cgroup exemption). */
 export const EGRESS_TUNNEL_BLOCK_NFT_TABLE = "polpo_block";
 /** ip rule preferences the tunnel owns (removed by `down`). */
-export const EGRESS_TUNNEL_RULE_PREFS = [100, 101, 102, 103, 104, 105, 106, 107, 110, 111, 112, 120] as const;
+export const EGRESS_TUNNEL_RULE_PREFS = [100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 120] as const;
 /**
  * The ip rule preference of the direct destinations (egressDirect): one rule per address, all
  * `to <address> lookup main` (removed by `down`, kept in step by `direct`).
@@ -104,6 +104,12 @@ export const EGRESS_NET_USER = "polpo-net";
  * (22220), E2B's envd (49983), the live view's websockify (6080).
  */
 export const EGRESS_TUNNEL_CONTROL_PORTS = ["2280-2281", "22220", "49983", "6080"] as const;
+/**
+ * sshd: an SSH machine (computer kind "ssh") is driven by Polpo over SSH from outside, so the
+ * replies of its sshd keep the main table too (ip rule 109), or the full tunnel would cut the
+ * connection that runs it. Harmless elsewhere (nothing listens on 22 in a provider VM).
+ */
+export const EGRESS_TUNNEL_SSH_PORT = "22";
 /** Where the exit address is asked (plain text). */
 export const EGRESS_IP_URL = "https://api.ipify.org";
 /** How long an end-to-end verification (exit address through the tunnel = through the proxy) is trusted. */
@@ -310,6 +316,7 @@ rules() {
   n=101; for p in ${EGRESS_TUNNEL_CONTROL_PORTS.join(" ")}; do has $n || ip -4 rule add pref $n ipproto tcp sport "$p" lookup main; n=$((n+1)); done
   has 105 || ip -4 rule add pref 105 ipproto udp dport 53 lookup main
   has 106 || ip -4 rule add pref 106 ipproto tcp dport 53 lookup main
+  has 109 || ip -4 rule add pref 109 ipproto tcp sport ${EGRESS_TUNNEL_SSH_PORT} lookup main
   if [ "$2" = uid ]; then NUID=$(id -u "$NU"); has 107 || ip -4 rule add pref 107 uidrange "$NUID-$NUID" lookup main; fi
   has 110 || ip -4 rule add pref 110 to 169.254.0.0/16 lookup main
   [ -z "$1" ] || has 111 || ip -4 rule add pref 111 to "$1" lookup main
