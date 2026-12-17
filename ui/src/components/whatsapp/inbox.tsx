@@ -36,20 +36,21 @@ function ContactRow({ c, active, onOpen }: { c: WaBusinessContact; active: boole
     <button type="button" onClick={onOpen} data-testid={`wa-inbox-row-${c.waId}`} aria-current={active ? "true" : undefined}
       className={cn("flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         active && "bg-muted")}>
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-primary/10 text-caption font-semibold text-primary">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-pill bg-wa-accent/15 text-caption font-semibold text-wa-accent">
         {c.group ? <Users className="h-4 w-4" /> : initialsOf(c)}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
           <span className={cn("truncate text-sm", waiting ? "font-semibold" : "font-medium")}>{contactLabel(c)}</span>
-          <span className="ml-auto shrink-0 text-micro tabular-nums text-muted-foreground">{shortTime(activityAt(c))}</span>
+          <span className={cn("ml-auto shrink-0 text-micro tabular-nums", waiting ? "font-medium text-wa-accent" : "text-muted-foreground")}>{shortTime(activityAt(c))}</span>
         </span>
         <span className={cn("mt-0.5 flex items-center gap-1.5 text-caption", waiting ? "text-foreground" : "text-muted-foreground")}>
           <LastLine last={c.lastMessage} contact={c} />
           <span className="ml-auto flex shrink-0 items-center gap-1">
             {c.blocked && <Ban className="h-3 w-3 text-destructive" aria-label="Blocked" />}
             {c.optOut && <Badge variant="outline" className="h-4 px-1 text-micro font-normal text-warning">opt-out</Badge>}
-            {c.window?.open && <span className="h-2 w-2 rounded-pill bg-success" title="24-hour window open: free-form replies allowed" aria-label="Window open" />}
+            {waiting && <span className="flex h-4 min-w-4 items-center justify-center rounded-pill bg-wa-accent px-1 text-micro font-semibold text-wa-bubble-in" title="They wrote last: nobody answered yet" aria-label="Waiting for a reply">1</span>}
+            {c.window?.open && !waiting && <span className="h-2 w-2 rounded-pill bg-wa-accent" title="24-hour window open: free-form replies allowed" aria-label="Window open" />}
           </span>
         </span>
       </span>
@@ -127,15 +128,18 @@ function Conversation({ channel, contact, answeredBy, directSend, fns, onBack, o
       <section className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="wa-inbox-conversation">
         <header className="flex items-center gap-2 border-b px-3 py-2">
           <Button size="icon" variant="ghost" className="h-8 w-8 lg:hidden" onClick={onBack} aria-label="Back to the conversations"><ArrowLeft className="h-4 w-4" /></Button>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-wa-accent/15 text-caption font-semibold text-wa-accent">
+            {m.c.group ? <Users className="h-4 w-4" /> : initialsOf(m.c)}
+          </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{contactLabel(m.c)}</p>
             <div className="text-caption text-muted-foreground"><WaContactBadges m={m} /></div>
           </div>
           <Button size="sm" variant="outline" className="h-8 gap-1 text-xs xl:hidden" onClick={() => setDetailsOpen(true)}><Info className="h-3.5 w-3.5" /> Details</Button>
         </header>
-        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto bg-muted/20 px-3 py-3" data-testid="wa-inbox-transcript"
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto bg-wa-wallpaper bg-[radial-gradient(var(--wa-wallpaper-pattern)_1.2px,transparent_1.2px)] bg-[length:18px_18px] px-4 py-2 sm:px-10" data-testid="wa-inbox-transcript"
           onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-          <div ref={content}><WaContactTranscript m={m} /></div>
+          <div ref={content}><WaContactTranscript m={m} look="whatsapp" /></div>
         </div>
         <div className="border-t px-3 py-2">
           <WaContactComposer m={m} directSend={directSend} />

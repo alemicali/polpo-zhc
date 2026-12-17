@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import type { WaContactModel } from "@/hooks/use-wa-contact";
 import { cn } from "@/lib/utils";
-import { WaTranscript } from "./transcript";
+import { WaTranscript, type TranscriptLook } from "./transcript";
 import { WaComposer } from "./composer";
 
 /** Within the last 24 hours. */
@@ -83,12 +83,12 @@ export function WaHandoverSummary({ m }: { m: WaContactModel }) {
 }
 
 /** The transcript (reply, react, mark read) — loading and error states included. */
-export function WaContactTranscript({ m }: { m: WaContactModel }) {
+export function WaContactTranscript({ m, look }: { m: WaContactModel; look?: TranscriptLook }) {
   const { conversation, isLoading, error } = m;
   if (isLoading && !conversation) return <div className="flex items-center gap-2 text-caption text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading the conversation…</div>;
   if (error && !conversation) return <p className="text-caption text-destructive">{error.message}</p>;
   return (
-    <WaTranscript channel={m.channel} messages={conversation?.messages ?? []}
+    <WaTranscript channel={m.channel} messages={conversation?.messages ?? []} {...(look ? { look } : {})}
       onReply={(msg) => m.setReplyTo(msg)}
       onReact={(msg, emoji) => { void m.react(msg.id, emoji).then(() => toast.success(emoji ? `Reacted ${emoji}` : "Reaction removed")).catch((e: Error) => toast.error(e.message)); }}
       onMarkRead={(msg) => { void m.markRead(msg.id).then(() => toast.success("Marked read")).catch((e: Error) => toast.error(e.message)); }} />

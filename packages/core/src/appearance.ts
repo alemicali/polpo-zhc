@@ -36,7 +36,7 @@ const APPEARANCE_FIELDS: readonly string[] = ["theme", "palette", "custom", "fon
 export type AppearanceTokenKind = "color" | "font" | "radius" | "shadow" | "size" | "weight" | "tracking" | "case" | "gradient" | "opacity" | "blur";
 
 /** Editor groups, in the order the dashboard shows them. */
-export const APPEARANCE_TOKEN_GROUPS = ["brand", "surfaces", "text", "borders", "sidebar", "charts", "agents", "status", "typography", "shape"] as const;
+export const APPEARANCE_TOKEN_GROUPS = ["brand", "surfaces", "text", "borders", "sidebar", "charts", "agents", "status", "whatsapp", "typography", "shape"] as const;
 export type AppearanceTokenGroup = (typeof APPEARANCE_TOKEN_GROUPS)[number];
 
 /**
@@ -117,6 +117,14 @@ export const APPEARANCE_TOKENS = {
   statusQueued: { css: "--status-queued", group: "status", kind: "color" },
   statusAssigned: { css: "--status-assigned", group: "status", kind: "color" },
   statusCancelled: { css: "--status-cancelled", group: "status", kind: "color" },
+  waWallpaper: { css: "--wa-wallpaper", group: "whatsapp", kind: "color" },
+  waWallpaperPattern: { css: "--wa-wallpaper-pattern", group: "whatsapp", kind: "color" },
+  waBubbleIn: { css: "--wa-bubble-in", group: "whatsapp", kind: "color" },
+  waBubbleOut: { css: "--wa-bubble-out", group: "whatsapp", kind: "color" },
+  waBubbleForeground: { css: "--wa-bubble-foreground", group: "whatsapp", kind: "color" },
+  waMeta: { css: "--wa-meta", group: "whatsapp", kind: "color" },
+  waTickRead: { css: "--wa-tick-read", group: "whatsapp", kind: "color" },
+  waAccent: { css: "--wa-accent", group: "whatsapp", kind: "color" },
   fontFamily: { css: "--app-font-family", group: "typography", kind: "font" },
   headingFont: { css: "--app-heading-font", group: "typography", kind: "font" },
   monoFont: { css: "--app-mono-font", group: "typography", kind: "font" },

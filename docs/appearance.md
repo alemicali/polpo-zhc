@@ -115,6 +115,7 @@ Every CSS custom property the dashboard's theme uses (`ui/src/index.css`), and w
 | Status | `success`, `warning`, `info` | `--success`, `--warning`, `--info` | no (fixed Tailwind emerald / amber / sky) | yes (every palette defines them) |
 | Status | `successForeground`, `warningForeground`, `infoForeground` | `--*-foreground` | no | yes (derived by contrast) |
 | Status | `statusRunning`, `statusQueued`, `statusAssigned`, `statusCancelled` | `--status-running`, `--status-queued`, `--status-assigned`, `--status-cancelled` | no | yes (default: info, muted text, primary, muted text) |
+| WhatsApp chat | `waWallpaper`, `waWallpaperPattern`, `waBubbleIn`, `waBubbleOut`, `waBubbleForeground`, `waMeta`, `waTickRead`, `waAccent` | `--wa-wallpaper`, `--wa-wallpaper-pattern`, `--wa-bubble-in`, `--wa-bubble-out`, `--wa-bubble-foreground`, `--wa-meta`, `--wa-tick-read`, `--wa-accent` | no | yes (default: WhatsApp's own light and dark look, the same in every palette) |
 | Typography | `fontFamily` | `--app-font-family` (Tailwind `font-sans`) | yes | yes (also on palettes that set their own body font) |
 | Typography | `headingFont` | `--app-heading-font` (h1–h3, `font-heading`, card / dialog / sheet titles) | palette only (Claude, Redline) | yes |
 | Typography | `monoFont` | `--app-mono-font` (code, pre, kbd, Tailwind `font-mono`) | no (fixed JetBrains Mono) | yes |

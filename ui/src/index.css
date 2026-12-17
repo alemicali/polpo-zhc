@@ -74,6 +74,14 @@
   --color-status-queued: var(--status-queued);
   --color-status-assigned: var(--status-assigned);
   --color-status-cancelled: var(--status-cancelled);
+  --color-wa-wallpaper: var(--wa-wallpaper);
+  --color-wa-wallpaper-pattern: var(--wa-wallpaper-pattern);
+  --color-wa-bubble-in: var(--wa-bubble-in);
+  --color-wa-bubble-out: var(--wa-bubble-out);
+  --color-wa-bubble-foreground: var(--wa-bubble-foreground);
+  --color-wa-meta: var(--wa-meta);
+  --color-wa-tick-read: var(--wa-tick-read);
+  --color-wa-accent: var(--wa-accent);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -350,6 +358,16 @@
   /* cancelled (stopped on purpose): neutral, never the failed colour */
   --status-cancelled: var(--muted-foreground);
 
+  /* WhatsApp chat (the WhatsApp page's conversations): WhatsApp's own look by default, any look may set it */
+  --wa-wallpaper: oklch(0.94 0.012 80);
+  --wa-wallpaper-pattern: oklch(0.88 0.02 80);
+  --wa-bubble-in: oklch(1 0 0);
+  --wa-bubble-out: oklch(0.96 0.06 145);
+  --wa-bubble-foreground: oklch(0.2 0.015 230);
+  --wa-meta: oklch(0.55 0.02 230);
+  --wa-tick-read: oklch(0.75 0.12 230);
+  --wa-accent: oklch(0.65 0.14 165);
+
   /* Shadows — cards, and what floats (popovers, menus, tooltips; dialogs and sheets via --shadow-dialog) */
   --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 8%), 0 1px 2px -1px rgb(0 0 0 / 8%);
   --shadow-raised: 0 10px 15px -3px rgb(0 0 0 / 10%), 0 4px 6px -4px rgb(0 0 0 / 10%);
@@ -460,6 +478,14 @@
 
 /* ─── Dark theme: deep-sea bioluminescence ─── */
 .dark {
+  --wa-wallpaper: oklch(0.17 0.015 230);
+  --wa-wallpaper-pattern: oklch(0.22 0.015 230);
+  --wa-bubble-in: oklch(0.27 0.02 230);
+  --wa-bubble-out: oklch(0.4 0.08 175);
+  --wa-bubble-foreground: oklch(0.94 0.005 230);
+  --wa-meta: oklch(0.68 0.02 230);
+  --wa-tick-read: oklch(0.75 0.12 230);
+  --wa-accent: oklch(0.65 0.14 165);
   --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 30%), 0 1px 2px -1px rgb(0 0 0 / 30%);
   --shadow-raised: 0 12px 28px -6px rgb(0 0 0 / 55%), 0 4px 10px -4px rgb(0 0 0 / 40%);
   --background: oklch(0.1 0.025 260);

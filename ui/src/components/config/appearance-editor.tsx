@@ -31,6 +31,7 @@ const GROUPS: Array<{ id: TokenGroup; label: string; hint: string }> = [
   { id: "charts", label: "Charts", hint: "Series colours" },
   { id: "agents", label: "Agents", hint: "Ten colours that tell agents apart (avatars, badges, teams, tool kinds), each with its text colour; an agent picks one on its page" },
   { id: "status", label: "Status", hint: "Success, warning, info, errors (and text on them); task states" },
+  { id: "whatsapp", label: "WhatsApp chat", hint: "The WhatsApp page's conversations: wallpaper and its pattern, received and sent bubbles, their text and time, read ticks, the accent" },
   { id: "typography", label: "Typography", hint: "Fonts (and web fonts to load); the type scale and the small sizes xs … 3xl (rem or px); the weights; label tracking and case" },
   { id: "shape", label: "Shape", hint: "Corners (global, cards, controls, badges, pills, avatars, dialogs; 999 = round), shadows (cards, popovers, dialogs and sheets) and glows, blurs" },
 ];
