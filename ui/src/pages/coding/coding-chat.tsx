@@ -7,6 +7,7 @@
  * own cost estimate.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { WorkingIndicator } from "@/components/chat/working-indicator";
 import { Link } from "react-router-dom";
 import { AlertTriangle, Check, History, KeyRound, Loader2, MessagesSquare, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
@@ -19,7 +20,6 @@ import {
   PromptInputTextarea,
   type PromptInputMessage,
 } from "@/components/ai-elements/prompt-input";
-import { Shimmer } from "@/components/ai-elements/shimmer";
 import { AssistantSegments, ChatUserBubble } from "@/components/chat/chat-message-parts";
 import { Button } from "@/components/ui/button";
 import { CHAT_COMPOSER_CLASS } from "@/lib/chat-composer";
@@ -98,7 +98,7 @@ function AssistantTurn({ message, program, approvals, onDecide, busy }: {
               : approvals.get(p.approvalId)
                 ? <ApprovalCard key={p.approvalId} approval={approvals.get(p.approvalId)!} busy={busy} onDecide={(d) => onDecide(p.approvalId, d)} />
                 : null)}
-            {streaming && !parts.length && <div className="text-small text-muted-foreground"><Shimmer>{`${program} is working…`}</Shimmer></div>}
+            {streaming && !parts.length && <WorkingIndicator label={`${program} is working…`} />}
             {message.error && (
               <p className={cn("mt-1 text-caption", message.errorKind === "interrupted" ? "text-muted-foreground" : "text-destructive")} data-testid="coding-chat-error">
                 {message.error}

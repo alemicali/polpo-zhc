@@ -1,4 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
+import { WorkingIndicator } from "@/components/chat/working-indicator";
 import { credentialsTabPath } from "@/lib/vault-ref";
 import {
   Fragment,
@@ -4284,7 +4285,7 @@ function ChatWorkingFooter({ context }: { context?: { isLoading: boolean; waitin
           <div className="mx-auto max-w-3xl space-y-1 pl-10">
             {waiting.map((w) => (
               <div key={w.id} className="flex items-center gap-2 text-caption text-muted-foreground">
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <span className="w-3 text-center text-primary" aria-hidden>✻</span>
                 <span>
                   <span className="font-medium text-foreground">{w.to}</span>
                   {w.kind === "question" ? ` is answering ${w.from}…` : ` is working on what ${w.from} handed over…`}
@@ -4301,18 +4302,9 @@ function ChatWorkingFooter({ context }: { context?: { isLoading: boolean; waitin
 
 function ChatWorkingIndicator({ isLoading }: { isLoading: boolean }) {
   return isLoading ? (
-    <div className="w-full py-2 px-4">
-      <div className="mx-auto max-w-3xl">
-        <div className="flex items-center gap-2.5 pl-10 py-1.5">
-          <span className="relative flex h-4 w-4 items-center justify-center">
-            <span className="absolute h-4 w-4 rounded-pill border border-primary/20" />
-            <span className="absolute h-4 w-4 animate-spin rounded-pill border-2 border-transparent border-r-primary/70 border-t-primary" />
-            <span className="h-1.5 w-1.5 rounded-pill bg-primary/70" />
-          </span>
-          <span className="text-caption text-muted-foreground">
-            Agent is working
-          </span>
-        </div>
+    <div className="w-full px-4 py-2">
+      <div className="mx-auto max-w-3xl pl-10">
+        <WorkingIndicator />
       </div>
     </div>
   ) : null;

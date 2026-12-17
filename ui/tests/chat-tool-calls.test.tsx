@@ -86,13 +86,16 @@ describe("ToolInvocation", () => {
     expect(q("button[aria-label='Move wait to background']")).toBeNull();
   });
 
-  test("streaming input opens the details live and they follow each delta", async () => {
+  test("a call stays closed while it streams and when it finishes: only the person opens it", async () => {
     await render(<ToolInvocation tool={tool({ name: "write", state: "preparing", argumentsText: "{\"path\":\"a" })} />);
-    expect(q("[data-testid=tool-call-details]")!.textContent).toContain("{\"path\":\"a");
+    expect(q("[data-testid=tool-call-details]")).toBeNull();
     await render(<ToolInvocation tool={tool({ name: "write", state: "preparing", argumentsText: "{\"path\":\"a.md\",\"content\":\"hi" })} />);
+    expect(q("[data-testid=tool-call-details]")).toBeNull();
+    await act(async () => { (q("[data-testid=tool-call-line]") as HTMLButtonElement).click(); });
     expect(q("[data-testid=tool-call-details]")!.textContent).toContain("\"content\":\"hi");
     await render(<ToolInvocation tool={tool({ name: "write", state: "completed", arguments: { path: "a.md", content: "hi" }, result: "ok" })} />);
-    expect(q("[data-testid=tool-call-details]")).toBeNull();
+    // opened by the person: it stays open when the call finishes
+    expect(q("[data-testid=tool-call-details]")).not.toBeNull();
     expect(q("[data-testid=tool-call-line]")!.textContent).toBe("Wrote file · a.md");
   });
 
@@ -162,6 +165,16 @@ describe("ToolCallGroup", () => {
     await render(<ToolCallGroup tools={[tools[0], { ...running[1], state: "completed", result: "ok" }]} />);
     expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Used 2 tools");
     expect(q("[data-testid=tool-call-group-line] .text-shimmer")).toBeNull();
+  });
+
+  test("a running group stays closed: the line says what is happening, the calls show only when opened", async () => {
+    const running = [tools[0], tool({ id: "d", name: "write", state: "preparing", argumentsText: "{\"path\":\"b.md\"" })];
+    await render(<ToolCallGroup tools={running} />);
+    expect(qa("[data-testid=tool-call]").length).toBe(0);
+    await act(async () => { (q("[data-testid=tool-call-group-line]") as HTMLButtonElement).click(); });
+    expect(qa("[data-testid=tool-call]").length).toBe(2);
+    await render(<ToolCallGroup tools={[tools[0], { ...running[1], state: "completed", arguments: { path: "b.md" }, result: "ok" }]} />);
+    expect(qa("[data-testid=tool-call]").length).toBe(2);
   });
 
   test("a list of several calls (messages without segments) is grouped too", async () => {
