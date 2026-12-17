@@ -26,6 +26,7 @@ import {
   groupByAgent,
   groupByDate,
   pinnedOf,
+  splitCheckRuns,
   type HistorySession,
 } from "../src/lib/chat-history";
 import { ChatHistoryList, type ChatHistoryListProps } from "../src/components/chat/chat-history-list";
@@ -312,5 +313,28 @@ describe("ChatHistoryList", () => {
     openMenu(screen.getByRole("button", { name: "New chat options" }));
     act(() => { fireEvent.click(screen.getByRole("menuitem", { name: "New group" })); });
     expect(onNewGroup).toHaveBeenCalled();
+  });
+});
+
+describe("check runs", () => {
+  const chat = session("Annunci e vendite", at(2026, 10, 24, 9), { agent: "casa" });
+  const runs = session("Checks · Annunci e vendite", at(2026, 10, 24, 11), { agent: "casa", scope: "check-runs:Annunci e vendite" });
+  const orphan = session("Checks · gone", at(2026, 10, 24, 11), { scope: "check-runs:gone" });
+
+  test("splitCheckRuns: the chats, and where each chat's checks work", () => {
+    const { chats, runsOf } = splitCheckRuns([chat, runs, orphan, SESSIONS[0]]);
+    expect(chats.map((s) => s.id)).toEqual(["Annunci e vendite", "Plan the launch"]);
+    expect(runsOf.get("Annunci e vendite")?.id).toBe(runs.id);
+  });
+
+  test("the checks' session is not a chat of the list: it is a Checks row under its chat", () => {
+    const onSelect = vi.fn();
+    render(<Host initial={[chat, runs, orphan]} spy={{ onSelect }} />);
+    expect(screen.queryByText("Checks · Annunci e vendite")).toBeNull();
+    expect(screen.queryByText("Checks · gone")).toBeNull();
+    const row = screen.getByTestId("check-runs-row");
+    expect(row.textContent).toBe("Checks");
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenCalledWith(runs.id);
   });
 });

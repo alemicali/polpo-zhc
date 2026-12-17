@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-check-runs-under-chat",
+    date: "2026-12-17",
+    kind: "improved",
+    title: "I controlli programmati non riempiono più la lista chat",
+    summary: "I giri dei controlli di una chat stanno tutti in un posto solo, sotto quella chat come «Checks».",
+    body: [
+      "- I controlli che un agente fa a orari fissi lavorano in **un'unica sessione per chat**, condivisa da tutti i controlli di quella chat, invece di una chat nuova per ogni controllo.",
+      "- Nella lista chat quella sessione non compare più come chat a sé: la trovi **sotto la chat** a cui il controllo scrive, come riga **«Checks»**.",
+      "- Nella chat arrivano solo le novità; i giri senza niente da dire restano in «Checks».",
+      "- Se cancelli la chat, se ne va anche la sua sessione dei controlli.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-17-chat-approvals",
     date: "2026-12-17",
     kind: "new",

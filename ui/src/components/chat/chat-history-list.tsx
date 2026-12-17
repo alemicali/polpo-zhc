@@ -31,6 +31,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
+  CornerDownRight,
   GitBranch,
   MoreHorizontal,
   Pencil,
@@ -71,6 +73,7 @@ import {
   groupByAgent,
   groupByDate,
   pinnedOf,
+  splitCheckRuns,
   unpinnedOf,
   type HistorySession,
 } from "@/lib/chat-history";
@@ -141,6 +144,8 @@ function SessionRow({
   onRename,
   onTogglePin,
   onAskDelete,
+  checkRuns,
+  checkRunsActive,
 }: {
   session: HistorySession;
   active: boolean;
@@ -153,6 +158,9 @@ function SessionRow({
   onRename: (id: string, title: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
   onAskDelete: (session: HistorySession) => void;
+  /** Where this chat's scheduled checks work: a sub-row under it. */
+  checkRuns?: HistorySession;
+  checkRunsActive?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const pinned = !!session.starred;
@@ -162,6 +170,7 @@ function SessionRow({
   const askDelete = () => onAskDelete(session);
 
   return (
+    <>
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div className="group/row relative" data-session-row={session.id}>
@@ -257,6 +266,23 @@ function SessionRow({
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+    {checkRuns && (
+      <button
+        type="button"
+        data-history-row
+        data-session-id={checkRuns.id}
+        data-testid="check-runs-row"
+        aria-current={checkRunsActive ? "page" : undefined}
+        title="Where this chat's scheduled checks work"
+        onClick={() => onSelect(checkRuns.id)}
+        className={cn(styles.row, "pl-7 text-caption", checkRunsActive ? styles.rowActive : cn(styles.rowIdle, "text-muted-foreground"))}
+      >
+        <CornerDownRight className="h-3 w-3 shrink-0 opacity-60" aria-hidden />
+        <Clock className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">Checks</span>
+      </button>
+    )}
+    </>
   );
 }
 
@@ -360,7 +386,9 @@ export function ChatHistoryList({
 
   const streaming = useMemo(() => new Set(streamingSessionIds), [streamingSessionIds]);
   const searching = query.trim() !== "";
-  const matching = useMemo(() => filterSessions(sessions, query, agentLabel), [sessions, query, agentLabel]);
+  // the sessions where checks work are not chats: each shows under the chat it reports to
+  const { chats, runsOf } = useMemo(() => splitCheckRuns(sessions), [sessions]);
+  const matching = useMemo(() => filterSessions(chats, query, agentLabel), [chats, query, agentLabel]);
   const pinned = useMemo(() => pinnedOf(matching), [matching]);
   const rest = useMemo(() => unpinnedOf(matching), [matching]);
   const clock = now ?? new Date();
@@ -449,6 +477,8 @@ export function ChatHistoryList({
         onRename={onRename}
         onTogglePin={onTogglePin}
         onAskDelete={setDeleteTarget}
+        checkRuns={runsOf.get(session.id)}
+        checkRunsActive={!!activeSessionId && runsOf.get(session.id)?.id === activeSessionId}
       />
     );
   };
