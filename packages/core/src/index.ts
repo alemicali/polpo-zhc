@@ -141,6 +141,7 @@ export {
   serializeForSummary,
   buildSummaryPrompt,
   parseSummary,
+  parseTopicSummaries,
   isContextOverflowError,
   CHECKPOINT_START,
   CHECKPOINT_END,
@@ -158,6 +159,7 @@ export type {
   ContextSummarizer,
   SummaryRequest,
   SummaryResult,
+  SummaryTopic,
   CompactorState,
   ContextCompactorOptions,
 } from "./context-compactor.js";

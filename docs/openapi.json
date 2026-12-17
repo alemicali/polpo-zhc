@@ -51801,6 +51801,10 @@
                     "type": "boolean",
                     "nullable": true
                   },
+                  "threadReview": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
                   "volatileCleanup": {
                     "type": "string",
                     "nullable": true,

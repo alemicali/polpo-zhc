@@ -480,6 +480,8 @@ export const UpdateSettingsSchema = z.object({
   autoCorrectExpectations: z.boolean().nullable().optional(),
   enableScheduler: z.boolean().nullable().optional(),
   enableVolatileTeams: z.boolean().nullable().optional(),
+  /** Post-turn review of a chat's thread state (docs/autonomy.md §8); default true. */
+  threadReview: z.boolean().nullable().optional(),
   volatileCleanup: z.enum(["on_complete", "manual"]).nullable().optional(),
   /** Days of event logs kept (0: forever). */
   logRetentionDays: z.number().int().min(0).max(3650).nullable().optional(),
@@ -539,7 +541,7 @@ export const PLAIN_SETTINGS_KEYS = [
   "maxRetries", "logLevel", "maxConcurrency", "taskTimeout", "staleThreshold", "maxFixAttempts", "maxQuestionRounds",
   "maxResolutionAttempts", "maxAssessmentRetries", "defaultQualityThreshold", "autoCorrectExpectations", "enableScheduler",
   "enableVolatileTeams", "volatileCleanup", "logRetentionDays", "emailAllowedDomains", "voiceReplies", "defaultRetryPolicy",
-  "connectors", "escalationPolicy", "sla",
+  "threadReview", "connectors", "escalationPolicy", "sla",
 ] as const;
 
 // ── Notification rule (full top-level, with action passthrough) ───────

@@ -418,4 +418,14 @@ interface Topic { id: string; title: string; status: "active" | "paused" | "clos
   dashboard's engine picker defaults to "From its autonomy". CLI engines are unchanged.
 - **Harness plan mirrored**: a runtime's own todo list (Claude Code `TodoWrite`, OpenCode
   `todowrite`) becomes a note in the task's thread state ("Plan: ✓ a · → b · ○ c").
+- **Per-topic compaction** (§8): a chat with a thread state asks the summary model for a `## Topics`
+  section (one `### title [id]` per open topic); each part is saved as that topic's summary
+  (`topic.update`, source `review`), and the header shows the current topic's "Where it stands", so
+  coming back to a topic brings its summary back. Web chat and messaging channels
+  (`threadTopicCompaction`).
+- **Post-turn review** (§8): a chat turn (2nd user message on) that ends without `thread_update` gets
+  a cheap model's look at the exchange (`reviewThreadTurn`: the compaction summary model, 600 tokens,
+  30 s): a missed topic switch, the topic's summary, settled facts, and a goal only when none is set.
+  Applied as `review` events, fire and forget. Off with `settings.threadReview: false` (REST
+  settings, `polpo_config_update` `general`, shown under Configuration → Features).
 

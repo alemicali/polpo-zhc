@@ -1753,6 +1753,10 @@ export function ConfigPage() {
                   <span className="text-xs text-muted-foreground">Volatile Teams</span>
                   <CapPill label={settings.enableVolatileTeams !== false ? "Enabled" : "Disabled"} on={settings.enableVolatileTeams !== false} />
                 </div>
+                <div className="flex items-center justify-between py-1.5" title="After a chat turn that did not update the conversation's context, a cheap model fills in the topic, where it stands and settled facts">
+                  <span className="text-xs text-muted-foreground">Context review after each chat turn</span>
+                  <CapPill label={settings.threadReview !== false ? "Enabled" : "Disabled"} on={settings.threadReview !== false} />
+                </div>
                 {settings.volatileCleanup && <Row label="Volatile Cleanup" value={settings.volatileCleanup} mono />}
               </div>
             </section>

@@ -271,6 +271,8 @@ export function renderThreadHeader(s: ThreadState, opts: { maxChars?: number } =
   if (s.goal) lines.push(`- Goal (${s.goal.status}): ${s.goal.text}${s.goal.criteria ? ` — done when: ${s.goal.criteria}` : ""}`);
   const cur = s.topics.find((t) => t.id === s.currentTopicId);
   if (cur) lines.push(`- Topic now: ${cur.title} [${cur.id}]${cur.goal ? ` — aim: ${cur.goal}` : ""}`);
+  // where the current topic got (its summary): coming back to a topic brings it back
+  if (cur?.summary) lines.push(`  Where it stands: ${cur.summary.replace(/\s*\n\s*/g, " / ").slice(0, 500)}`);
   const others = s.topics.filter((t) => t.id !== s.currentTopicId && t.status !== "closed");
   if (others.length) lines.push(`- Paused topics: ${others.map((t) => `${t.title} [${t.id}]`).join(", ")}`);
   const closed = s.topics.filter((t) => t.status === "closed").length;
@@ -372,3 +374,44 @@ export const THREAD_UPDATE_PARAMETERS = {
     note: { type: "string", description: "A short note worth keeping." },
   },
 } as const;
+
+// ── Post-turn review (docs/autonomy.md §8) ─────────────────────────────────
+
+/**
+ * The prompt of the cheap review run after a chat turn in which the model did not call
+ * thread_update: it fills in a missed topic switch, the topic's summary and settled facts.
+ */
+export function buildThreadReviewPrompt(state: ThreadState, userText: string, assistantText: string): { systemPrompt: string; prompt: string } {
+  const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
+  const topics = state.topics.filter((t) => t.status !== "closed").map((t) => `- ${t.title} [${t.id}]${t.id === state.currentTopicId ? " (current)" : ""}${t.summary ? `: ${cut(t.summary.replace(/\s+/g, " "), 200)}` : ""}`).join("\n") || "(none)";
+  const facts = state.facts.slice(-15).map((f) => `- ${f.key}: ${f.value}`).join("\n") || "(none)";
+  return {
+    systemPrompt: "You keep a conversation's thread state current: the topic it is on, where that topic stands, and settled facts. You read the latest exchange and answer with JSON only. Do NOT answer the user.",
+    prompt: `<thread-state>\nGoal: ${state.goal?.text ?? "(none)"}\nTopics:\n${topics}\nFacts:\n${facts}\n</thread-state>\n\n<latest-exchange>\nUSER: ${cut(userText, 4000)}\n\nASSISTANT: ${cut(assistantText, 4000)}\n</latest-exchange>\n\n`
+      + "Answer with one JSON object and nothing else, with only the fields that changed:\n"
+      + "{\"topic\": \"title of the topic now, or the [id] of a known one\", \"topic_summary\": \"where this topic stands in 1-3 short lines\", \"facts\": {\"key\": \"value\"}, \"goal\": \"the overall goal, only when there is none yet\"}\n"
+      + "Rules: set \"topic\" only when the person moved to a different subject (small talk is not a topic). Facts are settled things (names, prices, dates, decisions), not guesses. Same language as the conversation. Nothing changed: {}.",
+  };
+}
+
+/** The review's answer as thread_update arguments (only the fields it may set); undefined when empty or not JSON. */
+export function parseThreadReview(text: string): ThreadUpdateArgs | undefined {
+  const m = /\{[\s\S]*\}/.exec(text);
+  if (!m) return undefined;
+  let raw: Record<string, unknown>;
+  try { raw = JSON.parse(m[0]); } catch { return undefined; }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const str = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
+  const out: ThreadUpdateArgs = {};
+  const topic = str(raw.topic, 120); if (topic) out.topic = topic;
+  const summary = str(raw.topic_summary, 1000); if (summary) out.topic_summary = summary;
+  const goal = str(raw.goal, 300); if (goal) out.goal = goal;
+  if (raw.facts && typeof raw.facts === "object" && !Array.isArray(raw.facts)) {
+    const facts = Object.fromEntries(Object.entries(raw.facts as Record<string, unknown>)
+      .filter(([k, v]) => k.trim() && typeof v === "string" && v.trim()).slice(0, 10)
+      .map(([k, v]) => [k.trim().slice(0, 60), (v as string).trim().slice(0, 300)]));
+    if (Object.keys(facts).length) out.facts = facts;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+

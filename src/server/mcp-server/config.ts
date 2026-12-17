@@ -128,7 +128,7 @@ function publicSettings(s: Settings): Record<string, unknown> {
 export const GENERAL_KEYS = [
   "maxRetries", "logLevel", "maxConcurrency", "taskTimeout", "staleThreshold", "maxFixAttempts", "maxQuestionRounds", "maxResolutionAttempts",
   "maxAssessmentRetries", "defaultQualityThreshold", "autoCorrectExpectations", "enableScheduler", "enableVolatileTeams", "volatileCleanup",
-  "logRetentionDays", "emailAllowedDomains", "voiceReplies", "defaultRetryPolicy",
+  "logRetentionDays", "emailAllowedDomains", "voiceReplies", "defaultRetryPolicy", "threadReview",
 ] as const;
 
 const count = (max: number) => z.number().int().min(0).max(max);
@@ -150,6 +150,7 @@ const generalInput = z.object({
   logRetentionDays: z.number().int().min(0).max(3650).nullable().optional().describe("Days of event logs kept (0: forever)"),
   emailAllowedDomains: z.array(z.string().min(1).max(253)).nullable().optional().describe("Domains agents may email (e.g. ['example.com'])"),
   voiceReplies: z.enum(["off", "voice", "always"]).nullable().optional().describe("Polpo's own voice replies in chats"),
+  threadReview: z.boolean().nullable().optional().describe("After a chat turn that did not update the thread state, a cheap model fills in the topic, its summary and settled facts (default true)"),
   defaultRetryPolicy: z.object({
     escalateAfter: count(20).optional(), fallbackAgent: z.string().min(1).optional(), escalateModel: z.string().min(3).optional(),
   }).strict().nullable().optional().describe("After escalateAfter failures, retry with fallbackAgent / escalateModel"),

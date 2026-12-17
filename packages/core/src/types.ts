@@ -1367,6 +1367,12 @@ export interface PolpoSettings {
   logRetentionDays?: number;
   /** How long conversations and task runs are compacted when they fill the model's window. */
   compaction?: import("./context-compactor.js").CompactionSettings;
+  /**
+   * After a chat turn in which the model did not update the thread state, a cheap model (the
+   * compaction summary model) fills in a missed topic switch, the topic's summary and settled facts
+   * (docs/autonomy.md §8). Default true.
+   */
+  threadReview?: boolean;
   /** Progressive tool discovery for agents and Polpo (tools_search / tools_load). */
   tools?: import("./progressive-tools.js").ToolsSettings;
   /** How much of their dependencies' results tasks receive in their prompt (characters per dependency, in total). */

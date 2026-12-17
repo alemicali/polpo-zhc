@@ -57,7 +57,7 @@ import type {
   NotificationChannelConfig,
 } from "../core/types.js";
 import { resolveModel, resolveModelSpec, buildStreamOpts, streamSimpleWithAuth, completeSimpleWithAuth, resolveSummaryModel } from "../llm/pi-client.js";
-import { createSessionCompaction } from "@polpo-ai/server";
+import { createSessionCompaction, threadTopicCompaction } from "@polpo-ai/server";
 import { isContextOverflowError } from "@polpo-ai/core";
 import {
   POLPO_TOOL_GROUPS,
@@ -1695,6 +1695,8 @@ export class ChannelGateway {
         completeLLM: completeSimpleWithAuth as any,
         summaryModel: (promptTokens) => resolveSummaryModel(m, compactionSettings.model, promptTokens),
         memory: { store: this.orchestrator.getMemoryStore() },
+        // per-topic compaction, as on the web chat (docs/autonomy.md §8)
+        ...(this.orchestrator.getThreadState ? threadTopicCompaction(this.orchestrator.getThreadState(), { kind: "session", id: sessionId }) : {}),
         onCompacted: (info) => this.orchestrator.emit("context:compacted", { scope: "chat", sessionId, ...info }),
       });
 
