@@ -280,6 +280,7 @@ export function ApprovalsPage() {
                 request={req}
                 onApprove={handleApprove}
                 onReject={handleReject}
+                onResolved={refetch}
                 highlighted={req.id === focusId}
               />
             ))}

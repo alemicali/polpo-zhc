@@ -29,6 +29,7 @@ import { JsonBlock } from "@/components/json-block";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { fileReadUrl } from "@/components/shared/file-preview-utils";
 import { ApprovalAttachments } from "./approval-attachments";
+import { ActionAnswers, ActionOrigin, ActionPreview } from "./action-approval";
 import { approvalAge, attachmentCountsLabel, choiceNote, firstThumbnail, isChoiceNote, withApiBase, type ApprovalUrgency } from "@/lib/approvals";
 import { cn } from "@/lib/utils";
 
@@ -94,6 +95,7 @@ function Header({ request, ctx, compact }: { request: ApprovalRequest; ctx?: App
         </span>
       </div>
       <h3 className={cn("font-semibold leading-snug text-foreground", compact ? "text-sm" : "text-body")}>{question}</h3>
+      {request.kind === "action" && <ActionOrigin request={request} />}
       {(ctx?.task || ctx?.mission || (ctx?.codes.length ?? 0) > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 text-micro text-muted-foreground">
           {ctx?.codes.map((c) => (
@@ -429,6 +431,8 @@ export function ApprovalCard({ request, onApprove, onReject, onResolved, highlig
   const resultText = ctx?.task?.resultText;
   const attachments = ctx?.attachments ?? [];
   const payment = cardPaymentPayload(request.payload);
+  // an agent's action (autonomy gate): its own preview and answers (once, always, edit, no)
+  const action = request.kind === "action";
 
   return (
     <Card
@@ -458,6 +462,7 @@ export function ApprovalCard({ request, onApprove, onReject, onResolved, highlig
         )}
 
         {payment && <CardPayment p={payment} />}
+        {action && <ActionPreview request={request} />}
 
         {open && isLoading && !ctx && (
           <div className="space-y-2" aria-busy="true">
@@ -469,7 +474,7 @@ export function ApprovalCard({ request, onApprove, onReject, onResolved, highlig
           <p className="text-xs text-muted-foreground">Could not load the details ({error.message}).</p>
         )}
 
-        {ctx && (
+        {ctx && !action && (
           <>
             {ctx.fromSnapshot && (
               <p className="text-micro text-muted-foreground">The task no longer exists: showing what it was when it asked.</p>
@@ -524,7 +529,8 @@ export function ApprovalCard({ request, onApprove, onReject, onResolved, highlig
           </Collapsible>
         )}
 
-        {pending && (
+        {pending && action && <ActionAnswers request={request} onResolved={onResolved} />}
+        {pending && !action && (
           <Actions
             ctx={ctx}
             selected={selected}

@@ -20,6 +20,9 @@ import type { AgentConfig, ApprovalOrigin, ApprovalPreview, ApprovalRequest, Tea
 const DIR = "autonomy";
 const LOG = "decisions.jsonl";
 const ALWAYS = "always.json";
+const CONSUMED = "consumed.json";
+/** An answer given in a chat is picked up by the agent's next call within this window. */
+export const CHAT_ANSWER_WINDOW_MS = 30 * 60_000;
 const LOG_MAX_BYTES = 8 * 1024 * 1024;
 /** How long a task run waits for a person by default before going on with "pending". */
 export const AUTONOMY_ASK_DEFAULT_WAIT_MS = 10 * 60_000;
@@ -36,6 +39,8 @@ export interface AutonomyServiceDeps {
     decision: { reason: string; source: string }; answers: Array<"once" | "always" | "edit" | "no">;
   }): Promise<ApprovalRequest | null>;
   getApproval(id: string): Promise<ApprovalRequest | undefined>;
+  /** Every request (to find the one a chat call already asked). */
+  listApprovals?(): Promise<ApprovalRequest[]>;
   onApprovalResolved(listener: (e: { requestId: string; status: string; resolvedBy?: string }) => void): void;
   emit?(event: "autonomy:decided", data: { agent?: string; tool: string; decision: string; reason: string; source: string; context: string; sessionId?: string; taskId?: string; approvalId?: string }): void;
   /** Poll interval while waiting (tests). */
@@ -84,9 +89,18 @@ export function previewArgs(args: Record<string, unknown> | undefined): Array<{ 
   return out;
 }
 
+/** Same arguments (key order does not matter). */
+export function sameArgs(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown): unknown => Array.isArray(v) ? v.map(norm)
+    : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, norm((v as Record<string, unknown>)[k])]))
+      : v;
+  return JSON.stringify(norm(a ?? {})) === JSON.stringify(norm(b ?? {}));
+}
+
 export class AutonomyService {
   private waiters = new Map<string, Set<(status: string, resolvedBy?: string) => void>>();
   private always: Record<string, AutonomyRule[]> | undefined;
+  private consumed: string[] | undefined;
 
   constructor(private deps: AutonomyServiceDeps) {
     deps.onApprovalResolved((e) => { void this.onResolved(e.requestId, e.status, e.resolvedBy); });
@@ -128,6 +142,45 @@ export class AutonomyService {
     this.always![agent] = next;
     this.saveAlways();
     return true;
+  }
+
+  // ── answers given in a chat ──
+
+  private consumedIds(): string[] {
+    if (!this.consumed) {
+      try { this.consumed = JSON.parse(readFileSync(join(this.dir(), CONSUMED), "utf8")); } catch { this.consumed = []; }
+      if (!Array.isArray(this.consumed)) this.consumed = [];
+    }
+    return this.consumed!;
+  }
+
+  /** The answer of a chat request was used (the call ran, or was refused): it is not used again. */
+  consume(approvalId: string): void {
+    const ids = this.consumedIds();
+    if (ids.includes(approvalId)) return;
+    ids.push(approvalId);
+    if (ids.length > 500) ids.splice(0, ids.length - 500);
+    try {
+      const file = join(this.dir(), CONSUMED);
+      writeFileSync(`${file}.tmp`, JSON.stringify(ids), { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
+    } catch { /* at worst the person is asked again */ }
+  }
+
+  /**
+   * The request a chat already made for this call (same session, tool and arguments): still waiting,
+   * or answered within CHAT_ANSWER_WINDOW_MS and not used yet. Newest first.
+   */
+  async findChatRequest(sessionId: string, tool: string, args: Record<string, unknown>): Promise<ApprovalRequest | undefined> {
+    if (!this.deps.listApprovals) return undefined;
+    const all = await this.deps.listApprovals().catch(() => [] as ApprovalRequest[]);
+    const used = new Set(this.consumedIds());
+    const now = Date.now();
+    return all
+      .filter((r) => r.gateId === AUTONOMY_APPROVAL_GATE && r.kind === "action" && r.origin?.sessionId === sessionId
+        && r.preview?.tool === tool && sameArgs(r.preview?.args, args) && !used.has(r.id)
+        && (r.status === "pending" || ((r.status === "approved" || r.status === "rejected") && now - Date.parse(r.resolvedAt ?? r.requestedAt) < CHAT_ANSWER_WINDOW_MS)))
+      .sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt))[0];
   }
 
   // ── the cascade ──

@@ -132,6 +132,18 @@ export class TelegramChannel implements NotificationChannel {
     const requestId = data?.requestId as string | undefined;
     if (!requestId) return undefined;
 
+    // an agent's action (docs/autonomy.md §4): once, always for this tool, or no
+    if (data?.kind === "action") {
+      return {
+        inline_keyboard: [
+          [
+            { text: "✅ Once", callback_data: `approve:${requestId}` },
+            { text: "♾️ Always", callback_data: `always:${requestId}` },
+            { text: "❌ No", callback_data: `reject:${requestId}` },
+          ],
+        ],
+      };
+    }
     return {
       inline_keyboard: [
         [
@@ -502,8 +514,8 @@ export class TelegramCallbackPoller {
     // Fallback: original approval-only logic
     if (!this.resolver) return;
 
-    if (action === "approve") {
-      const result = await this.resolver.approve(requestId, "telegram-user");
+    if (action === "approve" || action === "always") {
+      const result = action === "always" ? await this.resolver.approve(requestId, "telegram-user", "always") : await this.resolver.approve(requestId, "telegram-user");
       const msg = result.ok
         ? "✅ Approved successfully"
         : `❌ Error: ${result.error}`;
@@ -1269,7 +1281,8 @@ export interface ApprovalCallbackResult {
 }
 
 export interface ApprovalCallbackResolver {
-  approve(requestId: string, resolvedBy: string): Promise<ApprovalCallbackResult>;
+  /** `answer`: an agent's action (kind "action") — once, or always for this tool. */
+  approve(requestId: string, resolvedBy: string, answer?: "once" | "always"): Promise<ApprovalCallbackResult>;
   reject(requestId: string, feedback: string, resolvedBy: string): Promise<ApprovalCallbackResult>;
 }
 

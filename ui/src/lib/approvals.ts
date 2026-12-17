@@ -169,3 +169,26 @@ export function pendingApprovalIds(result: string | undefined, max = 3): string[
   }
   return ids;
 }
+
+// ── Origin (an agent's action: the chat or the task that asked) ──
+
+/** Where an action request was asked, as a dashboard link. */
+export function approvalOriginLink(request: { origin?: { sessionId?: string; taskId?: string; agent?: string; context?: string }; taskId?: string }):
+  { kind: "chat" | "task"; to: string; label: string } | undefined {
+  const o = request.origin;
+  if (o?.sessionId) return { kind: "chat", to: `/chat?session=${encodeURIComponent(o.sessionId)}`, label: o.agent ? `In the chat with ${o.agent}` : "In the chat" };
+  const taskId = o?.taskId ?? request.taskId;
+  if (taskId) return { kind: "task", to: `/tasks/${encodeURIComponent(taskId)}`, label: "In the task" };
+  return undefined;
+}
+
+/** A chat message that tells the agent how an approval was answered (`[approval:<id>] …`, server chat-resume.ts). */
+export function approvalNotice(content: string): { id: string; approved: boolean; text: string } | undefined {
+  const m = /^\[approval:([\w-]+)\]\s*(.*)$/s.exec(content.trim());
+  if (!m) return undefined;
+  const rest = m[2];
+  const approved = !/^Not approved/i.test(rest);
+  const tool = /(?:approved(?: \(and allowed from now on\)| with their changes)?|Not approved:) ([\w.:-]+)/.exec(rest)?.[1]?.replace(/[.:]+$/, "");
+  const how = /allowed from now on/.test(rest) ? "Approved, always" : /with their changes/.test(rest) ? "Approved with changes" : approved ? "Approved" : "Not approved";
+  return { id: m[1], approved, text: tool ? `${how} · ${tool}` : how };
+}

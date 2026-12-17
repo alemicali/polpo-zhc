@@ -1477,6 +1477,7 @@ export class Orchestrator extends TypedEmitter {
         teams: () => this.getTeams(),
         requestApproval: (opts) => this.requestHumanApproval(opts),
         getApproval: (id) => this.getApprovalRequest(id),
+        listApprovals: () => this.getAllApprovals(),
         onApprovalResolved: (listener) => {
           this.on("approval:resolved", (e) => listener({ requestId: e.requestId, status: e.status, ...(e.resolvedBy ? { resolvedBy: e.resolvedBy } : {}) }));
           this.on("approval:timeout", (e) => listener({ requestId: e.requestId, status: "timeout" }));
@@ -3836,8 +3837,8 @@ export class Orchestrator extends TypedEmitter {
   private createApprovalResolver(): ApprovalCallbackResolver | undefined {
     const approvalMgr = this.approvalMgr;
     return approvalMgr ? {
-      approve: async (requestId, resolvedBy) => {
-        const result = await approvalMgr.approve(requestId, resolvedBy);
+      approve: async (requestId, resolvedBy, answer) => {
+        const result = await approvalMgr.approve(requestId, resolvedBy, undefined, answer ? { answer } : undefined);
         return result ? { ok: true } : { ok: false, error: "Not found or already resolved" };
       },
       reject: async (requestId, feedback, resolvedBy) => {
@@ -4174,8 +4175,8 @@ export class Orchestrator extends TypedEmitter {
     let resolver: ApprovalCallbackResolver | undefined;
     if (approvalMgr) {
       resolver = {
-        approve: async (requestId, resolvedBy) => {
-          const result = await approvalMgr.approve(requestId, resolvedBy);
+        approve: async (requestId, resolvedBy, answer) => {
+          const result = await approvalMgr.approve(requestId, resolvedBy, undefined, answer ? { answer } : undefined);
           return result ? { ok: true } : { ok: false, error: "Not found or already resolved" };
         },
         reject: async (requestId, feedback, resolvedBy) => {

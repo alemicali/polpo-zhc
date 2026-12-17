@@ -1,0 +1,8 @@
+/* The approval card: on top of the cards' common look (agent-card/style.css); tokens only. */
+.item { display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border-bottom: var(--bw) solid var(--line); }
+.item:last-child { border-bottom: 0; }
+.mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--t-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.why { color: var(--fg3); font-size: var(--t-xs); }
+.edit { width: 100%; min-height: 120px; box-sizing: border-box; padding: 8px; border: var(--bw) solid var(--line2); border-radius: var(--r-sm); background: transparent; color: var(--fg); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--t-xs); }
+.note { width: 100%; box-sizing: border-box; min-height: 36px; padding: 0 10px; border: var(--bw) solid var(--line2); border-radius: var(--r-sm); background: transparent; color: var(--fg); font-size: var(--t-sm); }
+.link { color: var(--fg2); font-size: var(--t-xs); text-decoration: underline; cursor: pointer; background: none; border: 0; padding: 0; }

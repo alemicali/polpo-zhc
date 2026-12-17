@@ -189,6 +189,8 @@ export function pushExtras(event: string, sourceData: unknown, hints: PushHints 
     out.channelId = PUSH_CHANNELS.attention;
     out.data.kind = "approval";
     out.data.approvalId = str(d.requestId);
+    // an agent's action asked in a chat: the app can open that chat (its card is there)
+    if (str(d.sessionId)) { out.data.sessionId = str(d.sessionId); out.data.chat = `chat/${seg(str(d.sessionId)!)}`; }
     const choices = trimChoices(hints.choices);
     if (choices.length >= 2 && choices.length <= MAX_PUSH_CHOICES) {
       out.categoryId = PUSH_CATEGORIES.approvalChoice(choices.length as 2 | 3);
