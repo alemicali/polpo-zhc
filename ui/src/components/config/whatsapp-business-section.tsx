@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronRight, Copy, Inbox, Loader2, Plus, RefreshCw, ShieldCheck, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
-import { usePolpo, useWaBusinessStatus, useWaContacts, type NotificationChannelConfig, type WaBizSecretKind, type WaBusinessEvent, type WaBusinessEventPage, type WaBusinessMessage, type WaBusinessSettings } from "@polpo-ai/react";
+import { usePolpo, useWaBusinessStatus, useWaContacts, useWaPending, type NotificationChannelConfig, type WaBizSecretKind, type WaBusinessEvent, type WaBusinessEventPage, type WaBusinessMessage, type WaBusinessSettings } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -454,6 +454,19 @@ function EventsSheet({ channel, open, onOpenChange }: { channel: string; open: b
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** Templates (and Direct Sends) agents and Polpo queued, waiting for an operator's approval (live). */
+export function WaPendingApprovals({ channel }: { channel: string }) {
+  const { pending, isLoading, error, refetch } = useWaPending(channel);
+  if (isLoading && pending.length === 0) return <div className="flex items-center gap-2 text-caption text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…</div>;
+  if (error && pending.length === 0) return <p className="text-caption text-destructive">{error.message}</p>;
+  if (pending.length === 0) return <p className="text-caption text-muted-foreground" data-testid="wabiz-pending-empty">Nothing waiting: when an agent wants to send a template it shows here for your OK.</p>;
+  return (
+    <div className="space-y-1.5" data-testid="wabiz-pending">
+      {pending.map((m) => <PendingRow key={m.id} channel={channel} m={m} onDone={() => { void refetch(); }} />)}
+    </div>
   );
 }
 

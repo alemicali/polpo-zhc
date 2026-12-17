@@ -33,6 +33,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-whatsapp-page",
+    date: "2026-12-17",
+    kind: "new",
+    title: "WhatsApp ha la sua pagina",
+    summary: "Le conversazioni WhatsApp Business in un posto solo: leggi, rispondi, approvi, e tutto il numero in schede.",
+    body: [
+      "Nel menu c'è **WhatsApp**: una pagina per il tuo numero WhatsApp Business, invece di cercarlo dentro le impostazioni dei canali.",
+      "",
+      "- **Conversazioni**: chi ha scritto, dal più recente, con l'ultimo messaggio, chi l'ha scritto e quando. Filtri per chi **aspetta una risposta**, finestra aperta o chiusa, opt-out e bloccati, e la ricerca per nome, numero o username.",
+      "- Apri una chat e la leggi tutta, con quello che ha risposto l'agente; puoi **scrivere tu**: testo libero entro 24 ore dal loro ultimo messaggio, un template dopo. Accanto, i **dettagli** della persona (finestra, opt-in, marketing, chi risponde) e le azioni: blocca, passa alle persone, cancella.",
+      "- Le altre schede: **Approvazioni** (i template che gli agenti vogliono mandare), **Template**, **Profilo e numero**, **Avvio chat** (messaggi iniziali, QR code, flow), **Gruppi**, **Chiamate**, **Statistiche** e **Connessione** con Meta.",
+      "",
+      "In alto vedi il numero a colpo d'occhio: se riceve, chi risponde, quante conversazioni, quante aspettano e quanti template oggi.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri WhatsApp", to: "/whatsapp" },
+  },
+  {
     id: "2026-12-16-chat-voice-call",
     date: "2026-12-16",
     kind: "new",

@@ -4348,6 +4348,8 @@ export interface WaBusinessStatus {
   graphApiVersion: string;
   audience: "customers" | "operators";
   agent?: string;
+  /** The agent endpoint that answers instead of an agent. */
+  endpoint?: string;
   inbound: boolean;
   secrets: Record<WaBizSecretKind, boolean>;
   state: "receiving" | "configured" | "not-configured";
@@ -4453,6 +4455,24 @@ export interface WaBusinessContact {
   updatedAt: string;
   thread?: WaBusinessThread;
   appReplyAt?: string;
+  /** The conversation's latest message (the contacts list): preview, direction, status, when. */
+  lastMessage?: WaBusinessLastMessage;
+}
+
+/** A conversation's latest message, as the inbox shows it. */
+export interface WaBusinessLastMessage {
+  id: string;
+  direction: "in" | "out";
+  /** text, template, interactive, image… */
+  type: string;
+  /** The text (at most 160 characters), a caption or a template's name. */
+  preview?: string;
+  /** image, audio, voice, video, document, sticker. */
+  mediaKind?: string;
+  status: string;
+  /** Who sent it (an agent, "polpo", "operator"…). */
+  sentBy?: string;
+  at: string;
 }
 
 export type WaBizMediaKind = "image" | "audio" | "video" | "document" | "sticker";

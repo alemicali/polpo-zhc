@@ -17,6 +17,28 @@ One Meta app can serve several numbers: several channels of one instance, and se
 (see [One Meta app, several instances](#one-meta-app-several-instances)). The
 [support matrix](#support-matrix) lists every Cloud API capability and its status.
 
+## The WhatsApp page
+
+The dashboard's **WhatsApp** page (`/whatsapp`, in the sidebar) is where a number's messages are
+read and answered. On top, the number at a glance: its name, whether Meta delivers to Polpo, quality
+and messaging tier, who answers (the channel's agent or endpoint), how many conversations, open
+windows, people waiting for a reply, templates to approve and templates sent today. Then tabs:
+
+| Tab | What it holds |
+|---|---|
+| Conversations | Everyone who wrote, latest activity first, with their last message (who sent it, when), filters (waiting for a reply, open or closed window, opt-out / blocked / answered by another app) and search. A chat opens with its composer (free text inside the 24-hour window, templates or Direct Send outside it) and the person's details and actions (opt-in / opt-out, block, pass to people, erase). |
+| Approvals | Templates and Direct Sends queued by agents and Polpo, to approve or reject. |
+| Templates | Create, edit, delete, status and quality. |
+| Profile & number | Business profile and photo, username, the WhatsApp Business app on the same number, the shop, the phone number's quality, tier and registration. |
+| Chat start | Welcome prompts and commands, QR codes and links, WhatsApp Flows. |
+| Groups, Calls, Analytics | As in Meta's API. |
+| Connection | Secrets, the callback URL and Funnel command, webhook deliveries, account updates, blocked people. |
+
+Several numbers: a selector in the header. Deep links: `?channel=<name>&tab=<tab>&chat=<waId>`.
+The channel's settings (who answers, limits, policies) stay in **Settings → Channels**, whose sheet
+links to the page. The contacts list (`GET /:name/contacts`) gives each contact's `lastMessage`
+(`direction`, `type`, `preview`, `mediaKind`, `status`, `sentBy`, `at`).
+
 ## Configuration
 
 ```json

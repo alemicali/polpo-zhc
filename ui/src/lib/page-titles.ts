@@ -16,6 +16,7 @@ const titles: Record<string, string> = {
   "/notifications": "Notifications",
   "/approvals": "Approvals",
   "/triggers": "Triggers",
+  "/whatsapp": "WhatsApp",
   "/endpoints": "Endpoints",
   "/decisions": "Decisions",
   "/media": "Media",
