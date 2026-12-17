@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Skill files readable in chat** (2026-12-17). An agent in a chat could not read its skills' bundled files (`references/`, `scripts/`): the file tools only opened the workspace. The project's skills and playbooks (and the global skills the agent uses) are now readable, read-only.
+
+### Changed
+- **Skills work on every runtime** (2026-12-17). Polpo's engine and the agent harnesses (Claude Code, Codex, OpenCode) read SKILL.md with different rules: skills handed to a harness now get a portable name (lowercase, single hyphens, ≤ 64), a one-line description of at most 500 characters (Codex skips longer ones) written as valid YAML. Upload previews warn about non-portable descriptions, agents' own skills are refused until they fit, and the skill-creator guide explains the rules.
+
+### Fixed
 - **Skill files on remote computers** (2026-12-17). An agent working on a remote computer (chat or task) could not read its skills' bundled files (`references/`, `scripts/`): they were copied into the machine but outside the folders its file tools accept ("access denied by the sandbox"). The project's skills and playbooks folders are now among the computer's allowed paths (not for runs of an app's user).
 
 ### Added

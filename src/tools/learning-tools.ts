@@ -11,6 +11,7 @@ import type { AgentConfig, AgentLearningSettings } from "@polpo-ai/core";
 import { DEFAULT_LEARNING_EVERY, DEFAULT_LEARNING_IDLE_MINUTES, type LearningManager, type LearningSkillPort } from "../core/learning.js";
 import { isSafeSkillName } from "../llm/skills.js";
 import { SKILL_CREATOR_GUIDE } from "../llm/skill-creator-guide.js";
+import { PORTABLE_SKILL_DESCRIPTION_MAX, PORTABLE_SKILL_NAME } from "../llm/skill-portability.js";
 
 export interface LearningToolContext {
   agent: AgentConfig;
@@ -23,6 +24,14 @@ export interface LearningToolContext {
   /** The SKILL.md for this description and body (frontmatter included). */
   skillFile(name: string, description: string, content: string): string;
   updateLearning(settings: AgentLearningSettings): Promise<void>;
+}
+
+/** Codex skips a skill whose description is over 500 characters: refuse it here, where it can be rewritten. */
+function tooLongDescription(description: string): Result | undefined {
+  const n = description.replace(/\s+/g, " ").trim().length;
+  return n > PORTABLE_SKILL_DESCRIPTION_MAX
+    ? text(`Error: the description is ${n} characters; keep it under ${PORTABLE_SKILL_DESCRIPTION_MAX} (one line) so the skill works on every runtime`)
+    : undefined;
 }
 
 type Result = { content: { type: "text"; text: string }[]; details: Record<string, unknown> };
@@ -122,7 +131,9 @@ export function createLearningTools(ctx: LearningToolContext): AgentTool<any>[] 
         const p = params as { name: string; description: string; content: string };
         const refused = needGuide();
         if (refused) return refused;
-        if (!isSafeSkillName(p.name)) return text("Error: the name must be lowercase letters, digits and dashes");
+        if (!isSafeSkillName(p.name) || !PORTABLE_SKILL_NAME.test(p.name) || p.name.length > 64) return text("Error: the name must be lowercase letters and digits with single dashes, at most 64 (e.g. weekly-report)");
+        const tooLong = tooLongDescription(p.description);
+        if (tooLong) return tooLong;
         if (ctx.skills.read(p.name) !== undefined) return text(`Error: a skill "${p.name}" already exists; pick another name or update your own`);
         const written = await ctx.createOwnedSkill(p.name, p.description.replace(/\s+/g, " ").trim(), p.content);
         ctx.manager?.recordSkillChange(agent.name, "skill-created", p.name, "", written);
@@ -139,6 +150,8 @@ export function createLearningTools(ctx: LearningToolContext): AgentTool<any>[] 
         const refused = needGuide();
         if (refused) return refused;
         if (!ctx.ownedSkills().includes(p.name)) return text(`Error: "${p.name}" is not one of your own skills (list_my_skills)`);
+        const tooLong = tooLongDescription(p.description);
+        if (tooLong) return tooLong;
         const before = ctx.skills.read(p.name) ?? "";
         const after = ctx.skillFile(p.name, p.description.replace(/\s+/g, " ").trim(), p.content);
         if (after === before) return text("Nothing changed.");

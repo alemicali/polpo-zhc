@@ -9,7 +9,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
 import { streamSimpleWithAuth, completeSimpleWithAuth, resolveSummaryModel } from "../llm/pi-client.js";
 import { validateToolArguments } from "@earendil-works/pi-ai";
-import { buildSystemPrompt, buildUserContextPrompt, sandboxPromptNote } from "../adapters/engine.js";
+import { buildSystemPrompt, buildUserContextPrompt, globalSkillPoolReadable, sandboxPromptNote } from "../adapters/engine.js";
 import { NodeFileSystem } from "../adapters/node-filesystem.js";
 import type { Orchestrator } from "../core/orchestrator.js";
 import type { SSEBridge } from "./sse-bridge.js";
@@ -869,6 +869,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         ...(agentConfig.imageModel ? { imageModel: agentConfig.imageModel } : {}),
         allowedTools: agentConfig.allowedTools,
         allowedPaths: undefined,
+        // its skills' bundled files (references/, scripts/) and the playbooks, read-only: the chat
+        // workspace makes the same folders readable to commands
+        readablePaths: [joinPath(polpoDir, "skills"), joinPath(polpoDir, "playbooks"),
+          ...[globalSkillPoolReadable(o.getAgentWorkDir(), polpoDir, agentConfig)].filter((p): p is string => !!p)],
         browserSession: agentConfig.name,
         browserProfileDir,
         browserNetwork: await o.chatBrowserNetwork(agentConfig),

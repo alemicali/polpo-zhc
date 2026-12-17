@@ -35,6 +35,7 @@ import { RemoteWorkspace } from "../sandbox/remote.js";
 import { WorkspaceFileSystem } from "../sandbox/workspace-fs.js";
 import { loadAgentSkills, type LoadedSkill } from "../llm/skills.js";
 import { readSkillTextFiles } from "../llm/skill-bundle.js";
+import { portableSkillDescription, portableSkillName, yamlScalar } from "../llm/skill-portability.js";
 import { buildAgentToolset, buildPrompt, collectOutcome, createActivity } from "./engine.js";
 import { brokeredHarnessAuth, HarnessCredentialError, resolveHarnessAuth, scrubSecrets, type HarnessBrokering, type ResolvedHarnessAuth } from "../harness/credentials.js";
 import { captureCodexAuth, codexAuthSecrets, codexChatgptHome, hostHarnessHome, readMachineCodexAuth, seedCodexAuth } from "../harness/codex-chatgpt.js";
@@ -193,7 +194,6 @@ export interface OpenedMachine {
   ephemeral?: { provider: "daytona" | "e2b" };
 }
 
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "skill";
 
 /**
  * A loaded skill for an agent harness: its bundled text files travel with it (the harness writes
@@ -205,9 +205,11 @@ export function harnessSkill(s: LoadedSkill): HarnessSkill {
   const note = bundled.skipped.length
     ? `\n\n> Bundled files not available in this runtime (binary or too large): ${bundled.skipped.slice(0, 20).join(", ")}${bundled.skipped.length > 20 ? "…" : ""}.`
     : "";
+  // the strictest rules of the runtimes (skill-portability.ts): Codex skips a description over 500
+  // characters; the harness writes it as a plain YAML value
   return {
-    name: slug(s.name),
-    description: (s.description || s.name).slice(0, 1000),
+    name: portableSkillName(s.name),
+    description: yamlScalar(portableSkillDescription(s.description || s.name)),
     content: s.content + note,
     ...(bundled.files.length ? { files: bundled.files } : {}),
   };
