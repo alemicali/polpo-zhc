@@ -7,6 +7,7 @@ import type {
   ComputerImage, ComputerImageBuild, ComputerImageBump, ComputerImageDiff, ComputerImageList, ComputerImageSpecInput, ComputerImageTarget, ComputerImageTargetInfo,
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
+import type { ThreadKind, ThreadRef, ThreadEvent, ThreadUpdate, ThreadView } from "./types.js";
 import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, VoiceCallSession, TelegramChats, TelegramEvent, TelegramManageAction, TelegramSendRequest, TelegramSendResult } from "./types.js";
 import { PolpoApiError } from "./errors.js";
 import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
@@ -3749,6 +3750,23 @@ export class PolpoClient {
   /** Delete a conversation; with files: true also its attachments (unless another conversation uses them) and the images it made. */
   deleteSession(sessionId: string, opts: { files?: boolean } = {}): Promise<{ deleted: boolean; attachments?: number; media?: number }> {
     return this.del<{ deleted: boolean; attachments?: number; media?: number }>(`/chat/sessions/${sessionId}${opts.files ? "?files=1" : ""}`);
+  }
+
+  // ── Thread state ────────────────────────────────────────
+
+  /** Where a chat (kind "session") or a task stands: goal, topics, intents, pending approvals, facts. */
+  getThreadState(kind: ThreadKind, id: string): Promise<ThreadView> {
+    return this.get<ThreadView>(`/threads/${kind}/${encodeURIComponent(id)}`);
+  }
+
+  /** The thread's events, oldest first (after `after` seq when given). */
+  getThreadEvents(kind: ThreadKind, id: string, after?: number): Promise<{ thread: ThreadRef; events: ThreadEvent[] }> {
+    return this.get(`/threads/${kind}/${encodeURIComponent(id)}/events${after ? `?after=${after}` : ""}`);
+  }
+
+  /** Change the thread as the person: thread_update fields and/or raw events (topic.merge, topic.update…). */
+  updateThreadState(kind: ThreadKind, id: string, body: { update?: ThreadUpdate; events?: Array<{ type: string; payload?: Record<string, unknown> }> }): Promise<ThreadView & { events: ThreadEvent[] }> {
+    return this.post(`/threads/${kind}/${encodeURIComponent(id)}`, body);
   }
 
   // ── Branches ────────────────────────────────────────────

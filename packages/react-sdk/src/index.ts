@@ -64,6 +64,8 @@ export { useComputerImages, useComputerImage } from "./hooks/use-computer-images
 export type { UseComputerImagesReturn, UseComputerImageReturn } from "./hooks/use-computer-images.js";
 export { useDecide, useDecisions, useDecisionNodes } from "./hooks/use-decisions.js";
 export type { UseDecideReturn, UseDecisionsReturn } from "./hooks/use-decisions.js";
+export { useThreadState } from "./hooks/use-thread-state.js";
+export type { UseThreadStateReturn } from "./hooks/use-thread-state.js";
 export { useCostSummary, useCostBreakdown, useCostsByProvider, useExternalCosts, useCostBudget } from "./hooks/use-costs.js";
 export type { UseCostSummaryReturn, UseCostBreakdownReturn, UseCostsByProviderReturn, UseExternalCostsReturn, UseCostBudgetReturn } from "./hooks/use-costs.js";
 export { useExternalTasks, useExternalAgents } from "./hooks/use-external-work.js";

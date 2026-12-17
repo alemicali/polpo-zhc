@@ -42,6 +42,7 @@ import { type ContextCheckpointStore } from "../context-checkpoint.js";
 import { createSessionCompaction } from "../session-compactor.js";
 import type { TokenUsageRecord } from "@polpo-ai/core/token-usage";
 import { todayLine, type ConversationCheckTarget } from "@polpo-ai/core/conversation-checks";
+import { renderThreadHeader, threadUpdateToEvents, type NewThreadEvent, type ThreadRef, type ThreadState, type ThreadUpdateArgs } from "@polpo-ai/core/thread-state";
 import { checkToolCalls, type ToolArgumentsValidator } from "../tool-arguments.js";
 
 const DEFAULT_MAX_TURNS = 200;
@@ -538,6 +539,11 @@ export interface CompletionRouteDeps {
   cliChat?: (agentConfig: any, context?: { chain: string[] }) => CliChatRunner | undefined;
   /** What a messaging channel can do, for turns that come from one (internal x-polpo-chat-origin). */
   channelTurnPrompt?: (origin: ConversationCheckTarget) => string | undefined;
+  /** Conversations' thread state (docs/autonomy.md §8): read for the per-turn header, written by thread_update. */
+  threadState?: {
+    get(thread: ThreadRef): Promise<ThreadState>;
+    append(thread: ThreadRef, events: NewThreadEvent[], meta?: { agentName?: string }): Promise<{ state: ThreadState }>;
+  };
   getAgents: () => Promise<any[]>;
   /** The agent a chat uses: production's config, or a published version ("name@1.2.0" in `agent`). */
   /** opts.voice: a spoken turn (its agent's voiceCall engine, when no turn engine is given). */
@@ -1005,6 +1011,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
     // the agent to call set_session_title at the end of its reply.
     let isFirstTurn = false;
     let userMessageTs: string | undefined;
+    let userMessageId: string | undefined;
     if (sessionStore) {
       if (!sessionId) {
         const firstUserMsg = body.messages.find(m => m.role === "user");
@@ -1066,6 +1073,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
           if (index >= 0) piMessages[index].content = toPiContent(userMessage.modelContent);
         }
         c.header("x-user-message-id", userMessage.id);
+        userMessageId = userMessage.id;
         userMessageTs = userMessage.ts;
         deps.emit("message:added", { sessionId, messageId: userMessage.id, role: "user" });
       }
@@ -1102,6 +1110,32 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
     // A turn from a messaging channel: what that channel can do (e.g. emoji reactions on Telegram)
     const channelPrompt = origin ? deps.channelTurnPrompt?.(origin) : undefined;
     if (channelPrompt) fullSystemPrompt = `${fullSystemPrompt}\n\n${channelPrompt}`;
+
+    // Thread state: where this conversation stands (goal, topic, intents, waiting, facts). Added to
+    // the model's copy of the latest user message, not the system prompt, so the cached prefix of the
+    // conversation stays the same from turn to turn.
+    const threadRef: ThreadRef | undefined = sessionId ? { kind: "session", id: sessionId } : undefined;
+    const threadOffered = !!threadRef && !!deps.threadState && effectiveTools.some((t: any) => t?.name === "thread_update");
+    if (!threadOffered) effectiveTools = effectiveTools.filter((t: any) => t?.name !== "thread_update");
+    if (threadRef && deps.threadState) {
+      const rendered = renderThreadHeader(await deps.threadState.get(threadRef).catch(() => ({ topics: [], intents: [], pending: [], facts: [], notes: [], seq: 0 })));
+      // nothing recorded yet in a conversation that is going somewhere: a one-line reminder
+      const userTurns = piMessages.filter((m: any) => m.role === "user").length;
+      const header = rendered || (threadOffered && userTurns >= 3
+        ? "No thread state yet. When this conversation has a goal, a topic or settled facts, record them with thread_update."
+        : "");
+      if (header) {
+        let index = piMessages.length - 1;
+        while (index >= 0 && piMessages[index].role !== "user") index--;
+        if (index >= 0) {
+          const block = `<thread-state>\n${header}\n</thread-state>`;
+          const content = piMessages[index].content;
+          piMessages[index].content = typeof content === "string"
+            ? `${content}\n\n${block}`
+            : [...(Array.isArray(content) ? content : []), { type: "text", text: block }];
+        }
+      }
+    }
 
     // Expose session ID to the client so it can track which session is active
     if (sessionId) {
@@ -1493,6 +1527,20 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
         return { resultText: `Session title set to: "${title}".`, isErr: false, title };
       } catch (e: any) {
         return { resultText: `Error: ${e?.message ?? "rename failed"}`, isErr: true };
+      }
+    };
+
+    /** thread_update: applied here (the route knows the session), in both paths. */
+    const updateThreadFromTool = async (args: Record<string, unknown>): Promise<{ resultText: string; isErr: boolean }> => {
+      if (!threadRef || !deps.threadState) return { resultText: "Error: this conversation has no thread state.", isErr: true };
+      try {
+        const before = await deps.threadState.get(threadRef);
+        const events = threadUpdateToEvents(args as ThreadUpdateArgs, before, userMessageId);
+        if (!events.length) return { resultText: "Nothing to update: pass at least one field.", isErr: true };
+        const { state } = await deps.threadState.append(threadRef, events, { ...(body.agent ? { agentName: body.agent } : {}) });
+        return { resultText: `Thread state updated.\n${renderThreadHeader(state)}`, isErr: false };
+      } catch (e: any) {
+        return { resultText: `Error: ${e?.message ?? "update failed"}`, isErr: true };
       }
     };
 
@@ -1919,6 +1967,17 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
               // store directly, emits a `session_title` SSE chunk so the
               // sidebar refreshes in real time. Result text is fed back to
               // the model so it knows the rename succeeded.
+              if (call.name === "thread_update" && threadOffered && !invalidCalls.has(call.id)) {
+                const { resultText, isErr } = await updateThreadFromTool((call.arguments ?? {}) as Record<string, unknown>);
+                toolCallsAccum.push({ id: call.id, name: call.name, arguments: call.arguments, result: resultText, state: isErr ? "error" : "completed" });
+                if (!abortController.signal.aborted) {
+                  await emit(sseChunk(completionId, {}, null, {
+                    tool_call: { id: call.id, name: call.name, result: resultText, state: isErr ? "error" : "completed" },
+                  }));
+                }
+                messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: resultText }], isError: isErr, timestamp: Date.now() });
+                continue;
+              }
               if (call.name === "set_session_title" && !invalidCalls.has(call.id)) {
                 const { resultText, isErr, title } = await renameSessionFromTool((call.arguments ?? {}) as Record<string, unknown>);
                 if (title && sessionId) {
@@ -2432,6 +2491,12 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
             if (skipIds.has(call.id)) continue;
             ensureToolSegment(segmentsAccum, call.id);
             // set_session_title: the route renames the session (the executor does not know the tool)
+            if (call.name === "thread_update" && threadOffered && !invalidCalls.has(call.id)) {
+              const { resultText, isErr } = await updateThreadFromTool((call.arguments ?? {}) as Record<string, unknown>);
+              toolCallsAccum.push({ id: call.id, name: call.name, arguments: call.arguments, result: resultText, state: isErr ? "error" : "completed" });
+              messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: resultText }], isError: isErr, timestamp: Date.now() });
+              continue;
+            }
             if (call.name === "set_session_title" && !invalidCalls.has(call.id)) {
               const { resultText, isErr } = await renameSessionFromTool((call.arguments ?? {}) as Record<string, unknown>);
               toolCallsAccum.push({ id: call.id, name: call.name, arguments: call.arguments, result: resultText, state: isErr ? "error" : "completed" });

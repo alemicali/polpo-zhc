@@ -405,7 +405,9 @@ export function spawnCliEngine(agentConfig: AgentConfig, task: Task, cwd: string
       const wholeTask = () => ctx.continuation
         ? `${buildPrompt(task, true)}\n\n[Human direction]\n${ctx.continuation.message}`
         : buildPrompt(task, true);
-      const first = ctx.continuation && resume ? ctx.continuation.message : wholeTask();
+      const threadHeader = ctx.threadState ? await ctx.threadState.header().catch(() => "") : "";
+      const threadBlock = threadHeader ? `\n\n<thread-state>\n${threadHeader}\n</thread-state>` : "";
+      const first = (ctx.continuation && resume ? ctx.continuation.message : wholeTask()) + threadBlock;
       let lostRetried = false;
       if (ctx.continuation) await handle.onDirectionApplied?.(ctx.continuation.directionIds);
       let prompt: string | undefined = first;

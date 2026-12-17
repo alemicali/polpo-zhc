@@ -14,6 +14,7 @@ import type { ComputerTakeoverWireReply, ComputerTakeoverWireRequest } from "./c
 import type { VaultLoginWireReply, VaultLoginWireRequest } from "./vault-login-bridge.js";
 import type { DecideWireReply, DecideWireRequest } from "./decision-bridge.js";
 import type { MediaWireReply, MediaWireRequest } from "./media-bridge.js";
+import type { ThreadWireReply, ThreadWireRequest } from "./thread-bridge.js";
 import type { CardPaymentWireReply, CardPaymentWireRequest } from "./card-payment-bridge.js";
 import { createServer, createConnection, type Server } from "node:net";
 import { createHash } from "node:crypto";
@@ -82,14 +83,15 @@ export interface AgentNotifyWireRequest {
 
 export type AgentNotifyWireReply = { ok: true; id: string; channel: string; to?: string } | { ok: false; error: string };
 
-type WireRequest = AgentTalkWireRequest | AgentNotifyWireRequest | ComputerTakeoverWireRequest | VaultLoginWireRequest | DecideWireRequest | MediaWireRequest | CardPaymentWireRequest;
-type WireReply<R extends WireRequest> = R extends CardPaymentWireRequest ? CardPaymentWireReply
+type WireRequest = AgentTalkWireRequest | AgentNotifyWireRequest | ComputerTakeoverWireRequest | VaultLoginWireRequest | DecideWireRequest | MediaWireRequest | CardPaymentWireRequest | ThreadWireRequest;
+type WireReply<R extends WireRequest> = R extends ThreadWireRequest ? ThreadWireReply
+  : R extends CardPaymentWireRequest ? CardPaymentWireReply
   : R extends MediaWireRequest ? MediaWireReply
   : R extends AgentNotifyWireRequest ? AgentNotifyWireReply
   : R extends ComputerTakeoverWireRequest ? ComputerTakeoverWireReply
   : R extends VaultLoginWireRequest ? VaultLoginWireReply
   : R extends DecideWireRequest ? DecideWireReply : AgentTalkWireReply;
-type AnyWireReply = AgentTalkWireReply | AgentNotifyWireReply | ComputerTakeoverWireReply | VaultLoginWireReply | DecideWireReply | MediaWireReply | CardPaymentWireReply;
+type AnyWireReply = AgentTalkWireReply | AgentNotifyWireReply | ComputerTakeoverWireReply | VaultLoginWireReply | DecideWireReply | MediaWireReply | CardPaymentWireReply | ThreadWireReply;
 
 /** Server-side: orchestrator listens for runner completion notifications. */
 export function startNotificationServer(
@@ -111,6 +113,8 @@ export function startNotificationServer(
   onMedia?: (msg: MediaWireRequest) => Promise<MediaWireReply>,
   /** A task run's agent paying with a card (browser_autofill): approval and spending log. */
   onCardPayment?: (msg: CardPaymentWireRequest) => Promise<CardPaymentWireReply>,
+  /** A task run's thread state (thread_update, the per-turn header). */
+  onThread?: (msg: ThreadWireRequest) => Promise<ThreadWireReply>,
 ): Server {
   const socketPath = getSocketPath(polpoDir);
 
@@ -130,10 +134,14 @@ export function startNotificationServer(
       if (answered || newline < 0) return;
       let msg: { type?: string } | undefined;
       try { msg = JSON.parse(buffer.slice(0, newline)); } catch { return; }
-      if (msg?.type !== "agent_talk" && msg?.type !== "agent_notify" && msg?.type !== "computer_takeover" && msg?.type !== "vault_login" && msg?.type !== "decide" && msg?.type !== "media" && msg?.type !== "card_payment") return;
+      if (msg?.type !== "agent_talk" && msg?.type !== "agent_notify" && msg?.type !== "computer_takeover" && msg?.type !== "vault_login" && msg?.type !== "decide" && msg?.type !== "media" && msg?.type !== "card_payment" && msg?.type !== "thread") return;
       answered = true;
       const failed = (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) });
-      const reply: Promise<AnyWireReply> = msg.type === "card_payment"
+      const reply: Promise<AnyWireReply> = msg.type === "thread"
+        ? (onThread
+          ? onThread(msg as ThreadWireRequest).catch(failed)
+          : Promise.resolve({ ok: false as const, error: "thread state is not available from here" }))
+        : msg.type === "card_payment"
         ? (onCardPayment
           ? onCardPayment(msg as CardPaymentWireRequest).catch((err) => ({ ...failed(err), status: "error" as const }))
           : Promise.resolve({ ok: false as const, status: "error" as const, error: "card payments are not available from here" }))

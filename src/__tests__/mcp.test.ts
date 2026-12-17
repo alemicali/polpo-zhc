@@ -144,7 +144,7 @@ describe("Polpo MCP server", () => {
       "polpo_channel_peers", "polpo_channel_allowlist", "polpo_channel_pairing", "polpo_channel_access_set", "polpo_peer_presence", "polpo_peer_link", "polpo_slack_status", "polpo_whatsapp_login", "polpo_whatsapp_login_wait", "polpo_whatsapp_logout",
       "polpo_setup_wait",
       "polpo_rooms_list", "polpo_room_create", "polpo_room_update", "polpo_room_delete", "polpo_room_messages", "polpo_room_post", "polpo_room_wait",
-      "polpo_chat_sessions_list", "polpo_chat_messages", "polpo_chat_session_update", "polpo_chat_session_delete",
+      "polpo_chat_sessions_list", "polpo_chat_messages", "polpo_thread_get", "polpo_thread_update", "polpo_chat_session_update", "polpo_chat_session_delete",
       "polpo_memory_get", "polpo_memory_update",
       "polpo_skills_list", "polpo_skill_get", "polpo_skill_guide", "polpo_skill_create", "polpo_skill_update", "polpo_skill_install", "polpo_skill_delete", "polpo_skill_assign",
       "polpo_skill_upload_prepare", "polpo_skill_upload_finalize", "polpo_skill_files", "polpo_skill_file_read",

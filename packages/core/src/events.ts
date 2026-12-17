@@ -162,6 +162,8 @@ export interface PolpoEventMap {
   "chat:turn-started": { sessionId: string; turnId: string; reason: "queue" | "steer" | "fork" | "send-now"; userMessageId?: string };
   /** A session's prompt queue changed (items or auto-send). */
   "chat:queue-updated": { sessionId: string };
+  /** A conversation's thread state changed (goal, topics, intents, pending approvals, facts): docs/autonomy.md §8. */
+  "thread:updated": { kind: "session" | "task"; id: string; seq: number; types: string[]; source: string; agentName?: string };
   /** Two agents talking during a chat: an exchange started ("working"), was answered or failed. */
   "agent:message": {
     id: string; from: string; to: string; kind: "question" | "handoff"; message: string;

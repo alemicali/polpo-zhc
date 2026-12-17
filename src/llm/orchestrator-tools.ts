@@ -8,6 +8,7 @@
  * /v1/chat/completions endpoint.
  */
 
+import { THREAD_UPDATE_DESCRIPTION, THREAD_UPDATE_PARAMETERS } from "@polpo-ai/core/thread-state";
 import { SKILL_CREATOR_GUIDE_FOR_POOLS } from "./skill-creator-guide.js";
 import { Type } from "typebox";
 import { nanoid } from "nanoid";
@@ -2718,6 +2719,14 @@ export const setSessionTitleTool: Tool = {
   }),
 };
 
+/** Server-side tool that keeps the conversation's thread state (goal, topics, facts): applied by
+ *  the intercept in completions.ts, like set_session_title (docs/autonomy.md §8). */
+export const threadUpdateTool: Tool = {
+  name: "thread_update",
+  description: THREAD_UPDATE_DESCRIPTION,
+  parameters: Type.Unsafe<Record<string, unknown>>(THREAD_UPDATE_PARAMETERS as any),
+};
+
 /**
  * Side-effect tools that ship a real-world message (WhatsApp / email)
  * the moment they execute. In CHAT mode we gate them behind an
@@ -2838,8 +2847,8 @@ export const ALL_ORCHESTRATOR_TOOLS: Tool[] = [
   askUserTool, renderWidgetTool,
   // Client-side (4)
   openFileTool, navigateToTool, openTabTool, setDesignTool,
-  // Session meta (1)
-  setSessionTitleTool,
+  // Session meta (2)
+  setSessionTitleTool, threadUpdateTool,
   // Browser (7) — wired to agent-browser CLI, session="orchestrator",
   // viewable live in the Agent Live tab.
   ...ALL_ORCHESTRATOR_BROWSER_TOOLS,
@@ -3023,6 +3032,7 @@ const TOOL_LABELS: Record<string, string> = {
   open_tab: "Open Tab",
   set_design: "Set Design",
   set_session_title: "Set Session Title",
+  thread_update: "Update Thread State",
   render_widget: "Render Widget",
   // Ink Hub
   ink_search: "Search Ink Hub",
