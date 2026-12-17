@@ -279,26 +279,14 @@ export function ToolInvocation({
   className,
   ...props
 }: ToolInvocationProps) {
-  // Live input streaming in: open so it can be watched; closed again once the call is done.
-  const shouldOpenForStreamingInput = tool.state === "preparing" && !!tool.argumentsText;
-  const [open, setOpen] = useState(defaultOpen ?? shouldOpenForStreamingInput);
+  // Closed unless the person opens it: a call never opens or closes by itself (running,
+  // streaming its input or finishing), so the chat does not jump while the agent works.
+  const [open, setOpen] = useState(defaultOpen ?? false);
   const [movingToBackground, setMovingToBackground] = useState(false);
   const browserCtx = useToolBrowserContext(tool.id);
   const filePath = extractFilePath(tool);
   const vaultEnv = tool.name === "bash" ? envFromVaultRefs(tool.arguments) : [];
   const { previewState, openPreview, closePreview } = useFilePreview();
-
-  // Adjusted during render when the inputs change (not on mount, so defaultOpen holds);
-  // manual toggles in between are kept until the next change.
-  const [prevAuto, setPrevAuto] = useState({ shouldOpenForStreamingInput, state: tool.state });
-  if (prevAuto.shouldOpenForStreamingInput !== shouldOpenForStreamingInput || prevAuto.state !== tool.state) {
-    setPrevAuto({ shouldOpenForStreamingInput, state: tool.state });
-    if (shouldOpenForStreamingInput) {
-      setOpen(true);
-    } else if (tool.state === "completed" || tool.state === "interrupted") {
-      setOpen(false);
-    }
-  }
 
   const handleFileClick = () => {
     if (!filePath) return;
@@ -461,7 +449,7 @@ export function ToolInvocation({
   );
 }
 
-// ── Grouped tool calls (2+): "Used 4 tools ›", one light box with a line each ──
+// ── Grouped tool calls (2+): "Used 4 tools ›", closed; opened, one light box with a line each ──
 
 export interface ToolCallGroupProps extends HTMLAttributes<HTMLDivElement> {
   tools: ToolCallInfo[];
@@ -483,23 +471,8 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
   const errorCount = listTools.filter((t) => t.state === "error").length;
   const isCalling = active.length > 0;
   const hasError = errorCount > 0;
-  const shouldOpenForStreamingInput = listTools.some((t) => t.state === "preparing" && !!t.argumentsText);
-  const [open, setOpen] = useState(shouldOpenForStreamingInput);
-
-  // Auto-open on streaming input, auto-close when calls finish. Adjusted during render
-  // when the inputs change (no effect round-trip); manual toggles in between are kept.
-  const [prevAutoOpen, setPrevAutoOpen] = useState({ isCalling, shouldOpenForStreamingInput });
-  if (
-    prevAutoOpen.isCalling !== isCalling ||
-    prevAutoOpen.shouldOpenForStreamingInput !== shouldOpenForStreamingInput
-  ) {
-    setPrevAutoOpen({ isCalling, shouldOpenForStreamingInput });
-    if (shouldOpenForStreamingInput) {
-      setOpen(true);
-    } else if (!isCalling) {
-      setOpen(false);
-    }
-  }
+  // "Using 3 tools" / "Used 3 tools": closed until the person opens it, never by itself.
+  const [open, setOpen] = useState(false);
 
   const browserContexts = useContext(ToolBrowserContext);
   const { previewState, openPreview, closePreview } = useFilePreview();

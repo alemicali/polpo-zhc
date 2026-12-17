@@ -33,6 +33,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-chat-tools-quiet",
+    date: "2026-12-17",
+    kind: "improved",
+    title: "Chat più calma mentre l'agente lavora",
+    summary: "Gli strumenti restano chiusi in una riga «Using 3 tools» finché non li apri tu, e una riga sola ti dice che sta lavorando.",
+    body: [
+      "- Mentre l'agente lavora vedi una sola riga, **«Using 3 tools · cosa sta facendo»**, che a fine lavoro diventa **«Used 3 tools»**.",
+      "- Niente più strumenti che si aprono e si chiudono da soli: **li apri tu** con un clic per vedere i singoli passaggi, e restano aperti finché non li chiudi.",
+      "- Al posto di «Agent is working» c'è una riga leggera con una stellina che gira, **«Working…»** e i secondi trascorsi.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-17-autonomy-levels",
     date: "2026-12-17",
     kind: "new",
