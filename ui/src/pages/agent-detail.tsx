@@ -28,6 +28,7 @@ import {
   FlaskRound,
   PieChart,
   Route,
+  MessageSquare,
 } from "lucide-react";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentEngineLabel } from "@/components/shared/agent-engine-label";
@@ -58,6 +59,7 @@ import { AgentComputerTab } from "@/components/agents/agent-computer-tab";
 import { AgentSandboxTab } from "@/components/agents/agent-sandbox-tab";
 import { AgentLearningTab } from "@/components/agents/agent-learning-tab";
 import { AgentDriveTab } from "@/components/agents/agent-drive-tab";
+import { AgentChatsTab, AgentChatsCount } from "@/components/agents/agent-chats-tab";
 import { AgentTasksTab } from "@/components/agents/agent-tasks-tab";
 import { AgentMemoryTab } from "@/components/agents/agent-memory-tab";
 import { AgentVersionsTab, AgentVersionBadges } from "@/components/agents/agent-versions-tab";
@@ -270,6 +272,11 @@ function AgentDetailContent() {
             <FlaskRound className="h-3.5 w-3.5 mr-1" />
             Suites
           </TabsTrigger>
+          <TabsTrigger value="chats">
+            <MessageSquare className="h-3.5 w-3.5 mr-1" />
+            Chats
+            <AgentChatsCount agent={agent.name} />
+          </TabsTrigger>
           <TabsTrigger value="tasks">
             Tasks
             {taskStats.total > 0 && (
@@ -335,6 +342,10 @@ function AgentDetailContent() {
         </TabsContent>
         <TabsContent value="suites" className="mt-2 min-w-0 flex-none">
           <AgentSuitesTab />
+        </TabsContent>
+
+        <TabsContent value="chats" className="mt-2 min-w-0 flex-none">
+          <AgentChatsTab />
         </TabsContent>
 
         <TabsContent value="tasks" className="mt-2 min-w-0 flex-none">
