@@ -1,4 +1,5 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { SKILL_CREATOR_GUIDE_FOR_POOLS, SKILL_CREATOR_SOURCE } from "../../llm/skill-creator-guide.js";
 import {
   discoverSkills,
   installSkills,
@@ -66,6 +67,22 @@ export function skillRoutes(getDeps: () => {
   registerSkillBundleRoutes(app, getDeps);
   // Versions: every change recorded; list, browse, diff, restore, download (both pools)
   registerSkillVersionRoutes(app, getDeps);
+
+  // GET /skills/guide — how to write a skill (the skill-creator guide every agent follows)
+  const skillGuideRoute = createRoute({
+    method: "get",
+    path: "/guide",
+    tags: ["Skills"],
+    summary: "Skill creator guide",
+    description: "How to write a skill properly: Anthropic's official skill-creator, adapted for Polpo. Agents read it (skill_creator_guide) before creating or rewriting their own skills.",
+    responses: {
+      200: {
+        content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.object({ guide: z.string(), source: z.string() }) }) } },
+        description: "The guide (markdown) and its source",
+      },
+    },
+  });
+  app.openapi(skillGuideRoute, (c) => c.json({ ok: true, data: { guide: SKILL_CREATOR_GUIDE_FOR_POOLS, source: SKILL_CREATOR_SOURCE } }, 200));
 
   // GET /skills — list skills with agent assignments
   const listSkillsRoute = createRoute({

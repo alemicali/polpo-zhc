@@ -199,19 +199,30 @@ describe("learning tools", () => {
     return { names: list.map((t) => t.name), run, updates };
   }
 
-  it("set_learning is always there and tells the current setting; skill tools only while learning with skills", async () => {
+  it("set_learning is always there and tells the current setting; skill tools unless learning with skills is off", async () => {
     const off = tools({ name: "quiet" });
-    expect(off.names).toEqual(["set_learning"]);
+    expect(off.names).toEqual(["set_learning", "skill_creator_guide", "list_my_skills", "create_my_skill", "update_my_skill"]);
     expect(describeLearning(undefined)).toContain("OFF");
     expect(await off.run("set_learning", { enabled: true, every_messages: 2 })).toContain("every 5 new messages");
     expect(off.updates[0]).toEqual({ enabled: true, everyMessages: 5 });
     expect(tools({ name: "ops", learning: { enabled: true, skills: false } }).names).toEqual(["set_learning"]);
-    expect(tools(agents[0]!).names).toEqual(["set_learning", "list_my_skills", "create_my_skill", "update_my_skill"]);
+    expect(tools(agents[0]!).names).toEqual(["set_learning", "skill_creator_guide", "list_my_skills", "create_my_skill", "update_my_skill"]);
+  });
+
+  it("create and update refuse until the skill-creator guide was read; the guide is Anthropic's, adapted", async () => {
+    const { run } = tools({ name: "quiet" });
+    expect(await run("create_my_skill", { name: "x", description: "d", content: "c" })).toMatch(/read skill_creator_guide first/);
+    expect(skills.files.has("x")).toBe(false);
+    const guide = await run("skill_creator_guide", {});
+    expect(guide).toContain("# Skill creator (Polpo)");
+    expect(guide).toContain("Anthropic's skill-creator");
+    expect(await run("create_my_skill", { name: "x", description: "d", content: "c" })).toBe('Skill "x" created and added to your skills.');
   });
 
   it("a skill created during a review is recorded and can be reverted; others' skills cannot be updated", async () => {
     skills.write("shared", "---\nname: shared\n---\nteam procedure");
     const { run } = tools(agents[0]!);
+    await run("skill_creator_guide", {});
     runner.mockImplementation(async () => {
       await run("create_my_skill", { name: "weekly-report", description: "How to write the weekly report", content: "1. Collect\n2. Send" });
       return { text: "created weekly-report" };

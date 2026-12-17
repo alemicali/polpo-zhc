@@ -8,6 +8,7 @@
  * /v1/chat/completions endpoint.
  */
 
+import { SKILL_CREATOR_GUIDE_FOR_POOLS } from "./skill-creator-guide.js";
 import { Type } from "typebox";
 import { nanoid } from "nanoid";
 import type { Tool } from "@earendil-works/pi-ai";
@@ -6205,7 +6206,7 @@ function execGetSkill(polpo: Orchestrator, args: Record<string, unknown>): strin
   // If asking for the built-in skill-creator, return it directly and mark as read
   if (name === "skill-creator") {
     _skillCreatorRead = true;
-    return `Skill: skill-creator\nDescription: Guidelines for creating high-quality Polpo skills\nSource: built-in\n\n--- Content ---\n\n${BUILTIN_SKILL_CREATOR_CONTENT}`;
+    return `Skill: skill-creator\nDescription: How to write a skill properly (Anthropic's official skill-creator, adapted for Polpo)\nSource: built-in\n\n--- Content ---\n\n${BUILTIN_SKILL_CREATOR_CONTENT}`;
   }
 
   const skill = getSkillByName(cwd, polpoDir, name, pool);
@@ -6278,166 +6279,11 @@ function emitSkillChanged(
 // ═══════════════════════════════════════════════════════════════════════
 
 /**
- * The built-in skill-creator guidelines. The orchestrator MUST read these
- * (via get_skill or automatically) before creating any skill.
+ * The built-in skill-creator guidelines (Anthropic's official skill-creator, adapted for Polpo: see
+ * skill-creator-guide.ts). The orchestrator MUST read these (via get_skill or automatically) before
+ * creating any skill.
  */
-export const BUILTIN_SKILL_CREATOR_CONTENT = `# Skill Creator Guidelines
-
-You are creating a Polpo skill — a reusable knowledge package that enhances an agent's (or the orchestrator's) capabilities for specific domains.
-
-## Skill Structure
-
-Every skill is a directory containing a single \`SKILL.md\` file:
-
-\`\`\`
-skill-name/
-  SKILL.md
-\`\`\`
-
-The \`SKILL.md\` has two parts: YAML frontmatter and markdown body.
-
-### YAML Frontmatter (required)
-
-\`\`\`yaml
----
-name: skill-name
-description: One-line description of what this skill does (max 120 chars)
-allowed-tools:
-  - tool_name_1
-  - tool_name_2
----
-\`\`\`
-
-- **name**: kebab-case, lowercase, descriptive (e.g. \`api-testing\`, \`react-patterns\`, \`code-review\`)
-- **description**: What the skill teaches the agent to do — be specific, not vague
-- **allowed-tools**: Optional list of tool names this skill may need. Purely informational for filtering.
-
-### CRITICAL — \`allowed-tools\` MUST be a YAML block list
-
-The single biggest source of broken skills. \`allowed-tools\` is an ARRAY, not a string.
-
-\`\`\`yaml
-# ✅ CORRECT — YAML block list, each item on its own line with "  - "
-allowed-tools:
-  - read
-  - write
-  - bash
-
-# ✅ ALSO OK — YAML flow list (inline array form)
-allowed-tools: [read, write, bash]
-
-# ❌ WRONG — comma-separated string. YAML parses this as ONE string,
-# downstream consumers call .join() on it and crash.
-allowed-tools: read, write, bash
-\`\`\`
-
-When you use the \`create_orchestrator_skill\` / \`create_agent_skill\` tools, pass \`allowedTools\` as a JSON array (e.g. \`["read","write","bash"]\`) — the tool generates the correct YAML block list automatically. NEVER hand-write SKILL.md via the \`write\` tool unless you're certain the YAML is valid; prefer the dedicated tools.
-
-### Markdown Body (the actual skill content)
-
-This is the core — it's injected directly into the agent's system prompt. Write it as if you're giving expert instructions to a capable developer.
-
-## Quality Standards
-
-### DO:
-- Start with a clear purpose statement: what this skill is for and when to use it
-- Organize with clear \`##\` sections and \`###\` subsections
-- Include concrete examples with code blocks
-- Provide decision trees: "If X, do Y. If Z, do W."
-- List anti-patterns and common mistakes to avoid
-- Keep instructions actionable — every section should tell the agent what to DO
-- Use bullet points for rules, numbered lists for sequential steps
-- Include file path patterns where relevant (e.g. "Look for config in \`src/config/\`")
-
-### DON'T:
-- Write vague/generic advice ("write clean code") — be specific
-- Include information the agent already knows (basic language syntax, etc.)
-- Make the skill too broad — focus on one domain/task
-- Write walls of text without structure
-- Include credentials, secrets, or environment-specific paths
-- Exceed ~3000 words — keep it focused and scannable
-
-## Recommended Sections
-
-1. **Overview** — What this skill does, when to apply it
-2. **Key Concepts** — Domain-specific knowledge the agent needs
-3. **Workflow** — Step-by-step process for the main task
-4. **Patterns & Examples** — Code examples, templates, common patterns
-5. **Anti-patterns** — What NOT to do, common mistakes
-6. **Checklist** — Quick verification list before considering the task done
-
-## Example Skill
-
-\`\`\`markdown
----
-name: api-testing
-description: Write comprehensive API endpoint tests with proper mocking, edge cases, and assertions
-allowed-tools:
-  - read
-  - write
-  - bash
----
-
-# API Testing
-
-This skill guides you in writing thorough API endpoint tests.
-
-## When to Use
-- Creating new API endpoints
-- Adding test coverage to existing endpoints
-- Reviewing API test quality
-
-## Workflow
-1. Read the endpoint implementation to understand inputs/outputs
-2. Identify all code paths (success, validation errors, auth failures, edge cases)
-3. Write test file following the patterns below
-4. Run tests to verify
-
-## Patterns
-
-### Basic endpoint test
-\\\`\\\`\\\`typescript
-describe("POST /api/items", () => {
-  it("creates item with valid data", async () => {
-    const res = await request(app)
-      .post("/api/items")
-      .send({ name: "Test", value: 42 });
-    expect(res.status).toBe(201);
-    expect(res.body.name).toBe("Test");
-  });
-
-  it("rejects invalid payload", async () => {
-    const res = await request(app)
-      .post("/api/items")
-      .send({});
-    expect(res.status).toBe(400);
-  });
-});
-\\\`\\\`\\\`
-
-## Anti-patterns
-- Testing only the happy path — always test error cases
-- Hardcoding IDs or timestamps in assertions
-- Not cleaning up test data between runs
-
-## Checklist
-- [ ] All HTTP methods tested
-- [ ] Validation errors covered
-- [ ] Auth/permission checks tested
-- [ ] Edge cases (empty input, large payload, special chars)
-- [ ] Response shape assertions (not just status codes)
-\`\`\`
-
-## Creating the Skill
-
-Use \`create_orchestrator_skill\` or \`create_agent_skill\` with:
-- **name**: The kebab-case directory name
-- **description**: The frontmatter description
-- **content**: The markdown body (everything AFTER the frontmatter)
-- **allowedTools**: Optional array of tool names
-
-The tool handles writing the SKILL.md file with proper frontmatter automatically.
-`;
+export const BUILTIN_SKILL_CREATOR_CONTENT = SKILL_CREATOR_GUIDE_FOR_POOLS;
 
 /**
  * Session-level flag: set to true after the orchestrator reads the skill-creator

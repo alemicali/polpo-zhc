@@ -102,6 +102,8 @@ export type { UseTaskDirectionsReturn } from "./hooks/use-task-directions.js";
 export { useSkills } from "./hooks/use-skills.js";
 export { useOrchestratorSkills } from "./hooks/use-orchestrator-skills.js";
 export { useSkillFiles } from "./hooks/use-skill-files.js";
+export { useSkillGuide } from "./hooks/use-skill-guide.js";
+export type { UseSkillGuideReturn } from "./hooks/use-skill-guide.js";
 export type { UseSkillFilesReturn } from "./hooks/use-skill-files.js";
 export { useSkillVersions } from "./hooks/use-skill-versions.js";
 export type { UseSkillVersionsReturn } from "./hooks/use-skill-versions.js";

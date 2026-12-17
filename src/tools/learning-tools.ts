@@ -1,12 +1,16 @@
 /**
- * Learning tools for an agent chat: set_learning (always), and, while learning with skills is on or
- * with a drive, list_my_skills / create_my_skill / update_my_skill (only skills the agent created itself).
+ * Learning tools for an agent chat: set_learning (always), and — unless learning with skills is turned
+ * off for the agent — skill_creator_guide / list_my_skills / create_my_skill / update_my_skill (only
+ * skills the agent created itself). The agent writes a skill when someone explicitly asks it to learn
+ * something, in a learning review, or with a drive; always following the skill-creator guide (Anthropic's,
+ * adapted for Polpo): create and update refuse until the guide was read in this turn.
  */
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { AgentConfig, AgentLearningSettings } from "@polpo-ai/core";
 import { DEFAULT_LEARNING_EVERY, DEFAULT_LEARNING_IDLE_MINUTES, type LearningManager, type LearningSkillPort } from "../core/learning.js";
 import { isSafeSkillName } from "../llm/skills.js";
+import { SKILL_CREATOR_GUIDE } from "../llm/skill-creator-guide.js";
 
 export interface LearningToolContext {
   agent: AgentConfig;
@@ -70,11 +74,28 @@ export function createLearningTools(ctx: LearningToolContext): AgentTool<any>[] 
       return text(describeLearning(next), { learning: next });
     },
   }];
-  // own skills: while learning with skills, or always with a drive (it grows the skills its purpose needs)
-  const ownSkills = (agent.learning?.enabled && agent.learning.skills !== false) || !!agent.drive?.enabled;
+  // own skills: when someone asks it to learn something, in reviews, with a drive; off only when
+  // learning with skills was turned off for the agent (and it has no drive)
+  const ownSkills = agent.learning?.skills !== false || !!agent.drive?.enabled;
   if (!ownSkills) return tools;
 
+  // the guide must be read (in this turn) before a skill is written
+  let guideRead = false;
+  const needGuide = () => guideRead ? undefined
+    : text("Error: read skill_creator_guide first and write the skill the way it says, then call this again.");
+
   tools.push(
+    {
+      name: "skill_creator_guide",
+      label: "Skill creator guide",
+      description: "How to write a skill properly (Anthropic's official skill-creator, adapted for Polpo). "
+        + "Read it before create_my_skill or update_my_skill and follow it: they refuse until you have.",
+      parameters: Type.Object({}),
+      async execute() {
+        guideRead = true;
+        return text(SKILL_CREATOR_GUIDE);
+      },
+    },
     {
       name: "list_my_skills",
       label: "List my skills",
@@ -93,10 +114,14 @@ export function createLearningTools(ctx: LearningToolContext): AgentTool<any>[] 
     {
       name: "create_my_skill",
       label: "Create my skill",
-      description: "Write down a procedure you use (or were taught) as a skill of yours: it joins your skills and you can update it later.",
+      description: "Save a procedure as a skill of yours (it joins your skills; you can update it later). Only when someone "
+        + "explicitly asks you to learn something or turn it into a skill, in a learning review, or for your drive. "
+        + "Read skill_creator_guide first and follow it.",
       parameters: CreateSkillSchema,
       async execute(_id, params) {
         const p = params as { name: string; description: string; content: string };
+        const refused = needGuide();
+        if (refused) return refused;
         if (!isSafeSkillName(p.name)) return text("Error: the name must be lowercase letters, digits and dashes");
         if (ctx.skills.read(p.name) !== undefined) return text(`Error: a skill "${p.name}" already exists; pick another name or update your own`);
         const written = await ctx.createOwnedSkill(p.name, p.description.replace(/\s+/g, " ").trim(), p.content);
@@ -107,10 +132,12 @@ export function createLearningTools(ctx: LearningToolContext): AgentTool<any>[] 
     {
       name: "update_my_skill",
       label: "Update my skill",
-      description: "Rewrite one of your own skills (those you created) with what you learned.",
+      description: "Rewrite one of your own skills (those you created) with what you learned. Read skill_creator_guide first and follow it.",
       parameters: UpdateSkillSchema,
       async execute(_id, params) {
         const p = params as { name: string; description: string; content: string };
+        const refused = needGuide();
+        if (refused) return refused;
         if (!ctx.ownedSkills().includes(p.name)) return text(`Error: "${p.name}" is not one of your own skills (list_my_skills)`);
         const before = ctx.skills.read(p.name) ?? "";
         const after = ctx.skillFile(p.name, p.description.replace(/\s+/g, " ").trim(), p.content);

@@ -3337,6 +3337,11 @@ export class PolpoClient {
     return this.get<SkillWithAssignment[]>("/skills");
   }
 
+  /** How to write a skill (Anthropic's official skill-creator, adapted for Polpo): markdown and its source. */
+  getSkillGuide(): Promise<{ guide: string; source: string }> {
+    return this.get<{ guide: string; source: string }>("/skills/guide");
+  }
+
   /** A page of skills, by name. */
   getSkillsPage(opts: CursorPageRequest = {}): Promise<CursorPage<"skills", SkillWithAssignment>> {
     return this.get<CursorPage<"skills", SkillWithAssignment>>(`/skills?${pageQuery(opts)}`);
