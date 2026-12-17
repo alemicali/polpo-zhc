@@ -23,7 +23,15 @@ let orchestrator: unknown = { name: "Ada" };
 const uis: ChildProcess[] = [];
 
 async function startUi(env: Record<string, string>): Promise<string> {
-  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  // a port the OS says is free (a random one collided now and then: EADDRINUSE)
+  const port = await new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port: free } = probe.address() as AddressInfo;
+      probe.close(() => resolve(free));
+    });
+  });
   const child = spawn(process.execPath, [SERVER, "--root", root, "--port", String(port), "--host", "127.0.0.1"], {
     env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"],
   });
@@ -31,7 +39,9 @@ async function startUi(env: Record<string, string>): Promise<string> {
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("the UI server did not start")), 10_000);
     child.stdout!.on("data", (d: Buffer) => { if (d.toString().includes("listening")) { clearTimeout(timer); resolve(); } });
-    child.on("exit", (code) => { clearTimeout(timer); reject(new Error(`the UI server exited (${code})`)); });
+    let stderr = "";
+    child.stderr!.on("data", (d: Buffer) => { stderr += d.toString(); });
+    child.on("exit", (code) => { clearTimeout(timer); reject(new Error(`the UI server exited (${code}): ${stderr.slice(-500)}`)); });
   });
   return `http://127.0.0.1:${port}`;
 }
