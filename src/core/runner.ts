@@ -33,6 +33,7 @@ import { socketCardPayments } from "./card-payment-bridge.js";
 import { socketDecide } from "./decision-bridge.js";
 import { socketMedia } from "./media-bridge.js";
 import { socketThread } from "./thread-bridge.js";
+import { socketAutonomy } from "../autonomy/bridge.js";
 import { createRunSecrets } from "../vault/env-from-vault.js";
 import { computerControlStore } from "../sandbox/computer-control.js";
 import { sanitizeTranscriptEntry } from "../server/security.js";
@@ -420,6 +421,7 @@ async function main(): Promise<void> {
       // image_generate / image_edit / image_analyze: the orchestrator's media service, as this run's agent (this process has none)
       ...(config.notifySocket ? { media: socketMedia(config.notifySocket, config.runId, config.polpoDir) } : {}),
       ...(config.notifySocket ? { threadState: socketThread(config.notifySocket, config.runId) } : {}),
+      ...(config.notifySocket ? { autonomy: socketAutonomy(config.notifySocket, config.runId) } : {}),
       // browser_autofill with a card: the orchestrator decides (approval rule, Approvals) and logs the spending
       ...(config.notifySocket ? { cardPayments: socketCardPayments(config.notifySocket, config.runId) } : {}),
       runSecrets,

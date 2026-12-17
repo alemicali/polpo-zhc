@@ -33,6 +33,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-autonomy-levels",
+    date: "2026-12-17",
+    kind: "new",
+    title: "Decidi tu cosa fanno da soli gli agenti",
+    summary: "Livelli di autonomia per agente, regole e limiti: le azioni delicate chiedono prima a te, e puoi dire «sempre».",
+    body: [
+      "Ogni azione di un agente ora passa da un controllo prima di partire: la fa **da solo**, la fa e **ti avvisa**, **ti chiede prima** o **non la fa mai**.",
+      "",
+      "- Ogni agente ha un **livello da L0 a L4** per ogni posto in cui lavora (chat, task, endpoint, contatti sui canali). All'inizio nulla cambia: chat L2, task L3.",
+      "- Puoi aggiungere **regole** (per esempio «chiedi prima di mandare email» o «mai cancellare») per tutta l'istanza, per un team o per un agente, e un **tetto** che nessun agente supera.",
+      "- Quando un agente ti chiede il permesso rispondi **una volta**, **sempre** (da lì in poi lo fa da solo), **modifica** (cambi i dati prima che parta) o **no**.",
+      "- Un task aspetta la tua risposta fino a 10 minuti, poi va avanti con il resto e riprende l'azione quando rispondi.",
+      "- In **Impostazioni → Autonomia** e nella scheda **Autonomia** di ogni agente vedi la tabella dei livelli, provi una decisione e leggi lo storico. Anche da API, MCP e SDK.",
+    ].join("\n"),
+    cta: { label: "Apri Autonomia", to: "/config?section=autonomy" },
+  },
+  {
     id: "2026-12-17-chat-context",
     date: "2026-12-17",
     kind: "new",

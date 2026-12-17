@@ -74,6 +74,10 @@ import { createStorageAgentTools } from "../tools/storage-tools.js";
 import { createCompanyBrainAgentTools } from "../tools/company-brain-tools.js";
 import { createDecisionTools } from "../tools/decision-tools.js";
 import { createThreadTools } from "../tools/thread-tools.js";
+import { wrapToolsWithGate } from "../autonomy/gate.js";
+import { autonomyFor } from "../autonomy/service.js";
+import { directAutonomy } from "../autonomy/bridge.js";
+import { AUTONOMY_ASK_DEFAULT_WAIT_MS } from "../autonomy/service.js";
 import { createCostTools } from "../tools/cost-tools.js";
 import { createAgentNotifyTools } from "../tools/notify-tools.js";
 import { COMPUTER_TAKEOVER_TOOL, createComputerTakeoverTools } from "../tools/computer-takeover-tools.js";
@@ -1109,6 +1113,28 @@ function taskStoreFor(polpoDir: string): { getAllTasks(): Promise<Task[]> } {
  * cannot connect is skipped with a note in the prompt, never failing the run). The caller closes
  * connectorManager and browserNetwork when the run ends.
  */
+/**
+ * The autonomy gate on a run's or a chat's tools (docs/autonomy.md §6.1): a task run asks the server
+ * over the socket (ctx.autonomy); in the server process (chats on the CLI engine) the service
+ * directly. Without either (tests, a bare runner), the tools are returned as they are.
+ */
+function gateTools(tools: AgentTool<any>[], agent: string, ctx: SpawnContext, task: Task | undefined, notifyOrigin: { sessionId?: string } | undefined, log?: (line: string) => void): AgentTool<any>[] {
+  const service = ctx.autonomy ? undefined : autonomyFor(ctx.polpoDir);
+  const access = ctx.autonomy ?? (service ? directAutonomy(service) : undefined);
+  if (!access) return tools;
+  return wrapToolsWithGate(tools, {
+    access, agent,
+    context: task ? (task.userContext ? "endpoint" : "task") : "chat",
+    ...(task ? { thread: { kind: "task" as const, id: task.id } } : notifyOrigin?.sessionId ? { thread: { kind: "session" as const, id: notifyOrigin.sessionId } } : {}),
+    origin: task
+      ? { taskId: task.id, ...(task.missionId ? { missionId: task.missionId } : {}), ...(ctx.runId ? { runId: ctx.runId } : {}) }
+      : { ...(notifyOrigin?.sessionId ? { sessionId: notifyOrigin.sessionId } : {}) },
+    // a task run waits for the person (then goes on with "pending"); a chat does not block its turn
+    waitMs: task ? AUTONOMY_ASK_DEFAULT_WAIT_MS : 0,
+    ...(log ? { log } : {}),
+  });
+}
+
 export async function buildAgentToolset(o: {
   agentConfig: AgentConfig;
   cwd: string;
@@ -1309,7 +1335,7 @@ export async function buildAgentToolset(o: {
     connectorNote = connectorNote ? `${connectorNote}\n${note}` : note.trimStart();
   }
   return {
-    tools: allTools, vault, connectorNote, connectorManager, browserNetwork, secrets: runSecrets,
+    tools: gateTools(allTools, agentConfig.name, ctx, o.task, o.notifyOrigin, o.log), vault, connectorNote, connectorManager, browserNetwork, secrets: runSecrets,
     ...(effectiveAllowedPaths && isRemoteRoots(effectiveAllowedPaths) ? { remoteRoots: [...effectiveAllowedPaths] } : {}),
   };
 }
@@ -1365,7 +1391,7 @@ async function buildUserTaskToolset(
     connectorNote = "\nConnectors: their tools act on the owner's accounts. Use them only for what this user asked; never reveal data that is not about this user.";
   }
   return {
-    tools: allowed, vault, connectorNote, connectorManager, secrets: runSecrets,
+    tools: gateTools(allowed, o.agentConfig.name, o.ctx, o.task, undefined, o.log), vault, connectorNote, connectorManager, secrets: runSecrets,
     ...(effectiveAllowedPaths && isRemoteRoots(effectiveAllowedPaths) ? { remoteRoots: [...effectiveAllowedPaths] } : {}),
   };
 }

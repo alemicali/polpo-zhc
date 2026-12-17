@@ -88,6 +88,8 @@ export interface SpawnContext {
   media?: import("./media-bridge.js").MediaAccess;
   /** The task's thread state (goal, topics, facts): over the notification socket from a runner. */
   threadState?: import("./thread-bridge.js").TaskThreadAccess;
+  /** The autonomy gate's access (decide, ask a person): over the notification socket from a runner. */
+  autonomy?: import("../autonomy/gate.js").GateAccess;
   /**
    * browser_autofill with a card: task runs ask over the notification socket (the server applies the
    * card's approval rule, asks in Approvals and keeps the spending log); unset in the server process,

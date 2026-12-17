@@ -1,4 +1,5 @@
 import { readCompletionStream } from "./completion-stream.js";
+import { autonomyRoutes } from "./routes/autonomy.js";
 import { cardSpendingFor } from "../vault/card-payments.js";
 import { readFile, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -1175,8 +1176,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // SIDE_EFFECT_GATED_TOOLS in src/llm/orchestrator-tools.ts.
       const isInteractive = (name: string) => name === "ask_user" || isClientSideChatTool(name) || isSideEffectGated(name);
       // Whatever the agent's tools change is attributed to the agent
+      // the autonomy gate decides each call before it runs (docs/autonomy.md §6.1)
+      const metaByTool = new Map(tools.map((t: any) => [t.name, t.autonomyMeta]));
       const attributed = (name: string, args: Record<string, unknown>, exec?: { sessionId?: string; onImages?: (images: ChatToolImage[]) => void }) =>
-        withEventOrigin({ source: "agent", by: agentConfig.name }, () => executor(name, args, exec));
+        withEventOrigin({ source: "agent", by: agentConfig.name }, async () => {
+          const { gateChatCall } = await import("../autonomy/chat-gate.js");
+          const sessionId = exec?.sessionId ?? context?.sessionId?.();
+          const verdict = await gateChatCall(o.getPolpoDir(), { agent: agentConfig.name, ...(sessionId ? { sessionId } : {}), tool: name, args, meta: metaByTool.get(name) });
+          return verdict.run ? executor(name, args, exec) : verdict.text;
+        });
       // agent suites: a case's tool mocks answer before anything runs (no side effect)
       return { tools, executor: suiteToolExecutor(attributed), isInteractive };
     },
@@ -1222,6 +1230,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const connectorToolMap = new Map(connectorTools.tools.map((tool) => [tool.name, tool]));
       const runTool = async (name: string, args: Record<string, unknown>, context: any): Promise<string> => {
         const connectorTool = connectorToolMap.get(name);
+        // the autonomy gate on Polpo's own chat (instance policy; Polpo is not an agent of the team)
+        const { gateChatCall } = await import("../autonomy/chat-gate.js");
+        const verdict = await gateChatCall(o.getPolpoDir(), { ...(context?.sessionId ? { sessionId: context.sessionId } : {}), tool: name, args, meta: (connectorTool as any)?.autonomyMeta });
+        if (!verdict.run) return verdict.text;
         if (!connectorTool) return executeOrchestratorTool(name, args, o, context);
         try {
           const result = await connectorTool.execute(`polpo-${Date.now()}`, args as any);
@@ -2283,6 +2295,21 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     },
   }));
   // Costs: where the money goes — runs, chats, media, external costs, compute estimates, budgets (docs/costs.md)
+  // Autonomy: levels, rules, simulator, decision log (docs/autonomy.md)
+  {
+    authed.route("/autonomy", autonomyRoutes({
+      service: () => o.getAutonomy(),
+      settings: () => o.getConfig()?.settings?.autonomy,
+      saveSettings: async (policy) => {
+        const { savePolpoSettingsKey } = await import("../core/config.js");
+        savePolpoSettingsKey(o.getPolpoDir(), "autonomy", policy);
+        await o.reloadConfig();
+      },
+      agent: async (name) => (await o.getAgents()).find((a) => a.name === name),
+      saveAgent: async (name, policy) => { await o.updateAgent(name, { autonomy: policy }); },
+    }));
+  }
+
   authed.route("/costs", costRoutes({
     service: () => costServiceFor(o),
     settings: () => o.getConfig()?.settings?.costs,
@@ -2503,7 +2530,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   authed.route("/approvals", approvalRoutes(() => ({
     getAllApprovals: (status?: string) => o.getAllApprovals(status as any),
     getApprovalRequest: (id: string) => o.getApprovalRequest(id),
-    approveRequest: (id: string, resolvedBy?: string, note?: string) => o.approveRequest(id, resolvedBy, note),
+    approveRequest: (id: string, resolvedBy?: string, note?: string, resolution?: { answer: "once" | "always" | "edit"; editedArgs?: unknown }) => o.approveRequest(id, resolvedBy, note, resolution),
     rejectRequest: (id: string, feedback: string, resolvedBy?: string) => o.rejectRequest(id, feedback, resolvedBy),
     canRejectRequest: (id: string) => o.canRejectRequest(id),
     getApprovalContext: (id: string) => o.getApprovalContext(id),

@@ -3116,6 +3116,184 @@
           }
         }
       },
+      "AutonomyPolicy": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "ceiling": {
+            "type": "string",
+            "enum": [
+              "L0",
+              "L1",
+              "L2",
+              "L3",
+              "L4"
+            ]
+          },
+          "untrustedCeiling": {
+            "type": "string",
+            "enum": [
+              "L0",
+              "L1",
+              "L2",
+              "L3",
+              "L4"
+            ]
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "L0",
+                  "L1",
+                  "L2",
+                  "L3",
+                  "L4"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "L0",
+                    "L1",
+                    "L2",
+                    "L3",
+                    "L4"
+                  ]
+                }
+              }
+            ]
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutonomyRule"
+            },
+            "maxItems": 200
+          },
+          "teams": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "ceiling": {
+                  "type": "string",
+                  "enum": [
+                    "L0",
+                    "L1",
+                    "L2",
+                    "L3",
+                    "L4"
+                  ]
+                },
+                "rules": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AutonomyRule"
+                  },
+                  "maxItems": 200
+                }
+              }
+            }
+          }
+        }
+      },
+      "AutonomyRule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "match": {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Tool names or globs (mcp__gmail__send*)"
+              },
+              "effect": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "write_local",
+                    "communicate",
+                    "publish",
+                    "spend",
+                    "delete",
+                    "credential",
+                    "execute"
+                  ]
+                }
+              },
+              "connector": {
+                "type": "string"
+              },
+              "audience": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "self",
+                    "known",
+                    "new",
+                    "public"
+                  ]
+                }
+              },
+              "amountOver": {
+                "type": "number"
+              },
+              "context": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "chat",
+                    "task",
+                    "endpoint",
+                    "channel_peer"
+                  ]
+                }
+              },
+              "topic": {
+                "type": "string"
+              },
+              "hours": {
+                "type": "string",
+                "description": "HH:MM-HH:MM, local time"
+              }
+            }
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "notify",
+              "ask",
+              "deny"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "id",
+          "match",
+          "decision"
+        ]
+      },
       "CostSummary": {
         "type": "object",
         "properties": {
@@ -33492,6 +33670,514 @@
         }
       }
     },
+    "/api/v1/autonomy": {
+      "get": {
+        "tags": [
+          "Autonomy"
+        ],
+        "summary": "Autonomy policy",
+        "description": "The instance's autonomy policy (ceiling, ceiling for people who are not the owner, rules, team policies), the L0–L4 level table by effect, the built-in rules that keep today's behaviour and the default levels.",
+        "responses": {
+          "200": {
+            "description": "Policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Autonomy"
+        ],
+        "summary": "Set the autonomy policy",
+        "description": "Replace the instance's autonomy policy. Rules: a deny from any layer wins, the most specific rule decides, ceilings only lower.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutonomyPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/autonomy/agents/{name}": {
+      "get": {
+        "tags": [
+          "Autonomy"
+        ],
+        "summary": "An agent's autonomy",
+        "description": "The agent's level (per context) and rules, the actions a person allowed always, and the level it actually gets in each context (after ceilings).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "name",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Agent policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Autonomy"
+        ],
+        "summary": "Set an agent's autonomy",
+        "description": "Replace the agent's autonomy: level (one, or per context: chat, task, endpoint, channel_peer), ceiling and rules. null: back to the defaults (chat L2, task L3).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "name",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutonomyPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/autonomy/agents/{name}/always/{id}": {
+      "delete": {
+        "tags": [
+          "Autonomy"
+        ],
+        "summary": "Forget an \"always\" answer",
+        "description": "The agent asks again before that action.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "name",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/autonomy/simulate": {
+      "post": {
+        "tags": [
+          "Autonomy"
+        ],
+        "summary": "Simulate a decision",
+        "description": "What the gate would decide for a tool call, and why (layer and rule). Nothing runs and nothing is logged.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "agent": {
+                    "type": "string"
+                  },
+                  "context": {
+                    "type": "string",
+                    "enum": [
+                      "chat",
+                      "task",
+                      "endpoint",
+                      "channel_peer"
+                    ]
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "nullable": true
+                    }
+                  },
+                  "audience": {
+                    "type": "string",
+                    "enum": [
+                      "self",
+                      "known",
+                      "new",
+                      "public"
+                    ]
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "sessionId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tool"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/autonomy/decisions": {
+      "get": {
+        "tags": [
+          "Autonomy"
+        ],
+        "summary": "Decision log",
+        "description": "Every decision that was not a plain read: what ran alone, what was announced, asked or refused, with why. Newest first.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "agent",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "notify",
+                "ask",
+                "deny"
+              ]
+            },
+            "required": false,
+            "name": "decision",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "tool",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "sessionId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "taskId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Decisions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/costs/summary": {
       "get": {
         "tags": [
@@ -48355,6 +49041,31 @@
           {
             "schema": {
               "type": "string",
+              "description": "Requests from this chat (an agent's action asked in it)"
+            },
+            "required": false,
+            "description": "Requests from this chat (an agent's action asked in it)",
+            "name": "sessionId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "gate",
+                "action",
+                "intent"
+              ],
+              "description": "gate (a configured approval gate), action (one of an agent's actions), intent (a plan of actions)"
+            },
+            "required": false,
+            "description": "gate (a configured approval gate), action (one of an agent's actions), intent (a plan of actions)",
+            "name": "kind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Page size (1–200). Sending `limit` or `cursor` switches the response to a page: `{ <items>, nextCursor, hasMore }`. Without either, the full list is returned as before."
             },
             "required": false,
@@ -48587,6 +49298,22 @@
                   },
                   "note": {
                     "type": "string"
+                  },
+                  "answer": {
+                    "type": "string",
+                    "enum": [
+                      "once",
+                      "always",
+                      "edit"
+                    ],
+                    "description": "An action's answer: once (default), always (allow it for this agent from now on), edit (run it with editedArgs)"
+                  },
+                  "editedArgs": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "nullable": true
+                    },
+                    "description": "answer \"edit\": the arguments to run the action with"
                   }
                 }
               }
@@ -48610,6 +49337,32 @@
                   },
                   "required": [
                     "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "answer \"edit\" without editedArgs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "code"
                   ]
                 }
               }

@@ -194,7 +194,11 @@ export function mcpToolDefinition(tool: McpServerTool): Tool {
     inputSchema: tool.inputSchema as Tool["inputSchema"],
     ...(tool.outputSchema && !tool.requiresApproval ? { outputSchema: tool.outputSchema as Tool["outputSchema"] } : {}),
     ...(Object.keys(annotations).length ? { annotations } : {}),
-    ...(tool.uiResource ? { _meta: { ui: { resourceUri: tool.uiResource } } } : {}),
+    // "polpo/requiresApproval": Polpo's own clients (connectors) know the server queues the call for a person,
+    // so the autonomy gate does not ask a second time (src/autonomy/gate.ts)
+    ...(tool.uiResource || tool.requiresApproval ? { _meta: {
+      ...(tool.uiResource ? { ui: { resourceUri: tool.uiResource } } : {}), ...(tool.requiresApproval ? { "polpo/requiresApproval": true } : {}),
+    } } : {}),
   };
 }
 

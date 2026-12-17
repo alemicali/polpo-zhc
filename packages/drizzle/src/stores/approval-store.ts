@@ -25,6 +25,12 @@ export class DrizzleApprovalStore implements ApprovalStore {
       resolvedAt: row.resolvedAt ?? undefined,
       resolvedBy: row.resolvedBy ?? undefined,
       note: row.note ?? undefined,
+      ...(row.kind ? { kind: row.kind } : {}),
+      ...(row.origin ? { origin: deserializeJson(row.origin, undefined, this.dialect) } : {}),
+      ...(row.preview ? { preview: deserializeJson(row.preview, undefined, this.dialect) } : {}),
+      ...(row.decision ? { decision: deserializeJson(row.decision, undefined, this.dialect) } : {}),
+      ...(row.answers ? { answers: deserializeJson(row.answers, undefined, this.dialect) } : {}),
+      ...(row.resolution ? { resolution: deserializeJson(row.resolution, undefined, this.dialect) } : {}),
     };
   }
 
@@ -41,6 +47,13 @@ export class DrizzleApprovalStore implements ApprovalStore {
       resolvedAt: request.resolvedAt ?? null,
       resolvedBy: request.resolvedBy ?? null,
       note: request.note ?? null,
+      kind: request.kind ?? null,
+      sessionId: request.origin?.sessionId ?? null,
+      origin: request.origin ? serializeJson(request.origin, this.dialect) : null,
+      preview: request.preview ? serializeJson(request.preview, this.dialect) : null,
+      decision: request.decision ? serializeJson(request.decision, this.dialect) : null,
+      answers: request.answers ? serializeJson(request.answers, this.dialect) : null,
+      resolution: request.resolution ? serializeJson(request.resolution, this.dialect) : null,
     };
     await this.db.insert(this.approvals).values(values)
       .onConflictDoUpdate({
@@ -51,6 +64,7 @@ export class DrizzleApprovalStore implements ApprovalStore {
           resolvedAt: values.resolvedAt,
           resolvedBy: values.resolvedBy,
           note: values.note,
+          resolution: values.resolution,
         },
       });
   }

@@ -819,8 +819,8 @@ export class OrchestratorEngine {
 
   // ── Approval Management ─────────────────────────────────────────────
 
-  async approveRequest(requestId: string, resolvedBy?: string, note?: string): Promise<ApprovalRequest | null> {
-    return (await this.approvalMgr?.approve(requestId, resolvedBy, note)) ?? null;
+  async approveRequest(requestId: string, resolvedBy?: string, note?: string, resolution?: Parameters<ApprovalManager["approve"]>[3]): Promise<ApprovalRequest | null> {
+    return (await this.approvalMgr?.approve(requestId, resolvedBy, note, resolution)) ?? null;
   }
   async rejectRequest(requestId: string, feedback: string, resolvedBy?: string): Promise<ApprovalRequest | null> {
     return (await this.approvalMgr?.reject(requestId, feedback, resolvedBy)) ?? null;

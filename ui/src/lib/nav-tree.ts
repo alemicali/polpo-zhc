@@ -188,6 +188,7 @@ export const DRILL_IN_NAV: NavNode[] = [
       settings("sandbox", "Sandbox", Box),
       settings("computers", "Computers", Monitor),
       settings("policies", "Policies", Shield),
+      settings("autonomy", "Autonomy", Gauge),
       settings("rules", "Rules", Gavel),
       section("settings-integrations", "Integrations"),
       link("connectors", "Connectors", Plug, "/connectors"),

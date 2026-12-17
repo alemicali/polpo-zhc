@@ -1104,6 +1104,8 @@ export const SendNotificationSchema = z.object({
 export const ApproveRequestSchema = z.object({
   resolvedBy: z.string().optional(),
   note: z.string().optional(),
+  answer: z.enum(["once", "always", "edit"]).optional().openapi({ description: "An action's answer: once (default), always (allow it for this agent from now on), edit (run it with editedArgs)" }),
+  editedArgs: z.record(z.string(), z.any()).optional().openapi({ description: "answer \"edit\": the arguments to run the action with" }),
 });
 
 export const RejectRequestSchema = z.object({

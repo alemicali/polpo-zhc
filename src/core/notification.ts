@@ -15,6 +15,7 @@ import type { VaultLoginWireReply, VaultLoginWireRequest } from "./vault-login-b
 import type { DecideWireReply, DecideWireRequest } from "./decision-bridge.js";
 import type { MediaWireReply, MediaWireRequest } from "./media-bridge.js";
 import type { ThreadWireReply, ThreadWireRequest } from "./thread-bridge.js";
+import type { AutonomyWireReply, AutonomyWireRequest } from "../autonomy/bridge.js";
 import type { CardPaymentWireReply, CardPaymentWireRequest } from "./card-payment-bridge.js";
 import { createServer, createConnection, type Server } from "node:net";
 import { createHash } from "node:crypto";
@@ -83,15 +84,16 @@ export interface AgentNotifyWireRequest {
 
 export type AgentNotifyWireReply = { ok: true; id: string; channel: string; to?: string } | { ok: false; error: string };
 
-type WireRequest = AgentTalkWireRequest | AgentNotifyWireRequest | ComputerTakeoverWireRequest | VaultLoginWireRequest | DecideWireRequest | MediaWireRequest | CardPaymentWireRequest | ThreadWireRequest;
-type WireReply<R extends WireRequest> = R extends ThreadWireRequest ? ThreadWireReply
+type WireRequest = AgentTalkWireRequest | AgentNotifyWireRequest | ComputerTakeoverWireRequest | VaultLoginWireRequest | DecideWireRequest | MediaWireRequest | CardPaymentWireRequest | ThreadWireRequest | AutonomyWireRequest;
+type WireReply<R extends WireRequest> = R extends AutonomyWireRequest ? AutonomyWireReply
+  : R extends ThreadWireRequest ? ThreadWireReply
   : R extends CardPaymentWireRequest ? CardPaymentWireReply
   : R extends MediaWireRequest ? MediaWireReply
   : R extends AgentNotifyWireRequest ? AgentNotifyWireReply
   : R extends ComputerTakeoverWireRequest ? ComputerTakeoverWireReply
   : R extends VaultLoginWireRequest ? VaultLoginWireReply
   : R extends DecideWireRequest ? DecideWireReply : AgentTalkWireReply;
-type AnyWireReply = AgentTalkWireReply | AgentNotifyWireReply | ComputerTakeoverWireReply | VaultLoginWireReply | DecideWireReply | MediaWireReply | CardPaymentWireReply | ThreadWireReply;
+type AnyWireReply = AgentTalkWireReply | AgentNotifyWireReply | ComputerTakeoverWireReply | VaultLoginWireReply | DecideWireReply | MediaWireReply | CardPaymentWireReply | ThreadWireReply | AutonomyWireReply;
 
 /** Server-side: orchestrator listens for runner completion notifications. */
 export function startNotificationServer(
@@ -115,6 +117,8 @@ export function startNotificationServer(
   onCardPayment?: (msg: CardPaymentWireRequest) => Promise<CardPaymentWireReply>,
   /** A task run's thread state (thread_update, the per-turn header). */
   onThread?: (msg: ThreadWireRequest) => Promise<ThreadWireReply>,
+  /** A task run's autonomy gate: decide, ask a person, check an earlier request. */
+  onAutonomy?: (msg: AutonomyWireRequest) => Promise<AutonomyWireReply>,
 ): Server {
   const socketPath = getSocketPath(polpoDir);
 
@@ -134,10 +138,14 @@ export function startNotificationServer(
       if (answered || newline < 0) return;
       let msg: { type?: string } | undefined;
       try { msg = JSON.parse(buffer.slice(0, newline)); } catch { return; }
-      if (msg?.type !== "agent_talk" && msg?.type !== "agent_notify" && msg?.type !== "computer_takeover" && msg?.type !== "vault_login" && msg?.type !== "decide" && msg?.type !== "media" && msg?.type !== "card_payment" && msg?.type !== "thread") return;
+      if (msg?.type !== "agent_talk" && msg?.type !== "agent_notify" && msg?.type !== "computer_takeover" && msg?.type !== "vault_login" && msg?.type !== "decide" && msg?.type !== "media" && msg?.type !== "card_payment" && msg?.type !== "thread" && msg?.type !== "autonomy") return;
       answered = true;
       const failed = (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) });
-      const reply: Promise<AnyWireReply> = msg.type === "thread"
+      const reply: Promise<AnyWireReply> = msg.type === "autonomy"
+        ? (onAutonomy
+          ? onAutonomy(msg as AutonomyWireRequest).catch(failed)
+          : Promise.resolve({ ok: false as const, error: "the autonomy policy is not available from here" }))
+        : msg.type === "thread"
         ? (onThread
           ? onThread(msg as ThreadWireRequest).catch(failed)
           : Promise.resolve({ ok: false as const, error: "thread state is not available from here" }))

@@ -6,6 +6,7 @@
 import {
   Bell,
   Bot,
+  Gauge,
   Box as SandboxIcon,
   Cloud as CloudIcon,
   DatabaseBackup,
@@ -35,6 +36,7 @@ export const baseSections = [
   { id: "channels", label: "Channels", icon: Send },
   { id: "rules", label: "Rules", icon: Bell },
   { id: "policies", label: "Policies", icon: Shield },
+  { id: "autonomy", label: "Autonomy", icon: Gauge },
   { id: "sandbox", label: "Sandbox", icon: SandboxIcon },
   { id: "harnesses", label: "Harnesses", icon: Bot },
   { id: "engines", label: "Engines", icon: Route },

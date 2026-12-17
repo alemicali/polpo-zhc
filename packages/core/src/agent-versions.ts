@@ -50,6 +50,7 @@ export const AGENT_FIELD_CLASSIFICATION: Record<keyof Required<AgentConfig>, Age
   pipeline: "versioned",
   // tools, skills, connectors and their policy
   allowedTools: "versioned",
+  autonomy: "versioned",
   allowedPaths: "versioned",
   skills: "versioned",
   connectorTools: "versioned",

@@ -68,6 +68,7 @@ import { registerMediaCards } from "./mcp-server/media-cards.js";
 import { registerBackupTools } from "./mcp-server/backup.js";
 import { registerBackupCards } from "./mcp-server/backup-cards.js";
 import { registerCostTools } from "./mcp-server/costs.js";
+import { registerAutonomyTools } from "./mcp-server/autonomy.js";
 import { registerExternalWorkTools } from "./mcp-server/external.js";
 import { registerCostsCards } from "./mcp-server/costs-cards.js";
 import { registerCodingCard, registerCodingTools } from "./mcp-server/coding.js";
@@ -127,6 +128,7 @@ const declareAll: Declare = (tool, app, deps) => {
   registerBackupTools(tool, deps);
   registerBackupCards(app, deps);
   registerCostTools(tool, deps);
+  registerAutonomyTools(tool, deps);
   registerExternalWorkTools(tool, deps);
   registerCostsCards(app, deps);
   registerCodingTools(tool, deps);
