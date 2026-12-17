@@ -33,6 +33,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-whatsapp-chat-look",
+    date: "2026-12-17",
+    kind: "improved",
+    title: "Le chat WhatsApp si vedono come su WhatsApp",
+    summary: "Nella pagina WhatsApp le conversazioni hanno le nuvolette verdi e bianche, l'ora e le spunte blu, come sul telefono.",
+    body: [
+      "Nella pagina **WhatsApp** le conversazioni ora si leggono come su WhatsApp:",
+      "",
+      "- lo **sfondo** della chat, i messaggi che mandi **verdi a destra** e quelli che ricevi **bianchi a sinistra**, con la punta sul primo di ogni serie;",
+      "- **ora e spunte** nell'angolo (blu quando è stato letto), i separatori **Oggi**, **Ieri** e le date, le reazioni sotto la nuvoletta, le risposte con il messaggio citato;",
+      "- sopra il primo messaggio di una serie, **chi l'ha scritto** (l'agente, Polpo o tu);",
+      "- nell'elenco, chi **aspetta una risposta** ha l'ora e il pallino in verde.",
+      "",
+      "Rispondi e reagisci passando sopra il messaggio. I colori sono quelli di WhatsApp, chiaro e scuro, e si cambiano da **Settings → Appearance → WhatsApp chat**.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri WhatsApp", to: "/whatsapp" },
+  },
+  {
     id: "2026-12-17-agent-chats-tab",
     date: "2026-12-17",
     kind: "improved",

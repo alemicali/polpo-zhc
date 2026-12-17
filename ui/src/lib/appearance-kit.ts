@@ -17,7 +17,7 @@
 
 export type BootTheme = "light" | "dark" | "system";
 
-export type TokenGroup = "brand" | "surfaces" | "text" | "borders" | "sidebar" | "charts" | "agents" | "status" | "typography" | "shape";
+export type TokenGroup = "brand" | "surfaces" | "text" | "borders" | "sidebar" | "charts" | "agents" | "status" | "whatsapp" | "typography" | "shape";
 /**
  * How a token is checked: a colour, a font stack, a radius (px, 0–24), a box-shadow, a font size
  * (rem 0.5–6 or px 8–96), a font weight (100–900), a letter-spacing (em -0.1–0.3, px -3–6, 0 or
@@ -219,6 +219,14 @@ export function appearanceKit() {
     statusQueued: ["--status-queued", "status", "color"],
     statusAssigned: ["--status-assigned", "status", "color"],
     statusCancelled: ["--status-cancelled", "status", "color"],
+    waWallpaper: ["--wa-wallpaper", "whatsapp", "color"],
+    waWallpaperPattern: ["--wa-wallpaper-pattern", "whatsapp", "color"],
+    waBubbleIn: ["--wa-bubble-in", "whatsapp", "color"],
+    waBubbleOut: ["--wa-bubble-out", "whatsapp", "color"],
+    waBubbleForeground: ["--wa-bubble-foreground", "whatsapp", "color"],
+    waMeta: ["--wa-meta", "whatsapp", "color"],
+    waTickRead: ["--wa-tick-read", "whatsapp", "color"],
+    waAccent: ["--wa-accent", "whatsapp", "color"],
     fontFamily: ["--app-font-family", "typography", "font"],
     headingFont: ["--app-heading-font", "typography", "font"],
     monoFont: ["--app-mono-font", "typography", "font"],

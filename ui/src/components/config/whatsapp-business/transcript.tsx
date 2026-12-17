@@ -385,9 +385,12 @@ function TemplateContent({ m }: { m: WaBusinessMessage }) {
   );
 }
 
+/** "default": cards (Settings); "whatsapp": WhatsApp's own chat look (the WhatsApp page). */
+export type TranscriptLook = "default" | "whatsapp";
+
 const STATUS_ORDER = ["accepted", "sent", "delivered", "read", "played"];
 
-export function StatusTicks({ m }: { m: WaBusinessMessage }) {
+export function StatusTicks({ m, look = "default" }: { m: WaBusinessMessage; look?: TranscriptLook }) {
   if (m.direction !== "out") return null;
   const s = m.status;
   if (s === "failed") {
@@ -400,7 +403,7 @@ export function StatusTicks({ m }: { m: WaBusinessMessage }) {
   const label = STATUS_ORDER.includes(s) ? s : "sent";
   const Icon = label === "delivered" || label === "read" || label === "played" ? CheckCheck : label === "accepted" ? Clock : Check;
   return (
-    <span className={cn("inline-flex items-center gap-0.5", label === "read" || label === "played" ? "text-info" : "text-muted-foreground")} data-testid={`wabiz-status-${label}`} aria-label={label} title={label}>
+    <span className={cn("inline-flex items-center gap-0.5", label === "read" || label === "played" ? (look === "whatsapp" ? "text-wa-tick-read" : "text-info") : look === "whatsapp" ? "text-wa-meta" : "text-muted-foreground")} data-testid={`wabiz-status-${label}`} aria-label={label} title={label}>
       <Icon className="h-3.5 w-3.5" />
     </span>
   );
@@ -501,16 +504,150 @@ export function WaMessageBubble({ channel, m, all, onReply, onReact, onMarkRead 
   );
 }
 
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+/** "Today", "Yesterday", the weekday within a week, else the date: the chat's day separators. */
+function dayLabel(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((start(now) - start(d)) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return d.toLocaleDateString([], { weekday: "long" });
+  return d.toLocaleDateString([], { day: "numeric", month: "long", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+}
+
+/** A message as WhatsApp draws it: green on the right (sent), white on the left (received), a tail
+ *  on the first of a run, time and ticks in the corner; actions beside it on hover. */
+function WaChatBubble({ channel, m, all, first, onReply, onReact, onMarkRead }: {
+  channel: string;
+  m: WaBusinessMessage;
+  all: WaBusinessMessage[];
+  /** First of a run from the same side: gets the tail and the sender's name. */
+  first: boolean;
+  onReply?: (m: WaBusinessMessage) => void;
+  onReact?: (m: WaBusinessMessage, emoji: string) => void;
+  onMarkRead?: (m: WaBusinessMessage) => void;
+}) {
+  const [picking, setPicking] = useState(false);
+  const out = m.direction === "out";
+  const c = obj(m.content);
+  const quoted = m.context?.id && !["button", "list", "flow", "address", "template_button"].includes(str(c.reply)) ? all.find((x) => x.id === m.context!.id) : undefined;
+  const real = !m.id.startsWith("pending_") && !m.id.startsWith("pay:");
+  const imageOnly = !!m.media && (m.media.kind === "image" || m.media.kind === "sticker") && !m.media.caption;
+  const name = out ? m.sentBy : m.participant?.name ?? m.participant?.id;
+  const flags = [
+    m.imported && "From the app's history",
+    m.type === "direct" && "Direct Send",
+    m.context?.forwarded && (m.context.frequentlyForwarded ? "Forwarded many times" : "Forwarded"),
+    m.referral && `From an ad${obj(m.referral).headline ? `: ${str(obj(m.referral).headline)}` : ""}`,
+    m.context?.referredProduct?.productRetailerId && `About ${m.context.referredProduct.productRetailerId}`,
+  ].filter(Boolean) as string[];
+  const actions = real && !m.revoked && (onReply || onReact || onMarkRead) ? (
+    <div className="flex shrink-0 items-center gap-0.5 self-center opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+      {onReply && <Button size="icon" variant="ghost" className="h-7 w-7 text-wa-meta" aria-label="Reply" title="Reply" onClick={() => onReply(m)}><CornerUpLeft className="h-3.5 w-3.5" /></Button>}
+      {onReact && <Button size="icon" variant="ghost" className="h-7 w-7 text-wa-meta" aria-label="React" title="React" aria-expanded={picking} onClick={() => setPicking((p) => !p)}><SmilePlus className="h-3.5 w-3.5" /></Button>}
+      {onMarkRead && !out && <Button size="icon" variant="ghost" className="h-7 w-7 text-wa-meta" aria-label="Mark read" title="Mark read" onClick={() => onMarkRead(m)}><CheckCheck className="h-3.5 w-3.5" /></Button>}
+    </div>
+  ) : null;
+  return (
+    <div className={cn("group flex flex-col", out ? "items-end" : "items-start", first ? "mt-2" : "mt-0.5")}
+      data-testid="wabiz-message" data-direction={m.direction} data-type={m.type} data-look="whatsapp">
+      <div className={cn("flex max-w-[85%] items-end gap-1 sm:max-w-[70%]", out ? "flex-row-reverse" : "flex-row")}>
+        <div className={cn("relative min-w-0 rounded-lg text-wa-bubble-foreground shadow-card",
+          out ? "bg-wa-bubble-out" : "bg-wa-bubble-in",
+          first && (out ? "rounded-tr-none" : "rounded-tl-none"),
+          imageOnly ? "p-1" : "px-2 pb-1 pt-1.5",
+          m.status === "failed" && "ring-1 ring-destructive/50")}>
+          {first && (
+            <span aria-hidden className={cn("absolute top-0 h-3 w-2",
+              out ? "-right-2 bg-wa-bubble-out [clip-path:polygon(0_0,100%_0,0_100%)]" : "-left-2 bg-wa-bubble-in [clip-path:polygon(0_0,100%_0,100%_100%)]")} />
+          )}
+          {first && name && <p className="px-0.5 pb-0.5 text-caption font-medium text-wa-accent" data-testid={out ? undefined : "wabiz-participant"}>{name}</p>}
+          {flags.length > 0 && <p className="flex items-center gap-1 px-0.5 pb-0.5 text-micro italic text-wa-meta">{m.context?.forwarded && <Forward className="h-3 w-3" />}{flags.join(" · ")}</p>}
+          {m.context?.id && (quoted || !str(c.reply)) && (
+            <div className="mb-1 rounded-md border-l-4 border-wa-accent bg-wa-bubble-foreground/5 px-2 py-1 text-caption text-wa-meta" data-testid="wabiz-quoted">
+              <p className="font-medium text-wa-accent">{quoted ? (quoted.direction === "out" ? "You" : "Them") : "Reply"}</p>
+              <p className="line-clamp-2">{snippet(quoted)}</p>
+            </div>
+          )}
+          <div className="min-w-0 px-0.5">
+            {m.revoked ? (
+              <p className="text-small italic text-wa-meta"><Trash2 className="mr-1 inline h-3.5 w-3.5" />This message was deleted</p>
+            ) : m.type === "template" ? (
+              <TemplateContent m={m} />
+            ) : m.media ? (
+              <div className="space-y-1">
+                <WaMediaView channel={channel} message={m as WaBusinessMessage & { media: WaBizMedia }} />
+                {m.media.caption && <Lines text={m.media.caption} />}
+                {m.media.voice && m.text && m.text !== m.media.caption && (
+                  <p className="text-caption text-wa-meta" data-testid="wabiz-transcript"><span className="font-medium">Transcript:</span> {m.text}</p>
+                )}
+              </div>
+            ) : out ? (
+              <OutboundContent m={m} c={c} />
+            ) : (
+              <InboundContent m={m} c={c} />
+            )}
+          </div>
+          <div className={cn("flex items-center justify-end gap-1 text-micro text-wa-meta", imageOnly ? "absolute bottom-2 right-2 rounded-pill bg-wa-bubble-foreground/40 px-1.5 text-wa-bubble-in" : "-mt-0.5 pl-6")}
+            title={[new Date(m.createdAt).toLocaleString(), m.pricing?.category && `${m.pricing.category.toLowerCase()}${m.pricing.billable === false ? " (free)" : ""}`].filter(Boolean).join(" · ")}>
+            {m.edited && <span data-testid="wabiz-edited">Edited</span>}
+            <span>{hhmm(m.createdAt)}</span>
+            <StatusTicks m={m} look="whatsapp" />
+          </div>
+        </div>
+        {actions}
+      </div>
+      {m.reactions?.length ? (
+        <div className={cn("relative z-[1] -mt-1.5 flex gap-0.5", out ? "mr-2" : "ml-2")} data-testid="wabiz-reactions">
+          {m.reactions.map((r) => (
+            <span key={`${r.by}${r.emoji}`} className="rounded-pill bg-wa-bubble-in px-1.5 text-caption shadow-card" title={r.by === "contact" ? "The contact" : "The business"}>{r.emoji}</span>
+          ))}
+        </div>
+      ) : null}
+      {picking && onReact && (
+        <div className="mt-1 flex flex-wrap items-center gap-0.5 rounded-pill bg-wa-bubble-in px-1.5 py-0.5 shadow-card" data-testid="wabiz-react-picker">
+          {QUICK_REACTIONS.map((e) => <button key={e} type="button" className="rounded-pill px-1 text-small hover:bg-wa-bubble-foreground/10" aria-label={`React ${e}`} onClick={() => { setPicking(false); onReact(m, e); }}>{e}</button>)}
+          {m.reactions?.some((r) => r.by === "business") && <button type="button" className="rounded-pill px-1 text-micro text-wa-meta hover:bg-wa-bubble-foreground/10" onClick={() => { setPicking(false); onReact(m, ""); }}>Remove</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The conversation, oldest first (the API returns newest first). */
-export function WaTranscript({ channel, messages, onReply, onReact, onMarkRead }: {
+export function WaTranscript({ channel, messages, onReply, onReact, onMarkRead, look = "default" }: {
   channel: string;
   messages: WaBusinessMessage[];
   onReply?: (m: WaBusinessMessage) => void;
   onReact?: (m: WaBusinessMessage, emoji: string) => void;
   onMarkRead?: (m: WaBusinessMessage) => void;
+  look?: TranscriptLook;
 }) {
   const ordered = [...messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  if (!ordered.length) return <p className="text-caption text-muted-foreground">No messages kept for this contact.</p>;
+  if (!ordered.length) return <p className={cn("text-caption", look === "whatsapp" ? "mx-auto w-fit rounded-lg bg-wa-bubble-in px-3 py-1 text-wa-meta shadow-card" : "text-muted-foreground")}>No messages kept for this contact.</p>;
+  if (look === "whatsapp") {
+    const handlers = { ...(onReply ? { onReply } : {}), ...(onReact ? { onReact } : {}), ...(onMarkRead ? { onMarkRead } : {}) };
+    return (
+      <div className="flex flex-col pb-1" data-testid="wabiz-transcript-list">
+        {ordered.map((m, i) => {
+          const prev = ordered[i - 1];
+          const day = dayLabel(m.createdAt);
+          const newDay = !prev || dayLabel(prev.createdAt) !== day;
+          const first = newDay || prev!.direction !== m.direction || (prev!.direction === "out" && prev!.sentBy !== m.sentBy);
+          return (
+            <div key={m.id} className="flex flex-col">
+              {newDay && (
+                <p className="mx-auto my-2 rounded-lg bg-wa-bubble-in px-3 py-1 text-caption font-medium uppercase tracking-label text-wa-meta shadow-card" data-testid="wabiz-day">{day}</p>
+              )}
+              <WaChatBubble channel={channel} m={m} all={ordered} first={first} {...handlers} />
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div className="space-y-2" data-testid="wabiz-transcript-list">
       {ordered.map((m) => <WaMessageBubble key={m.id} channel={channel} m={m} all={ordered} {...(onReply ? { onReply } : {})} {...(onReact ? { onReact } : {})} {...(onMarkRead ? { onMarkRead } : {})} />)}
