@@ -20,6 +20,7 @@
  * Zip reading and writing use node:zlib only (no dependency).
  */
 
+import { skillPortabilityProblems } from "./skill-portability.js";
 import { inflateRawSync, deflateRawSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
 import {
@@ -422,6 +423,8 @@ export function parseSkillBundle(buf: Buffer, opts: { filename?: string; limits?
         skill.description = fm.description;
         if (fm.description.length > 1024) skill.errors.push(`The description is ${fm.description.length} characters: the limit is 1024`);
         if (/<\/?[A-Za-z][^>]*>/.test(fm.description)) skill.warnings.push("The description contains XML/HTML tags (the spec does not allow them)");
+        // every runtime (Polpo, Claude Code, Codex, OpenCode): the strictest limits as warnings
+        skill.warnings.push(...skillPortabilityProblems(skill.name, fm.description).filter((p) => !p.startsWith("The name")));
       }
       if (fm.license) skill.license = fm.license;
       if (fm.compatibility) {

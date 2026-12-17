@@ -55,9 +55,10 @@ In a review there is nobody to ask: write only what the conversations show.
 
 ## 2. Write it
 
-**name**: lowercase letters, digits and dashes, short, what it does ("weekly-sales-report", "invoice-intake").
+**name**: lowercase letters and digits with single dashes, at most 64, short, what it does
+("weekly-sales-report", "invoice-intake").
 
-**description** (one or two sentences): what it does AND when to use it, with the concrete contexts and
+**description** (one line, at most 500 characters): what it does AND when to use it, with the concrete contexts and
 words people use. Agents tend to under-use skills, so make it a little pushy: not "How to write the
 weekly report." but "How to write and send the weekly sales report. Use it whenever someone asks for the
 weekly report, the sales summary or 'how did the week go', even if they don't say 'report'."
@@ -98,6 +99,15 @@ Suggested shape (adapt it, don't fill it in mechanically):
 ## Pitfalls
 - …
 \`\`\`
+
+### Works on every runtime
+
+The same skill runs on Polpo's engine and on the agent harnesses (Claude Code, Codex, OpenCode), which
+read SKILL.md themselves with their own rules. So: the name as above (it is also the folder name); the
+description on one line and **under 500 characters** (Codex skips longer ones); no XML/HTML tags in it;
+in the body, call Polpo's tools by their plain name (image_edit, send_message): on a harness they are the
+same tools, under the runtime's prefix; paths to bundled files relative to the skill folder
+(references/…, scripts/…).
 
 ## 3. Check it before saving
 

@@ -773,6 +773,8 @@ const ALL_TOOL_NAMES: SystemToolName[] = ["read", "write", "edit", "bash", "glob
 export interface SystemToolsOptions {
   /** Where large outputs are offloaded (default: resolveToolOutputDir({ outputDir, polpoDir, agentName })). */
   toolOutputDir?: string;
+  /** More folders read/glob/grep/ls may open, read-only (e.g. the project's skills and playbooks). */
+  readablePaths?: string[];
   /** Polpo directory, used for the default offload dir when there is no outputDir. */
   polpoDir?: string;
   /** Agent name, used for the default per-agent offload dir. */
@@ -818,7 +820,8 @@ export function createSystemTools(cwd: string, allowedTools?: string[], allowedP
     ?? resolveToolOutputDir({ outputDir, polpoDir: options.polpoDir, agentName: options.agentName });
   // Offloaded outputs must be readable by read/grep/glob/ls even when the
   // offload dir sits outside the sandbox (read-only: write/edit are unchanged).
-  const readSandbox = isPathAllowed(toolOutputDir, sandbox) ? sandbox : withAllowedPaths(sandbox, toolOutputDir);
+  const readable = [toolOutputDir, ...(options.readablePaths ?? [])].filter((p) => !isPathAllowed(p, sandbox));
+  const readSandbox = readable.length ? withAllowedPaths(sandbox, ...readable) : sandbox;
 
   const factories: Record<SystemToolName, () => AgentTool<any>> = {
     read: () => createReadTool(cwd, readSandbox, _fs),
@@ -934,6 +937,8 @@ export const ALL_EXTENDED_TOOL_NAMES: string[] = [
 ];
 
 export interface CreateAllToolsOptions {
+  /** More folders the file-reading tools may open, read-only (a chat's skills and playbooks). */
+  readablePaths?: string[];
   /** Where chat and channel attachments are saved on this server (default: <workDir>/workspace/attachments). */
   attachmentsDir?: string;
   /** Working directory for the agent */
@@ -1059,6 +1064,7 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
     : undefined;
   tools.push(...createSystemTools(cwd, allowedTools, allowedPaths, options.outputDir, options.vault, options.fs, options.shell, {
     toolOutputDir, sandboxProvider: options.sandboxProvider, ...(commandEnv ? { commandEnv } : {}),
+    ...(options.readablePaths?.length ? { readablePaths: options.readablePaths } : {}),
     ...(options.harnessHost ? { harnessHost: true } : {}), ...(options.runMask ? { runMask: options.runMask } : {}),
   }));
 

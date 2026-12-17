@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-skills-every-runtime",
+    date: "2026-12-17",
+    kind: "fixed",
+    title: "Le skill funzionano su ogni motore, file compresi",
+    summary: "In chat gli agenti leggono i file allegati alle skill, e le skill valgono uguale su Polpo, Claude Code, Codex e OpenCode.",
+    body: [
+      "- In chat un agente ora **legge i file della skill** (le schede in references/, gli script): prima vedeva solo il testo principale.",
+      "- Polpo, **Claude Code, Codex e OpenCode** leggono le skill con regole diverse: Polpo ora le adatta da solo (nome e descrizione in un formato che vanno bene per tutti), così una skill non sparisce su un motore.",
+      "- Quando carichi una skill o un agente se ne crea una, ti avvisa se la descrizione è troppo lunga per qualche motore.",
+    ].join("\n"),
+    cta: { label: "Apri Skills", to: "/skills" },
+  },
+  {
     id: "2026-12-17-skill-creator-guide",
     date: "2026-12-17",
     kind: "improved",
