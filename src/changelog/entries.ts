@@ -33,6 +33,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-intent-fewer-questions",
+    date: "2026-12-17",
+    kind: "fixed",
+    title: "Meno richieste di permesso con un intento attivo",
+    summary: "Mentre un agente lavora dentro un intento approvato, i passi innocui fuori dal piano non chiedono più il permesso.",
+    body: [
+      "- Con un intento attivo, ogni passo fuori dal piano (aprire una scheda del browser, leggere, un comando, aggiornare l'intento) chiedeva il permesso. Ora lo decidono le regole normali dell'agente.",
+      "- L'intento si ferma e ti richiede l'ok solo per le cose che contano: pubblicare, pagare, mandare un messaggio, cancellare o usare credenziali fuori da quello che hai approvato.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-17-topics-remembered",
     date: "2026-12-17",
     kind: "improved",

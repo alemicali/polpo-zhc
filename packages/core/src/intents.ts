@@ -131,9 +131,25 @@ function sameFamily(tool: string, glob: string): boolean {
   return head(tool) === head(glob);
 }
 
-/** Is the call inside the intent, outside it in the same family (deviated), or unrelated? */
+/** The agent's bookkeeping (its intents, thread state, title, outcome): never part of an intent's scope. */
+const META_TOOLS = /^(intent_\w+|thread_update|set_session_title|register_outcome)$/;
+
+/**
+ * Is the call inside the intent, outside it in the same family (deviated), or unrelated?
+ * Only a consequential call can deviate (irreversible, spend, credential): a harmless one outside
+ * the scope (reading, a browser tab, a draft, a command) is "outside" and the agent's own rules
+ * decide it, so an active intent never turns every small step into a question.
+ */
 export function intentCovers(intent: Intent, call: IntentCall, now = new Date()): IntentCoverage {
+  const coverage = coverageOf(intent, call, now);
+  if (coverage.kind !== "deviated") return coverage;
+  const effect = call.effect ?? effectOf(call.tool);
+  return isIrreversible(effect) || effect.effect === "spend" || effect.effect === "credential" ? coverage : { kind: "outside" };
+}
+
+function coverageOf(intent: Intent, call: IntentCall, now: Date): IntentCoverage {
   if (!intentLive(intent, now)) return { kind: "outside" };
+  if (META_TOOLS.test(call.tool)) return { kind: "outside" };
   const s = intent.scope;
   const effect = call.effect ?? effectOf(call.tool);
   const toolIn = !s.tools?.length || s.tools.some((g) => globMatch(g, call.tool));
