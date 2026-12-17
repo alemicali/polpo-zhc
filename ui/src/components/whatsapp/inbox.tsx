@@ -104,11 +104,24 @@ function Conversation({ channel, contact, answeredBy, directSend, fns, onBack, o
   const m = useWaContactModel(channel, contact, fns);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  // stay on the latest message while it grows (pictures load after the first paint), unless the
+  // person scrolled up to read
+  const pinned = useRef(true);
   const count = m.conversation?.messages.length ?? 0;
   useEffect(() => {
     const el = scroller.current;
+    pinned.current = true;
     if (el) el.scrollTop = el.scrollHeight;
   }, [count]);
+  useEffect(() => {
+    const el = scroller.current;
+    const inner = content.current;
+    if (!el || !inner || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { if (pinned.current) el.scrollTop = el.scrollHeight; });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, []);
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <section className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="wa-inbox-conversation">
@@ -120,8 +133,9 @@ function Conversation({ channel, contact, answeredBy, directSend, fns, onBack, o
           </div>
           <Button size="sm" variant="outline" className="h-8 gap-1 text-xs xl:hidden" onClick={() => setDetailsOpen(true)}><Info className="h-3.5 w-3.5" /> Details</Button>
         </header>
-        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto bg-muted/20 px-3 py-3">
-          <WaContactTranscript m={m} />
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto bg-muted/20 px-3 py-3" data-testid="wa-inbox-transcript"
+          onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+          <div ref={content}><WaContactTranscript m={m} /></div>
         </div>
         <div className="border-t px-3 py-2">
           <WaContactComposer m={m} directSend={directSend} />
@@ -156,8 +170,14 @@ export function WaInbox({ channel, answeredBy, directSend, selected, onSelect }:
   const shown = useMemo(() => inboxFilter(sorted, filter, query), [sorted, filter, query]);
   const counts = useMemo(() => Object.fromEntries(INBOX_FILTERS.map((f) => [f.id, inboxFilter(sorted, f.id, "").length])) as Record<InboxFilter, number>, [sorted]);
   const open = contacts.find((c) => c.waId === selected) ?? null;
+  // opening a chat brings the whole inbox into view, so the composer is on screen
+  const box = useRef<HTMLDivElement>(null);
+  const openId = open?.waId;
+  useEffect(() => {
+    if (openId) box.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [openId]);
   return (
-    <div className="flex h-[calc(100dvh-16rem)] min-h-[30rem] overflow-hidden rounded-lg border bg-card" data-testid="wa-inbox">
+    <div ref={box} className="flex h-[calc(100dvh-7rem)] min-h-[30rem] scroll-mt-4 overflow-hidden rounded-lg border bg-card" data-testid="wa-inbox">
       <div className={cn("flex w-full min-w-0 flex-col border-r lg:w-80 lg:shrink-0", open && "hidden lg:flex")}>
         <div className="space-y-2 border-b p-2.5">
           <div className="relative">
