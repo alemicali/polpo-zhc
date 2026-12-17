@@ -146,7 +146,7 @@ describe("Polpo MCP server", () => {
       "polpo_rooms_list", "polpo_room_create", "polpo_room_update", "polpo_room_delete", "polpo_room_messages", "polpo_room_post", "polpo_room_wait",
       "polpo_chat_sessions_list", "polpo_chat_messages", "polpo_chat_session_update", "polpo_chat_session_delete",
       "polpo_memory_get", "polpo_memory_update",
-      "polpo_skills_list", "polpo_skill_get", "polpo_skill_create", "polpo_skill_update", "polpo_skill_install", "polpo_skill_delete", "polpo_skill_assign",
+      "polpo_skills_list", "polpo_skill_get", "polpo_skill_guide", "polpo_skill_create", "polpo_skill_update", "polpo_skill_install", "polpo_skill_delete", "polpo_skill_assign",
       "polpo_skill_upload_prepare", "polpo_skill_upload_finalize", "polpo_skill_files", "polpo_skill_file_read",
       "polpo_skill_versions", "polpo_skill_version_diff", "polpo_skill_publish", "polpo_skill_rollback", "polpo_skill_draft", "polpo_skill_restore",
       "polpo_schedules_list", "polpo_schedule_create", "polpo_schedule_update", "polpo_schedule_delete", "polpo_schedule_run",
