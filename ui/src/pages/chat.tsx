@@ -162,7 +162,8 @@ import { GroupSidebarSection } from "@/components/groups/group-list";
 import { ChatHistoryList, type ChatHistoryListProps } from "@/components/chat/chat-history-list";
 import type { HistorySurface } from "@/components/chat/history-styles";
 import { useMemberDirectory } from "@/components/groups/use-member-directory";
-import { VoiceCallBar, VoiceCallButton, useVoiceCall } from "@/components/chat/voice-call";
+import { VoiceCallBar, VoiceCallButton } from "@/components/chat/voice-call";
+import { useVoiceCall } from "@/hooks/use-voice-call";
 import { useGroups } from "@/hooks/use-rooms";
 import {
   closeNewGroup,
