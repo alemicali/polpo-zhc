@@ -1062,9 +1062,9 @@ export class ChannelGateway {
       return "Only people authorized to talk to me can approve or reject.";
     }
 
-    if (action === "approve") {
-      const result = await this.approvalResolver.approve(requestId, resolvedBy);
-      return result.ok ? "Approved successfully" : `Error: ${result.error}`;
+    if (action === "approve" || action === "always") {
+      const result = action === "always" ? await this.approvalResolver.approve(requestId, resolvedBy, "always") : await this.approvalResolver.approve(requestId, resolvedBy);
+      return result.ok ? (action === "always" ? "Approved — allowed from now on" : "Approved successfully") : `Error: ${result.error}`;
     } else if (action === "reject") {
       this.pendingRevise.set(actor?.pendingKey ?? chatId, requestId);
       return "Rejected — tell the agent why. Reply with your feedback:";

@@ -343,6 +343,43 @@ describe("steers", () => {
   }, 10_000);
 });
 
+describe("an approval answered in the chat", () => {
+  test("continueWith: a new turn when idle; the next message after the running turn when busy", async () => {
+    const sessions = orchestrator.getSessionStore()!;
+    const queueStore = orchestrator.getChatQueueStore();
+    const { createTurnScheduler } = await import("@polpo-ai/server");
+    const scheduler = createTurnScheduler({
+      getSessionStore: () => sessions,
+      getQueueStore: () => queueStore,
+      emit: () => {},
+      request: (req) => app.request("/v1/chat/completions", { method: req.method, headers: req.headers, body: req.body, duplex: "half" } as any),
+    });
+    try {
+      const sid = await sessions.create("approval idle");
+      await sessions.addMessage(sid, "user", "send it");
+      await sessions.addMessage(sid, "assistant", "Waiting for your OK.");
+      script([() => mockTextStream("Sent.")]);
+      expect(await scheduler.continueWith(sid, { id: "approval-apr_1", content: "[approval:apr_1] The person approved gmail_send." })).toBe("turn");
+      await waitFor(async () => (await messagesOf(sid)).some((m) => m.content === "Sent.") && await idle(sid));
+      expect((await messagesOf(sid)).map((m) => m.content)).toContain("[approval:apr_1] The person approved gmail_send.");
+
+      // busy: carried over to the head of the queue, once
+      const release = deferred();
+      const reached = deferred();
+      script([() => mockTextStream("Working."), () => mockTextStream("Done.")], { 0: release.promise }, { 0: reached.resolve });
+      const run = await startStream({ messages: [{ role: "user", content: "go" }] });
+      await reached.promise;
+      expect(await scheduler.continueWith(run.sessionId, { id: "approval-apr_2", content: "[approval:apr_2] Not approved: bash." })).toBe("queued");
+      expect(await scheduler.continueWith(run.sessionId, { id: "approval-apr_2", content: "[approval:apr_2] Not approved: bash." })).toBe("queued");
+      expect((await queueStore.get(run.sessionId)).items.map((i) => i.content)).toEqual(["[approval:apr_2] Not approved: bash."]);
+      release.resolve();
+      await run.text;
+    } finally {
+      scheduler.dispose();
+    }
+  }, 15_000);
+});
+
 describe("queue limits", () => {
   test("a session queue holds at most 50 prompts; reorder takes at most 200 ids", async () => {
     const sid = await newSessionWithAnswer();

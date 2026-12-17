@@ -435,6 +435,10 @@ export const MCP_EQUIVALENTS: Record<string, string> = {
   polpo_computer_image_show: "computer_image_get",
   // the decision card (an MCP App): decide and decisions answer with the same (answers, probabilities)
   polpo_decision_show: "decisions",
+  // the approval card (an MCP App): list_approvals has the same (an agent's actions, gates), approve_request answers
+  polpo_approval_show: "list_approvals",
+  // the connector-connect card (an MCP App): connector_connect gives the same sign-in link
+  polpo_connector_connect_show: "connector_connect",
   // the media card (an MCP App): image_generate and media_log answer with the same (the images, their provenance)
   polpo_image_show: "media_log",
   // the engines card (an MCP App): engines_list has the same (profiles, gateways, budgets)

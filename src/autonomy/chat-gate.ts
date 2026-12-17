@@ -2,11 +2,23 @@
  * The autonomy gate in the chat loop (docs/autonomy.md §6.1): agent web chats and Polpo's chat run
  * tools through an executor, not the run toolset, so the same decision is taken here before the
  * executor runs. Messages to people keep the chat's preview (the person sends them).
+ *
+ * A chat turn does not wait for the person: the request is shown as a card in the chat (origin
+ * sessionId + toolCallId) and the turn goes on. When the person answers, the chat continues by
+ * itself (chat-resume.ts) and the agent's next call with the same arguments picks the answer up:
+ * approved runs (with the person's edits), refused is refused — once.
  */
 import type { AutonomyContext, ConnectorToolMeta } from "@polpo-ai/core/autonomy";
 import { autonomyFor } from "./service.js";
 
-export type ChatGateVerdict = { run: true } | { run: false; text: string };
+export type ChatGateVerdict =
+  | { run: true; args?: Record<string, unknown>; approvalId?: string }
+  | { run: false; text: string; approvalId?: string };
+
+const waitingText = (reason: string, approvalId: string) =>
+  `This needs the person's approval (${reason}). It is shown to them as a card in this chat (request ${approvalId}). `
+  + "Tell them in one short sentence what you want to do and why, then stop and wait: do not try another way. "
+  + "When they answer, the chat continues by itself and you are told; call the tool again then with the same arguments.";
 
 export async function gateChatCall(polpoDir: string, o: {
   agent?: string; sessionId?: string; context?: AutonomyContext; tool: string; args: Record<string, unknown>;
@@ -24,15 +36,39 @@ export async function gateChatCall(polpoDir: string, o: {
     });
     if (result.decision === "deny") return { run: false, text: `Not allowed: ${result.reason}. Do not try another way to do the same thing; tell the person if it matters.` };
     if (result.decision !== "ask" || result.source.ruleId === "seed-chat-message-preview" || o.meta?.requiresApproval || o.tool === "browser_autofill") return { run: true };
+
+    // the same call was already asked in this chat: its answer (once), or still waiting
+    if (o.sessionId) {
+      const earlier = await service.findChatRequest(o.sessionId, o.tool, o.args);
+      if (earlier?.status === "pending") return { run: false, text: waitingText(result.reason, earlier.id), approvalId: earlier.id };
+      if (earlier?.status === "approved") {
+        service.consume(earlier.id);
+        const edited = earlier.resolution?.answer === "edit" && earlier.resolution.editedArgs && typeof earlier.resolution.editedArgs === "object"
+          ? earlier.resolution.editedArgs as Record<string, unknown> : undefined;
+        return { run: true, ...(edited ? { args: edited } : {}), approvalId: earlier.id };
+      }
+      if (earlier?.status === "rejected") {
+        service.consume(earlier.id);
+        return { run: false, text: `The person said no${earlier.note ? `: ${earlier.note}` : "."} Do not do it another way.`, approvalId: earlier.id };
+      }
+    }
+
     const outcome = await service.ask({ tool: o.tool, args: o.args }, result, {
       ...(o.agent ? { agent: o.agent } : {}),
       origin: { ...(o.sessionId ? { sessionId: o.sessionId } : {}), context, ...(o.toolCallId ? { toolCallId: o.toolCallId } : {}) },
       waitMs: 0,
     });
-    if (outcome.status === "approved") return { run: true };
-    if (outcome.status === "rejected") return { run: false, text: `The person said no${outcome.note ? `: ${outcome.note}` : "."}` };
+    if (outcome.status === "approved") {
+      service.consume(outcome.approvalId);
+      return { run: true, ...(outcome.answer === "edit" && outcome.editedArgs && typeof outcome.editedArgs === "object" ? { args: outcome.editedArgs as Record<string, unknown> } : {}), approvalId: outcome.approvalId };
+    }
+    if (outcome.status === "rejected") {
+      service.consume(outcome.approvalId);
+      return { run: false, text: `The person said no${outcome.note ? `: ${outcome.note}` : "."}`, approvalId: outcome.approvalId };
+    }
     if (outcome.status === "error") return { run: false, text: `This needs the person's approval, but it could not be asked: ${outcome.error}` };
-    return { run: false, text: `This needs the person's approval (${result.reason}): request ${outcome.approvalId} is waiting in their Approvals. Tell them what you want to do and why; do not try another way.` };
+    if (!o.sessionId) return { run: false, text: `This needs the person's approval (${result.reason}): request ${outcome.approvalId} is waiting in their Approvals. Tell them what you want to do and why; do not try another way.`, approvalId: outcome.approvalId };
+    return { run: false, text: waitingText(result.reason, outcome.approvalId), approvalId: outcome.approvalId };
   } catch {
     return { run: true };
   }

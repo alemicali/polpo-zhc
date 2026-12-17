@@ -569,6 +569,18 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       if (orchestrator.isInitialized) void turnScheduler.resumePending().catch(() => undefined);
     }, 3000);
     resumeTimer.unref?.();
+    // an approval answered in a chat: the chat goes on by itself (docs/autonomy.md §4)
+    orchestrator.on("approval:resolved", (e) => {
+      void (async () => {
+        const { chatToContinue, approvalMessage } = await import("../autonomy/chat-resume.js");
+        if (!chatToContinue(e)) return;
+        const req = await orchestrator.getApprovalRequest(e.requestId).catch(() => undefined);
+        const sessionId = chatToContinue({ ...e, origin: req?.origin ?? e.origin });
+        if (!req || !sessionId) return;
+        const content = approvalMessage({ ...e, ...(req.preview?.tool ? { tool: req.preview.tool } : {}), ...(req.note ? { note: req.note } : {}) });
+        await turnScheduler.continueWith(sessionId, { id: `approval-${req.id}`, content }, "approval");
+      })().catch((err) => console.warn(`[autonomy] could not continue the chat after approval ${e.requestId}: ${err instanceof Error ? err.message : String(err)}`));
+    });
   }
   // a turn's origin: a Telegram chat (checks, reports) or a WhatsApp Business chat (wabiz_* answer there)
   const isWaBusinessOrigin = (origin: import("@polpo-ai/core").ConversationCheckTarget) =>
@@ -1178,12 +1190,14 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // Whatever the agent's tools change is attributed to the agent
       // the autonomy gate decides each call before it runs (docs/autonomy.md §6.1)
       const metaByTool = new Map(tools.map((t: any) => [t.name, t.autonomyMeta]));
-      const attributed = (name: string, args: Record<string, unknown>, exec?: { sessionId?: string; onImages?: (images: ChatToolImage[]) => void }) =>
+      const attributed = (name: string, args: Record<string, unknown>, exec?: { sessionId?: string; toolCallId?: string; onImages?: (images: ChatToolImage[]) => void }) =>
         withEventOrigin({ source: "agent", by: agentConfig.name }, async () => {
           const { gateChatCall } = await import("../autonomy/chat-gate.js");
           const sessionId = exec?.sessionId ?? context?.sessionId?.();
-          const verdict = await gateChatCall(o.getPolpoDir(), { agent: agentConfig.name, ...(sessionId ? { sessionId } : {}), tool: name, args, meta: metaByTool.get(name) });
-          return verdict.run ? executor(name, args, exec) : verdict.text;
+          const verdict = await gateChatCall(o.getPolpoDir(), {
+            agent: agentConfig.name, ...(sessionId ? { sessionId } : {}), ...(exec?.toolCallId ? { toolCallId: exec.toolCallId } : {}), tool: name, args, meta: metaByTool.get(name),
+          });
+          return verdict.run ? executor(name, verdict.args ?? args, exec) : verdict.text;
         });
       // agent suites: a case's tool mocks answer before anything runs (no side effect)
       return { tools, executor: suiteToolExecutor(attributed), isInteractive };
@@ -1232,8 +1246,11 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         const connectorTool = connectorToolMap.get(name);
         // the autonomy gate on Polpo's own chat (instance policy; Polpo is not an agent of the team)
         const { gateChatCall } = await import("../autonomy/chat-gate.js");
-        const verdict = await gateChatCall(o.getPolpoDir(), { ...(context?.sessionId ? { sessionId: context.sessionId } : {}), tool: name, args, meta: (connectorTool as any)?.autonomyMeta });
+        const verdict = await gateChatCall(o.getPolpoDir(), {
+          ...(context?.sessionId ? { sessionId: context.sessionId } : {}), ...(context?.toolCallId ? { toolCallId: context.toolCallId } : {}), tool: name, args, meta: (connectorTool as any)?.autonomyMeta,
+        });
         if (!verdict.run) return verdict.text;
+        args = verdict.args ?? args;
         if (!connectorTool) return executeOrchestratorTool(name, args, o, context);
         try {
           const result = await connectorTool.execute(`polpo-${Date.now()}`, args as any);

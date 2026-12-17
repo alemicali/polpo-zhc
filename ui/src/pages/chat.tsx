@@ -141,7 +141,12 @@ import { composerKeyAction, mergeDraft, onComposerRestore, pendingSteers, usePen
 import { useBackgroundWaits } from "@/hooks/use-background-waits";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelWithEngine, EngineMark } from "@/components/shared/model-with-engine";
-import { useAgents, useEvents, useSkills, usePolpo } from "@polpo-ai/react";
+import { useAgents, useApprovals, useEvents, useSkills, usePolpo } from "@polpo-ai/react";
+import type { ApprovalRequest } from "@polpo-ai/react";
+import { ApprovalNoticeLine, ChatApprovalCard } from "@/components/approvals/action-approval";
+import { approvalNotice } from "@/lib/approvals";
+import { ConnectorConnectChatCard } from "@/components/connectors/connector-connect-chat-card";
+import { connectorSignIn } from "@/lib/connector-connect";
 import type { AgentConfig, Mission, PlaybookInfo, SkillWithAssignment, TaskSlim } from "@polpo-ai/react";
 import { cn } from "@/lib/utils";
 import { config } from "@/lib/config";
@@ -2644,6 +2649,26 @@ function ChatMessages() {
     }
   }, [forkSession, loadSession]);
 
+  // An agent's actions waiting for the person in this chat (docs/autonomy.md §4): each card sits
+  // under the reply whose tool call asked; one whose call is not shown goes under the last reply.
+  const { pending: chatApprovals, refetch: refetchChatApprovals } = useApprovals("pending", { ...(sessionId ? { sessionId } : {}), kind: "action", skip: !sessionId });
+  const approvalsByMessage = useMemo(() => {
+    const map = new Map<string, ApprovalRequest[]>();
+    if (chatApprovals.length === 0) return map;
+    const byCall = new Map<string, string>();
+    let lastAssistant: string | undefined;
+    for (const m of messages) {
+      if (m.role !== "assistant") continue;
+      lastAssistant = m.id;
+      for (const tc of m.toolCalls ?? []) if (tc.id) byCall.set(tc.id, m.id);
+    }
+    for (const r of chatApprovals) {
+      const at = (r.origin?.toolCallId && byCall.get(r.origin.toolCallId)) || lastAssistant;
+      if (at) map.set(at, [...(map.get(at) ?? []), r]);
+    }
+    return map;
+  }, [chatApprovals, messages]);
+
   // Resolve agent config for agent-direct sessions
   const { agents } = useAgents();
   const agentMap = agents ? Object.fromEntries(agents.map((a) => [a.name, a])) : {};
@@ -2745,6 +2770,8 @@ function ChatMessages() {
 
             const agentReply = msg.role === "user" ? parseAgentReply(msg.content) : null;
             if (agentReply) return <AgentReplyCard reply={agentReply} ts={msg.ts} />;
+            const notice = msg.role === "user" ? approvalNotice(msg.content) : undefined;
+            if (notice) return <ApprovalNoticeLine notice={notice} ts={msg.ts} />;
             return msg.role === "user" ? (
               <div className="group w-full py-4 px-4">
                 <div className="mx-auto max-w-3xl">
@@ -2899,6 +2926,13 @@ function ChatMessages() {
                             disabled={isLoading || !pendingEmail}
                           />
                         )}
+                        {!isStreaming && (msg.toolCalls ?? []).map((tc) => {
+                          const signIn = connectorSignIn(tc);
+                          return signIn ? <ConnectorConnectChatCard key={`connect-${tc.id}`} signIn={signIn} /> : null;
+                        })}
+                        {approvalsByMessage.get(msg.id)?.map((r) => (
+                          <ChatApprovalCard key={r.id} request={r} onResolved={refetchChatApprovals} />
+                        ))}
                         {/* I widget sono renderizzati INLINE nei segments
                             (vedi map sopra), nel loro punto cronologico —
                             non più in fondo al messaggio. */}

@@ -27,7 +27,7 @@ import { sessionLeases } from "./session-lease.js";
 import { internalCallHeaders } from "./internal-call.js";
 
 export type TurnOutcome = "completed" | "interactive" | "error" | "aborted" | "max_turns";
-export type TurnStartReason = "queue" | "steer" | "fork" | "send-now";
+export type TurnStartReason = "queue" | "steer" | "fork" | "send-now" | "approval";
 
 export interface CarriedSteer {
   id: string;
@@ -155,6 +155,22 @@ export class TurnScheduler {
     }
     if (taken.length > 0) this.deps.emit("chat:queue-updated", { sessionId });
     return taken;
+  }
+
+  /**
+   * The session goes on by itself with `content` (an approval was answered in it): a new turn now,
+   * or, when the session is busy, the next message after the running turn (whatever auto-send says).
+   */
+  async continueWith(sessionId: string, steer: CarriedSteer, reason: TurnStartReason = "approval"): Promise<"turn" | "queued" | undefined> {
+    if (await this.isCarried(sessionId, steer.id)) return "queued";
+    try {
+      const started = await this.startTurn(sessionId, { content: steer.content, reason });
+      return started ? "turn" : undefined;
+    } catch (err) {
+      if (!(err instanceof SessionBusyError)) throw err;
+      await this.carryOver(sessionId, [steer]);
+      return "queued";
+    }
   }
 
   /** The queue changed (or was looked at): auto-send may apply now. */

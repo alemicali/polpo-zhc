@@ -128,7 +128,7 @@ export type { UseArtifactUploadReturn } from "./hooks/use-artifact-upload.js";
 export type { UseSkillBundleUploadReturn } from "./hooks/use-skill-bundle-upload.js";
 export { useNotifications } from "./hooks/use-notifications.js";
 export { useApprovals } from "./hooks/use-approvals.js";
-export type { UseApprovalsReturn } from "./hooks/use-approvals.js";
+export type { UseApprovalsReturn, UseApprovalsOptions } from "./hooks/use-approvals.js";
 export { useApprovalContext } from "./hooks/use-approval-context.js";
 export type { UseApprovalContextReturn } from "./hooks/use-approval-context.js";
 export { useActiveDelays } from "./hooks/use-active-delays.js";

@@ -492,6 +492,15 @@ describe("ChannelGateway — handleApprovalCallback", () => {
     expect(resolver.approve).toHaveBeenCalledWith("req-1", "Alice (telegram:42)");
   });
 
+  it("always (an agent's action): approves with answer always", async () => {
+    const resolver = createMockApprovalResolver();
+    const { gateway } = createGateway({ approvalResolver: resolver });
+
+    const result = await gateway.handleApprovalCallback("always", "req-1", "chat-1", "Alice (telegram:42)");
+    expect(result).toBe("Approved — allowed from now on");
+    expect(resolver.approve).toHaveBeenCalledWith("req-1", "Alice (telegram:42)", "always");
+  });
+
   it("reject action sets pending revise state", async () => {
     const resolver = createMockApprovalResolver();
     const { gateway } = createGateway({ approvalResolver: resolver });

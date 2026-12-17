@@ -346,3 +346,28 @@ interface Topic { id: string; title: string; status: "active" | "paused" | "clos
   `simulateAutonomy`, `getAutonomyDecisions`, React `useAutonomy`; UI Settings → Autonomy and the
   agent's Autonomy tab. The approval card in the chat, its MCP widget and mobile come with phase 3.
 - Removed: the unused `needsApproval()`.
+
+### Phase 3 — what shipped
+
+- **Chat approval card**: an action asked in an agent or Polpo chat is an approval of kind `action`
+  with `origin.sessionId`, `origin.toolCallId` and `context`. The web chat shows it as a card under
+  the reply that asked (what, why, the fields) with Once / Always / Edit (JSON of the arguments) /
+  No (with a note for the agent); the Approvals page shows where it was asked, with a link to the
+  chat (`/chat?session=`) or the task.
+- **The chat goes on by itself**: when a chat's action is answered, `approval:resolved` (now with
+  `kind`, `answer`, `origin`) continues that chat with a short `[approval:<id>] …` message
+  (`TurnScheduler.continueWith`, reason `approval`; carried over if a turn is running). The web chat
+  shows it as a line ("Approved · gmail_send"), not as a user message. The agent calls the tool
+  again with the same arguments: the gate finds the answer (same session, tool and arguments,
+  answered in the last 30 minutes), runs it — with the person's edits — or refuses it, and marks it
+  used (`.polpo/autonomy/consumed.json`). While waiting, calling again does not ask twice. Channel
+  chats (Telegram, WhatsApp) and task runs pick the answer up on their next call.
+- **Push and Telegram**: the push for an action asked in a chat carries `sessionId` and
+  `chat/<sessionId>`; Telegram shows ✅ Once / ♾️ Always / ❌ No for an agent's action.
+- **MCP Apps**: `polpo_approval_show` (the approval card: one request or what waits, answered from
+  the card through `polpo_approval_resolve`) and `polpo_connector_connect_show` (one connector: a
+  sign-in button with a fresh link, the dashboard page for tokens and apps, or that it works; it
+  checks again after the sign-in). In the web chat a `connector_connect` result with a sign-in link
+  is shown as a card with a Sign in button.
+- **SDK**: `useApprovals(status, { sessionId, taskId, kind })`; `approve` takes `answer` and
+  `editedArgs`.

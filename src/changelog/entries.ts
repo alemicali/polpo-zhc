@@ -33,6 +33,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-chat-approvals",
+    date: "2026-12-17",
+    kind: "new",
+    title: "Le richieste di permesso arrivano nella chat",
+    summary: "Quando un agente ti chiede il permesso in chat, rispondi lì dalla scheda e la conversazione riparte da sola.",
+    body: [
+      "Quando un agente in chat vuole fare qualcosa che richiede il tuo permesso, lo vedi **subito sotto la sua risposta**: cosa vuole fare, con quali dati e perché te lo chiede.",
+      "",
+      "- Rispondi **Una volta**, **Sempre**, **Modifica** (cambi i dati prima che parta) o **No** (con una nota per l'agente).",
+      "- Appena rispondi la chat **riparte da sola**: l'agente fa l'azione, con le tue modifiche, oppure lascia perdere.",
+      "- In **Approvazioni** ogni richiesta dice da dove arriva, con il link alla chat. Le notifiche aprono la chat giusta e su Telegram c'è anche **Sempre**.",
+      "- Quando un agente ti chiede di collegare un connettore vedi una scheda con il pulsante **Accedi**, invece di un link nel testo.",
+    ].join("\n"),
+    cta: { label: "Apri Approvazioni", to: "/approvals" },
+  },
+  {
     id: "2026-12-17-chat-tools-quiet",
     date: "2026-12-17",
     kind: "improved",

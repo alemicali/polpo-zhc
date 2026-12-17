@@ -36,6 +36,8 @@ const WIDGETS = {
   "usage-card": { constant: "USAGE_CARD_HTML", css: ["agent-card/style.css", "usage-card/style.css"] },
   "backup-card": { constant: "BACKUP_CARD_HTML", css: ["agent-card/style.css", "backup-card/style.css"] },
   "apns-card": { constant: "APNS_CARD_HTML", css: ["agent-card/style.css", "apns-card/style.css"] },
+  "approval-card": { constant: "APPROVAL_CARD_HTML", css: ["agent-card/style.css", "approval-card/style.css"] },
+  "connector-connect-card": { constant: "CONNECTOR_CONNECT_CARD_HTML", css: ["agent-card/style.css", "connector-connect-card/style.css"] },
 };
 
 async function widgetHtml(name, sheets) {
