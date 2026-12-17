@@ -698,9 +698,10 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
     throw new Error("A run for an app's user needs a fresh remote machine (Daytona or E2B), and none could be made");
   }
   // ...and their path arguments are the VM's paths: its working and output directories, home,
-  // /tmp and the run's volumes (plus the global skills, copied in readable), not this server's.
+  // /tmp, the run's volumes, the project's skills and playbooks (copied in readable) and the global
+  // skills, not this server's.
   if (remoteFs) {
-    const roots = remoteRunRoots(cwd, outputDir, ctx);
+    const roots = remoteRunRoots(cwd, outputDir, ctx, undefined, { context: !userCtx });
     effectiveAllowedPaths = globalSkillsDir ? withAllowedPaths(roots, globalSkillsDir) : roots;
   }
 
@@ -1078,11 +1079,18 @@ export interface AgentToolset {
 
 /**
  * The folders of a remote computer Polpo's tools may use for a run there (remoteAllowedRoots):
- * the working directory, the output directory, home, /tmp and the volumes attached to the run.
+ * the working directory, the output directory, home, /tmp and the volumes attached to the run —
+ * plus, unless `context` is false (a run for an app's user), the project's skills and playbooks,
+ * which the workspace copies into the machine read-only at the same path (`readable`), so a skill's
+ * bundled files (references/, scripts/) can be read where its instructions point.
  */
-export function remoteRunRoots(cwd: string, outputDir: string | undefined, ctx: Pick<SpawnContext, "volumes"> | undefined, given?: string[]): string[] {
+export function remoteRunRoots(
+  cwd: string, outputDir: string | undefined, ctx: Pick<SpawnContext, "volumes" | "polpoDir"> | undefined, given?: string[],
+  opts: { context?: boolean } = {},
+): string[] {
   if (given && isRemoteRoots(given)) return given;
-  return remoteAllowedRoots({ cwd, ...(outputDir ? { outputDir } : {}), volumes: (ctx?.volumes ?? []).filter((v) => v.remote) });
+  const roots = remoteAllowedRoots({ cwd, ...(outputDir ? { outputDir } : {}), volumes: (ctx?.volumes ?? []).filter((v) => v.remote) });
+  return opts.context !== false && ctx?.polpoDir ? withAllowedPaths(roots, join(ctx.polpoDir, "skills"), join(ctx.polpoDir, "playbooks")) : roots;
 }
 
 /** The project's task store in this process: the database's, else the JSON files (read fresh each time). */
@@ -1122,7 +1130,7 @@ export async function buildAgentToolset(o: {
   const { agentConfig, cwd, ctx, outputDir, remoteFs, shell, browserProfileDir } = o;
   // A remote computer: the tools' path arguments are the computer's paths (their I/O goes through
   // its workspace), within its own folders rather than this server's working directory.
-  const effectiveAllowedPaths = remoteFs ? remoteRunRoots(cwd, outputDir, ctx, o.effectiveAllowedPaths) : o.effectiveAllowedPaths;
+  const effectiveAllowedPaths = remoteFs ? remoteRunRoots(cwd, outputDir, ctx, o.effectiveAllowedPaths, { context: !o.task?.userContext }) : o.effectiveAllowedPaths;
   const sandboxProvider = o.sandboxProvider as any;
   // a run for a user of an app (agent endpoint): only the user-safe tools it lists, no vault
   if (o.task?.userContext) return buildUserTaskToolset(o, o.task.userContext, effectiveAllowedPaths, sandboxProvider);

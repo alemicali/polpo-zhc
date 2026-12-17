@@ -91,6 +91,15 @@ describe("the roots of a remote computer", () => {
     expect(remoteRunRoots(CWD, undefined, undefined, roots)).toBe(roots);
   });
 
+  test("the project's skills and playbooks (copied in read-only) are readable on the computer, except in a run for an app's user", () => {
+    const roots = remoteRunRoots(CWD, undefined, { volumes: [], polpoDir: "/data/p/.polpo" } as any);
+    expect(roots).toContain("/data/p/.polpo/skills");
+    expect(roots).toContain("/data/p/.polpo/playbooks");
+    expect(isRemoteRoots(roots)).toBe(true);
+    const user = remoteRunRoots(CWD, undefined, { volumes: [], polpoDir: "/data/p/.polpo" } as any, undefined, { context: false });
+    expect(user).not.toContain("/data/p/.polpo/skills");
+  });
+
   test("this server's runs keep their rules: the working directory only, symlinks resolved", () => {
     const sandbox = resolveAllowedPaths(CWD);
     expect(isRemoteRoots(sandbox)).toBe(false);
