@@ -348,7 +348,8 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
       return c.json({ ok: false, error: "Session not found", code: "NOT_FOUND" }, 404);
     }
     // where its checks worked goes with it (the checks end: nothing left to report to)
-    for (const s of await sessionStore.listSessions().catch(() => [])) {
+    // (best effort: the chat is deleted either way)
+    for (const s of await Promise.resolve().then(() => sessionStore.listSessions()).catch(() => [])) {
       if ((s as { scope?: string }).scope === checkRunsScope(id)) await sessionStore.deleteSession(s.id).catch(() => false);
     }
     // Its files: the attachments (a file another conversation also points at stays) and the images it made.
