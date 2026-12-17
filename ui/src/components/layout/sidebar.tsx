@@ -29,6 +29,7 @@ import {
   Gauge,
   Columns3,
   Globe2,
+  MessageSquareText,
 } from "lucide-react";
 import { usePolpo } from "@polpo-ai/react";
 import { useProjectInfo } from "@/hooks/use-polpo";
@@ -67,6 +68,7 @@ const nav: NavSection[] = [
       { to: "/missions", icon: Target, label: "Missions" },
       { to: "/tasks", icon: ListChecks, label: "Tasks" },
       { to: "/approvals", icon: ShieldCheck, label: "Approvals" },
+      { to: "/whatsapp", icon: MessageSquareText, label: "WhatsApp" },
     ],
   },
   {

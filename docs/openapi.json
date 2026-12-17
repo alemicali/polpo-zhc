@@ -69519,7 +69519,7 @@
           "WhatsApp Business"
         ],
         "summary": "Contacts",
-        "description": "Contacts newest first, each with its 24-hour window (open, when it closes), opt-in and opt-out.",
+        "description": "Contacts newest first, each with its 24-hour window (open, when it closes), opt-in and opt-out, and its latest message (lastMessage: direction, type, preview, media kind, status, sender, time).",
         "parameters": [
           {
             "schema": {

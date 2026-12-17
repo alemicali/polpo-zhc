@@ -41,6 +41,7 @@ import {
   ListChecks,
   type LucideIcon,
   MessageCircle,
+  MessageSquareText,
   MessagesSquare,
   Monitor,
   MousePointerClick,
@@ -121,6 +122,7 @@ export const DRILL_IN_NAV: NavNode[] = [
   link("dashboard", "Dashboard", LayoutDashboard, "/dashboard"),
   { kind: "group", id: "chat", label: "Chat", icon: MessageCircle, to: "/chat", panel: "chat-history", children: [] },
   link("approvals", "Approvals", ShieldCheck, "/approvals", "approvals"),
+  link("whatsapp", "WhatsApp", MessageSquareText, "/whatsapp"),
   {
     kind: "group", id: "work", label: "Work", icon: Briefcase, children: [
       link("missions", "Missions", Target, "/missions"),

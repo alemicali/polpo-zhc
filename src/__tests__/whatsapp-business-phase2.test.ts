@@ -1199,3 +1199,31 @@ describe("an endpoint's WhatsApp turn: one answer, its voice, its images", () =>
     expect(createWabizTools({ service: () => r.service, sender: "leo", locked: true, generateImage }).some((t) => t.name === "image_generate")).toBe(false);
   });
 });
+
+// ── The inbox: each contact's latest message ────────────────────────
+
+describe("contacts carry their latest message (the WhatsApp page's inbox)", () => {
+  it("shows what they wrote, then what was answered and by whom", async () => {
+    const r = await rig();
+    await post(r, delivery({ messages: [msg("wamid.in1", "text", { text: { body: "  Ciao,\n vorrei   prenotare un tavolo per stasera  " } })] }));
+    let [c] = await r.service.contacts("shop");
+    expect(c!.lastMessage).toMatchObject({ id: "wamid.in1", direction: "in", type: "text", preview: "Ciao, vorrei prenotare un tavolo per stasera" });
+
+    r.now.t += 60_000;
+    await r.service.sendText("shop", CUSTOMER, "Certo! Per quante persone?", { sentBy: "operator" });
+    [c] = await r.service.contacts("shop");
+    expect(c!.lastMessage).toMatchObject({ direction: "out", sentBy: "operator", preview: "Certo! Per quante persone?" });
+  });
+
+  it("cuts a long text to 160 characters and names the media kind", async () => {
+    const r = await rig();
+    await post(r, delivery({ messages: [msg("wamid.long", "text", { text: { body: "a".repeat(400) } })] }));
+    let [c] = await r.service.contacts("shop");
+    expect(c!.lastMessage!.preview).toHaveLength(160);
+    expect(c!.lastMessage!.preview!.endsWith("…")).toBe(true);
+    r.now.t += 60_000;
+    await post(r, delivery({ messages: [msg("wamid.voice", "audio", { audio: { id: "m1", mime_type: "audio/ogg", voice: true } }, { timestamp: String(r.now.t / 1000) })] }));
+    [c] = await r.service.contacts("shop");
+    expect(c!.lastMessage).toMatchObject({ id: "wamid.voice", mediaKind: "voice" });
+  });
+});

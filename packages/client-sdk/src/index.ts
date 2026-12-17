@@ -376,6 +376,7 @@ export type {
   WaBusinessEvent,
   WaBusinessEventPage,
   WaBusinessContact,
+  WaBusinessLastMessage,
   SlackStatus,
   SlackSecretKind,
   SlackConnectionState,

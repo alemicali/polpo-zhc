@@ -53,6 +53,7 @@ import {
   BrainCircuit,
   Radio,
   Globe2,
+  MessageSquareText,
 } from "lucide-react";
 import {
   ResizablePanelGroup,
@@ -150,6 +151,7 @@ const secondaryGroups: TabGroup[] = [
     icon: ShieldCheck,
     tabs: [
       { path: "/approvals", icon: ShieldCheck, label: "Approvals" },
+      { path: "/whatsapp", icon: MessageSquareText, label: "WhatsApp" },
       { path: "/notifications", icon: Bell, label: "Notifications" },
       { path: "/schedules", icon: CalendarClock, label: "Schedules" },
       { path: "/triggers", icon: Webhook, label: "Triggers" },
@@ -205,6 +207,7 @@ const tabs: TabDef[] = [
   { path: "/terminal", icon: Terminal, label: "Terminal" },
   { path: "/browser", icon: AppWindow, label: "App Preview" },
   { path: "/agent-live", icon: MousePointerClick, label: "Browser Automation" },
+  { path: "/whatsapp", icon: MessageSquareText, label: "WhatsApp" },
   { path: "/notifications", icon: Bell, label: "Notifications" },
   { path: "/schedules", icon: CalendarClock, label: "Schedules" },
   { path: "/triggers", icon: Webhook, label: "Triggers" },

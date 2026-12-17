@@ -11,6 +11,7 @@ import { AlertTriangle, Activity, ArrowRightLeft, BookOpen, Building2, CheckCirc
 import type { NotificationChannelConfig, NotificationChannelType } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -214,6 +215,9 @@ function SheetBody({ target, channels, live, onOpenChange, onSave, onCreated, on
 
         {draft.type === "whatsapp-business" && saved && savedName && (
           <SheetSection title="Contacts" icon={Contact} description="People who wrote to the number: the 24-hour window, opt-in and opt-out, blocks. Open one for the conversation (media, buttons, lists, templates, replies, reactions) and to write to them; record what they told you, block them, or erase a contact with its messages (GDPR)." testId="section-contacts">
+            <Button asChild size="sm" variant="outline" className="mb-2 h-7 text-xs">
+              <Link to={`/whatsapp?channel=${encodeURIComponent(savedName)}`} data-testid="wabiz-open-page">Open the WhatsApp page: conversations, approvals, templates…</Link>
+            </Button>
             <WaBusinessContacts channel={savedName} />
           </SheetSection>
         )}

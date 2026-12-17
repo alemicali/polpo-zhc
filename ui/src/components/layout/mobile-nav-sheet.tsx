@@ -37,6 +37,7 @@ import {
   Radio,
   MessagesSquare,
   Globe2,
+  MessageSquareText,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -92,6 +93,7 @@ const NAV_GROUPS: { title: string; items: { to: string; icon: typeof LayoutDashb
     title: "Operate",
     items: [
       { to: "/approvals", icon: ShieldCheck, label: "Approvals" },
+      { to: "/whatsapp", icon: MessageSquareText, label: "WhatsApp" },
       { to: "/notifications", icon: Bell, label: "Notifications" },
       { to: "/schedules", icon: CalendarClock, label: "Schedules" },
       { to: "/triggers", icon: Webhook, label: "Triggers" },

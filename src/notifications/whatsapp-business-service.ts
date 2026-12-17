@@ -137,6 +137,33 @@ export interface WaBizAccountEvent {
   value: Record<string, unknown>;
 }
 
+/** A conversation's latest message, as the inbox shows it. */
+export interface WaBizLastMessage {
+  id: string;
+  direction: "in" | "out";
+  type: string;
+  /** The text (at most 160 characters), a caption or a template's name. */
+  preview?: string;
+  mediaKind?: string;
+  status: string;
+  sentBy?: string;
+  at: string;
+}
+
+const PREVIEW_MAX = 160;
+
+/** The inbox's summary of a message. */
+export function lastMessageOf(m: WaBizMessage): WaBizLastMessage {
+  const raw = m.revoked ? undefined : (m.text ?? m.media?.caption ?? (m.template ? m.template.name : undefined));
+  const preview = raw?.replace(/\s+/g, " ").trim();
+  return {
+    id: m.id, direction: m.direction, type: m.type, status: m.status, at: m.createdAt,
+    ...(preview ? { preview: preview.length > PREVIEW_MAX ? `${preview.slice(0, PREVIEW_MAX - 1)}…` : preview } : {}),
+    ...(m.media?.kind ? { mediaKind: m.media.voice ? "voice" : m.media.kind } : {}),
+    ...(m.sentBy ? { sentBy: m.sentBy } : {}),
+  };
+}
+
 export interface WaBizChannelStatus {
   channel: string;
   phoneNumberId?: string;
@@ -2414,10 +2441,21 @@ export class WaBusinessService implements WaBusinessNotifier {
     return this.log.get(name, id);
   }
 
-  async contacts(name: string, limit = 100): Promise<Array<WaBizContact & { window: { open: boolean; closesAt?: string } }>> {
+  async contacts(name: string, limit = 100): Promise<Array<WaBizContact & { window: { open: boolean; closesAt?: string }; lastMessage?: WaBizLastMessage }>> {
     this.need(name);
     const now = this.now();
-    return (await this.o.store().listContacts(name, { limit })).filter((c) => !c.aliasOf).map((c) => ({ ...c, window: { open: canSendFreeForm(c, now), ...(windowClosesAt(c, now) ? { closesAt: windowClosesAt(c, now) } : {}) } }));
+    const store = this.o.store();
+    const list = (await store.listContacts(name, { limit })).filter((c) => !c.aliasOf);
+    // each conversation's latest message, for the inbox (preview, who wrote last, when)
+    const lasts = await Promise.all(list.map((c) => store.listMessages(name, { waId: c.waId, limit: 1 }).then((m) => m[0]).catch(() => undefined)));
+    return list.map((c, i) => {
+      const last = lasts[i];
+      return {
+        ...c,
+        window: { open: canSendFreeForm(c, now), ...(windowClosesAt(c, now) ? { closesAt: windowClosesAt(c, now) } : {}) },
+        ...(last ? { lastMessage: lastMessageOf(last) } : {}),
+      };
+    });
   }
 
   async conversation(name: string, to: string, limit = 50): Promise<WaBizConversation> {

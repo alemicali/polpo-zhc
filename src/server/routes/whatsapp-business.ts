@@ -290,7 +290,7 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
 
   app.openapi(createRoute({
     method: "get", path: "/{name}/contacts", tags, summary: "Contacts",
-    description: "Contacts newest first, each with its 24-hour window (open, when it closes), opt-in and opt-out.",
+    description: "Contacts newest first, each with its 24-hour window (open, when it closes), opt-in and opt-out, and its latest message (lastMessage: direction, type, preview, media kind, status, sender, time).",
     request: { params: z.object({ name: nameParam }), query: z.object({ limit: z.coerce.number().int().min(1).max(500).optional() }) },
     responses: { 200: json(anyData, "Contacts"), ...errors },
   }), async (c) => run(c, async (s) => ({ contacts: await s.contacts(c.req.valid("param").name, c.req.valid("query").limit ?? 100) })));

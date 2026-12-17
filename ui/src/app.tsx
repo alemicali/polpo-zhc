@@ -33,6 +33,7 @@ const NotificationsPage = lazy(() => import("@/pages/notifications").then(m => (
 const ApprovalsPage = lazy(() => import("@/pages/approvals").then(m => ({ default: m.ApprovalsPage })));
 const PlaybooksPage = lazy(() => import("@/pages/playbooks").then(m => ({ default: m.PlaybooksPage })));
 const PlaybookDetailPage = lazy(() => import("@/pages/playbook-detail").then(m => ({ default: m.PlaybookDetailPage })));
+const WhatsAppPage = lazy(() => import("@/pages/whatsapp").then(m => ({ default: m.WhatsAppPage })));
 const ConfigPage = lazy(() => import("@/pages/config").then(m => ({ default: m.ConfigPage })));
 const SkillsPage = lazy(() => import("@/pages/skills").then(m => ({ default: m.SkillsPage })));
 const SkillDetailPage = lazy(() => import("@/pages/skill-detail").then(m => ({ default: m.SkillDetailPage })));
@@ -228,6 +229,7 @@ export function App() {
           <Route path="memory" element={<Suspense fallback={<PageLoader />}><MemoryPage /></Suspense>} />
           <Route path="logs" element={<Navigate to="/events?view=history" replace />} />
           <Route path="notifications" element={<Suspense fallback={<PageLoader />}><NotificationsPage /></Suspense>} />
+          <Route path="whatsapp" element={<Suspense fallback={<PageLoader />}><WhatsAppPage /></Suspense>} />
           <Route path="approvals" element={<Suspense fallback={<PageLoader />}><ApprovalsPage /></Suspense>} />
           <Route path="playbooks" element={<Suspense fallback={<PageLoader />}><PlaybooksPage /></Suspense>} />
           <Route path="playbooks/:name" element={<Suspense fallback={<PageLoader />}><PlaybookDetailPage /></Suspense>} />
