@@ -10,7 +10,8 @@ import { toast } from "sonner";
 import { useAgents, useAutonomy } from "@polpo-ai/react";
 import type { AutonomyLevel, AutonomyPolicy, AutonomyRule } from "@polpo-ai/react";
 import { Button } from "@/components/ui/button";
-import { CONTEXT_LABEL, DecisionLog, LEVELS, LevelTable, RuleRow, RulesEditor, Simulator, selectClass } from "@/components/autonomy/autonomy-parts";
+import { DecisionLog, LevelTable, RuleRow, RulesEditor, Simulator } from "@/components/autonomy/autonomy-parts";
+import { CONTEXT_LABEL, LEVELS, selectClass } from "@/lib/autonomy";
 
 const levelSelect = (value: AutonomyLevel | undefined, onChange: (v: AutonomyLevel | undefined) => void, label: string, names: Record<string, string>) => (
   <select className={selectClass} value={value ?? ""} onChange={(e) => onChange((e.target.value || undefined) as AutonomyLevel | undefined)} aria-label={label}>

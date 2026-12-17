@@ -12,7 +12,8 @@ import { useAutonomy } from "@polpo-ai/react";
 import type { AutonomyContext, AutonomyLevel, AutonomyPolicy } from "@polpo-ai/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { CONTEXTS, CONTEXT_LABEL, DecisionLog, LEVELS, LevelTable, RuleRow, RulesEditor, Simulator, selectClass } from "@/components/autonomy/autonomy-parts";
+import { DecisionLog, LevelTable, RuleRow, RulesEditor, Simulator } from "@/components/autonomy/autonomy-parts";
+import { CONTEXTS, CONTEXT_LABEL, LEVELS, selectClass } from "@/lib/autonomy";
 import { useAgentDetail } from "./agent-detail-context";
 
 type Levels = Partial<Record<AutonomyContext, AutonomyLevel>>;
