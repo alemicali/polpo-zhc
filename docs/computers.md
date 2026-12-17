@@ -31,7 +31,8 @@ Every agent has the implicit computer **`host`**: this server, with the sandbox 
 |---|---|
 | `id` | Slug (`a-z`, `0-9`, `-`, up to 40). `host` and `ephemeral` are reserved. |
 | `name`, `description` | Shown in the dashboard. |
-| `kind` | `daytona`, `e2b`, or `host` (this server: useful with an egress proxy). Cannot change. |
+| `kind` | `daytona`, `e2b`, `ssh` (an always-on machine of your own, see [SSH machines](#ssh-machines-any-always-on-server-eg-ovh)), or `host` (this server: useful with an egress proxy). Cannot change. |
+| `connection` | `kind: "ssh"` only, and required there: `{ host, port?, user?, keyRef: { owner, service }, hostKey? }` — see [SSH machines](#ssh-machines-any-always-on-server-eg-ovh). |
 | `snapshot` / `image` | Daytona v0: a snapshot (default: the instance's `settings.sandbox.providers.daytona.snapshot`) or a Docker image (sized by `resources`). Daytona v2: `image` is an image of the Daytona project (default: the instance's `providers.daytona.image`, else the Polpo runner image `polpo-runner-vm-5`; while that image is not built in the project, `polpo-runner-vm-4`, with a warning once an hour, and what it lacks for the full tunnel is installed on first use); `snapshot` is ignored. |
 | `template` | E2B template (default: the instance's). |
 | `imageRef` | `{ image, version? }`: a [computer image](computer-images.md) of the registry instead of `image` / `snapshot` / `template` (not both). It resolves to that version's provider-side name for the computer's kind — Daytona v2 image, Daytona v0 snapshot, E2B template; no `version` (or `"latest"`): the image's production version. Saving answers a `warning` when that version is not built (ready) on the computer's provider; `registryImage` in the computer's view shows the resolved version, the build there and a newer published version. Applies to a new machine (Reset). |
@@ -126,6 +127,73 @@ every provider:
   **Polpo's model relay**: the VM's base URL becomes `<POLPO_PUBLIC_URL>/api/v1/harness-relay/<token>`
   and Polpo applies the same rules outside the VM (see harnesses.md → Credential brokering, and the
   Funnel path to expose).
+
+## SSH machines (any always-on server, e.g. OVH)
+
+A computer of `kind: "ssh"` is a Linux machine you already have — a VPS, a cloud VM (OVH, Hetzner,
+AWS…), a box at home — that Polpo reaches over SSH. Agents work on it exactly as on a Daytona or E2B
+computer: chats and tasks run there, harnesses (Claude Code, Codex) run there, its terminal, files,
+disk, desktop and live view, take control, the egress through Tailscale and `maxConcurrentRuns` all
+work. What differs is the lifecycle: **Polpo never creates, stops, resets or deletes anything on it.**
+
+```json
+{
+  "id": "casa",
+  "name": "Atlas",
+  "kind": "ssh",
+  "connection": {
+    "host": "51.75.1.2",
+    "user": "debian",
+    "keyRef": { "owner": "polpo-infra", "service": "ovh-casa-ssh" },
+    "hostKey": "SHA256:…"
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `connection.host` | Host name or IP address. No `user@`, no port, no URL. |
+| `connection.port` | SSH port, default `22`. |
+| `connection.user` | The user Polpo logs in as, default `root`. A non-root user needs passwordless `sudo` for what agents install (`apt`) and for the desktop. |
+| `connection.keyRef` | The vault entry holding the **private key** (OpenSSH or PEM, no passphrase), in a field named `privateKey` (also accepted: `private_key`, `sshKey`, `ssh_key`, `key`, `secret`, or any value that is a `-----BEGIN … PRIVATE KEY-----` block). Never the key itself: `connection` refuses a string key. |
+| `connection.hostKey` | Optional pin of the machine's host key: a `known_hosts` line, `ssh-ed25519 AAAA…` or a `SHA256:…` fingerprint (`ssh-keyscan host \| ssh-keygen -lf -`). Without it the key seen on the first connection is remembered (per computer, in `.polpo/ssh/`) and a different one later is refused. |
+
+On an `ssh` computer `image`, `snapshot`, `template`, `imageRef`, `resources`, `lifecycle` and
+`network` are refused (it has no image, no idle stop and no network rule Polpo could apply);
+`persistLogins` does not apply (it is never recreated, so no copy of its sign-ins is kept).
+
+How it connects: the system `ssh` client (it must be on the server's `PATH`; `availableProviders`
+lists `ssh` when it is) with one multiplexed connection per computer (`ControlMaster`, kept 10
+minutes idle). The key is written from the vault to a private temporary directory (mode `0700`, the
+file `0600`), removed when the connection closes and when the server exits, and masked in every
+error and log. `BatchMode`: no password or keyboard prompt is ever tried; `~/.ssh/config` and the
+server's agent are ignored.
+
+| Operation | On an SSH machine |
+|---|---|
+| Status | `running` when it answers, `unreachable` (with `lastError`) when not. Checked on use and on Start. |
+| Start | Only checks the connection (and the host key). |
+| Stop, Restart, Reset, Recover | Refused (`400 NOT_SUPPORTED`): it is yours, always on. |
+| Delete | Forgets it in Polpo (closes its connection, leaves the tailnet if it joined it). **Nothing on the machine is deleted.** |
+| Idle stop, reconcile, webhooks | None: it is never stopped and never recreated or deleted by a check. |
+| Commands, files | Over SSH (a command runs with `bash` under `timeout`; files with `cat`). Long processes (harnesses, the desktop) run detached under `nohup setsid` in `~/.cache/polpo/procs/`, so they survive a dropped connection and can be followed again by their id. |
+| Ports (live view, browser) | Forwarded with `ssh -L` to a local port of the server. |
+| Desktop | XFCE, installed with `apt` on first use (Debian/Ubuntu). |
+
+Set it up:
+
+1. On the machine: add the public key to `~/.ssh/authorized_keys` of the user (OVH Debian images: `debian`, with `sudo`).
+2. In Polpo: put the private key in an agent's vault (Credentials tab, e.g. owner `polpo-infra`, service `ovh-casa-ssh`, field `privateKey`).
+3. Create the computer (dashboard: New computer → SSH machine; or the API below) and Start it to check the connection.
+4. Make it the agent's `defaultComputer`.
+
+```bash
+curl -X POST "$POLPO/api/v1/computers" -H "authorization: Bearer $KEY" -H 'content-type: application/json' -d '{
+  "id": "casa", "name": "Atlas", "kind": "ssh",
+  "connection": { "host": "51.75.1.2", "user": "debian", "keyRef": { "owner": "polpo-infra", "service": "ovh-casa-ssh" } },
+  "start": true
+}'
+```
 
 ## Which machine a run uses
 

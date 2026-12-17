@@ -257,6 +257,13 @@ async function main(): Promise<void> {
     // settings (they travel with the resolved sandbox: the key's vault reference, region…) and
     // the vault to read the key from. Without this the run silently fell back to bubblewrap.
     const remoteProvider = config.sandbox?.provider;
+    // an SSH machine (a computer of kind "ssh"): its connection travels with the run's sandbox, its
+    // key is read from the vault here
+    if (remoteProvider === "ssh" && config.sandbox?.computer) {
+      const { configureSshComputers } = await import("../sandbox/ssh-adapter.js");
+      const computer = config.sandbox.computer;
+      configureSshComputers({ vaultStore, computers: () => [computer], stateDir: join(config.polpoDir, "ssh") });
+    }
     if (remoteProvider === "daytona" || remoteProvider === "e2b") {
       const { configureRemoteProviders } = await import("../sandbox/remote-providers.js");
       configureRemoteProviders(vaultStore, () => ({ [remoteProvider]: config.sandbox!.providerOptions }));

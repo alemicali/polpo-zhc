@@ -15,7 +15,16 @@ export type { ComputerConcurrency, ComputerDiskCleanResult, ComputerDiskCleanTar
 
 // ── Types (mirror @polpo-ai/core computers.ts and src/server/routes/computers.ts) ──
 
-export type ComputerKind = "host" | "daytona" | "e2b";
+export type ComputerKind = "host" | "daytona" | "e2b" | "ssh";
+
+/** kind "ssh": how the server reaches an always-on machine of your own (the key stays in the vault). */
+export interface ComputerConnection {
+  host: string;
+  port?: number;
+  user?: string;
+  keyRef: { owner: string; service: string };
+  hostKey?: string;
+}
 
 /** GET /computers/:id/logins: the copy of its CLI accounts' and browser profiles' sign-ins the server keeps. */
 export interface ComputerLogins {
@@ -32,7 +41,7 @@ export interface ComputerLogins {
   note?: string;
 }
 export type ComputerStatus =
-  | "running" | "stopped" | "paused" | "hibernated" | "archived" | "creating" | "starting" | "stopping" | "error" | "missing" | "deleted" | "unknown";
+  | "running" | "stopped" | "paused" | "hibernated" | "archived" | "creating" | "starting" | "stopping" | "error" | "missing" | "deleted" | "unreachable" | "unknown";
 
 export interface ComputerNetwork {
   mode: "deny" | "allowlist" | "open" | "unrestricted";
@@ -44,6 +53,8 @@ export interface Computer {
   name: string;
   kind: ComputerKind;
   description?: string;
+  /** kind "ssh": host, port, user, the vault entry with its key, the pinned host key. */
+  connection?: ComputerConnection;
   image?: string;
   snapshot?: string;
   template?: string;
@@ -221,7 +232,7 @@ export interface ComputerEgress {
   note?: string;
 }
 
-export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "egressMode" | "egressFailurePolicy" | "egressDirect" | "desktop" | "maxConcurrentRuns" | "persistLogins">> & { start?: boolean };
+export type ComputerInput = Partial<Pick<Computer, "id" | "name" | "kind" | "description" | "image" | "snapshot" | "template" | "imageRef" | "resources" | "lifecycle" | "network" | "egress" | "egressMode" | "egressFailurePolicy" | "egressDirect" | "desktop" | "maxConcurrentRuns" | "persistLogins" | "connection">> & { start?: boolean };
 
 /**
  * "recreate": a reset of a computer whose machine was deleted at the provider (a new one from the image).
@@ -320,7 +331,19 @@ export const computersApi = {
 
 // ── Presentation ──────────────────────────────────────────────────────────
 
-export const KIND_LABELS: Record<ComputerKind, string> = { host: "This server", daytona: "Daytona", e2b: "E2B" };
+export const KIND_LABELS: Record<ComputerKind, string> = { host: "This server", daytona: "Daytona", e2b: "E2B", ssh: "SSH machine" };
+
+/** An SSH machine's address: "root@1.2.3.4", "debian@vm.example.com:2222". */
+export function sshAddressOf(c: Pick<Computer, "connection">): string | undefined {
+  const k = c.connection;
+  if (!k) return undefined;
+  return `${k.user ?? "root"}@${k.host}${k.port && k.port !== 22 ? `:${k.port}` : ""}`;
+}
+
+/** What a computer runs from, for its card and row: an SSH machine's address, else its image / snapshot / template. */
+export function computerSourceLabel(c: Pick<Computer, "connection" | "snapshot" | "image" | "template">): string | undefined {
+  return sshAddressOf(c) ?? c.snapshot ?? c.image ?? c.template;
+}
 
 /** "Daytona v2", "Daytona", "E2B", "This server". */
 export function kindLabel(c: Pick<Computer, "kind" | "providerApi">): string {
@@ -329,11 +352,11 @@ export function kindLabel(c: Pick<Computer, "kind" | "providerApi">): string {
 
 export const STATUS_LABELS: Record<ComputerStatus, string> = {
   running: "Running", stopped: "Stopped", paused: "Paused", hibernated: "Hibernated (resumes in a few seconds)", archived: "Archived", creating: "Creating", starting: "Starting",
-  stopping: "Stopping", error: "Error", missing: "Not created yet", deleted: "Deleted at provider", unknown: "Unknown",
+  stopping: "Stopping", error: "Error", missing: "Not created yet", deleted: "Deleted at provider", unreachable: "Unreachable (SSH)", unknown: "Unknown",
 };
 
 /** Short labels for the list's status column and filter. */
-export const STATUS_SHORT_LABELS: Record<ComputerStatus, string> = { ...STATUS_LABELS, hibernated: "Hibernated" };
+export const STATUS_SHORT_LABELS: Record<ComputerStatus, string> = { ...STATUS_LABELS, hibernated: "Hibernated", unreachable: "Unreachable" };
 
 export type StatusTone = "ok" | "idle" | "busy" | "bad";
 
@@ -341,7 +364,7 @@ export function statusTone(status: ComputerStatus): StatusTone {
   switch (status) {
     case "running": return "ok";
     case "creating": case "starting": case "stopping": return "busy";
-    case "error": case "unknown": case "deleted": return "bad";
+    case "error": case "unknown": case "deleted": case "unreachable": return "bad";
     default: return "idle";
   }
 }
@@ -349,6 +372,8 @@ export function statusTone(status: ComputerStatus): StatusTone {
 /** Which buttons make sense for a status (host has none). */
 export function availableActions(c: Pick<Computer, "status" | "builtin" | "kind" | "broken">): ComputerAction[] {
   if (c.builtin || c.kind === "host") return [];
+  // an SSH machine is always on and yours: Polpo only checks that it answers (never stops, resets or deletes it)
+  if (c.kind === "ssh") return c.status === "running" ? [] : ["start"];
   // its machine cannot start any more: a new one from its image (Reset also wipes its snapshots)
   if (c.broken) return ["recover", "reset"];
   switch (c.status) {
@@ -368,7 +393,7 @@ export function stopLabel(c: Pick<Computer, "kind" | "providerApi">): string {
 
 /** Status order for sorting: what needs attention first, then running, then the resting ones. */
 export const STATUS_ORDER: ComputerStatus[] = [
-  "deleted", "error", "unknown", "creating", "starting", "stopping", "running", "paused", "hibernated", "stopped", "archived", "missing",
+  "deleted", "error", "unreachable", "unknown", "creating", "starting", "stopping", "running", "paused", "hibernated", "stopped", "archived", "missing",
 ];
 
 export type ComputerSortKey = "name" | "status" | "lastUsed" | "uptime";
@@ -388,7 +413,7 @@ export function sortComputers(list: Computer[], key: ComputerSortKey): Computer[
 export function matchesComputer(c: Computer, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [c.name, c.id, kindLabel(c), c.image, c.snapshot, c.template, c.imageRef?.image, c.registryImage?.name, c.egress, c.description, ...c.agents.map((a) => a.name)]
+  return [c.name, c.id, kindLabel(c), c.image, c.snapshot, c.template, c.connection?.host, c.imageRef?.image, c.registryImage?.name, c.egress, c.description, ...c.agents.map((a) => a.name)]
     .some((v) => v?.toLowerCase().includes(q));
 }
 
@@ -467,12 +492,20 @@ export interface ComputerForm {
   maxConcurrentRuns: string;
   /** Remote computers: keep its sign-ins across a recreation (default true). */
   persistLogins: boolean;
+  /** kind "ssh": host name or address, port ("" = 22), user ("" = root), the vault entry with the private key, the pinned host key ("" = remembered on first connection). */
+  sshHost: string;
+  sshPort: string;
+  sshUser: string;
+  sshKeyOwner: string;
+  sshKeyService: string;
+  sshHostKey: string;
   start: boolean;
 }
 
 export const EMPTY_COMPUTER_FORM: ComputerForm = {
   id: "", name: "", kind: "daytona", image: "", imageKind: "snapshot", imageRef: "", imageRefVersion: "", idleStopMinutes: "15", autoArchiveDays: "", egress: "", egressMode: "browser", egressFailurePolicy: "", egressDirect: "", desktopSize: "",
-  networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", maxConcurrentRuns: "", persistLogins: true, start: false,
+  networkMode: "", networkAllow: "", cpus: "", memoryGb: "", diskGb: "", maxConcurrentRuns: "", persistLogins: true,
+  sshHost: "", sshPort: "", sshUser: "", sshKeyOwner: "", sshKeyService: "", sshHostKey: "", start: false,
 };
 
 const gbOf = (mb: number | undefined) => (mb ? String(Math.round((mb / 1024) * 100) / 100) : "");
@@ -494,6 +527,8 @@ export function formFromComputer(c: Computer): ComputerForm {
     cpus: c.resources?.cpus ? String(c.resources.cpus) : "", memoryGb: gbOf(c.resources?.memoryMb), diskGb: gbOf(c.resources?.diskMb),
     maxConcurrentRuns: c.maxConcurrentRuns ? String(c.maxConcurrentRuns) : "",
     persistLogins: c.persistLogins !== false,
+    sshHost: c.connection?.host ?? "", sshPort: c.connection?.port ? String(c.connection.port) : "", sshUser: c.connection?.user ?? "",
+    sshKeyOwner: c.connection?.keyRef.owner ?? "", sshKeyService: c.connection?.keyRef.service ?? "", sshHostKey: c.connection?.hostKey ?? "",
     start: false,
   };
 }
@@ -555,7 +590,24 @@ export function validateComputerForm(form: ComputerForm, existingIds: string[] =
     const n = Number(form.maxConcurrentRuns);
     if (!Number.isInteger(n) || n < 1 || n > MAX_COMPUTER_CONCURRENT_RUNS) errors.maxConcurrentRuns = `Un numero intero da 1 a ${MAX_COMPUTER_CONCURRENT_RUNS} (vuoto: senza limite)`;
   }
-  if (form.kind !== "host") {
+  if (form.kind === "ssh") {
+    const host = form.sshHost.trim();
+    if (!host) errors.sshHost = "The machine's host name or IP address";
+    else if (/[@/\s]|:\/\//.test(host)) errors.sshHost = "Only the host (e.g. 51.75.1.2 or vm.example.com): user and port go in their own fields";
+    if (form.sshPort.trim() !== "") {
+      const port = Number(form.sshPort);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) errors.sshPort = "A port from 1 to 65535 (empty: 22)";
+    }
+    if (form.sshUser.trim() && !/^[a-z_][a-z0-9_.-]{0,31}$/i.test(form.sshUser.trim())) errors.sshUser = "A Linux user name, e.g. root or debian";
+    if (!form.sshKeyOwner.trim() || !form.sshKeyService.trim()) errors.sshKeyService = "Choose the vault entry holding the private key";
+    if (form.egress.trim() && form.egressMode === "full") {
+      const direct = egressDirectEntries(form.egressDirect);
+      const bad = direct.find((d) => !egressDirectEntryValid(d));
+      if (bad) errors.egressDirect = `"${bad}" non è un dominio: es. sitoinchat.it o *.sitoinchat.it (niente indirizzi IP, porte, percorsi o https://)`;
+      else if (direct.length > MAX_EGRESS_DIRECT) errors.egressDirect = `Al massimo ${MAX_EGRESS_DIRECT} domini (ora ${direct.length})`;
+    }
+    if (form.desktopSize.trim() !== "" && !desktopSizeValid(form.desktopSize)) errors.desktopSize = "WIDTHxHEIGHT from 800x600 to 3840x2160, e.g. 1600x900";
+  } else if (form.kind !== "host") {
     const idle = Number(form.idleStopMinutes);
     if (!Number.isInteger(idle) || idle < 1 || idle > 1440) errors.idleStopMinutes = "Whole minutes, 1 to 1440";
     if (form.kind === "daytona" && form.autoArchiveDays !== "") {
@@ -589,7 +641,17 @@ export function computerInput(form: ComputerForm, editing = false): Record<strin
     out.image = form.imageKind === "image" && image ? image : editing ? null : undefined;
   }
   if (form.kind === "e2b") out.template = image || (editing ? null : undefined);
-  if (form.kind !== "host") {
+  if (form.kind === "ssh") {
+    const port = form.sshPort.trim() ? Number(form.sshPort) : undefined;
+    out.connection = {
+      host: form.sshHost.trim(),
+      ...(port && port !== 22 ? { port } : {}),
+      ...(form.sshUser.trim() && form.sshUser.trim() !== "root" ? { user: form.sshUser.trim() } : {}),
+      keyRef: { owner: form.sshKeyOwner.trim(), service: form.sshKeyService.trim() },
+      ...(form.sshHostKey.trim() ? { hostKey: form.sshHostKey.trim() } : {}),
+    };
+  }
+  if (form.kind !== "host" && form.kind !== "ssh") {
     const version = form.imageRefVersion.trim().replace(/^v/, "");
     out.imageRef = form.imageRef ? { image: form.imageRef, ...(version ? { version } : {}) } : editing ? null : undefined;
   }
@@ -603,7 +665,11 @@ export function computerInput(form: ComputerForm, editing = false): Record<strin
   const direct = withEgress && form.egressMode === "full" ? egressDirectEntries(form.egressDirect) : [];
   out.egressDirect = direct.length ? direct : editing ? null : undefined;
   out.maxConcurrentRuns = form.maxConcurrentRuns.trim() ? Number(form.maxConcurrentRuns) : editing ? null : undefined;
-  if (form.kind !== "host") {
+  if (form.kind === "ssh") {
+    // an SSH machine is never recreated, nor stopped: no sign-in copy, lifecycle, network rule or size
+    const size = form.desktopSize.trim().toLowerCase();
+    out.desktop = size ? { size } : editing ? null : undefined;
+  } else if (form.kind !== "host") {
     // its sign-ins kept across a recreation: on by default (only false is written)
     out.persistLogins = form.persistLogins ? (editing ? null : undefined) : false;
     const lifecycle: Record<string, number> = { idleStopMinutes: Number(form.idleStopMinutes) };

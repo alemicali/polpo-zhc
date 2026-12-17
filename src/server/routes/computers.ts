@@ -5,7 +5,11 @@
  *   GET    /computers                 list, with live status (?live=0: the last known status; the providers' answers are
  *                                     reused for 15 s, ?fresh=1 asks again) and the agents using each. Status "deleted":
  *                                     its machine (and snapshots) were deleted at the provider, outside Polpo
- *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, egressMode?, egressFailurePolicy?, egressDirect?, volumes?, desktop?, maxConcurrentRuns?, start? }
+ *   POST   /computers                 create { id, name, kind, image?, snapshot?, template?, imageRef?, resources?, lifecycle?, network?, egress?, egressMode?, egressFailurePolicy?, egressDirect?, volumes?, desktop?, maxConcurrentRuns?, connection?, start? }
+ *                                     kind "ssh": an always-on machine of your own reached over SSH, with connection { host, port? (22),
+ *                                     user? ("root"), keyRef: { owner, service } (the vault entry holding the private key), hostKey? (pinned:
+ *                                     a known_hosts line, "type base64" or "SHA256:…") }. Status "running" or "unreachable"; stop, restart,
+ *                                     reset and recover are refused (400 NOT_SUPPORTED); delete only forgets it (nothing on it is touched)
  *                                     maxConcurrentRuns: most task runs and live harness sessions at once on it, all agents (absent: no cap);
  *                                     every computer answers `concurrency` { running, max?, agents: [{ name, running }], full }
  *                                     imageRef { image, version? }: a computer image of the registry (/computer-images); the answer's
@@ -13,7 +17,7 @@
  *   GET    /computers/:id             one computer (?detail=1: also its snapshots, activity, harness sessions, recent
  *                                     task runs on it and their cost, the image and region a new machine gets); registryImage:
  *                                     its registry image, the version it resolves to, the build on its provider, a newer version
- *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, egressMode, egressFailurePolicy, egressDirect, volumes, desktop { size },
+ *   PATCH  /computers/:id             change name, description, image/snapshot/template or imageRef, resources, lifecycle, network, egress, egressMode, egressFailurePolicy, egressDirect, volumes, desktop { size }, connection (SSH machines: the whole object),
  *                                     maxConcurrentRuns (null: no cap), persistLogins (false: no copy of its sign-ins; the one kept is deleted) (id and kind stay)
  *   DELETE /computers/:id             { confirm: true }: deletes the machine and its disk (Daytona v2: and its snapshots), and the computer
  *   POST   /computers/:id/start       start, resume, or wake it from its snapshot (Daytona v2); created if it has no machine yet
@@ -71,7 +75,7 @@ import {
 } from "@polpo-ai/core";
 import { computerDesktopSize, daytonaV2HibernateSettings, type DaytonaV2HibernateSettings } from "@polpo-ai/core/sandbox";
 import type { HarnessSessionView } from "../../harness/control.js";
-import { ComputerBrokenError, ComputerDeletedError, ComputerNotBrokenError, ComputerResetIncompleteError, RECOVER_EFFECT, computerEgressStatus, computerEgressSummary, driverHost, type ComputerEgressSummary, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
+import { ComputerBrokenError, ComputerDeletedError, ComputerNotBrokenError, ComputerResetIncompleteError, RECOVER_EFFECT, SshComputerOperationError, SshUnreachableError, sshOperationMessage, computerEgressStatus, computerEgressSummary, driverHost, type ComputerEgressSummary, type ComputerLive, type ComputerManager } from "../../sandbox/computers.js";
 import { computerChangeNote, computerNetworkProblem } from "../../sandbox/manager.js";
 import { guardComputerEgress, tailnetEgress } from "../../sandbox/tailnet-egress.js";
 import { SandboxNetworkConfigError } from "../../sandbox/remote-adapters.js";
@@ -278,7 +282,7 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
 
   /** Its sign-ins kept across a recreation (remote computers). */
   const loginsOf = (computer: ComputerConfig): ComputerLoginsView | undefined => {
-    if (!isRemoteComputer(computer)) return undefined;
+    if (!isRemoteComputer(computer) || computer.kind === "ssh") return undefined;
     let info: LoginBackupInfo | undefined;
     try { info = computerLoginBackups(deps.manager().polpoDir).info(computer.id); } catch { info = undefined; }
     const { computerId: _id, ...rest } = info ?? { computerId: computer.id };
@@ -299,6 +303,8 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     if (err instanceof ComputerDeletedError) return fail(c, 409, message, "DELETED");
     if (err instanceof ComputerNotBrokenError) return fail(c, 409, err.message, "NOT_BROKEN");
     if (err instanceof ComputerBrokenError) return fail(c, 409, message, "COMPUTER_BROKEN");
+    if (err instanceof SshComputerOperationError) return fail(c, 400, err.message, "NOT_SUPPORTED");
+    if (err instanceof SshUnreachableError) return fail(c, 409, err.message, "UNREACHABLE");
     return fail(c, 502, message, "PROVIDER_ERROR");
   };
 
@@ -463,6 +469,7 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     if (!computer) return fail(c, 404, `There is no computer "${id}"`, "NOT_FOUND");
     const body = await c.req.json().catch(() => ({})) as { confirm?: unknown };
     if (body.confirm !== true && c.req.query("confirm") !== "true") {
+      if (computer.kind === "ssh") return fail(c, 400, `Deleting computer "${id}" makes Polpo forget this SSH machine (nothing on it is deleted): send { "confirm": true }`, "CONFIRM_REQUIRED");
       return fail(c, 400, `Deleting computer "${id}" deletes its machine and everything on its disk: send { "confirm": true }`, "CONFIRM_REQUIRED");
     }
     const users = computerUsers(id, await deps.agents()).filter((u) => u.isDefault);
@@ -492,6 +499,8 @@ export function computerRoutes(deps: ComputerRouteDeps): Hono {
     const computer = find(id);
     if (!computer) return fail(c, 404, `There is no computer "${id}"`, "NOT_FOUND");
     if (!isRemoteComputer(computer)) return fail(c, 400, `"${id}" runs on this server: there is no machine to ${op}`, "VALIDATION_ERROR");
+    // an SSH machine is always on and yours: start only checks that it answers
+    if (computer.kind === "ssh" && op !== "start") return fail(c, 400, sshOperationMessage(id, op), "NOT_SUPPORTED");
     const body = await c.req.json().catch(() => ({})) as { confirm?: unknown; force?: unknown };
     if (op === "reset") {
       if (body.confirm !== true && c.req.query("confirm") !== "true") {

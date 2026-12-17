@@ -17,6 +17,8 @@ import {
   normalizeSandboxSettings,
   type TailnetEgressRef,
   daytonaApiVersion,
+  isRemoteSandboxProvider,
+  type RemoteSandboxProvider,
 } from "@polpo-ai/core/sandbox";
 import { classifyAllowEntries, daytonaNetworkParams, e2bNetworkOpts, SandboxNetworkConfigError } from "./remote-adapters.js";
 import { daytonaV2NetworkPolicy } from "./daytona-v2.js";
@@ -25,6 +27,7 @@ import { bashSafeEnv } from "../tools/safe-env.js";
 import { DockerWorkspace, dockerAvailable } from "./docker.js";
 import { BwrapWorkspace, LocalWorkspace, bwrapAvailable, type HostWorkspaceOptions } from "./workspaces.js";
 import { configuredRemoteProviders } from "./remote-providers.js";
+import { sshClientAvailable } from "./ssh-adapter.js";
 import { createRemoteWorkspace, type RemoteWorkspaceOptions } from "./remote.js";
 import { tailnetCommandProxyEnv, tailnetEgress } from "./tailnet-egress.js";
 
@@ -35,6 +38,8 @@ export function availableProviders(): Set<SandboxProviderId> {
   if (dockerAvailable()) out.add("docker");
   // remote providers are available once their vault entry is chosen (Settings → Sandbox)
   for (const id of configuredRemoteProviders()) out.add(id);
+  // SSH machines need only the ssh client here (each computer brings its own key)
+  if (sshClientAvailable()) out.add("ssh");
   return out;
 }
 
@@ -75,7 +80,7 @@ export function effectiveSandbox(req: Pick<WorkspaceRequest, "scope" | "cascade"
   return resolveSandbox(req.cascade, { scope: req.scope, agentTools: req.agentTools, available: availableProviders(), computers: req.computers });
 }
 
-const PROVIDER_NAMES: Record<SandboxProviderId, string> = { local: "this machine", bwrap: "bubblewrap", docker: "Docker", daytona: "Daytona", e2b: "E2B" };
+const PROVIDER_NAMES: Record<SandboxProviderId, string> = { local: "this machine", bwrap: "bubblewrap", docker: "Docker", daytona: "Daytona", e2b: "E2B", ssh: "SSH" };
 
 /** The text shown when a sandbox runs with weaker isolation than its settings ask for. */
 export function isolationFallbackMessage(from: SandboxProviderId, to: SandboxProviderId): string {
@@ -104,8 +109,11 @@ export function createWorkspace(sandbox: EffectiveSandbox, req: Omit<WorkspaceRe
   if (sandbox.provider === "local") return new LocalWorkspace(opts, bashSafeEnv);
   if (sandbox.provider === "bwrap") return new BwrapWorkspace(opts);
   if (sandbox.provider === "docker" && dockerAvailable()) return new DockerWorkspace(opts);
-  if ((sandbox.provider === "daytona" || sandbox.provider === "e2b") && configuredRemoteProviders().includes(sandbox.provider)) {
-    return createRemoteWorkspace(sandbox.provider, {
+  const remote = ((sandbox.provider === "daytona" || sandbox.provider === "e2b") && configuredRemoteProviders().includes(sandbox.provider))
+    // an SSH machine: only ever a computer's (it brings its own connection and key)
+    || (sandbox.provider === "ssh" && sandbox.computer?.kind === "ssh");
+  if (remote) {
+    return createRemoteWorkspace(sandbox.provider as RemoteSandboxProvider, {
       root: req.root, writable: req.writable, readable: req.readable, volumes: req.volumes, sandbox, onEvent: req.onRemoteEvent,
       pool: req.pool, syncEachExec: req.syncEachExec, idleSuspendMs: req.idleSuspendMs,
       ...(req.labels ? { labels: req.labels } : {}), ...(req.lifetimeMinutes ? { lifetimeMinutes: req.lifetimeMinutes } : {}),
@@ -171,7 +179,7 @@ export { normalizeSandboxSettings } from "@polpo-ai/core/sandbox";
 
 /** Remote workspaces keep files in the VM: file tools must go through the workspace. */
 export function isRemoteWorkspace(workspace: Workspace | undefined): boolean {
-  return workspace?.provider === "daytona" || workspace?.provider === "e2b";
+  return isRemoteSandboxProvider(workspace?.provider);
 }
 
 /**
@@ -185,6 +193,7 @@ export function computerSandbox(computer: ComputerConfig, settings: { sandbox?: 
     computers: { computers: [computer], defaultComputer: computer.id, allowed: [computer.id] },
   });
   if (s.computer?.id === computer.id && s.provider === computer.kind) return s;
+  if (computer.kind === "ssh") return { error: `SSH machine "${computer.id}" cannot be reached from this server: the ssh client is not installed here` };
   const name = PROVIDER_NAMES[computer.kind as SandboxProviderId] ?? computer.kind;
   return { error: `${name} has no API key on this server: choose one in Settings → Sandbox` };
 }

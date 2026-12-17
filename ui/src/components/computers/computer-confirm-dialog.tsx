@@ -45,6 +45,13 @@ function copy(pending: PendingComputerAction | null): { title: string; descripti
         confirm: "Recreate",
       };
     default:
+      if (pending?.computer.kind === "ssh") {
+        return {
+          title: `Remove ${name} from Polpo?`,
+          description: "Polpo forgets this SSH machine: nothing on it is deleted or changed. Agents that may use it lose it.",
+          confirm: "Remove",
+        };
+      }
       return pending?.computer.status === "deleted"
         ? {
           title: `Remove ${name} from Polpo?`,

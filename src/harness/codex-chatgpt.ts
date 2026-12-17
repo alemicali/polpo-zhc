@@ -228,6 +228,6 @@ export function codexChatgptTarget(o: {
     if (!h?.allowHost) return { ok: false, status: 409, error: `Agent "${agent.name}": computer "${c.id}" is this server; harnesses run there only with settings.harnesses.allowHost` };
     return { ok: true, agent: agent.name, ref, computer: HOST_COMPUTER_ID, hostHome: hostHarnessHome(o.polpoDir, agent.name) };
   }
-  if (!isRemoteComputer(c) || c.kind !== "daytona") return { ok: false, status: 409, error: `Agent "${agent.name}": Codex runs on Daytona v2 computers (computer "${c.id}" is ${c.kind})` };
+  if (!isRemoteComputer(c) || (c.kind !== "daytona" && c.kind !== "ssh")) return { ok: false, status: 409, error: `Agent "${agent.name}": Codex runs on Daytona v2 computers and SSH machines (computer "${c.id}" is ${c.kind})` };
   return { ok: true, agent: agent.name, ref, computer: c.id };
 }

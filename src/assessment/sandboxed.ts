@@ -6,7 +6,7 @@
 import { join } from "node:path";
 import type { RunnerConfig, Task } from "../core/types.js";
 import type { RunRecord } from "../core/run-store.js";
-import type { Workspace } from "@polpo-ai/core/sandbox";
+import { isRemoteSandboxProvider, type Workspace } from "@polpo-ai/core/sandbox";
 import type { AssessFn } from "../core/orchestrator-context.js";
 import { createWorkspace, hostVolumeMounts, WorkspaceShell } from "../sandbox/manager.js";
 import { assessTask } from "./assessor.js";
@@ -29,7 +29,7 @@ export async function openAssessmentWorkspace(opts: SandboxedAssessmentOptions, 
   const sandbox = config?.sandbox;
   if (!run || !config || !sandbox || sandbox.provider === "local") return undefined;
 
-  const remote = sandbox.provider === "daytona" || sandbox.provider === "e2b";
+  const remote = isRemoteSandboxProvider(sandbox.provider);
   if (remote) {
     const hooked = await opts.workspaceForAssessment?.(task.id, run);
     if (hooked) return hooked;

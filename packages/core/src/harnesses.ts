@@ -983,7 +983,7 @@ export function agentEngineProblem(
   }
   if (!isRemoteComputer(c)) return `${who}: computer "${c.id}" cannot run ${name}`;
   if (c.kind === "e2b") return `${who}: ${name} does not run on E2B computers yet (computer "${c.id}"): use a Daytona v2 computer`;
-  if (opts.daytonaApi && opts.daytonaApi !== "v2") return `${who}: ${name} needs Daytona v2 (settings.sandbox.providers.daytona.api "v2"); computer "${c.id}" runs on Daytona v0`;
+  if (c.kind === "daytona" && opts.daytonaApi && opts.daytonaApi !== "v2") return `${who}: ${name} needs Daytona v2 (settings.sandbox.providers.daytona.api "v2"); computer "${c.id}" runs on Daytona v0`;
   return null;
 }
 

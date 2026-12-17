@@ -19,11 +19,21 @@
 import type { SandboxNetwork, SandboxResources, SandboxSettings, SandboxVolumeSelection } from "./sandbox.js";
 import { normalizeSandboxSettings } from "./sandbox-settings.js";
 import { EGRESS_FAILURE_POLICIES, EGRESS_MODES, isEgressFailurePolicy, parseEgressDirect, remoteEgressProblem, type EgressFailurePolicy, type EgressMode } from "./tailnet.js";
+import { normalizeVaultRef, type VaultRef } from "./vault-ref.js";
 
 export * from "./tailnet.js";
 
-export type ComputerKind = "host" | "daytona" | "e2b";
-export const COMPUTER_KINDS: readonly ComputerKind[] = ["host", "daytona", "e2b"];
+/**
+ * "host": this server. "daytona", "e2b": a machine Polpo creates at that provider. "ssh": an
+ * always-on Linux machine of your own (a VPS, a cloud VM such as OVH Public Cloud, a box at home)
+ * that Polpo reaches over SSH (settings.computers[].connection): nothing is created, stopped or
+ * deleted on it.
+ */
+export type ComputerKind = "host" | "daytona" | "e2b" | "ssh";
+export const COMPUTER_KINDS: readonly ComputerKind[] = ["host", "daytona", "e2b", "ssh"];
+/** The kinds whose machine is not this server. */
+export type RemoteComputerKind = "daytona" | "e2b" | "ssh";
+export const REMOTE_COMPUTER_KINDS: readonly RemoteComputerKind[] = ["daytona", "e2b", "ssh"];
 
 /**
  * Live state. Daytona containers stop (disk kept) and archive after a while stopped (disk moved
@@ -35,9 +45,12 @@ export const COMPUTER_KINDS: readonly ComputerKind[] = ["host", "daytona", "e2b"
  *   from: it was deleted outside Polpo (the provider's dashboard, API, or its own clean-up). Its
  *   next use or start makes a new machine from the image (its files are lost); or remove it.
  * "unknown": the provider cannot be asked (no API key).
+ * "unreachable": an SSH machine (kind "ssh") that does not answer over SSH now (down, the
+ *   network, a key or host key it refuses: lastError says which). It is always on: Polpo never
+ *   starts or stops it, it checks it again on its next use.
  */
 export type ComputerStatus =
-  | "running" | "stopped" | "paused" | "hibernated" | "archived" | "creating" | "starting" | "stopping" | "error" | "missing" | "deleted" | "unknown";
+  | "running" | "stopped" | "paused" | "hibernated" | "archived" | "creating" | "starting" | "stopping" | "error" | "missing" | "deleted" | "unknown" | "unreachable";
 
 /**
  * A computer whose machine cannot start any more (e.g. a Daytona v2 snapshot that failed its
@@ -153,6 +166,11 @@ export interface ComputerConfig {
    */
   maxConcurrentRuns?: number;
   /**
+   * How Polpo reaches an SSH machine (kind "ssh" only, required there): its address, the user, the
+   * private key (a vault reference, never the key itself) and, optionally, its host key pinned.
+   */
+  connection?: ComputerConnectionConfig;
+  /**
    * Keep its sign-ins across a recreation (remote computers; default on): the server keeps an
    * encrypted copy of the CLI engine accounts' config directories bound to it and of its browser
    * profiles' sign-in files, refreshed while it runs, and puts it back on every new machine made
@@ -164,7 +182,115 @@ export interface ComputerConfig {
 
 /** Whether a computer's sign-ins are kept across a recreation (remote computers, unless persistLogins is false). */
 export function computerPersistsLogins(c: Pick<ComputerConfig, "kind" | "persistLogins"> | undefined): boolean {
-  return isRemoteComputer(c) && c.persistLogins !== false;
+  // an SSH machine is never recreated by Polpo: nothing to put back, so no copy of its sign-ins
+  return isRemoteComputer(c) && c.kind !== "ssh" && c.persistLogins !== false;
+}
+
+/**
+ * settings.computers[].connection: how Polpo reaches an SSH machine (kind "ssh"). Named
+ * `connection` because `ssh` is the Tailscale SSH setting every remote computer has.
+ */
+export interface ComputerConnectionConfig {
+  /** Host name or IP address (no user, no port: they have their own fields). */
+  host: string;
+  /** SSH port (default 22). */
+  port?: number;
+  /** The user Polpo logs in as (default "root"). Its home holds the working directory and the tools. */
+  user?: string;
+  /**
+   * The vault entry holding the private key (OpenSSH or PEM, without a passphrase), as a
+   * reference { owner, service }: the key stays in the vault and is written to a private file
+   * (0600) only while Polpo talks to the machine. Credential names read: privateKey,
+   * private_key, sshKey, ssh_key, key (SSH_PRIVATE_KEY_NAMES).
+   */
+  keyRef: VaultRef;
+  /**
+   * The machine's host key, pinned: a known_hosts line ("host ssh-ed25519 AAAA…"), the key alone
+   * ("ssh-ed25519 AAAA…") or its fingerprint ("SHA256:…", as `ssh-keygen -lf` prints it). Absent:
+   * the key seen on the first connection is remembered for this computer (trust on first use) and
+   * a different one later is refused.
+   */
+  hostKey?: string;
+}
+
+/** Credential names a private key is read from in its vault entry. */
+export const SSH_PRIVATE_KEY_NAMES = ["privateKey", "private_key", "sshKey", "ssh_key", "sshPrivateKey", "ssh_private_key", "key", "secret"];
+export const DEFAULT_SSH_PORT = 22;
+export const DEFAULT_SSH_USER = "root";
+/** An SSH host: a DNS name or an IPv4 / IPv6 address (brackets allowed around IPv6). */
+const SSH_HOST_PATTERN = /^(?:\[[0-9a-f:.]+\]|[0-9a-f]*:[0-9a-f:.]+|[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_](?:[a-z0-9_-]{0,62}))*\.?)$/i;
+const SSH_USER_PATTERN = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
+const SSH_KEY_TYPE_PATTERN = /^(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521)|sk-(?:ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)$/;
+
+/** A pinned host key: a fingerprint, or the key's type and base64 blob. */
+export type SshHostKeyPin = { fingerprint: string } | { type: string; key: string };
+
+/**
+ * A hostKey setting as a pin: "SHA256:…" (a fingerprint), "<type> <base64>" or a known_hosts line
+ * ("<hosts> <type> <base64> [comment]"); undefined when it is none of these.
+ */
+export function parseSshHostKey(value: string | undefined): SshHostKeyPin | undefined {
+  const v = value?.trim();
+  if (!v) return undefined;
+  const fp = /^SHA256:([A-Za-z0-9+/]{43})=?$/.exec(v);
+  if (fp) return { fingerprint: `SHA256:${fp[1]}` };
+  const fields = v.split(/\s+/);
+  const at = fields.findIndex((f) => SSH_KEY_TYPE_PATTERN.test(f));
+  if (at < 0 || at > 1) return undefined;
+  const key = fields[at + 1];
+  if (!key || !/^[A-Za-z0-9+/]+={0,2}$/.test(key) || key.length < 40) return undefined;
+  return { type: fields[at]!, key };
+}
+
+/** Whether a computer is an SSH machine (kind "ssh"). */
+export function isSshComputer(c: Pick<ComputerConfig, "kind"> | undefined): c is ComputerConfig & { kind: "ssh"; connection: ComputerConnectionConfig } {
+  return c?.kind === "ssh";
+}
+
+/** `user@host[:port]` of an SSH machine (what the dashboard shows instead of a provider). */
+export function sshAddress(c: Pick<ComputerConfig, "connection"> | undefined): string | undefined {
+  const conn = c?.connection;
+  if (!conn) return undefined;
+  const host = conn.host.includes(":") ? `[${conn.host}]` : conn.host;
+  return `${conn.user ?? DEFAULT_SSH_USER}@${host}${(conn.port ?? DEFAULT_SSH_PORT) !== DEFAULT_SSH_PORT ? `:${conn.port}` : ""}`;
+}
+
+/** settings.computers[].connection from raw input, or an error naming the field. */
+export function parseComputerConnection(raw: unknown, where = "connection"): ComputerConnectionConfig {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ComputerConfigError(`${where} must be an object { host, port?, user?, keyRef: { owner, service }, hostKey? }`);
+  }
+  const r = raw as Record<string, unknown>;
+  let host = typeof r.host === "string" ? r.host.trim() : "";
+  if (host.includes("@") || /^[a-z][a-z0-9+.-]*:\/\//i.test(host)) throw new ComputerConfigError(`${where}.host must be a host name or an address only (the user and the port have their own fields)`);
+  if (!host || host.length > 253 || !SSH_HOST_PATTERN.test(host)) throw new ComputerConfigError(`${where}.host must be a host name or an IP address, e.g. "203.0.113.10" or "vm.example.com"`);
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  let port: number | undefined;
+  if (r.port !== undefined && r.port !== null && r.port !== "") {
+    const p = typeof r.port === "string" && /^\d+$/.test(r.port.trim()) ? Number(r.port) : r.port;
+    if (typeof p !== "number" || !Number.isInteger(p) || p < 1 || p > 65535) throw new ComputerConfigError(`${where}.port must be a port number from 1 to 65535 (default ${DEFAULT_SSH_PORT})`);
+    if (p !== DEFAULT_SSH_PORT) port = p;
+  }
+  let user: string | undefined;
+  if (r.user !== undefined && r.user !== null && r.user !== "") {
+    const u = typeof r.user === "string" ? r.user.trim() : "";
+    if (!SSH_USER_PATTERN.test(u)) throw new ComputerConfigError(`${where}.user must be a Linux user name, e.g. "root" or "debian" (default "${DEFAULT_SSH_USER}")`);
+    if (u !== DEFAULT_SSH_USER) user = u;
+  }
+  if (typeof r.keyRef === "string" || typeof r.privateKey === "string" || typeof r.key === "string") {
+    throw new ComputerConfigError(`${where}.keyRef must be a vault reference { owner, service }, never the key itself: store the private key in an agent's vault and point to that entry`);
+  }
+  const keyRef = normalizeVaultRef(r.keyRef);
+  if (!keyRef) throw new ComputerConfigError(`${where}.keyRef must be a vault reference { owner: <agent>, service: <entry> } (the entry holds the private key)`);
+  let hostKey: string | undefined;
+  if (r.hostKey !== undefined && r.hostKey !== null && r.hostKey !== "") {
+    const h = typeof r.hostKey === "string" ? r.hostKey.trim().split(/\r?\n/)[0]!.trim() : "";
+    if (!parseSshHostKey(h)) {
+      throw new ComputerConfigError(`${where}.hostKey must be the machine's host key: a known_hosts line, "ssh-ed25519 AAAA…" or a fingerprint "SHA256:…" (ssh-keyscan and ssh-keygen -lf print them)`);
+    }
+    hostKey = h.slice(0, 4000);
+  }
+  return { host, ...(port ? { port } : {}), ...(user ? { user } : {}), keyRef, ...(hostKey ? { hostKey } : {}) };
 }
 
 /** settings.computers[].ssh: Tailscale SSH on a remote computer. */
@@ -279,8 +405,9 @@ export class ComputerConfigError extends Error {
   constructor(message: string) { super(message); this.name = "ComputerConfigError"; }
 }
 
-export function isRemoteComputer(c: Pick<ComputerConfig, "kind"> | undefined): c is ComputerConfig & { kind: "daytona" | "e2b" } {
-  return c?.kind === "daytona" || c?.kind === "e2b";
+/** Whether a computer's machine is not this server: one at a provider (Daytona, E2B) or an SSH machine. */
+export function isRemoteComputer(c: Pick<ComputerConfig, "kind"> | undefined): c is ComputerConfig & { kind: RemoteComputerKind } {
+  return c?.kind === "daytona" || c?.kind === "e2b" || c?.kind === "ssh";
 }
 
 export function computerIdleStopMinutes(c: Pick<ComputerConfig, "lifecycle">): number {
@@ -437,6 +564,17 @@ export function parseComputer(raw: unknown, where = "computer"): ComputerConfig 
     if (typeof r.persistLogins !== "boolean") throw new ComputerConfigError(`${where}.persistLogins must be true or false (keep its sign-ins across a recreation; default true)`);
     if (out.kind === "host") throw new ComputerConfigError(`${where}: a computer on this server ("host") is never recreated: persistLogins is for remote computers`);
     if (r.persistLogins === false) out.persistLogins = false;
+  }
+  if (r.connection !== undefined && r.connection !== null) {
+    if (out.kind !== "ssh") throw new ComputerConfigError(`${where}.connection is for SSH machines (kind "ssh")`);
+    out.connection = parseComputerConnection(r.connection, `${where}.connection`);
+  }
+  if (out.kind === "ssh") {
+    if (!out.connection) throw new ComputerConfigError(`${where}.connection is required for an SSH machine: { host, port?, user?, keyRef: { owner, service }, hostKey? }`);
+    if (out.imageRef) throw new ComputerConfigError(`${where}: an SSH machine has no image (it is your own machine, as it is)`);
+    if (out.resources) throw new ComputerConfigError(`${where}: an SSH machine's size is the machine's own (resources are for Daytona and E2B)`);
+    if (out.lifecycle) throw new ComputerConfigError(`${where}: an SSH machine is always on: Polpo never stops it, so it has no lifecycle`);
+    if (out.network) throw new ComputerConfigError(`${where}: Polpo cannot restrict an SSH machine's network (network is for Daytona and E2B): use the machine's firewall`);
   }
   if (out.kind === "host" && out.desktop) throw new ComputerConfigError(`${where}: a computer on this server ("host") has no desktop of its own`);
   if (out.kind === "host" && (out.resources || out.volumes || out.lifecycle)) {

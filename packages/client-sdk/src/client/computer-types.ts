@@ -218,11 +218,28 @@ export interface ComputerConcurrency {
   full: boolean;
 }
 
-/** GET /computers (and /computers/:id): a computer with its live status, its agents and what runs on it. */
+/**
+ * kind "ssh": an always-on machine of your own reached over SSH. keyRef names the vault entry
+ * holding the private key (credential privateKey); the key never leaves the server.
+ */
+export interface ComputerConnection {
+  host: string;
+  /** Default 22. */
+  port?: number;
+  /** Default "root". */
+  user?: string;
+  keyRef: { owner: string; service: string };
+  /** Pinned host key: a known_hosts line, "type base64" or "SHA256:…" (absent: the first key seen is remembered). */
+  hostKey?: string;
+}
+
+/** GET /computers (and /computers/:id): a computer with its live status, its agents and what runs on it. Status "unreachable": an SSH machine that does not answer. */
 export interface ComputerSummary {
   id: string;
   name: string;
-  kind: "host" | "daytona" | "e2b";
+  kind: "host" | "daytona" | "e2b" | "ssh";
+  /** kind "ssh": how the server reaches the machine (never the key itself, only its vault entry). */
+  connection?: ComputerConnection;
   status: string;
   description?: string;
   builtin?: boolean;
@@ -339,5 +356,7 @@ export interface ComputerUpdate {
   egressDirect?: string[] | null;
   /** false: its sign-ins are not kept across a recreation (the copy kept is deleted); null: back to the default (kept). */
   persistLogins?: boolean | null;
+  /** SSH machines: replaces the whole connection. */
+  connection?: ComputerConnection;
   [key: string]: unknown;
 }

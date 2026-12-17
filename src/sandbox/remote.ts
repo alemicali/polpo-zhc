@@ -23,7 +23,7 @@ import { existsSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { nanoid } from "nanoid";
 import {
-  DEFAULT_ISOLATION, VOLUME_REVISION_OBJECT, effectiveLifecycle,
+  DEFAULT_ISOLATION, VOLUME_REVISION_OBJECT, isRemoteComputer, effectiveLifecycle,
   type ComputerConfig, type EffectiveSandbox, type ResolvedSandboxVolume, type SandboxIsolation, type SandboxLifecycleSettings, type ExecOptions, type ExecResult, type RemoteSandboxProvider, type StorageMountSpec, type Workspace, type WorkspaceEntry, type WorkspaceFileStat,
 } from "@polpo-ai/core/sandbox";
 import type { FileSystem, SandboxLifecycle, SandboxLifecycleInfo, SandboxProvider, SandboxSession, SandboxUsage, Shell } from "@polpo-ai/core";
@@ -202,7 +202,7 @@ export class RemoteVmSession implements SandboxSession {
   /** By isolation: the shared VM, a VM this agent released (reuse), a warm VM, or a new one; a computer's own machine. */
   private async acquire(): Promise<{ driver: RemoteDriver; source: "created" | "pool" | "warm" | "shared" | "computer" }> {
     const computer = this.vm.opts.sandbox.computer;
-    if (computer && (computer.kind === "daytona" || computer.kind === "e2b")) {
+    if (computer && isRemoteComputer(computer)) {
       const polpoDir = this.vm.opts.pool?.polpoDir;
       if (!polpoDir) throw new Error(`Computer "${computer.id}" needs the project directory`);
       const manager = this.vm.opts.computers ?? computerManager(polpoDir);

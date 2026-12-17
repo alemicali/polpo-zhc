@@ -259,7 +259,7 @@ export function tailnetEgressFor(
   settings: { tailscale?: unknown; egressProxies?: Record<string, string>; egressFailurePolicy?: unknown } | undefined,
   instance?: string,
 ): { name: string; url: string; tailnet: TailnetEgressRef } | undefined {
-  if (!computer?.egress || (computer.kind !== "daytona" && computer.kind !== "e2b")) return undefined;
+  if (!computer?.egress || (computer.kind !== "daytona" && computer.kind !== "e2b" && computer.kind !== "ssh")) return undefined;
   const url = settings?.egressProxies?.[computer.egress];
   if (remoteEgressProblem(computer.egress, url, settings)) return undefined;
   const ts = parseTailscaleSettings(settings!.tailscale);

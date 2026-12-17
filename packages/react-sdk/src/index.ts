@@ -534,7 +534,7 @@ export type {
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult,
   ComputerFileType, ComputerFileEntry, ComputerDirListing, ComputerFilePreview, ComputerInputAction, ComputerInput, ComputerSshStatus, ComputerTerminalSession,
   ComputerDiskCleanTarget, ComputerDiskFilesystem, ComputerDiskReport, ComputerDiskCleanResult, ComputerExecResult,
-  ComputerConcurrency, ComputerSummary, ComputerUpdate, ComputerEgressMode, ComputerEgressFailurePolicy, ComputerEgressState, ComputerEgressSummary, ComputerEgressStatus,
+  ComputerConcurrency, ComputerConnection, ComputerSummary, ComputerUpdate, ComputerEgressMode, ComputerEgressFailurePolicy, ComputerEgressState, ComputerEgressSummary, ComputerEgressStatus,
   ModelGatewayKind, ModelGatewaySource, EngineHarness, EngineEffort, EngineLevel, EngineVaultRef, GatewayBudgetLevel, GatewayBudget, ModelGateway,
   GatewayBudgetStatus, GatewayView, EngineParams, EngineProfile, EngineUsage, ProfileView, EnginesView, EngineSelection, EngineConfigChange,
   EngineTraceStep, ResolvedEngine, EngineSnapshot, EngineResolution, SaveGatewayResult, SaveProfileResult, ProfileSwitchResult, SecretMigrationItem, SecretMigrationResult,

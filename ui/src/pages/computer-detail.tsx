@@ -24,7 +24,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAgents, useEvents } from "@polpo-ai/react";
-import { Activity, ArrowLeft, FolderOpen, HardDrive, Loader2, Monitor, Pencil, RefreshCw, Settings2, SquareTerminal, Trash2, type LucideIcon } from "lucide-react";
+import { Activity, ArrowLeft, FolderOpen, HardDrive, Loader2, Monitor, Pencil, RefreshCw, Server, Settings2, SquareTerminal, Trash2, type LucideIcon } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,7 +44,7 @@ import type { HarnessSession } from "@/lib/harnesses-api";
 import { agentEngineId, computerBrand, formatMs, formatUsd } from "@/lib/run-context";
 import { NETWORK_MODES } from "@/lib/sandbox-api";
 import {
-  DEFAULT_DESKTOP_SIZE, EGRESS_POLICY_LABELS, STATUS_SHORT_LABELS, availableActions, computersApi, concurrencyFull, concurrencyText, formatBytes, formatLastUsed, formatUptime, kindLabel, stopLabel,
+  DEFAULT_DESKTOP_SIZE, EGRESS_POLICY_LABELS, STATUS_SHORT_LABELS, availableActions, computersApi, concurrencyFull, concurrencyText, formatBytes, formatLastUsed, formatUptime, kindLabel, sshAddressOf, stopLabel,
   type Computer, type ComputerDetail, type ComputerEgress,
 } from "@/lib/computers-api";
 import { cn } from "@/lib/utils";
@@ -72,7 +72,8 @@ const TAB_META: Record<ComputerTab, { label: string; icon: LucideIcon }> = {
 
 /** The tabs a computer has: Live on Daytona v2, the machine's tabs on a remote computer with a machine. */
 function computerTabs(c: Pick<Computer, "kind" | "status" | "providerApi">): ComputerTab[] {
-  const remote = c.kind === "daytona" || c.kind === "e2b";
+  // an SSH machine has a terminal, files and a disk too (over SSH); never a live view of a Daytona v2 VM
+  const remote = c.kind === "daytona" || c.kind === "e2b" || c.kind === "ssh";
   return [
     ...(c.kind === "daytona" && c.providerApi === "v2" && c.status !== "deleted" ? ["live" as const] : []),
     ...(remote && c.status !== "deleted" ? ["terminal" as const, "files" as const] : []),
@@ -274,7 +275,9 @@ export function ComputerDetailPage() {
 
   // a remote computer's egress as seen from its VM (never starts it)
   const egressName = computer?.egress;
-  const remote = computer?.kind === "daytona" || computer?.kind === "e2b";
+  const remote = computer?.kind === "daytona" || computer?.kind === "e2b" || computer?.kind === "ssh";
+  // a machine Polpo makes and recreates (not an SSH machine of yours): sign-in copy, snapshots, the tailnet SSH
+  const managed = computer?.kind === "daytona" || computer?.kind === "e2b";
   useEffect(() => {
     if (!egressName || !remote) { setEgress(undefined); return; }
     let alive = true;
@@ -350,7 +353,7 @@ export function ComputerDetailPage() {
       <header className="flex flex-col gap-3 sm:flex-row sm:items-start">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
-            {c.kind === "host" ? <Monitor className="h-5 w-5" /> : <BrandIcon name={computerBrand({ kind: c.kind })} size={26} />}
+            {c.kind === "host" ? <Monitor className="h-5 w-5" /> : c.kind === "ssh" ? <Server className="h-5 w-5" /> : <BrandIcon name={computerBrand({ kind: c.kind })} size={26} />}
           </div>
           <div className="min-w-0">
             <h1 className="font-heading text-h1 flex min-w-0 flex-wrap items-center gap-2 text-foreground">
@@ -400,7 +403,7 @@ export function ComputerDetailPage() {
             its local disk and memory state are lost, its volumes are kept, and the paused tasks resume.
           </p>
         </div>
-      ) : c.lastError && c.status === "error" && <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{c.lastError}</p>}
+      ) : c.lastError && (c.status === "error" || c.status === "unreachable") && <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{c.lastError}</p>}
       {c.notice && c.status !== "deleted" && <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-warning" data-testid="computer-notice">{c.notice}</p>}
       {c.snapshotState && c.snapshotState !== "active" && (
         <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-warning">
@@ -411,9 +414,9 @@ export function ComputerDetailPage() {
       <div className="grid grid-cols-2 gap-3 rounded-card border bg-card p-4 lg:grid-cols-4" data-testid="computer-stats">
         <StatValue size="sm" label="Last used" value={c.builtin ? "—" : formatLastUsed(c.lastUsedAt)} hint={c.lastUsedAt ? date(c.lastUsedAt) : undefined} />
         <StatValue size="sm" label="Uptime" value={formatUptime(c.uptimeMinutes)} hint="Time it ran (what the provider bills, roughly)" />
-        <StatValue size="sm" label={c.status === "running" ? `${verb === "Stop" ? "Stops" : verb === "Pause" ? "Pauses" : "Hibernates"} when idle` : "Idle stop"}
+        {c.kind === "ssh" ? <StatValue size="sm" label="Idle stop" value="Never" hint="An SSH machine is always on: Polpo never stops it" /> : <StatValue size="sm" label={c.status === "running" ? `${verb === "Stop" ? "Stops" : verb === "Pause" ? "Pauses" : "Hibernates"} when idle` : "Idle stop"}
           value={c.status === "running" && c.idleStopAt ? relative(c.idleStopAt) : c.builtin ? "—" : `${c.lifecycle?.idleStopMinutes ?? 15} min`}
-          hint={c.status === "running" ? `after ${c.lifecycle?.idleStopMinutes ?? 15} min without use` : c.builtin ? undefined : "after this long without use"} />
+          hint={c.status === "running" ? `after ${c.lifecycle?.idleStopMinutes ?? 15} min without use` : c.builtin ? undefined : "after this long without use"} />}
         <StatValue size="sm" label="Spent on it" value={formatUsd(c.cost.totalUsd) ?? "$0"}
           hint={`task runs ${formatUsd(c.cost.runsUsd) ?? "$0"} · chats ${formatUsd(c.cost.chatSessionsUsd) ?? "$0"}`} />
       </div>
@@ -532,7 +535,22 @@ export function ComputerDetailPage() {
                 </Section>
               )}
 
-              {!c.builtin && (
+              {c.kind === "ssh" && (
+                <Section title="Machine" action={editButton} testId="computer-machine">
+                  <Rows rows={[
+                    ["Provider", kindLabel(c)],
+                    ["Address", <span className="font-mono">{sshAddressOf(c) ?? "?"}</span>],
+                    ["Private key", c.connection ? `vault ${c.connection.keyRef.owner} · ${c.connection.keyRef.service}` : "?"],
+                    ["Host key", c.connection?.hostKey ? <span className="break-all font-mono">{c.connection.hostKey}</span> : "remembered on the first connection"],
+                    ["Desktop", `${c.desktop?.size ?? DEFAULT_DESKTOP_SIZE} · XFCE (installed with apt on first use)`],
+                    ["Always on", "Polpo never stops, resets or deletes anything on it; Delete only forgets it"],
+                    !!c.createdAt && ["Created", date(c.createdAt)],
+                    !!c.updatedAt && ["Updated", date(c.updatedAt)],
+                  ]} />
+                </Section>
+              )}
+
+              {!c.builtin && c.kind !== "ssh" && (
                 <Section title="Machine" action={editButton} testId="computer-machine">
                   <Rows rows={[
                     ["Provider", kindLabel(c)],
@@ -561,7 +579,7 @@ export function ComputerDetailPage() {
                 </Section>
               )}
 
-              {!c.builtin && (
+              {!c.builtin && c.kind !== "ssh" && (
                 <Section title="Lifecycle" action={editButton} testId="computer-lifecycle">
                   <Rows rows={[
                     ["When idle", `${verb === "Stop" ? "Stops" : verb === "Pause" ? "Pauses" : "Hibernates"} after ${c.lifecycle?.idleStopMinutes ?? 15} min without use`],
@@ -574,7 +592,7 @@ export function ComputerDetailPage() {
                 </Section>
               )}
 
-              {remote && !!c.logins && (
+              {managed && !!c.logins && (
                 <Section title="Accessi conservati" action={editButton} testId="computer-logins-section">
                   <ComputerLoginsSection key={`${c.id}:${c.logins.at ?? ""}`} computer={c} />
                 </Section>
@@ -607,7 +625,7 @@ export function ComputerDetailPage() {
                 </Section>
               )}
 
-              {remote && c.status !== "deleted" && (
+              {managed && c.status !== "deleted" && (
                 <Section title="SSH tramite tailnet" testId="computer-ssh-section"
                   action={<span className="text-caption text-muted-foreground">spento di default</span>}>
                   <Suspense fallback={<TabLoading />}>

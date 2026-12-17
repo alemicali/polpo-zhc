@@ -493,7 +493,7 @@ export type {
   ComputerTakeoverLevel, ComputerTakeoverRequest, ComputerControl, ComputerDesktopState, ComputerDesktopStatus,
   ComputerDesktopView, ComputerTakeoverEvent, ComputerBusy, ComputerControlResult, ComputerBroken,
   ComputerDiskCleanTarget, ComputerDiskFilesystem, ComputerDiskReport, ComputerDiskCleanResult, ComputerExecResult,
-  ComputerConcurrency, ComputerSummary, ComputerUpdate, ComputerEgressMode, ComputerEgressFailurePolicy, ComputerEgressState, ComputerEgressSummary, ComputerEgressStatus,
+  ComputerConcurrency, ComputerConnection, ComputerSummary, ComputerUpdate, ComputerEgressMode, ComputerEgressFailurePolicy, ComputerEgressState, ComputerEgressSummary, ComputerEgressStatus,
   ComputerLogins,
 } from "./client/computer-types.js";
 export type {

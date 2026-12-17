@@ -29,6 +29,7 @@ import type { LogPruneResult, LogStore } from "./log-store.js";
 import { sandboxedAssessFn } from "../assessment/sandboxed.js";
 import { analyzeBlockedTasks, resolveDeadlock, isResolving } from "./deadlock-resolver.js";
 import { OrchestratorEngine } from "@polpo-ai/core";
+import { isRemoteSandboxProvider } from "@polpo-ai/core/sandbox";
 import { computerLoads, sessionKeyTaskId, type ComputerLoad, type TaskQueueReason } from "@polpo-ai/core";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
 import type { ExternalWorkManager } from "@polpo-ai/core";
@@ -530,7 +531,7 @@ export class Orchestrator extends TypedEmitter {
       // Cowork chats (remote VM): known from the settings, without opening the workspace
       isRemote: async () => {
         const { provider } = (await this.chatSandbox(agent)).sandbox;
-        return provider === "daytona" || provider === "e2b";
+        return isRemoteSandboxProvider(provider);
       },
     };
   }
@@ -546,7 +547,7 @@ export class Orchestrator extends TypedEmitter {
     const key = `${agent?.name ?? "polpo"}${sessionKey ? `:${sessionKey}` : ""}`;
     const entry = this.chatWorkspaces.get(key);
     const workspace = entry ? await entry.workspace.catch(() => undefined) : undefined;
-    if (!workspace || (workspace.provider !== "daytona" && workspace.provider !== "e2b")) return local;
+    if (!workspace || !isRemoteSandboxProvider(workspace.provider)) return local;
     return remoteThenLocal(new WorkspaceFileSystem(workspace), local);
   }
 
@@ -558,7 +559,7 @@ export class Orchestrator extends TypedEmitter {
     const local = new NodeFileSystem();
     const pick = async (): Promise<FileSystem> => {
       const { sandbox } = await this.chatSandbox(agent);
-      if (sandbox.provider !== "daytona" && sandbox.provider !== "e2b") return local;
+      if (!isRemoteSandboxProvider(sandbox.provider)) return local;
       return new WorkspaceFileSystem(await this.acquireChatWorkspace(agent, session?.()));
     };
     const call = <K extends keyof FileSystem>(name: K) => async (...args: any[]) => ((await pick())[name] as any)(...args);
@@ -572,7 +573,7 @@ export class Orchestrator extends TypedEmitter {
   /** sandbox_volume_checkpoint in a Cowork chat: persist the chat VM's hydrated volumes now. */
   async checkpointChatVolume(agent: AgentConfig, sessionKey: string | undefined, name?: string): Promise<void> {
     const { sandbox } = await this.chatSandbox(agent);
-    if (sandbox.provider !== "daytona" && sandbox.provider !== "e2b") throw new Error("This chat has no remote sandbox with volumes");
+    if (!isRemoteSandboxProvider(sandbox.provider)) throw new Error("This chat has no remote sandbox with volumes");
     const workspace = await this.acquireChatWorkspace(agent, sessionKey);
     if (!(workspace instanceof RemoteWorkspace)) throw new Error("This chat has no remote sandbox with volumes");
     await workspace.checkpointVolume(name);
@@ -603,11 +604,11 @@ export class Orchestrator extends TypedEmitter {
       computers: computerContext(agent, this.config?.settings),
     });
     // Polpo's own commands manage this instance: they never run in a remote VM
-    if (!agent && (sandbox.provider === "daytona" || sandbox.provider === "e2b")) sandbox = { ...sandbox, provider: "bwrap" };
+    if (!agent && isRemoteSandboxProvider(sandbox.provider)) sandbox = { ...sandbox, provider: "bwrap" };
     // an agent on a harness never gets an ephemeral machine for a chat (those are for task runs):
     // its chats run on this server or on its persistent computer (woken when the chat needs it)
     if (agent && agentHarness(agent)) sandbox = harnessChatSandbox(sandbox);
-    const remote = sandbox.provider === "daytona" || sandbox.provider === "e2b";
+    const remote = isRemoteSandboxProvider(sandbox.provider);
     // a selected volume that is not granted is left out of the chat (tasks fail instead)
     const volumes = sandbox.volumes?.length
       ? (await this.storageMountProvider?.volumesFor(agent?.name, sandbox.volumes, remote ? "remote" : "host").catch((err) => {
@@ -622,7 +623,7 @@ export class Orchestrator extends TypedEmitter {
     const { sandbox, volumes } = await this.chatSandbox(agent);
     const root = this.getAgentWorkDir();
     const agentName = agent?.name ?? "polpo";
-    const remote = sandbox.provider === "daytona" || sandbox.provider === "e2b";
+    const remote = isRemoteSandboxProvider(sandbox.provider);
     let workspaceId: string | undefined;
     try {
       const workspace = createWorkspace(sandbox, {
@@ -712,7 +713,7 @@ export class Orchestrator extends TypedEmitter {
     if (!workspace) return;
     await workspace.dispose().catch(() => undefined);
     // remote VMs report their own release (pooled or deleted, running time)
-    if (workspace.provider !== "daytona" && workspace.provider !== "e2b") {
+    if (!isRemoteSandboxProvider(workspace.provider)) {
       this.emit("sandbox:destroyed", { workspaceId: workspace.id, provider: workspace.provider, durationMs: 0, reason });
     }
   }

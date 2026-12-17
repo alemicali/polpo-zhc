@@ -9,7 +9,7 @@
  */
 import { describeTakeoverWait } from "../../sandbox/computer-control.js";
 import { z } from "zod";
-import type { ComputerConfig } from "@polpo-ai/core";
+import { sshAddress, type ComputerConfig } from "@polpo-ai/core";
 import { describeComputerEgress, type ComputerEgressStatus } from "../../sandbox/computers.js";
 import type { ComputerDetailView, EgressOverview } from "../routes/computers.js";
 import { DISK_CLEAN_TARGETS, type DiskCleanResult, type DiskReport } from "../../sandbox/computer-disk.js";
@@ -22,6 +22,7 @@ type Computer = {
   id: string; name: string; kind: string; status: string; builtin?: boolean; snapshot?: string; image?: string; template?: string;
   lastUsedAt?: string; uptimeMinutes?: number; lastError?: string; agents?: Array<{ name: string; isDefault: boolean }>;
   lifecycle?: { idleStopMinutes?: number; autoArchiveDays?: number }; desktop?: { size?: string }; note?: string;
+  connection?: ComputerConfig["connection"];
   maxConcurrentRuns?: number; concurrency?: { running: number; max?: number; agents?: Array<{ name: string; running: number }>; full?: boolean };
   lastSnapshot?: { at: string; diskBytes?: number; memoryBytes?: number }; notice?: string; warning?: string;
   broken?: { at: string; reason: string; snapshotName?: string };
@@ -108,9 +109,9 @@ export function egressLine(c: Pick<Computer, "egress" | "egressStatus" | "egress
 }
 
 const line = (c: Computer) => {
-  const image = c.imageRef ? registryLine(c) : c.snapshot ? `snapshot ${c.snapshot}` : c.image ? `image ${c.image}` : c.template ? `template ${c.template}` : "";
+  const image = c.connection ? sshAddress(c) ?? "" : c.imageRef ? registryLine(c) : c.snapshot ? `snapshot ${c.snapshot}` : c.image ? `image ${c.image}` : c.template ? `template ${c.template}` : "";
   const users = (c.agents ?? []).map((a) => `${a.name}${a.isDefault ? " (default)" : ""}`).join(", ");
-  return `- ${c.id}${c.builtin ? " (this server)" : ` "${c.name}"`} [${c.kind}${image ? `, ${image}` : ""}]: ${c.status}${c.status === "hibernated" ? " (resumes in a few seconds on its next use)" : c.status === "deleted" ? " (deleted at the provider: its next use makes a new machine from the image)" : ""}`
+  return `- ${c.id}${c.builtin ? " (this server)" : ` "${c.name}"`} [${c.kind}${image ? `, ${image}` : ""}]: ${c.status}${c.status === "hibernated" ? " (resumes in a few seconds on its next use)" : c.status === "deleted" ? " (deleted at the provider: its next use makes a new machine from the image)" : c.status === "unreachable" ? " (the SSH machine does not answer: checked again on its next use)" : ""}`
     + `${c.lastUsedAt ? `, last used ${c.lastUsedAt}` : ""}${c.uptimeMinutes ? `, ${c.uptimeMinutes} min running so far` : ""}`
     + `${c.lastSnapshot ? `, ${snapshotLine(c.lastSnapshot)}` : ""}${c.notice ? `, note: ${c.notice}` : ""}`
     + `${c.broken ? `, BROKEN since ${c.broken.at} (${c.broken.reason}): its tasks are paused; polpo_computer_control action recover recreates it from its image` : c.lastError ? `, error: ${c.lastError}` : ""}${c.concurrency || c.maxConcurrentRuns ? ` · ${concurrencyLine(c)}` : ""}${users ? ` · agents: ${users}` : ""}`
@@ -212,7 +213,8 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       if (r.warning) lines.push(`Warning: ${r.warning}`);
     }
     if (c.idleStopAt) lines.push(`${c.status === "running" && c.hibernate ? "Hibernates" : "Stops"} by itself at ${c.idleStopAt} unless used`);
-    if (c.kind === "daytona" || c.kind === "e2b") lines.push(`Desktop: ${c.desktop?.size ?? "1280x800"} (XFCE)`);
+    if (c.connection) lines.push(`SSH machine: ${sshAddress(c)}, key from vault ${c.connection.keyRef.owner} / ${c.connection.keyRef.service}, host key ${c.connection.hostKey ? "pinned" : "remembered on first connection"}. Always on: never stopped, reset or deleted by Polpo`);
+    if (c.kind === "daytona" || c.kind === "e2b" || c.kind === "ssh") lines.push(`Desktop: ${c.desktop?.size ?? "1280x800"} (XFCE)`);
     lines.push(`Parallel runs: ${concurrencyLine(c)}${c.maxConcurrentRuns ? "" : " — set maxConcurrentRuns (polpo_computer_save) to cap it"}`);
     if (c.logins) lines.push(`Sign-ins: ${loginsLine(c.logins)}`);
     if (c.snapshots?.length) lines.push(`Snapshots (${c.snapshots.length}${c.hibernate ? `, keeps ${c.hibernate.keepSnapshots}` : ""}): ${c.snapshots.map((s) => `${s.at} ${s.status}`).join("; ")}`);
@@ -325,7 +327,9 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
 
   tool("computers", "polpo_computer_save", {
     title: "Create or change a computer",
-    description: "Create a computer (a persistent machine for agents) or change one. Its machine is created on first use or with start: true, "
+    description: "Create a computer (a persistent machine for agents) or change one. kind ssh: an always-on Linux machine of your own (a VPS, a cloud VM) "
+      + "reached over SSH with connection { host, port?, user?, keyRef: the vault entry holding the private key, hostKey? }: nothing is created, stopped or deleted on it. "
+      + "Other kinds: its machine is created on first use or with start: true, "
       + "stops (or pauses) after lifecycle.idleStopMinutes without use (default 15) and is never deleted automatically. Image, snapshot, "
       + "template, imageRef (a computer image of the registry: polpo_computer_images_list) and size apply to a new machine (reset); so does the network, except on Daytona v2 where it applies at the next start or wake "
       + "(and v2 allowlists take host names only: IP addresses are refused). Allowlist entries are checked when saved. Make it an agent's default with polpo_agent_update defaultComputer. "
@@ -333,7 +337,14 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     inputSchema: {
       id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "lowercase letters, digits and -").describe("Slug, e.g. nina"),
       name: z.string().optional().describe("Display name"),
-      kind: z.enum(["daytona", "e2b", "host"]).optional().describe("Where it runs (needed to create; cannot change): daytona, e2b, or host (this server, e.g. with an egress proxy)"),
+      kind: z.enum(["daytona", "e2b", "ssh", "host"]).optional().describe("Where it runs (needed to create; cannot change): daytona, e2b, ssh (an always-on machine of your own, reached over SSH: give connection), or host (this server, e.g. with an egress proxy)"),
+      connection: z.object({
+        host: z.string().min(1).describe("Host name or IP address (no user, no port)"),
+        port: z.number().int().min(1).max(65535).optional().describe("SSH port (default 22)"),
+        user: z.string().optional().describe("The user Polpo logs in as (default root)"),
+        keyRef: z.object({ owner: z.string().min(1), service: z.string().min(1) }).describe("The vault entry holding the private key (OpenSSH or PEM, no passphrase; credential privateKey): never the key itself"),
+        hostKey: z.string().optional().describe("Pin the machine's host key: a known_hosts line, \"ssh-ed25519 AAAA…\" or \"SHA256:…\". Without it the key seen first is remembered and a different one is refused"),
+      }).optional().describe("kind ssh only (required there): how Polpo reaches the machine. Changing it replaces the whole object"),
       description: z.string().optional().describe("What it is for, in a line"),
       snapshot: z.string().nullable().optional().describe("Daytona snapshot (default: the instance's; its class decides container or linux-vm)"),
       image: z.string().nullable().optional().describe("Daytona Docker image instead of a snapshot (sized by resources)"),
@@ -391,12 +402,12 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       return ok(`Changed computer ${id}.${c.note ? ` Note: ${c.note}.` : ""}${c.warning ? `\nWarning: ${c.warning}.` : ""}\n${line(c)}`, { computer: c, created: false });
     }
     if (cur.status !== 404) return apiError(cur, `Reading computer ${id}`);
-    if (!fields.kind) return fail(`There is no computer "${id}" yet: give kind (daytona, e2b or host) to create it.`);
+    if (!fields.kind) return fail(`There is no computer "${id}" yet: give kind (daytona, e2b, ssh or host) to create it.`);
     const body = Object.fromEntries(Object.entries({ id, ...fields, ...(start ? { start: true } : {}) }).filter(([, v]) => v !== undefined && v !== null));
     const r = await apiSend(deps, "POST", "/computers", body);
     if (!r.ok) return apiError(r, `Creating computer ${id}`);
     const c = r.data as Computer;
-    return ok(`Created computer ${id}${start ? " and started it" : " (its machine is created on first use)"}. Make it an agent's default with polpo_agent_update defaultComputer.${c.warning ? `\nWarning: ${c.warning}.` : ""}\n${line(c)}`, { computer: c, created: true });
+    return ok(`Created computer ${id}${c.kind === "ssh" ? ` (SSH machine ${sshAddress(c)}: ${c.status === "running" ? "it answers" : "checked on its first use"})` : start ? " and started it" : " (its machine is created on first use)"}. Make it an agent's default with polpo_agent_update defaultComputer.${c.warning ? `\nWarning: ${c.warning}.` : ""}\n${line(c)}`, { computer: c, created: true });
   });
 
   tool("computers", "polpo_computer_control", {
@@ -411,7 +422,8 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
       + "recover: only for a broken computer (polpo_computer_get shows broken: its machine cannot start any more, e.g. a Daytona v2 snapshot "
       + "that failed its integrity check; its tasks are paused): its machine is recreated from its image and the broken snapshot discarded. "
       + "Its local disk and memory state are lost, its volumes, settings and other snapshots are kept, and the tasks paused because it broke "
-      + "resume. Needs confirm: true after the person agreed.",
+      + "resume. Needs confirm: true after the person agreed. "
+      + "An SSH machine (kind ssh) is always on and yours: start only checks that it answers; stop, restart, reset and recover are refused.",
     inputSchema: {
       id: z.string().min(1).describe("The computer's id (polpo_computers_list)"),
       action: z.enum(["start", "stop", "restart", "reset", "recover"]).describe("What to do"),
@@ -432,7 +444,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     if (!r.ok) {
       if (r.status === 404) return notFound(id);
       if (r.code === "COMPUTER_BUSY") return fail(`${r.error}. Ask the person: wait for the work to finish, or call again with force: true to ${action} it anyway.`);
-      if (r.code === "NOT_BROKEN") return fail(`${r.error}.`);
+      if (r.code === "NOT_BROKEN" || r.code === "NOT_SUPPORTED") return fail(`${r.error}.`);
       return apiError(r, `${action} of computer ${id}`);
     }
     const c = r.data as Computer;
@@ -652,7 +664,7 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
   tool("computers", "polpo_computer_delete", {
     title: "Delete a computer",
     description: "Delete a computer and its machine, with everything on its disk. It cannot be undone; a computer that is an agent's default "
-      + "cannot be deleted (choose another default first). Needs confirm: true.",
+      + "cannot be deleted (choose another default first). An SSH machine (kind ssh) is only forgotten: nothing on it is deleted. Needs confirm: true.",
     inputSchema: { id: z.string().min(1).describe("The computer's id"), confirm: confirmParam("delete it and its disk") },
     outputSchema: { deleted: z.string() },
     annotations: DESTRUCTIVE,
@@ -660,6 +672,6 @@ export function registerComputerTools(tool: Register, deps: McpDeps): void {
     if (confirm !== true) return fail(`Deleting ${id} deletes its machine and everything on its disk: ask the person, then call again with confirm: true.`);
     const r = await apiSend(deps, "DELETE", `/computers/${enc(id)}`, { confirm: true });
     if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Deleting computer ${id}`);
-    return ok(`Deleted computer ${id} and its machine.`, { deleted: id });
+    return ok(`Deleted computer ${id} (its machine went with it; an SSH machine is only forgotten, nothing on it was touched).`, { deleted: id });
   });
 }

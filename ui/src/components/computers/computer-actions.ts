@@ -16,5 +16,6 @@ export const PRIMARY_ACTIONS: ReadonlySet<ComputerAction> = new Set(["start", "r
 
 /** An action's label on this computer ("Hibernate" for a Daytona v2 stop, "Pause" on E2B). */
 export function actionLabel(computer: Pick<Computer, "kind" | "providerApi">, action: ComputerAction): string {
+  if (computer.kind === "ssh" && action === "start") return "Check connection";
   return action === "stop" ? stopLabel(computer) : ACTION_META[action].label;
 }

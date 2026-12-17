@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-17-ssh-computers",
+    date: "2026-12-17",
+    kind: "new",
+    title: "Un tuo server come computer di un agente",
+    summary: "Ora un agente può lavorare su un server sempre acceso che hai già, ad esempio una macchina OVH, collegato via SSH.",
+    body: [
+      "- In **Computer → Nuovo computer** scegli **SSH machine**: indirizzo, utente e la chiave privata presa dal vault.",
+      "- L'agente ci lavora come su un computer Daytona o E2B: terminale, file, desktop, browser e harness.",
+      "- Polpo non spegne, non azzera e non cancella mai niente sul tuo server. Se lo togli da Polpo, sul server resta tutto com'è.",
+      "- Se il server non risponde, il computer risulta **non raggiungibile** e trovi il motivo nella sua pagina.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-17-intent-fewer-questions",
     date: "2026-12-17",
     kind: "fixed",

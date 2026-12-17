@@ -494,8 +494,8 @@ export interface TaskRunContext {
     /** "host", a computer id, or "ephemeral". */
     id: string;
     name?: string;
-    kind: "host" | "daytona" | "e2b" | "ephemeral" | "external";
-    provider?: "daytona" | "e2b";
+    kind: "host" | "daytona" | "e2b" | "ssh" | "ephemeral" | "external";
+    provider?: "daytona" | "e2b" | "ssh";
     daytonaApi?: "v0" | "v2";
     remoteId?: string;
     /** An ephemeral machine: provisioning → running → destroyed ("leaked": not deleted yet, the server's reaper deletes it). */

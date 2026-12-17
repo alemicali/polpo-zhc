@@ -542,7 +542,8 @@ export class AgentTester {
       }
     }
     // the sandbox provider: the remote computer's, or the agent's own remote sandbox
-    const provider = remote?.kind ?? (agent.sandbox?.provider === "daytona" || agent.sandbox?.provider === "e2b" ? agent.sandbox.provider : undefined);
+    // an SSH machine needs no provider key: its status above already says whether it answers
+    const provider = remote?.kind === "ssh" ? undefined : remote?.kind ?? (agent.sandbox?.provider === "daytona" || agent.sandbox?.provider === "e2b" ? agent.sandbox.provider : undefined);
     if (provider) {
       const sandboxLink = { label: "Sandbox settings", href: "/config?section=sandbox" };
       const st = await this.deps.sandboxProviderStatus(provider).catch(() => undefined);

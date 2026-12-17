@@ -382,7 +382,7 @@ export function computerDesktopOptions(computer: ComputerConfig, agents: readonl
 /** Why a computer has no desktop here (undefined: it can have one). */
 export function desktopUnsupported(computer: ComputerConfig): string | undefined {
   if (!isRemoteComputer(computer)) return `"${computer.id}" is this server: its browser's live view is Browser Live (/agent-browser)`;
-  if (computer.kind !== "daytona") return `Computer "${computer.id}" (${computer.kind}): the live view needs a Daytona v2 computer (its VM exposes ports to Polpo)`;
+  if (computer.kind !== "daytona" && computer.kind !== "ssh") return `Computer "${computer.id}" (${computer.kind}): the live view needs a Daytona v2 computer or an SSH machine (its VM exposes ports to Polpo)`;
   return undefined;
 }
 
