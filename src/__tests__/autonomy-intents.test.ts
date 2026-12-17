@@ -83,6 +83,18 @@ describe("intent coverage (pure)", () => {
     expect(intentCovers(intent({ tools: ["x"], expiresAt: "2000-01-01T00:00:00Z" }), { tool: "x" }).kind).toBe("outside");
   });
 
+  it("an active intent does not turn harmless steps into questions: only consequential calls deviate", () => {
+    const i = intent({ tools: ["browser_click", "browser_navigate"], domains: ["vinted.it"], effects: ["publish"] });
+    // another browser tool, a read, a command, the agent's own bookkeeping: the agent's rules decide
+    expect(intentCovers(i, { tool: "browser_tabs" })).toEqual({ kind: "outside" });
+    expect(intentCovers(i, { tool: "browser_click", domain: "google.com", effect: { effect: "write_local", reversible: "window" } })).toEqual({ kind: "outside" });
+    expect(intentCovers(intent({ tools: ["intent_update", "bash"] }), { tool: "intent_list" })).toEqual({ kind: "outside" });
+    expect(intentCovers(intent({ effects: ["write_local"], tools: ["write"] }), { tool: "bash" })).toEqual({ kind: "outside" });
+    // a publish, a payment or a message outside the scope still stops it
+    expect(intentCovers(i, { tool: "browser_click", domain: "subito.it", effect: { effect: "publish" } }).kind).toBe("deviated");
+    expect(intentCovers(i, { tool: "browser_click", domain: "vinted.it", effect: { effect: "spend", reversible: "no" } }).kind).toBe("deviated");
+  });
+
   it("clicks: buy, offer, publish, delete, send (Italian and English); a confirm on a checkout page is a payment", () => {
     expect(classifyClick("Acquista ora")?.effect).toBe("spend");
     expect(classifyClick("Buy now")?.effect).toBe("spend");

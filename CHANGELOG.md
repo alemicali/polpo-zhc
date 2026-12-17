@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Thread state for chats and tasks** (2026-12-17). Every conversation keeps a ledger of its goal, topics (with spans, goals, summaries), intents, pending approvals and settled facts as append-only events (`thread_events` table, or `.polpo/thread-state/` without a database). The agent keeps it with the `thread_update` tool on every engine and sees it at the start of each turn, attached to the latest user message so the cached prompt prefix stays stable. Branches copy the state up to the fork point; deleting a chat removes it. REST `GET/POST /threads/{session|task}/{id}` (+ `/events`), MCP `polpo_thread_get` / `polpo_thread_update`, SDK `getThreadState` / `updateThreadState`, React `useThreadState`, `thread:updated` event, and a Context panel in the chat header. Spec: `docs/autonomy.md`.
 
 ### Fixed
+- **Intents no longer ask about harmless steps** (2026-12-17). With an intent active, a call outside its scope only deviates (and asks) when it is consequential — irreversible, spend or credential; reading, browser tabs, commands, drafts and the agent's own `intent_*` / `thread_update` calls go to the agent's normal rules.
 - **Skill files readable in chat** (2026-12-17). An agent in a chat could not read its skills' bundled files (`references/`, `scripts/`): the file tools only opened the workspace. The project's skills and playbooks (and the global skills the agent uses) are now readable, read-only.
 
 ### Changed
