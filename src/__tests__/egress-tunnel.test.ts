@@ -113,6 +113,8 @@ describe("the VM script", () => {
     expect(s).toContain("ip route replace unreachable default table $TABLE");
     expect(s).toContain('oifname "$DEV" meta mark != $MARK meta l4proto tcp reject with tcp reset');
     expect(s).toContain("ip -4 rule add pref 100 fwmark $MARK lookup main");
+    // an SSH machine: sshd's replies keep the main table (Polpo drives it over SSH)
+    expect(s).toContain("ip -4 rule add pref 109 ipproto tcp sport 22 lookup main");
     expect(s).toContain("ip -4 rule add pref 110 to 169.254.0.0/16 lookup main");
     expect(s).toContain("ip -4 rule add pref 112 to 127.0.0.0/8 lookup main");
     expect(s).toContain("ip -4 rule add pref 120 lookup $TABLE");
@@ -129,11 +131,11 @@ describe("the VM script", () => {
     const down = s.slice(s.indexOf("down() {"));
     expect(down.indexOf("ip -4 rule del")).toBeLessThan(down.indexOf("ip route flush"));
     expect(down.indexOf("ip route flush")).toBeLessThan(down.indexOf("ip link del"));
-    expect(EGRESS_TUNNEL_RULE_PREFS).toEqual([100, 101, 102, 103, 104, 105, 106, 107, 110, 111, 112, 120]);
+    expect(EGRESS_TUNNEL_RULE_PREFS).toEqual([100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 120]);
   });
 
   test("v6: the direct destinations (egressDirect) are applied by up / block, refreshed by `direct`, removed by down", () => {
-    expect(EGRESS_TUNNEL_SCRIPT_VERSION).toBe("polpo-tunnel v6");
+    expect(EGRESS_TUNNEL_SCRIPT_VERSION).toBe("polpo-tunnel v7");
     expect(EGRESS_TUNNEL_DIRECT_PREF).toBe(108);
     expect(EGRESS_TUNNEL_SCRIPT).toContain("direct) shift; directset \"$@\";;");
     expect(EGRESS_TUNNEL_SCRIPT).toContain("ip -4 rule add pref $DPREF to \"$a\" lookup main");
