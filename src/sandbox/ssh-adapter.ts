@@ -501,25 +501,41 @@ function sshDriver(conn: SshConnection): RemoteDriver {
 
   const follow = async (procId: string, fromStart: boolean, stdinWriter?: ChildProcess): Promise<RemoteProcess> => {
     const dir = `${PROCS_DIR}/${procId}`;
-    const pidOut = await conn.run(`cat ${dir}/pid 2>/dev/null`, { timeoutMs: 60_000 });
-    const pid = Number.parseInt(pidOut.stdout.toString("utf8").trim(), 10);
+    // its pid, and where each output file stands now (following again starts at the current end)
+    const head = await conn.run(`cat ${dir}/pid 2>/dev/null; stat -c %s ${dir}/out ${dir}/err 2>/dev/null`, { timeoutMs: 60_000 });
+    const [pidLine, outSize, errSize] = head.stdout.toString("utf8").trim().split(/\s+/);
+    const pid = Number.parseInt(pidLine ?? "", 10);
     if (!Number.isInteger(pid) || pid <= 1) throw new Error(`No process "${procId}" on computer "${conn.id}"`);
     const out = pushStream();
     const err = pushStream();
-    const start = fromStart ? "-c +1" : "-n 0";
+    // byte offsets already delivered (1-based for tail -c +N)
+    const offset = { out: fromStart ? 0 : Number(outSize) || 0, err: fromStart ? 0 : Number(errSize) || 0 };
     // tail follows the file until the process ends; when Polpo stops following (its ssh ends, so
     // its stdin closes) the tail goes too
-    const tailOf = (file: string) => `tail --pid=${pid} ${start} -F ${dir}/${file} 2>/dev/null & t=$!; ( cat >/dev/null; kill $t 2>/dev/null ) >/dev/null 2>&1 & wait $t`;
+    const tailOf = (file: "out" | "err") => `tail --pid=${pid} -c +${offset[file] + 1} -F ${dir}/${file} 2>/dev/null & t=$!; ( cat >/dev/null; kill $t 2>/dev/null ) >/dev/null 2>&1 & wait $t`;
     const followers = await Promise.all([conn.longLived(tailOf("out")), conn.longLived(tailOf("err"))]);
     const [fo, fe] = followers;
-    fo!.stdout?.on("data", (d: Buffer) => out.push(new Uint8Array(d)));
-    fe!.stdout?.on("data", (d: Buffer) => err.push(new Uint8Array(d)));
+    fo!.stdout?.on("data", (d: Buffer) => { offset.out += d.byteLength; out.push(new Uint8Array(d)); });
+    fe!.stdout?.on("data", (d: Buffer) => { offset.err += d.byteLength; err.push(new Uint8Array(d)); });
     const ended = (c: ChildProcess) => new Promise<void>((r) => { if (c.exitCode !== null) r(); else c.once("close", () => r()); });
     let detached = false;
-    void ended(fo!).then(() => out.end());
-    void ended(fe!).then(() => err.end());
+    // a process that ended before (or while) tail started can leave output tail never printed:
+    // read what is left past what was delivered, then close the stream
+    const drain = async (file: "out" | "err", stream: ReturnType<typeof pushStream>) => {
+      if (!detached) {
+        const rest = await conn.run(`tail -c +${offset[file] + 1} ${dir}/${file} 2>/dev/null`, { timeoutMs: 60_000 }).catch(() => undefined);
+        const bytes = rest?.stdout;
+        if (bytes && bytes.byteLength) { offset[file] += bytes.byteLength; stream.push(new Uint8Array(bytes)); }
+      }
+      stream.end();
+    };
+    const drained = {
+      out: ended(fo!).then(() => drain("out", out)),
+      err: ended(fe!).then(() => drain("err", err)),
+    };
     const done = (async (): Promise<{ exitCode: number }> => {
       await ended(fo!);
+      await drained.out.catch(() => undefined);
       for (;;) {
         const r = await conn.run(`if [ -f ${dir}/exit ]; then cat ${dir}/exit; elif kill -0 ${pid} 2>/dev/null; then echo alive; else echo gone; fi`, { timeoutMs: 60_000 }).catch(() => undefined);
         const s = r?.stdout.toString("utf8").trim() ?? "";
