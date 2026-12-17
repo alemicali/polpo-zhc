@@ -1,0 +1,318 @@
+# Autonomy, approvals, intents and thread state
+
+Status: **spec, being implemented** (2026-12-17). Phases are tracked at the end of this file.
+
+Polpo decides in one place what an agent may do on its own, what it must ask a person first, and
+what it may never do. Five pieces fit together:
+
+1. **Thread state** — every conversation (chat session or task run) keeps a small ledger of its
+   goal, the topics touched, the intents being pursued, what waits for a person and the facts
+   settled so far.
+2. **Approvals** — one approval request, for a task gate, a single action or an intent. It knows
+   where it comes from, shows a preview, appears in the chat that asked for it and resumes that
+   chat (or task) when it is resolved from anywhere.
+3. **Intents** — an agent can propose a bounded plan of action (goal, expected outcome, tools,
+   where, how many irreversible actions, until when). Once approved it is a scoped, time-limited
+   grant: actions inside it run without asking again.
+4. **Autonomy levels** — L0–L4 presets that map the *effect* of an action to a decision
+   (`auto`, `notify`, `ask`, `deny`), in a cascade from instance to single action.
+5. **Harness alignment** — Claude Code, Codex and OpenCode run their own built-in tools under the
+   permission mode matching the level; Polpo's tools on a harness always go through Polpo's gate.
+
+The rules that exist today (chat previews for `whatsapp_send`/`email_send`, coding-chat policy,
+`requiresApproval` on hosted MCP servers, card payment approval rules, approval gates on tasks)
+become configuration of this system. **The defaults reproduce today's behaviour.**
+
+---
+
+## 1. Effects: what an action does
+
+Every tool an agent can call has an **effect descriptor**:
+
+```ts
+interface ToolEffect {
+  effect: "read" | "write_local" | "communicate" | "publish" | "spend" | "delete" | "credential" | "execute";
+  reversible?: "yes" | "no" | "window";      // default by effect
+  audience?: "self" | "known" | "new" | "public";  // who sees the result (communicate/publish)
+  amount?: boolean;                           // the call can move money (spend)
+}
+```
+
+- Native tools declare it next to their definition (`src/autonomy/effects.ts`, one table).
+- Connector tools are classified from MCP annotations (`readOnlyHint` → read,
+  `destructiveHint` → delete) and their name (`send|post|reply|message` → communicate,
+  `publish|create_listing` → publish, `pay|charge|transfer|buy` → spend, `delete|remove` → delete);
+  unknown write tools count as `execute` (asks under L1–L2).
+- Hosted MCP server tools with `requiresApproval` count as `delete`/irreversible.
+- `bash`/`run_with_vault` are `execute` (commands stay governed by the sandbox and coding policy).
+- Browser actions are `read`/`write_local`, except the **irreversible clicks** recognised by the
+  browser check (§6.4), which take the effect of what they do (publish, spend, communicate, delete).
+
+Audience for `communicate` is resolved per call: `known` when the recipient is in the agent's
+contacts/allowlists or has written first in the thread, `new` otherwise.
+
+## 2. Autonomy levels
+
+| Effect | L0 Observer | L1 Assistant | L2 Operator | L3 Delegate | L4 Autonomous |
+|---|---|---|---|---|---|
+| read | auto | auto | auto | auto | auto |
+| write_local | deny | auto | auto | auto | auto |
+| execute | deny | ask | auto | auto | auto |
+| communicate → known | deny | ask | ask | auto | auto |
+| communicate → new | deny | ask | ask | ask | notify |
+| publish | deny | ask | ask | ask | notify |
+| delete / irreversible | deny | ask | ask | ask | ask |
+| spend | deny | deny | ask | ask | ask over threshold |
+| credential | deny | deny | ask | ask | ask |
+| **intents** | cannot propose | proposes, person approves | proposes, person approves | reversible ones start alone | start alone except irreversible / spend |
+
+Decisions: `auto` runs; `notify` runs and posts a line in the thread (and a notification);
+`ask` creates an approval request and waits; `deny` refuses with the reason.
+
+### Hard limits (every level, cannot be configured away)
+
+- Entering passwords, OTPs, CAPTCHAs, accepting terms: the person does it (take control).
+- Spending above a card's automatic limit: `ask`.
+- An irreversible action outside any approved intent at L0–L3: `ask`.
+- A tool call that deviates from the intent it runs under: the intent stops and asks again.
+
+## 3. The cascade
+
+```
+instance → team → agent → skill → context → thread → topic → intent → action
+```
+
+| Layer | Set by | Holds |
+|---|---|---|
+| instance | `settings.autonomy` | `ceiling` (max level), `rules[]`, hard-limit tweaks that only tighten |
+| team | `team.autonomy` | `ceiling`, `rules[]` |
+| agent | `agent.autonomy` | `level` (default per context: `{ chat, task }`), `rules[]` |
+| skill | `SKILL.md` `metadata.polpo-autonomy` | `rules[]` that only tighten, `intents[]` it needs (standing) |
+| context | system | chat with the owner, task run, endpoint user, unknown channel peer → tighter caps |
+| thread / topic | the person, from the chat | `rules[]` that only tighten ("non scrivere a nessuno qui") |
+| intent | approved by the person | a scoped grant (§5) |
+| action | the person, on the card | once / always for this / no |
+
+**Resolution** (`resolveAutonomy(call, ctx) → { decision, reason, source }`):
+
+1. Hard limits first.
+2. Ceiling = lowest of instance, team, agent ceilings; context may lower it (endpoint users and
+   unknown channel peers: at most L1 for anything but read).
+3. A `deny` from any layer wins.
+4. Otherwise the most specific matching rule wins: action → intent → topic → thread → context →
+   skill → agent → team → instance; with no rule, the agent's level table.
+5. An approved intent or an "always" answer raises the decision up to the ceiling, never above.
+6. The result carries `reason` and `source` (layer + rule id): shown on cards, in the log and in
+   the simulator (`POST /autonomy/simulate`).
+
+A **rule**:
+
+```ts
+interface AutonomyRule {
+  id: string;
+  match: { tools?: string[]; effect?: Effect[]; connector?: string; domain?: string[];
+           audience?: Audience[]; amountOver?: number; hours?: string; channel?: string; topic?: string };
+  decision: "auto" | "notify" | "ask" | "deny";
+  note?: string;
+}
+```
+
+`tools` take globs (`mcp__gmail-personale__send*`).
+
+### Defaults (no behaviour change)
+
+- Agents: `level: { chat: "L2", task: "L3" }` with these instance rules seeded:
+  - `whatsapp_send`, `whatsapp_send_file`, `email_send` in chat → `ask` (today's preview);
+  - tasks: everything `auto` except approval gates (today's behaviour);
+  - hosted MCP tools with `requiresApproval` → `ask`;
+  - card payments → the card's approval rule.
+- Connector tools are `auto` today; the default keeps that, and the Autonomy page flags
+  connectors with write tools so the person can set them to `ask` (Atlas's Gmail send is set to
+  `ask` explicitly when this ships).
+
+## 4. Approvals
+
+`ApprovalRequest` gains:
+
+```ts
+kind: "gate" | "action" | "intent";            // gate = today's task gates
+origin?: { agent?: string; sessionId?: string; messageId?: string; toolCallId?: string;
+           taskId?: string; missionId?: string; runId?: string; topicId?: string };
+preview?: { title: string; summary?: string; tool?: string; args?: unknown;
+            fields?: { label: string; value: string }[]; media?: string[] };
+scope?: IntentScope;                            // kind = intent
+decision?: { reason: string; source: string };  // why it asks
+answers?: ("once" | "always" | "edit" | "no")[];
+resolution?: { answer: "once" | "always" | "edit" | "no"; editedArgs?: unknown };
+```
+
+One creator: `approvals.request({ kind, origin, preview, scope, decision, timeoutMs })`
+(generalises `requestHumanApproval`; card payments and hosted MCP calls move onto it).
+
+### Where it appears
+
+- **In the chat that asked**: the tool call card turns into an approval card (preview, Approve /
+  Edit / Reject, "always for this"). It replaces the `whatsapp_preview` / `email_preview` chunks.
+- **Everywhere else**: Approvals page, push (APNs/Expo, action buttons), Telegram inline buttons,
+  WhatsApp `/approve`, MCP widget (`approval-card`), Polpo chat (`list_approvals`). Resolving it in
+  one place updates all of them (`approval:resolved` carries `origin`).
+
+### Pausing and resuming
+
+- **Chat turn** (Polpo's engine): the gate persists the call `state: "interrupted"` with the
+  `approvalId`, emits an `approval` chunk and ends the turn (`turnOutcome = "interactive"`), the
+  same pattern as today's previews. On `approval:resolved` the server runs the call (with edited
+  args if any) through the same executor, patches the tool call result on the message and
+  continues the chat with `TurnScheduler` (`reason: "approval"`) — the agent picks up without the
+  person typing. Rejected: the result says so, with the person's note, and the chat continues.
+- **Task run** (any engine, runner process): the gate blocks inside the wrapped `execute` over the
+  notification socket (the card-payment pattern) up to `waitMs` (default 10 min); on timeout the
+  tool returns `pending` with the `approvalId`, the task moves to `awaiting_approval` and resumes
+  from its checkpoint when the request is resolved.
+- **Harness host tools**: same wrapper; in chats the harness `onApproval` awaits the gate.
+- **"Always for this"**: adds an action-layer rule scoped to agent + tool (+ connector/recipient
+  when the preview has one), visible and removable in the agent's Autonomy tab.
+
+Task approval gates (`kind: "gate"`) keep working as today.
+
+## 5. Intents
+
+```ts
+interface Intent {
+  id: string; agent: string; threadRef: ThreadRef; topicId?: string;
+  goal: string; outcome: string;               // expected result, in words
+  scope: IntentScope;
+  proof?: string;                              // what will prove it is done (link, screenshot…)
+  parentId?: string;                           // composite intents
+  standing?: boolean;                          // no expiry, reviewed periodically
+  status: "proposed" | "approved" | "rejected" | "active" | "completed" | "expired" | "revoked" | "deviated";
+  progress?: { step: number; of?: number; note?: string };
+  usage: { actions: number; irreversible: number; spent?: number };
+  evidence?: { text?: string; links?: string[]; media?: string[] };
+}
+interface IntentScope {
+  tools?: string[]; effects?: Effect[]; domains?: string[]; recipients?: string[];
+  maxActions?: number; maxIrreversible?: number; maxSpend?: number; expiresAt?: string;
+  preview?: Record<string, string>;            // values the final submit must match (§6.4)
+}
+```
+
+- Tools for agents: `intent_propose`, `intent_update` (progress, evidence, complete),
+  `intent_list`. At L3+ a proposal inside the auto rules starts at once (`active`); otherwise it
+  becomes an approval request of kind `intent`.
+- **Composite intents**: children with `parentId`; the parent shows totals (irreversible actions
+  listed one by one) and the person can untick children before approving. A deviating child stops
+  alone.
+- **Standing intents** replace long-lived rules ("rispondere ai compratori su disponibilità,
+  misure, condizioni, spedizione") and can come from a skill.
+- Missions/playbooks may carry a composite intent approved at start.
+- The gate checks each call against the active intents of its thread: inside → `auto` (counted);
+  outside but in the same domain/tool family → `deviated` → ask.
+
+## 6. Enforcement
+
+### 6.1 One gate, two insertion points
+
+- `wrapToolsWithGate(tools, ctx)` wraps `execute` at the end of `buildAgentToolset` (covers task
+  runs on every engine, harness host tools, CLI-engine runs and chats, connectors) and of
+  `buildUserTaskToolset`.
+- The chat loop in `packages/server/src/routes/completions.ts` generalises the side-effect
+  intercept into `gate.decide()` before `effectiveToolExecutor`, for agent chats, Polpo's chat,
+  app-user turns, triggers and checks.
+
+### 6.2 Log
+
+Every non-`read` decision is appended to `.polpo/autonomy/decisions` (Drizzle table
+`autonomy_decisions`): time, agent, thread, tool, effect, decision, reason, source, approvalId,
+intentId, outcome.
+
+### 6.3 Not covered (stated, not hidden)
+
+The harness's own built-ins inside the VM (governed by §7), commands inside `bash` (sandbox +
+coding policy), coding chats (their policy, unchanged), and the person's own actions.
+
+### 6.4 Browser
+
+- **Pre-submit check**: when an intent with `scope.preview` is active and the agent clicks a
+  submit-like control, Polpo snapshots the form (fields, labels, values) and compares it with
+  the preview; a mismatch blocks the click and reports the difference.
+- **Irreversible-click net**: a click/press whose target label or page matches
+  publish/buy/pay/send/delete/confirm patterns (Italian and English) on a page with no active
+  intent covering that domain is classified with the matching effect and goes through the gate.
+
+## 7. Harness alignment
+
+| Level | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| L0 | `plan` | `read-only` / `untrusted` | read only |
+| L1 | `default` | `workspace-write` / `untrusted` | `edit: ask` |
+| L2 | `acceptEdits` | `workspace-write` / `on-request` | `edit: allow`, `bash: ask` |
+| L3–L4 | `acceptEdits` + command rules | `workspace-write` / `on-failure` | `allow` + rules |
+
+Polpo's host tools on a harness always pass the gate (with `onApproval` in chats). No harness runs
+in a bypass-everything mode: what a level would allow beyond its mode is granted by Polpo's rules.
+
+## 8. Thread state
+
+A per-thread append-only event log; the current state is a fold of it.
+
+```ts
+type ThreadRef = { kind: "session" | "task"; id: string };
+interface ThreadEvent { id: string; thread: ThreadRef; seq: number; ts: string;
+  source: "model" | "system" | "review" | "person"; type: ThreadEventType; payload: unknown }
+type ThreadEventType =
+  | "goal.set" | "goal.status" | "topic.open" | "topic.switch" | "topic.update" | "topic.close"
+  | "topic.merge" | "fact.set" | "fact.unset" | "intent.link" | "intent.progress"
+  | "approval.pending" | "approval.resolved" | "note";
+
+interface ThreadState {
+  goal?: { text: string; criteria?: string; status: "open" | "done" | "dropped"; planItemId?: string };
+  topics: Topic[]; currentTopicId?: string;
+  intents: { intentId: string; topicId?: string; status: string; step?: number; of?: number }[];
+  pending: { approvalId: string; topicId?: string; title: string }[];
+  facts: { key: string; value: string; topicId?: string }[];
+  updatedAt: string; seq: number;
+}
+interface Topic { id: string; title: string; status: "active" | "paused" | "closed";
+  goal?: string; summary?: string; entities?: string[];
+  spans: { fromMessageId: string; toMessageId?: string }[] }
+```
+
+- **Storage**: Drizzle table `thread_events` (+ file store `.polpo/thread-state/<kind>-<id>.jsonl`);
+  copied on fork; removed with the session (cascade) or the task.
+- **Writers**: the system (intent/approval events, task lifecycle), the model (`thread_update`
+  tool — set goal, open/switch/close topics, facts, notes — intercepted like `set_session_title`),
+  a cheap post-turn review (summary model) that fills in missed topic switches and topic
+  summaries, and the person (rename/close/merge topics, edit goal, from the Contesto panel).
+- **Reader**: a compact header appended at the end of the system prompt each turn (chat, task,
+  harness instructions), so the cached prefix stays stable:
+  `Thread: goal … · topic now: Vinted (2/4 of intent "giacca") · paused: WhatsApp · waiting: 1 approval · facts: …`
+- **Compaction per topic**: the checkpoint summary keeps one section per topic; switching back to
+  a topic reloads its summary.
+- **Drive**: `goal.planItemId` links a thread goal to an agent plan item.
+- **Harnesses**: get the same header in their instructions and `thread_update` as a host tool;
+  their native plan/todo events are mirrored as `note`/`topic.update` events.
+
+## 9. Surfaces
+
+| Surface | What |
+|---|---|
+| REST | `/autonomy` (instance/team policy, simulate, decisions log), `/agents/:name/autonomy`, `/intents` (list, get, propose, approve via approvals, revoke, update), `/chat/sessions/:id/thread` (state, events, edit), approvals extended (`kind`, `origin`, `sessionId` filter, `answer`) |
+| MCP | `polpo_autonomy_get/update/simulate`, `polpo_autonomy_decisions`, `polpo_intents_list/get/revoke`, `polpo_thread_get/update`; widgets `approval-card`, `intent-card`, `connector-connect-card`, `thread-card` |
+| Polpo chat | the same through the MCP bridge (`autonomy_*`, `intent_*`, `thread_*`) |
+| Agent tools | `thread_update`, `intent_propose`, `intent_update`, `intent_list`; `connector_connect` renders a card |
+| UI | Settings → Autonomia (instance/team), agent tab Autonomia (level table, rules, "always" grants, simulator), chat approval card + connector card + Contesto panel, Approvals page with kind/origin and deep link to the chat |
+| SDK | client methods + React hooks (`useAutonomy`, `useIntents`, `useThreadState`), `thread:updated`, `intent:*`, `autonomy:decided` events |
+| Mobile (polpo-mobile) | approval cards in chat, push actions with origin deep link, Contesto sheet |
+
+## 10. Phases
+
+1. **Thread state** — model, stores, events, `thread_update`, header in prompts, REST/MCP/SDK.
+2. **Gate + policy + unified approvals** — effects table, `resolveAutonomy`, gate wrappers in the
+   toolset and chat loop, extended `ApprovalRequest`, decisions log, migration of today's rules
+   (no behaviour change), agent/instance configuration on every surface.
+3. **Chat approval cards and resume** — card in the originating chat, resume after resolution,
+   push/Telegram origin links; connector-connect card in chat and as MCP widget.
+4. **Intents** — model, tools, composite/standing intents, gate integration; browser pre-submit
+   check and irreversible-click net.
+5. **Harness alignment, per-topic compaction, post-turn review, Contesto panel, mobile**.
