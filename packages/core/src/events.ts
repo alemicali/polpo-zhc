@@ -163,6 +163,8 @@ export interface PolpoEventMap {
   /** A session's prompt queue changed (items or auto-send). */
   "chat:queue-updated": { sessionId: string };
   /** A conversation's thread state changed (goal, topics, intents, pending approvals, facts): docs/autonomy.md §8. */
+  /** The autonomy gate decided a call that is not a plain read (docs/autonomy.md §6.2). */
+  "autonomy:decided": { agent?: string; tool: string; decision: string; reason: string; source: string; context: string; sessionId?: string; taskId?: string; approvalId?: string };
   "thread:updated": { kind: "session" | "task"; id: string; seq: number; types: string[]; source: string; agentName?: string };
   /** Two agents talking during a chat: an exchange started ("working"), was answered or failed. */
   "agent:message": {
@@ -189,8 +191,8 @@ export interface PolpoEventMap {
   "background-wait:requeued": { wait: BackgroundWait };
 
   // Approval gates
-  "approval:requested": { requestId: string; gateId: string; gateName: string; taskId?: string; missionId?: string };
-  "approval:resolved": { requestId: string; status: "approved" | "rejected"; resolvedBy?: string };
+  "approval:requested": { requestId: string; gateId: string; gateName: string; taskId?: string; missionId?: string; kind?: "gate" | "action" | "intent"; sessionId?: string; agent?: string };
+  "approval:resolved": { requestId: string; status: "approved" | "rejected"; resolvedBy?: string; kind?: "gate" | "action" | "intent"; answer?: "once" | "always" | "edit" | "no"; origin?: import("./types.js").ApprovalOrigin };
   "approval:rejected": { requestId: string; taskId?: string; feedback: string; rejectionCount: number; resolvedBy?: string };
   "approval:timeout": { requestId: string; action: "approve" | "reject" };
   /** An automatic gate's condition blocked an operation (no person involved). */

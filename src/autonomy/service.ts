@@ -1,0 +1,306 @@
+/**
+ * The autonomy service of a .polpo directory (docs/autonomy.md §3–§6): builds the cascade for an
+ * agent from the instance settings, its team and its config, decides, logs every decision that is
+ * not a plain read, asks a person (an approval of kind "action" with its origin and preview) and
+ * waits for the answer, and keeps the "always" answers as action rules per agent.
+ *
+ * In the server process it is registered by the orchestrator (autonomyFor); task runs in a runner
+ * process reach it over the notification socket (autonomy-bridge.ts).
+ */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { nanoid } from "nanoid";
+import {
+  effectOf, resolveAutonomy, seedRules,
+  type AutonomyCall, type AutonomyContext, type AutonomyDecisionRecord, type AutonomyGrant, type AutonomyInput, type AutonomyPolicy,
+  type AutonomyResult, type AutonomyRule, type ConnectorToolMeta,
+} from "@polpo-ai/core/autonomy";
+import type { AgentConfig, ApprovalOrigin, ApprovalPreview, ApprovalRequest, Team } from "@polpo-ai/core";
+
+const DIR = "autonomy";
+const LOG = "decisions.jsonl";
+const ALWAYS = "always.json";
+const LOG_MAX_BYTES = 8 * 1024 * 1024;
+/** How long a task run waits for a person by default before going on with "pending". */
+export const AUTONOMY_ASK_DEFAULT_WAIT_MS = 10 * 60_000;
+export const AUTONOMY_ASK_MAX_WAIT_MS = 60 * 60_000;
+export const AUTONOMY_APPROVAL_GATE = "autonomy-action";
+
+export interface AutonomyServiceDeps {
+  polpoDir: string;
+  settings(): { autonomy?: AutonomyPolicy } | undefined;
+  agent(name: string): Promise<AgentConfig | undefined>;
+  teams(): Promise<Team[]>;
+  requestApproval(opts: {
+    gateId: string; gateName: string; payload?: unknown; kind: "action"; origin: ApprovalOrigin; preview: ApprovalPreview;
+    decision: { reason: string; source: string }; answers: Array<"once" | "always" | "edit" | "no">;
+  }): Promise<ApprovalRequest | null>;
+  getApproval(id: string): Promise<ApprovalRequest | undefined>;
+  onApprovalResolved(listener: (e: { requestId: string; status: string; resolvedBy?: string }) => void): void;
+  emit?(event: "autonomy:decided", data: { agent?: string; tool: string; decision: string; reason: string; source: string; context: string; sessionId?: string; taskId?: string; approvalId?: string }): void;
+  /** Poll interval while waiting (tests). */
+  pollMs?: number;
+}
+
+export interface DecideOptions {
+  agent?: string;
+  context: AutonomyContext;
+  thread?: { kind: "session" | "task"; id: string };
+  topicId?: string;
+  meta?: ConnectorToolMeta;
+  grants?: AutonomyGrant[];
+  /** Rules the person set on this thread. */
+  threadRules?: AutonomyRule[];
+  /** The connector's own tool policy as rules ("ask" on a tool). */
+  connectorRules?: AutonomyRule[];
+  /** Skip the log (the simulator). */
+  dryRun?: boolean;
+}
+
+export interface AskOptions {
+  origin: ApprovalOrigin;
+  preview?: Partial<ApprovalPreview>;
+  /** Wait for the answer up to this long (0: return at once with pending). */
+  waitMs?: number;
+}
+
+export type AskOutcome =
+  | { status: "approved"; approvalId: string; answer: "once" | "always" | "edit"; editedArgs?: unknown; resolvedBy?: string }
+  | { status: "rejected"; approvalId: string; note?: string; resolvedBy?: string }
+  | { status: "pending"; approvalId: string }
+  | { status: "error"; error: string };
+
+/** A short, safe preview of the arguments (no long blobs). */
+export function previewArgs(args: Record<string, unknown> | undefined): Array<{ label: string; value: string }> {
+  if (!args) return [];
+  const out: Array<{ label: string; value: string }> = [];
+  for (const [k, v] of Object.entries(args)) {
+    if (out.length >= 12) break;
+    if (/password|secret|token|api_?key|otp|cvv|cvc/i.test(k)) { out.push({ label: k, value: "••••" }); continue; }
+    const text = typeof v === "string" ? v : JSON.stringify(v);
+    if (text === undefined) continue;
+    out.push({ label: k, value: text.length > 600 ? `${text.slice(0, 600)}…` : text });
+  }
+  return out;
+}
+
+export class AutonomyService {
+  private waiters = new Map<string, Set<(status: string, resolvedBy?: string) => void>>();
+  private always: Record<string, AutonomyRule[]> | undefined;
+
+  constructor(private deps: AutonomyServiceDeps) {
+    deps.onApprovalResolved((e) => { void this.onResolved(e.requestId, e.status, e.resolvedBy); });
+  }
+
+  private dir(): string {
+    const d = join(this.deps.polpoDir, DIR);
+    if (!existsSync(d)) mkdirSync(d, { recursive: true, mode: 0o700 });
+    return d;
+  }
+
+  // ── "always" answers: action rules per agent ──
+
+  alwaysRules(agent: string): AutonomyRule[] {
+    if (!this.always) {
+      try { this.always = JSON.parse(readFileSync(join(this.dir(), ALWAYS), "utf8")); } catch { this.always = {}; }
+    }
+    return this.always?.[agent] ?? [];
+  }
+
+  private saveAlways(): void {
+    const file = join(this.dir(), ALWAYS);
+    writeFileSync(`${file}.tmp`, JSON.stringify(this.always ?? {}, null, 2), { mode: 0o600 });
+    renameSync(`${file}.tmp`, file);
+  }
+
+  addAlways(agent: string, rule: AutonomyRule): void {
+    this.alwaysRules(agent);
+    const list = (this.always![agent] ??= []);
+    const i = list.findIndex((r) => r.id === rule.id);
+    if (i >= 0) list[i] = rule; else list.push(rule);
+    this.saveAlways();
+  }
+
+  removeAlways(agent: string, id: string): boolean {
+    const list = this.alwaysRules(agent);
+    const next = list.filter((r) => r.id !== id);
+    if (next.length === list.length) return false;
+    this.always![agent] = next;
+    this.saveAlways();
+    return true;
+  }
+
+  // ── the cascade ──
+
+  async inputFor(o: DecideOptions): Promise<AutonomyInput> {
+    const agent = o.agent ? await this.deps.agent(o.agent).catch(() => undefined) : undefined;
+    const team = o.agent ? (await this.deps.teams().catch(() => [])).find((t) => t.agents?.some((a) => a.name === o.agent)) : undefined;
+    return {
+      context: o.context,
+      ...(this.deps.settings()?.autonomy ? { instance: this.deps.settings()!.autonomy! } : {}),
+      ...(team && this.deps.settings()?.autonomy?.teams?.[team.name] ? { team: this.deps.settings()!.autonomy!.teams![team.name] } : {}),
+      ...(agent?.autonomy ? { agent: agent.autonomy } : {}),
+      ...(o.threadRules?.length ? { thread: o.threadRules } : {}),
+      ...(o.connectorRules?.length ? { connector: o.connectorRules } : {}),
+      ...(o.topicId ? { topicId: o.topicId } : {}),
+      ...(o.agent && this.alwaysRules(o.agent).length ? { action: this.alwaysRules(o.agent) } : {}),
+      ...(o.grants?.length ? { grants: o.grants } : {}),
+      seeded: seedRules(),
+    };
+  }
+
+  async decide(call: AutonomyCall, o: DecideOptions): Promise<AutonomyResult> {
+    const result = resolveAutonomy(call, await this.inputFor(o), o.meta);
+    if (!o.dryRun && result.effect.effect !== "read") {
+      this.log({
+        agent: o.agent, context: o.context, ...(o.thread ? { thread: o.thread } : {}), tool: call.tool,
+        effect: result.effect.effect, decision: result.decision, reason: result.reason,
+        source: `${result.source.layer}${result.source.ruleId ? `:${result.source.ruleId}` : ""}`, level: result.level,
+        outcome: result.decision === "deny" ? "refused" : result.decision === "ask" ? "asked" : "ran",
+      });
+    }
+    return result;
+  }
+
+  // ── the log ──
+
+  log(rec: Omit<AutonomyDecisionRecord, "id" | "ts"> & { agent?: string }): AutonomyDecisionRecord {
+    const full: AutonomyDecisionRecord = { id: nanoid(10), ts: new Date().toISOString(), ...rec } as AutonomyDecisionRecord;
+    const file = join(this.dir(), LOG);
+    try {
+      if (existsSync(file) && statSync(file).size > LOG_MAX_BYTES) renameSync(file, `${file}.1`);
+      appendFileSync(file, `${JSON.stringify(full)}\n`, { mode: 0o600 });
+    } catch { /* the log never blocks an action */ }
+    // the bus hears what a person may want to know about, not every allowed call
+    if (full.decision !== "auto") this.deps.emit?.("autonomy:decided", {
+      ...(full.agent ? { agent: full.agent } : {}), tool: full.tool, decision: full.decision, reason: full.reason, source: full.source, context: full.context,
+      ...(full.thread?.kind === "session" ? { sessionId: full.thread.id } : {}), ...(full.thread?.kind === "task" ? { taskId: full.thread.id } : {}),
+      ...(full.approvalId ? { approvalId: full.approvalId } : {}),
+    });
+    return full;
+  }
+
+  /** Newest first, filtered. */
+  decisions(filter: { agent?: string; decision?: string; tool?: string; sessionId?: string; taskId?: string; limit?: number } = {}): AutonomyDecisionRecord[] {
+    const out: AutonomyDecisionRecord[] = [];
+    const limit = Math.min(Math.max(filter.limit ?? 100, 1), 1000);
+    for (const name of [LOG, `${LOG}.1`]) {
+      let lines: string[];
+      try { lines = readFileSync(join(this.dir(), name), "utf8").split("\n"); } catch { continue; }
+      for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
+        if (!lines[i]) continue;
+        let r: AutonomyDecisionRecord;
+        try { r = JSON.parse(lines[i]); } catch { continue; }
+        if (filter.agent && r.agent !== filter.agent) continue;
+        if (filter.decision && r.decision !== filter.decision) continue;
+        if (filter.tool && r.tool !== filter.tool) continue;
+        if (filter.sessionId && !(r.thread?.kind === "session" && r.thread.id === filter.sessionId)) continue;
+        if (filter.taskId && !(r.thread?.kind === "task" && r.thread.id === filter.taskId)) continue;
+        out.push(r);
+      }
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  // ── asking a person ──
+
+  async ask(call: AutonomyCall, result: AutonomyResult, o: AskOptions & { agent?: string }): Promise<AskOutcome> {
+    const effect = result.effect ?? effectOf(call.tool);
+    const title = o.preview?.title ?? `${o.agent ?? "An agent"} wants to use ${call.tool}`;
+    const request = await this.deps.requestApproval({
+      gateId: AUTONOMY_APPROVAL_GATE,
+      gateName: title.slice(0, 200),
+      kind: "action",
+      origin: { ...o.origin, ...(o.agent ? { agent: o.agent } : {}) },
+      preview: {
+        title: title.slice(0, 200),
+        ...(o.preview?.summary ? { summary: o.preview.summary.slice(0, 1000) } : {}),
+        tool: call.tool,
+        args: call.args ?? {},
+        fields: o.preview?.fields ?? previewArgs(call.args),
+        ...(o.preview?.media?.length ? { media: o.preview.media.slice(0, 8) } : {}),
+      },
+      decision: { reason: result.reason, source: `${result.source.layer}${result.source.ruleId ? `:${result.source.ruleId}` : ""}` },
+      answers: ["once", "always", "edit", "no"],
+      payload: { kind: "autonomy_action", tool: call.tool, effect: effect.effect, agent: o.agent, level: result.level },
+    });
+    if (!request) return { status: "error", error: "approvals are not available on this server" };
+    return this.settle(request.id, Math.min(Math.max(o.waitMs ?? 0, 0), AUTONOMY_ASK_MAX_WAIT_MS));
+  }
+
+  /** The answer to a request, waiting up to `waitMs`. */
+  async settle(approvalId: string, waitMs: number): Promise<AskOutcome> {
+    let current = await this.deps.getApproval(approvalId).catch(() => undefined);
+    if (!current) return { status: "error", error: `no approval ${approvalId}` };
+    if (current.status === "pending" && waitMs > 0) {
+      await this.waitFor(approvalId, waitMs);
+      current = (await this.deps.getApproval(approvalId).catch(() => undefined)) ?? current;
+    }
+    if (current.status === "pending") return { status: "pending", approvalId };
+    if (current.status !== "approved") {
+      return { status: "rejected", approvalId, ...(current.note ? { note: current.note } : {}), ...(current.resolvedBy ? { resolvedBy: current.resolvedBy } : {}) };
+    }
+    const answer = current.resolution?.answer === "always" || current.resolution?.answer === "edit" ? current.resolution.answer : "once";
+    return {
+      status: "approved", approvalId, answer,
+      ...(answer === "edit" && current.resolution?.editedArgs !== undefined ? { editedArgs: current.resolution.editedArgs } : {}),
+      ...(current.resolvedBy ? { resolvedBy: current.resolvedBy } : {}),
+    };
+  }
+
+  private async onResolved(requestId: string, status: string, resolvedBy?: string): Promise<void> {
+    const req = await this.deps.getApproval(requestId).catch(() => undefined);
+    if (req?.gateId === AUTONOMY_APPROVAL_GATE && req.kind === "action" && status === "approved" && req.resolution?.answer === "always" && req.origin?.agent && req.preview?.tool) {
+      this.addAlways(req.origin.agent, {
+        id: `always-${req.id}`, match: { tools: [req.preview.tool] }, decision: "auto",
+        note: `Always allowed by ${resolvedBy ?? "a person"} on ${new Date().toISOString().slice(0, 10)}`,
+      });
+    }
+    if (req?.gateId === AUTONOMY_APPROVAL_GATE) {
+      this.log({
+        agent: req.origin?.agent, context: (req.origin?.context as AutonomyContext) ?? "task",
+        ...(req.origin?.sessionId ? { thread: { kind: "session" as const, id: req.origin.sessionId } } : req.origin?.taskId ? { thread: { kind: "task" as const, id: req.origin.taskId } } : {}),
+        tool: req.preview?.tool ?? "?", effect: ((req.payload as { effect?: string } | null)?.effect ?? "execute") as AutonomyDecisionRecord["effect"],
+        decision: "ask", reason: `answered ${req.resolution?.answer ?? status} by ${resolvedBy ?? "a person"}`, source: "person",
+        level: ((req.payload as { level?: string } | null)?.level ?? "L2") as AutonomyDecisionRecord["level"], approvalId: req.id,
+        outcome: status === "approved" ? "approved" : status === "timeout" ? "timeout" : "rejected",
+      });
+    }
+    const waiting = this.waiters.get(requestId);
+    if (waiting) for (const w of [...waiting]) w(status, resolvedBy);
+  }
+
+  private waitFor(approvalId: string, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        clearInterval(poll);
+        this.waiters.get(approvalId)?.delete(listener);
+        resolve();
+      };
+      const listener = () => finish();
+      let set = this.waiters.get(approvalId);
+      if (!set) { set = new Set(); this.waiters.set(approvalId, set); }
+      set.add(listener);
+      const timer = setTimeout(finish, Math.max(0, ms));
+      const poll = setInterval(() => {
+        void this.deps.getApproval(approvalId).then((r) => { if (r && r.status !== "pending") finish(); }).catch(() => undefined);
+      }, this.deps.pollMs ?? 3_000);
+      timer.unref?.();
+      poll.unref?.();
+    });
+  }
+}
+
+const services = new Map<string, AutonomyService>();
+export function registerAutonomy(polpoDir: string, service: AutonomyService): () => void {
+  services.set(polpoDir, service);
+  return () => { if (services.get(polpoDir) === service) services.delete(polpoDir); };
+}
+export function autonomyFor(polpoDir: string | undefined): AutonomyService | undefined {
+  return polpoDir ? services.get(polpoDir) : undefined;
+}

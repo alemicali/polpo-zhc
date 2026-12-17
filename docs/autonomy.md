@@ -1,6 +1,7 @@
 # Autonomy, approvals, intents and thread state
 
-Status: **spec, being implemented** (2026-12-17). Phases are tracked at the end of this file.
+Status: **phases 1–2 shipped** (thread state; gate, policy and unified approvals), phases 3–5 in
+progress (2026-12-17). Phases and what each one shipped are tracked at the end of this file.
 
 Polpo decides in one place what an agent may do on its own, what it must ask a person first, and
 what it may never do. Five pieces fit together:
@@ -85,7 +86,7 @@ instance → team → agent → skill → context → thread → topic → inten
 | Layer | Set by | Holds |
 |---|---|---|
 | instance | `settings.autonomy` | `ceiling` (max level), `rules[]`, hard-limit tweaks that only tighten |
-| team | `team.autonomy` | `ceiling`, `rules[]` |
+| team | `settings.autonomy.teams[<team>]` | `ceiling`, `rules[]` |
 | agent | `agent.autonomy` | `level` (default per context: `{ chat, task }`), `rules[]` |
 | skill | `SKILL.md` `metadata.polpo-autonomy` | `rules[]` that only tighten, `intents[]` it needs (standing) |
 | context | system | chat with the owner, task run, endpoint user, unknown channel peer → tighter caps |
@@ -316,3 +317,32 @@ interface Topic { id: string; title: string; status: "active" | "paused" | "clos
 4. **Intents** — model, tools, composite/standing intents, gate integration; browser pre-submit
    check and irreversible-click net.
 5. **Harness alignment, per-topic compaction, post-turn review, Contesto panel, mobile**.
+
+### Phase 2 — what shipped
+
+- **Policy** (`@polpo-ai/core/autonomy`): effects, the L0–L4 table, `resolveAutonomy`, validation.
+  Configuration: `settings.autonomy` (`ceiling`, `untrustedCeiling`, `rules`, `teams.<team>`)
+  and `agent.autonomy` (`level` — one or per context —, `ceiling`, `rules`, versioned with the
+  agent). The built-in rules (`seedRules()`) keep today's behaviour; `CHAT_PREVIEW_TOOLS` is the
+  single list of messages a chat previews (it replaces the two `SIDE_EFFECT_GATED_TOOLS` copies).
+- **Gate** (`src/autonomy/gate.ts`): wraps every tool of `buildAgentToolset` /
+  `buildUserTaskToolset` (task runs on every engine, CLI and harness chats through host tools) and
+  runs before the executor in agent web chats and Polpo's chat (`src/autonomy/chat-gate.ts`).
+  Task runs reach the server over the notification socket (`autonomy` wire, agent and task from the
+  run record). `ask` creates an approval of kind `action` with origin and preview; a task run waits
+  up to 10 minutes, then is told it is still waiting (calling again with the same arguments picks up
+  the same request); a chat turn does not block. Answers: once, always (adds an `always-<id>` rule to
+  the agent, `.polpo/autonomy/always.json`), edit (runs the person's arguments), no.
+- **Own approval flows are not asked twice**: hosted MCP tools with `requiresApproval` (listed with
+  `_meta["polpo/requiresApproval"]`), card payments (`browser_autofill`), chat message previews.
+  A connector tool set to "ask" (`toolPolicy`) is now gated (it used to run).
+- **Log**: `.polpo/autonomy/decisions.jsonl` (rotated at 8 MB), every decision that is not a plain
+  `auto` read; `autonomy:decided` on the bus for notify, ask and deny.
+- **Surfaces**: REST `/autonomy` (GET/PUT, `/simulate`, `/decisions`, `/agents/{name}` GET/PUT,
+  `/agents/{name}/always/{id}` DELETE), approvals `kind` / `sessionId` filters and
+  `answer` / `editedArgs` on approve; MCP `polpo_autonomy_get/update/simulate/decisions` and
+  `polpo_approval_resolve` answers (Polpo's chat through the bridge, group `autonomy`); SDK
+  `getAutonomy`, `setAutonomy`, `getAgentAutonomy`, `setAgentAutonomy`, `forgetAutonomyAlways`,
+  `simulateAutonomy`, `getAutonomyDecisions`, React `useAutonomy`; UI Settings → Autonomy and the
+  agent's Autonomy tab. The approval card in the chat, its MCP widget and mobile come with phase 3.
+- Removed: the unused `needsApproval()`.

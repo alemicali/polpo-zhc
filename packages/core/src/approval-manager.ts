@@ -1,7 +1,7 @@
 import { nanoid } from "nanoid";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 import type { ApprovalStore } from "./approval-store.js";
-import type { ApprovalGate, ApprovalRequest, ApprovalStatus } from "./types.js";
+import type { ApprovalAnswer, ApprovalGate, ApprovalKind, ApprovalOrigin, ApprovalPreview, ApprovalRequest, ApprovalStatus } from "./types.js";
 import type { HookRegistry, LifecycleHook } from "./hooks.js";
 import type { NotificationRouterPort } from "./notification-router-port.js";
 
@@ -230,37 +230,49 @@ export class ApprovalManager {
    * A human approval asked by the system itself (no configured gate), e.g. an escalation:
    * stored like any gate request, so /approve, /reject and the API can resolve it.
    */
-  async requestHumanApproval(opts: { gateId: string; gateName: string; taskId?: string; missionId?: string; payload?: unknown }): Promise<ApprovalRequest> {
+  async requestHumanApproval(opts: {
+    gateId: string; gateName: string; taskId?: string; missionId?: string; payload?: unknown;
+    kind?: ApprovalKind; origin?: ApprovalOrigin; preview?: ApprovalPreview; decision?: { reason: string; source: string }; answers?: ApprovalAnswer[];
+  }): Promise<ApprovalRequest> {
     const request: ApprovalRequest = {
       id: nanoid(),
       gateId: opts.gateId,
       gateName: opts.gateName,
-      taskId: opts.taskId,
-      missionId: opts.missionId,
+      // an action or an intent waits inside a run: it never moves its task (only gates do)
+      taskId: opts.kind && opts.kind !== "gate" ? undefined : opts.taskId,
+      missionId: opts.kind && opts.kind !== "gate" ? undefined : opts.missionId,
       status: "pending",
       payload: opts.payload ?? null,
       requestedAt: new Date().toISOString(),
+      ...(opts.kind ? { kind: opts.kind } : {}),
+      ...(opts.origin ? { origin: opts.origin } : {}),
+      ...(opts.preview ? { preview: opts.preview } : {}),
+      ...(opts.decision ? { decision: opts.decision } : {}),
+      ...(opts.answers?.length ? { answers: opts.answers } : {}),
     };
     await this.store.upsert(request);
     this.ctx.emitter.emit("approval:requested", {
       requestId: request.id,
       gateId: request.gateId,
       gateName: request.gateName,
-      taskId: request.taskId,
-      missionId: request.missionId,
+      taskId: request.taskId ?? request.origin?.taskId,
+      missionId: request.missionId ?? request.origin?.missionId,
+      ...(request.kind ? { kind: request.kind } : {}),
+      ...(request.origin?.sessionId ? { sessionId: request.origin.sessionId } : {}),
+      ...(request.origin?.agent ? { agent: request.origin.agent } : {}),
     });
     return request;
   }
 
-  async approve(requestId: string, resolvedBy?: string, note?: string): Promise<ApprovalRequest | null> {
-    return this.resolve(requestId, "approved", resolvedBy, note);
+  async approve(requestId: string, resolvedBy?: string, note?: string, resolution?: { answer: ApprovalAnswer; editedArgs?: unknown }): Promise<ApprovalRequest | null> {
+    return this.resolve(requestId, "approved", resolvedBy, note, resolution);
   }
 
   async reject(requestId: string, feedback: string, resolvedBy?: string): Promise<ApprovalRequest | null> {
     const request = await this.store.get(requestId);
     if (!request || request.status !== "pending") return null;
-    // a request about no task (an escalation, a hosted MCP server's call): rejecting just resolves it
-    if (!request.taskId) return this.resolve(requestId, "rejected", resolvedBy, feedback);
+    // a request about no task (an escalation, a hosted MCP server's call, an agent's action): rejecting just resolves it
+    if (!request.taskId || (request.kind && request.kind !== "gate")) return this.resolve(requestId, "rejected", resolvedBy, feedback, { answer: "no" });
 
     const gate = this.ctx.config.settings.approvalGates?.find(g => g.id === request.gateId);
     const maxRevisions = gate?.maxRevisions ?? 3;
@@ -324,6 +336,7 @@ export class ApprovalManager {
     status: "approved" | "rejected",
     resolvedBy?: string,
     note?: string,
+    resolution?: { answer: ApprovalAnswer; editedArgs?: unknown },
   ): Promise<ApprovalRequest | null> {
     const request = await this.store.get(requestId);
     if (!request || request.status !== "pending") return null;
@@ -332,6 +345,11 @@ export class ApprovalManager {
     request.resolvedAt = new Date().toISOString();
     request.resolvedBy = resolvedBy ?? "user";
     request.note = note;
+    if (request.kind && request.kind !== "gate") {
+      const answer: ApprovalAnswer = resolution?.answer && (request.answers ?? ["once", "always", "edit", "no"]).includes(resolution.answer)
+        ? resolution.answer : status === "approved" ? "once" : "no";
+      request.resolution = { answer: status === "rejected" ? "no" : answer === "no" ? "once" : answer, ...(answer === "edit" && resolution?.editedArgs !== undefined ? { editedArgs: resolution.editedArgs } : {}) };
+    }
     await this.store.upsert(request);
     this.forgetPending(request);
 
@@ -341,9 +359,12 @@ export class ApprovalManager {
       requestId,
       status,
       resolvedBy: request.resolvedBy,
+      ...(request.kind ? { kind: request.kind } : {}),
+      ...(request.resolution ? { answer: request.resolution.answer } : {}),
+      ...(request.origin ? { origin: request.origin } : {}),
     });
 
-    if (request.taskId) {
+    if (request.taskId && (!request.kind || request.kind === "gate")) {
       try {
         if (status === "approved") {
           const gate = this.ctx.config.settings.approvalGates?.find(g => g.id === request.gateId);

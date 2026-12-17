@@ -8,6 +8,7 @@ import type {
   ComputerImageVersion, ComputerImageVersionDetail, ComputerImageVersionList,
 } from "./computer-image-types.js";
 import type { ThreadKind, ThreadRef, ThreadEvent, ThreadUpdate, ThreadView } from "./types.js";
+import type { ApprovalKind, AutonomyOverview, AutonomyPolicy, AgentAutonomy, AutonomyContext, AutonomyDecision, AutonomyDecisionKind, AutonomyDecisionRecord } from "./types.js";
 import type { SpeechProvider, SpeechVoices, SpeechVoicePreview, VoiceCallSession, TelegramChats, TelegramEvent, TelegramManageAction, TelegramSendRequest, TelegramSendResult } from "./types.js";
 import { PolpoApiError } from "./errors.js";
 import { watchLive, type LiveConnectionStatus, type LiveState, type LiveWatch } from "./live.js";
@@ -1873,6 +1874,46 @@ export class PolpoClient {
   /** Remove a mistaken external cost report. */
   deleteExternalCost(id: string): Promise<{ id: string; removed: true }> {
     return this.del(`/costs/external/${encodeURIComponent(id)}`);
+  }
+
+  // ── Autonomy (docs/autonomy.md) ─────────────────────────
+
+  /** The instance's autonomy policy, the level table, the built-in rules and the defaults. */
+  getAutonomy(): Promise<AutonomyOverview> {
+    return this.get("/autonomy");
+  }
+
+  /** Replace the instance's autonomy policy (null: remove it). */
+  setAutonomy(policy: AutonomyPolicy | null): Promise<{ policy: AutonomyPolicy }> {
+    return this.put("/autonomy", policy);
+  }
+
+  /** An agent's autonomy: its policy, the "always" answers, its effective levels. */
+  getAgentAutonomy(agent: string): Promise<AgentAutonomy> {
+    return this.get(`/autonomy/agents/${encodeURIComponent(agent)}`);
+  }
+
+  /** Replace an agent's autonomy (null: back to the defaults). */
+  setAgentAutonomy(agent: string, policy: AutonomyPolicy | null): Promise<AgentAutonomy> {
+    return this.put(`/autonomy/agents/${encodeURIComponent(agent)}`, policy);
+  }
+
+  /** Forget one "always" answer: the agent asks again. */
+  forgetAutonomyAlways(agent: string, id: string): Promise<{ removed: boolean }> {
+    return this.del(`/autonomy/agents/${encodeURIComponent(agent)}/always/${encodeURIComponent(id)}`);
+  }
+
+  /** What the gate would decide for a call, and why (nothing runs). */
+  simulateAutonomy(call: { tool: string; agent?: string; context?: AutonomyContext; args?: Record<string, unknown>; audience?: "self" | "known" | "new" | "public"; amount?: number; sessionId?: string }): Promise<AutonomyDecision> {
+    return this.post("/autonomy/simulate", call);
+  }
+
+  /** The decision log, newest first. */
+  getAutonomyDecisions(filter: { agent?: string; decision?: AutonomyDecisionKind; tool?: string; sessionId?: string; taskId?: string; limit?: number } = {}): Promise<{ decisions: AutonomyDecisionRecord[] }> {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(filter)) if (v !== undefined && v !== "") params.set(k, String(v));
+    const qs = params.toString();
+    return this.get(`/autonomy/decisions${qs ? `?${qs}` : ""}`);
   }
 
   /** The monthly budget and every mission budget, with the thresholds reached. */
@@ -3881,10 +3922,12 @@ export class PolpoClient {
   // ── Approvals ───────────────────────────────────────────
 
   /** List approval requests (optionally by status and/or of one task). */
-  getApprovals(status?: ApprovalStatus, opts?: { taskId?: string }): Promise<ApprovalRequest[]> {
+  getApprovals(status?: ApprovalStatus, opts?: { taskId?: string; sessionId?: string; kind?: ApprovalKind }): Promise<ApprovalRequest[]> {
     const params = new URLSearchParams();
     if (status) params.set("status", status);
     if (opts?.taskId) params.set("taskId", opts.taskId);
+    if (opts?.sessionId) params.set("sessionId", opts.sessionId);
+    if (opts?.kind) params.set("kind", opts.kind);
     const qs = params.toString();
     return this.get<ApprovalRequest[]>(`/approvals${qs ? `?${qs}` : ""}`);
   }
@@ -3907,8 +3950,8 @@ export class PolpoClient {
     return this.get<ApprovalRequest[]>("/approvals/pending");
   }
 
-  /** Approve a request. */
-  approveRequest(requestId: string, opts?: { resolvedBy?: string; note?: string }): Promise<ApprovalRequest> {
+  /** Approve a request; for an agent's action: answer once (default), always, or edit with editedArgs. */
+  approveRequest(requestId: string, opts?: { resolvedBy?: string; note?: string; answer?: "once" | "always" | "edit"; editedArgs?: Record<string, unknown> }): Promise<ApprovalRequest> {
     return this.post<ApprovalRequest>(`/approvals/${requestId}/approve`, opts);
   }
 

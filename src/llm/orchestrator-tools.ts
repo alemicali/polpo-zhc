@@ -8,6 +8,7 @@
  * /v1/chat/completions endpoint.
  */
 
+import { SIDE_EFFECT_GATED_TOOLS } from "../harness/tool-policy.js";
 import { THREAD_UPDATE_DESCRIPTION, THREAD_UPDATE_PARAMETERS } from "@polpo-ai/core/thread-state";
 import { SKILL_CREATOR_GUIDE_FOR_POOLS } from "./skill-creator-guide.js";
 import { Type } from "typebox";
@@ -2740,14 +2741,10 @@ export const threadUpdateTool: Tool = {
  * UI then calls REST endpoints to perform the send after explicit user
  * confirmation.
  */
-export const SIDE_EFFECT_GATED_TOOLS = new Set(["whatsapp_send", "whatsapp_send_file", "email_send"]);
+export { SIDE_EFFECT_GATED_TOOLS };
 
 export function isSideEffectGated(toolName: string): boolean {
   return SIDE_EFFECT_GATED_TOOLS.has(toolName);
-}
-
-export function needsApproval(toolName: string): boolean {
-  return WRITE_TOOLS.has(toolName);
 }
 
 export function isInteractive(toolName: string): boolean {

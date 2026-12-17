@@ -13,6 +13,8 @@ const listApprovalsRoute = createRoute({
     query: z.object({
       status: z.string().optional().openapi({ description: "pending, approved, rejected or timeout; absent or \"all\": every status" }),
       taskId: z.string().optional(),
+      sessionId: z.string().optional().openapi({ description: "Requests from this chat (an agent's action asked in it)" }),
+      kind: z.enum(["gate", "action", "intent"]).optional().openapi({ description: "gate (a configured approval gate), action (one of an agent's actions), intent (a plan of actions)" }),
       ...pageQuery,
     }),
   },
@@ -86,6 +88,10 @@ const approveRoute = createRoute({
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
       description: "Approval result",
     },
+    400: {
+      content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
+      description: "answer \"edit\" without editedArgs",
+    },
     404: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
       description: "Approval not found",
@@ -140,7 +146,7 @@ const rejectRoute = createRoute({
 export function approvalRoutes(getDeps: () => {
   getAllApprovals: (status?: string) => Promise<any[]>;
   getApprovalRequest: (id: string) => Promise<any>;
-  approveRequest: (id: string, resolvedBy?: string, note?: string) => Promise<any>;
+  approveRequest: (id: string, resolvedBy?: string, note?: string, resolution?: { answer: "once" | "always" | "edit"; editedArgs?: unknown }) => Promise<any>;
   rejectRequest: (id: string, feedback: string, resolvedBy?: string) => Promise<any>;
   canRejectRequest: (id: string) => Promise<any>;
   /** The request with what a person needs to decide it (ApprovalContext); undefined: not found. */
@@ -156,15 +162,11 @@ export function approvalRoutes(getDeps: () => {
     const status = (query.status && query.status !== "all" ? query.status : undefined) as "pending" | "approved" | "rejected" | "timeout" | undefined;
     const taskId = query.taskId;
 
-    let data;
-    if (taskId) {
-      // Filter by task — getAllApprovals doesn't support taskId filter,
-      // so we get all and filter manually
-      const all = await deps.getAllApprovals(status);
-      data = all.filter(r => r.taskId === taskId);
-    } else {
-      data = await deps.getAllApprovals(status);
-    }
+    let data = await deps.getAllApprovals(status);
+    // a task's requests: its gates and the actions its runs asked
+    if (taskId) data = data.filter(r => r.taskId === taskId || r.origin?.taskId === taskId);
+    if (query.sessionId) data = data.filter(r => r.origin?.sessionId === query.sessionId);
+    if (query.kind) data = data.filter(r => (r.kind ?? "gate") === query.kind);
 
     if (wantsPage(query)) {
       try {
@@ -208,15 +210,20 @@ export function approvalRoutes(getDeps: () => {
     // Body is optional — approve can work with no payload
     let resolvedBy: string | undefined;
     let note: string | undefined;
+    let resolution: { answer: "once" | "always" | "edit"; editedArgs?: unknown } | undefined;
     try {
       const body = c.req.valid("json");
       resolvedBy = body.resolvedBy;
       note = body.note;
+      if (body.answer) resolution = { answer: body.answer, ...(body.answer === "edit" && body.editedArgs ? { editedArgs: body.editedArgs } : {}) };
     } catch {
       // Empty body or parse error — that's fine, use defaults
     }
+    if (resolution?.answer === "edit" && resolution.editedArgs === undefined) {
+      return c.json({ ok: false, error: "answer \"edit\" needs editedArgs", code: "INVALID" }, 400);
+    }
 
-    const result = await deps.approveRequest(id, resolvedBy, note);
+    const result = await deps.approveRequest(id, resolvedBy, note, resolution);
     if (!result) {
       // Could be not found or already resolved
       const existing = await deps.getApprovalRequest(id);

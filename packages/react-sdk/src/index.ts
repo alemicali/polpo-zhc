@@ -65,6 +65,7 @@ export type { UseComputerImagesReturn, UseComputerImageReturn } from "./hooks/us
 export { useDecide, useDecisions, useDecisionNodes } from "./hooks/use-decisions.js";
 export type { UseDecideReturn, UseDecisionsReturn } from "./hooks/use-decisions.js";
 export { useThreadState } from "./hooks/use-thread-state.js";
+export { useAutonomy, type UseAutonomyReturn } from "./hooks/use-autonomy.js";
 export type { UseThreadStateReturn } from "./hooks/use-thread-state.js";
 export { useCostSummary, useCostBreakdown, useCostsByProvider, useExternalCosts, useCostBudget } from "./hooks/use-costs.js";
 export type { UseCostSummaryReturn, UseCostBreakdownReturn, UseCostsByProviderReturn, UseExternalCostsReturn, UseCostBudgetReturn } from "./hooks/use-costs.js";
@@ -170,6 +171,7 @@ export {
   countTaskOutcomes,
 } from "@polpo-ai/sdk";
 export type { AgentVoiceCall, VoiceCallSession, SpeechProvider, SpeechVoice, SpeechVoices, SpeechVoicePreview, TelegramOutbound, TelegramChats, TelegramSendRequest, TelegramSendResult, TelegramEvent } from "@polpo-ai/sdk";
+export type { ApprovalKind, ApprovalAnswer, ApprovalOrigin, ApprovalPreview, AutonomyLevel, AutonomyContext, AutonomyDecisionKind, AutonomyEffect, AutonomyRule, AutonomyPolicy, AutonomyOverview, AgentAutonomy, AutonomyDecision, AutonomyDecisionRecord } from "@polpo-ai/sdk";
 
 // Re-export all types from client SDK
 export type {

@@ -272,6 +272,8 @@ export class Orchestrator extends TypedEmitter {
   private unregisterComputerTakeover?: () => void;
   private cardPayments?: CardPaymentService;
   private unregisterCardPayments?: () => void;
+  private autonomy?: import("../autonomy/service.js").AutonomyService;
+  private unregisterAutonomy?: () => void;
   private hookRegistry = new HookRegistry();
   private approvalMgr?: ApprovalManager;
   private notificationRouter?: NotificationRouter;
@@ -716,6 +718,9 @@ export class Orchestrator extends TypedEmitter {
   }
 
   /** Conversations' thread state: goal, topics, intents, pending approvals, facts (docs/autonomy.md §8). */
+  /** The autonomy policy service (decisions, single-action approvals, the log). */
+  getAutonomy(): import("../autonomy/service.js").AutonomyService | undefined { return this.autonomy; }
+
   getThreadState(): ThreadStateService {
     this.threadStateService ??= new ThreadStateService(
       databaseStoresFor(this.polpoDir)?.threadStateStore ?? new FileThreadStateStore(this.polpoDir),
@@ -1452,7 +1457,35 @@ export class Orchestrator extends TypedEmitter {
         const { handleThreadWire } = await import("./thread-bridge.js");
         return handleThreadWire(msg, { service: this.getThreadState(), run: (runId) => this.runStore.getRun(runId) });
       },
+      // a task run's autonomy gate (decide, ask a person, check an earlier request)
+      async (msg) => {
+        const { handleAutonomyWire } = await import("../autonomy/bridge.js");
+        return handleAutonomyWire(msg, {
+          service: this.autonomy,
+          run: (runId) => this.runStore.getRun(runId),
+          missionOf: async (taskId) => (await this.registry.getTask(taskId).catch(() => undefined))?.missionId,
+        });
+      },
     );
+    // the autonomy policy: decisions, approvals of single actions, the log (docs/autonomy.md)
+    {
+      const { AutonomyService, registerAutonomy } = await import("../autonomy/service.js");
+      this.autonomy = new AutonomyService({
+        polpoDir: this.polpoDir,
+        settings: () => this.config?.settings as { autonomy?: import("@polpo-ai/core/autonomy").AutonomyPolicy } | undefined,
+        agent: async (name) => (await this.getAgents()).find((a) => a.name === name),
+        teams: () => this.getTeams(),
+        requestApproval: (opts) => this.requestHumanApproval(opts),
+        getApproval: (id) => this.getApprovalRequest(id),
+        onApprovalResolved: (listener) => {
+          this.on("approval:resolved", (e) => listener({ requestId: e.requestId, status: e.status, ...(e.resolvedBy ? { resolvedBy: e.resolvedBy } : {}) }));
+          this.on("approval:timeout", (e) => listener({ requestId: e.requestId, status: "timeout" }));
+        },
+        emit: (event, data) => this.emit(event, data),
+      });
+      this.unregisterAutonomy?.();
+      this.unregisterAutonomy = registerAutonomy(this.polpoDir, this.autonomy);
+    }
     // card payments (browser_autofill): chats in this process, task runs over the socket above
     this.cardPayments = new CardPaymentService({
       polpoDir: this.polpoDir,
@@ -2360,14 +2393,15 @@ export class Orchestrator extends TypedEmitter {
 
   // ── Approval Management (delegates to OrchestratorEngine) ──
 
-  async approveRequest(requestId: string, resolvedBy?: string, note?: string): Promise<ApprovalRequest | null> {
-    return this.engine.approveRequest(requestId, resolvedBy, note);
+  /** Approve a request; for an action: the answer (once, always, edit with the edited arguments). */
+  async approveRequest(requestId: string, resolvedBy?: string, note?: string, resolution?: { answer: import("@polpo-ai/core").ApprovalAnswer; editedArgs?: unknown }): Promise<ApprovalRequest | null> {
+    return this.engine.approveRequest(requestId, resolvedBy, note, resolution);
   }
   async rejectRequest(requestId: string, feedback: string, resolvedBy?: string): Promise<ApprovalRequest | null> {
     return this.engine.rejectRequest(requestId, feedback, resolvedBy);
   }
   /** A human approval asked by the system itself (no configured gate), e.g. a hosted MCP server's approval tool call. */
-  async requestHumanApproval(opts: { gateId: string; gateName: string; taskId?: string; missionId?: string; payload?: unknown }): Promise<ApprovalRequest | null> {
+  async requestHumanApproval(opts: Parameters<NonNullable<typeof this.approvalMgr>["requestHumanApproval"]>[0]): Promise<ApprovalRequest | null> {
     return (await this.approvalMgr?.requestHumanApproval(opts)) ?? null;
   }
   async canRejectRequest(requestId: string): Promise<{ allowed: boolean; rejectionCount: number; maxRejections: number }> {

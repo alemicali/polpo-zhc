@@ -45,6 +45,8 @@ export interface McpToolInfo {
   description?: string;
   inputSchema: Record<string, unknown>;
   annotations?: Record<string, unknown>;
+  /** A hosted Polpo MCP server's tool that queues the call for a person's approval (_meta "polpo/requiresApproval"). */
+  requiresApproval?: boolean;
 }
 
 /** The parameters schema for the model: the server's JSON Schema, always an object. */

@@ -480,6 +480,7 @@ export class ConnectorManager {
         tools.push(...page.tools.map((t) => ({
           name: t.name, ...(t.title ? { title: t.title } : {}), ...(t.description ? { description: t.description } : {}),
           inputSchema: t.inputSchema as Record<string, unknown>, ...(t.annotations ? { annotations: t.annotations as Record<string, unknown> } : {}),
+          ...((t._meta as Record<string, unknown> | undefined)?.["polpo/requiresApproval"] === true ? { requiresApproval: true } : {}),
         })));
         cursor = page.nextCursor;
       } while (cursor && tools.length < 2000);
@@ -672,10 +673,15 @@ export class ConnectorManager {
       for (const tool of list) {
         const policy = connector.toolPolicy?.[tool.name] ?? "allow";
         if (policy === "off") continue;
-        // TODO(connectors): "ask" should pause for the person's approval in chat; treated as "allow" until an approval hook exists.
         const bridged = isIdentityConnector(connector)
           ? this.bridgeIdentityTool(connector, tool, identity, files)
           : bridgeMcpTool(connector.id, connectorLabel(connector), tool, (name, args, signal) => this.callTool(connector.id, name, args, signal, undefined, files));
+        // what the autonomy gate needs: the server's hints and the connector's "ask" policy (src/autonomy/gate.ts)
+        const a = tool.annotations as { readOnlyHint?: unknown; destructiveHint?: unknown } | undefined;
+        (bridged as { autonomyMeta?: unknown }).autonomyMeta = {
+          ...(a?.readOnlyHint === true ? { readOnlyHint: true } : {}), ...(a?.destructiveHint === true ? { destructiveHint: true } : {}),
+          ...(tool.requiresApproval ? { requiresApproval: true } : {}), ...(policy === "ask" ? { ask: true } : {}),
+        };
         if (agent !== undefined && !connectorToolSelected(connectorTools, connector.id, tool.name)) continue;
         if (agent !== undefined && !connectorToolAllowed(allowedTools, bridged.name)) continue;
         if (seen.has(bridged.name)) continue;

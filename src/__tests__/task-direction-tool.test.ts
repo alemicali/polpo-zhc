@@ -6,7 +6,7 @@ import type { Orchestrator } from "../core/orchestrator.js";
 import {
   ALL_ORCHESTRATOR_TOOLS,
   executeOrchestratorTool,
-  needsApproval,
+  WRITE_TOOLS,
 } from "../llm/orchestrator-tools.js";
 import { buildChatSystemPrompt } from "../llm/prompts.js";
 
@@ -21,7 +21,7 @@ describe("send_task_direction orchestrator tool", () => {
     const tool = ALL_ORCHESTRATOR_TOOLS.find((candidate) => candidate.name === "send_task_direction");
 
     expect(tool).toBeDefined();
-    expect(needsApproval("send_task_direction")).toBe(true);
+    expect(WRITE_TOOLS.has("send_task_direction")).toBe(true);
     expect(JSON.stringify(tool?.parameters)).toContain("follow_up");
     expect(JSON.stringify(tool?.parameters)).toContain("continue");
   });

@@ -1559,6 +1559,21 @@ export interface SendNotificationResult {
 export type ApprovalGateHandler = "auto" | "human";
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "timeout";
 
+/** gate (a configured approval gate), action (one of an agent's actions), intent (a plan of actions). */
+export type ApprovalKind = "gate" | "action" | "intent";
+/** How a person may answer an action: once, always allow it, run it with changes, refuse. */
+export type ApprovalAnswer = "once" | "always" | "edit" | "no";
+/** Where a request comes from: the conversation (chat or task) that waits for it. */
+export interface ApprovalOrigin {
+  agent?: string; sessionId?: string; messageId?: string; toolCallId?: string; taskId?: string; missionId?: string; runId?: string; topicId?: string;
+  /** chat, task, endpoint, channel_peer */
+  context?: string;
+}
+/** What the person sees before answering. */
+export interface ApprovalPreview {
+  title: string; summary?: string; tool?: string; args?: unknown; fields?: Array<{ label: string; value: string }>; media?: string[];
+}
+
 export interface ApprovalRequest {
   id: string;
   gateId: string;
@@ -1571,6 +1586,80 @@ export interface ApprovalRequest {
   resolvedAt?: string;
   resolvedBy?: string;
   note?: string;
+  /** Default "gate". */
+  kind?: ApprovalKind;
+  origin?: ApprovalOrigin;
+  preview?: ApprovalPreview;
+  /** Why the autonomy policy asked (action, intent). */
+  decision?: { reason: string; source: string };
+  answers?: ApprovalAnswer[];
+  resolution?: { answer: ApprovalAnswer; editedArgs?: unknown };
+}
+
+// === Autonomy (docs/autonomy.md) ===
+
+export type AutonomyLevel = "L0" | "L1" | "L2" | "L3" | "L4";
+export type AutonomyContext = "chat" | "task" | "endpoint" | "channel_peer";
+export type AutonomyDecisionKind = "auto" | "notify" | "ask" | "deny";
+export type AutonomyEffect = "read" | "write_local" | "communicate" | "publish" | "spend" | "delete" | "credential" | "execute";
+
+export interface AutonomyRule {
+  id: string;
+  match: {
+    tools?: string[]; effect?: AutonomyEffect[]; connector?: string; audience?: Array<"self" | "known" | "new" | "public">;
+    amountOver?: number; context?: AutonomyContext[]; topic?: string; hours?: string;
+  };
+  decision: AutonomyDecisionKind;
+  note?: string;
+}
+
+export interface AutonomyPolicy {
+  ceiling?: AutonomyLevel;
+  /** Instance: the ceiling when the person is not the owner. */
+  untrustedCeiling?: AutonomyLevel;
+  /** Agent: one level, or per context. */
+  level?: AutonomyLevel | Partial<Record<AutonomyContext, AutonomyLevel>>;
+  rules?: AutonomyRule[];
+  /** Instance: each team's ceiling and rules. */
+  teams?: Record<string, { ceiling?: AutonomyLevel; rules?: AutonomyRule[] }>;
+}
+
+/** GET /autonomy: the instance policy and the reference data the UI shows. */
+export interface AutonomyOverview {
+  policy: AutonomyPolicy;
+  levels: Array<{ id: AutonomyLevel; name: string }>;
+  table: Array<{ key: string; label: string; decisions: Record<AutonomyLevel, AutonomyDecisionKind> }>;
+  seeded: AutonomyRule[];
+  defaults: Record<AutonomyContext, AutonomyLevel>;
+  contexts: AutonomyContext[];
+  effects: AutonomyEffect[];
+}
+
+/** GET /autonomy/agents/{name}. */
+export interface AgentAutonomy {
+  agent: string;
+  policy: AutonomyPolicy;
+  /** The actions a person allowed "always". */
+  always: AutonomyRule[];
+  /** The level the agent actually gets in each context, after the ceilings. */
+  effectiveLevels: Record<AutonomyContext, AutonomyLevel>;
+}
+
+/** What the gate decides for a call, and why. */
+export interface AutonomyDecision {
+  decision: AutonomyDecisionKind;
+  reason: string;
+  source: { layer: string; ruleId?: string };
+  level: AutonomyLevel;
+  ceiling?: AutonomyLevel;
+  effect: { effect: AutonomyEffect; audience?: string; reversible?: string };
+}
+
+/** One entry of the decision log. */
+export interface AutonomyDecisionRecord {
+  id: string; ts: string; agent?: string; context: AutonomyContext; thread?: { kind: "session" | "task"; id: string };
+  tool: string; effect: AutonomyEffect; decision: AutonomyDecisionKind; reason: string; source: string; level: AutonomyLevel;
+  approvalId?: string; intentId?: string; outcome?: "ran" | "refused" | "asked" | "approved" | "rejected" | "timeout" | "error";
 }
 
 /** One choice the agent offers in an approval (A, B, …). Mirrors @polpo-ai/core approval-context. */

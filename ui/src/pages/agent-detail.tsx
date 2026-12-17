@@ -57,6 +57,7 @@ import { AgentCredentialsTab } from "@/components/agents/agent-credentials-tab";
 import { AgentConfigTab } from "@/components/agents/agent-config-tab";
 import { AgentComputerTab } from "@/components/agents/agent-computer-tab";
 import { AgentSandboxTab } from "@/components/agents/agent-sandbox-tab";
+import { AgentAutonomyTab } from "@/components/agents/agent-autonomy-tab";
 import { AgentLearningTab } from "@/components/agents/agent-learning-tab";
 import { AgentDriveTab } from "@/components/agents/agent-drive-tab";
 import { AgentChatsTab, AgentChatsCount } from "@/components/agents/agent-chats-tab";
@@ -257,6 +258,7 @@ function AgentDetailContent() {
             Computer
           </TabsTrigger>
           <TabsTrigger value="sandbox">Sandbox</TabsTrigger>
+          <TabsTrigger value="autonomy">Autonomy</TabsTrigger>
           <TabsTrigger value="config">Config</TabsTrigger>
           <TabsTrigger value="versions">
             <span className="inline-flex items-center gap-1.5">
@@ -324,6 +326,10 @@ function AgentDetailContent() {
 
         <TabsContent value="computer" className="mt-2 min-w-0 flex-none">
           <AgentComputerTab />
+        </TabsContent>
+
+        <TabsContent value="autonomy" className="mt-2 min-w-0 flex-none">
+          <AgentAutonomyTab />
         </TabsContent>
 
         <TabsContent value="sandbox" className="mt-2 min-w-0 flex-none">

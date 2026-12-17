@@ -195,13 +195,15 @@ export function registerApprovalTools(tool: Register, deps: McpDeps): void {
     description: "Requests waiting for a person's decision (default), or past ones by status. Use it before polpo_approval_resolve.",
     inputSchema: {
       status: z.enum(["pending", "approved", "rejected", "timeout"]).optional().describe("Which requests (default pending)"),
+      kind: z.enum(["gate", "action", "intent"]).optional().describe("gate (a configured approval gate), action (one of an agent's actions), intent (a plan of actions)"),
+      session_id: z.string().optional().describe("Only the requests asked in this chat"),
       limit: limitParam(),
       cursor: cursorParam(),
     },
     outputSchema: pageOutput(approvalItem),
     annotations: READ,
-  }, async ({ status, limit, cursor }) => {
-    const r = await apiGet(deps, `/approvals${qs({ status: status ?? "pending" })}`);
+  }, async ({ status, kind, session_id, limit, cursor }) => {
+    const r = await apiGet(deps, `/approvals${qs({ status: status ?? "pending", kind, sessionId: session_id })}`);
     if (!r.ok) return apiError(r, "Listing approvals");
     const all = (Array.isArray(r.data) ? r.data : []) as Array<Record<string, unknown>>;
     const p = page(all, limit ?? 20, cursor);
@@ -246,19 +248,25 @@ export function registerApprovalTools(tool: Register, deps: McpDeps): void {
   tool("core", "polpo_approval_resolve", {
     title: "Approve or reject",
     description: "Decide on an approval request (polpo_approvals_list): approve (optional note) or reject (feedback required, the agent gets it). "
+      + "For an agent's action (kind action): answer once (default), always (the agent may do it alone from now on) or edit (run it with edited_args). "
       + "The decision is final: make sure it is the person's.",
     inputSchema: {
       id: z.string().min(1).describe("The approval request's id"),
       decision: z.enum(["approve", "reject"]).describe("approve or reject"),
       note: z.string().optional().describe("For approve: an optional note; for reject: the feedback (required)"),
+      answer: z.enum(["once", "always", "edit"]).optional().describe("An action's approval: once (default), always, edit (with edited_args)"),
+      edited_args: z.record(z.string(), z.any()).optional().describe("answer edit: the arguments to run the action with"),
     },
     outputSchema: { id: z.string(), decision: z.string(), request: looseObject.optional() },
     annotations: { ...DESTRUCTIVE, idempotentHint: true },
-  }, async ({ id, decision, note }) => {
+  }, async ({ id, decision, note, answer, edited_args }) => {
     if (decision === "reject" && !note?.trim()) return fail("Rejecting needs a note with the feedback for the agent.");
+    if (answer === "edit" && !edited_args) return fail("answer edit needs edited_args.");
     const by = deps.principal?.actor ?? "mcp";
     const r = await apiSend(deps, "POST", `/approvals/${enc(id)}/${decision}`,
-      decision === "approve" ? { resolvedBy: by, ...(note ? { note } : {}) } : { resolvedBy: by, feedback: note });
+      decision === "approve"
+        ? { resolvedBy: by, ...(note ? { note } : {}), ...(answer ? { answer } : {}), ...(answer === "edit" ? { editedArgs: edited_args } : {}) }
+        : { resolvedBy: by, feedback: note });
     if (!r.ok) return apiError(r, `${decision === "approve" ? "Approving" : "Rejecting"} ${id}`, r.status === 404 ? "Check the id with polpo_approvals_list." : undefined);
     return ok(`${decision === "approve" ? "Approved" : "Rejected"} ${id}.`, { id, decision, ...(r.data && typeof r.data === "object" ? { request: r.data as Record<string, unknown> } : {}) });
   });

@@ -105,6 +105,7 @@ import { McpAccessSection } from "@/components/config/mcp-access-section";
 import { HarnessesSection } from "@/components/config/harnesses-section";
 import { EnginesSection } from "@/components/config/engines-section";
 import { DecisionsSection } from "@/components/config/decisions-section";
+import { AutonomySection } from "@/components/config/autonomy-section";
 import { MediaSection } from "@/components/config/media-section";
 import { BackupSection } from "@/components/config/backup-section";
 import { OutputsSection } from "@/components/config/outputs-section";
@@ -1801,6 +1802,7 @@ export function ConfigPage() {
         {activeSection === "harnesses" && <HarnessesSection />}
         {activeSection === "engines" && <EnginesSection />}
         {activeSection === "decisions" && <DecisionsSection />}
+        {activeSection === "autonomy" && <AutonomySection />}
         {activeSection === "media" && <MediaSection />}
         {activeSection === "backup" && <BackupSection />}
         {activeSection === "outputs" && <OutputsSection />}

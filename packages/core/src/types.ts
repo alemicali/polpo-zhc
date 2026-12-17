@@ -653,6 +653,8 @@ export interface AgentDrive {
 
 export interface AgentConfig {
   name: string;
+  /** What the agent does alone, asks first or never does: its level (per context) and rules (docs/autonomy.md). */
+  autonomy?: import("./autonomy.js").AutonomyPolicy;
   /** ISO timestamp of when this agent was created / added to the team. Auto-set by addAgent(). */
   createdAt?: string;
   role?: string;
@@ -1292,6 +1294,8 @@ export const BRANDING_LOGO_FRAMES = ["box", "none"] as const;
 export type BrandingLogoFrame = (typeof BRANDING_LOGO_FRAMES)[number];
 
 export interface PolpoSettings {
+  /** The instance's autonomy ceiling and rules (docs/autonomy.md). */
+  autonomy?: import("./autonomy.js").AutonomyPolicy;
   maxRetries: number;
   workDir: string;
   logLevel: "quiet" | "normal" | "verbose";
@@ -1553,6 +1557,33 @@ export interface ApprovalGate {
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "timeout";
 
+/** gate: a task's approval gate; action: one tool call an agent wants to make; intent: a plan of actions (docs/autonomy.md §4). */
+export type ApprovalKind = "gate" | "action" | "intent";
+/** How a person may answer an action: run it once, always allow it, run it with changes, refuse. */
+export type ApprovalAnswer = "once" | "always" | "edit" | "no";
+/** Where a request comes from: the conversation (chat or task) that waits for it. */
+export interface ApprovalOrigin {
+  agent?: string;
+  sessionId?: string;
+  messageId?: string;
+  toolCallId?: string;
+  taskId?: string;
+  missionId?: string;
+  runId?: string;
+  topicId?: string;
+  /** chat, task, endpoint, channel_peer */
+  context?: string;
+}
+/** What the person sees before answering. */
+export interface ApprovalPreview {
+  title: string;
+  summary?: string;
+  tool?: string;
+  args?: unknown;
+  fields?: Array<{ label: string; value: string }>;
+  media?: string[];
+}
+
 export interface ApprovalRequest {
   /** Unique request ID. */
   id: string;
@@ -1576,6 +1607,16 @@ export interface ApprovalRequest {
   resolvedBy?: string;
   /** Optional resolution note. */
   note?: string;
+  /** What is being approved (absent on older requests: a gate). */
+  kind?: ApprovalKind;
+  origin?: ApprovalOrigin;
+  preview?: ApprovalPreview;
+  /** Why it asks: the autonomy decision (reason, and the layer/rule it comes from). */
+  decision?: { reason: string; source: string };
+  /** The answers offered (actions: once, always, edit, no). */
+  answers?: ApprovalAnswer[];
+  /** The answer given, with the edited arguments for "edit". */
+  resolution?: { answer: ApprovalAnswer; editedArgs?: unknown };
 }
 
 // === Channel Gateway & Peer Identity ===

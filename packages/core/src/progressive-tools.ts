@@ -180,6 +180,10 @@ export const POLPO_TOOL_GROUPS: ToolGroupRule[] = [
     prefixes: ["costs_", "cost_"],
   },
   {
+    id: "autonomy", label: "Autonomy: what agents do alone, announce, ask a person first or never do — levels L0–L4 per agent and context, rules (instance, team, agent), ceilings, the \"always\" answers, simulate a decision and why, the decision log",
+    prefixes: ["autonomy_"],
+  },
+  {
     id: "external-work", label: "External agents' work: the tasks of agents with engine \"external\" (an outside worker does them, not Polpo): list claimable / waiting / claimed ones, read one, claim, heartbeat, complete with result, outcomes and usage (tokens, actual cost, pay-as-you-go equivalent), release",
     prefixes: ["external_"],
   },

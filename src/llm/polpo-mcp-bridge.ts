@@ -38,6 +38,7 @@ import { registerDecisionTools } from "../server/mcp-server/decisions.js";
 import { registerMediaTools } from "../server/mcp-server/media.js";
 import { registerBackupTools } from "../server/mcp-server/backup.js";
 import { registerCostTools } from "../server/mcp-server/costs.js";
+import { registerAutonomyTools } from "../server/mcp-server/autonomy.js";
 import { registerExternalWorkTools } from "../server/mcp-server/external.js";
 import { registerCodingTools } from "../server/mcp-server/coding.js";
 import { registerMissionTools } from "../server/mcp-server/missions.js";
@@ -312,6 +313,11 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_costs_budget_get", name: "costs_budget_get", group: "costs" },
   { mcp: "polpo_costs_budget_set", name: "costs_budget_set", group: "costs" },
   { mcp: "polpo_costs_settings_update", name: "costs_settings_update", group: "costs" },
+  // Autonomy: what agents do alone, ask first or never do (docs/autonomy.md)
+  { mcp: "polpo_autonomy_get", name: "autonomy_get", group: "autonomy" },
+  { mcp: "polpo_autonomy_update", name: "autonomy_update", group: "autonomy" },
+  { mcp: "polpo_autonomy_simulate", name: "autonomy_simulate", group: "autonomy" },
+  { mcp: "polpo_autonomy_decisions", name: "autonomy_decisions", group: "autonomy" },
   // External agents' work: Polpo can list, claim and complete an external agent's task too (a person asks it to)
   { mcp: "polpo_external_tasks", name: "external_tasks", group: "external-work" },
   { mcp: "polpo_external_task_get", name: "external_task_get", group: "external-work" },
@@ -599,7 +605,7 @@ function capture(): Map<string, Captured> {
   };
   for (const register of [
     registerSetupTools, registerTeamTools, registerAgentSuiteTools, registerBenchmarkTools, registerConnectorTools, registerMcpServerTools, registerHarnessTools, registerEngineTools, registerUsageTools, registerComputerTools, registerComputerOperatorTools, registerComputerImageTools, registerConfigTools,
-    registerSettingsTools, registerChannelTools, registerMobilePushTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerEndpointTools, registerDecisionTools, registerMediaTools, registerBackupTools, registerCostTools, registerExternalWorkTools,
+    registerSettingsTools, registerChannelTools, registerMobilePushTools, registerChannelSetupTools, registerRoomTools, registerChatTools, registerAutomationTools, registerTriggerTools, registerEndpointTools, registerDecisionTools, registerMediaTools, registerBackupTools, registerCostTools, registerAutonomyTools, registerExternalWorkTools,
     registerMissionTools, registerDataTools, registerBrainTools, registerSkillTools, registerWaBusinessTools, registerSearchTools, registerCodingTools,
     registerArtifactTools,
   ]) register(tool, deps);

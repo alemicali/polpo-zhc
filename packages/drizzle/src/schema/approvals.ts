@@ -15,9 +15,17 @@ export const approvalsSqlite = sqliteTable("approvals", {
   resolvedAt: text("resolved_at"),
   resolvedBy: text("resolved_by"),
   note: text("note"),
+  kind: text("kind"),
+  sessionId: text("session_id"),
+  origin: text("origin"),
+  preview: text("preview"),
+  decision: text("decision"),
+  answers: text("answers"),
+  resolution: text("resolution"),
 }, (table) => [
   index("idx_approvals_status").on(table.status),
   index("idx_approvals_task_id").on(table.taskId),
+  index("idx_approvals_session_id").on(table.sessionId),
 ]);
 
 // ── PostgreSQL schema ──────────────────────────────────────────────────
@@ -34,7 +42,15 @@ export const approvalsPg = pgTable("approvals", {
   resolvedAt: pgText("resolved_at"),
   resolvedBy: pgText("resolved_by"),
   note: pgText("note"),
+  kind: pgText("kind"),
+  sessionId: pgText("session_id"),
+  origin: jsonb("origin"),
+  preview: jsonb("preview"),
+  decision: jsonb("decision"),
+  answers: jsonb("answers"),
+  resolution: jsonb("resolution"),
 }, (table) => [
   pgIndex("idx_pg_approvals_status").on(table.status),
+  pgIndex("idx_pg_approvals_session_id").on(table.sessionId),
   pgIndex("idx_pg_approvals_task_id").on(table.taskId),
 ]);
