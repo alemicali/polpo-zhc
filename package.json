@@ -81,10 +81,10 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@ai-sdk/harness": "1.0.190",
-    "@ai-sdk/harness-claude-code": "1.0.194",
-    "@ai-sdk/harness-codex": "1.0.192",
-    "@ai-sdk/harness-opencode": "1.0.193",
+    "@ai-sdk/harness": "1.0.211",
+    "@ai-sdk/harness-claude-code": "1.0.215",
+    "@ai-sdk/harness-codex": "1.0.213",
+    "@ai-sdk/harness-opencode": "1.0.214",
     "@daytona/sdk": "0.233.0",
     "@daytona/sdk-v2": "npm:@daytona/sdk@2.1.0",
     "@earendil-works/pi-agent-core": "^1.10.0",
@@ -99,7 +99,7 @@
     "@slack/socket-mode": "^3.2.0",
     "@slack/web-api": "^8.5.0",
     "@types/ws": "^8.18.1",
-    "ai": "7.0.179",
+    "ai": "7.1.7",
     "chalk": "^5.4.1",
     "commander": "^13.1.0",
     "croner": "^10.0.1",
