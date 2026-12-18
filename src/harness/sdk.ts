@@ -120,6 +120,14 @@ export function mapStreamPart(part: any, hostTools: ReadonlySet<string>): Harnes
     }
     case "error":
       return { type: "error", message: errorText(part.error) };
+    case "raw": {
+      // Claude Code's system init (the bridge forwards it as a raw part): a query of the turn started
+      const v = part.rawValue;
+      if (v && typeof v === "object" && v.type === "system" && v.subtype === "init") {
+        return { type: "runtime-init", ...(typeof v.sessionId === "string" && v.sessionId ? { runtimeSessionId: v.sessionId } : {}) };
+      }
+      return undefined;
+    }
     default:
       return undefined;
   }
