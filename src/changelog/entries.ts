@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-18-harness-libraries-1-0-215",
+    date: "2026-12-18",
+    kind: "improved",
+    title: "Claude Code via API più recente",
+    summary: "Gli agenti che usano Claude Code con le API Anthropic girano su Claude Code 2.1.332, con le correzioni della libreria harness.",
+    body: "Aggiornate le librerie harness all'ultima versione 1.x: Claude Code 2.1.332 per gli agenti su API Anthropic, e versioni allineate per Codex e OpenCode.\n\n- Uno strumento di Polpo rifiutato dal server MCP non viene più eseguito due volte.\n- Le chiamate agli strumenti con nome breve passano per i permessi giusti.\n- Un ri-aggancio fallito chiude il processo vecchio prima di ripartire.",
+  },
+  {
     id: "2026-12-18-whatsapp-new-conversation",
     date: "2026-12-18",
     kind: "new",
