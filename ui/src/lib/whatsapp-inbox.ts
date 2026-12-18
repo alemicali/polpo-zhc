@@ -56,3 +56,41 @@ export function shortTime(iso: string | undefined, now = new Date()): string {
   if (days < 7) return d.toLocaleDateString([], { weekday: "short" });
   return d.toLocaleDateString([], { day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
+
+// ── New conversation ─────────────────────────────────────────────────
+
+/** A number typed to start a conversation: Meta's wa_id (country code and number, digits only), or why it is not one. */
+export type WaNumber = { ok: true; waId: string; display: string } | { ok: false; error: string };
+
+/**
+ * The number the operator types, in international format ("+39 333 123 4567", "0039 333…",
+ * "+1 (415) 555-0100"), as Meta's wa_id: digits only, country code first, no leading zero, 7 to 15
+ * digits (E.164). Without + or 00 the country code is ambiguous ("333 1234567" would be France):
+ * refused, unless `bareWaId` (a wa_id from a link, "393331234567").
+ */
+export function parseWaNumber(input: string, o: { bareWaId?: boolean } = {}): WaNumber {
+  const v = (input ?? "").trim();
+  if (!v) return { ok: false, error: "Type the number with its country code" };
+  if (!/^\+?[\d\s().\-/]+$/.test(v)) return { ok: false, error: "Only digits, spaces and + ( ) - . / in a phone number" };
+  let digits = v.replace(/\D/g, "");
+  if (!v.startsWith("+")) {
+    if (digits.startsWith("00")) digits = digits.slice(2);
+    else if (!o.bareWaId || digits.startsWith("0")) return { ok: false, error: "Start with + and the country code (+39 333… for Italy)" };
+  }
+  if (!digits || digits.startsWith("0")) return { ok: false, error: "The country code cannot start with 0" };
+  if (digits.length < 7) return { ok: false, error: "Too short: the country code and the number" };
+  if (digits.length > 15) return { ok: false, error: "Too long: at most 15 digits with the country code" };
+  return { ok: true, waId: digits, display: `+${digits}` };
+}
+
+/** The contact that already has this number (its wa_id, or the phone of a username contact). */
+export function findContactByNumber<T extends Pick<WaBusinessContact, "waId" | "phone" | "group">>(contacts: T[], waId: string): T | undefined {
+  return contacts.find((c) => !c.group && (c.waId === waId || c.phone === waId));
+}
+
+/** The server keeps something about this number: messages, a window, an opt-in or opt-out, a block. */
+export function isKnownConversation(conv: { contact: Pick<WaBusinessContact, "lastInboundAt" | "optIn" | "optOut" | "blocked">; messages: unknown[] } | undefined): boolean {
+  if (!conv) return false;
+  const c = conv.contact;
+  return conv.messages.length > 0 || !!c.lastInboundAt || !!c.optIn || !!c.optOut || !!c.blocked;
+}

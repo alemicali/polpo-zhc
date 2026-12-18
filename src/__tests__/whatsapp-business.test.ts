@@ -393,6 +393,36 @@ describe("templates, opt-out, caps and approval", () => {
     expect((await r.store.getMessage((q2 as { id: string }).id))?.status).toBe("rejected");
     expect(r.graph.sends()).toHaveLength(1);
   });
+
+  it("a new conversation: a template to a number nobody wrote from keeps its contact, with the opt-in given with it", async () => {
+    const r = await tracked();
+    const fresh = "393339876543";
+    expect(await r.service.contacts("shop")).toEqual([]);
+    expect(await r.service.sendTemplate("shop", "+39 333 987 6543", "order_update", ["Mario", "A12"], { sentBy: "operator", approval: "direct", optIn: { source: "shop counter" } }))
+      .toMatchObject({ status: "sent" });
+    expect(r.graph.sends().at(-1)?.body).toMatchObject({ to: fresh, type: "template" });
+    const [c] = await r.service.contacts("shop");
+    expect(c).toMatchObject({ waId: fresh, optIn: { source: "shop counter" }, optOut: null, window: { open: false } });
+    expect(c?.lastMessage).toMatchObject({ direction: "out", type: "template" });
+    // without opt-in the contact is kept too, also when the send waits for approval
+    const other = "393331110000";
+    expect(await r.service.sendTemplate("shop", other, "order_update", ["a", "b"], { sentBy: "support", approval: "queue" })).toMatchObject({ status: "pending_approval" });
+    expect((await r.store.getContact("shop", other))?.optIn).toBeNull();
+    expect((await r.service.contacts("shop")).map((x) => x.waId).sort()).toEqual([other, fresh].sort());
+  });
+
+  it("an opt-in given with a send never lifts an opt-out, and nothing is kept when a rule refuses it", async () => {
+    const r = await tracked();
+    await r.service.setOptIn("shop", CUSTOMER, false, "STOP");
+    await expect(r.service.sendTemplate("shop", CUSTOMER, "order_update", ["a", "b"], { sentBy: "operator", approval: "direct", optIn: { source: "operator" } }))
+      .rejects.toMatchObject({ code: "OPTED_OUT" });
+    expect((await r.store.getContact("shop", CUSTOMER))).toMatchObject({ optIn: null, optOut: { keyword: "STOP" } });
+    // a refused template (missing values) records nothing for a new number
+    await expect(r.service.sendTemplate("shop", "393332220000", "order_update", ["only one"], { sentBy: "operator", approval: "direct", optIn: { source: "operator" } }))
+      .rejects.toMatchObject({ code: "TEMPLATE" });
+    expect(await r.store.getContact("shop", "393332220000")).toBeUndefined();
+    expect(r.graph.sends()).toHaveLength(0);
+  });
 });
 
 // ── Customer mode in the gateway ───────────────────────────────────
@@ -500,6 +530,14 @@ describe("wabiz_* tools", () => {
     expect((conv.content[0] as { text: string }).text).toContain("window: closed");
     expect(r.graph.sends()).toHaveLength(0);
   });
+
+  it("wabiz_send_template records the opt-in given with it (the agent as source by default)", async () => {
+    const r = await tracked();
+    const tools = createWabizTools({ service: () => r.service, sender: "sales" }, ["wabiz_send_template"]);
+    const tpl = await tools[0]!.execute("1", { to: "+39 333 555 0000", template: "order_update", params: ["a", "b"], opt_in: true });
+    expect(tpl.content[0]).toMatchObject({ text: expect.stringContaining("queued for approval") });
+    expect(await r.store.getContact("shop", "393335550000")).toMatchObject({ optIn: { source: "sales" } });
+  });
 });
 
 // ── Admin REST ──────────────────────────────────────────────────────
@@ -538,6 +576,19 @@ describe("admin REST", () => {
     expect(send.status).toBe(400);
     expect((await send.json()).code).toBe("OUTSIDE_WINDOW");
     expect((await app.request("/nope/status")).status).toBe(404);
+  });
+
+  it("send-template starts a new conversation: any number, the opt-in recorded with it", async () => {
+    const res = await app.request("/shop/send-template", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ to: "+39 (333) 444-1234", template: "order_update", params: ["Mario", "A1"], optIn: true, optInSource: "website form" }) });
+    expect(res.status).toBe(200);
+    expect((await res.json()).data).toMatchObject({ status: "sent" });
+    const contacts = (await (await app.request("/shop/contacts")).json()).data.contacts;
+    expect(contacts).toEqual([expect.objectContaining({ waId: "393334441234", optIn: expect.objectContaining({ source: "website form" }) })]);
+    // the default source is who sends
+    await app.request("/shop/send-template", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ to: "393334449999", template: "order_update", params: ["a", "b"], optIn: true }) });
+    expect((await r.store.getContact("shop", "393334449999"))?.optIn?.source).toBe("operator");
   });
 
   it("test reads the number's quality rating and tier", async () => {

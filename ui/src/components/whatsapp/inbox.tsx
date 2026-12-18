@@ -2,10 +2,12 @@
  * The WhatsApp page's Conversations tab: everyone who wrote to the number (latest activity first,
  * with the last message, who wrote it and when), the open conversation with its composer, and the
  * contact's details and actions. Wide screens show the three side by side; narrow ones drill in.
+ * «New conversation» writes first to a number that is not in the inbox (a template); a deep link to
+ * such a number (?chat=<digits>) opens it there too.
  * Live: contacts and conversations refresh on the channel's webhook and message-status events.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Ban, Image as ImageIcon, Info, Mic, Paperclip, Search, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Ban, Image as ImageIcon, Info, MessageSquarePlus, Mic, Paperclip, Search, Users } from "lucide-react";
 import { useWaContacts, type WaBusinessContact, type WaBusinessLastMessage } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +16,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { WaContactActions, WaContactBadges, WaContactComposer, WaContactTranscript, WaHandoverSummary } from "@/components/config/whatsapp-business/contact-parts";
 import { useWaContactModel, type WaContactActionsFns, type WaContactModel } from "@/hooks/use-wa-contact";
 import { activityAt, contactLabel, initialsOf, inboxFilter, INBOX_FILTERS, shortTime, waitingForReply, type InboxFilter } from "@/lib/whatsapp-inbox";
+import { WaNewConversation } from "./new-conversation";
 import { cn } from "@/lib/utils";
 
 function LastLine({ last, contact }: { last?: WaBusinessLastMessage; contact: WaBusinessContact }) {
@@ -172,27 +175,49 @@ export function WaInbox({ channel, answeredBy, directSend, selected, onSelect }:
   selected: string | null;
   onSelect: (waId: string | null) => void;
 }) {
-  const { contacts, isLoading, error, setOptIn, setBlocked, erase } = useWaContacts(channel, 200);
+  const { contacts, isLoading, error, refetch, setOptIn, setBlocked, erase } = useWaContacts(channel, 200);
   const fns = useMemo(() => ({ setOptIn, setBlocked, erase }), [setOptIn, setBlocked, erase]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
+  const [composing, setComposing] = useState(false);
+  // contacts the server knows that are not in the loaded list (older than its first 200)
+  const [beyond, setBeyond] = useState<Record<string, WaBusinessContact>>({});
   const sorted = useMemo(() => [...contacts].sort((a, b) => activityAt(b).localeCompare(activityAt(a))), [contacts]);
   const shown = useMemo(() => inboxFilter(sorted, filter, query), [sorted, filter, query]);
   const counts = useMemo(() => Object.fromEntries(INBOX_FILTERS.map((f) => [f.id, inboxFilter(sorted, f.id, "").length])) as Record<InboxFilter, number>, [sorted]);
-  const open = contacts.find((c) => c.waId === selected) ?? null;
+  const open = contacts.find((c) => c.waId === selected) ?? (selected ? beyond[selected] : undefined) ?? null;
+  // a chat that is not in the inbox (a deep link to a new number): the new conversation, with it
+  const unknownChat = !open && !!selected && !isLoading && !error ? selected : null;
+  const newPane = !open && (composing || !!unknownChat);
+  const openFromNew = useCallback((waId: string) => {
+    void refetch().finally(() => {
+      setBeyond((b) => (b[waId] ? b : { ...b, [waId]: { channel, waId, optIn: null, optOut: null, createdAt: "", updatedAt: "" } }));
+      setComposing(false);
+      onSelect(waId);
+    });
+  }, [refetch, channel, onSelect]);
+  const closeNew = () => { setComposing(false); if (unknownChat) onSelect(null); };
   // opening a chat brings the whole inbox into view, so the composer is on screen
   const box = useRef<HTMLDivElement>(null);
   const openId = open?.waId;
   useEffect(() => {
-    if (openId) box.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    if (!openId) return;
+    box.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    setComposing(false);
   }, [openId]);
   return (
     <div ref={box} className="flex h-[calc(100dvh-7rem)] min-h-[30rem] scroll-mt-4 overflow-hidden rounded-lg border bg-card" data-testid="wa-inbox">
-      <div className={cn("flex w-full min-w-0 flex-col border-r lg:w-80 lg:shrink-0", open && "hidden lg:flex")}>
+      <div className={cn("flex w-full min-w-0 flex-col border-r lg:w-80 lg:shrink-0", (open || newPane) && "hidden lg:flex")}>
         <div className="space-y-2 border-b p-2.5">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, number, username" className="h-8 pl-8 text-xs" aria-label="Search the conversations" />
+          <div className="flex items-center gap-1.5">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, number, username" className="h-8 pl-8 text-xs" aria-label="Search the conversations" />
+            </div>
+            <Button type="button" size="sm" variant={newPane ? "default" : "outline"} className="h-8 shrink-0 gap-1 px-2 text-xs" title="New conversation: write first to a number (with a template)"
+              aria-label="New conversation" data-testid="wa-inbox-new" onClick={() => { setComposing(true); if (selected) onSelect(null); }}>
+              <MessageSquarePlus className="h-3.5 w-3.5" /> New
+            </Button>
           </div>
           <div className="flex flex-wrap gap-1" role="tablist" aria-label="Show">
             {INBOX_FILTERS.map((f) => (
@@ -206,18 +231,21 @@ export function WaInbox({ channel, answeredBy, directSend, selected, onSelect }:
         <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
           {isLoading && contacts.length === 0 && <p className="p-3 text-caption text-muted-foreground">Loading the conversations…</p>}
           {error && contacts.length === 0 && <p className="p-3 text-caption text-destructive">{error.message}</p>}
-          {!isLoading && !error && contacts.length === 0 && <p className="p-3 text-caption text-muted-foreground">No conversations yet: they appear here as soon as someone writes to the number.</p>}
+          {!isLoading && !error && contacts.length === 0 && <p className="p-3 text-caption text-muted-foreground">No conversations yet: they appear here as soon as someone writes to the number. To write first, start a New conversation (with a template).</p>}
           {contacts.length > 0 && shown.length === 0 && <p className="p-3 text-caption text-muted-foreground">Nothing matches.</p>}
-          {shown.map((c) => <ContactRow key={c.waId} c={c} active={c.waId === selected} onOpen={() => onSelect(c.waId)} />)}
+          {shown.map((c) => <ContactRow key={c.waId} c={c} active={c.waId === selected} onOpen={() => { setComposing(false); onSelect(c.waId); }} />)}
         </div>
       </div>
       {open
         ? <Conversation key={open.waId} channel={channel} contact={open} answeredBy={answeredBy} directSend={directSend} fns={fns} onBack={() => onSelect(null)} onErased={() => onSelect(null)} />
+        : newPane ? <WaNewConversation key={unknownChat ?? "new"} channel={channel} contacts={contacts} {...(unknownChat ? { initial: unknownChat } : {})}
+          setOptIn={setOptIn} onOpen={openFromNew} onBack={closeNew} />
         : (
           <div className="hidden flex-1 items-center justify-center p-6 text-center lg:flex">
             <div className="max-w-xs space-y-1">
               <p className="text-sm font-medium">Pick a conversation</p>
               <p className="text-caption text-muted-foreground">Read what they wrote and what {answeredBy} answered. You can write too: free text within 24 hours of their last message, a template after.</p>
+              <Button size="sm" variant="outline" className="mt-2 h-8 gap-1 text-xs" onClick={() => setComposing(true)}><MessageSquarePlus className="h-3.5 w-3.5" /> New conversation</Button>
             </div>
           </div>
         )}

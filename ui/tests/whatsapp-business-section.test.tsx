@@ -441,6 +441,46 @@ describe("composer", () => {
     });
   });
 
+  test("a new conversation: marketing needs the recipient's consent, recorded before the send; utility may record it", async () => {
+    const promo: WaBusinessTemplate = { id: "t2", name: "promo_dicembre", language: "it", status: "APPROVED", category: "MARKETING", components: [{ type: "BODY", text: "Sconto del 20% fino a domenica" }] };
+    const ping: WaBusinessTemplate = { id: "t3", name: "hello", language: "it", status: "APPROVED", category: "UTILITY", components: [{ type: "BODY", text: "Ciao!" }] };
+    const order: string[] = [];
+    const recordOptIn = vi.fn(async () => { order.push("opt-in"); });
+    const onTemplateSent = vi.fn();
+    const sendTemplate = vi.fn(async () => { order.push("send"); return { status: "pending_approval" as const, id: "pending_1", note: "" }; });
+    const p = props({ windowOpen: false, templates: [promo, ping], sendTemplate, recordOptIn, onTemplateSent });
+    await act(async () => root.render(<WaComposer {...p} />));
+    await pick(q("wabiz-tpl-select"), /promo_dicembre/);
+    expect(q("wabiz-tpl-consent")?.textContent).toContain("Required for a marketing template");
+    expect(q("wabiz-composer-problem")?.textContent).toContain("needs the recipient's consent");
+    expect(q("wabiz-composer-send")).toHaveProperty("disabled", true);
+    await click(q("wabiz-tpl-consent-check"));
+    expect(q("wabiz-composer-problem")).toBeNull();
+    await click(q("wabiz-composer-send"));
+    expect(order).toEqual(["opt-in", "send"]);
+    expect(onTemplateSent).toHaveBeenCalledWith(expect.objectContaining({ status: "pending_approval" }));
+    const { toast } = await import("sonner");
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("Queued"));
+
+    // utility: no consent needed, nothing recorded unless ticked (the tick stays: it is about the person)
+    await pick(q("wabiz-tpl-select"), /hello/);
+    expect(q("wabiz-tpl-consent")?.textContent).toContain("Optional");
+    await click(q("wabiz-tpl-consent-check"));
+    expect(q("wabiz-composer-problem")).toBeNull();
+    await click(q("wabiz-composer-send"));
+    expect(recordOptIn).toHaveBeenCalledTimes(1);
+    expect(sendTemplate).toHaveBeenCalledTimes(2);
+  });
+
+  test("a contact's composer never asks for consent", async () => {
+    const promo: WaBusinessTemplate = { id: "t2", name: "promo_dicembre", language: "it", status: "APPROVED", category: "MARKETING", components: [{ type: "BODY", text: "Sconto" }] };
+    const p = props({ windowOpen: false, templates: [promo] });
+    await act(async () => root.render(<WaComposer {...p} />));
+    await pick(q("wabiz-tpl-select"), /promo_dicembre/);
+    expect(q("wabiz-tpl-consent")).toBeNull();
+    expect(q("wabiz-composer-problem")).toBeNull();
+  });
+
   test("template needs: positional, media header, carousel and OTP", () => {
     const auth = templateNeeds({ category: "AUTHENTICATION", components: [{ type: "BODY", text: "{{1}} is your code" }, { type: "BUTTONS", buttons: [{ type: "OTP", otp_type: "COPY_CODE", text: "Copy" }] }] });
     expect(auth.authentication).toBe(true);

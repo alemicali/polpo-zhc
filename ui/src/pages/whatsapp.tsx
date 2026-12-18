@@ -6,7 +6,7 @@
  * - Templates, Profile & number, Chat start (welcome, QR codes, flows), Groups, Calls, Analytics.
  * - Connection: the link to Meta (secrets, webhook, deliveries, account updates, blocked people).
  *
- * Deep links: ?channel=<name>&tab=<tab>&chat=<waId>. The channel itself (who answers, limits) is set
+ * Deep links: ?channel=<name>&tab=<tab>&chat=<waId> (a number not in the inbox opens a new conversation with it). The channel itself (who answers, limits) is set
  * in Settings → Channels; the same panels stay there too.
  */
 import { useCallback } from "react";
@@ -160,8 +160,8 @@ export function WhatsAppPage() {
             </div>
 
             <TabsContent value="conversations" className="space-y-2">
-              <Intro>Everyone who wrote to the number, latest first. Open a chat to read it and answer: free text within 24 hours of their last message (green dot), a template after.</Intro>
-              <WaInbox channel={channel} answeredBy={answeredByOf(s)} directSend={!!s.capabilities?.directSend}
+              <Intro>Everyone who wrote to the number, latest first. Open a chat to read it and answer: free text within 24 hours of their last message (green dot), a template after. New writes first to a number that is not here yet.</Intro>
+              <WaInbox key={channel} channel={channel} answeredBy={answeredByOf(s)} directSend={!!s.capabilities?.directSend}
                 selected={chat} onSelect={(waId) => set({ chat: waId })} />
             </TabsContent>
             <TabsContent value="approvals" className="space-y-3">

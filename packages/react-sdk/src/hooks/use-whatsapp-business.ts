@@ -148,8 +148,8 @@ export interface UseWaConversationReturn {
   refetch: () => Promise<void>;
   /** Any message type inside the window (with a base64 file for media); refreshes the conversation. */
   send: (message: WaBizOutbound, file?: WaBizFileInput) => Promise<{ status: "sent"; ids: string[] }>;
-  /** A template (business-initiated), with every component's values. */
-  sendTemplate: (input: { template: string; language?: string; params?: string[]; components?: WaBizTemplateInput; queue?: boolean; reason?: string }) => Promise<WaBusinessSendResult>;
+  /** A template (business-initiated), with every component's values; optIn records the recipient's consent with it. */
+  sendTemplate: (input: { template: string; language?: string; params?: string[]; components?: WaBizTemplateInput; queue?: boolean; reason?: string; optIn?: boolean; optInSource?: string }) => Promise<WaBusinessSendResult>;
   /** Direct Send: a utility message outside the window without a template. */
   sendDirect: (input: { text: string; button?: { text: string; url: string }; templateName?: string; queue?: boolean; reason?: string }) => Promise<WaBusinessSendResult>;
   /** React to a message ("" removes the reaction). */
@@ -188,7 +188,7 @@ export function useWaConversation(channel: string | undefined, waId: string | un
     await refetch();
     return r;
   }, [client, need, refetch]);
-  const sendTemplate = useCallback(async (input: { template: string; language?: string; params?: string[]; components?: WaBizTemplateInput; queue?: boolean; reason?: string }) => {
+  const sendTemplate = useCallback(async (input: { template: string; language?: string; params?: string[]; components?: WaBizTemplateInput; queue?: boolean; reason?: string; optIn?: boolean; optInSource?: string }) => {
     const t = need();
     const r = await client.sendWaBusinessTemplate(t.channel, { to: t.waId, ...input });
     await refetch();

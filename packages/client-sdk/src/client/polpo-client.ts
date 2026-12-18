@@ -2267,9 +2267,10 @@ export class PolpoClient {
   /**
    * An approved template (business-initiated); queue: wait for an operator's approval. params are
    * the positional body variables; components fills every component (header, named body variables,
-   * buttons, carousel cards, OTP).
+   * buttons, carousel cards, OTP). `to` may be a number that never wrote (a new conversation);
+   * optIn records the recipient's consent with the send (never lifts an opt-out).
    */
-  sendWaBusinessTemplate(channel: string, input: { to: string; template: string; language?: string; params?: string[]; components?: WaBizTemplateInput; queue?: boolean; reason?: string; by?: string }): Promise<WaBusinessSendResult> {
+  sendWaBusinessTemplate(channel: string, input: { to: string; template: string; language?: string; params?: string[]; components?: WaBizTemplateInput; queue?: boolean; reason?: string; by?: string; optIn?: boolean; optInSource?: string }): Promise<WaBusinessSendResult> {
     return this.post(`/whatsapp-business/${encodeURIComponent(channel)}/send-template`, input);
   }
 
