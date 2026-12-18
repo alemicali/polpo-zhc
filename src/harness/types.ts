@@ -29,6 +29,11 @@ export type HarnessEvent =
    * while it waits for host tools (OpenCode), not a model call of its own.
    */
   | { type: "step-finish"; usage?: HarnessUsage; costUsd?: number; finishReason?: string; inferred?: boolean }
+  /**
+   * The runtime (re)started its conversation within the turn (Claude Code's `system` init): its
+   * conversation id. More than one in a turn: the bridge resumed it in a new query (after an approval).
+   */
+  | { type: "runtime-init"; runtimeSessionId?: string }
   | { type: "error"; message: string };
 
 export interface HarnessTurnResult {

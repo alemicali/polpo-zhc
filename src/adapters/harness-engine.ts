@@ -45,6 +45,7 @@ import { classifyHarnessError, harnessTurnFailure, type HarnessFailure, type Har
 import { isLostConversationError } from "../cli-engine/types.js";
 import { harnessRelayPublicUrl, openRelayLease, type HarnessRelayLease, type RelayLeaseOptions } from "../harness/relay.js";
 import { toHarnessHostTools } from "../harness/host-tools.js";
+import { checkClaudeCodeHostTools, hostToolsDroppedMessage, hostToolUnavailable, type HostToolsDropped } from "../harness/tools-dropped.js";
 import { tailnetCommandProxyEnv, tailnetEgress } from "../sandbox/tailnet-egress.js";
 import { liveHarnessSessions, type HarnessSuspendMode } from "../harness/live-sessions.js";
 import {
@@ -92,6 +93,11 @@ export interface HarnessEngineDeps {
    * whose connection could not be re-established) is waited for before the run fails (default 5 min).
    */
   unavailableWaitMs?: number;
+  /**
+   * Claude Code: while a turn runs after an approval, its session transcript is read for dropped
+   * host tools `first` ms after it and then at most every `every` ms (default 3 s, 15 s).
+   */
+  hostToolsCheckMs?: { first: number; every: number };
   /** Waits (tests make it instant); resolves early when the signal aborts. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**
@@ -545,6 +551,8 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
     };
     /** What the current turn produced (errors, output after them, usage): see harness/errors.ts. */
     let turnOutcome: HarnessTurnOutcome = { errors: [], outputAfterError: false, output: false, totalTokens: 0 };
+    /** Claude Code dropped Polpo's tools in this run: its conversation is never resumed. */
+    let toolsDropped: HostToolsDropped | undefined;
     const label = (raw: string): HarnessFailure =>
       classifyHarnessError(raw, {
         harnessName, ...(auth ? { provider: auth.provider } : {}), ...(auth?.providerLabel ? { providerLabel: auth.providerLabel } : {}), ...(auth?.model ? { model: auth.model } : {}),
@@ -886,8 +894,8 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       /** The running turn's guard state: consecutive model steps without a tool call, the steps' own prices. */
       let turnGuard: { abort: AbortController; idleSteps: number; stepHadTool: boolean; reasons: string[]; stepUsd: number } | undefined;
       /** Why Polpo closed the running turn. */
-      let turnStop: { kind: "loop-guard" | "budget"; message: string } | undefined;
-      const closeTurn = (kind: "loop-guard" | "budget", message: string) => {
+      let turnStop: { kind: "loop-guard" | "budget" | "tools-dropped"; message: string } | undefined;
+      const closeTurn = (kind: "loop-guard" | "budget" | "tools-dropped", message: string) => {
         if (turnStop || !turnGuard) return;
         turnStop = { kind, message };
         transcript({ type: "log", message });
@@ -925,6 +933,41 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         }
       };
 
+      // ── Claude Code dropping Polpo's tools mid-run (harness/tools-dropped.ts) ──
+      // its session transcript on the computer says so: read after each turn, and while a turn runs
+      // once the bridge resumed the conversation in a new query (after an approval), where it happens
+      const watchHostTools = engine.harness === "claude-code" && hostTools.length > 0;
+      const hostToolNames = new Set(hostTools.map((t) => t.name));
+      /** Claude Code's conversation id (its transcript's name): from its init, else the last turn's. */
+      let runtimeSessionId: string | undefined = wantResume ? prior?.runtimeSessionId : undefined;
+      /** The running turn: the runtime's inits seen, since when a check is due (armed), the check in flight. */
+      let dropWatch: { inits: number; armedAt?: number; lastCheck: number; checking?: Promise<void> } = { inits: 0, lastCheck: 0 };
+      const DROP_CHECK_FIRST_MS = deps.hostToolsCheckMs?.first ?? 3_000;
+      const DROP_CHECK_EVERY_MS = deps.hostToolsCheckMs?.every ?? 15_000;
+      const onToolsDropped = (d: HostToolsDropped) => {
+        if (toolsDropped) return;
+        toolsDropped = d;
+        const message = hostToolsDroppedMessage(name, d, runtimeSessionId);
+        // a running turn goes no further without them (closed like the loop guard's, which logs it):
+        // the run fails below
+        if (turnRunning && !turnStop) closeTurn("tools-dropped", message);
+        else transcript({ type: "log", message });
+      };
+      const checkHostTools = async (): Promise<void> => {
+        if (!watchHostTools || toolsDropped || !runtimeSessionId || abort.signal.aborted) return;
+        const d = await checkClaudeCodeHostTools(machine, runtimeSessionId, { signal: abort.signal }).catch(() => undefined);
+        if (d) onToolsDropped(d);
+      };
+      /** While the turn runs: a check when one is due (never two at once). */
+      const maybeCheckHostTools = () => {
+        const w = dropWatch;
+        if (!watchHostTools || toolsDropped || w.armedAt === undefined || w.checking) return;
+        const t = Date.now();
+        if (t - w.armedAt < DROP_CHECK_FIRST_MS || t - w.lastCheck < DROP_CHECK_EVERY_MS) return;
+        w.lastCheck = t;
+        w.checking = checkHostTools().finally(() => { w.checking = undefined; });
+      };
+
       const runTurn = async (prompt: string): Promise<HarnessTurnResult> => {
         const s = await ensureSession();
         const release = opened!.hold?.();
@@ -937,12 +980,15 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         if (abort.signal.aborted) onRunAbort(); else abort.signal.addEventListener("abort", onRunAbort, { once: true });
         turnGuard = { abort: turnAbort, idleSteps: 0, stepHadTool: false, reasons: [], stepUsd: 0 };
         turnStop = undefined;
+        dropWatch = { inits: 0, lastCheck: 0 };
         await status({ state: "running", pid: process.pid });
         try {
           return await s.turn(prompt, {
             abortSignal: turnAbort.signal,
             onEvent: (e: HarnessEvent) => onEvent(e),
             onApproval: async (req) => {
+              // the bridge resumes the conversation in a new query after an answer: watch the host tools
+              dropWatch.armedAt ??= Date.now();
               if (!gate) {
                 transcript({ type: "log", message: `${name} asked to run ${req.toolName}: denied (permission mode ${permissionMode}; a task cannot ask a person)` });
                 return { approved: false, reason: "This agent runs unattended: its permission mode does not allow this action. Do it another way, or stop and say what you need." };
@@ -968,6 +1014,17 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       /** The run's tokens before the current turn: steps add to it live, the turn's total replaces them. */
       let turnTokensBase = activity.totalTokens;
       const onEvent = (e: HarnessEvent) => {
+        if (watchHostTools && !toolsDropped) {
+          if (e.type === "runtime-init") {
+            if (e.runtimeSessionId) runtimeSessionId = e.runtimeSessionId;
+            // a second init in the turn: the bridge resumed the conversation in a new query
+            if (++dropWatch.inits > 1) dropWatch.armedAt ??= Date.now();
+          } else if (e.type === "tool-result") {
+            const d = hostToolUnavailable(e.toolName, e.output, hostToolNames);
+            if (d) onToolsDropped(d);
+          }
+          maybeCheckHostTools();
+        }
         if (e.type === "text" || e.type === "tool-call") {
           turnOutcome.output = true;
           if (turnOutcome.errors.length) turnOutcome.outputAfterError = true;
@@ -1184,7 +1241,15 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
         try {
           lastResult = await runTurn(prompt);
           await account(lastResult);
-          const stopped = turnStop as { kind: "loop-guard" | "budget"; message: string } | undefined;
+          if (lastResult.runtimeSessionId) runtimeSessionId = lastResult.runtimeSessionId;
+          // the turn is over: its transcript says whether Claude Code kept Polpo's tools
+          await dropWatch.checking;
+          if (!turnStop) await checkHostTools();
+          if (toolsDropped && !abort.signal.aborted) {
+            failure = { message: hostToolsDroppedMessage(name, toolsDropped, runtimeSessionId), retryable: true };
+            break;
+          }
+          const stopped = turnStop as { kind: "loop-guard" | "budget" | "tools-dropped"; message: string } | undefined;
           if (stopped && !abort.signal.aborted) {
             // over budget: the run fails, saying so (not retried: it would spend again)
             if (stopped.kind === "budget") { failure = { message: stopped.message, retryable: false }; break; }
@@ -1259,6 +1324,14 @@ export function spawnHarnessEngine(agentConfig: AgentConfig, task: Task, cwd: st
       return { exitCode: 1, stdout: scrub(lastText), stderr: msg, duration: Date.now() - start, ...(labelled && !labelled.retryable ? { retryable: false } : {}), ...(labelled ? rateLimitFields(labelled) : {}) };
     } finally {
       unregister?.();
+      if (toolsDropped) {
+        // the conversation has no host tools any more: destroyed, never resumed (a retry starts a new one)
+        const s = session;
+        session = undefined;
+        await s?.destroy().catch(() => undefined);
+        await store.forgetResumeState(key).catch(() => undefined);
+        await store.update(key, (cur) => (cur ? { ...cur, state: "stopped", sessionId: undefined, runtimeSessionId: undefined, resumable: false, pid: undefined } : null)).catch(() => undefined);
+      }
       // end of the run: the runtime stops (its bridge exits); the conversation stays resumable
       if (session) {
         const s = session;

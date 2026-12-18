@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-18-harness-host-tools-dropped",
+    date: "2026-12-18",
+    kind: "fixed",
+    title: "Claude Code: se perde gli strumenti di Polpo il task non risulta più completato",
+    summary: "Se Claude Code perde gli strumenti di Polpo a metà lavoro, il task fallisce e riparte in una sessione nuova invece di chiudersi come fatto.",
+    body: [
+      "A volte, dopo un comando che chiedeva il permesso, Claude Code riprendeva la conversazione **senza gli strumenti di Polpo**: niente vault, niente esiti registrati. L'agente andava avanti lo stesso e il task si chiudeva come completato senza aver fatto nulla.",
+      "",
+      "- Polpo ora se ne accorge: controlla la sessione di Claude Code sul computer dopo ogni turno e, dopo un permesso, anche mentre l'agente lavora.",
+      "- Nel registro del task trovi la riga «Polpo's tools were removed by the runtime mid-run».",
+      "- Il task fallisce con un errore che si può ritentare: il nuovo tentativo parte in una sessione nuova, mai in quella rotta.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-18-cli-guard-per-agent",
     date: "2026-12-18",
     kind: "fixed",

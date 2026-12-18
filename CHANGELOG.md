@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Claude Code runs that lose Polpo's tools no longer end "done"** (2026-12-18). On the harness engine, after a built-in tool call that needed approval, Claude Code could resume the conversation without the bridge's `harness-tools` MCP server (every `mcp__harness-tools__*` tool retracted, "not_configured", «MCP server removed from the configuration»): the agent went on without vault, outcomes or any Polpo tool and the task ended as a success having done nothing. The engine now reads Claude Code's session transcript on the computer (after every turn, and while a turn runs once the bridge resumed it after an approval) and also catches a host tool answered «No such tool available»: the run logs `Claude Code: Polpo's tools were removed by the runtime mid-run (…)`, fails with a retryable error so the retry policy runs it again in a new session, and the broken conversation is destroyed and never resumed (`src/harness/tools-dropped.ts`).
+
 ### Changed
 - **Personal CLI sign-ins: blocked per agent, not per instance** (2026-12-18). A Claude Code / Codex personal sign-in is now refused only for the agent that answers customers (the gateway agent of a WhatsApp Business channel with audience "customers") and for work coming from a customer; the other agents of the same instance (internal work started by a member) keep running on it. Before, one customer channel blocked every agent of the instance.
 - **Check runs live under their chat** (2026-12-17). All the scheduled checks of a chat run in one shared session (scope `check-runs:<chat id>`, "Checks · <chat title>") instead of a "Check: …" chat per check; the chat list shows it as a "Checks" row under its chat, and deleting the chat deletes it. Checks with no chat (channel targets) keep a session of their own.
