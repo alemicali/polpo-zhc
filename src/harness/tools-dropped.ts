@@ -20,6 +20,9 @@ import type { HarnessMachine } from "./sandbox-session.js";
 
 /** The bridge's MCP server for Polpo's tools, as Claude Code names its tools. */
 export const CLAUDE_CODE_HOST_TOOL_PREFIX = "mcp__harness-tools__";
+/** Its tools' names: `harness-tools` (@ai-sdk/harness-claude-code 1.x), `harness` (2.x). */
+const HOST_TOOL_NAME = /^mcp__harness(?:-tools)?__/;
+const hostToolName = (n: string): string | undefined => (HOST_TOOL_NAME.test(n) ? n.replace(HOST_TOOL_NAME, "") : undefined);
 
 export interface HostToolsDropped {
   /** Host tools Claude Code retracted (without the prefix), when it listed them. */
@@ -35,7 +38,7 @@ export interface HostToolsDropped {
 /** The lines of a session transcript worth reading (the rest is the conversation). */
 export const TRANSCRIPT_MARKERS = ["deferred_tools_delta", "MCP server removed from the configuration"] as const;
 
-const REMOVED_MESSAGE = /MCP server removed from the configuration:?\s*mcp__harness-tools__\S*(?:\s*\((\d+)\))?/;
+const REMOVED_MESSAGE = /MCP server removed from the configuration:?\s*mcp__harness(?:-tools)?__\S*(?:\s*\((\d+)\))?/;
 
 const nameOf = (x: unknown): string | undefined =>
   typeof x === "string" ? x : x && typeof x === "object" && typeof (x as { name?: unknown }).name === "string" ? (x as { name: string }).name : undefined;
@@ -74,7 +77,7 @@ export function detectHostToolsDroppedInTranscript(jsonl: string): HostToolsDrop
         if (Array.isArray(d.retractedTools)) {
           for (const x of d.retractedTools) {
             const n = nameOf(x);
-            if (!n?.startsWith(CLAUDE_CODE_HOST_TOOL_PREFIX)) continue;
+            if (!n || !hostToolName(n)) continue;
             const cause = x && typeof x === "object" && typeof (x as { cause?: unknown }).cause === "string" ? (x as { cause: string }).cause : "";
             retracted.set(n, cause);
           }
@@ -84,14 +87,14 @@ export function detectHostToolsDroppedInTranscript(jsonl: string): HostToolsDrop
       // a line cut short: the retracted host tools after "retractedTools"
       sawDelta = true;
       const tail = line.slice(line.indexOf("retractedTools"));
-      for (const m of tail.matchAll(/"name"\s*:\s*"(mcp__harness-tools__[^"]+)"(?:\s*,\s*"cause"\s*:\s*"([^"]*)")?/g)) retracted.set(m[1]!, m[2] ?? "");
+      for (const m of tail.matchAll(/"name"\s*:\s*"(mcp__harness(?:-tools)?__[^"]+)"(?:\s*,\s*"cause"\s*:\s*"([^"]*)")?/g)) retracted.set(m[1]!, m[2] ?? "");
     }
     const msg = line.match(REMOVED_MESSAGE);
     if (msg) removedMessage = { ...(msg[1] ? { count: Number(msg[1]) } : {}) };
   }
   if (retracted.size) {
     return {
-      tools: [...retracted.keys()].map((n) => n.slice(CLAUDE_CODE_HOST_TOOL_PREFIX.length)),
+      tools: [...retracted.keys()].map((n) => hostToolName(n) ?? n),
       count: retracted.size,
       causes: [...new Set([...retracted.values()].filter(Boolean))],
       source: "transcript",
@@ -104,7 +107,7 @@ export function detectHostToolsDroppedInTranscript(jsonl: string): HostToolsDrop
 
 /** A host tool call the runtime answered «No such tool available» (its tools were retracted). */
 export function hostToolUnavailable(toolName: string, output: unknown, hostTools: ReadonlySet<string>): HostToolsDropped | undefined {
-  const name = toolName.startsWith(CLAUDE_CODE_HOST_TOOL_PREFIX) ? toolName.slice(CLAUDE_CODE_HOST_TOOL_PREFIX.length) : toolName;
+  const name = hostToolName(toolName) ?? toolName;
   if (!hostTools.has(name)) return undefined;
   const text = typeof output === "string" ? output : (() => { try { return JSON.stringify(output); } catch { return String(output); } })();
   if (!/No such tool available/i.test(text ?? "")) return undefined;

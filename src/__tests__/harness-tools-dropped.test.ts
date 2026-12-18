@@ -41,6 +41,13 @@ describe("detector: Claude Code's session transcript", () => {
     expect(d).toEqual({ tools: HOST, count: 3, causes: ["not_configured"], source: "transcript" });
   });
 
+  it("the 2.x adapter's server name (mcp__harness__*) too", () => {
+    const v2 = JSON.stringify({ type: "attachment", attachment: { type: "deferred_tools_delta", retractedTools: [{ name: "mcp__harness__vault_list", cause: "not_configured" }] } });
+    expect(detectHostToolsDroppedInTranscript(v2)).toMatchObject({ tools: ["vault_list"], count: 1 });
+    expect(detectHostToolsDroppedInTranscript(JSON.stringify({ type: "system", content: "MCP server removed from the configuration: mcp__harness__* (12)" }))).toMatchObject({ count: 12 });
+    expect(hostToolUnavailable("mcp__harness__vault_list", "No such tool available: mcp__harness__vault_list", new Set(HOST))).toMatchObject({ tools: ["vault_list"] });
+  });
+
   it("only the tools at the start, or retracted then added back: not dropped", () => {
     expect(detectHostToolsDroppedInTranscript(added)).toBeUndefined();
     const back = JSON.stringify({ type: "attachment", attachment: { type: "deferred_tools_delta", addedTools: HOST.map((n) => ({ name: `mcp__harness-tools__${n}` })), retractedTools: [] } });
