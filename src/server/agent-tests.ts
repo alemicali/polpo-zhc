@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 import {
   AGENT_TEST_DEFAULT_CHECKS, AGENT_TEST_TITLES, HOST_COMPUTER_ID,
   agentCliEngine, agentEgressName, agentEngineProblem, agentHarness, cliAccountUseProblem, cliEngineProblem, cliSettingsOf,
-  connectorAccessProblem, connectorGrants, connectorOwner, connectorToolSelected, harnessVaultRefs, harnessesSettingsOf, instanceServesCustomers, isAgentTestCheckId,
+  connectorAccessProblem, connectorGrants, connectorOwner, connectorToolSelected, harnessVaultRefs, harnessesSettingsOf, agentServesCustomers, isAgentTestCheckId,
   isRemoteComputer, resolveCliAccount, worstAgentTestStatus,
   type AgentConfig, type AgentTestCheckId, type AgentTestCheckResult, type AgentTestFixAction, type AgentTestItem,
   type AgentTestRun, type AgentTestRunRequest, type AgentTestStatus, type AgentTestStore, type AgentVersionState,
@@ -295,7 +295,7 @@ export class AgentTester {
       // the owner policy for the person testing (as if they started the work now)
       const policy = cliAccountUseProblem(account, {
         ...(member ? { initiator: member } : {}), origin: member ? "member" : "unknown",
-        instanceAuth: this.deps.instanceAuth(), servesCustomers: instanceServesCustomers(settings),
+        instanceAuth: this.deps.instanceAuth(), servesCustomers: agentServesCustomers(settings, agent.name),
       }, cliSettings);
       items.push(policy
         ? { label: `Policy for ${member ?? "this request"}`, status: "warn", detail: policy }

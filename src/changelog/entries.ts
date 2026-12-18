@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-18-cli-guard-per-agent",
+    date: "2026-12-18",
+    kind: "fixed",
+    title: "Abbonamenti personali: blocco solo sull'agente che risponde ai clienti",
+    summary: "Un canale WhatsApp per i clienti non ferma più gli altri agenti dell'istanza sull'abbonamento Claude o ChatGPT.",
+    body: "Un accesso personale a Claude Code o Codex (abbonamento) non può rispondere ai clienti. Prima bastava un canale WhatsApp Business con pubblico «clienti» per bloccarlo su **tutti** gli agenti dell'istanza. Ora il blocco vale solo per l'agente che risponde su quel canale e per il lavoro che arriva da un cliente: gli altri agenti, con lavoro interno avviato da un membro, continuano a usarlo.",
+  },
+  {
     id: "2026-12-17-ssh-computers",
     date: "2026-12-17",
     kind: "new",

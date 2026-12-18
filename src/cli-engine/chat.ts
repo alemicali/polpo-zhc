@@ -12,7 +12,7 @@
  * - tokens go to the usage store (cost 0, the plan pays), the session record keeps turns and tokens.
  */
 import {
-  CLI_NAMES, HOST_COMPUTER_ID, agentCliEngine, classifyCliError, cliAccountUseProblem, cliSettingsOf, instanceServesCustomers,
+  CLI_NAMES, HOST_COMPUTER_ID, agentCliEngine, classifyCliError, cliAccountUseProblem, cliSettingsOf, agentServesCustomers,
   isRemoteComputer, resolveCliAccount, type PolpoSettings, type VaultStore,
 } from "@polpo-ai/core";
 import type { EffectiveSandbox, ResolvedSandboxVolume } from "@polpo-ai/core/sandbox";
@@ -90,7 +90,7 @@ export function cliChatRunner(agent: AgentConfig, deps: CliChatRunnerDeps) {
         ...(i.member ? { initiator: i.member } : {}),
         origin: i.origin ? "channel-customer" : i.member ? "member" : "unknown",
         instanceAuth: deps.instanceAuth(),
-        servesCustomers: instanceServesCustomers(settings as { notifications?: { channels?: Record<string, unknown> } }),
+        servesCustomers: agentServesCustomers(settings as { notifications?: { channels?: Record<string, unknown> } }, agent.name),
       }, cliSettingsOf(settings));
       if (refusal) throw new Error(refusal);
 

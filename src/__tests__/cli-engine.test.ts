@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   agentEngineProblem, agentHarness, classifyCliError, cliAccountUseProblem, parseAgentEngine, parseCliStatus, parseCliVersion,
-  parseHarnessesSettings, resolveCliAccount, instanceServesCustomers, buildRunContext, type CliAccount,
+  parseHarnessesSettings, resolveCliAccount, instanceServesCustomers, agentServesCustomers, buildRunContext, type CliAccount,
 } from "@polpo-ai/core";
 import { spawnCliEngine, type CliEngineDeps } from "../adapters/cli-engine.js";
 import { hostCliProcess, cliHostEnv } from "../cli-engine/process.js";
@@ -88,10 +88,17 @@ describe("policy guard (personal sign-ins)", () => {
     expect(cliAccountUseProblem(ada, { ...base, origin: "schedule" })).toMatch(/cannot run scheduled work/);
     expect(cliAccountUseProblem(ada, { ...base, origin: "channel-customer", initiator: "ada@example.com" })).toMatch(/cannot answer channel customers/);
   });
-  it("blocks instances that serve customers", () => {
-    expect(cliAccountUseProblem(ada, { ...base, servesCustomers: true, origin: "member", initiator: "ada@example.com" })).toMatch(/serves customers/);
+  it("blocks only the agent that answers customers", () => {
+    expect(cliAccountUseProblem(ada, { ...base, servesCustomers: true, origin: "member", initiator: "ada@example.com" })).toMatch(/answers customers/);
     expect(instanceServesCustomers({ notifications: { channels: { wa: { type: "whatsapp-business" } } } })).toBe(true);
     expect(instanceServesCustomers({ notifications: { channels: { wa: { type: "whatsapp-business", business: { audience: "operators" } } } } })).toBe(false);
+    // only the agent that answers customers is refused; other agents of the instance are not affected
+    const wa = { notifications: { channels: { wa: { type: "whatsapp-business", business: { audience: "customers" }, gateway: { agent: "leo" } }, ops: { type: "whatsapp-business", business: { audience: "operators" }, gateway: { agent: "atlas" } } } } };
+    expect(agentServesCustomers(wa, "leo")).toBe(true);
+    expect(agentServesCustomers(wa, "leo@1.2.0")).toBe(true);
+    expect(agentServesCustomers(wa, "claudio-max")).toBe(false);
+    expect(agentServesCustomers(wa, "atlas")).toBe(false);
+    expect(agentServesCustomers(wa, undefined)).toBe(false);
   });
   it("instance-owned accounts: Claude only on a personal installation, Codex only when allowed", () => {
     const inst = { ...ada, owner: "instance" };

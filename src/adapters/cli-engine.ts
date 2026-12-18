@@ -24,7 +24,7 @@
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import {
-  CLI_NAMES, DEPENDENCY_RESULTS_TOOL, HOST_COMPUTER_ID, agentCliEngine, classifyCliError, cliAccountUseProblem, cliSettingsOf, instanceServesCustomers,
+  CLI_NAMES, DEPENDENCY_RESULTS_TOOL, HOST_COMPUTER_ID, agentCliEngine, classifyCliError, cliAccountUseProblem, cliSettingsOf, agentServesCustomers,
   isRemoteComputer, resolveCliAccount, type AgentCliEngine, type CliAccount, type CliUseContext, type PolpoSettings,
 } from "@polpo-ai/core";
 import type { AgentConfig, Task, TaskResult } from "../core/types.js";
@@ -81,12 +81,12 @@ function instanceAuthEnabled(): boolean {
 }
 
 /** Where the work comes from, for the policy guard. */
-export function cliUseContext(task: Pick<Task, "requestedBy">, settings: PolpoSettings | undefined, instanceAuth: boolean): CliUseContext {
+export function cliUseContext(task: Pick<Task, "requestedBy"> & Partial<Pick<Task, "assignTo">>, settings: PolpoSettings | undefined, instanceAuth: boolean): CliUseContext {
   return {
     ...(task.requestedBy ? { initiator: task.requestedBy } : {}),
     origin: task.requestedBy ? "member" : "unknown",
     instanceAuth,
-    servesCustomers: instanceServesCustomers(settings as { notifications?: { channels?: Record<string, unknown> } }),
+    servesCustomers: agentServesCustomers(settings as { notifications?: { channels?: Record<string, unknown> } }, task.assignTo),
   };
 }
 
