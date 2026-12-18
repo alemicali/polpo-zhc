@@ -274,7 +274,7 @@ export interface CliUseContext {
   origin: CliWorkOrigin;
   /** The instance has member sign-in (several people may use it). */
   instanceAuth: boolean;
-  /** The instance serves customers (a channel or WhatsApp Business audience "customers"). */
+  /** The agent doing the work answers customers (it is the agent of a WhatsApp Business channel whose audience is "customers"). */
   servesCustomers: boolean;
 }
 
@@ -285,14 +285,15 @@ const CODEX_POLICY_NOTE =
 
 /**
  * Whether an account may run this work (null) or why not. The rule: a personal sign-in runs only
- * work its owner started; never for channel customers or on an instance that serves customers.
+ * work its owner started; never for channel customers, nor for an agent that answers customers. Other agents of the
+ * same instance (internal work started by a member) are not affected by a customer channel.
  */
 export function cliAccountUseProblem(account: CliAccount, ctx: CliUseContext, settings?: CliSettings): string | null {
   const name = CLI_NAMES[account.cli];
   const note = account.cli === "claude" ? CLI_SUBSCRIPTION_POLICY_NOTE : CODEX_POLICY_NOTE;
   const instanceCodex = account.cli === "codex" && account.owner === CLI_INSTANCE_OWNER && !!settings?.allowInstanceCodex;
   if (ctx.origin === "channel-customer") return `${name} account "${account.id}" cannot answer channel customers: it is a personal sign-in. ${note}`;
-  if (ctx.servesCustomers && !instanceCodex) return `${name} account "${account.id}" cannot run on an instance that serves customers: it is a personal sign-in. ${note}`;
+  if (ctx.servesCustomers && !instanceCodex) return `${name} account "${account.id}" cannot run an agent that answers customers: it is a personal sign-in. ${note}`;
   if (instanceCodex) return null;
   if (account.owner === CLI_INSTANCE_OWNER) {
     if (account.cli === "claude" && !ctx.instanceAuth) return null;
@@ -385,11 +386,22 @@ function firstLine(s: string): string {
   return s.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 200) ?? "";
 }
 
-/** The instance serves customers: a WhatsApp Business channel whose audience is "customers" (the default). */
+/** The instance serves customers: a WhatsApp Business channel whose audience is "customers" (the default). Informational: the CLI guard uses agentServesCustomers. */
 export function instanceServesCustomers(settings: { notifications?: { channels?: Record<string, unknown> } } | undefined): boolean {
   const channels = settings?.notifications?.channels ?? {};
   return Object.values(channels).some((c) => {
     const ch = c as { type?: unknown; business?: { audience?: unknown } } | undefined;
     return ch?.type === "whatsapp-business" && ch.business?.audience !== "operators";
+  });
+}
+
+/** The agent answers customers: it is the gateway agent of a WhatsApp Business channel whose audience is "customers" (the default). */
+export function agentServesCustomers(settings: { notifications?: { channels?: Record<string, unknown> } } | undefined, agent: string | undefined): boolean {
+  if (!agent) return false;
+  const name = agent.split("@")[0];
+  const channels = settings?.notifications?.channels ?? {};
+  return Object.values(channels).some((c) => {
+    const ch = c as { type?: unknown; business?: { audience?: unknown }; gateway?: { agent?: unknown } } | undefined;
+    return ch?.type === "whatsapp-business" && ch.business?.audience !== "operators" && typeof ch.gateway?.agent === "string" && ch.gateway.agent.split("@")[0] === name;
   });
 }

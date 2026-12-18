@@ -16,7 +16,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import {
-  CLI_NAMES, CLI_INSTANCE_OWNER, HOST_COMPUTER_ID, classifyCliError, cliAccountUseProblem, cliSettingsOf, instanceServesCustomers,
+  CLI_NAMES, CLI_INSTANCE_OWNER, HOST_COMPUTER_ID, classifyCliError, cliAccountUseProblem, cliSettingsOf,
   type AgentCliEngine, type CliAccount, type PolpoSettings,
 } from "@polpo-ai/core";
 import type { AgentConfig } from "../core/types.js";
@@ -252,7 +252,7 @@ export class CodingChatManager {
       ...(member ? { initiator: member } : {}),
       origin: member ? "member" as const : "unknown" as const,
       instanceAuth: this.deps.instanceAuth(),
-      servesCustomers: instanceServesCustomers(settings as { notifications?: { channels?: Record<string, unknown> } }),
+      servesCustomers: false,
     };
     let account: CliAccount | undefined;
     if (requested) {
