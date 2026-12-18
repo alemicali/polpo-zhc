@@ -311,11 +311,11 @@ describe("account and ToS guard", () => {
     expect(() => m.send(s.id, "hi", {})).toThrow(/only they can use it/);
   });
 
-  it("an instance that serves customers cannot use a personal sign-in", async () => {
-    const { m, worktree } = setup({ settings: { notifications: { channels: { wa: { type: "whatsapp-business" } } } } as Partial<PolpoSettings> });
+  it("a coding chat is a member's own work: a customers' channel on the instance does not block their sign-in", async () => {
+    const { m, worktree } = setup({ settings: { notifications: { channels: { wa: { type: "whatsapp-business", gateway: { agent: "leo" } } } } } as Partial<PolpoSettings> });
     const s = m.create({ kind: "claude", cwd: worktree }, ADA);
-    expect(s).toMatchObject({ status: "error", errorKind: "not-allowed" });
-    expect(s.lastError).toMatch(/serves customers/);
+    expect(s.status).not.toBe("error");
+    expect(s.errorKind).toBeUndefined();
   });
 
   it("a personal installation (no member sign-in) uses the instance's Claude account", async () => {
