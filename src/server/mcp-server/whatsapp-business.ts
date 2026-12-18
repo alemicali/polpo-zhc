@@ -220,7 +220,9 @@ export function registerWaBusinessTools(tool: Register, deps: McpDeps): void {
     title: "Send a WhatsApp Business template",
     description: "Send an approved template (a business-initiated message, also outside the 24-hour window): checked against the template (APPROVED, "
       + "body parameters), the allowed categories, the contact's opt-out and the daily caps. Costs money per message. From Polpo's chat it waits for "
-      + "an operator's approval when the channel asks for it (business.approveTemplates). Show the person the message, then call with confirm: true.",
+      + "an operator's approval when the channel asks for it (business.approveTemplates). `to` may be a number nobody wrote from yet (a new "
+      + "conversation: a template is the only way to write first); opt_in: true records that the person agreed to receive messages (needed for "
+      + "marketing) with the send — only when they really did, and it never lifts an opt-out. Show the person the message, then call with confirm: true.",
     inputSchema: {
       channel: channelParam, to: toParam, template: z.string().min(1).describe("The template's name (polpo_wabiz_templates)"),
       language: z.string().optional().describe("Its language code (it, en_US…)"), params: z.array(z.string()).max(30).optional().describe("Body parameters in order"),
@@ -228,17 +230,20 @@ export function registerWaBusinessTools(tool: Register, deps: McpDeps): void {
       components: looseObject.optional().describe("Every other component the template needs (polpo_wabiz_templates says which): { header: { type: text | image | video | document | location, "
         + "text | link | mediaId | latitude, longitude… }, body: { name: value } (named parameters), buttons: [{ index, text (a URL's suffix) | payload (quick reply) | "
         + "couponCode | flowToken }], carousel: [{ header: { type: image | video, link | mediaId }, body: [..], buttons: [..] }], otp: the one-time code (authentication) }"),
+      opt_in: z.boolean().optional().describe("Record the recipient's opt-in with this send: they agreed to receive WhatsApp messages from the business (marketing templates need it)"),
+      opt_in_source: z.string().max(200).optional().describe("Where the consent was given (a form, a call, in the shop…); default: who sends"),
       confirm: confirmParam("send it (after the person saw it and agreed)"),
     },
     outputSchema: { status: z.enum(["sent", "pending_approval"]), ids: z.array(z.string()).optional(), id: z.string().optional() },
     annotations: SEND,
     scope: "polpo:messages",
-  }, async ({ channel, to, template, language, params, reason, components, confirm }) => {
+  }, async ({ channel, to, template, language, params, reason, components, opt_in, opt_in_source, confirm }) => {
     const p = await pickChannel(deps, channel);
     if (!p.ok) return p.res;
     if (confirm !== true) return fail(`Sending template ${template} to ${to} is real and costs money: show the person, then call again with confirm: true.`);
     const r = await apiSend(deps, "POST", `/whatsapp-business/${enc(p.name)}/send-template`, {
       to, template, ...(language ? { language } : {}), params: params ?? [], ...(reason ? { reason } : {}), ...(components ? { components } : {}),
+      ...(opt_in ? { optIn: true, ...(opt_in_source ? { optInSource: opt_in_source } : {}) } : {}),
       queue: isPolpo(), by: isPolpo() ? "polpo" : (deps.principal?.actor ?? "mcp"),
     });
     if (!r.ok) return apiError(r, `Sending template ${template}`);

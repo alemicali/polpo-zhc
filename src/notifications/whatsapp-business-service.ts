@@ -1973,11 +1973,13 @@ export class WaBusinessService implements WaBusinessNotifier {
         pending: { template: "(direct send)", language: "", params: [], requestedBy: o.sentBy, requestedAt: at, ...(o.reason ? { reason: o.reason } : {}), direct: d },
         content: { direct: d }, createdAt: at, updatedAt: at,
       });
+      await this.keepContact(name, waId);
       this.emitStatus(name, id, "pending_approval", "out", waId);
       return { status: "pending_approval", id, note: `Waiting for an operator's approval (Settings → Channels → ${name}, or the API / MCP): id ${id}` };
     }
     const id = await this.graph(name).sendDirect(await this.address(name, waId), d);
     await this.saveOutbound(name, waId, [id], { type: "direct", initiated: "business", sentBy: o.sentBy, text, bodyLength: text.length, content: { direct: d } });
+    await this.keepContact(name, waId);
     return { status: "sent", ids: [id] };
   }
 
@@ -2004,8 +2006,10 @@ export class WaBusinessService implements WaBusinessNotifier {
    * "queue"` (agents, Polpo) with business.approveTemplates waits for an operator; "direct" (an
    * operator, a notification rule set up by an admin) sends now. Every rule is checked either way.
    * `params` are the body's (legacy); `components` fills header, named body, buttons, carousel, OTP.
+   * `optIn` records the person's consent with the send (once every rule passed): it never lifts an
+   * opt-out or a marketing stop. The contact is kept either way, so a new number shows in the inbox.
    */
-  async sendTemplate(name: string, to: string, template: string, params: string[], o: { language?: string; sentBy: string; approval: "queue" | "direct"; categories?: boolean; reason?: string; components?: WaBizTemplateInput }): Promise<WaBizSendResult> {
+  async sendTemplate(name: string, to: string, template: string, params: string[], o: { language?: string; sentBy: string; approval: "queue" | "direct"; categories?: boolean; reason?: string; components?: WaBizTemplateInput; optIn?: { source: string } }): Promise<WaBizSendResult> {
     this.need(name);
     const waId = await this.resolveId(name, waIdFromChat(to));
     if (!waId) throw new WaBizPolicyError("No recipient", "NOT_FOUND");
@@ -2013,6 +2017,8 @@ export class WaBusinessService implements WaBusinessNotifier {
     const input: WaBizTemplateInput = { ...(o.components ?? {}), ...(o.components?.body === undefined && (params.length || !o.components) ? { body: params } : {}) };
     const t = await this.checkTemplate(name, waId, template, o.language, input, o.sentBy, { categories: o.categories !== false });
     const store = this.o.store();
+    // checkTemplate refused an opt-out: the consent given with this send is recorded now
+    if (o.optIn) await this.setOptIn(name, waId, true, o.optIn.source);
     const preview = templatePreview(t, input);
     if (o.approval === "queue" && s.approveTemplates) {
       const id = `pending_${this.now().toString(36)}${randomBytes(4).toString("hex")}`;
@@ -2025,6 +2031,7 @@ export class WaBusinessService implements WaBusinessNotifier {
         content: { components: input },
         createdAt: at, updatedAt: at,
       });
+      await this.keepContact(name, waId);
       this.emitStatus(name, id, "pending_approval", "out", waId);
       return { status: "pending_approval", id, note: `Waiting for an operator's approval (Settings → Channels → ${name}, or the API / MCP): id ${id}` };
     }
@@ -2033,7 +2040,15 @@ export class WaBusinessService implements WaBusinessNotifier {
       type: "template", initiated: "business", sentBy: o.sentBy, template: { name: t.name, language: t.language, category: t.category },
       text: preview, bodyLength: preview.length, content: { components: input },
     });
+    await this.keepContact(name, waId);
     return { status: "sent", ids: [id] };
+  }
+
+  /** A business-initiated message to a number nobody wrote from yet: keep its contact, so the conversation shows in the inbox. */
+  private async keepContact(name: string, waId: string): Promise<void> {
+    const store = this.o.store();
+    if (await store.getContact(name, waId)) return;
+    await store.saveContact(newContact(name, waId, this.iso()));
   }
 
   /** Sends waiting for approval, oldest first. */

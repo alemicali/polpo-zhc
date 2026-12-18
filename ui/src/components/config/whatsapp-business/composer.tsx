@@ -5,12 +5,15 @@
  * location, positional or named body variables, button values, carousel cards, the one-time code)
  * checked against the synced definition — it shows which values are still needed and the filled
  * text before sending. Meta's limits are checked here too (the server checks them again).
+ * Starting a new conversation (recordOptIn given): the template mode asks the operator to confirm
+ * the recipient's consent — required for a marketing template — and records it before sending.
  */
 import { useMemo, useRef, useState } from "react";
 import { Loader2, Paperclip, Plus, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { WaBizFileInput, WaBizMediaKind, WaBizOutbound, WaBizTemplateInput, WaBusinessMessage, WaBusinessSendResult, WaBusinessTemplate } from "@polpo-ai/react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -59,9 +62,16 @@ export interface WaComposerProps {
   sendTemplate: (input: { template: string; language?: string; components?: WaBizTemplateInput; queue?: boolean; reason?: string }) => Promise<WaBusinessSendResult>;
   /** Direct Send (the channel has it on): a utility message outside the window without a template. */
   sendDirect?: (input: { text: string; button?: { text: string; url: string } }) => Promise<WaBusinessSendResult>;
+  /**
+   * A new conversation: templates ask to confirm the recipient's consent (required for marketing,
+   * optional otherwise) and, when confirmed, this records the opt-in before the send.
+   */
+  recordOptIn?: () => Promise<unknown>;
+  /** After a template went out, or was queued for approval. */
+  onTemplateSent?: (result: WaBusinessSendResult) => void;
 }
 
-export function WaComposer({ windowOpen, optedOut, blocked, templates, replyTo, onClearReply, send, sendTemplate, sendDirect }: WaComposerProps) {
+export function WaComposer({ windowOpen, optedOut, blocked, templates, replyTo, onClearReply, send, sendTemplate, sendDirect, recordOptIn, onTemplateSent }: WaComposerProps) {
   const [mode, setMode] = useState<ComposerMode>(windowOpen ? "text" : "template");
   const active = (!windowOpen && mode !== "template" && mode !== "direct") || (mode === "direct" && !sendDirect) ? "template" : mode;
   const modes = MODES.filter((m) => m.mode !== "direct" || !!sendDirect);
@@ -87,7 +97,7 @@ export function WaComposer({ windowOpen, optedOut, blocked, templates, replyTo, 
         </div>
       )}
       {active === "template"
-        ? <TemplateComposer templates={templates} optedOut={!!optedOut} sendTemplate={sendTemplate} />
+        ? <TemplateComposer templates={templates} optedOut={!!optedOut} sendTemplate={sendTemplate} {...(recordOptIn ? { recordOptIn } : {})} {...(onTemplateSent ? { onTemplateSent } : {})} />
         : active === "direct" && sendDirect ? <DirectComposer optedOut={!!optedOut} sendDirect={sendDirect} />
         : <FreeFormComposer mode={active} replyTo={replyTo?.id} send={async (m, f) => { await send(m, f); onClearReply?.(); }} />}
     </div>
@@ -125,11 +135,12 @@ function DirectComposer({ optedOut, sendDirect }: { optedOut: boolean; sendDirec
 
 function useSending() {
   const [busy, setBusy] = useState(false);
-  const run = async (fn: () => Promise<unknown>, done: string, after?: () => void) => {
+  /** `done` may depend on the result (a template queued for approval is not sent yet). */
+  const run = async <T,>(fn: () => Promise<T>, done: string | ((result: T) => string), after?: () => void) => {
     setBusy(true);
     try {
-      await fn();
-      toast.success(done);
+      const result = await fn();
+      toast.success(typeof done === "function" ? done(result) : done);
       after?.();
     } catch (e) {
       toast.error((e as Error).message);
@@ -419,14 +430,21 @@ export function TemplateValuesForm({ needs, input, onChange }: { needs: Template
   );
 }
 
-function TemplateComposer({ templates, optedOut, sendTemplate }: { templates: WaBusinessTemplate[]; optedOut: boolean; sendTemplate: WaComposerProps["sendTemplate"] }) {
+function TemplateComposer({ templates, optedOut, sendTemplate, recordOptIn, onTemplateSent }: {
+  templates: WaBusinessTemplate[]; optedOut: boolean; sendTemplate: WaComposerProps["sendTemplate"];
+  recordOptIn?: WaComposerProps["recordOptIn"]; onTemplateSent?: WaComposerProps["onTemplateSent"];
+}) {
   const { busy, run } = useSending();
   const approved = templates.filter((t) => t.status.toUpperCase() === "APPROVED");
   const [key, setKey] = useState("");
   const [input, setInput] = useState<WaBizTemplateInput>({});
+  const [consent, setConsent] = useState(false);
   const t = approved.find((x) => `${x.name}|${x.language}` === key);
   const needs = t ? templateNeeds(t) : undefined;
   const missing = needs ? templateInputProblems(needs, input) : [];
+  const marketing = t?.category.toUpperCase() === "MARKETING";
+  const problem = missing.length ? `Still needed: ${missing.join(", ")}`
+    : recordOptIn && marketing && !consent ? "A marketing template needs the recipient's consent: confirm it above" : undefined;
   if (optedOut) return <p className="text-caption text-warning">The contact opted out: no template can be sent until they opt in again.</p>;
   if (!approved.length) return <p className="text-caption text-muted-foreground">No approved templates: create one in Templates and wait for Meta's review, then sync.</p>;
   return (
@@ -455,11 +473,24 @@ function TemplateComposer({ templates, optedOut, sendTemplate }: { templates: Wa
             <p className="whitespace-pre-wrap text-small">{templatePreviewText(needs, input)}</p>
             {needs.buttons.length > 0 && <p className="mt-1 text-caption text-muted-foreground">{needs.buttons.map((b) => b.text ?? b.type.toLowerCase()).join(" · ")}</p>}
           </div>
-          <SendBar problem={missing.length ? `Still needed: ${missing.join(", ")}` : undefined} busy={busy} label="Send template"
+          {recordOptIn && (
+            <label className="flex items-start gap-2 rounded-md border border-border/60 px-3 py-2 text-caption" data-testid="wabiz-tpl-consent">
+              <Checkbox className="mt-0.5" checked={consent} onCheckedChange={(v) => setConsent(v === true)} aria-label="The recipient agreed to receive messages" data-testid="wabiz-tpl-consent-check" />
+              <span className="min-w-0">
+                The recipient agreed to receive WhatsApp messages from us (opt-in).{" "}
+                <span className="text-muted-foreground">
+                  {marketing ? "Required for a marketing template: it is recorded with the contact before sending." : "Optional for this template: if ticked, it is recorded with the contact."}
+                </span>
+              </span>
+            </label>
+          )}
+          <SendBar problem={problem} busy={busy} label="Send template"
             onSend={() => void run(async () => {
+              if (recordOptIn && consent) await recordOptIn();
               const r = await sendTemplate({ template: t.name, language: t.language, components: cleanTemplateInput(input) });
-              if (r.status === "pending_approval") toast.info?.("Queued for approval");
-            }, "Template sent", () => setInput({}))} />
+              onTemplateSent?.(r);
+              return r;
+            }, (r) => (r.status === "pending_approval" ? "Queued: it goes out when an operator approves it (Approvals)" : "Template sent"), () => setInput({}))} />
         </>
       )}
     </div>

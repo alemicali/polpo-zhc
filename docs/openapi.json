@@ -72576,7 +72576,7 @@
           "WhatsApp Business"
         ],
         "summary": "Send an approved template (business-initiated)",
-        "description": "Checked: the contact did not opt out, the template is APPROVED with these body parameters, its category is allowed, the daily caps. queue: true (agents, Polpo) waits for an operator's approval when business.approveTemplates is on; otherwise it is sent now.",
+        "description": "Checked: the contact did not opt out, the template is APPROVED with these body parameters, its category is allowed, the daily caps. queue: true (agents, Polpo) waits for an operator's approval when business.approveTemplates is on; otherwise it is sent now. `to` may be any number (international format, e.g. +39 333 123 4567): a new one becomes a contact. optIn: true records the person's consent (opt-in, needed for marketing) with the send, once every rule passed — it never lifts an opt-out (PUT …/opt-in does).",
         "parameters": [
           {
             "schema": {
@@ -72627,6 +72627,15 @@
                   },
                   "components": {
                     "$ref": "#/components/schemas/WaBizTemplateInput"
+                  },
+                  "optIn": {
+                    "type": "boolean",
+                    "description": "Record the recipient's opt-in with this send (they agreed to receive messages)"
+                  },
+                  "optInSource": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Where the consent was given (a form, a call…); default: who sends"
                   }
                 },
                 "required": [

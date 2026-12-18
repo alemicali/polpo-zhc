@@ -33,6 +33,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-18-whatsapp-new-conversation",
+    date: "2026-12-18",
+    kind: "new",
+    title: "WhatsApp: scrivi per primo a un numero nuovo",
+    summary: "Nella pagina WhatsApp il pulsante «New» apre una conversazione con un numero che non ti ha ancora scritto, con un modello approvato.",
+    body: [
+      "Nelle conversazioni della pagina WhatsApp c'è il pulsante **New**: scrivi il numero con il prefisso internazionale (+39 333 123 4567) e inizi tu la conversazione.",
+      "",
+      "- Se il numero è già un contatto, si apre la sua conversazione (anche se ha chiesto di non ricevere messaggi o è bloccato: lì non si può scrivere).",
+      "- A un numero nuovo si può mandare solo un **modello approvato**: scegli il modello, compili i valori e vedi l'anteprima, come nelle altre conversazioni.",
+      "- Per un modello di **marketing** devi confermare che la persona ha dato il consenso: il consenso viene registrato sul contatto prima dell'invio. Per gli altri modelli puoi registrarlo se ce l'hai.",
+      "- Dopo l'invio (o se resta in attesa di approvazione) la conversazione compare nell'elenco e si apre.",
+      "- Lo stesso da API, MCP e chat di Polpo: l'invio di un modello accetta anche il consenso della persona.",
+    ].join("\n"),
+    cta: { label: "Apri WhatsApp", to: "/whatsapp" },
+  },
+  {
     id: "2026-12-18-harness-host-tools-dropped",
     date: "2026-12-18",
     kind: "fixed",

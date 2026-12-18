@@ -20,7 +20,7 @@
  *   PUT    /:name/contacts/:waId/opt-in    { optIn: boolean, source? }
  *   DELETE /:name/contacts/:waId           erase the contact and its messages
  *   POST   /:name/send                     { to, text } free-form, inside the 24-hour window only
- *   POST   /:name/send-template            { to, template, language?, params[], queue? } business-initiated
+ *   POST   /:name/send-template            { to, template, language?, params[], queue?, optIn?, optInSource? } business-initiated
  *   GET    /:name/templates                ?refresh=true syncs from Meta
  *   POST   /:name/templates/sync
  *   GET    /:name/pending                  sends waiting for approval
@@ -405,23 +405,29 @@ export function waBusinessAdminRoutes(deps: WaBusinessRouteDeps): OpenAPIHono {
   app.openapi(createRoute({
     method: "post", path: "/{name}/send-template", tags, summary: "Send an approved template (business-initiated)",
     description: "Checked: the contact did not opt out, the template is APPROVED with these body parameters, its category is allowed, the daily caps. "
-      + "queue: true (agents, Polpo) waits for an operator's approval when business.approveTemplates is on; otherwise it is sent now.",
+      + "queue: true (agents, Polpo) waits for an operator's approval when business.approveTemplates is on; otherwise it is sent now. "
+      + "`to` may be any number (international format, e.g. +39 333 123 4567): a new one becomes a contact. optIn: true records the person's "
+      + "consent (opt-in, needed for marketing) with the send, once every rule passed — it never lifts an opt-out (PUT …/opt-in does).",
     request: {
       params: z.object({ name: nameParam }),
       body: { content: { "application/json": { schema: z.object({
         to: z.string().min(1), template: z.string().min(1), language: z.string().optional(), params: z.array(z.string()).max(30).optional(),
         queue: z.boolean().optional(), by: z.string().max(80).optional(), reason: z.string().max(500).optional(),
         components: WaBizTemplateInputSchema.optional(),
+        optIn: z.boolean().optional().openapi({ description: "Record the recipient's opt-in with this send (they agreed to receive messages)" }),
+        optInSource: z.string().max(200).optional().openapi({ description: "Where the consent was given (a form, a call…); default: who sends" }),
       }) } } },
     },
     responses: { 200: json(anyData, "sent (ids) or pending_approval (id)"), ...errors },
   }), async (c) => run(c, async (s) => {
     const { name } = c.req.valid("param");
     const b = c.req.valid("json");
+    const sentBy = b.by ?? (b.queue ? "polpo" : "operator");
     return s.sendTemplate(name, b.to, b.template, b.params ?? [], {
-      ...(b.language ? { language: b.language } : {}), sentBy: b.by ?? (b.queue ? "polpo" : "operator"),
+      ...(b.language ? { language: b.language } : {}), sentBy,
       approval: b.queue ? "queue" : "direct", ...(b.reason ? { reason: b.reason } : {}),
       ...(b.components ? { components: b.components as WaBizTemplateInput } : {}),
+      ...(b.optIn ? { optIn: { source: b.optInSource?.trim() || sentBy } } : {}),
     });
   }));
 

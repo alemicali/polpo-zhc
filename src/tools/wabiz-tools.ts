@@ -152,6 +152,8 @@ export const WabizSendTemplateSchema = Type.Object({
   }), { description: "Carousel templates: each card in order" })),
   otp: Type.Optional(Type.String({ description: "Authentication templates: the one-time code" })),
   reason: Type.Optional(Type.String({ description: "Why it is sent: shown to the operator who approves it" })),
+  opt_in: Type.Optional(Type.Boolean({ description: "Record the recipient's opt-in with this send: only when they really agreed to receive WhatsApp messages from the business (marketing templates need it). Never lifts an opt-out." })),
+  opt_in_source: Type.Optional(Type.String({ description: "Where the consent was given (a form, a call, in the shop…); default: you" })),
 });
 export const WabizTemplatesSchema = Type.Object({ channel: channelParam, refresh: Type.Optional(Type.Boolean({ description: "Sync from Meta first" })) });
 export const WabizConversationSchema = Type.Object({ channel: channelParam, to: toParam, limit: Type.Optional(Type.Number({ minimum: 1, maximum: 100 })) });
@@ -372,7 +374,8 @@ export function createWabizTools(ctx: WabizToolContext, allowedTools?: string[])
         + "needs: body parameters (positional or named), a header (text, image, video, document or location), buttons (a URL's suffix, a quick "
         + "reply's payload, a coupon code, a flow token), carousel cards, an authentication code. wabiz_templates says what each needs. Checked: "
         + "approved, an allowed category, every parameter, the contact did not opt out, the daily caps. With the channel's approval on (default) "
-        + "it waits for an operator's approval: say so to whoever asked. Costs money per message (Meta's pricing).",
+        + "it waits for an operator's approval: say so to whoever asked. Costs money per message (Meta's pricing). `to` may be a number that "
+        + "never wrote (a new conversation starts with a template); opt_in records their consent with the send.",
       parameters: WabizSendTemplateSchema,
       execute: (_id, p) => run(async (s) => {
         const ch = resolveChannel(s, p.channel, ctx);
@@ -380,7 +383,7 @@ export function createWabizTools(ctx: WabizToolContext, allowedTools?: string[])
         const components = templateInput(p);
         const r = await s.sendTemplate(ch, to, p.template, p.params ?? [], {
           ...(p.language ? { language: p.language } : {}), sentBy: ctx.sender, approval: "queue", ...(p.reason ? { reason: p.reason } : {}),
-          ...(components ? { components } : {}),
+          ...(components ? { components } : {}), ...(p.opt_in ? { optIn: { source: p.opt_in_source?.trim() || ctx.sender } } : {}),
         });
         return r.status === "sent"
           ? text(`Template ${p.template} sent (${r.ids.join(", ")}).`, { ...r })

@@ -26,7 +26,7 @@ windows, people waiting for a reply, templates to approve and templates sent tod
 
 | Tab | What it holds |
 |---|---|
-| Conversations | Everyone who wrote, latest activity first, with their last message (who sent it, when), filters (waiting for a reply, open or closed window, opt-out / blocked / answered by another app) and search. A chat opens with its composer (free text inside the 24-hour window, templates or Direct Send outside it) and the person's details and actions (opt-in / opt-out, block, pass to people, erase). |
+| Conversations | Everyone who wrote, latest activity first, with their last message (who sent it, when), filters (waiting for a reply, open or closed window, opt-out / blocked / answered by another app) and search. A chat opens with its composer (free text inside the 24-hour window, templates or Direct Send outside it) and the person's details and actions (opt-in / opt-out, block, pass to people, erase). **New** starts a conversation with a number that is not here yet (see below). |
 | Approvals | Templates and Direct Sends queued by agents and Polpo, to approve or reject. |
 | Templates | Create, edit, delete, status and quality. |
 | Profile & number | Business profile and photo, username, the WhatsApp Business app on the same number, the shop, the phone number's quality, tier and registration. |
@@ -34,10 +34,24 @@ windows, people waiting for a reply, templates to approve and templates sent tod
 | Groups, Calls, Analytics | As in Meta's API. |
 | Connection | Secrets, the callback URL and Funnel command, webhook deliveries, account updates, blocked people. |
 
-Several numbers: a selector in the header. Deep links: `?channel=<name>&tab=<tab>&chat=<waId>`.
+Several numbers: a selector in the header. Deep links: `?channel=<name>&tab=<tab>&chat=<waId>`
+(a number that is not in the inbox opens a new conversation with it).
 The channel's settings (who answers, limits, policies) stay in **Settings → Channels**, whose sheet
 links to the page. The contacts list (`GET /:name/contacts`) gives each contact's `lastMessage`
 (`direction`, `type`, `preview`, `mediaKind`, `status`, `sentBy`, `at`).
+
+**New conversation.** The operator types a number in international format (`+39 333 123 4567`,
+`0039…`): it is normalised to Meta's wa_id (digits, country code first, 7–15 digits) and refused
+without a country code. A number already in the inbox — or known to the server: opted out,
+blocked, older than the list — opens its conversation (where an opted-out or blocked contact cannot
+be written to). A new number has no 24-hour window, so only an approved template can go: the
+composer's template mode (values, filled preview) with a consent checkbox — required for a
+**marketing** template, optional for utility and authentication — that records the opt-in
+(`PUT /:name/contacts/:waId/opt-in`, source `operator (new conversation)`) before
+`POST /:name/send-template`. After the send (or the queue for approval: the transcript shows
+"Waiting for approval") the conversation opens. Meta's refusals show as a toast, and later
+failures (e.g. 131049) on the message in the transcript. A template or Direct Send to a number
+nobody wrote from keeps its contact, so it shows in the inbox.
 
 ## Configuration
 
@@ -210,7 +224,9 @@ The channel shows the exact command. Nothing else of the instance is exposed by 
   (India) are kept in the conversation, announced and handed to the agent.
 - **Opt-out.** A message that is only `STOP`, `STOP ALL`, `UNSUBSCRIBE`, `ANNULLA`, `DISISCRIVIMI`,
   `CANCELLAMI`, `BASTA`… records the opt-out and blocks business-initiated messages; `START`
-  undoes it. Operators can record opt-in / opt-out (REST, dashboard, MCP).
+  undoes it. Operators can record opt-in / opt-out (REST, dashboard, MCP), or record the opt-in
+  with a template send (`send-template` `optIn` / `optInSource`; MCP and agent tool `opt_in` /
+  `opt_in_source`): it is recorded once every rule passed and never lifts an opt-out.
 - **Notifications** (rules, conversation pipes) go to the pipe's chat or to the operators: inside
   the window as text, outside it with `notificationTemplate` or not at all.
 
@@ -466,7 +482,8 @@ the event log.
 - REST (authenticated): `/api/v1/whatsapp-business` — status, `PUT /:name/secrets`,
   `POST /:name/verify-token`, events, account events, contacts and conversations, opt-in, erase a
   contact, `send` (text), `messages` (any type, with an optional base64 file up to 20 MB), `react`,
-  `read`, `media/:messageId` (a message's file), `send-template` (with `components`), templates
+  `read`, `media/:messageId` (a message's file), `send-template` (with `components`; `to` any number,
+  `optIn` / `optInSource` record the consent with the send), templates
   (list, sync, create, edit, delete), the approval queue (`pending`, approve, reject), `profile`,
   `automation` (ice breakers, commands, welcome), `qr-codes` (list, create, update, delete),
   `username` (get, suggestions, set, delete), `flows` (list, create, get, update, `json`, publish,
