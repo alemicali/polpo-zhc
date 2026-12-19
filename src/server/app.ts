@@ -582,6 +582,9 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
           ...e, ...(req.preview?.tool ? { tool: req.preview.tool } : {}), ...(req.note ? { note: req.note } : {}),
           ...(req.kind === "intent" && req.preview?.title ? { goal: req.preview.title.replace(/^.*? proposes: /, "") } : {}),
         });
+        // a WhatsApp / Telegram / Slack conversation goes on in its chat: the reply is sent there
+        const { continueChannelSession } = await import("../notifications/channel-gateway.js");
+        if (await continueChannelSession(orchestrator.getPolpoDir(), sessionId, content)) return;
         await turnScheduler.continueWith(sessionId, { id: `approval-${req.id}`, content }, "approval");
       })().catch((err) => console.warn(`[autonomy] could not continue the chat after approval ${e.requestId}: ${err instanceof Error ? err.message : String(err)}`));
     });

@@ -23,7 +23,8 @@ export interface ResolvedChatApproval {
 /** The chat to continue, or undefined (not a chat's action, or a channel/endpoint conversation). */
 export function chatToContinue(e: ResolvedChatApproval): string | undefined {
   if ((e.kind !== "action" && e.kind !== "intent") || !e.origin?.sessionId) return undefined;
-  if (e.origin.context && e.origin.context !== "chat") return undefined;
+  // web and app chats, and channel conversations (WhatsApp, Telegram, Slack): the chat goes on there
+  if (e.origin.context && e.origin.context !== "chat" && e.origin.context !== "channel_peer") return undefined;
   return e.origin.sessionId;
 }
 

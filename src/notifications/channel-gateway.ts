@@ -36,6 +36,7 @@ import { nanoid } from "nanoid";
 import { createHash } from "node:crypto";
 import { EMPTY_REPLY_NUDGE, STEP_LIMIT_NUDGE, sessionLeases } from "@polpo-ai/server";
 import type { Orchestrator } from "../core/orchestrator.js";
+import { ChannelSessionOrigins } from "./channel-session-origins.js";
 import type { PeerStore } from "../core/peer-store.js";
 import type { SessionStore } from "../core/session-store.js";
 import type { ApprovalCallbackResolver, InboundAttachment } from "./channels/telegram.js";
@@ -355,6 +356,25 @@ const COMMANDS: Record<string, string> = {
 
 // ── Channel Gateway ─────────────────────────────────────────────────────
 
+/** The live gateways, by instance and channel: an answered approval goes on in the chat it came from. */
+const liveGateways = new Map<string, ChannelGateway>();
+
+/**
+ * An approval answered for a channel conversation (WhatsApp, Telegram, Slack…): the agent goes on
+ * in that chat and its reply is sent there. False when the session is not a channel conversation
+ * this instance knows (the caller continues it as a web chat).
+ */
+export async function continueChannelSession(polpoDir: string, sessionId: string, content: string): Promise<boolean> {
+  for (const [id, gateway] of liveGateways) {
+    if (!id.startsWith(`${polpoDir}\u0000`)) continue;
+    if (await gateway.continueSession(sessionId, content)) return true;
+  }
+  return false;
+}
+
+/** What is kept of a conversation's inbound message to answer in its chat later (no text, no files). */
+type SessionMessage = Omit<InboundMessage, "text" | "attachments" | "voice">;
+
 export class ChannelGateway {
   private orchestrator: Orchestrator;
   private peerStore: PeerStore;
@@ -383,6 +403,9 @@ export class ChannelGateway {
   private customerMode: boolean;
   private isOperator?: (externalId: string) => boolean;
 
+  /** Where this gateway's conversations live (see continueChannelSession). */
+  private sessionOrigins?: ChannelSessionOrigins<SessionMessage>;
+
   constructor(opts: ChannelGatewayOptions) {
     this.orchestrator = opts.orchestrator;
     this.peerStore = opts.peerStore;
@@ -392,6 +415,12 @@ export class ChannelGateway {
     this.approvalResolver = opts.approvalResolver;
     this.onTyping = opts.onTyping;
     this.key = opts.key ?? "default";
+    const polpoDir = (opts.orchestrator as { getPolpoDir?: () => string } | undefined)?.getPolpoDir?.();
+    if (typeof polpoDir === "string" && polpoDir) {
+      const gatewayId = `${opts.channelConfig.type}-${this.key}`;
+      this.sessionOrigins = new ChannelSessionOrigins<SessionMessage>(ChannelSessionOrigins.fileFor(polpoDir, gatewayId));
+      liveGateways.set(`${polpoDir}\u0000${gatewayId}`, this);
+    }
     this.roomStore = opts.roomStore;
     this.customerMode = !!opts.customerMode;
     this.isOperator = opts.isOperator;
@@ -1596,6 +1625,9 @@ export class ChannelGateway {
         ? `${msg.group.title ?? "Group"} (${msg.channel} group)`
         : msg.text || attachments.map(a => a.filename).join(", ");
       const sessionId = await this.resolveSessionId(conversation, agent, title, msg.group ? conversation : undefined);
+      // the chat this conversation answers in (an approval answered later goes on there)
+      const { text: _text, attachments: _files, voice: _voice, ...where } = msg;
+      this.sessionOrigins?.remember(sessionId, where, agent);
       // Agents, and any turn with media, go through the host pipeline (vision + attachment storage).
       if (agent || attachments.length > 0) return await this.handleRunnerChat(msg, agent, sessionId);
 
@@ -1979,6 +2011,24 @@ export class ChannelGateway {
    * Turn through the host's chat pipeline (agent-direct, or orchestrator when
    * agent is undefined). The pipeline persists both messages and attachments.
    */
+  /**
+   * An answered approval (or anything the server says to this conversation): the agent goes on with
+   * `content` as the next message and its reply is sent to the chat. False when this gateway does not
+   * know the session, or cannot run or send a turn by itself.
+   */
+  async continueSession(sessionId: string, content: string): Promise<boolean> {
+    const origin = this.sessionOrigins?.get(sessionId);
+    if (!origin || !this.getChatRunner() || (!this.onLateReply && !this.onPartialResponse)) return false;
+    const msg: InboundMessage = { ...origin.msg, text: content };
+    const reply = await this.handleRunnerChat(msg, origin.agent, sessionId);
+    const out: GatewayReply = typeof reply === "string" ? { text: reply } : reply;
+    if (!out.text.trim() && !out.files?.length) return true;
+    const target = this.sendTarget(msg);
+    if (this.onLateReply) await this.onLateReply(msg.chatId, out, target);
+    else await this.onPartialResponse!(msg.chatId, [out.text, ...(out.files ?? []).map(f => `[${f.filename}]`)].filter(Boolean).join("\n"), target);
+    return true;
+  }
+
   private async handleRunnerChat(msg: InboundMessage, agent: string | undefined, sessionId: string): Promise<string | GatewayReply> {
     const who = agent ?? this.polpoName();
     const runner = this.getChatRunner();

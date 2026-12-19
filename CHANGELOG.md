@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Approvals answered for a channel conversation go on there (2026-12-19): when the person answers an approval an agent asked for in a WhatsApp, WhatsApp Business, Telegram or Slack conversation, the agent continues in that chat by itself and its reply is sent there, as web chats already did. Each gateway remembers the chat of its recent conversations (`.polpo/channel-sessions/`), so it works after a restart too.
 - Secure credential form in chats (2026-12-19): an agent calls `request_vault_entry` (type, service, label, reason; field names for `custom`) and the chat shows a card whose **Fill in** opens the Credentials form. The entry is saved by the form (`POST /vault/entries`); the agent hears only its name, type and a masked summary (a card: brand and last 4). Agent chats save into their own vault, Polpo's chat names the agent; payment cards included. Completions `finish_reason: "vault_request"` (SDK `VaultRequestPayload`, `stream.vaultRequest`); MCP `pending.kind: "vault_request"` with `done` / `cancel`; channels reply that the form is in the Polpo chat.
 
 ### Fixed
