@@ -475,6 +475,8 @@ describe("chat sessions", () => {
     const f = fakeInstance();
     expect((await call(deps(f), "polpo_chat_sessions_list", { agent: "coach" })).structuredContent.items).toEqual([expect.objectContaining({ id: "s1", agent: "coach", message_count: 3 })]);
     expect((await call(deps(f), "polpo_chat_sessions_list", { agent: "polpo" })).structuredContent.items.map((s: { id: string }) => s.id)).toEqual(["s2"]);
+    expect((await call(deps(f), "polpo_chat_sessions_list", { channel: "telegram" })).structuredContent.items).toEqual([]);
+    expect((await call(deps(f), "polpo_chat_sessions_list", { channel: "web" })).structuredContent.total).toBe((await call(deps(f), "polpo_chat_sessions_list", {})).structuredContent.total);
     const page1 = await call(deps(f), "polpo_chat_messages", { id: "s2", limit: 10 });
     expect(page1.structuredContent.items.map((m: { id: string }) => m.id)).toEqual(Array.from({ length: 10 }, (_, i) => `cm${i + 16}`));
     const page3 = await call(deps(f), "polpo_chat_messages", { id: "s2", limit: 10, cursor: (await call(deps(f), "polpo_chat_messages", { id: "s2", limit: 10, cursor: page1.structuredContent.next_cursor })).structuredContent.next_cursor });

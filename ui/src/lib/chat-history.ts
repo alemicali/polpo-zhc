@@ -23,6 +23,8 @@ export interface HistorySession {
   forkMessageId?: string;
   /** "check-runs:<chat id>": where that chat's scheduled checks work (shown under it, not as a chat). */
   scope?: string;
+  /** The channel a channel conversation comes from (telegram, whatsapp...); none for chats in Polpo. */
+  channel?: string;
 }
 
 /** Same prefix as the server's CHECK_RUNS_SCOPE_PREFIX (@polpo-ai/core session-store). */
@@ -179,4 +181,95 @@ export function matchesQuery(text: string, query: string): boolean {
   if (words.length === 0) return true;
   const hay = normalizeQuery(text);
   return words.every((w) => hay.includes(w));
+}
+
+// ── the view: filters, sorting and the other groupings ──
+
+/** The channel key of a chat: its channel, or "web" for a chat in Polpo (web and app). */
+export const WEB_CHANNEL = "web";
+export function channelKeyOf(session: Pick<HistorySession, "channel">): string {
+  return session.channel || WEB_CHANNEL;
+}
+
+const CHANNEL_LABELS: Record<string, string> = {
+  web: "Polpo (web and app)",
+  telegram: "Telegram",
+  whatsapp: "WhatsApp",
+  "whatsapp-business": "WhatsApp Business",
+  slack: "Slack",
+  discord: "Discord",
+  email: "Email",
+  voice: "Voice",
+  sms: "SMS",
+  webhook: "Webhook",
+};
+
+export function channelLabel(key: string): string {
+  return CHANNEL_LABELS[key] ?? key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+/** A channel group's conversation (its scope names the group); check runs are not chats. */
+export function isChannelGroup(session: Pick<HistorySession, "scope">): boolean {
+  return !!session.scope && !session.scope.startsWith(CHECK_RUNS_PREFIX);
+}
+
+export interface HistoryFilters {
+  channels: readonly string[];
+  agents: readonly string[];
+  status: "all" | "running";
+  kind: "all" | "direct" | "groups";
+}
+
+/** The chats the filters keep (an empty list of channels or agents keeps them all). */
+export function applyFilters<T extends Pick<HistorySession, "id" | "agent" | "channel" | "scope">>(
+  items: readonly T[],
+  filters: HistoryFilters,
+  running: ReadonlySet<string>,
+): T[] {
+  const channels = new Set(filters.channels);
+  const agents = new Set(filters.agents);
+  return items.filter((s) =>
+    (channels.size === 0 || channels.has(channelKeyOf(s)))
+    && (agents.size === 0 || agents.has(agentKeyOf(s)))
+    && (filters.status === "all" || running.has(s.id))
+    && (filters.kind === "all" || (filters.kind === "groups") === isChannelGroup(s)));
+}
+
+/** Most recent first, or by title (A→Z, untitled last; the most recent first among equals). */
+export function sortSessions<T extends Pick<HistorySession, "updatedAt" | "title">>(items: readonly T[], sort: "recent" | "name"): T[] {
+  const recent = sortByRecent(items);
+  if (sort === "recent") return recent;
+  const title = (s: T) => normalizeQuery(s.title ?? "");
+  return recent
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const ta = title(a.item);
+      const tb = title(b.item);
+      if (!ta !== !tb) return ta ? -1 : 1;
+      return ta.localeCompare(tb) || a.index - b.index;
+    })
+    .map((e) => e.item);
+}
+
+/** Sections by a key, in the order the (already sorted) chats first show each key, unless `order` ranks them. */
+function sectionsBy<T>(items: readonly T[], keyOf: (item: T) => string, labelOf: (key: string) => string, order?: (a: string, b: string) => number): HistorySection<T>[] {
+  const byKey = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    byKey.set(key, [...(byKey.get(key) ?? []), item]);
+  }
+  const keys = [...byKey.keys()];
+  if (order) keys.sort(order);
+  return keys.map((key) => ({ key, label: labelOf(key), items: byKey.get(key)! }));
+}
+
+/** "By channel": Polpo's own chats first, then each channel by its most recent chat. */
+export function groupByChannel<T extends Pick<HistorySession, "updatedAt" | "channel">>(items: readonly T[]): HistorySection<T>[] {
+  return sectionsBy(items, channelKeyOf, channelLabel, (a, b) => (a === WEB_CHANNEL ? -1 : b === WEB_CHANNEL ? 1 : 0));
+}
+
+/** "By status": the chats an agent is working in now, then the others. */
+export function groupByStatus<T extends Pick<HistorySession, "id">>(items: readonly T[], running: ReadonlySet<string>): HistorySection<T>[] {
+  return sectionsBy(items, (s) => (running.has(s.id) ? "running" : "idle"), (k) => (k === "running" ? "Working now" : "Idle"),
+    (a, b) => (a === "running" ? -1 : b === "running" ? 1 : 0));
 }

@@ -10,6 +10,13 @@ import type { TurnScheduler } from "../turn-scheduler.js";
 import { carryContextCheckpoint, type ContextCheckpointStore } from "../context-checkpoint.js";
 import type { ThreadRef } from "@polpo-ai/core/thread-state";
 
+/** A channel group's scope ("telegram:group:…", "slack:…"): its channel. Check runs and endpoints have none. */
+export function channelOfScope(scope: unknown): string | undefined {
+  if (typeof scope !== "string" || !scope.includes(":")) return undefined;
+  const head = scope.slice(0, scope.indexOf(":"));
+  return /^(telegram|whatsapp|whatsapp-business|slack|discord|email|voice|webhook|sms)$/.test(head) ? head : undefined;
+}
+
 /* ── Route definitions ─────────────────────────────────────────────── */
 
 const listSessionsRoute = createRoute({
@@ -23,7 +30,7 @@ const listSessionsRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), data: z.any() }) } },
-      description: "`{ sessions }`. With `limit`/`cursor`: `{ sessions, nextCursor, hasMore }`, most recently updated first (id breaks ties).",
+      description: "`{ sessions }`. With `limit`/`cursor`: `{ sessions, nextCursor, hasMore }`, most recently updated first (id breaks ties). A channel conversation has `channel` (telegram, whatsapp, whatsapp-business, slack...); web chats have none.",
     },
     400: {
       content: { "application/json": { schema: z.object({ ok: z.boolean(), error: z.string(), code: z.string() }) } },
@@ -162,6 +169,11 @@ export interface ChatRouteDeps {
     copy(from: ThreadRef, to: ThreadRef, opts?: { untilTs?: string }): Promise<number>;
     remove(thread: ThreadRef): Promise<void>;
   };
+  /**
+   * The channel each channel conversation comes from, by session id ("telegram", "whatsapp",
+   * "whatsapp-business", "slack"...): the list adds it as `channel` (web chats have none).
+   */
+  sessionChannels?: () => Promise<Map<string, string>>;
   /** Remove the media log entries (and images) a chat made; how many. */
   removeSessionMedia?: (sessionId: string) => Promise<number>;
 }
@@ -176,12 +188,18 @@ export function chatRoutes(getDeps: () => ChatRouteDeps): OpenAPIHono {
 
   // GET /chat/sessions — list chat sessions
   app.openapi(listSessionsRoute, async (c) => {
-    const { sessionStore } = getDeps();
+    const { sessionStore, sessionChannels } = getDeps();
     if (!sessionStore) {
       return c.json({ ok: true, data: { sessions: [] } });
     }
     // users' conversations with agent endpoints are theirs: never in the instance's chat list
-    const sessions = (await sessionStore.listSessions()).filter((s: any) => !isEndpointScope(s.scope));
+    const listed = (await sessionStore.listSessions()).filter((s: any) => !isEndpointScope(s.scope));
+    // where each conversation comes from (a channel), for the list's filters and groups
+    const channels = await sessionChannels?.().catch(() => undefined);
+    const sessions = listed.map((s: any) => {
+      const channel = channels?.get(s.id) ?? channelOfScope(s.scope);
+      return channel ? { ...s, channel } : s;
+    });
     const query = c.req.valid("query");
     let data: Record<string, unknown> = { sessions };
     if (wantsPage(query)) {
