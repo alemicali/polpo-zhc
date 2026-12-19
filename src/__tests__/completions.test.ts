@@ -1128,3 +1128,13 @@ describe("live verification fixes", () => {
     expect(cached).toEqual({ prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 });
   });
 });
+
+describe("vaultRequestOf: the secure credential form a chat asks for", () => {
+  test("an agent's chat always saves to its own vault; only names travel, fields capped", async () => {
+    const { vaultRequestOf } = await import("@polpo-ai/server");
+    expect(vaultRequestOf({ agent: "other", service: " amazon ", type: "login", reason: "To order", label: "" }, "atlas"))
+      .toEqual({ agent: "atlas", service: "amazon", type: "login", reason: "To order" });
+    expect(vaultRequestOf({ agent: "atlas", service: "x", fields: ["a", 2, " ", ...Array.from({ length: 20 }, (_, i) => `f${i}`)] }, undefined))
+      .toMatchObject({ agent: "atlas", type: "custom", fields: ["a", ...Array.from({ length: 11 }, (_, i) => `f${i}`)] });
+  });
+});

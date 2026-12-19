@@ -33,6 +33,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-19-vault-request-form",
+    date: "2026-12-19",
+    kind: "new",
+    title: "Gli agenti ti chiedono carte e password con un modulo sicuro",
+    summary: "Quando a un agente serve una carta, un login o una chiave, in chat compare un modulo: lo compili tu, i dati vanno nel vault e l'agente non li vede mai.",
+    body: "Se a un agente serve una credenziale che non ha (una carta di pagamento, un login, una chiave API, un indirizzo), in chat compare un riquadro con il motivo e il pulsante **Fill in**: si apre lo stesso modulo di Agente → Credenziali.\n\n"
+      + "Quello che scrivi va direttamente nel vault cifrato dell'agente. L'agente non lo vede mai: sa solo che la voce è stata salvata, per una carta il circuito e le ultime 4 cifre. Niente più password o numeri di carta scritti in chat.\n\n"
+      + "Dal connettore MCP e dai canali (WhatsApp, Telegram) il modulo non si può compilare: l'agente ti indica di aprirlo nella chat di Polpo, sul web o nell'app.",
+    highlight: true,
+  },
+  {
     id: "2026-12-19-remote-outcome-files",
     date: "2026-12-19",
     kind: "fixed",

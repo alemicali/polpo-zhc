@@ -33,6 +33,8 @@ import type {
   AskUserQuestion,
   MissionPreviewData,
   VaultPreviewData,
+  VaultRequestData,
+  VaultRequestOutcome,
   WhatsAppPreviewData,
   EmailPreviewData,
   OpenFileData,
@@ -117,6 +119,8 @@ export interface ChatStateValue {
   pendingQuestions: AskUserQuestion[] | null;
   pendingMission: MissionPreviewData | null;
   pendingVault: VaultPreviewData | null;
+  /** A secure credential form an agent asked for (request_vault_entry). */
+  pendingVaultRequest: VaultRequestData | null;
   pendingWhatsApp: WhatsAppPreviewData | null;
   pendingEmail: EmailPreviewData | null;
   pendingOpenFile: OpenFileData | null;
@@ -135,6 +139,8 @@ export interface ChatActionsValue {
   answerQuestions: (answers: AskUserAnswer[]) => Promise<void>;
   respondToMission: (action: MissionPreviewAction, feedback?: string) => Promise<{ missionId?: string; error?: string }>;
   respondToVault: (action: VaultPreviewAction, editedCredentials?: Record<string, string>) => Promise<void>;
+  /** The form saved the entry (or was closed): tells the agent only the entry's name and a masked summary. */
+  respondToVaultRequest: (outcome: VaultRequestOutcome) => Promise<void>;
   respondToWhatsApp: (action: SendPreviewAction, feedback?: string) => Promise<{ id?: string; error?: string }>;
   respondToEmail: (action: SendPreviewAction, feedback?: string) => Promise<{ id?: string; error?: string }>;
   consumeOpenFile: () => void;
@@ -203,13 +209,13 @@ export function useChatActions(): ChatActionsValue {
  */
 export function useChatInputDisabled(options?: { includeLoading?: boolean }): boolean {
   const {
-    isLoading, pendingQuestions, pendingMission, pendingVault,
+    isLoading, pendingQuestions, pendingMission, pendingVault, pendingVaultRequest,
     pendingWhatsApp, pendingEmail,
     pendingOpenFile, pendingNavigateTo, pendingOpenTab, pendingSetDesign,
   } = useChatState();
   const includeLoading = options?.includeLoading ?? true;
   return (
-    (includeLoading && isLoading) || !!pendingQuestions || !!pendingMission || !!pendingVault
+    (includeLoading && isLoading) || !!pendingQuestions || !!pendingMission || !!pendingVault || !!pendingVaultRequest
     || !!pendingWhatsApp || !!pendingEmail
     || !!pendingOpenFile || !!pendingNavigateTo || !!pendingOpenTab || !!pendingSetDesign
   );

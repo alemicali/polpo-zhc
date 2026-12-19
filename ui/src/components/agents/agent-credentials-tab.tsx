@@ -56,6 +56,8 @@ import {
   buildCardCredentials,
   defaultAddressForm,
   defaultCardForm,
+  formBrand,
+  maskedCardLabel,
   validateAddressForm,
   validateCardForm,
   type AddressErrors,
@@ -916,7 +918,7 @@ function ShareWithSelector({
 // ── Main wizard dialog ──
 
 /** The entry being edited, as the listing gives it (a card's masked view, an address's fields). */
-type DialogInitial = Pick<VaultEntryMeta, "type" | "service" | "label" | "account" | "allowedAgents" | "card" | "address">;
+export type DialogInitial = Pick<VaultEntryMeta, "type" | "service" | "label" | "account" | "allowedAgents" | "card" | "address">;
 
 function formFromInitial(init: DialogInitial): FormState {
   const f = defaultForm(init.type);
@@ -936,7 +938,16 @@ const LABEL_HINT: Partial<Record<VaultType, string>> = {
 };
 const SERVICE_PLACEHOLDER: Partial<Record<VaultType, string>> = { address: "billing-address", card: "virtual-card" };
 
-function CredentialDialog({
+/** A new entry the dialog saved: its name and a masked summary, never a value. */
+export interface SavedVaultEntry {
+  service: string;
+  type: VaultType;
+  label?: string;
+  /** A card: "Visa •••• 4242"; anything else: the names of its fields. */
+  summary: string;
+}
+
+export function CredentialDialog({
   open,
   onOpenChange,
   agent,
@@ -944,6 +955,8 @@ function CredentialDialog({
   isEdit,
   addresses,
   onSaved,
+  customFieldNames,
+  onSavedEntry,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -953,11 +966,21 @@ function CredentialDialog({
   /** The agent's own address entries (a card's billing address). */
   addresses: VaultEntryMeta[];
   onSaved: () => void;
+  /** A custom entry: the field names to ask for (the secure form an agent requested). */
+  customFieldNames?: string[];
+  /** After a new entry is saved: its name and a masked summary (the chat's secure form tells the agent only this). */
+  onSavedEntry?: (entry: SavedVaultEntry) => void;
 }) {
   const { client } = usePolpo();
 
   const [step, setStep] = useState<1 | 2>(initial ? 2 : 1);
-  const [form, setForm] = useState<FormState>(() => (initial ? formFromInitial(initial) : defaultForm("api_key")));
+  const [form, setForm] = useState<FormState>(() => {
+    const f = initial ? formFromInitial(initial) : defaultForm("api_key");
+    if (f.type === "custom" && customFieldNames?.length) {
+      f.customFields = customFieldNames.map((key, i) => ({ id: i + 1, key, value: "" }));
+    }
+    return f;
+  });
   // Editing a card: the form as opened, so only the changed fields are sent.
   const [initialCard] = useState<CardFormState | undefined>(() =>
     isEdit && initial?.type === "card" ? defaultCardForm(initial.card) : undefined,
@@ -1042,6 +1065,14 @@ function CredentialDialog({
           credentials,
         });
         toast.success(`Added credential "${form.service.trim()}"`);
+        onSavedEntry?.({
+          service: form.service.trim(),
+          type: form.type,
+          ...(form.label.trim() ? { label: form.label.trim() } : {}),
+          summary: form.type === "card"
+            ? maskedCardLabel({ brand: formBrand(form.card), last4: form.card.number.replace(/\D/g, "").slice(-4) })
+            : `fields: ${Object.keys(credentials).join(", ")}`,
+        });
       }
       onSaved();
       handleOpenChange(false);

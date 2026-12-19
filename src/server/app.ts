@@ -832,6 +832,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         isSideEffectGated,
         renderWidgetTool,
         askUserTool,
+        requestVaultEntryTool,
         validateRenderWidgetArgs,
         setSessionTitleTool,
         threadUpdateTool,
@@ -1069,6 +1070,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       if (!existingToolNames.has("ask_user")) {
         tools.push(askUserTool);
       }
+      // A credential the person types into a secure form: the values go to this agent's vault, never to the model
+      if (!existingToolNames.has("request_vault_entry")) {
+        tools.push(requestVaultEntryTool);
+      }
       // Learning: set_learning, and its own skills (skill_creator_guide first) unless learning with skills is off
       if (!existingToolNames.has("set_learning")) {
         tools.push(...(await o.learningTools(agentConfig)).filter((tool) => !existingToolNames.has(tool.name)));
@@ -1210,7 +1215,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // actually goes out. The TASK runner is unaffected — tasks are
       // pre-authorised by the user when they're queued. See
       // SIDE_EFFECT_GATED_TOOLS in src/llm/orchestrator-tools.ts.
-      const isInteractive = (name: string) => name === "ask_user" || isClientSideChatTool(name) || isSideEffectGated(name);
+      const isInteractive = (name: string) => name === "ask_user" || name === "request_vault_entry" || isClientSideChatTool(name) || isSideEffectGated(name);
       // Whatever the agent's tools change is attributed to the agent
       // the autonomy gate decides each call before it runs (docs/autonomy.md §6.1)
       const metaByTool = new Map(tools.map((t: any) => [t.name, t.autonomyMeta]));

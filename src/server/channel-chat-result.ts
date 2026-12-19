@@ -27,6 +27,7 @@ const WEB_ONLY: Record<string, string> = {
   widget_render: "I prepared an interactive view: open the web chat to see it.",
   mission_preview: "I prepared a mission to review: confirm it in the web chat.",
   vault_preview: "A credential change needs your confirmation in the web chat.",
+  vault_request: "I need a credential: fill in the secure form in the Polpo chat (web or app). Never send passwords or card numbers here.",
   email_preview: "An email is ready to review: confirm it in the web chat.",
   whatsapp_preview: "A WhatsApp message is ready to review: confirm it in the web chat.",
   set_design: "Open the web chat to see the new design.",

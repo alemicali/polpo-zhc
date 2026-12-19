@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Secure credential form in chats (2026-12-19): an agent calls `request_vault_entry` (type, service, label, reason; field names for `custom`) and the chat shows a card whose **Fill in** opens the Credentials form. The entry is saved by the form (`POST /vault/entries`); the agent hears only its name, type and a masked summary (a card: brand and last 4). Agent chats save into their own vault, Polpo's chat names the agent; payment cards included. Completions `finish_reason: "vault_request"` (SDK `VaultRequestPayload`, `stream.vaultRequest`); MCP `pending.kind: "vault_request"` with `done` / `cancel`; channels reply that the form is in the Polpo chat.
+
 ### Fixed
 - Outcome files from remote computers open everywhere (2026-12-19): in chats too, a file an agent registers on a remote computer is copied to the server's chat output folder (it used to keep a path only the VM had); a file in a mounted volume (`/volumes/<name>`) is registered at the bucket's path on the server, without a copy. A remote file with nowhere to go is refused instead of registered at an unreachable path. Same behaviour on every engine (native, Claude Code, Codex, CLI).
 

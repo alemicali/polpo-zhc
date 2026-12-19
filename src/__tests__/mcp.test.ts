@@ -80,6 +80,7 @@ function interruptedCall(choice: Choice): Array<Record<string, unknown>> | undef
   const map: Record<string, [string, string]> = {
     ask_user: ["ask_user", "ask_user"], mission_preview: ["create_mission", "mission_preview"],
     email_preview: ["email_send", "email_preview"], whatsapp_preview: ["whatsapp_send", "whatsapp_preview"], vault_preview: ["set_vault_entry", "vault_preview"],
+    vault_request: ["request_vault_entry", "vault_request"],
   };
   const m = map[String(choice.finish_reason)];
   if (!m) return undefined;
@@ -309,6 +310,23 @@ describe("Polpo MCP server", () => {
     const session = asked.structuredContent.session_id as string;
     expect(await call(deps, "polpo_answer", { session_id: session, action: "execute", confirm: true })).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/polpo.example.com\/agents\/coach/) }] });
     expect((await call(deps, "polpo_answer", { session_id: session, action: "cancel" })).isError).toBeFalsy();
+  });
+
+  it("an agent's secure credential form: MCP never takes the values, the person says when it is saved", async () => {
+    const fake = fakeApi();
+    const deps = { api: fake.api, version: "x", publicUrl: "https://polpo.example.com" };
+    fake.next.push({ message: { content: "I need the card." }, finish_reason: "vault_request", vault_request: { agent: "coach", service: "virtual-card", type: "card", reason: "To pay the hotel" } });
+    const asked = await call(deps, "polpo_ask", { message: "book the hotel", agent: "coach" });
+    expect(asked.structuredContent.pending).toMatchObject({
+      kind: "vault_request", actions: ["done", "cancel"],
+      vault: { agent: "coach", service: "virtual-card", type: "card", reason: "To pay the hotel" },
+      dashboard_url: "https://polpo.example.com/agents/coach?tab=credentials",
+    });
+    expect(asked.content[0].text).toContain("never typed through MCP");
+    const session = asked.structuredContent.session_id as string;
+    fake.next.push({ message: { content: "Booking now." }, finish_reason: "stop" });
+    expect((await call(deps, "polpo_answer", { session_id: session, action: "done" })).isError).toBeFalsy();
+    expect(JSON.stringify(fake.calls.filter((c) => c.path === "/v1/chat/completions").at(-1)!.body)).toContain("is now in coach's vault");
   });
 
   it("links a reply points to come back as links", async () => {

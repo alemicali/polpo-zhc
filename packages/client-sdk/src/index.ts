@@ -256,6 +256,7 @@ export type {
   GenerateVaultLoginRequest,
   GenerateVaultLoginResult,
   VaultPreviewPayload,
+  VaultRequestPayload,
   AuthProfileStatus,
   AuthProfileType,
   AuthProfileMeta,

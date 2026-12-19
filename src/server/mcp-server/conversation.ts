@@ -22,6 +22,7 @@ export const PENDING_ACTIONS = {
   whatsapp_preview: ["send", "refine", "cancel"],
   email_preview: ["send", "refine", "cancel"],
   vault_preview: ["cancel"],
+  vault_request: ["done", "cancel"],
 } as const;
 export type PendingKind = keyof typeof PENDING_ACTIONS;
 
@@ -44,7 +45,7 @@ export interface Pending {
   whatsapp?: Record<string, unknown>;
   email?: Record<string, unknown>;
   /** A secret to save: its fields' names only, never their values. */
-  vault?: { agent: string; service: string; type: string; label?: string; fields: string[] };
+  vault?: { agent: string; service: string; type: string; label?: string; fields: string[]; reason?: string };
   /** Where the person finishes it in the dashboard, when MCP cannot (secrets). */
   dashboard_url?: string;
 }
@@ -73,7 +74,7 @@ const pendingSchema = z.object({
   mission: z.object({ name: z.string(), prompt: z.string().optional(), plan: z.unknown(), budget_usd: z.number().optional().describe("The proposed spending limit in USD for the whole mission") }).optional(),
   whatsapp: z.record(z.string(), z.unknown()).optional(),
   email: z.record(z.string(), z.unknown()).optional(),
-  vault: z.object({ agent: z.string(), service: z.string(), type: z.string(), label: z.string().optional(), fields: z.array(z.string()) }).optional(),
+  vault: z.object({ agent: z.string(), service: z.string(), type: z.string(), label: z.string().optional(), fields: z.array(z.string()), reason: z.string().optional() }).optional(),
   dashboard_url: z.string().optional(),
 });
 
@@ -94,6 +95,7 @@ const INTERACTIVE_KIND: Record<string, PendingKind> = {
   whatsapp_send_file: "whatsapp_preview",
   email_send: "email_preview",
   set_vault_entry: "vault_preview",
+  request_vault_entry: "vault_request",
 };
 
 function dashboard(deps: McpDeps, path: string): string | undefined {
@@ -151,6 +153,20 @@ export function pendingFrom(deps: McpDeps, tool: string, args: Record<string, un
         ...(url ? { dashboard_url: url } : {}),
       };
     }
+    case "vault_request": {
+      // the secure form an agent asked for: typed by the person in the web or the app, never through MCP
+      const agent = str(args.agent) ?? "";
+      const fields = Array.isArray(args.fields) ? args.fields.filter((f): f is string => typeof f === "string") : [];
+      const url = agent ? dashboard(deps, `/agents/${enc(agent)}?tab=credentials`) : undefined;
+      return {
+        ...base,
+        vault: {
+          agent, service: str(args.service) ?? "", type: str(args.type) ?? "custom",
+          ...(str(args.label) ? { label: str(args.label) } : {}), fields, ...(str(args.reason) ? { reason: str(args.reason) } : {}),
+        },
+        ...(url ? { dashboard_url: url } : {}),
+      };
+    }
   }
 }
 
@@ -162,6 +178,7 @@ function interactiveCallOf(choice: Record<string, unknown>): { tool: string; arg
     case "ask_user": return { tool: "ask_user", args: payload("ask_user") };
     case "mission_preview": return { tool: "create_mission", args: payload("mission_preview") };
     case "vault_preview": return { tool: "set_vault_entry", args: payload("vault_preview") };
+    case "vault_request": return { tool: "request_vault_entry", args: payload("vault_request") };
     case "email_preview": return { tool: "email_send", args: payload("email_preview") };
     case "whatsapp_preview": {
       const p = payload("whatsapp_preview");
@@ -298,6 +315,11 @@ export function turnText(out: TurnOutput, note?: string, polpo = "Polpo"): strin
     } else if (p.kind === "vault_preview") {
       parts.push(`${polpo} wants to save a secret (${p.vault?.service}, fields: ${p.vault?.fields.join(", ")}) for ${p.vault?.agent}. Secrets are never sent through MCP: `
         + `the person enters it in the dashboard${p.dashboard_url ? ` (${p.dashboard_url})` : ""}. ${how} action: cancel, to tell ${polpo}.`);
+    } else if (p.kind === "vault_request") {
+      const v = p.vault;
+      parts.push(`${v?.agent || polpo} asks for ${v?.type === "card" ? "a payment card" : `a ${v?.type ?? "credential"}`} ("${v?.label ?? v?.service}")${v?.reason ? `: ${v.reason}` : ""}. `
+        + `Secrets are never typed through MCP: the person fills the secure form in the Polpo chat (web or app) or adds it in the dashboard${p.dashboard_url ? ` (${p.dashboard_url})` : ""}, with service "${v?.service}". `
+        + `${how} action: done once the person says it is saved | cancel.`);
     }
   }
   parts.push(`[session_id: ${out.session_id} — pass it to continue this conversation]`);
@@ -350,7 +372,7 @@ export function registerConversationTools(tool: Register, deps: McpDeps): void {
       session_id: z.string().min(1).describe("The conversation that waits (session_id of the result)"),
       pending_id: z.string().optional().describe("pending.id from the result: if given, the answer is applied only if that is still what waits"),
       answers: answersSchema.optional().describe("For questions: one entry per question; unanswered ones are left to Polpo"),
-      action: z.enum(["answer", "execute", "save_draft", "refine", "send", "cancel"]).optional()
+      action: z.enum(["answer", "execute", "save_draft", "refine", "send", "done", "cancel"]).optional()
         .describe("For previews: what to do (pending.actions lists the allowed ones). Default: answer for questions"),
       feedback: z.string().optional().describe("For refine: what to change"),
       confirm: z.boolean().optional().describe("Must be true for execute and send, after the person agreed"),
@@ -430,6 +452,13 @@ export function registerConversationTools(tool: Register, deps: McpDeps): void {
         if (!sent.ok) return go(`Email send failed: ${sent.error}. Don't retry automatically — wait for new instructions.`, { sent: false });
         const id = str((sent.data as { id?: unknown })?.id);
         return go(`I confirmed the email send to ${to} with subject "${String(e.subject)}". Message ${id ? `id ${id}` : "sent"}. Continue with the final answer.`, { sent: true, ...(id ? { message_id: id } : {}) });
+      }
+      case "vault_request": {
+        const v = pending.vault!;
+        const owner = v.agent || agent || "the agent";
+        return act === "done"
+          ? go(`[vault form] The person says "${v.service}" is now in ${owner}'s vault (added outside this conversation). Check it with vault_list and go on; the values are not in this conversation.`)
+          : go(`[vault form] The person did not add "${v.label ?? v.service}" to the vault.`);
       }
       case "vault_preview": {
         const v = pending.vault!;
