@@ -5,8 +5,9 @@
  * exist here, so any direct node:fs access would fail the test.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import type { FileEntry, FileStat, FileSystem } from "@polpo-ai/core/filesystem";
 import { TOOL_PLACEMENT, toolPlacement } from "@polpo-ai/core/sandbox";
 import { createAllTools } from "../tools/system-tools.js";
@@ -219,7 +220,14 @@ describe("file tools through the given FileSystem", () => {
     await tool(tools, "http_download").execute("2", { url: "https://example.com/x", path: "x.bin" });
     await tool(tools, "write").execute("3", { path: "w.txt", content: "w" });
     expect([...fs.files.keys()].sort()).toEqual(["/vm/work/a.csv", "/vm/work/w.txt", "/vm/work/x.bin"]);
-    expect(text(await tool(tools, "register_outcome").execute("4", { type: "file", label: "x", path: "x.bin" }))).toContain("Outcome registered");
+    // a file of the computer: refused with no output folder here (a path only the VM has would not open)
+    expect(text(await tool(tools, "register_outcome").execute("4", { type: "file", label: "x", path: "x.bin" }))).toContain("no output folder on the Polpo server");
+    const out = mkdtempSync(join(tmpdir(), "polpo-fs-outcome-"));
+    try {
+      const withOut = await createAllTools({ cwd: CWD, allowedTools: ["register_outcome"], fs, outputDir: out });
+      expect(text(await tool(withOut, "register_outcome").execute("5", { type: "file", label: "x", path: "x.bin" }))).toContain("Outcome registered");
+      expect(readFileSync(join(out, "x.bin")).byteLength).toBe(fs.files.get("/vm/work/x.bin")!.byteLength);
+    } finally { rmSync(out, { recursive: true, force: true }); }
   });
 });
 
