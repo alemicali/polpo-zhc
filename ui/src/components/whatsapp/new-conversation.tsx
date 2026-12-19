@@ -83,17 +83,21 @@ function Compose({ channel, waId, setOptIn, onOpen }: { channel: string; waId: s
   const { conversation, isLoading, error, sendTemplate } = useWaConversation(channel, waId, 1);
   const { templates } = useWaTemplates(channel);
   // decided once, on the first answer: a send makes the conversation "known" too
-  const [state, setState] = useState<"checking" | "new" | "known">("checking");
+  // (adjusted while rendering, not in an effect)
+  const [decided, setDecided] = useState<"new" | "known" | null>(null);
+  if (decided === null && !isLoading && conversation) setDecided(isKnownConversation(conversation) ? "known" : "new");
+  const state = decided ?? "checking";
   const open = useRef(onOpen);
-  open.current = onOpen;
+  useEffect(() => { open.current = onOpen; }, [onOpen]);
+  // a known number: say so once and open its conversation
+  const announced = useRef(false);
   useEffect(() => {
-    if (state !== "checking" || isLoading || !conversation) return;
-    if (!isKnownConversation(conversation)) { setState("new"); return; }
-    setState("known");
+    if (decided !== "known" || !conversation || announced.current) return;
+    announced.current = true;
     const c = conversation.contact;
     toast.info(`+${waId} is already a contact${c.blocked ? " (blocked)" : c.optOut ? " (opted out: nothing can be sent)" : ""}: its conversation is open`);
     open.current(waId);
-  }, [state, isLoading, conversation, waId]);
+  }, [decided, conversation, waId]);
   if (error && !conversation) return <p className="text-caption text-destructive">{error.message}</p>;
   if (state !== "new") {
     return <p className="flex items-center gap-2 text-caption text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {state === "known" ? "Opening the conversation…" : "Checking the number…"}</p>;

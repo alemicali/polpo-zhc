@@ -216,10 +216,14 @@ export function WaInbox({ channel, answeredBy, directSend, selected, onSelect }:
   // opening a chat brings the whole inbox into view, so the composer is on screen
   const box = useRef<HTMLDivElement>(null);
   const openId = open?.waId;
+  // a chat that opens closes the new-conversation pane (adjusted while rendering, not in an effect)
+  const [shownId, setShownId] = useState(openId);
+  if (openId !== shownId) {
+    setShownId(openId);
+    if (openId) setComposing(false);
+  }
   useEffect(() => {
-    if (!openId) return;
-    box.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-    setComposing(false);
+    if (openId) box.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [openId]);
   return (
     <div ref={box} className="flex h-[calc(100dvh-7rem)] min-h-[30rem] scroll-mt-4 overflow-hidden rounded-lg border bg-card" data-testid="wa-inbox">
