@@ -33,6 +33,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-19-whatsapp-composer-preview",
+    date: "2026-12-19",
+    kind: "improved",
+    title: "WhatsApp: rispondere è più semplice, con l'anteprima",
+    summary: "Il box di risposta è una barra di chat come su WhatsApp; pulsanti, liste, link e modelli si compongono con l'anteprima dal vivo del messaggio.",
+    body: [
+      "Nella conversazione della pagina WhatsApp il box di risposta è stato rifatto.",
+      "",
+      "- **Testo**: scrivi e premi Invio (Maiuscolo+Invio va a capo). La graffetta allega una foto, un video o un file.",
+      "- **«+»** apre gli altri tipi di messaggio: pulsanti di risposta, lista di opzioni, pulsante con link, posizione, richiesta della posizione o del numero, modello e Direct Send. Quelli che valgono solo entro 24 ore sono spenti quando la finestra è chiusa.",
+      "- Ogni tipo ha la sua **anteprima dal vivo**: il fumetto come lo vede il contatto, con titolo, testo formattato (*grassetto*, _corsivo_, ~barrato~), piè di pagina e pulsanti. Nella lista tocchi il pulsante e vedi le opzioni.",
+      "- Gli ID dei pulsanti e delle opzioni si creano da soli dai titoli: si cambiano da «Reply IDs» solo se servono alle automazioni.",
+      "- Posizione: incolli un link di Google Maps o le coordinate.",
+      "- **Modelli**: l'anteprima mostra l'immagine di esempio del modello e mette in evidenza i valori ancora da compilare; i campi suggeriscono i valori di esempio approvati da Meta.",
+      "- Il pannello del contatto a destra si apre e si chiude dal pulsante in alto (aperto di default, la scelta resta nel browser).",
+    ].join("\n"),
+    cta: { label: "Apri WhatsApp", to: "/whatsapp" },
+  },
+  {
     id: "2026-12-18-harness-libraries-1-0-215",
     date: "2026-12-18",
     kind: "improved",

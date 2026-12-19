@@ -7,7 +7,7 @@
  * Live: contacts and conversations refresh on the channel's webhook and message-status events.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Ban, Image as ImageIcon, Info, MessageSquarePlus, Mic, Paperclip, Search, Users } from "lucide-react";
+import { ArrowLeft, Ban, Image as ImageIcon, Info, MessageSquarePlus, Mic, PanelRightClose, PanelRightOpen, Paperclip, Search, Users } from "lucide-react";
 import { useWaContacts, type WaBusinessContact, type WaBusinessLastMessage } from "@polpo-ai/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,6 +101,17 @@ function ContactDetails({ m, answeredBy, onErased }: { m: WaContactModel; answer
   );
 }
 
+/** Wide screens: the contact's details beside the conversation, open unless the person closed them (kept per browser). */
+const DETAILS_PANEL_KEY = "polpo.whatsapp.detailsPanel";
+function useDetailsPanel(): [boolean, () => void] {
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(DETAILS_PANEL_KEY) !== "closed"; } catch { return true; } });
+  const toggle = () => setOpen((o) => {
+    try { localStorage.setItem(DETAILS_PANEL_KEY, o ? "closed" : "open"); } catch { /* private mode: not kept */ }
+    return !o;
+  });
+  return [open, toggle];
+}
+
 const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
 
 /** The open conversation: header, transcript (kept scrolled to the latest), composer; details beside it. */
@@ -109,6 +120,7 @@ function Conversation({ channel, contact, answeredBy, directSend, fns, onBack, o
 }) {
   const m = useWaContactModel(channel, contact, fns);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [panelOpen, togglePanel] = useDetailsPanel();
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   // stay on the latest message while it grows (pictures load after the first paint), unless the
@@ -141,6 +153,10 @@ function Conversation({ channel, contact, answeredBy, directSend, fns, onBack, o
             <div className="text-caption text-muted-foreground"><WaContactBadges m={m} /></div>
           </div>
           <Button size="sm" variant="outline" className="h-8 gap-1 text-xs xl:hidden" onClick={() => setDetailsOpen(true)}><Info className="h-3.5 w-3.5" /> Details</Button>
+          <Button size="icon" variant="ghost" className="hidden h-8 w-8 xl:inline-flex" onClick={togglePanel} aria-pressed={panelOpen}
+            aria-label={panelOpen ? "Hide the contact details" : "Show the contact details"} title={panelOpen ? "Hide the contact details" : "Show the contact details"} data-testid="wa-inbox-details-toggle">
+            {panelOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+          </Button>
         </header>
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto bg-wa-wallpaper bg-[radial-gradient(var(--wa-wallpaper-pattern)_1.2px,transparent_1.2px)] bg-[length:18px_18px] px-4 py-2 sm:px-10" data-testid="wa-inbox-transcript"
           // only the person unpins (wheel, touch, keys); a scroll that reaches the bottom pins again
@@ -154,7 +170,7 @@ function Conversation({ channel, contact, answeredBy, directSend, fns, onBack, o
           <WaContactComposer m={m} directSend={directSend} />
         </div>
       </section>
-      <aside className="hidden w-80 shrink-0 overflow-y-auto border-l p-3 xl:block">
+      <aside className={cn("hidden w-80 shrink-0 overflow-y-auto border-l p-3", panelOpen && "xl:block")} data-testid="wa-inbox-details-panel">
         <ContactDetails m={m} answeredBy={answeredBy} onErased={onErased} />
       </aside>
       <Sheet open={detailsOpen} onOpenChange={setDetailsOpen}>
