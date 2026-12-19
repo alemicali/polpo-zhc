@@ -11,7 +11,9 @@
  * them. On a remote computer (the agent's files live in its VM) the file is
  * read through the run's workspace and copied into the task's output
  * directory on this server, so the deliverable outlives the VM; the outcome
- * points at that copy. Registering the same thing twice is a no-op (an agent
+ * points at that copy — except a file in a mounted volume (a bucket), which
+ * already lives outside the VM: the outcome points at the same file as this
+ * server's Files show it. Registering the same thing twice is a no-op (an agent
  * retrying cannot pile up duplicates).
  */
 
@@ -35,6 +37,27 @@ export interface OutcomeToolOptions {
   remote?: boolean;
   /** Copy limit for a remote file (default OUTCOME_FILE_MAX_BYTES). */
   maxBytes?: number;
+  /**
+   * The run's mounted volumes: their folder in the VM and the same folder on this server
+   * (ResolvedSandboxVolume.hostRoot). A file under one is registered at its server path, not copied.
+   */
+  volumes?: OutcomeVolume[];
+}
+
+/** A volume mounted in a remote VM, and where this server reaches the same files. */
+export interface OutcomeVolume {
+  mountPath: string;
+  hostRoot: string;
+}
+
+/** The server path of a VM file inside a mounted volume, or undefined. */
+export function volumeHostPath(remotePath: string, volumes: OutcomeVolume[] | undefined): string | undefined {
+  for (const v of volumes ?? []) {
+    const rel = relative(v.mountPath, remotePath);
+    if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) continue;
+    return join(v.hostRoot, rel);
+  }
+  return undefined;
 }
 
 // ─── Tool: register_outcome ───
@@ -145,6 +168,7 @@ function createRegisterOutcomeTool(cwd: string, sandbox: string[], fs: FileSyste
       let fileSize: number | undefined;
       let mimeType: string | undefined;
       let copiedFrom: string | undefined;
+      let storedInVolume = false;
 
       if (params.path) {
         const requested = resolve(cwd, params.path);
@@ -172,8 +196,18 @@ function createRegisterOutcomeTool(cwd: string, sandbox: string[], fs: FileSyste
         filePath = requested;
         fileSize = size;
 
-        // a remote computer's file: copied to this server (the VM may go away, the output stays)
-        if (opts.remote && outputDir) {
+        // a file in a mounted volume (a bucket): it already lives outside the VM, opened where it is
+        const inVolume = opts.remote ? volumeHostPath(requested, opts.volumes) : undefined;
+        if (inVolume) {
+          copiedFrom = requested;
+          filePath = inVolume;
+        } else if (opts.remote && !outputDir) {
+          // nowhere to copy it: a path of the VM would not open anywhere else
+          return fail(`Error: ${requested} is on your computer and this run has no output folder on the Polpo server to copy it to. `
+            + (opts.volumes?.length ? `Save it in a mounted volume (${opts.volumes.map((v) => v.mountPath).join(", ")}) and register that path.` : "Register its content as type 'text', or publish it and register the link."),
+          { error: "no_output_dir", path: requested });
+        } else if (opts.remote && outputDir) {
+          // a remote computer's file: copied to this server (the VM may go away, the output stays)
           if (size > maxBytes) {
             return fail(`Error: ${requested} is too large to register (${formatBytes(size)}; the limit is ${formatBytes(maxBytes)}). Compress or split it, or register a link to where it is published.`, { error: "too_large", path: requested, size, limit: maxBytes });
           }
@@ -197,6 +231,7 @@ function createRegisterOutcomeTool(cwd: string, sandbox: string[], fs: FileSyste
           filePath = local;
           fileSize = bytes.byteLength;
         }
+        storedInVolume = !!inVolume;
 
         mimeType = guessMime(filePath);
       }
@@ -224,6 +259,7 @@ function createRegisterOutcomeTool(cwd: string, sandbox: string[], fs: FileSyste
       if (mimeType) details.outcomeMimeType = mimeType;
       if (fileSize !== undefined) details.outcomeSize = fileSize;
       if (copiedFrom) details.copiedFrom = copiedFrom;
+      if (storedInVolume) details.inVolume = true;
       if (params.text) details.outcomeText = params.text;
       if (params.url) details.outcomeUrl = params.url;
       if (params.data !== undefined) details.outcomeData = params.data;
@@ -232,7 +268,8 @@ function createRegisterOutcomeTool(cwd: string, sandbox: string[], fs: FileSyste
       // Build human-readable confirmation
       const parts = [`Outcome registered: "${label}" (${type})`];
       if (filePath) parts.push(`  Path: ${filePath}`);
-      if (copiedFrom) parts.push(`  Copied from your computer: ${copiedFrom}`);
+      if (copiedFrom) parts.push(storedInVolume ? `  In a mounted volume: ${copiedFrom} (opened from there, not copied)` : `  Copied from your computer: ${copiedFrom}`);
+      if (copiedFrom) parts.push(`  In your reply, link the file by the Path above: people open it from the Polpo server, where ${copiedFrom} does not exist.`);
       if (mimeType) parts.push(`  MIME: ${mimeType}`);
       if (fileSize !== undefined) parts.push(`  Size: ${formatBytes(fileSize)}`);
       if (params.url) parts.push(`  URL: ${params.url}`);

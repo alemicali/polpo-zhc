@@ -8,6 +8,7 @@
 
 import { isRateLimitError } from "@polpo-ai/core/rate-limit";
 import type { EffectiveSandbox, ResolvedSandboxVolume } from "@polpo-ai/core/sandbox";
+import type { OutcomeVolume } from "../tools/outcome-tools.js";
 import { isRemoteSandboxProvider } from "@polpo-ai/core/sandbox";
 import { userTaskAllows, type TaskUserContext } from "@polpo-ai/core/task-user-context";
 import { createPublicHttpFetchTool } from "../tools/http-tools.js";
@@ -715,9 +716,9 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
   // Vault resolution is async — will be resolved in handle.done before tools are used.
   // Start with core coding tools WITHOUT vault; vault tools are added in the async phase.
   const codingTools = userCtx
-    ? createSystemTools(cwd, userCtx.tools.filter((t) => !t.startsWith("mcp__")), effectiveAllowedPaths, outputDir, undefined, remoteFs, shell, { sandboxProvider })
+    ? createSystemTools(cwd, userCtx.tools.filter((t) => !t.startsWith("mcp__")), effectiveAllowedPaths, outputDir, undefined, remoteFs, shell, { sandboxProvider, ...(remoteFs ? { outcomeVolumes: outcomeVolumesOf(ctx?.volumes) } : {}) })
       .filter((t) => t.name !== "http_fetch" && userTaskAllows(userCtx, t.name))
-    : createSystemTools(cwd, agentConfig.allowedTools, effectiveAllowedPaths, outputDir, undefined, remoteFs, shell, { sandboxProvider });
+    : createSystemTools(cwd, agentConfig.allowedTools, effectiveAllowedPaths, outputDir, undefined, remoteFs, shell, { sandboxProvider, ...(remoteFs ? { outcomeVolumes: outcomeVolumesOf(ctx?.volumes) } : {}) });
 
   // Hydrated read-write volumes in a remote VM: the agent can persist them before the end
   if (workspace instanceof RemoteWorkspace && (ctx?.volumes ?? []).some((v) => v.remote && v.strategy === "hydrated" && v.access === "read-write")) {
@@ -1154,6 +1155,11 @@ function intentRunner(agent: string, ctx: SpawnContext, task: Task | undefined, 
   });
 }
 
+/** A remote run's mounted volumes, as register_outcome maps them to this server (hostRoot). */
+export function outcomeVolumesOf(volumes: ResolvedSandboxVolume[] | undefined): OutcomeVolume[] {
+  return (volumes ?? []).filter((v) => v.remote && v.hostRoot).map((v) => ({ mountPath: v.mountPath, hostRoot: v.hostRoot! }));
+}
+
 export async function buildAgentToolset(o: {
   agentConfig: AgentConfig;
   cwd: string;
@@ -1198,8 +1204,10 @@ export async function buildAgentToolset(o: {
   for (const card of vault.allCardSecrets?.() ?? []) runSecrets.addCard(card);
   // an external harness's host tools: run_with_vault, and vault_get / vault_list without values
   const harnessHost = o.harnessHost === true;
+  const outcomeVolumes = remoteFs ? outcomeVolumesOf(ctx?.volumes) : [];
   let allTools = createSystemTools(cwd, agentConfig.allowedTools, effectiveAllowedPaths, outputDir, vault, remoteFs, shell, {
     sandboxProvider, ...(harnessHost ? { harnessHost: true, runMask: runSecrets.mask } : {}),
+    ...(outcomeVolumes.length ? { outcomeVolumes } : {}),
   });
   if (ctx?.polpoDir) {
     allTools.push(...createInkToolsFn(ctx.polpoDir, agentConfig.allowedTools));
@@ -1232,6 +1240,7 @@ export async function buildAgentToolset(o: {
       fs: remoteFs,
       sandboxProvider,
       ...(harnessHost ? { harnessHost: true, runMask: runSecrets.mask } : {}),
+      ...(outcomeVolumes.length ? { outcomeVolumes } : {}),
       agentName: agentConfig.name,
       ...(o.task ? { mediaContext: { taskId: o.task.id, ...(o.task.missionId ? { missionId: o.task.missionId } : {}) } } : {}),
       // a task run's image tools reach the server's media service over the socket (this process has none)

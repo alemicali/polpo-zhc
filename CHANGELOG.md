@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Outcome files from remote computers open everywhere (2026-12-19): in chats too, a file an agent registers on a remote computer is copied to the server's chat output folder (it used to keep a path only the VM had); a file in a mounted volume (`/volumes/<name>`) is registered at the bucket's path on the server, without a copy. A remote file with nowhere to go is refused instead of registered at an unreachable path. Same behaviour on every engine (native, Claude Code, Codex, CLI).
+
 ### Changed
 - **WhatsApp composer: a chat bar and a live preview** (2026-12-19). The conversation's composer is a WhatsApp-like chat bar (Enter sends, Shift+Enter a new line, the paperclip attaches a file); a «+» menu opens the other kinds (reply buttons, list, link button, place, location / phone number request, template, Direct Send — window-only kinds disabled when the 24-hour window is closed, with the reason). Each kind opens a builder beside a live preview drawn with the WhatsApp tokens (light and dark): the bubble with title, WhatsApp formatting, footer, time and ticks, the buttons, a list that opens from its button, media from the chosen file or link, a map card for places. Reply / row ids are made from the titles (`uniqueIds`, overridable under «Reply IDs»); title and footer are opt-in chips; a place takes a pasted Google Maps link or "lat, lng" (`parseCoordinates`); files can be dropped. Templates: the preview shows Meta's sample header media until a link is given and highlights unfilled variables, and the variable fields hint Meta's sample values (`templateExamples`). The inbox's contact panel can be hidden and shown (open by default, remembered per browser). `ui/src/components/config/whatsapp-business/{composer,preview,preview-lib}.tsx`.
 
