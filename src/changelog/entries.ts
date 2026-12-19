@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-19-approval-resume-channels",
+    date: "2026-12-19",
+    kind: "improved",
+    title: "Le approvazioni ripartono anche su WhatsApp e Telegram",
+    summary: "Quando approvi una richiesta nata in una conversazione su WhatsApp, Telegram o Slack, l'agente continua da solo e ti risponde lì.",
+    body: "Prima, se un agente ti chiedeva un'approvazione in una conversazione su WhatsApp, Telegram o Slack, dopo la tua risposta dovevi scrivergli di nuovo per farlo ripartire.\n\nOra, appena approvi (o rifiuti) dalla dashboard, dall'app o dal canale, l'agente riprende da solo nella stessa conversazione e la sua risposta arriva in quella chat, come già succedeva nella chat web. Funziona anche dopo un riavvio del server.",
+  },
+  {
     id: "2026-12-19-vault-request-form",
     date: "2026-12-19",
     kind: "new",

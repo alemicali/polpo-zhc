@@ -166,6 +166,9 @@ One creator: `approvals.request({ kind, origin, preview, scope, decision, timeou
   args if any) through the same executor, patches the tool call result on the message and
   continues the chat with `TurnScheduler` (`reason: "approval"`) — the agent picks up without the
   person typing. Rejected: the result says so, with the person's note, and the chat continues.
+  A channel conversation (WhatsApp, WhatsApp Business, Telegram, Slack) goes on in its chat: the
+  gateway that ran it remembers the chat (`.polpo/channel-sessions/<type>-<key>.json`), runs the
+  next turn and sends the reply there (`continueChannelSession`); other sessions continue as web chats.
 - **Task run** (any engine, runner process): the gate blocks inside the wrapped `execute` over the
   notification socket (the card-payment pattern) up to `waitMs` (default 10 min); on timeout the
   tool returns `pending` with the `approvalId`, the task moves to `awaiting_approval` and resumes

@@ -112,9 +112,9 @@ describe("an action asked in a chat", () => {
 });
 
 describe("the chat goes on after the answer", () => {
-  it("continues only web chats, with a message the chat shows as a line", () => {
+  it("continues chats and channel conversations, with a message the chat shows as a line", () => {
     expect(chatToContinue({ requestId: "r", status: "approved", kind: "action", origin: { sessionId: "s1", context: "chat" } })).toBe("s1");
-    expect(chatToContinue({ requestId: "r", status: "approved", kind: "action", origin: { sessionId: "s1", context: "channel_peer" } })).toBeUndefined();
+    expect(chatToContinue({ requestId: "r", status: "approved", kind: "action", origin: { sessionId: "s1", context: "channel_peer" } })).toBe("s1");
     expect(chatToContinue({ requestId: "r", status: "approved", kind: "gate", origin: { sessionId: "s1" } })).toBeUndefined();
     expect(chatToContinue({ requestId: "r", status: "approved", kind: "action", origin: { taskId: "t1", context: "task" } })).toBeUndefined();
     expect(approvalMessage({ requestId: "apr_1", status: "approved", answer: "edit", tool: "gmail_send" }))
