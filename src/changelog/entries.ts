@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-19-chat-list-groups",
+    date: "2026-12-19",
+    kind: "improved",
+    title: "Lista chat: il tuo ordine e i tuoi gruppi",
+    summary: "Trascina le chat dove vuoi e raccoglile in gruppi tuoi (Clienti, Casa, Fornitori…). La scelta ti segue su ogni dispositivo.",
+    body: "Nel menu della lista ci sono due nuove scelte:\n- **Il mio ordine**: trascina una chat sopra un'altra per metterla lì, oppure usa «Move up» e «Move down» dal suo menu. Le chat nuove compaiono in cima finché non le sposti.\n- **I miei gruppi**: crea un gruppo con «New group», oppure dal menu di una chat con «Move to group» → «New group…». Puoi rinominarlo, spostarlo su o giù e toglierlo: le sue chat restano.\n\nPer mettere una chat in un gruppo trascinala sul titolo del gruppo o usa «Move to group». Raggruppamento, ordine, filtri e gruppi vengono salvati nelle tue preferenze, quindi li ritrovi su ogni computer.",
+  },
+  {
     id: "2026-12-19-chat-list-views",
     date: "2026-12-19",
     kind: "new",

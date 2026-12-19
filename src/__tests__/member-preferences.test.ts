@@ -55,3 +55,27 @@ test("preferences reject unknown fields and oversized tab lists", async () => {
   expect((await patch({ other: true })).status).toBe(400);
   expect((await app().request("/")).headers.get("cache-control")).toBe("no-store");
 });
+
+test("the chat list's view, own order and groups are stored per member; a chat only points at a group that exists", async () => {
+  signedIn = "ale@polpo.sh";
+  let res = await patch({ chatList: {
+    group: "custom", sort: "manual", channels: ["telegram"], order: ["s2", "s1", "s2"],
+    groups: [{ id: "g1", name: "Clienti" }, { id: "g2", name: "Casa" }],
+    groupOf: { s1: "g1", s2: "g2", s3: "gone" },
+  } });
+  expect(res.status).toBe(200);
+  let list = (await res.json() as any).data.preferences.chatList;
+  expect(list).toMatchObject({ group: "custom", sort: "manual", channels: ["telegram"], order: ["s2", "s1"], groupOf: { s1: "g1", s2: "g2" } });
+  expect(list.groupOf.s3).toBeUndefined();
+
+  // removing a group drops its chats' links; the other fields stay
+  res = await patch({ chatList: { groups: [{ id: "g1", name: "Clienti" }] } });
+  list = (await res.json() as any).data.preferences.chatList;
+  expect(list.groupOf).toEqual({ s1: "g1" });
+  expect(list.order).toEqual(["s2", "s1"]);
+
+  // the navigation section is untouched; bad values are refused
+  expect((await get()).data.preferences.chatNavigation).toBeUndefined();
+  expect((await patch({ chatList: { group: "weird" } })).status).toBe(400);
+  expect((await patch({ chatList: { groups: [{ id: "g", name: "" }] } })).status).toBe(400);
+});
