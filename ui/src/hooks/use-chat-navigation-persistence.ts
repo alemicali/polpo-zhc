@@ -8,7 +8,9 @@
  *    group), otherwise the most recent thread;
  *  - opens threads requested by links and history entries, with a notice and
  *    a fallback when the thread no longer exists;
- *  - records the open thread / group / agent as they change.
+ *  - records the open thread / group / agent as they change;
+ *  - brings the chat list's view (grouping, order, the person's groups) from the
+ *    same preferences and saves its changes back.
  *
  * Mounted once, in ChatProvider, so it works the same in every layout
  * (sidebar, chat-first, phones) and for every chat kind (Polpo, agent chats,
@@ -17,6 +19,7 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { ChatNavigationPreferences, MemberPreferencesPatch, MemberPreferencesResponse } from "@polpo-ai/react";
+import { hydrateChatList, setChatListSaver } from "./use-chat-history-organize";
 import {
   claimInitialChatSelection,
   claimInitialRoomSelection,
@@ -80,11 +83,13 @@ export function useChatNavigationPersistence(api: PreferencesApi | null | undefi
     }
     let cancelled = false;
     setChatNavigationSaver((patch) => api.updatePreferences({ chatNavigation: patch }));
+    setChatListSaver((chatList) => api.updatePreferences({ chatList }));
     const timer = setTimeout(markChatNavigationOffline, PREFERENCES_WAIT_MS);
     api.getPreferences()
       .then((res) => {
         if (cancelled) return;
         hydrateChatNavigation(res.member, res.preferences?.chatNavigation as ChatNavigationPreferences | undefined);
+        hydrateChatList(res.preferences?.chatList);
       })
       .catch(() => { if (!cancelled) markChatNavigationOffline(); })
       .finally(() => clearTimeout(timer));
@@ -92,6 +97,7 @@ export function useChatNavigationPersistence(api: PreferencesApi | null | undefi
       cancelled = true;
       clearTimeout(timer);
       setChatNavigationSaver(null);
+      setChatListSaver(null);
     };
   }, [api]);
 

@@ -5259,6 +5259,110 @@
               }
             },
             "additionalProperties": false
+          },
+          "chatList": {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "string",
+                "enum": [
+                  "date",
+                  "agent",
+                  "channel",
+                  "status",
+                  "custom",
+                  "none"
+                ]
+              },
+              "sort": {
+                "type": "string",
+                "enum": [
+                  "recent",
+                  "name",
+                  "manual"
+                ]
+              },
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "maxItems": 50
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "maxItems": 200
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "running"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "direct",
+                  "groups"
+                ]
+              },
+              "order": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "maxItems": 2000,
+                "description": "Chat ids in the person's own order (sort \"manual\")"
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ]
+                },
+                "maxItems": 100,
+                "description": "The person's own chat groups, in order"
+              },
+              "groupOf": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "description": "Chat id → custom group id"
+              },
+              "updatedAt": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         }
       },
@@ -60538,6 +60642,107 @@
                       },
                       "threadsOpen": {
                         "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "chatList": {
+                    "type": "object",
+                    "properties": {
+                      "group": {
+                        "type": "string",
+                        "enum": [
+                          "date",
+                          "agent",
+                          "channel",
+                          "status",
+                          "custom",
+                          "none"
+                        ]
+                      },
+                      "sort": {
+                        "type": "string",
+                        "enum": [
+                          "recent",
+                          "name",
+                          "manual"
+                        ]
+                      },
+                      "channels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "maxItems": 50
+                      },
+                      "agents": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "maxItems": 200
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "all",
+                          "running"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "all",
+                          "direct",
+                          "groups"
+                        ]
+                      },
+                      "order": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "maxItems": 2000,
+                        "description": "Chat ids in the person's own order (sort \"manual\")"
+                      },
+                      "groups": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ]
+                        },
+                        "maxItems": 100,
+                        "description": "The person's own chat groups, in order"
+                      },
+                      "groupOf": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "description": "Chat id → custom group id"
                       }
                     },
                     "additionalProperties": false

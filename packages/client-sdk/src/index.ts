@@ -263,6 +263,7 @@ export type {
   ProviderAuthInfo,
   AuthStatusResponse,
   ChatNavigationPreferences,
+  ChatListPreferences,
   MemberPreferences,
   MemberPreferencesPatch,
   MemberPreferencesResponse,

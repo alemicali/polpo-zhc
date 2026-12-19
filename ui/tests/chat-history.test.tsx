@@ -28,6 +28,8 @@ import {
   groupByChannel,
   groupByDate,
   groupByStatus,
+  groupByCustom,
+  UNGROUPED_KEY,
   pinnedOf,
   sortSessions,
   splitCheckRuns,
@@ -42,6 +44,15 @@ import {
   resetChatHistoryOrganizeForTests,
   setChatHistoryOrganize,
   setChatHistoryView,
+  createChatGroup,
+  deleteChatGroup,
+  getChatHistoryView,
+  hydrateChatList,
+  moveChat,
+  moveChatBy,
+  setChatGroup,
+  setChatListSaver,
+  CHAT_LIST_SAVE_DELAY_MS,
 } from "../src/hooks/use-chat-history-organize";
 
 // Tuesday 24 November 2026, noon (local time)
@@ -144,6 +155,54 @@ describe("chat history helpers", () => {
     const byStatus = groupByStatus(list, new Set(["c"]));
     expect(byStatus.map((s) => s.label)).toEqual(["Working now", "Idle"]);
     expect(byStatus[0].items.map((s) => s.id)).toEqual(["c"]);
+  });
+
+  test("the person's own order: unplaced chats first, then the order; moves start from what is on screen", () => {
+    const list = [session("a", at(2026, 10, 24, 9)), session("b", at(2026, 10, 24, 10)), session("c", at(2026, 10, 24, 11))];
+    expect(sortSessions(list, "manual", ["a", "c"]).map((s) => s.id)).toEqual(["b", "a", "c"]);
+    moveChat("a", "c", ["c", "b", "a"]);
+    expect(getChatHistoryView()).toMatchObject({ order: ["a", "c", "b"], sort: "manual" });
+    moveChatBy("a", 1, ["a", "c", "b"]);
+    expect(getChatHistoryView().order).toEqual(["c", "a", "b"]);
+    moveChatBy("b", 1, ["c", "a", "b"]); // already last: nothing changes
+    expect(getChatHistoryView().order).toEqual(["c", "a", "b"]);
+  });
+
+  test("the person's groups: ungrouped first, every group in order, removing one keeps its chats", () => {
+    const g1 = createChatGroup("Clienti", "a")!;
+    const g2 = createChatGroup("Vuoto")!;
+    expect(getChatHistoryView().group).toBe("custom");
+    setChatGroup("b", g1);
+    const list = [session("a", at(2026, 10, 24, 9)), session("b", at(2026, 10, 24, 10)), session("c", at(2026, 10, 24, 11))];
+    const view = getChatHistoryView();
+    const sections = groupByCustom(list, view.groups, view.groupOf);
+    expect(sections.map((sec) => [sec.key, sec.items.map((s) => s.id)])).toEqual([[UNGROUPED_KEY, ["c"]], [g1, ["a", "b"]], [g2, []]]);
+    expect(groupByCustom(list, view.groups, view.groupOf, true).map((sec) => sec.key)).toEqual([UNGROUPED_KEY, g1]);
+    deleteChatGroup(g1);
+    expect(getChatHistoryView().groupOf).toEqual({});
+  });
+
+  test("the view follows the server: its copy wins, a local one is sent up once, changes are saved", () => {
+    vi.useFakeTimers();
+    try {
+      const saver = vi.fn(async () => ({}));
+      setChatListSaver(saver);
+      setChatHistoryView({ group: "channel" });
+      hydrateChatList(undefined); // nothing on the server yet: what this browser has goes up
+      vi.advanceTimersByTime(CHAT_LIST_SAVE_DELAY_MS + 1);
+      expect(saver).toHaveBeenCalledTimes(1);
+      expect(saver.mock.calls[0][0]).toMatchObject({ group: "channel" });
+      hydrateChatList({ group: "custom", groups: [{ id: "g1", name: "Casa" }], groupOf: { s1: "g1" }, updatedAt: "x" });
+      expect(getChatHistoryView()).toMatchObject({ group: "custom", groupOf: { s1: "g1" } });
+      vi.advanceTimersByTime(CHAT_LIST_SAVE_DELAY_MS + 1);
+      expect(saver).toHaveBeenCalledTimes(1); // the server's own copy is not sent back
+      setChatHistoryView({ sort: "name" });
+      vi.advanceTimersByTime(CHAT_LIST_SAVE_DELAY_MS + 1);
+      expect(saver).toHaveBeenCalledTimes(2);
+      expect(saver.mock.calls[1][0]).toMatchObject({ sort: "name", group: "custom" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a saved view is made safe, and the older organize choice carries over", () => {
@@ -302,6 +361,46 @@ describe("ChatHistoryList", () => {
     expect(screen.getByText("By channel")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Telegram" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Polpo (web and app)" })).toBeTruthy();
+  });
+
+  test("my groups: a new group from a row, drag into it and between rows, remove the group", () => {
+    render(<Host />);
+    // New group… from the row's menu puts the chat in it and asks for a name
+    openMenu(within(screen.getByRole("button", { name: /Weekly review/ }).parentElement!).getByRole("button", { name: "Chat actions" }));
+    openMenu(screen.getByRole("menuitem", { name: "Move to group" }));
+    act(() => { fireEvent.click(screen.getByRole("menuitem", { name: "New group…" })); });
+    const name = screen.getByRole("textbox", { name: "Group name" });
+    fireEvent.change(name, { target: { value: "Lavoro" } });
+    act(() => { fireEvent.keyDown(name, { key: "Enter" }); });
+    expect(screen.getByText("My groups")).toBeTruthy();
+    const group = screen.getByRole("region", { name: "Lavoro" });
+    expect(within(group).getByText("Weekly review")).toBeTruthy();
+
+    // drag another chat onto the group's title
+    const dt = { data: {} as Record<string, string>, setData(k: string, v: string) { this.data[k] = v; }, getData(k: string) { return this.data[k] ?? ""; }, effectAllowed: "" };
+    const old = screen.getByText("Old budget").closest("[data-session-row]")!;
+    act(() => { fireEvent.dragStart(old, { dataTransfer: dt }); });
+    const header = group.querySelector("[data-group-header]")!;
+    act(() => { fireEvent.dragOver(header, { dataTransfer: dt }); });
+    act(() => { fireEvent.drop(header, { dataTransfer: dt }); });
+    expect(within(screen.getByRole("region", { name: "Lavoro" })).getByText("Old budget")).toBeTruthy();
+
+    // drop a row on another: it lands before it, in the person's own order
+    const first = screen.getByText("Plan the launch").closest("[data-session-row]")!;
+    const target = screen.getByText("Deploy checklist").closest("[data-session-row]")!;
+    act(() => { fireEvent.dragStart(first, { dataTransfer: dt }); });
+    act(() => { fireEvent.dragOver(target, { dataTransfer: dt }); });
+    expect(screen.getByTestId("drop-indicator")).toBeTruthy();
+    act(() => { fireEvent.drop(target, { dataTransfer: dt }); });
+    const view = getChatHistoryView();
+    expect(view.sort).toBe("manual");
+    expect(view.order.indexOf("Plan the launch")).toBe(view.order.indexOf("Deploy checklist") - 1);
+
+    // removing the group keeps its chats
+    openMenu(screen.getByRole("button", { name: "Group actions: Lavoro" }));
+    act(() => { fireEvent.click(screen.getByRole("menuitem", { name: "Remove group" })); });
+    expect(screen.queryByRole("region", { name: "Lavoro" })).toBeNull();
+    expect(screen.getByText("Weekly review")).toBeTruthy();
   });
 
   test("with storage blocked the organize switch still works for the visit", () => {

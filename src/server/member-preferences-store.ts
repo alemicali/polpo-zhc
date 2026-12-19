@@ -27,12 +27,34 @@ export interface ChatNavigationPreferences {
   updatedAt?: string;
 }
 
+/** How the chat history is shown: grouping, sorting, filters, manual order and custom groups. */
+export interface ChatListPreferences {
+  group?: "date" | "agent" | "channel" | "status" | "custom" | "none";
+  sort?: "recent" | "name" | "manual";
+  /** Channels shown ("web" for chats in Polpo); empty: all. */
+  channels?: string[];
+  /** Agents shown (the orchestrator's key for Polpo); empty: all. */
+  agents?: string[];
+  status?: "all" | "running";
+  kind?: "all" | "direct" | "groups";
+  /** Chat ids in the person's own order (sort "manual"). */
+  order?: string[];
+  /** The person's own groups, in order. */
+  groups?: Array<{ id: string; name: string }>;
+  /** Chat id → custom group id. */
+  groupOf?: Record<string, string>;
+  /** When the preferences were last written (set by the server). */
+  updatedAt?: string;
+}
+
 export interface MemberPreferences {
   chatNavigation?: ChatNavigationPreferences;
+  chatList?: ChatListPreferences;
 }
 
 export type MemberPreferencesPatch = {
   chatNavigation?: Omit<ChatNavigationPreferences, "updatedAt">;
+  chatList?: Omit<ChatListPreferences, "updatedAt">;
 };
 
 interface PreferencesFile {
@@ -45,6 +67,9 @@ const FILE_NAME = "member-preferences.json";
 export const SHARED_MEMBER_KEY = "_shared";
 const MAX_MEMBERS = 500;
 const MAX_TABS = 50;
+/** Chats kept in a manual order or a custom group (the most recent entries win). */
+export const MAX_CHAT_LIST_ITEMS = 2000;
+export const MAX_CHAT_GROUPS = 100;
 
 export function memberKey(email: string | undefined | null): string {
   const normalized = email?.trim().toLowerCase();
@@ -91,6 +116,22 @@ function normalizeChatNavigation(input: ChatNavigationPreferences): ChatNavigati
   return out;
 }
 
+function normalizeChatList(input: ChatListPreferences): ChatListPreferences {
+  const out: ChatListPreferences = { ...input };
+  if (input.order !== undefined) out.order = [...new Set(input.order)].slice(0, MAX_CHAT_LIST_ITEMS);
+  if (input.groups !== undefined) {
+    const seen = new Set<string>();
+    out.groups = input.groups.filter((g) => !seen.has(g.id) && seen.add(g.id)).slice(0, MAX_CHAT_GROUPS);
+  }
+  if (input.groupOf !== undefined || out.groups !== undefined) {
+    // a chat only points at a group that exists
+    const ids = new Set((out.groups ?? []).map((g) => g.id));
+    const entries = Object.entries(out.groupOf ?? {}).filter(([, g]) => ids.has(g));
+    out.groupOf = Object.fromEntries(entries.slice(-MAX_CHAT_LIST_ITEMS));
+  }
+  return out;
+}
+
 /** Merge `patch` into the member's preferences (per section, field by field) and persist. */
 export function updateMemberPreferences(
   polpoDir: string,
@@ -105,6 +146,13 @@ export function updateMemberPreferences(
     next.chatNavigation = normalizeChatNavigation({
       ...(current.chatNavigation ?? {}),
       ...patch.chatNavigation,
+      updatedAt: now().toISOString(),
+    });
+  }
+  if (patch.chatList) {
+    next.chatList = normalizeChatList({
+      ...(current.chatList ?? {}),
+      ...patch.chatList,
       updatedAt: now().toISOString(),
     });
   }

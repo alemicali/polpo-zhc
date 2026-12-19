@@ -3689,12 +3689,33 @@ export interface ChatNavigationPreferences {
   updatedAt?: string;
 }
 
+/** How the chat history is shown: grouping, sorting, filters, manual order and custom groups. */
+export interface ChatListPreferences {
+  group?: "date" | "agent" | "channel" | "status" | "custom" | "none";
+  sort?: "recent" | "name" | "manual";
+  /** Channels shown ("web" for chats in Polpo); empty: all. */
+  channels?: string[];
+  /** Agents shown ("__orchestrator__" for Polpo); empty: all. */
+  agents?: string[];
+  status?: "all" | "running";
+  kind?: "all" | "direct" | "groups";
+  /** Chat ids in the person's own order (sort "manual"). */
+  order?: string[];
+  /** The person's own groups, in order. */
+  groups?: Array<{ id: string; name: string }>;
+  /** Chat id → custom group id. */
+  groupOf?: Record<string, string>;
+  updatedAt?: string;
+}
+
 export interface MemberPreferences {
   chatNavigation?: ChatNavigationPreferences;
+  chatList?: ChatListPreferences;
 }
 
 export interface MemberPreferencesPatch {
   chatNavigation?: Omit<ChatNavigationPreferences, "updatedAt">;
+  chatList?: Omit<ChatListPreferences, "updatedAt">;
 }
 
 export interface MemberPreferencesResponse {

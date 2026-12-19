@@ -20,12 +20,27 @@ const chatNavigationSchema = z.object({
   threadsOpen: z.boolean().optional(),
 }).strict();
 
+const chatListSchema = z.object({
+  group: z.enum(["date", "agent", "channel", "status", "custom", "none"]).optional(),
+  sort: z.enum(["recent", "name", "manual"]).optional(),
+  channels: z.array(z.string().min(1).max(100)).max(50).optional(),
+  agents: z.array(z.string().min(1).max(200)).max(200).optional(),
+  status: z.enum(["all", "running"]).optional(),
+  kind: z.enum(["all", "direct", "groups"]).optional(),
+  order: z.array(id).max(2000).optional().openapi({ description: "Chat ids in the person's own order (sort \"manual\")" }),
+  groups: z.array(z.object({ id: z.string().min(1).max(64), name: z.string().min(1).max(80) })).max(100).optional()
+    .openapi({ description: "The person's own chat groups, in order" }),
+  groupOf: z.record(z.string(), z.string().min(1).max(64)).optional().openapi({ description: "Chat id → custom group id" }),
+}).strict();
+
 const preferencesSchema = z.object({
   chatNavigation: chatNavigationSchema.extend({ updatedAt: z.string().optional() }).optional(),
+  chatList: chatListSchema.extend({ updatedAt: z.string().optional() }).optional(),
 }).openapi("MemberPreferences");
 
 const patchSchema = z.object({
   chatNavigation: chatNavigationSchema.optional(),
+  chatList: chatListSchema.optional(),
 }).strict();
 
 const responseSchema = z.object({
@@ -43,10 +58,11 @@ export interface PreferencesRouteDeps {
   member: (c: Context) => string | undefined;
 }
 
-/** Per-member dashboard preferences (chat navigation: open chat, tabs, panels). */
+/** Per-member dashboard preferences (chat navigation: open chat, tabs, panels; the chat list's view, order and groups). */
 export function preferencesRoutes(deps: PreferencesRouteDeps): OpenAPIHono {
   const app = new OpenAPIHono();
-  app.use("*", bodyLimit({ maxSize: 16 * 1024 }));
+  // a manual order of a few thousand chats is the largest body
+  app.use("*", bodyLimit({ maxSize: 256 * 1024 }));
 
   const respond = (c: Context, key: string, preferences: MemberPreferences) => {
     c.header("Cache-Control", "no-store");

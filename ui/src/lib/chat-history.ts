@@ -235,10 +235,24 @@ export function applyFilters<T extends Pick<HistorySession, "id" | "agent" | "ch
     && (filters.kind === "all" || (filters.kind === "groups") === isChannelGroup(s)));
 }
 
-/** Most recent first, or by title (A→Z, untitled last; the most recent first among equals). */
-export function sortSessions<T extends Pick<HistorySession, "updatedAt" | "title">>(items: readonly T[], sort: "recent" | "name"): T[] {
+/**
+ * Most recent first, by title (A→Z, untitled last; the most recent first among equals), or the
+ * person's own order ("manual": chats not placed yet come first, most recent first, then the
+ * placed ones in their order).
+ */
+export function sortSessions<T extends Pick<HistorySession, "id" | "updatedAt" | "title">>(
+  items: readonly T[],
+  sort: "recent" | "name" | "manual",
+  order: readonly string[] = [],
+): T[] {
   const recent = sortByRecent(items);
   if (sort === "recent") return recent;
+  if (sort === "manual") {
+    const rank = new Map(order.map((id, i) => [id, i]));
+    const unplaced = recent.filter((s) => !rank.has(s.id));
+    const placed = recent.filter((s) => rank.has(s.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+    return [...unplaced, ...placed];
+  }
   const title = (s: T) => normalizeQuery(s.title ?? "");
   return recent
     .map((item, index) => ({ item, index }))
@@ -272,4 +286,35 @@ export function groupByChannel<T extends Pick<HistorySession, "updatedAt" | "cha
 export function groupByStatus<T extends Pick<HistorySession, "id">>(items: readonly T[], running: ReadonlySet<string>): HistorySection<T>[] {
   return sectionsBy(items, (s) => (running.has(s.id) ? "running" : "idle"), (k) => (k === "running" ? "Working now" : "Idle"),
     (a, b) => (a === "running" ? -1 : b === "running" ? 1 : 0));
+}
+
+/** The ungrouped section's key in "By group". */
+export const UNGROUPED_KEY = "__ungrouped__";
+
+/**
+ * "By group": the chats in no group of the person's first (no title), then each of their groups
+ * in order — empty ones too, so a chat can be moved there — unless `hideEmpty` (a search or
+ * filter is on). The chats keep the order they come in.
+ */
+export function groupByCustom<T extends Pick<HistorySession, "id">>(
+  items: readonly T[],
+  groups: ReadonlyArray<{ id: string; name: string }>,
+  groupOf: Readonly<Record<string, string>>,
+  hideEmpty = false,
+): HistorySection<T>[] {
+  const known = new Set(groups.map((g) => g.id));
+  const byGroup = new Map<string, T[]>();
+  const loose: T[] = [];
+  for (const item of items) {
+    const g = groupOf[item.id];
+    if (g && known.has(g)) byGroup.set(g, [...(byGroup.get(g) ?? []), item]);
+    else loose.push(item);
+  }
+  const sections: HistorySection<T>[] = [];
+  if (loose.length > 0) sections.push({ key: UNGROUPED_KEY, label: "", items: loose });
+  for (const g of groups) {
+    const list = byGroup.get(g.id) ?? [];
+    if (list.length > 0 || !hideEmpty) sections.push({ key: g.id, label: g.name, items: list });
+  }
+  return sections;
 }

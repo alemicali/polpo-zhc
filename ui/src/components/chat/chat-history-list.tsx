@@ -10,12 +10,13 @@
  *   Groups              (multi-agent rooms; hidden when there are none)
  *   Recents ⚙           the View menu: group by date (Today, Yesterday, Previous 7 days,
  *                       Previous 30 days, months), agent (one collapsible section each, the
- *                       orchestrator first), channel, status or none; sort by most recent or
- *                       name; filter by channel, agent, status and kind (direct or channel
- *                       groups). Kept per person in this browser.
+ *                       orchestrator first), channel, status, the person's own groups or none;
+ *                       sort by most recent, name or the person's own order (drag a row, or
+ *                       Move up / Move down); filter by channel, agent, status and kind (direct
+ *                       or channel groups). Kept in the person's preferences (every device).
  *
- * Rows: one line; on hover or focus a ⋯ menu (Pin/Unpin, Rename, Delete with confirm), the same
- * actions on right-click. Keyboard: ↑/↓ (Home/End) move between rows, Enter opens, Delete asks
+ * Rows: one line; on hover or focus a ⋯ menu (Pin/Unpin, Rename, Move to group, Move up/down,
+ * Delete with confirm), the same actions on right-click; rows drag to a new place or group. Keyboard: ↑/↓ (Home/End) move between rows, Enter opens, Delete asks
  * to delete, "/" goes to the search. No global shortcut: Ctrl/⌘+K belongs to the dashboard's
  * search.
  */
@@ -26,14 +27,21 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock,
   CornerDownRight,
+  Folder,
+  FolderMinus,
+  FolderPlus,
   GitBranch,
   MoreHorizontal,
   Pencil,
@@ -67,6 +75,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -88,6 +99,8 @@ import {
   groupByStatus,
   pinnedOf,
   sortSessions,
+  groupByCustom,
+  UNGROUPED_KEY,
   splitCheckRuns,
   unpinnedOf,
   type HistorySection,
@@ -95,9 +108,16 @@ import {
 } from "@/lib/chat-history";
 import {
   clearChatHistoryFilters,
+  createChatGroup,
+  deleteChatGroup,
+  moveChat,
+  moveChatGroupBy,
+  renameChatGroup,
+  setChatGroup,
   setChatHistoryView,
   useChatHistoryView,
   viewHasFilters,
+  type ChatGroup,
   type ChatHistoryGroup,
   type ChatHistoryKind,
   type ChatHistorySort,
@@ -153,6 +173,72 @@ function OrchestratorMark({ className }: { className?: string }) {
 
 // ── a chat row ──
 
+/** What a row can do in the person's own order and groups. */
+interface RowOrganize {
+  groups: ChatGroup[];
+  /** The group the chat is in. */
+  groupId?: string;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onMove: (delta: -1 | 1) => void;
+  onSetGroup: (groupId: string | null) => void;
+  onNewGroup: () => void;
+  /** Drag and drop: a row is dropped before the one it is dropped on. */
+  dragging: boolean;
+  dropBefore: boolean;
+  onDragStart: (event: ReactDragEvent) => void;
+  onDragOver: (event: ReactDragEvent) => void;
+  onDrop: (event: ReactDragEvent) => void;
+  onDragEnd: () => void;
+}
+
+const MENU_PARTS = {
+  dropdown: { Item: DropdownMenuItem, Separator: DropdownMenuSeparator, Sub: DropdownMenuSub, SubTrigger: DropdownMenuSubTrigger, SubContent: DropdownMenuSubContent },
+  context: { Item: ContextMenuItem, Separator: ContextMenuSeparator, Sub: ContextMenuSub, SubTrigger: ContextMenuSubTrigger, SubContent: ContextMenuSubContent },
+} as const;
+
+/** Move to group and Move up / down, in the row's ⋯ menu and its right-click menu. */
+function OrganizeItems({ o, kind }: { o: RowOrganize; kind: keyof typeof MENU_PARTS }) {
+  const P = MENU_PARTS[kind] as unknown as typeof MENU_PARTS.dropdown;
+  return (
+    <>
+      <P.Sub>
+        <P.SubTrigger className="gap-2">
+          <Folder className="h-3.5 w-3.5" />
+          Move to group
+        </P.SubTrigger>
+        <P.SubContent className="max-h-72 w-48 overflow-y-auto">
+          {o.groups.map((g) => (
+            <P.Item key={g.id} onSelect={() => o.onSetGroup(g.id)} className="gap-2">
+              <Check className={cn("h-3.5 w-3.5", o.groupId === g.id ? "opacity-100" : "opacity-0")} />
+              <span className="min-w-0 truncate">{g.name}</span>
+            </P.Item>
+          ))}
+          {o.groups.length > 0 && <P.Separator />}
+          <P.Item onSelect={o.onNewGroup} className="gap-2">
+            <FolderPlus className="h-3.5 w-3.5" />
+            New group…
+          </P.Item>
+          {o.groupId && (
+            <P.Item onSelect={() => o.onSetGroup(null)} className="gap-2">
+              <FolderMinus className="h-3.5 w-3.5" />
+              Remove from group
+            </P.Item>
+          )}
+        </P.SubContent>
+      </P.Sub>
+      <P.Item disabled={!o.canMoveUp} onSelect={() => o.onMove(-1)} className="gap-2">
+        <ArrowUp className="h-3.5 w-3.5" />
+        Move up
+      </P.Item>
+      <P.Item disabled={!o.canMoveDown} onSelect={() => o.onMove(1)} className="gap-2">
+        <ArrowDown className="h-3.5 w-3.5" />
+        Move down
+      </P.Item>
+    </>
+  );
+}
+
 function SessionRow({
   session,
   active,
@@ -168,6 +254,7 @@ function SessionRow({
   checkRuns,
   checkRunsActive,
   channelName,
+  organize,
 }: {
   session: HistorySession;
   active: boolean;
@@ -185,6 +272,7 @@ function SessionRow({
   checkRunsActive?: boolean;
   /** The channel the chat comes from, shown small at the end (none: a chat in Polpo). */
   channelName?: string;
+  organize?: RowOrganize;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const pinned = !!session.starred;
@@ -197,7 +285,18 @@ function SessionRow({
     <>
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <div className="group/row relative" data-session-row={session.id}>
+        <div
+          className={cn("group/row relative", organize?.dragging && "opacity-50")}
+          data-session-row={session.id}
+          draggable={!!organize}
+          onDragStart={organize?.onDragStart}
+          onDragOver={organize?.onDragOver}
+          onDrop={organize?.onDrop}
+          onDragEnd={organize?.onDragEnd}
+        >
+          {organize?.dropBefore && (
+            <span aria-hidden data-testid="drop-indicator" className="pointer-events-none absolute inset-x-2 -top-px z-10 h-0.5 rounded-pill bg-primary" />
+          )}
           <button
             type="button"
             data-history-row
@@ -259,7 +358,7 @@ function SessionRow({
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-40" onClick={(e) => e.stopPropagation()}>
+            <DropdownMenuContent align="end" className="w-44" onClick={(e) => e.stopPropagation()}>
               <DropdownMenuItem onSelect={togglePin} className="gap-2">
                 {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
                 {pinned ? "Unpin" : "Pin"}
@@ -268,6 +367,7 @@ function SessionRow({
                 <Pencil className="h-3.5 w-3.5" />
                 Rename
               </DropdownMenuItem>
+              {organize && <OrganizeItems o={organize} kind="dropdown" />}
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={askDelete} className="gap-2 text-destructive focus:text-destructive">
                 <Trash2 className="h-3.5 w-3.5" />
@@ -277,7 +377,7 @@ function SessionRow({
           </DropdownMenu>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent className="w-40">
+      <ContextMenuContent className="w-44">
         <ContextMenuItem onSelect={togglePin} className="gap-2">
           {pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
           {pinned ? "Unpin" : "Pin"}
@@ -286,6 +386,7 @@ function SessionRow({
           <Pencil className="h-3.5 w-3.5" />
           Rename
         </ContextMenuItem>
+        {organize && <OrganizeItems o={organize} kind="context" />}
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={askDelete} className="gap-2 text-destructive focus:text-destructive">
           <Trash2 className="h-3.5 w-3.5" />
@@ -331,14 +432,14 @@ function SectionLabel({ children, styles, sticky, action }: {
 }
 
 const GROUP_OPTIONS: Array<[ChatHistoryGroup, string]> = [
-  ["date", "Date"], ["agent", "Agent"], ["channel", "Channel"], ["status", "Status"], ["none", "None"],
+  ["date", "Date"], ["agent", "Agent"], ["channel", "Channel"], ["status", "Status"], ["custom", "My groups"], ["none", "None"],
 ];
-const SORT_OPTIONS: Array<[ChatHistorySort, string]> = [["recent", "Most recent"], ["name", "Name"]];
+const SORT_OPTIONS: Array<[ChatHistorySort, string]> = [["recent", "Most recent"], ["name", "Name"], ["manual", "My order"]];
 const KIND_OPTIONS: Array<[ChatHistoryKind, string]> = [["all", "All chats"], ["direct", "Direct chats"], ["groups", "Channel groups"]];
 
 /** The list's section title for a grouping. */
 function viewTitle(group: ChatHistoryGroup): string {
-  return { date: "Recents", agent: "By agent", channel: "By channel", status: "By status", none: "All chats" }[group];
+  return { date: "Recents", agent: "By agent", channel: "By channel", status: "By status", custom: "My groups", none: "All chats" }[group];
 }
 
 function toggled(list: readonly string[], key: string): string[] {
@@ -346,7 +447,7 @@ function toggled(list: readonly string[], key: string): string[] {
 }
 
 /** Group, sort and filter the history (the ⚙ next to the section title). */
-function ViewMenu({ view, styles, channels, agents, agentLabel }: {
+function ViewMenu({ view, styles, channels, agents, agentLabel, onNewGroup }: {
   view: ChatHistoryView;
   styles: HistoryStyles;
   /** The channels the chats come from (web first). */
@@ -354,6 +455,7 @@ function ViewMenu({ view, styles, channels, agents, agentLabel }: {
   /** The agents with chats (the orchestrator's key first). */
   agents: string[];
   agentLabel: (key: string) => string;
+  onNewGroup: () => void;
 }) {
   const filtered = viewHasFilters(view);
   const count = (n: number) => (n > 0 ? <span className={cn("ml-auto text-micro tabular-nums", styles.muted)}>{n}</span> : null);
@@ -442,6 +544,11 @@ function ViewMenu({ view, styles, channels, agents, agentLabel }: {
             </DropdownMenuRadioGroup>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onNewGroup} className="gap-2">
+          <FolderPlus className="h-3.5 w-3.5" />
+          New group
+        </DropdownMenuItem>
         {filtered && (
           <>
             <DropdownMenuSeparator />
@@ -465,6 +572,97 @@ function filterSummary(view: ChatHistoryView, agentLabel: (key: string) => strin
     view.status === "running" ? "Working now" : "",
     kind,
   ].filter(Boolean).join(" · ");
+}
+
+/** The group's name being edited: Enter or leaving the field saves it, Escape keeps the old one. */
+function GroupNameInput({ group, onDone }: { group: ChatGroup; onDone: () => void }) {
+  const [value, setValue] = useState(group.name);
+  const commit = () => { renameChatGroup(group.id, value); onDone(); };
+  return (
+    <input
+      autoFocus
+      aria-label="Group name"
+      value={value}
+      maxLength={80}
+      onChange={(e) => setValue(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") { e.preventDefault(); commit(); }
+        if (e.key === "Escape") { e.preventDefault(); onDone(); }
+      }}
+      className="min-w-0 flex-1 rounded-sm bg-transparent text-caption font-medium outline-none ring-1 ring-ring/40"
+    />
+  );
+}
+
+/** A group of the person's: its title (renamed in place), its chats count, its menu; a drop target. */
+function GroupHeader({ group, count, index, total, styles, renaming, onRenamed, onRename, dropping, onDragOver, onDrop, onDragLeave }: {
+  group: ChatGroup;
+  count: number;
+  index: number;
+  total: number;
+  styles: HistoryStyles;
+  renaming: boolean;
+  onRenamed: () => void;
+  onRename: () => void;
+  dropping: boolean;
+  onDragOver: (event: ReactDragEvent) => void;
+  onDrop: (event: ReactDragEvent) => void;
+  onDragLeave: () => void;
+}) {
+  return (
+    <div
+      data-group-header={group.id}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragLeave={onDragLeave}
+      className={cn(
+        "group/gh sticky top-0 z-10 flex items-center gap-1 rounded-md px-3 pb-1 pt-3",
+        styles.stickyBg,
+        dropping && "bg-primary/10",
+      )}
+    >
+      <Folder className={cn("h-3 w-3 shrink-0", styles.muted)} aria-hidden />
+      {renaming ? (
+        <GroupNameInput group={group} onDone={onRenamed} />
+      ) : (
+        <span className={cn("min-w-0 flex-1 truncate", styles.label)}>{group.name}</span>
+      )}
+      <span className={cn("text-micro tabular-nums", styles.muted)}>{count}</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Group actions: ${group.name}`}
+            className={cn("inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md opacity-0 transition-opacity focus-visible:opacity-100 group-hover/gh:opacity-100 data-[state=open]:opacity-100", styles.iconButton)}
+          >
+            <MoreHorizontal className="h-3 w-3" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44">
+          <DropdownMenuItem onSelect={onRename} className="gap-2">
+            <Pencil className="h-3.5 w-3.5" />
+            Rename
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={index === 0} onSelect={() => moveChatGroupBy(group.id, -1)} className="gap-2">
+            <ArrowUp className="h-3.5 w-3.5" />
+            Move up
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={index >= total - 1} onSelect={() => moveChatGroupBy(group.id, 1)} className="gap-2">
+            <ArrowDown className="h-3.5 w-3.5" />
+            Move down
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => deleteChatGroup(group.id)} className="gap-2">
+            <FolderMinus className="h-3.5 w-3.5" />
+            Remove group
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
 }
 
 // ── the list ──
@@ -518,22 +716,79 @@ export function ChatHistoryList({
   const filtered = viewHasFilters(view);
   const searched = useMemo(() => filterSessions(chats, query, agentLabel), [chats, query, agentLabel]);
   const matching = useMemo(() => applyFilters(searched, view, streaming), [searched, view, streaming]);
-  const pinned = useMemo(() => sortSessions(pinnedOf(matching), view.sort), [matching, view.sort]);
-  const rest = useMemo(() => sortSessions(unpinnedOf(matching), view.sort), [matching, view.sort]);
+  const pinned = useMemo(() => sortSessions(pinnedOf(matching), view.sort, view.order), [matching, view.sort, view.order]);
+  const rest = useMemo(() => sortSessions(unpinnedOf(matching), view.sort, view.order), [matching, view.sort, view.order]);
   const clock = now ?? new Date();
   const clockDay = `${clock.getFullYear()}-${clock.getMonth()}-${clock.getDate()}`;
   // The sections of the chosen grouping, each sorted as chosen ("agent" renders its own way).
   const sections = useMemo((): HistorySection<HistorySession>[] => {
-    const sorted = (list: HistorySection<HistorySession>[]) => list.map((sec) => ({ ...sec, items: sortSessions(sec.items, view.sort) }));
+    const sorted = (list: HistorySection<HistorySession>[]) => list.map((sec) => ({ ...sec, items: sortSessions(sec.items, view.sort, view.order) }));
     switch (view.group) {
       case "agent": return sorted(groupByAgent(rest, agentLabel));
       case "channel": return groupByChannel(rest);
       case "status": return groupByStatus(rest, streaming);
+      case "custom": return groupByCustom(rest, view.groups, view.groupOf, searching || filtered);
       case "none": return rest.length > 0 ? [{ key: "all", label: "", items: rest }] : [];
       default: return sorted(groupByDate(rest, clock));
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the date buckets change with the day, not the instant
-  }, [rest, view.group, view.sort, agentLabel, streaming, clockDay]);
+  }, [rest, view.group, view.sort, view.order, view.groups, view.groupOf, searching, filtered, agentLabel, streaming, clockDay]);
+  // the chats in the order on screen (the person's own order starts from it)
+  const visibleIds = useMemo(() => [...pinned, ...sections.flatMap((sec) => sec.items)].map((s) => s.id), [pinned, sections]);
+
+  // ── the person's own order and groups ──
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+  const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
+  const newGroup = useCallback((withChat?: string) => {
+    const id = createChatGroup("New group", withChat);
+    if (id) setRenamingGroup(id);
+  }, []);
+  const endDrag = useCallback(() => { setDragId(null); setOverId(null); }, []);
+  const draggedId = (event: ReactDragEvent) => event.dataTransfer?.getData("text/x-polpo-chat") || dragId;
+  // a row dropped on another lands before it (and in its group, when grouped by the person's groups)
+  const organizeFor = (session: HistorySession, sectionKey: string, sectionIds: readonly string[]): RowOrganize => {
+    const i = sectionIds.indexOf(session.id);
+    const moveBy = (delta: -1 | 1) => {
+      const j = i + delta;
+      if (j < 0 || j >= sectionIds.length) return;
+      let before: string | null;
+      if (delta < 0) before = sectionIds[j];
+      else before = sectionIds[j + 1] ?? visibleIds[visibleIds.indexOf(sectionIds[j]) + 1] ?? null;
+      moveChat(session.id, before, visibleIds);
+    };
+    return {
+      groups: view.groups,
+      groupId: view.groupOf[session.id],
+      canMoveUp: i > 0,
+      canMoveDown: i >= 0 && i < sectionIds.length - 1,
+      onMove: moveBy,
+      onSetGroup: (groupId) => setChatGroup(session.id, groupId),
+      onNewGroup: () => newGroup(session.id),
+      dragging: dragId === session.id,
+      dropBefore: overId === session.id && !!dragId && dragId !== session.id,
+      onDragStart: (event) => {
+        event.dataTransfer?.setData("text/x-polpo-chat", session.id);
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+        setDragId(session.id);
+      },
+      onDragOver: (event) => {
+        const from = draggedId(event);
+        if (!from || from === session.id) return;
+        event.preventDefault();
+        if (overId !== session.id) setOverId(session.id);
+      },
+      onDrop: (event) => {
+        const from = draggedId(event);
+        event.preventDefault();
+        endDrag();
+        if (!from || from === session.id) return;
+        moveChat(from, session.id, visibleIds);
+        if (view.group === "custom" && sectionKey !== "pinned") setChatGroup(from, sectionKey === UNGROUPED_KEY ? null : sectionKey);
+      },
+      onDragEnd: endDrag,
+    };
+  };
   // the menu's choices: the channels and agents the chats have (and any still selected)
   const channelChoices = useMemo(() => {
     const keys = new Set([WEB_CHANNEL, ...chats.map(channelKeyOf), ...view.channels]);
@@ -610,7 +865,7 @@ export function ChatHistoryList({
     }
   }, [query, sessions]);
 
-  const row = (session: HistorySession, showAgent: boolean, showChannel = view.group !== "channel") => {
+  const row = (session: HistorySession, showAgent: boolean, section?: { key: string; ids: readonly string[] }, showChannel = view.group !== "channel") => {
     const key = agentKeyOf(session);
     return (
       <SessionRow
@@ -629,6 +884,7 @@ export function ChatHistoryList({
         checkRuns={runsOf.get(session.id)}
         checkRunsActive={!!activeSessionId && runsOf.get(session.id)?.id === activeSessionId}
         channelName={showChannel && session.channel ? channelLabel(session.channel) : undefined}
+        organize={section ? organizeFor(session, section.key, section.ids) : undefined}
       />
     );
   };
@@ -645,10 +901,40 @@ export function ChatHistoryList({
       if (budget <= 0) break;
       const items = section.items.slice(0, budget);
       budget -= items.length;
+      const ids = section.items.map((s) => s.id);
+      const group = view.group === "custom" ? view.groups.find((g) => g.id === section.key) : undefined;
+      const groupIndex = group ? view.groups.indexOf(group) : -1;
       out.push(
         <section key={section.key} aria-label={section.label || viewTitle(view.group)}>
-          {section.label && <SectionLabel styles={styles} sticky>{section.label}</SectionLabel>}
-          <div className="space-y-px">{items.map((s) => row(s, true))}</div>
+          {group ? (
+            <GroupHeader
+              group={group}
+              count={section.items.length}
+              index={groupIndex}
+              total={view.groups.length}
+              styles={styles}
+              renaming={renamingGroup === group.id}
+              onRename={() => setRenamingGroup(group.id)}
+              onRenamed={() => setRenamingGroup(null)}
+              dropping={overId === `group:${group.id}`}
+              onDragOver={(event) => {
+                if (!draggedId(event)) return;
+                event.preventDefault();
+                if (overId !== `group:${group.id}`) setOverId(`group:${group.id}`);
+              }}
+              onDragLeave={() => { if (overId === `group:${group.id}`) setOverId(null); }}
+              onDrop={(event) => {
+                const from = draggedId(event);
+                event.preventDefault();
+                endDrag();
+                if (from) setChatGroup(from, group.id);
+              }}
+            />
+          ) : section.label && <SectionLabel styles={styles} sticky>{section.label}</SectionLabel>}
+          <div className="space-y-px">{items.map((s) => row(s, true, { key: section.key, ids }))}</div>
+          {group && section.items.length === 0 && (
+            <p className={cn("px-3 py-1 text-caption", styles.muted)}>Drag chats here, or use Move to group</p>
+          )}
         </section>,
       );
     }
@@ -714,7 +1000,7 @@ export function ChatHistoryList({
         </div>
         {open && (
           <div className="space-y-px pl-3">
-            {visible.map((s) => row(s, false))}
+            {visible.map((s) => row(s, false, { key, ids: section.items.map((it) => it.id) }))}
             {(hidden > 0 || (expandedAgents.has(key) && section.items.length > AGENT_PREVIEW && !searching)) && (
               <button
                 type="button"
@@ -855,7 +1141,7 @@ export function ChatHistoryList({
         {pinned.length > 0 && (
           <section aria-label="Pinned" className="pb-2">
             <SectionLabel styles={styles}>Pinned</SectionLabel>
-            <div className="space-y-px">{pinned.map((s) => row(s, true))}</div>
+            <div className="space-y-px">{pinned.map((s) => row(s, true, { key: "pinned", ids: pinned.map((p) => p.id) }))}</div>
           </section>
         )}
 
@@ -865,7 +1151,7 @@ export function ChatHistoryList({
           <p className={cn("px-3 pt-3 text-small", styles.muted)}>No chats yet</p>
         ) : noMatches ? (
           <p className={cn("px-3 pt-3 text-small", styles.muted)}>No chats match your search</p>
-        ) : (rest.length > 0 || filtered) && (
+        ) : (rest.length > 0 || filtered || (view.group === "custom" && view.groups.length > 0)) && (
           <div>
             <SectionLabel
               styles={styles}
@@ -876,6 +1162,7 @@ export function ChatHistoryList({
                   channels={channelChoices}
                   agents={agentFilterChoices}
                   agentLabel={agentLabel}
+                  onNewGroup={() => newGroup()}
                 />
               )}
             >
