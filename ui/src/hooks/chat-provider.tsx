@@ -35,6 +35,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     pendingQuestions: chat.pendingQuestions,
     pendingMission: chat.pendingMission,
     pendingVault: chat.pendingVault,
+    pendingVaultRequest: chat.pendingVaultRequest,
     pendingWhatsApp: chat.pendingWhatsApp,
     pendingEmail: chat.pendingEmail,
     pendingOpenFile: chat.pendingOpenFile,
@@ -45,7 +46,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }), [
     chat.messages, chat.isLoading, chat.messagesLoading, chat.activeSessionKey,
     chat.sessionId, chat.sessions, chat.sessionsLoading, chat.streamingSessionIds,
-    chat.pendingQuestions, chat.pendingMission, chat.pendingVault,
+    chat.pendingQuestions, chat.pendingMission, chat.pendingVault, chat.pendingVaultRequest,
     chat.pendingWhatsApp, chat.pendingEmail,
     chat.pendingOpenFile, chat.pendingNavigateTo,
     chat.pendingOpenTab, chat.pendingSetDesign, chat.selectedAgent,
@@ -57,6 +58,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     answerQuestions: chat.answerQuestions,
     respondToMission: chat.respondToMission,
     respondToVault: chat.respondToVault,
+    respondToVaultRequest: chat.respondToVaultRequest,
     respondToWhatsApp: chat.respondToWhatsApp,
     respondToEmail: chat.respondToEmail,
     consumeOpenFile: chat.consumeOpenFile,
@@ -76,7 +78,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     undoFork: chat.undoFork,
   }), [
     chat.send, chat.stop, chat.answerQuestions,
-    chat.respondToMission, chat.respondToVault,
+    chat.respondToMission, chat.respondToVault, chat.respondToVaultRequest,
     chat.respondToWhatsApp, chat.respondToEmail,
     chat.consumeOpenFile, chat.consumeNavigateTo,
     chat.consumeOpenTab, chat.consumeSetDesign,

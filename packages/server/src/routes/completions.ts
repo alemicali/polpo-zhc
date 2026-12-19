@@ -245,7 +245,7 @@ const completionResponseSchema = z.object({
       role: z.literal("assistant"),
       content: z.string(),
     }),
-    finish_reason: z.enum(["stop", "length", "ask_user", "mission_preview", "vault_preview", "open_file", "navigate_to", "open_tab", "set_design", "widget_render"]),
+    finish_reason: z.enum(["stop", "length", "ask_user", "mission_preview", "vault_preview", "vault_request", "open_file", "navigate_to", "open_tab", "set_design", "widget_render"]),
   })),
   usage: z.object({
     prompt_tokens: z.number().int(),
@@ -450,6 +450,24 @@ function sseChunk(
  * The mission_preview payload of a create_mission call: every field of the call (name, plan,
  * prompt, budgetUsd), so approving it creates the mission exactly as proposed.
  */
+/** The secure credential form a chat asks for: what the person is asked to type, never a value. */
+export function vaultRequestOf(args: Record<string, unknown>, agent: string | undefined): {
+  agent: string; service: string; type: string; label?: string; reason?: string; fields?: string[];
+} {
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const fields = Array.isArray(args.fields) ? args.fields.filter((f): f is string => typeof f === "string" && !!f.trim()).map((f) => f.trim()).slice(0, 12) : [];
+  const label = str(args.label);
+  const reason = str(args.reason);
+  return {
+    agent: agent ?? str(args.agent) ?? "",
+    service: str(args.service) ?? "",
+    type: str(args.type) ?? "custom",
+    ...(label ? { label } : {}),
+    ...(reason ? { reason } : {}),
+    ...(fields.length ? { fields } : {}),
+  };
+}
+
 export function missionPreviewOf(args: Record<string, unknown>, data: unknown): { name: string; data: unknown; prompt?: string; budgetUsd?: number } {
   return {
     name: args.name as string,
@@ -1861,6 +1879,10 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
                 await emit(sseChunk(completionId, {}, "mission_preview", {
                   mission_preview: missionPreviewOf(args, missionData),
                 }));
+              } else if (interactiveCall.name === "request_vault_entry") {
+                await emit(sseChunk(completionId, {}, "vault_request", {
+                  vault_request: vaultRequestOf(interactiveCall.arguments as Record<string, unknown>, agentMode ? body.agent : undefined),
+                }));
               } else if (interactiveCall.name === "set_vault_entry") {
                 const args = interactiveCall.arguments as Record<string, unknown>;
                 await emit(sseChunk(completionId, {}, "vault_preview", {
@@ -2331,6 +2353,18 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
                   message: { role: "assistant" as const, content: finalText },
                   finish_reason: "mission_preview" as const,
                   mission_preview: missionPreviewOf(args, missionData),
+                }],
+              });
+            }
+
+            if (interactiveCall.name === "request_vault_entry") {
+              return c.json({
+                ...baseResponse,
+                choices: [{
+                  index: 0,
+                  message: { role: "assistant" as const, content: finalText },
+                  finish_reason: "vault_request" as const,
+                  vault_request: vaultRequestOf(interactiveCall.arguments as Record<string, unknown>, agentMode ? body.agent : undefined),
                 }],
               });
             }

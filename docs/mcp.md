@@ -370,6 +370,7 @@ A Polpo turn can stop to ask the person something, or to show something that nee
 | `mission_preview` | `mission: { name, plan }` | `action: execute` (with `confirm: true`), `save_draft`, `refine` (with `feedback`), `cancel` |
 | `whatsapp_preview`, `email_preview` | the message | `action: send` (with `confirm: true`), `refine`, `cancel` |
 | `vault_preview` | the service and the names of the fields, never the values | `cancel`; the person enters secrets in the dashboard (`dashboard_url`) |
+| `vault_request` | an agent's secure credential form: type, service, label, reason, field names | `done` once the person saved it (web chat, app or `dashboard_url`), `cancel`; secrets are never typed through MCP |
 
 `polpo_answer` does what the web chat does (the same REST calls: create and run the mission, send the email…), then the conversation goes on and Polpo's next reply comes back. The pending item is read from the conversation itself, so it survives between requests; pass `pending_id` to be sure you answer the one you showed. Links Polpo opens in the web chat (a file, a page, a tab) come back as `links`.
 

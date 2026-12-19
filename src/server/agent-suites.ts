@@ -136,7 +136,7 @@ export interface RunOptions {
   onProgress?: (run: SuiteRun) => void;
 }
 
-const INTERACTIVE_REASONS = new Set(["ask_user", "email_preview", "whatsapp_preview", "vault_preview", "mission_preview"]);
+const INTERACTIVE_REASONS = new Set(["ask_user", "email_preview", "whatsapp_preview", "vault_preview", "vault_request", "mission_preview"]);
 
 function errorText(err: unknown): string { return err instanceof Error ? err.message : String(err); }
 

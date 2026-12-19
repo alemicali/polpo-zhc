@@ -1362,6 +1362,34 @@ const setVaultEntryTool: Tool = {
   }),
 };
 
+const VAULT_REQUEST_DESCRIPTION = "Open a secure form in the chat where the person types a credential themselves: a payment card, a login, an API key, an address, SMTP/IMAP, OAuth or custom fields. "
+  + "The values are saved encrypted in the vault and NEVER reach you: you get back only the entry's name and type (a card: brand and last 4 digits). "
+  + "Use it whenever you need a secret or personal data the vault does not have yet (vault_list shows what is there). "
+  + "Never ask the person to type or paste passwords, card numbers, CVVs or keys in the conversation, and do not open the vault page instead: call this. "
+  + "Once saved, use the entry by its service name (vault_get, browser_fill with from_vault, browser_autofill). One form per call; the conversation waits for it.";
+const vaultRequestParams = {
+  type: Type.Union([
+    Type.Literal("card"), Type.Literal("login"), Type.Literal("api_key"), Type.Literal("address"),
+    Type.Literal("smtp"), Type.Literal("imap"), Type.Literal("oauth"), Type.Literal("custom"),
+  ], { description: "What to ask for: card (payment card), login (username + password), api_key, address (billing / shipping data), smtp, imap, oauth, custom (the fields you name)" }),
+  service: Type.String({ description: "Vault key for the entry, lowercase, no spaces (e.g. 'amazon', 'virtual-card', 'billing-address'); the person can change it" }),
+  label: Type.Optional(Type.String({ description: "Human-readable name (e.g. 'Amazon account', 'Company virtual card')" })),
+  reason: Type.Optional(Type.String({ description: "One short sentence shown on the form, in the person's language: what it is for (e.g. 'To pay the hotel on booking.com')" })),
+  fields: Type.Optional(Type.Array(Type.String(), { maxItems: 12, description: "type custom only: the names of the fields to ask for (e.g. ['username', 'pin'])" })),
+};
+/** An agent's chat: asks the person for a credential of its own vault (the values never reach the model). */
+export const requestVaultEntryTool: Tool = {
+  name: "request_vault_entry",
+  description: VAULT_REQUEST_DESCRIPTION,
+  parameters: Type.Object(vaultRequestParams),
+};
+/** Polpo's chat: the same form, for the vault of the agent named. */
+const orchestratorRequestVaultEntryTool: Tool = {
+  name: "request_vault_entry",
+  description: `${VAULT_REQUEST_DESCRIPTION} Payment cards: prefer this to telling the person to open the dashboard.`,
+  parameters: Type.Object({ agent: Type.String({ description: "The agent that owns the entry" }), ...vaultRequestParams }),
+};
+
 const updateVaultCredentialsTool: Tool = {
   name: "update_vault_credentials",
   description: "Update specific credential fields in an existing vault entry without overwriting the entire entry. Only the provided fields are merged — existing fields are preserved. Use this instead of set_vault_entry when you only need to change a password, rotate a key, or add a field. Pass `allowedAgents` to also update sharing (REPLACES the list, pass [] to revoke all shares). "
@@ -2643,7 +2671,7 @@ export const WRITE_TOOLS = new Set([
   // Team
   "add_agent", "remove_agent", "update_agent", "rename_team", "add_team", "remove_team",
   // Vault & Identity
-  "set_vault_entry", "update_vault_credentials", "remove_vault_entry", "share_vault_entry", "generate_vault_login", "set_identity",
+  "set_vault_entry", "request_vault_entry", "update_vault_credentials", "remove_vault_entry", "share_vault_entry", "generate_vault_login", "set_identity",
   // Approvals & Checkpoints
   "approve_request", "reject_request", "resume_checkpoint",
   // Scheduling
@@ -2705,7 +2733,7 @@ for (const { name } of BRIDGED_TOOLS) (bridgedReadOnly(name) ? READ_TOOLS : WRIT
 // emette un chunk widget_render durante l'esecuzione, NON ferma il turn,
 // e può essere chiamato N volte nello stesso turno (multiple widgets
 // inline). Gli interactive bloccano il turn aspettando input utente.
-export const INTERACTIVE_TOOLS = new Set(["ask_user", "create_mission", "set_vault_entry", "open_file", "navigate_to", "open_tab", "set_design"]);
+export const INTERACTIVE_TOOLS = new Set(["ask_user", "create_mission", "set_vault_entry", "request_vault_entry", "open_file", "navigate_to", "open_tab", "set_design"]);
 export const CLIENT_SIDE_CHAT_TOOLS: Tool[] = [openFileTool, navigateToTool, openTabTool];
 export const CLIENT_SIDE_CHAT_TOOL_NAMES = new Set(CLIENT_SIDE_CHAT_TOOLS.map((tool) => tool.name));
 
@@ -2784,7 +2812,7 @@ export const ALL_ORCHESTRATOR_TOOLS: Tool[] = [
   // Team (7)
   listTeamsTool, addAgentTool, removeAgentTool, updateAgentTool, renameTeamTool, addTeamTool, removeTeamTool, sandboxStatusTool,
   // Vault (5)
-  setVaultEntryTool, updateVaultCredentialsTool, removeVaultEntryTool, listVaultTool, shareVaultEntryTool, generateVaultLoginTool, cardSpendingTool,
+  setVaultEntryTool, orchestratorRequestVaultEntryTool, updateVaultCredentialsTool, removeVaultEntryTool, listVaultTool, shareVaultEntryTool, generateVaultLoginTool, cardSpendingTool,
   // Identity (2)
   setIdentityTool, getIdentityTool,
   // Approvals & Checkpoints (3)
@@ -3389,6 +3417,8 @@ export async function executeOrchestratorTool(
       // ── Interactive (handled by the calling loop, not here) ──
       case "ask_user":
         return "Questions sent to user. Waiting for answers.";
+      case "request_vault_entry":
+        return "The secure form opens only in a chat with the person (web or app). Here, ask them to add it in the dashboard: Agent → Credentials → Add.";
       case "render_widget":
         // Validation + emit happen in the completions loop. If we ever get here it
         // means the tool wasn't intercepted — fall back to validating args so the
@@ -3667,6 +3697,12 @@ export async function formatToolDetails(
       if (args.agent) main.push(["Agent", String(args.agent)]);
       main.push(["Old", trunc(args.oldString, 80)]);
       main.push(["New", trunc(args.newString, 80)]);
+      break;
+    case "request_vault_entry":
+      if (args.agent) main.push(["Agent", String(args.agent)]);
+      main.push(["Service", String(args.service)]);
+      main.push(["Type", String(args.type)]);
+      if (args.reason) extra.push(["Reason", trunc(args.reason, 200)]);
       break;
     case "set_vault_entry":
       main.push(["Agent", String(args.agent)]);

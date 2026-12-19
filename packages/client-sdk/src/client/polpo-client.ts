@@ -126,6 +126,7 @@ import type {
   AskUserPayload,
   MissionPreviewPayload,
   VaultPreviewPayload,
+  VaultRequestPayload,
   OpenFilePayload,
   NavigateToPayload,
   OpenTabPayload,
@@ -315,6 +316,9 @@ export class ChatCompletionStream implements AsyncIterable<ChatCompletionChunk> 
   /** If the stream ended with finish_reason "vault_preview", this contains the proposed vault entry. */
   vaultPreview: VaultPreviewPayload | null = null;
 
+  /** If the stream ended with finish_reason "vault_request", the secure credential form to show. */
+  vaultRequest: VaultRequestPayload | null = null;
+
   /** If the stream ended with finish_reason "open_file", this contains the file path to open. */
   openFile: OpenFilePayload | null = null;
 
@@ -445,6 +449,9 @@ export class ChatCompletionStream implements AsyncIterable<ChatCompletionChunk> 
             // Capture vault_preview payload from the chunk
             if (choice?.finish_reason === "vault_preview" && choice.vault_preview) {
               this.vaultPreview = choice.vault_preview;
+            }
+            if (choice?.finish_reason === "vault_request" && choice.vault_request) {
+              this.vaultRequest = choice.vault_request;
             }
             // Capture open_file payload from the chunk
             if (choice?.finish_reason === "open_file" && choice.open_file) {

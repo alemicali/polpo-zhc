@@ -170,6 +170,7 @@ import { ChatHistoryList, type ChatHistoryListProps } from "@/components/chat/ch
 import type { HistorySurface } from "@/components/chat/history-styles";
 import { useMemberDirectory } from "@/components/groups/use-member-directory";
 import { VoiceCallBar, VoiceCallButton } from "@/components/chat/voice-call";
+import { VaultRequestCard } from "@/components/chat/vault-request-card";
 import { useVoiceCall } from "@/hooks/use-voice-call";
 import { useGroups } from "@/hooks/use-rooms";
 import {
@@ -2621,9 +2622,9 @@ function useChatSandboxInfo(agentName: string | null): ChatSandboxInfo | null {
 
 function ChatMessages() {
   const orchestratorName = useOrchestratorName();
-  const { messages, isLoading, messagesLoading, pendingQuestions, pendingMission, pendingVault, pendingWhatsApp, pendingEmail, pendingSetDesign, selectedAgent, sessions, sessionId } = useChatState();
+  const { messages, isLoading, messagesLoading, pendingQuestions, pendingMission, pendingVault, pendingVaultRequest, pendingWhatsApp, pendingEmail, pendingSetDesign, selectedAgent, sessions, sessionId } = useChatState();
   const chatSandbox = useChatSandboxInfo(selectedAgent ?? sessions.find((s) => s.id === sessionId)?.agent ?? null);
-  const { answerQuestions, respondToMission, respondToVault, respondToWhatsApp, respondToEmail, consumeSetDesign, forkSession, loadSession } = useChatActions();
+  const { answerQuestions, respondToMission, respondToVault, respondToVaultRequest, respondToWhatsApp, respondToEmail, consumeSetDesign, forkSession, loadSession } = useChatActions();
 
   // Branches: this session's origin (breadcrumb) and the branches started from its messages.
   const currentSession = sessions.find((s) => s.id === sessionId);
@@ -2907,6 +2908,13 @@ function ChatMessages() {
                             disabled={isLoading || !pendingMission}
                           />
                         )}
+                        {msg.vaultRequest && (
+                          <VaultRequestCard
+                            request={msg.vaultRequest}
+                            onRespond={respondToVaultRequest}
+                            disabled={isLoading || !pendingVaultRequest}
+                          />
+                        )}
                         {msg.vaultPreview && (
                           <VaultPreviewCard
                             preview={msg.vaultPreview}
@@ -2997,7 +3005,7 @@ function ChatInput({ embedded = false }: { embedded?: boolean } = {}) {
   const routeId = /^\/artifacts\/(art_[\w-]+)\/?$/.exec(location.pathname)?.[1];
   const mobileId = location.pathname === "/chat" ? new URLSearchParams(location.search).get("artifact") : null;
   const artifactId = routeId ?? (mobileId && /^art_[\w-]+$/.test(mobileId) ? mobileId : undefined);
-  const { messages, isLoading, pendingQuestions, pendingMission, pendingVault, pendingWhatsApp, pendingEmail, pendingSetDesign, sessionId, selectedAgent, sessions, activeSessionKey } = useChatState();
+  const { messages, isLoading, pendingQuestions, pendingMission, pendingVault, pendingVaultRequest, pendingWhatsApp, pendingEmail, pendingSetDesign, sessionId, selectedAgent, sessions, activeSessionKey } = useChatState();
   const { send, stop, steer, cancelSteer } = useChatActions();
   const quote = useArtifactQuote(artifactId, sessionId);
   const steersPending = usePendingSteers(activeSessionKey);
@@ -3588,7 +3596,7 @@ function ChatInput({ embedded = false }: { embedded?: boolean } = {}) {
             <AttachmentPreview onCount={setAttachmentCount} />
             <PromptInputTextarea
               ref={textareaRef}
-              placeholder={isLoading ? `Add to ${recipientName}'s response — Enter sends now, Ctrl+Enter queues` : pendingQuestions ? "Answer the questions above first..." : pendingMission ? "Review the mission preview above..." : pendingVault ? "Review the vault entry above..." : pendingWhatsApp ? "Confirm the WhatsApp message above first..." : pendingEmail ? "Confirm the email above first..." : pendingSetDesign ? "Review the design preview above..." : `Message ${recipientName}...`}
+              placeholder={isLoading ? `Add to ${recipientName}'s response — Enter sends now, Ctrl+Enter queues` : pendingQuestions ? "Answer the questions above first..." : pendingMission ? "Review the mission preview above..." : pendingVault ? "Review the vault entry above..." : pendingVaultRequest ? "Fill in the secure form above, or choose Not now..." : pendingWhatsApp ? "Confirm the WhatsApp message above first..." : pendingEmail ? "Confirm the email above first..." : pendingSetDesign ? "Review the design preview above..." : `Message ${recipientName}...`}
               disabled={inputDisabled}
               onKeyDown={(e) => {
                 mentionRef.current?.handleTextareaKeyDown(e);

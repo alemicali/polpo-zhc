@@ -10,6 +10,7 @@
  * - useProjectInfo — fetches project name from orchestrator state
  */
 
+import { vaultRequestFromArgs, vaultRequestReply } from "@/lib/vault-request";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useEvents, usePolpo, useSessions } from "@polpo-ai/react";
 import type { ChatMessage, ChatCompletionMessage, PolpoConfig } from "@polpo-ai/react";
@@ -109,6 +110,21 @@ export interface VaultPreviewData {
 }
 
 export type VaultPreviewAction = "confirm" | "cancel";
+
+/** A secure credential form an agent asked for (request_vault_entry): what to ask, never a value. */
+export interface VaultRequestData {
+  agent: string;
+  service: string;
+  type: VaultPreviewData["type"];
+  label?: string;
+  reason?: string;
+  fields?: string[];
+}
+
+/** What the person did with the form: the saved entry's name and a masked summary, or nothing. */
+export type VaultRequestOutcome =
+  | { action: "saved"; service: string; type: VaultPreviewData["type"]; label?: string; summary: string }
+  | { action: "cancel" };
 
 // Local mirror of SDK whatsapp / email preview types — approval gate
 // for side-effect tools (whatsapp_send, whatsapp_send_file, email_send).
@@ -303,6 +319,7 @@ export interface ChatMessageWithQuestions extends Omit<ChatMessage, "segments"> 
   askUserQuestions?: AskUserQuestion[];
   missionPreview?: MissionPreviewData;
   vaultPreview?: VaultPreviewData;
+  vaultRequest?: VaultRequestData;
   whatsappPreview?: WhatsAppPreviewData;
   emailPreview?: EmailPreviewData;
   /** Inline interactive HTML widgets emitted by render_widget. Multiple
@@ -342,6 +359,7 @@ interface SessionPendingState {
   questions: AskUserQuestion[] | null;
   mission: MissionPreviewData | null;
   vault: VaultPreviewData | null;
+  vaultRequest: VaultRequestData | null;
   whatsapp: WhatsAppPreviewData | null;
   email: EmailPreviewData | null;
   openFile: OpenFileData | null;
@@ -425,6 +443,7 @@ export function useChat() {
   const pendingQuestions = pendingState?.questions ?? null;
   const pendingMission = pendingState?.mission ?? null;
   const pendingVault = pendingState?.vault ?? null;
+  const pendingVaultRequest = pendingState?.vaultRequest ?? null;
   const pendingWhatsApp = pendingState?.whatsapp ?? null;
   const pendingEmail = pendingState?.email ?? null;
   const pendingOpenFile = pendingState?.openFile ?? null;
@@ -462,7 +481,7 @@ export function useChat() {
       const current = prev[key] ?? {
         questions: null,
         mission: null,
-        vault: null,
+        vault: null, vaultRequest: null,
         whatsapp: null,
         email: null,
         openFile: null,
@@ -484,7 +503,7 @@ export function useChat() {
     setSessionPending(key, {
       questions: null,
       mission: null,
-      vault: null,
+      vault: null, vaultRequest: null,
       whatsapp: null,
       email: null,
       openFile: null,
@@ -608,6 +627,11 @@ export function useChat() {
         };
         lastMsg.missionPreview = preview;
         setSessionPending(key, { mission: preview });
+      } else if (tc.name === "request_vault_entry" && tc.arguments) {
+        const args = tc.arguments as Record<string, unknown>;
+        const request = vaultRequestFromArgs(args, (args.agent as string | undefined) ?? selectedAgentRef.current ?? "");
+        lastMsg.vaultRequest = request;
+        setSessionPending(key, { vaultRequest: request });
       } else if (tc.name === "set_vault_entry" && tc.arguments) {
         const args = tc.arguments as Record<string, unknown>;
         const vaultPreview: VaultPreviewData = {
@@ -1529,7 +1553,7 @@ export function useChat() {
             : m
           )
         );
-        setSessionPending(streamSessionKey, { questions: stream.askUser.questions, mission: null, vault: null, whatsapp: null, email: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
+        setSessionPending(streamSessionKey, { questions: stream.askUser.questions, mission: null, vault: null, vaultRequest: null, whatsapp: null, email: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
         appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
       } else if (stream.missionPreview) {
         // Mission preview — show interactive card for user to Execute/Draft/Refine/Cancel
@@ -1547,7 +1571,15 @@ export function useChat() {
             : m
           )
         );
-        setSessionPending(streamSessionKey, { mission: preview, questions: null, vault: null, whatsapp: null, email: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
+        setSessionPending(streamSessionKey, { mission: preview, questions: null, vault: null, vaultRequest: null, whatsapp: null, email: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
+        appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
+      } else if (stream.vaultRequest) {
+        // A secure credential form: the person types the values, they go to the vault and never to the model
+        const request = vaultRequestFromArgs(stream.vaultRequest as unknown as Record<string, unknown>, stream.vaultRequest.agent);
+        updateSessionMessages(streamSessionKey, (prev) =>
+          prev.map((m) => (m.id === currentAssistantId ? { ...m, ...messagePatch(), vaultRequest: request } : m)),
+        );
+        setSessionPending(streamSessionKey, { vaultRequest: request, vault: null, questions: null, mission: null, whatsapp: null, email: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
         appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
       } else if (stream.vaultPreview) {
         // Vault preview — show interactive card for user to Confirm/Cancel
@@ -1579,7 +1611,7 @@ export function useChat() {
             : m
           )
         );
-        setSessionPending(streamSessionKey, { whatsapp: wp, questions: null, mission: null, vault: null, email: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
+        setSessionPending(streamSessionKey, { whatsapp: wp, questions: null, mission: null, vault: null, vaultRequest: null, email: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
         appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
       } else if (stream.emailPreview) {
         // Email preview — Side-effect approval gate. Server emitted
@@ -1592,7 +1624,7 @@ export function useChat() {
             : m
           )
         );
-        setSessionPending(streamSessionKey, { email: ep, questions: null, mission: null, vault: null, whatsapp: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
+        setSessionPending(streamSessionKey, { email: ep, questions: null, mission: null, vault: null, vaultRequest: null, whatsapp: null, openFile: null, navigateTo: null, openTab: null, setDesign: null });
         appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
       } else if (stream.openFile) {
         // Client-side open_file — open file preview dialog
@@ -1607,7 +1639,7 @@ export function useChat() {
             : m
           )
         );
-        setSessionPending(streamSessionKey, { openFile: openFileData, questions: null, mission: null, vault: null, whatsapp: null, email: null, navigateTo: null, openTab: null, setDesign: null });
+        setSessionPending(streamSessionKey, { openFile: openFileData, questions: null, mission: null, vault: null, vaultRequest: null, whatsapp: null, email: null, navigateTo: null, openTab: null, setDesign: null });
         appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
       } else if (stream.navigateTo) {
         // Client-side navigate_to — navigate the UI to a specific page
@@ -1627,7 +1659,7 @@ export function useChat() {
             : m
           )
         );
-        setSessionPending(streamSessionKey, { navigateTo: navData, questions: null, mission: null, vault: null, whatsapp: null, email: null, openFile: null, openTab: null, setDesign: null });
+        setSessionPending(streamSessionKey, { navigateTo: navData, questions: null, mission: null, vault: null, vaultRequest: null, whatsapp: null, email: null, openFile: null, openTab: null, setDesign: null });
         appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
       } else if (stream.openTab) {
         // Client-side open_tab — open URL in new browser tab
@@ -1643,7 +1675,7 @@ export function useChat() {
             : m
           )
         );
-        setSessionPending(streamSessionKey, { openTab: openTabData, questions: null, mission: null, vault: null, whatsapp: null, email: null, openFile: null, navigateTo: null, setDesign: null });
+        setSessionPending(streamSessionKey, { openTab: openTabData, questions: null, mission: null, vault: null, vaultRequest: null, whatsapp: null, email: null, openFile: null, navigateTo: null, setDesign: null });
         appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
       } else if (stream.setDesign) {
         // Client-side set_design — show preview card and wait for user confirmation
@@ -1694,7 +1726,7 @@ export function useChat() {
             },
           ];
         });
-        setSessionPending(streamSessionKey, { setDesign: setDesignData, questions: null, mission: null, vault: null, whatsapp: null, email: null, openFile: null, navigateTo: null, openTab: null });
+        setSessionPending(streamSessionKey, { setDesign: setDesignData, questions: null, mission: null, vault: null, vaultRequest: null, whatsapp: null, email: null, openFile: null, navigateTo: null, openTab: null });
         appendConversation(streamSessionKey, { role: "assistant", content: fullContent });
       } else if (widgets.length > 0 || stream.widgetRender) {
         // Widget render — display-only intercept. N widget catturati in
@@ -2204,7 +2236,7 @@ export function useChat() {
     async (action: VaultPreviewAction, editedCredentials?: Record<string, string>) => {
       if (!pendingVault) return;
 
-      setSessionPending(activeSessionKeyRef.current, { vault: null });
+      setSessionPending(activeSessionKeyRef.current, { vault: null, vaultRequest: null });
 
       if (action === "confirm") {
         const creds = editedCredentials ?? pendingVault.credentials;
@@ -2237,6 +2269,17 @@ export function useChat() {
       }
     },
     [appendUserAndStream, client, pendingVault, setSessionPending]
+  );
+
+  // Vault request: the form saved the entry itself (POST /vault/entries). The agent is told only
+  // the entry's name, type and a masked summary — never a value.
+  const respondToVaultRequest = useCallback(
+    async (outcome: VaultRequestOutcome) => {
+      if (!pendingVaultRequest) return;
+      setSessionPending(activeSessionKeyRef.current, { vaultRequest: null });
+      await appendUserAndStream(vaultRequestReply(pendingVaultRequest, outcome));
+    },
+    [appendUserAndStream, pendingVaultRequest, setSessionPending]
   );
 
   // ── WhatsApp / Email approval-gate response handlers ───────────────
@@ -2477,6 +2520,7 @@ export function useChat() {
     pendingQuestions,
     pendingMission,
     pendingVault,
+    pendingVaultRequest,
     pendingWhatsApp,
     pendingEmail,
     pendingOpenFile,
@@ -2489,6 +2533,7 @@ export function useChat() {
     answerQuestions,
     respondToMission,
     respondToVault,
+    respondToVaultRequest,
     respondToWhatsApp,
     respondToEmail,
     consumeOpenFile,

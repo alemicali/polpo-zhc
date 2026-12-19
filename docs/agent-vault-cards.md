@@ -49,9 +49,25 @@ allowed merchants. Never the main card. 3-D Secure confirmations still arrive on
 phone: an agent cannot complete them alone.
 
 Cards are added and their number / CVV changed only from the dashboard (Agent → Credentials → Add →
-Card) or `POST /vault/entries` / `PATCH /vault/entries/{agent}/{service}`. Polpo's chat refuses them
-(the number would pass through the conversation); chat, MCP and REST can change a card's approval
-rule, threshold, billing address and label.
+Card), the secure form below, or `POST /vault/entries` / `PATCH /vault/entries/{agent}/{service}`.
+`set_vault_entry` refuses them (its values come from the model, so the number would pass through the
+conversation); chat, MCP and REST can change a card's approval rule, threshold, billing address and label.
+
+### The secure form in a chat: `request_vault_entry`
+
+When an agent needs a card, a login, a key or an address its vault does not have, it calls
+`request_vault_entry` (type, a suggested service name, a label, a one-line reason; for `custom`, the
+field names). The chat stops and shows a card; **Fill in** opens the same form as Agent → Credentials,
+which saves the entry itself (`POST /vault/entries`, encrypted at rest). The agent is told only the
+entry's name, type and a masked summary (a card: brand and last 4 digits; anything else: the field
+names) — what the person types never reaches the model, the chat history or the logs. An agent's
+chat always saves into its own vault; Polpo's chat names the agent.
+
+Everywhere else the form cannot be typed: over MCP the turn comes back as `pending.kind:
+"vault_request"` (answer `done` once the person saved it in the web chat, the app or the dashboard,
+or `cancel`); on a channel (WhatsApp, Telegram…) the agent replies that the form is in the Polpo chat.
+Completions stream it as `finish_reason: "vault_request"` with a `vault_request` payload (SDK:
+`VaultRequestPayload`, `stream.vaultRequest`).
 
 ## Filling a form: `browser_autofill`
 
@@ -138,7 +154,7 @@ and CVV: only `browser_autofill` types them.
 |---|---|
 | REST | `POST /vault/entries` (types `address`, `card`; validated), `PATCH /vault/entries/{agent}/{service}`, `GET /vault/entries/{agent}` and `GET /vault/entries/{agent}/{service}` (masked card, address fields), `GET /vault/cards/spending` |
 | MCP | `polpo_vault_list` (masked cards, addresses), `polpo_vault_address_save`, `polpo_vault_card_settings`, `polpo_vault_card_spending`, `polpo_vault_show` (card widget) |
-| Chat | `set_vault_entry` (addresses), `update_vault_credentials` (card settings), `list_vault`, `card_spending` |
+| Chat | `request_vault_entry` (the secure form: cards included), `set_vault_entry` (addresses), `update_vault_credentials` (card settings), `list_vault`, `card_spending` |
 | Agent tools | `vault_list` / `vault_get` (masked cards, full addresses), `browser_autofill` |
 | SDK | `VaultEntryMeta.card` / `.address`, `MaskedCardView`, `VaultAddress`, `CardSpendRecord`, `getVaultEntry`, `listCardSpending`, `useCardSpending` |
 
