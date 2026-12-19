@@ -221,6 +221,10 @@ export class FilePeerStore implements PeerStore {
     this.saveSessions();
   }
 
+  async listSessionMappings(): Promise<Array<{ peerId: string; sessionId: string }>> {
+    return [...this.sessionMap].map(([peerId, sessionId]) => ({ peerId, sessionId }));
+  }
+
   async clearSession(peerId: string): Promise<void> {
     const canonicalId = await this.resolveCanonicalId(peerId);
     this.sessionMap.delete(canonicalId);

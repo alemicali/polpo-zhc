@@ -3186,6 +3186,8 @@ export interface ChatSession {
   starred?: boolean;
   /** Channel conversation the session belongs to (e.g. a Telegram group). */
   scope?: string;
+  /** The channel a channel conversation comes from (telegram, whatsapp, whatsapp-business, slack...); none for web chats. */
+  channel?: string;
   /** Set on a branch: the session it was forked from. */
   parentSessionId?: string;
   /** Set on a branch: the parent's message the branch starts after. */

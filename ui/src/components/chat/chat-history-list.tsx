@@ -8,8 +8,11 @@
  *   Search              (title or agent; "/" while the history has focus)
  *   Pinned              (the thread's `starred` flag)
  *   Groups              (multi-agent rooms; hidden when there are none)
- *   Recents ⇅           By chat: Today, Yesterday, Previous 7 days, Previous 30 days, months
- *                       By agent: one collapsible section per agent, the orchestrator first
+ *   Recents ⚙           the View menu: group by date (Today, Yesterday, Previous 7 days,
+ *                       Previous 30 days, months), agent (one collapsible section each, the
+ *                       orchestrator first), channel, status or none; sort by most recent or
+ *                       name; filter by channel, agent, status and kind (direct or channel
+ *                       groups). Kept per person in this browser.
  *
  * Rows: one line; on hover or focus a ⋯ menu (Pin/Unpin, Rename, Delete with confirm), the same
  * actions on right-click. Keyboard: ↑/↓ (Home/End) move between rows, Enter opens, Delete asks
@@ -27,8 +30,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowDownUp,
-  Check,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -39,6 +40,7 @@ import {
   Pin,
   PinOff,
   Search,
+  SlidersHorizontal,
   SquarePen,
   Trash2,
   UsersRound,
@@ -48,10 +50,16 @@ import { useAgents } from "@polpo-ai/react";
 import type { AgentConfig } from "@polpo-ai/react";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -68,19 +76,32 @@ import { useOrchestratorName } from "@/lib/orchestrator-name";
 import { cn } from "@/lib/utils";
 import {
   ORCHESTRATOR_KEY,
+  WEB_CHANNEL,
   agentKeyOf,
+  applyFilters,
+  channelKeyOf,
+  channelLabel,
   filterSessions,
   groupByAgent,
+  groupByChannel,
   groupByDate,
+  groupByStatus,
   pinnedOf,
+  sortSessions,
   splitCheckRuns,
   unpinnedOf,
+  type HistorySection,
   type HistorySession,
 } from "@/lib/chat-history";
 import {
-  setChatHistoryOrganize,
-  useChatHistoryOrganize,
-  type ChatHistoryOrganize,
+  clearChatHistoryFilters,
+  setChatHistoryView,
+  useChatHistoryView,
+  viewHasFilters,
+  type ChatHistoryGroup,
+  type ChatHistoryKind,
+  type ChatHistorySort,
+  type ChatHistoryView,
 } from "@/hooks/use-chat-history-organize";
 import { NewChatMenu } from "@/components/groups/new-chat-menu";
 import { ORCHESTRATOR_MEMBER_ID } from "@/lib/rooms-api";
@@ -146,6 +167,7 @@ function SessionRow({
   onAskDelete,
   checkRuns,
   checkRunsActive,
+  channelName,
 }: {
   session: HistorySession;
   active: boolean;
@@ -161,6 +183,8 @@ function SessionRow({
   /** Where this chat's scheduled checks work: a sub-row under it. */
   checkRuns?: HistorySession;
   checkRunsActive?: boolean;
+  /** The channel the chat comes from, shown small at the end (none: a chat in Polpo). */
+  channelName?: string;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const pinned = !!session.starred;
@@ -179,7 +203,7 @@ function SessionRow({
             data-history-row
             data-session-id={session.id}
             aria-current={active ? "page" : undefined}
-            title={showAgent ? `${title} · ${agentName}` : title}
+            title={[title, showAgent ? agentName : "", channelName ?? ""].filter(Boolean).join(" · ")}
             onClick={() => onSelect(session.id)}
             className={cn(styles.row, "pr-8", active ? styles.rowActive : styles.rowIdle)}
           >
@@ -202,6 +226,9 @@ function SessionRow({
               <GitBranch className="h-3 w-3 shrink-0 opacity-60" aria-label="Branch" />
             )}
             <span className="min-w-0 flex-1 truncate">{title}</span>
+            {channelName && (
+              <span className={cn("shrink-0 text-micro transition-opacity group-hover/row:opacity-0", styles.muted, streaming && "opacity-0")}>{channelName}</span>
+            )}
           </button>
           {streaming && (
             <span
@@ -303,8 +330,35 @@ function SectionLabel({ children, styles, sticky, action }: {
   );
 }
 
-function OrganizeMenu({ value, styles }: { value: ChatHistoryOrganize; styles: HistoryStyles }) {
-  const options: Array<[ChatHistoryOrganize, string]> = [["chat", "By chat"], ["agent", "By agent"]];
+const GROUP_OPTIONS: Array<[ChatHistoryGroup, string]> = [
+  ["date", "Date"], ["agent", "Agent"], ["channel", "Channel"], ["status", "Status"], ["none", "None"],
+];
+const SORT_OPTIONS: Array<[ChatHistorySort, string]> = [["recent", "Most recent"], ["name", "Name"]];
+const KIND_OPTIONS: Array<[ChatHistoryKind, string]> = [["all", "All chats"], ["direct", "Direct chats"], ["groups", "Channel groups"]];
+
+/** The list's section title for a grouping. */
+function viewTitle(group: ChatHistoryGroup): string {
+  return { date: "Recents", agent: "By agent", channel: "By channel", status: "By status", none: "All chats" }[group];
+}
+
+function toggled(list: readonly string[], key: string): string[] {
+  return list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
+}
+
+/** Group, sort and filter the history (the ⚙ next to the section title). */
+function ViewMenu({ view, styles, channels, agents, agentLabel }: {
+  view: ChatHistoryView;
+  styles: HistoryStyles;
+  /** The channels the chats come from (web first). */
+  channels: string[];
+  /** The agents with chats (the orchestrator's key first). */
+  agents: string[];
+  agentLabel: (key: string) => string;
+}) {
+  const filtered = viewHasFilters(view);
+  const count = (n: number) => (n > 0 ? <span className={cn("ml-auto text-micro tabular-nums", styles.muted)}>{n}</span> : null);
+  // a checkbox click keeps the menu open: several channels or agents in one go
+  const keepOpen = (event: Event) => event.preventDefault();
   return (
     <DropdownMenu>
       <Tooltip>
@@ -312,32 +366,105 @@ function OrganizeMenu({ value, styles }: { value: ChatHistoryOrganize; styles: H
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label="Organize chats"
-              className={cn("inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md", styles.iconButton)}
+              aria-label="View options"
+              data-filtered={filtered || undefined}
+              className={cn("relative inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md", styles.iconButton)}
             >
-              <ArrowDownUp className="h-3 w-3" />
+              <SlidersHorizontal className="h-3 w-3" />
+              {filtered && <span aria-hidden className="absolute right-0 top-0 h-1.5 w-1.5 rounded-pill bg-primary" />}
             </button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent side="bottom" className="text-xs">Organize</TooltipContent>
+        <TooltipContent side="bottom" className="text-xs">Group, sort and filter</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align="end" className="w-36">
-        <DropdownMenuLabel className="text-caption font-medium text-muted-foreground">Organize</DropdownMenuLabel>
-        {options.map(([option, label]) => (
-          <DropdownMenuItem
-            key={option}
-            role="menuitemradio"
-            aria-checked={value === option}
-            onSelect={() => setChatHistoryOrganize(option)}
-            className="gap-2"
-          >
-            <Check className={cn("h-3.5 w-3.5", value === option ? "opacity-100" : "opacity-0")} />
-            {label}
-          </DropdownMenuItem>
-        ))}
+      <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuLabel className="text-caption font-medium text-muted-foreground">Group by</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={view.group} onValueChange={(v) => setChatHistoryView({ group: v as ChatHistoryGroup })}>
+          {GROUP_OPTIONS.map(([value, label]) => (
+            <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-caption font-medium text-muted-foreground">Sort by</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={view.sort} onValueChange={(v) => setChatHistoryView({ sort: v as ChatHistorySort })}>
+          {SORT_OPTIONS.map(([value, label]) => (
+            <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-caption font-medium text-muted-foreground">Filter</DropdownMenuLabel>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="gap-2">Channel{count(view.channels.length)}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-72 w-52 overflow-y-auto">
+            {channels.map((key) => (
+              <DropdownMenuCheckboxItem
+                key={key}
+                checked={view.channels.includes(key)}
+                onSelect={keepOpen}
+                onCheckedChange={() => setChatHistoryView({ channels: toggled(view.channels, key) })}
+              >
+                {channelLabel(key)}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="gap-2">Agent{count(view.agents.length)}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="max-h-72 w-56 overflow-y-auto">
+            {agents.map((key) => (
+              <DropdownMenuCheckboxItem
+                key={key}
+                checked={view.agents.includes(key)}
+                onSelect={keepOpen}
+                onCheckedChange={() => setChatHistoryView({ agents: toggled(view.agents, key) })}
+              >
+                <span className="min-w-0 truncate">{agentLabel(key)}</span>
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="gap-2">Status{count(view.status === "all" ? 0 : 1)}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-44">
+            <DropdownMenuRadioGroup value={view.status} onValueChange={(v) => setChatHistoryView({ status: v === "running" ? "running" : "all" })}>
+              <DropdownMenuRadioItem value="all">Any status</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="running">Working now</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="gap-2">Kind{count(view.kind === "all" ? 0 : 1)}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-44">
+            <DropdownMenuRadioGroup value={view.kind} onValueChange={(v) => setChatHistoryView({ kind: v as ChatHistoryKind })}>
+              {KIND_OPTIONS.map(([value, label]) => (
+                <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        {filtered && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => clearChatHistoryFilters()} className="gap-2">
+              <X className="h-3.5 w-3.5" />
+              Clear filters
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** What the filters keep, in words ("WhatsApp, Telegram · Atlas · Working now"). */
+function filterSummary(view: ChatHistoryView, agentLabel: (key: string) => string): string {
+  const kind = view.kind === "direct" ? "Direct chats" : view.kind === "groups" ? "Channel groups" : "";
+  return [
+    view.channels.map(channelLabel).join(", "),
+    view.agents.map(agentLabel).join(", "),
+    view.status === "running" ? "Working now" : "",
+    kind,
+  ].filter(Boolean).join(" · ");
 }
 
 // ── the list ──
@@ -361,7 +488,7 @@ export function ChatHistoryList({
   const styles = historyStyles(surface);
   const orchestratorName = useOrchestratorName();
   const { agents } = useAgents();
-  const organize = useChatHistoryOrganize();
+  const view = useChatHistoryView();
   const [query, setQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<HistorySession | null>(null);
   const [deleteFiles, setDeleteFiles] = useState(true);
@@ -388,18 +515,40 @@ export function ChatHistoryList({
   const searching = query.trim() !== "";
   // the sessions where checks work are not chats: each shows under the chat it reports to
   const { chats, runsOf } = useMemo(() => splitCheckRuns(sessions), [sessions]);
-  const matching = useMemo(() => filterSessions(chats, query, agentLabel), [chats, query, agentLabel]);
-  const pinned = useMemo(() => pinnedOf(matching), [matching]);
-  const rest = useMemo(() => unpinnedOf(matching), [matching]);
+  const filtered = viewHasFilters(view);
+  const searched = useMemo(() => filterSessions(chats, query, agentLabel), [chats, query, agentLabel]);
+  const matching = useMemo(() => applyFilters(searched, view, streaming), [searched, view, streaming]);
+  const pinned = useMemo(() => sortSessions(pinnedOf(matching), view.sort), [matching, view.sort]);
+  const rest = useMemo(() => sortSessions(unpinnedOf(matching), view.sort), [matching, view.sort]);
   const clock = now ?? new Date();
   const clockDay = `${clock.getFullYear()}-${clock.getMonth()}-${clock.getDate()}`;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- the buckets change with the day, not the instant
-  const byDate = useMemo(() => groupByDate(rest, clock), [rest, clockDay]);
-  const byAgent = useMemo(() => groupByAgent(rest, agentLabel), [rest, agentLabel]);
+  // The sections of the chosen grouping, each sorted as chosen ("agent" renders its own way).
+  const sections = useMemo((): HistorySection<HistorySession>[] => {
+    const sorted = (list: HistorySection<HistorySession>[]) => list.map((sec) => ({ ...sec, items: sortSessions(sec.items, view.sort) }));
+    switch (view.group) {
+      case "agent": return sorted(groupByAgent(rest, agentLabel));
+      case "channel": return groupByChannel(rest);
+      case "status": return groupByStatus(rest, streaming);
+      case "none": return rest.length > 0 ? [{ key: "all", label: "", items: rest }] : [];
+      default: return sorted(groupByDate(rest, clock));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the date buckets change with the day, not the instant
+  }, [rest, view.group, view.sort, agentLabel, streaming, clockDay]);
+  // the menu's choices: the channels and agents the chats have (and any still selected)
+  const channelChoices = useMemo(() => {
+    const keys = new Set([WEB_CHANNEL, ...chats.map(channelKeyOf), ...view.channels]);
+    return [WEB_CHANNEL, ...[...keys].filter((k) => k !== WEB_CHANNEL).sort((a, b) => channelLabel(a).localeCompare(channelLabel(b)))];
+  }, [chats, view.channels]);
+  const agentFilterChoices = useMemo(() => {
+    const keys = new Set([...chats.map(agentKeyOf), ...view.agents]);
+    const others = [...keys].filter((k) => k !== ORCHESTRATOR_KEY).sort((a, b) => agentLabel(a).localeCompare(agentLabel(b)));
+    return keys.has(ORCHESTRATOR_KEY) ? [ORCHESTRATOR_KEY, ...others] : others;
+  }, [chats, view.agents, agentLabel]);
 
-  // Infinite scroll ("By chat"): the next page when the end of the list comes into view.
-  const total = organize === "chat" ? rest.length : 0;
-  const hasMore = organize === "chat" && total > limit;
+  // Infinite scroll (every grouping but "agent", which previews each agent): the next page
+  // when the end of the list comes into view.
+  const total = view.group !== "agent" ? rest.length : 0;
+  const hasMore = view.group !== "agent" && total > limit;
   useEffect(() => {
     if (!hasMore) return;
     const sentinel = sentinelRef.current;
@@ -461,7 +610,7 @@ export function ChatHistoryList({
     }
   }, [query, sessions]);
 
-  const row = (session: HistorySession, showAgent: boolean) => {
+  const row = (session: HistorySession, showAgent: boolean, showChannel = view.group !== "channel") => {
     const key = agentKeyOf(session);
     return (
       <SessionRow
@@ -479,6 +628,7 @@ export function ChatHistoryList({
         onAskDelete={setDeleteTarget}
         checkRuns={runsOf.get(session.id)}
         checkRunsActive={!!activeSessionId && runsOf.get(session.id)?.id === activeSessionId}
+        channelName={showChannel && session.channel ? channelLabel(session.channel) : undefined}
       />
     );
   };
@@ -488,16 +638,16 @@ export function ChatHistoryList({
     [agents, agentLabel],
   );
 
-  const renderByChat = () => {
+  const renderSections = () => {
     let budget = limit;
     const out: ReactNode[] = [];
-    for (const section of byDate) {
+    for (const section of sections) {
       if (budget <= 0) break;
       const items = section.items.slice(0, budget);
       budget -= items.length;
       out.push(
-        <section key={section.key} aria-label={section.label}>
-          <SectionLabel styles={styles} sticky>{section.label}</SectionLabel>
+        <section key={section.key} aria-label={section.label || viewTitle(view.group)}>
+          {section.label && <SectionLabel styles={styles} sticky>{section.label}</SectionLabel>}
           <div className="space-y-px">{items.map((s) => row(s, true))}</div>
         </section>,
       );
@@ -505,7 +655,7 @@ export function ChatHistoryList({
     return out;
   };
 
-  const renderByAgent = () => byAgent.map((section) => {
+  const renderByAgent = () => sections.map((section) => {
     const key = section.key;
     const agent = key !== ORCHESTRATOR_KEY ? agentMap.get(key) : undefined;
     const open = searching || !collapsedAgents.has(key);
@@ -587,6 +737,7 @@ export function ChatHistoryList({
   const groupsNode = renderGroups?.(query) ?? null;
   const empty = sessions.length === 0;
   const noMatches = searching && matching.length === 0;
+  const noFilterMatches = !searching && filtered && matching.length === 0 && !empty;
 
   return (
     <div
@@ -714,15 +865,34 @@ export function ChatHistoryList({
           <p className={cn("px-3 pt-3 text-small", styles.muted)}>No chats yet</p>
         ) : noMatches ? (
           <p className={cn("px-3 pt-3 text-small", styles.muted)}>No chats match your search</p>
-        ) : rest.length > 0 && (
+        ) : (rest.length > 0 || filtered) && (
           <div>
             <SectionLabel
               styles={styles}
-              action={<OrganizeMenu value={organize} styles={styles} />}
+              action={(
+                <ViewMenu
+                  view={view}
+                  styles={styles}
+                  channels={channelChoices}
+                  agents={agentFilterChoices}
+                  agentLabel={agentLabel}
+                />
+              )}
             >
-              {organize === "agent" ? "By agent" : "Recents"}
+              {viewTitle(view.group)}
             </SectionLabel>
-            {organize === "agent" ? renderByAgent() : renderByChat()}
+            {filtered && (
+              <div className={cn("flex items-center gap-1 px-3 pb-1 text-caption", styles.muted)} data-testid="history-filters">
+                <span className="min-w-0 flex-1 truncate" title={filterSummary(view, agentLabel)}>{filterSummary(view, agentLabel)}</span>
+                <button type="button" onClick={() => clearChatHistoryFilters()} className={cn("shrink-0 rounded-md px-1", styles.iconButton)}>
+                  Clear
+                </button>
+              </div>
+            )}
+            {noFilterMatches && (
+              <p className={cn("px-3 pt-2 text-small", styles.muted)}>No chats with these filters</p>
+            )}
+            {view.group === "agent" ? renderByAgent() : renderSections()}
             {hasMore && (
               <div ref={sentinelRef} className="px-3 pt-1">
                 <button

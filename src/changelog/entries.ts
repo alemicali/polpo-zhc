@@ -33,6 +33,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-19-chat-list-views",
+    date: "2026-12-19",
+    kind: "new",
+    title: "Lista chat: raggruppa, ordina e filtra come vuoi",
+    summary: "Dal menu accanto a «Recents» scegli come vedere le chat: per data, agente, canale o stato, ordinate per data o nome, e filtrate per canale, agente, stato e tipo.",
+    body: "Con tante chat aperte su web, WhatsApp, Telegram e con agenti diversi era difficile orientarsi.\n\nOra il menu accanto al titolo della lista (l'icona con i cursori) ti fa scegliere:\n- **Raggruppa** per data, agente, canale, stato (chi sta lavorando adesso) o nessuno;\n- **Ordina** per più recenti o per nome;\n- **Filtra** per canale, agente, stato e tipo (chat dirette o gruppi dei canali).\n\nSotto il titolo vedi quali filtri sono attivi e li togli con un clic. Le conversazioni che arrivano da un canale mostrano il canale in fondo alla riga. La scelta resta salvata nel browser.",
+    highlight: true,
+  },
+  {
     id: "2026-12-19-approval-resume-channels",
     date: "2026-12-19",
     kind: "improved",

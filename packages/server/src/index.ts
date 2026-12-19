@@ -13,7 +13,7 @@ export { taskRoutes } from "./routes/tasks.js";
 export { missionRoutes } from "./routes/missions.js";
 export { playbookRoutes, withFlowControlDependencies, runPlaybook, PlaybookRunError, type PlaybookRunDeps } from "./routes/playbooks.js";
 export { approvalRoutes } from "./routes/approvals.js";
-export { chatRoutes } from "./routes/chat.js";
+export { chatRoutes, channelOfScope } from "./routes/chat.js";
 export { threadRoutes } from "./routes/threads.js";
 export { vaultRoutes } from "./routes/vault.js";
 export { peerRoutes } from "./routes/peers.js";

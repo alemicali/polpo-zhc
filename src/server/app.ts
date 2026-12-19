@@ -2572,6 +2572,16 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
   authed.route("/chat", chatRoutes(() => ({
     attachmentStore: o.getAttachmentStore() ?? new FileAttachmentStore(o.getPolpoDir()),
     sessionStore: o.getSessionStore(),
+    // a channel conversation's channel: the peer the session belongs to ("telegram:7#agent:x" → telegram)
+    sessionChannels: async () => {
+      const mappings = await o.getPeerStore?.()?.listSessionMappings?.() ?? [];
+      const out = new Map<string, string>();
+      for (const { peerId, sessionId } of mappings) {
+        const channel = peerId.split(":")[0];
+        if (channel) out.set(sessionId, channel);
+      }
+      return out;
+    },
     emit: (event: string, data: unknown) => o.emit(event as any, data),
     chatQueueStore: o.getChatQueueStore(),
     turnScheduler,

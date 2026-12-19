@@ -21,19 +21,27 @@ vi.mock("@polpo-ai/react", () => ({
 
 import {
   ORCHESTRATOR_KEY,
+  applyFilters,
   dateBucketOf,
   filterSessions,
   groupByAgent,
+  groupByChannel,
   groupByDate,
+  groupByStatus,
   pinnedOf,
+  sortSessions,
   splitCheckRuns,
   type HistorySession,
 } from "../src/lib/chat-history";
 import { ChatHistoryList, type ChatHistoryListProps } from "../src/components/chat/chat-history-list";
 import {
   CHAT_HISTORY_ORGANIZE_KEY,
+  CHAT_HISTORY_VIEW_KEY,
+  DEFAULT_CHAT_HISTORY_VIEW,
+  normalizeChatHistoryView,
   resetChatHistoryOrganizeForTests,
   setChatHistoryOrganize,
+  setChatHistoryView,
 } from "../src/hooks/use-chat-history-organize";
 
 // Tuesday 24 November 2026, noon (local time)
@@ -100,6 +108,52 @@ describe("chat history helpers", () => {
     expect(filterSessions(SESSIONS, "deploy last", label).map((s) => s.id)).toEqual(["Last year"]);
     expect(filterSessions(SESSIONS, "  ", label)).toHaveLength(SESSIONS.length);
     expect(pinnedOf([session("a", at(2026, 1, 1), { starred: true }), session("b", at(2026, 1, 1))]).map((s) => s.id)).toEqual(["a"]);
+  });
+
+  test("filters keep chats by channel, agent, status and kind", () => {
+    const list = [
+      session("web", at(2026, 10, 24, 9)),
+      session("tg", at(2026, 10, 24, 10), { channel: "telegram", agent: "marco" }),
+      session("tg-group", at(2026, 10, 24, 11), { channel: "telegram", scope: "telegram:group:-100" }),
+      session("wa", at(2026, 10, 24, 8), { channel: "whatsapp", agent: "giulia" }),
+    ];
+    const none = { channels: [], agents: [], status: "all" as const, kind: "all" as const };
+    const ids = (f: Partial<typeof none>, running: string[] = []) => applyFilters(list, { ...none, ...f }, new Set(running)).map((s) => s.id);
+    expect(ids({})).toEqual(["web", "tg", "tg-group", "wa"]);
+    expect(ids({ channels: ["web"] })).toEqual(["web"]);
+    expect(ids({ channels: ["telegram", "whatsapp"] })).toEqual(["tg", "tg-group", "wa"]);
+    expect(ids({ agents: [ORCHESTRATOR_KEY] })).toEqual(["web", "tg-group"]);
+    expect(ids({ agents: ["giulia"] })).toEqual(["wa"]);
+    expect(ids({ status: "running" }, ["tg"])).toEqual(["tg"]);
+    expect(ids({ kind: "groups" })).toEqual(["tg-group"]);
+    expect(ids({ kind: "direct", channels: ["telegram"] })).toEqual(["tg"]);
+  });
+
+  test("sorting by name, and the channel and status sections", () => {
+    const list = [
+      session("b", at(2026, 10, 24, 9), { title: "Beta" }),
+      session("u", at(2026, 10, 24, 12), { title: "" }),
+      session("a", at(2026, 10, 24, 8), { title: "alpha", channel: "telegram" }),
+      session("c", at(2026, 10, 24, 10), { title: "Ciao", channel: "whatsapp" }),
+    ];
+    expect(sortSessions(list, "name").map((s) => s.id)).toEqual(["a", "b", "c", "u"]);
+    expect(sortSessions(list, "recent").map((s) => s.id)).toEqual(["u", "c", "b", "a"]);
+    const byChannel = groupByChannel(sortSessions(list, "recent"));
+    expect(byChannel.map((s) => s.label)).toEqual(["Polpo (web and app)", "WhatsApp", "Telegram"]);
+    expect(byChannel[0].items.map((s) => s.id)).toEqual(["u", "b"]);
+    const byStatus = groupByStatus(list, new Set(["c"]));
+    expect(byStatus.map((s) => s.label)).toEqual(["Working now", "Idle"]);
+    expect(byStatus[0].items.map((s) => s.id)).toEqual(["c"]);
+  });
+
+  test("a saved view is made safe, and the older organize choice carries over", () => {
+    expect(normalizeChatHistoryView({ group: "weird", sort: "name", channels: ["telegram", 3, "telegram"], kind: "groups" }))
+      .toEqual({ ...DEFAULT_CHAT_HISTORY_VIEW, sort: "name", channels: ["telegram"], kind: "groups" });
+    expect(normalizeChatHistoryView(null)).toEqual(DEFAULT_CHAT_HISTORY_VIEW);
+    localStorage.setItem(CHAT_HISTORY_ORGANIZE_KEY, "agent");
+    resetChatHistoryOrganizeForTests();
+    render(<Host />);
+    expect(screen.getByText("By agent")).toBeTruthy();
   });
 });
 
@@ -206,11 +260,11 @@ describe("ChatHistoryList", () => {
     expect(screen.getByText("Plan the launch")).toBeTruthy();
   });
 
-  test("the organize switch shows By agent sections and is kept for this person", () => {
+  test("the View menu groups by agent and the choice is kept for this person", () => {
     render(<Host />);
-    openMenu(screen.getByRole("button", { name: "Organize chats" }));
-    act(() => { fireEvent.click(screen.getByRole("menuitemradio", { name: "By agent" })); });
-    expect(localStorage.getItem(CHAT_HISTORY_ORGANIZE_KEY)).toBe("agent");
+    openMenu(screen.getByRole("button", { name: "View options" }));
+    act(() => { fireEvent.click(screen.getByRole("menuitemradio", { name: "Agent" })); });
+    expect(JSON.parse(localStorage.getItem(CHAT_HISTORY_VIEW_KEY) ?? "{}").group).toBe("agent");
     const sections = screen.getAllByRole("button", { expanded: true }).map(nameOf);
     expect(sections).toEqual(["Polpo3", "Marco Deploy2", "Giulia2"]);
     expect(screen.queryByRole("region", { name: "Today" })).toBeNull();
@@ -224,6 +278,30 @@ describe("ChatHistoryList", () => {
     resetChatHistoryOrganizeForTests();
     render(<Host />);
     expect(screen.getByText("By agent")).toBeTruthy();
+  });
+
+  test("filters narrow the list, say what they keep and clear in one click", () => {
+    const list = [
+      ...SESSIONS,
+      session("From Telegram", at(2026, 10, 24, 10), { agent: "marco", channel: "telegram" }),
+    ];
+    render(<Host initial={list} />);
+    // a channel conversation says where it comes from
+    expect(within(screen.getByRole("button", { name: /From Telegram/ })).getByText("Telegram")).toBeTruthy();
+    act(() => setChatHistoryView({ channels: ["telegram"] }));
+    expect(screen.getByText("From Telegram")).toBeTruthy();
+    expect(screen.queryByText("Plan the launch")).toBeNull();
+    expect(within(screen.getByTestId("history-filters")).getByText("Telegram")).toBeTruthy();
+    act(() => setChatHistoryView({ channels: ["telegram"], agents: ["giulia"] }));
+    expect(screen.getByText("No chats with these filters")).toBeTruthy();
+    act(() => { fireEvent.click(within(screen.getByTestId("history-filters")).getByRole("button", { name: "Clear" })); });
+    expect(screen.getByText("Plan the launch")).toBeTruthy();
+    expect(screen.queryByTestId("history-filters")).toBeNull();
+    // grouped by channel: one section per channel, the label not repeated on the rows
+    act(() => setChatHistoryView({ group: "channel" }));
+    expect(screen.getByText("By channel")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Telegram" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Polpo (web and app)" })).toBeTruthy();
   });
 
   test("with storage blocked the organize switch still works for the visit", () => {

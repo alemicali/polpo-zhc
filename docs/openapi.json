@@ -43679,7 +43679,7 @@
         ],
         "responses": {
           "200": {
-            "description": "`{ sessions }`. With `limit`/`cursor`: `{ sessions, nextCursor, hasMore }`, most recently updated first (id breaks ties).",
+            "description": "`{ sessions }`. With `limit`/`cursor`: `{ sessions, nextCursor, hasMore }`, most recently updated first (id breaks ties). A channel conversation has `channel` (telegram, whatsapp, whatsapp-business, slack...); web chats have none.",
             "content": {
               "application/json": {
                 "schema": {

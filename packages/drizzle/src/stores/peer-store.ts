@@ -190,6 +190,11 @@ export class DrizzlePeerStore implements PeerStore {
       .onConflictDoUpdate({ target: this.schema.peerSessions.peerId, set: { sessionId } });
   }
 
+  async listSessionMappings(): Promise<Array<{ peerId: string; sessionId: string }>> {
+    const rows: any[] = await this.db.select().from(this.schema.peerSessions);
+    return rows.map((r) => ({ peerId: String(r.peerId), sessionId: String(r.sessionId) }));
+  }
+
   async clearSession(peerId: string): Promise<void> {
     await this.db.delete(this.schema.peerSessions)
       .where(eq(this.schema.peerSessions.peerId, peerId));

@@ -37,6 +37,8 @@ export interface PeerStore {
   getSessionId(peerId: string): Promise<string | undefined>;
   setSessionId(peerId: string, sessionId: string): Promise<void>;
   clearSession(peerId: string): Promise<void>;
+  /** Every peer → session mapping (the chat list shows which channel a chat comes from). */
+  listSessionMappings?(): Promise<Array<{ peerId: string; sessionId: string }>>;
 
   // Identity linking
   /** Link a peer to another identity (sessions shared across channels); null unlinks it. */

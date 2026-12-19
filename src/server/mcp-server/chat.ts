@@ -9,20 +9,22 @@ import {
   type McpDeps, type Register,
 } from "./kit.js";
 
-type Session = { id: string; title?: string; createdAt: string; updatedAt: string; messageCount: number; agent?: string | null; starred?: boolean; scope?: string; parentSessionId?: string };
+type Session = { id: string; title?: string; createdAt: string; updatedAt: string; messageCount: number; agent?: string | null; starred?: boolean; scope?: string; parentSessionId?: string; channel?: string };
 type Message = { id: string; role: string; content: unknown; ts: string; toolCalls?: Array<{ name: string; state?: string }>; attachments?: Array<{ filename?: string; path?: string }> };
 
 const sessionItem = z.object({
   id: z.string(), title: z.string().optional(), agent: z.string().optional(), starred: z.boolean().optional(),
   message_count: z.number().int(), updated_at: z.string(), created_at: z.string(), scope: z.string().optional(),
+  channel: z.string().optional(),
 });
 const messageItem = z.object({ id: z.string(), role: z.string(), ts: z.string(), text: z.string(), tools: z.array(z.string()).optional(), attachments: z.array(z.string()).optional() });
 
 const sessionView = (s: Session) => ({
   id: s.id, ...(s.title ? { title: s.title } : {}), ...(s.agent ? { agent: s.agent } : {}), ...(s.starred ? { starred: true } : {}),
   message_count: s.messageCount ?? 0, updated_at: s.updatedAt, created_at: s.createdAt, ...(s.scope ? { scope: s.scope } : {}),
+  ...(s.channel ? { channel: s.channel } : {}),
 });
-const sessionLine = (polpo: string) => (s: ReturnType<typeof sessionView>) => `- ${s.id}${s.starred ? " ★" : ""} "${short(s.title ?? "(untitled)", 80)}" with ${s.agent ?? polpo}, ${s.message_count} messages, ${s.updated_at.slice(0, 16).replace("T", " ")}`;
+const sessionLine = (polpo: string) => (s: ReturnType<typeof sessionView>) => `- ${s.id}${s.starred ? " ★" : ""} "${short(s.title ?? "(untitled)", 80)}" with ${s.agent ?? polpo}${s.channel ? ` on ${s.channel}` : ""}, ${s.message_count} messages, ${s.updated_at.slice(0, 16).replace("T", " ")}`;
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content;
@@ -47,18 +49,19 @@ const notFound = (id: string) => fail(`There is no chat session ${id}. Find the 
 export function registerChatTools(tool: Register, deps: McpDeps): void {
   tool("chat", "polpo_chat_sessions_list", {
     title: "List chat sessions",
-    description: "Conversations with Polpo and with agents, most recent first (starred first with starred: true): id, title, agent, messages. "
+    description: "Conversations with Polpo and with agents, most recent first (starred first with starred: true): id, title, agent, channel (telegram, whatsapp... for a channel conversation), messages. "
       + "Continue one with polpo_ask or polpo_agent_chat and its session_id; read it with polpo_chat_messages.",
     inputSchema: {
       agent: z.string().optional().describe("Only conversations with this agent ('polpo' for Polpo's own)"),
       starred: z.boolean().optional().describe("true: only starred ones"),
+      channel: z.string().optional().describe("Only conversations from this channel (telegram, whatsapp, whatsapp-business, slack...; 'web' for chats in Polpo)"),
       text: z.string().optional().describe("Words in the title"),
       limit: limitParam(20, 100),
       cursor: cursorParam(),
     },
     outputSchema: pageOutput(sessionItem),
     annotations: READ,
-  }, async ({ agent, starred, text, limit, cursor }) => {
+  }, async ({ agent, starred, channel, text, limit, cursor }) => {
     const c = decodeCursor(cursor);
     if (!c) return fail(BAD_CURSOR);
     const r = await loadSessions(deps);
@@ -67,6 +70,7 @@ export function registerChatTools(tool: Register, deps: McpDeps): void {
     const all = r.sessions
       .filter((s) => (agent === undefined || (agent === "polpo" ? !s.agent : s.agent === agent))
         && (starred === undefined || !!s.starred === starred)
+        && (channel === undefined || (channel === "web" ? !s.channel : s.channel === channel))
         && words.every((w) => (s.title ?? "").toLowerCase().includes(w)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map(sessionView);
