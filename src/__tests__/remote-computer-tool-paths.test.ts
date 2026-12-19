@@ -12,11 +12,12 @@ import { dirname, join } from "node:path";
 import type { FileEntry, FileStat, FileSystem } from "@polpo-ai/core/filesystem";
 import { createImageTools } from "../tools/image-tools.js";
 import { MediaService, registerMediaService } from "../media/service.js";
-import { createOutcomeTools } from "../tools/outcome-tools.js";
+import { createOutcomeTools, volumeHostPath } from "../tools/outcome-tools.js";
 import { createAttachmentTools } from "../tools/attachment-tools.js";
 import { createAllTools } from "../tools/system-tools.js";
+import { NodeFileSystem } from "../adapters/node-filesystem.js";
 import { isPathAllowed, isRemoteRoots, remoteAllowedRoots, resolveAllowedPaths, withAllowedPaths } from "../tools/path-sandbox.js";
-import { buildSystemPrompt, remoteRunRoots } from "../adapters/engine.js";
+import { buildSystemPrompt, outcomeVolumesOf, remoteRunRoots } from "../adapters/engine.js";
 import { buildHarnessInstructions } from "../adapters/harness-engine.js";
 
 class MemoryFs implements FileSystem {
@@ -196,6 +197,61 @@ describe("register_outcome on a remote computer", () => {
     const tools = await createAllTools({ cwd: CWD, allowedPaths: roots, allowedTools: ["register_outcome"], outputDir: out, fs });
     const r = await tool(tools, "register_outcome").execute("1", { type: "file", label: "Data", path: "/volumes/research/data.csv" });
     expect(r.details).toMatchObject({ path: join(out, "data.csv"), copiedFrom: "/volumes/research/data.csv" });
+  });
+
+  test("a file in a mounted bucket is registered at its path on this server, not copied", async () => {
+    const fs = new MemoryFs();
+    await fs.writeFileBuffer("/volumes/atlas/documenti/carta.pdf", new Uint8Array([7, 7, 7]));
+    const out = outDir();
+    const hostRoot = "/srv-polpo-test/.polpo/mounts/atlas";
+    const roots = remoteAllowedRoots({ cwd: CWD, outputDir: out, volumes: [{ mountPath: "/volumes/atlas" }] });
+    const [outcome] = createOutcomeTools(CWD, roots, undefined, out, fs, { remote: true, volumes: [{ mountPath: "/volumes/atlas", hostRoot }] });
+    const r = await outcome!.execute("1", { type: "file", label: "Carta", path: "/volumes/atlas/documenti/carta.pdf" });
+    expect(r.details).toMatchObject({ path: `${hostRoot}/documenti/carta.pdf`, copiedFrom: "/volumes/atlas/documenti/carta.pdf", inVolume: true, outcomeSize: 3, outcomeMimeType: "application/pdf" });
+    expect(existsSync(join(out, "carta.pdf"))).toBe(false);
+    expect(text(r)).toContain("In a mounted volume: /volumes/atlas/documenti/carta.pdf");
+    expect(text(r)).toContain(`link the file by the Path above`);
+    // a volume without a server path (no hostRoot) is still copied
+    expect(volumeHostPath("/volumes/other/x.pdf", [{ mountPath: "/volumes/atlas", hostRoot }])).toBeUndefined();
+    expect(volumeHostPath("/volumes/atlas", [{ mountPath: "/volumes/atlas", hostRoot }])).toBeUndefined();
+    expect(volumeHostPath("/volumes/atlas-2/x", [{ mountPath: "/volumes/atlas", hostRoot }])).toBeUndefined();
+  });
+
+  test("a remote file with no output folder here is refused, never registered at a path only the VM has", async () => {
+    const fs = new MemoryFs();
+    await fs.writeFileBuffer("/home/user/out/report.pdf", new Uint8Array([1]));
+    const roots = remoteAllowedRoots({ cwd: CWD, volumes: [{ mountPath: "/volumes/atlas" }] });
+    const [outcome] = createOutcomeTools(CWD, roots, undefined, undefined, fs, { remote: true, volumes: [{ mountPath: "/volumes/atlas", hostRoot: "/x/mounts/atlas" }] });
+    const r = await outcome!.execute("1", { type: "file", label: "R", path: "/home/user/out/report.pdf" });
+    expect(r.details).toMatchObject({ error: "no_output_dir" });
+    expect(text(r)).toContain("Save it in a mounted volume (/volumes/atlas)");
+  });
+
+  test("a chat on a remote computer (createAllTools): copied into its output folder; on this server, a chat registers in place", async () => {
+    const fs = new MemoryFs();
+    await fs.writeFileBuffer("/home/user/scan.pdf", new Uint8Array([4, 2]));
+    const chatOut = outDir();
+    const roots = remoteAllowedRoots({ cwd: CWD, volumes: [] });
+    const remote = await createAllTools({ cwd: CWD, allowedPaths: roots, allowedTools: ["register_outcome"], fs, remoteFiles: true, outcomeOutputDir: chatOut });
+    const r = await tool(remote, "register_outcome").execute("1", { type: "file", label: "Scan", path: "/home/user/scan.pdf" });
+    expect(r.details).toMatchObject({ path: join(chatOut, "scan.pdf"), copiedFrom: "/home/user/scan.pdf" });
+    expect([...readFileSync(join(chatOut, "scan.pdf"))]).toEqual([4, 2]);
+    // a chat on this server passes its file system too, but it is not remote: nothing is copied
+    const here = outDir();
+    writeFileSync(join(here, "local.pdf"), "x");
+    const local = await createAllTools({ cwd: here, allowedTools: ["register_outcome"], fs: new NodeFileSystem(), remoteFiles: false });
+    const l = await tool(local, "register_outcome").execute("1", { type: "file", label: "L", path: join(here, "local.pdf") });
+    expect(l.details).toMatchObject({ path: join(here, "local.pdf") });
+    expect(l.details.copiedFrom).toBeUndefined();
+  });
+
+  test("outcomeVolumesOf keeps the remote volumes that have a server path", () => {
+    expect(outcomeVolumesOf([
+      { name: "a", mountPath: "/volumes/a", hostRoot: "/p/mounts/a", remote: { bucket: "b", credentials: { accessKeyId: "k", secretAccessKey: "s" } } } as any,
+      { name: "b", mountPath: "/volumes/b", remote: { bucket: "b", credentials: { accessKeyId: "k", secretAccessKey: "s" } } } as any,
+      { name: "c", mountPath: "/p/mounts/c", hostPath: "/p/mounts/c" } as any,
+    ])).toEqual([{ mountPath: "/volumes/a", hostRoot: "/p/mounts/a" }]);
+    expect(outcomeVolumesOf(undefined)).toEqual([]);
   });
 
   test("on this server the rules are unchanged: outside the working and output directories is refused", async () => {

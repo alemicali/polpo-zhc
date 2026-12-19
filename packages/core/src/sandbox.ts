@@ -809,6 +809,12 @@ export interface ResolvedSandboxVolume {
   driver: "rclone" | "mountpoint-s3";
   /** The bucket mounted on this machine (local sandboxes bind it at mountPath). */
   hostPath?: string;
+  /**
+   * Remote sandboxes: the same folder as this server's Files show it (<polpoDir>/mounts/<slug>, with
+   * the grant's prefix), mounted or browsed directly. A file a remote run registers under mountPath
+   * is opened there, without a copy.
+   */
+  hostRoot?: string;
   /** Remote sandboxes: the bucket (prefix) and keys; absent when the entry has no sandbox keys. */
   remote?: {
     endpoint?: string;

@@ -11,7 +11,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
 import { streamSimpleWithAuth, completeSimpleWithAuth, resolveSummaryModel } from "../llm/pi-client.js";
 import { validateToolArguments } from "@earendil-works/pi-ai";
-import { buildSystemPrompt, buildUserContextPrompt, globalSkillPoolReadable, sandboxPromptNote } from "../adapters/engine.js";
+import { buildSystemPrompt, buildUserContextPrompt, globalSkillPoolReadable, outcomeVolumesOf, sandboxPromptNote } from "../adapters/engine.js";
 import { NodeFileSystem } from "../adapters/node-filesystem.js";
 import type { Orchestrator } from "../core/orchestrator.js";
 import type { SSEBridge } from "./sse-bridge.js";
@@ -879,6 +879,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const chatResolved = await o.chatSandbox(agentConfig).catch(() => undefined);
       const chatSandboxProvider = chatResolved?.sandbox.provider ?? "bwrap";
       const chatComputer = chatResolved?.sandbox.computer;
+      const chatRemote = isRemoteSandboxProvider(chatSandboxProvider);
       // commands (bash, grep, glob, the browser in Cowork chats) run in this agent's chat sandbox;
       // Cowork chats keep their files in the remote VM: every tool that touches files goes there too
       const chatShell = o.chatShell(agentConfig, context?.sessionId);
@@ -918,6 +919,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         shell: chatShell,
         fs: chatFs,
         sandboxProvider: chatSandboxProvider,
+        // a chat on a remote computer: register_outcome copies its files to the chat's output folder
+        // here (a file in a mounted volume opens from the bucket), so web and app can open them
+        remoteFiles: chatRemote,
+        ...(chatRemote ? { outcomeOutputDir: o.chatOutputDir(agentConfig.name), outcomeVolumes: outcomeVolumesOf(chatResolved?.volumes) } : {}),
         ...(context?.sessionId?.() ? { mediaContext: { sessionId: context.sessionId()! } } : {}),
         // unset: headed on a remote computer, headless here
         ...(typeof agentConfig.browserHeaded === "boolean" ? { browserHeaded: agentConfig.browserHeaded } : {}),

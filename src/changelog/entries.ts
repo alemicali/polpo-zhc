@@ -33,6 +33,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-19-remote-outcome-files",
+    date: "2026-12-19",
+    kind: "fixed",
+    title: "I file dei computer remoti si aprono da web e da iPhone",
+    summary: "Un file che un agente registra su un computer remoto ora si apre sempre: copiato sul server, o aperto dal bucket se l'ha salvato lì.",
+    body: "Quando un agente lavora su un computer remoto (SSH, Daytona) e registra un file come esito, il file viene copiato sul server di Polpo, anche nelle chat: prima nelle chat restava solo sul computer e da web o dall'app non si apriva.\n\n"
+      + "Se l'agente salva il file in un bucket montato sul suo computer (`/volumes/<nome>`), l'esito punta direttamente al file nel bucket, senza copie.\n\n"
+      + "Vale per tutti i motori: Polpo, Claude Code, Codex e le CLI.",
+  },
+  {
     id: "2026-12-19-whatsapp-composer-preview",
     date: "2026-12-19",
     kind: "improved",

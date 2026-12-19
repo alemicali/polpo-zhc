@@ -15,7 +15,7 @@ import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveAllowedPaths, assertPathAllowed, isPathAllowed, withAllowedPaths } from "./path-sandbox.js";
 import { offloadToolOutput, offloadHint, resolveToolOutputDir, saveToolOutput } from "./tool-output.js";
-import { createOutcomeTools as createOutcomeToolsCore } from "./outcome-tools.js";
+import { createOutcomeTools as createOutcomeToolsCore, type OutcomeVolume } from "./outcome-tools.js";
 import { createHttpTools as createHttpToolsCore, ALL_HTTP_TOOL_NAMES as CORE_HTTP_TOOL_NAMES } from "./http-tools.js";
 import { createVaultToolsCore } from "./vault-tools.js";
 import type { ResolvedVault } from "../vault/index.js";
@@ -796,6 +796,15 @@ export interface SystemToolsOptions {
   harnessHost?: boolean;
   /** The run's own secret masker (vault_create_login values), applied to run_with_vault output too. */
   runMask?: (text: string) => string;
+  /**
+   * Whether `fs` is a remote computer's workspace (default: any given fs is). A chat passes its
+   * file system always (resolved per call), so it says which it is.
+   */
+  remoteFiles?: boolean;
+  /** Where register_outcome copies a remote computer's files (default: outputDir). */
+  outcomeOutputDir?: string;
+  /** The remote run's mounted volumes: a file in one is registered at its path on this server. */
+  outcomeVolumes?: OutcomeVolume[];
 }
 
 /**
@@ -841,7 +850,9 @@ export function createSystemTools(cwd: string, allowedTools?: string[], allowedP
 
   // register_outcome is always included — agents must always be able to declare artifacts.
   // A given fs is a remote computer's workspace: registered files are copied to outputDir here.
-  tools.push(...createOutcomeToolsCore(cwd, allowedPaths, allowedTools, outputDir, _fs, { remote: !!fs }));
+  tools.push(...createOutcomeToolsCore(cwd, allowedPaths, allowedTools, options.outcomeOutputDir ?? outputDir, _fs, {
+    remote: options.remoteFiles ?? !!fs, ...(options.outcomeVolumes?.length ? { volumes: options.outcomeVolumes } : {}),
+  }));
 
   // http_fetch + http_download are always included — core tools with SSRF protection
   tools.push(...createHttpToolsCore(cwd, allowedPaths, allowedTools, toolOutputDir, _fs));
@@ -937,6 +948,10 @@ export const ALL_EXTENDED_TOOL_NAMES: string[] = [
 ];
 
 export interface CreateAllToolsOptions {
+  /** See SystemToolsOptions.remoteFiles / outcomeOutputDir / outcomeVolumes (a chat on a remote computer). */
+  remoteFiles?: boolean;
+  outcomeOutputDir?: string;
+  outcomeVolumes?: OutcomeVolume[];
   /** More folders the file-reading tools may open, read-only (a chat's skills and playbooks). */
   readablePaths?: string[];
   /** Where chat and channel attachments are saved on this server (default: <workDir>/workspace/attachments). */
@@ -1066,6 +1081,9 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
     toolOutputDir, sandboxProvider: options.sandboxProvider, ...(commandEnv ? { commandEnv } : {}),
     ...(options.readablePaths?.length ? { readablePaths: options.readablePaths } : {}),
     ...(options.harnessHost ? { harnessHost: true } : {}), ...(options.runMask ? { runMask: options.runMask } : {}),
+    ...(options.remoteFiles !== undefined ? { remoteFiles: options.remoteFiles } : {}),
+    ...(options.outcomeOutputDir ? { outcomeOutputDir: options.outcomeOutputDir } : {}),
+    ...(options.outcomeVolumes?.length ? { outcomeVolumes: options.outcomeVolumes } : {}),
   }));
 
   // Ink tools (always included when polpoDir is available)

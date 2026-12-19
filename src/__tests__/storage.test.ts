@@ -327,10 +327,12 @@ describe.skipIf(!RCLONE)("storage against a local S3 server", () => {
     await runtime.update(entry.id, { volume: { enabled: true, strategy: "hydrated", access: "read-write" }, sandboxCredentials: SANDBOX });
     expect(await runtime.volumesFor("alice", [{ name: "docs" }], "remote")).toEqual([{
       name: "docs", kind: "bucket", strategy: "hydrated", mountPath: "/volumes/docs", access: "read-write", writeBack: "auto", driver: "rclone",
+      // the same folder as this server's Files show it (the grant's prefix inside the entry's)
+      hostRoot: join(polpoDir, "mounts", "docs", "clients", "acme"),
       remote: { endpoint, region: "us-east-1", bucket: "bucket1", prefix: "team/clients/acme/", pathStyle: true, credentials: { accessKeyId: "sbx", secretAccessKey: "sbx-secret" } },
     }]);
     // a read grant makes it read-only; the run can ask for manual write-back or read-only
-    expect((await runtime.volumesFor("bob", [{ name: "docs" }], "remote"))[0]).toMatchObject({ access: "read-only", remote: { prefix: "team/" } });
+    expect((await runtime.volumesFor("bob", [{ name: "docs" }], "remote"))[0]).toMatchObject({ access: "read-only", hostRoot: join(polpoDir, "mounts", "docs"), remote: { prefix: "team/" } });
     expect((await runtime.volumesFor("bob", [{ name: "docs" }], "remote"))[0]!.writeBack).toBeUndefined();
     expect((await runtime.volumesFor("alice", [{ name: "docs", writeBack: "manual" }], "remote"))[0]).toMatchObject({ writeBack: "manual" });
     expect((await runtime.volumesFor("alice", [{ name: "docs", access: "read-only" }], "remote"))[0]).toMatchObject({ access: "read-only" });

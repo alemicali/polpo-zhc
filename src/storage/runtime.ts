@@ -248,6 +248,7 @@ export class StorageRuntime implements StorageMountProvider {
         const status = this.mountStatus(entry);
         if (status.state === "mounted") resolved.hostPath = resolved.mountPath = grant.prefix ? join(status.path, grant.prefix) : status.path;
       } else {
+        resolved.hostRoot = join(this.polpoDir, "mounts", entry.slug, ...(grant.prefix ? [grant.prefix.replace(/\/+$/, "")] : []));
         const credentials = await this.remoteCredentials(entry, agentName, prefix, readOnly, options.ttlSeconds);
         if (credentials) {
           const s3 = s3TargetFor(entry);
