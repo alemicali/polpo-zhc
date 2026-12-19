@@ -180,6 +180,18 @@ async function pick(trigger: Element | null, option: RegExp) {
   await act(async () => {});
 }
 const q = (id: string, scope: ParentNode = document) => scope.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+/** Opens the composer's menu of kinds (the «+» of the chat bar, or the kind's name in a builder). */
+async function openKinds() {
+  const trigger = q("wabiz-kind-menu") ?? q("wabiz-kind-switch");
+  expect(trigger).toBeTruthy();
+  await act(async () => { trigger!.focus(); trigger!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  await act(async () => {});
+}
+/** Picks a kind of message from the composer's menu. */
+async function kind(mode: string) {
+  if (!q(`wabiz-kind-${mode}`)) await openKinds();
+  await click(q(`wabiz-kind-${mode}`));
+}
 
 test("shows secrets only as stored / not set, the callback and the Funnel command, and the queued templates", async () => {
   await act(async () => root.render(<WaBusinessLive channel="shop" />));
@@ -330,7 +342,7 @@ describe("composer", () => {
   test("buttons: checked against Meta's limits, then sent", async () => {
     const p = props();
     await act(async () => root.render(<WaComposer {...p} />));
-    await click(byText("Buttons"));
+    await kind("buttons");
     expect(q("wabiz-composer-problem")?.textContent).toBe("The body is required");
     expect(q("wabiz-composer-send")).toHaveProperty("disabled", true);
     await type(q("wabiz-composer-body"), "Confermi?");
@@ -340,14 +352,16 @@ describe("composer", () => {
     await type(q("wabiz-button-title-0"), "Sì");
     expect(q("wabiz-composer-problem")).toBeNull();
     await click(q("wabiz-composer-send"));
-    expect(p.send).toHaveBeenCalledWith({ type: "buttons", body: "Confermi?", buttons: [{ id: "yes", title: "Sì" }] }, undefined);
+    expect(p.send).toHaveBeenCalledWith({ type: "buttons", body: "Confermi?", buttons: [{ id: "si", title: "Sì" }] }, undefined);
+    // back to the chat bar once sent
+    expect(q("wabiz-composer-text")).toBeTruthy();
   });
 
   test("media: a file is checked against its kind and sent as base64; a quoted reply is kept", async () => {
     const p = props({ replyTo: msg({ id: "wamid.9", text: "Mandami la foto" }) });
     await act(async () => root.render(<WaComposer {...p} />));
     expect(q("wabiz-replying-to")?.textContent).toContain("Mandami la foto");
-    await click(byText("Media"));
+    await kind("media");
     const input = container.querySelector<HTMLInputElement>('[data-testid="wabiz-composer-file"]')!;
     const setFiles = async (f: File) => act(async () => {
       Object.defineProperty(input, "files", { value: [f], configurable: true });
@@ -368,11 +382,13 @@ describe("composer", () => {
   test("Direct Send: offered outside the window only when the channel has it, utility text with an optional link button", async () => {
     const plain = props({ windowOpen: false });
     await act(async () => root.render(<WaComposer {...plain} />));
-    expect(byText("Direct Send")).toBeUndefined();
+    await openKinds();
+    expect(q("wabiz-kind-template")).toBeTruthy();
+    expect(q("wabiz-kind-direct")).toBeNull();
     const sendDirect = vi.fn(async () => ({ status: "sent" as const, ids: ["w"] }));
     const p = props({ windowOpen: false, sendDirect });
     await act(async () => root.render(<WaComposer {...p} />));
-    await click(byText("Direct Send"));
+    await kind("direct");
     expect(q("wabiz-composer-problem")?.textContent).toBe("Write the message");
     await type(q("wabiz-direct-text"), "Il tuo ordine è partito");
     expect(q("wabiz-composer-problem")).toBeNull();
@@ -383,14 +399,14 @@ describe("composer", () => {
   test("list and link button validation", async () => {
     const p = props();
     await act(async () => root.render(<WaComposer {...p} />));
-    await click(byText("List"));
+    await kind("list");
     await type(q("wabiz-composer-body"), "Scegli");
     expect(q("wabiz-composer-problem")?.textContent).toBe("The list button's label is required");
     await type(q("wabiz-list-button"), "Opzioni");
     expect(q("wabiz-composer-problem")?.textContent).toBe("Every row needs an id and a title");
     await type(q("wabiz-row-title-0-0"), "Ritiro in negozio");
     expect(q("wabiz-composer-problem")).toBeNull();
-    await click(byText("Link button"));
+    await kind("cta");
     await type(q("wabiz-composer-body"), "Il sito");
     await type(q("wabiz-cta-label"), "Apri");
     await type(q("wabiz-cta-url"), "http://insecure.example.com");
@@ -400,9 +416,12 @@ describe("composer", () => {
   test("outside the window only templates can be sent", async () => {
     const p = props({ windowOpen: false });
     await act(async () => root.render(<WaComposer {...p} />));
-    expect(byText("Text")).toHaveProperty("disabled", true);
-    expect(byText("Buttons")).toHaveProperty("disabled", true);
-    expect(container.textContent).toContain("only approved templates can be sent");
+    expect(q("wabiz-composer-text")).toBeNull();
+    await openKinds();
+    expect(q("wabiz-kind-text")?.getAttribute("aria-disabled")).toBe("true");
+    expect(q("wabiz-kind-buttons")?.getAttribute("aria-disabled")).toBe("true");
+    expect(q("wabiz-kind-template")?.getAttribute("aria-disabled")).toBeNull();
+    expect(container.textContent).toContain("only an approved template can start the chat again");
     expect(container.textContent).toContain("No approved templates");
   });
 
@@ -421,10 +440,10 @@ describe("composer", () => {
     await act(async () => root.render(<WaComposer {...p} />));
     await pick(q("wabiz-tpl-select"), /order_update/);
     expect(document.querySelectorAll('[role="option"]').length).toBe(0);
-    const needs = q("wabiz-tpl-needs")!.textContent!;
-    expect(needs).toContain("named body variables {{name}}, {{order}}");
-    expect(needs).toContain("button 1 URL variable");
-    expect(needs).toContain("header text");
+    // the preview shows the template with its missing values highlighted, and its buttons
+    const missing = [...q("wabiz-tpl-preview")!.querySelectorAll('[data-testid="wabiz-preview-variable"]')].map((e) => e.textContent);
+    expect(missing).toEqual(["{{order}}", "{{name}}", "{{order}}"]);
+    expect(q("wabiz-preview-buttons", q("wabiz-tpl-preview")!)?.textContent).toContain("Traccia");
     expect(q("wabiz-composer-problem")?.textContent).toBe("Still needed: Header text, Body {{name}}, Body {{order}}, Button 1 \"Traccia\": the URL's variable");
     await type(q("wabiz-tpl-header-text"), "A-77");
     await type(q("wabiz-tpl-body-name"), "Mario");
