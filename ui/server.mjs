@@ -414,6 +414,13 @@ async function serveManifest(req, res, path) {
     manifest.name = name;
     manifest.short_name = name.slice(0, 30);
   }
+  // icons from the logo: a new URL when the logo or the colour changes, so installed apps pick it up
+  const look = await instanceIconLook().catch(() => null);
+  if (look && Array.isArray(manifest.icons)) {
+    manifest.icons = manifest.icons.map((icon) => (icon && typeof icon.src === "string" && ICON_SPECS.has(icon.src.split("?")[0])
+      ? { ...icon, src: `${icon.src.split("?")[0]}?v=${look.version}` }
+      : icon));
+  }
   const body = Buffer.from(JSON.stringify(manifest));
   res.writeHead(200, {
     "Cache-Control": "no-cache",
@@ -422,6 +429,159 @@ async function serveManifest(req, res, path) {
     "X-Content-Type-Options": "nosniff",
   });
   res.end(req.method === "HEAD" ? undefined : body);
+}
+
+// The PWA's icons from the instance's logo (settings.branding: logoDarkUrl on a dark default theme,
+// else logoUrl): the logo centred on the manifest's background colour, in the sizes and safe zones
+// the build's icons have (maskable: inside the 80% circle). /favicon.svg wraps a small transparent PNG
+// of it. Generated with sharp when it is installed (else, and without a logo, the build's icons),
+// read from the API at most every POLPO_ICON_TTL_MS (default 5 min), kept in memory per logo.
+const ICON_SPECS = new Map([
+  ["/icons/icon-192.png", { size: 192, scale: 0.8 }],
+  ["/icons/icon-512.png", { size: 512, scale: 0.8 }],
+  ["/icons/icon-192-maskable.png", { size: 192, scale: 0.6 }],
+  ["/icons/icon-512-maskable.png", { size: 512, scale: 0.6 }],
+  ["/icons/apple-touch-icon.png", { size: 180, scale: 0.72 }],
+  ["/favicon.svg", { size: 64, scale: 1, transparent: true }],
+]);
+const ICON_TTL_MS = Number(process.env.POLPO_ICON_TTL_MS ?? 5 * 60_000);
+const LOGO_MAX_BYTES = 5 * 1024 * 1024;
+let sharpLib;
+
+async function loadSharp() {
+  if (sharpLib === undefined) {
+    try { sharpLib = (await import("sharp")).default; } catch { sharpLib = null; }
+  }
+  return sharpLib;
+}
+
+/** A CSS colour as sharp's { r, g, b }: hex, rgb()/hsl() as they are, oklch()/oklab() converted. */
+function iconBackground(css) {
+  if (typeof css !== "string") return undefined;
+  const value = css.trim();
+  if (/^#|^rgba?\(|^hsla?\(/i.test(value)) return value;
+  const m = /^(oklch|oklab)\(\s*([0-9.]+)(%?)[\s,]+([-0-9.]+)(%?)[\s,]+([-0-9.]+)(?:deg)?(?:\s*\/\s*[0-9.%]+)?\s*\)$/i.exec(value);
+  if (!m) return undefined;
+  const L = Number(m[2]) / (m[3] ? 100 : 1);
+  let a = Number(m[4]) * (m[5] ? 0.004 : 1);
+  let b = Number(m[6]);
+  if (m[1].toLowerCase() === "oklch") {
+    const h = (b * Math.PI) / 180;
+    b = a * Math.sin(h);
+    a = a * Math.cos(h);
+  }
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const linear = [
+    4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * s,
+  ];
+  const [r, g, bl] = linear.map((c) => {
+    const v = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.max(c, 0) ** (1 / 2.4) - 0.055;
+    return Math.round(Math.min(1, Math.max(0, v)) * 255);
+  });
+  return { r, g, b: bl };
+}
+
+const iconLogo = { key: "", checkedAt: 0, value: null, pending: null };
+const iconCache = new Map();
+
+/** The instance's logo bytes and a short hash, or null (no logo, unreadable, not an image). */
+async function instanceLogo(appearance, branding) {
+  if (!branding || !brandingUrl) return null;
+  const dark = !(appearance && appearance.theme === "light");
+  const src = (dark && branding.logoDarkUrl) || branding.logoUrl;
+  if (!src) return null;
+  let url;
+  try { url = new URL(src, brandingUrl); } catch { return null; }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (iconLogo.key === url.href && Date.now() - iconLogo.checkedAt < ICON_TTL_MS) return iconLogo.value;
+  iconLogo.pending ??= (async () => {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(3_000) });
+      const type = res.headers.get("content-type") ?? "";
+      if (!res.ok || !/^image\//i.test(type)) { iconLogo.value = null; return; }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > LOGO_MAX_BYTES) { iconLogo.value = null; return; }
+      const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+      if (iconLogo.value?.hash !== hash) iconCache.clear();
+      iconLogo.value = { bytes, hash };
+    } catch {
+      // unreachable: keep the last logo known for this URL
+      if (iconLogo.key !== url.href) iconLogo.value = null;
+    } finally {
+      iconLogo.key = url.href;
+      iconLogo.checkedAt = Date.now();
+      iconLogo.pending = null;
+    }
+  })();
+  await iconLogo.pending;
+  return iconLogo.value;
+}
+
+/** The icons' look right now: { logo, background, version } when they come from the logo, else null. */
+async function instanceIconLook() {
+  const [appearance, branding, colors] = await Promise.all([instanceAppearance(), instanceBranding(), themeColors()]);
+  const logo = await instanceLogo(appearance, branding);
+  if (!logo || !(await loadSharp())) return null;
+  const css = manifestLook(appearance, colors);
+  const background = iconBackground(css) ?? { r: 255, g: 255, b: 255 };
+  const version = createHash("sha256").update(`${logo.hash}|${JSON.stringify(background)}`).digest("hex").slice(0, 10);
+  return { logo, background, version };
+}
+
+async function renderIcon(look, spec) {
+  const key = `${look.version}|${spec.size}|${spec.scale}|${spec.transparent ? 1 : 0}`;
+  const cached = iconCache.get(key);
+  if (cached) return cached;
+  const sharp = await loadSharp();
+  const inner = Math.max(1, Math.round(spec.size * spec.scale));
+  const clear = { r: 0, g: 0, b: 0, alpha: 0 };
+  const fitted = await sharp(look.logo.bytes, { density: 384 })
+    .resize(inner, inner, { fit: "contain", background: clear })
+    .png()
+    .toBuffer();
+  const png = await sharp({ create: { width: spec.size, height: spec.size, channels: 4, background: spec.transparent ? clear : look.background } })
+    .composite([{ input: fitted, gravity: "centre" }])
+    .png()
+    .toBuffer();
+  const body = spec.transparent
+    ? Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${spec.size}" height="${spec.size}" viewBox="0 0 ${spec.size} ${spec.size}"><image width="${spec.size}" height="${spec.size}" href="data:image/png;base64,${png.toString("base64")}"/></svg>`)
+    : png;
+  iconCache.set(key, body);
+  return body;
+}
+
+/** Answers an icon request from the logo; false when the build's own file should be served. */
+async function serveInstanceIcon(req, res, pathname) {
+  const spec = ICON_SPECS.get(pathname);
+  if (!spec) return false;
+  let look;
+  let body;
+  try {
+    look = await instanceIconLook();
+    if (!look) return false;
+    body = await renderIcon(look, spec);
+  } catch {
+    return false;
+  }
+  const etag = `"${look.version}-${spec.size}"`;
+  const headers = {
+    "Cache-Control": "no-cache",
+    "Content-Type": pathname.endsWith(".svg") ? "image/svg+xml" : "image/png",
+    ETag: etag,
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+  res.writeHead(200, { ...headers, "Content-Length": body.length });
+  res.end(req.method === "HEAD" ? undefined : body);
+  return true;
 }
 
 const server = createServer(async (req, res) => {
@@ -447,6 +607,8 @@ const server = createServer(async (req, res) => {
       res.end(body);
       return;
     }
+
+    if (ICON_SPECS.has(url.pathname) && await serveInstanceIcon(req, res, url.pathname)) return;
 
     const requestedPath = safePath(url.pathname === "/" ? "/index.html" : url.pathname);
     if (requestedPath) {
