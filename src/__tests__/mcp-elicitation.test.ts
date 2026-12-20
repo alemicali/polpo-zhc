@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ConnectorManager } from "../mcp/manager.js";
-import { confirmationContent, needsPersonConfirmation, resetElicitationState, runApprovedCall } from "../mcp/elicitation.js";
+import { answerInputRequests, confirmationContent, inputRequiredOf, needsPersonConfirmation, resetElicitationState, runApprovedCall } from "../mcp/elicitation.js";
 
 const allowLocal = () => ({ connectors: { allowPrivateNetwork: true } });
 let server: Server;
@@ -175,5 +175,40 @@ describe("stateless confirmation: input_required, then the same call with the an
   it("allow-once is picked from Google's choices, never an always", () => {
     expect(confirmationContent({ type: "object", required: ["c"], properties: { c: { type: "string", enum: ["ALLOW_TOOL_ALWAYS", "DENY_ONCE", "ALLOW_ONCE"] } } })).toEqual({ c: "ALLOW_ONCE" });
     expect(confirmationContent({ type: "object", required: ["c"], properties: { c: { type: "string", enum: ["ALWAYS", "NEVER"] } } })).toBeUndefined();
+  });
+});
+
+describe("Google Workspace's proto-JSON input_required (as Gmail sends it)", () => {
+  const google = {
+    resultType: "RESULT_TYPE_INPUT_REQUIRED",
+    requestState: "{\"elicitationId\":\"elicitations/1\",\"requestBinding\":\"b\"}",
+    metadata: { isConfirmation: true, title: "Confirmation Required" },
+    inputRequests: { approval_choice: { elicitRequest: {
+      message: "To: x@example.com",
+      requestedSchema: { approval_choice: { enumSchema: {
+        title: "Allow this app to use send_message for this recipient?",
+        enumList: ["ALLOW_ONCE", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+        enumNames: ["Allow once", "Always allow for this recipient", "Always allow this tool", "Don't allow"],
+        singleSelect: { defaultItem: "DENY_ONCE" },
+      } } },
+      requiredFields: ["approval_choice"],
+    } } },
+  };
+  const result = { content: [{ type: "text", text: JSON.stringify({ inputRequiredResult: google }) }], structuredContent: { inputRequiredResult: google } };
+
+  it("is recognized in structuredContent or in the text, and an approved call answers allow once (not the DENY default)", () => {
+    for (const r of [result, { content: result.content }]) {
+      const pending = inputRequiredOf(r as Record<string, unknown>)!;
+      expect(pending.requestState).toBe(google.requestState);
+      expect(answerInputRequests(pending.inputRequests, { connectorId: "gmail", toolName: "send_message", approvalId: "a1" }))
+        .toEqual({ approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } });
+    }
+    expect(inputRequiredOf({ content: [{ type: "text", text: "sent" }] })).toBeUndefined();
+  });
+
+  it("without an approval it is not answered and the tool turns to ask", () => {
+    const pending = inputRequiredOf(result as Record<string, unknown>)!;
+    expect(answerInputRequests(pending.inputRequests, { connectorId: "gmail", toolName: "send_message" })).toBeUndefined();
+    expect(needsPersonConfirmation("gmail", "send_message")).toBe(true);
   });
 });
