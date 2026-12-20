@@ -3,7 +3,7 @@
  * Italian invoicing fields, masked payment cards (never a number or CVV, whatever the API returns),
  * other credentials by field name, the latest card payments, and polpo_vault_show through MCP.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleMcpRequest, type ApiResponse, type McpDeps } from "../server/mcp.js";
 import { buildVaultCard, vaultCardText, type CardSpendShape, type VaultEntryShape } from "../server/mcp-vault-card.js";
 import { expectValidOutput } from "./helpers/mcp-output.js";
@@ -38,6 +38,10 @@ const payments: CardSpendShape[] = Array.from({ length: 12 }, (_, i) => ({
 }));
 
 const key = { createdAt: 1, seq: 1 };
+
+// the card carries generatedAt (now): a fixed time, so its milliseconds never spell the test CVV ("…:39.737Z")
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-20T10:00:00.000Z")); });
+afterEach(() => { vi.useRealTimers(); });
 
 describe("the vault card builder", () => {
   it("never carries a card number or CVV, in the card or its text", () => {
