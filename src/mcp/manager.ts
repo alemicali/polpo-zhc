@@ -22,7 +22,7 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { auth, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { ElicitRequestSchema, ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createHostedMcpServer } from "../mcp-servers/runtime.js";
 import { hostedDeps } from "../mcp-servers/host.js";
@@ -47,6 +47,7 @@ import { isPathAllowed } from "../tools/path-sandbox.js";
 import { clientMetadataUrlFor } from "./paths.js";
 import { catalogEntry } from "./catalog.js";
 import { accountFromIdToken, connectorLabel } from "./view.js";
+import { answerElicitation, currentApprovedCall, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT } from "./elicitation.js";
 import { accountFromToolResult, pickIdentityTool } from "./account-identity.js";
 
 const VERSION = "1.0.0";
@@ -80,6 +81,16 @@ export interface ConnectorManagerOptions {
   iconFetcher?: IconFetcher;
 }
 
+/** A tool call in flight on a connection: what a confirmation form (elicitation) that arrives now is about. */
+interface InFlightCall {
+  connectorId: string;
+  toolName: string;
+  /** The person approved this call in Polpo (src/mcp/elicitation.ts). */
+  approvalId?: string;
+  /** The server asked for a confirmation that Polpo declined (no approval). */
+  declined?: boolean;
+}
+
 interface Connection {
   key: string;
   client: Client;
@@ -88,6 +99,8 @@ interface Connection {
   tools?: McpToolInfo[];
   toolsAt?: number;
   provider?: VaultOAuthProvider;
+  /** Tool calls in flight (a confirmation form is answered for the only one). */
+  inFlight: Set<InFlightCall>;
 }
 
 /**
@@ -377,11 +390,21 @@ export class ConnectorManager {
     const { transports, provider } = await this.openTransports(target);
     let firstError: unknown;
     for (const make of transports) {
-      const client = new Client({ name: "polpo", version: VERSION }, { capabilities: {} });
+      // form elicitation: a server may ask to confirm an action; Polpo answers only for a call the person approved
+      const client = new Client({ name: "polpo", version: VERSION }, { capabilities: { elicitation: { form: {} } } });
+      const inFlight = new Set<InFlightCall>();
+      client.setRequestHandler(ElicitRequestSchema, async (request) => {
+        // the call it is about: the only one in flight on this connection (several: none can be told apart)
+        const call = inFlight.size === 1 ? [...inFlight][0] : undefined;
+        const answer = answerElicitation(request.params as { mode?: unknown; requestedSchema?: unknown }, call);
+        if (call && answer.action === "decline" && !call.approvalId) call.declined = true;
+        this.log(`${connector.id}: confirmation asked for ${call?.toolName ?? "a call"}: ${answer.action}${call?.approvalId ? ` (approved: ${call.approvalId})` : ""}`);
+        return answer;
+      });
       const transport = make();
       try {
         await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
-        const connection: Connection = { key: target.key, client, transport, signature: this.signature(target), provider };
+        const connection: Connection = { key: target.key, client, transport, signature: this.signature(target), provider, inFlight };
         // the server's icons (MCP serverInfo.icons): looked at in the background, never blocking the connection
         try { this.icons.noteConnected(connector, client.getServerVersion()); } catch { /* icons never break a connection */ }
         client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
@@ -529,9 +552,21 @@ export class ConnectorManager {
     }
     args = await expandFileArgs(args, files ?? this.localFiles());
     const timeout = this.timeoutFor(connector);
+    const approvalId = currentApprovedCall();
     const run = async () => {
       const connection = await this.connect(id, account);
-      return await connection.client.callTool({ name: toolName, arguments: args }, undefined, { timeout, ...(signal ? { signal } : {}) }) as Record<string, unknown>;
+      const call: InFlightCall = { connectorId: connector.id, toolName, ...(approvalId ? { approvalId } : {}) };
+      connection.inFlight.add(call);
+      try {
+        const result = await connection.client.callTool({ name: toolName, arguments: args }, undefined, { timeout, ...(signal ? { signal } : {}) }) as Record<string, unknown>;
+        return call.declined ? needsConfirmationResult() : result;
+      } catch (err) {
+        // the server gave up after Polpo declined its confirmation: the person is asked on the next call
+        if (call.declined) return needsConfirmationResult();
+        throw err;
+      } finally {
+        connection.inFlight.delete(call);
+      }
     };
     try {
       return await run();
@@ -678,10 +713,14 @@ export class ConnectorManager {
           : bridgeMcpTool(connector.id, connectorLabel(connector), tool, (name, args, signal) => this.callTool(connector.id, name, args, signal, undefined, files));
         // what the autonomy gate needs: the server's hints and the connector's "ask" policy (src/autonomy/gate.ts)
         const a = tool.annotations as { readOnlyHint?: unknown; destructiveHint?: unknown } | undefined;
-        (bridged as { autonomyMeta?: unknown }).autonomyMeta = {
+        const meta: Record<string, unknown> = {
           ...(a?.readOnlyHint === true ? { readOnlyHint: true } : {}), ...(a?.destructiveHint === true ? { destructiveHint: true } : {}),
-          ...(tool.requiresApproval ? { requiresApproval: true } : {}), ...(policy === "ask" ? { ask: true } : {}),
+          ...(tool.requiresApproval ? { requiresApproval: true } : {}),
         };
+        // "ask": the connector's policy, or the server asked the person to confirm this tool (read at each call)
+        const connectorId = connector.id;
+        Object.defineProperty(meta, "ask", { enumerable: true, get: () => policy === "ask" || needsPersonConfirmation(connectorId, tool.name) || undefined });
+        (bridged as { autonomyMeta?: unknown }).autonomyMeta = meta;
         if (agent !== undefined && !connectorToolSelected(connectorTools, connector.id, tool.name)) continue;
         if (agent !== undefined && !connectorToolAllowed(allowedTools, bridged.name)) continue;
         if (seen.has(bridged.name)) continue;
@@ -1002,4 +1041,9 @@ export function getConnectorManager(options: ConnectorManagerOptions): Connector
 export async function closeAllConnectorManagers(): Promise<void> {
   await Promise.all([...managers.values()].map((m) => m.closeAll()));
   managers.clear();
+}
+
+/** A connector call the server would not run without the person's confirmation, which Polpo did not have. */
+function needsConfirmationResult(): Record<string, unknown> {
+  return { content: [{ type: "text", text: NEEDS_CONFIRMATION_TEXT }], isError: true };
 }
