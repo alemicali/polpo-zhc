@@ -47,7 +47,7 @@ import { isPathAllowed } from "../tools/path-sandbox.js";
 import { clientMetadataUrlFor } from "./paths.js";
 import { catalogEntry } from "./catalog.js";
 import { accountFromIdToken, connectorLabel } from "./view.js";
-import { answerElicitation, answerInputRequests, CANNOT_ANSWER_TEXT, CLIENT_CAPABILITIES_META, currentApprovedCall, inputRequiredOf, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT } from "./elicitation.js";
+import { answerElicitation, answerInputRequests, CANNOT_ANSWER_TEXT, currentApprovedCall, inputRequiredOf, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT, speaksStatelessProtocol, STATELESS_PROTOCOL_VERSION, toolCallMeta } from "./elicitation.js";
 import { accountFromToolResult, pickIdentityTool } from "./account-identity.js";
 
 const VERSION = "1.0.0";
@@ -101,6 +101,8 @@ interface Connection {
   provider?: VaultOAuthProvider;
   /** Tool calls in flight (a confirmation form is answered for the only one). */
   inFlight: Set<InFlightCall>;
+  /** The server speaks the stateless protocol (MCP 2026-07-28): tool calls carry its version. */
+  stateless?: boolean;
 }
 
 /**
@@ -404,7 +406,10 @@ export class ConnectorManager {
       const transport = make();
       try {
         await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
-        const connection: Connection = { key: target.key, client, transport, signature: this.signature(target), provider, inFlight };
+        // Google Workspace takes confirmation answers only on the stateless protocol version
+        const stateless = speaksStatelessProtocol(connector.transport.url) && transport instanceof StreamableHTTPClientTransport;
+        if (stateless) (transport as StreamableHTTPClientTransport).setProtocolVersion(STATELESS_PROTOCOL_VERSION);
+        const connection: Connection = { key: target.key, client, transport, signature: this.signature(target), provider, inFlight, ...(stateless ? { stateless } : {}) };
         // the server's icons (MCP serverInfo.icons): looked at in the background, never blocking the connection
         try { this.icons.noteConnected(connector, client.getServerVersion()); } catch { /* icons never break a connection */ }
         client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
@@ -560,7 +565,8 @@ export class ConnectorManager {
       try {
         const options = { timeout, ...(signal ? { signal } : {}) };
         // form elicitation declared on the request too: stateless servers (MCP 2026-07-28) keep no initialize session
-        let params: Record<string, unknown> = { name: toolName, arguments: args, _meta: CLIENT_CAPABILITIES_META };
+        const meta = toolCallMeta(!!connection.stateless, { name: "polpo", version: VERSION });
+        let params: Record<string, unknown> = { name: toolName, arguments: args, _meta: meta };
         for (let round = 0; ; round++) {
           const result = await connection.client.request({ method: "tools/call", params: params as never }, CallToolResultSchema, options) as Record<string, unknown>;
           if (call.declined) return needsConfirmationResult();
@@ -570,7 +576,7 @@ export class ConnectorManager {
           const responses = answerInputRequests(pending.inputRequests, call);
           this.log(`${connector.id}: confirmation asked for ${toolName}: ${responses ? "accept" : "decline"}${approvalId ? ` (approved: ${approvalId})` : ""}`);
           if (!responses) return approvalId ? textResult(CANNOT_ANSWER_TEXT) : needsConfirmationResult();
-          params = { name: toolName, arguments: args, _meta: CLIENT_CAPABILITIES_META, requestState: pending.requestState, inputResponses: responses };
+          params = { name: toolName, arguments: args, _meta: meta, requestState: pending.requestState, inputResponses: responses };
         }
       } catch (err) {
         // the server gave up after Polpo declined its confirmation: the person is asked on the next call
