@@ -121,6 +121,25 @@ export const CLIENT_CAPABILITIES_META = {
 } as const;
 
 /**
+ * The stateless protocol version. Google Workspace servers take a confirmation's answers (inputResponses)
+ * only from a request that speaks it (MCP-Protocol-Version header and `_meta`); on an older version they
+ * keep asking again. Spoken only to servers known to support it: an older server would refuse the header.
+ */
+export const STATELESS_PROTOCOL_VERSION = "2026-07-28";
+
+/** A server known to speak the stateless protocol (Google Workspace's MCP servers, *.googleapis.com). */
+export function speaksStatelessProtocol(url: string | URL | undefined): boolean {
+  try { return !!url && /(^|\.)googleapis\.com$/i.test(new URL(String(url)).hostname); } catch { return false; }
+}
+
+/** `_meta` for a tools/call: the capability always; version and client too for a stateless server. */
+export function toolCallMeta(stateless: boolean, client: { name: string; version: string }): Record<string, unknown> {
+  return stateless
+    ? { ...CLIENT_CAPABILITIES_META, "io.modelcontextprotocol/protocolVersion": STATELESS_PROTOCOL_VERSION, "io.modelcontextprotocol/clientInfo": client }
+    : { ...CLIENT_CAPABILITIES_META };
+}
+
+/**
  * Stateless MCP: a tools/call answered with `resultType: "input_required"` carries the questions in
  * `inputRequests`; the client calls the tool again with the same arguments, the `requestState` and
  * its `inputResponses`. Answers each question like a form elicitation (see answerElicitation);
