@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Chat: a turn that ends with the app's system acknowledgement of a client-side tool (open_file, navigate_to, open_tab: "file opened") no longer stores the person's previous message again; the user message is saved only when the request's last message is theirs (2026-12-20).
 - Connector actions that the server asks to confirm (2026-12-20): Polpo's MCP client declares form elicitation, so servers such as Gmail's no longer refuse `send_message` with -32021 ("requires user confirmation, which this client does not support"). A confirmation form is answered only for a call the person approved in Polpo (an approval card in the chat, or a task's approval): with defaults, yes for yes/no fields, a single choice; a form asking for anything else is declined. Without an approval the form is declined, the agent is told to call again, and the tool turns to "ask" for the autonomy gate (`needsPersonConfirmation`), so the next call asks the person and then runs. `src/mcp/elicitation.ts`. Stateless servers (MCP 2026-07-28, Google Workspace's Gmail) are covered too: every tools/call declares the capability in `_meta`, and an `input_required` result is answered (allow once, never an "always") and the call repeated with `requestState` and `inputResponses`.
 
 ### Added

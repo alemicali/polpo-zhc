@@ -924,6 +924,31 @@ describe("POST /v1/chat/completions", () => {
       });
     });
 
+    test("a turn ending with the app's acknowledgement of a client-side tool does not store the user message again", async () => {
+      setStreamImpl(() => mockTextStream("Opening it."));
+      const first = await postCompletions({
+        messages: [{ role: "user", content: "Open the report" }],
+        stream: false,
+      }, { "x-session-id": "new" });
+      const sessionId = first.headers.get("x-session-id")!;
+
+      setStreamImpl(() => mockTextStream("It is open."));
+      const ack = await postCompletions({
+        messages: [
+          { role: "user", content: "Open the report" },
+          { role: "assistant", content: "Opening it." },
+          { role: "system", content: "[client] open_file completed: file opened (report.pdf)" },
+        ],
+        stream: false,
+      }, { "x-session-id": sessionId });
+
+      expect(ack.status).toBe(200);
+      expect(ack.headers.get("x-user-message-id")).toBeNull();
+      const messages = await orchestrator.getSessionStore()!.getMessages(sessionId);
+      expect(messages.filter((message) => message.role === "user").map((m) => m.content)).toEqual(["Open the report"]);
+      expect(messages.at(-1)).toMatchObject({ role: "assistant", content: "It is open." });
+    });
+
     test("creates new session when x-session-id is 'new'", async () => {
       setStreamImpl(() => mockTextStream("First."));
       const res1 = await postCompletions({

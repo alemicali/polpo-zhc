@@ -1074,9 +1074,10 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       const skipUserPersistence = c.req.header("x-polpo-internal-continuation") === "background-wait"
         || (internal && c.req.header("x-polpo-skip-user-message") === "1")
         || !!body.compact;
-      const lastUserMsg = skipUserPersistence
-        ? undefined
-        : [...body.messages].reverse().find(m => m.role === "user");
+      // Only a turn that ends with the person's message stores it: a turn ending with the app's system
+      // acknowledgement of a client-side tool ("file opened") would store their previous message again.
+      const lastMessage = body.messages.at(-1);
+      const lastUserMsg = skipUserPersistence || lastMessage?.role !== "user" ? undefined : lastMessage;
       if (lastUserMsg && sessionId) {
         let userMessage;
         try {
