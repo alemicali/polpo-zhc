@@ -107,9 +107,9 @@ export function computerOperatorRoutes(deps: ComputerOperatorRouteDeps): Hono {
   };
 
   /** Run on the running machine (never starts it): 409 MACHINE_OFF otherwise. */
-  const onMachine = async <T>(c: Context, computer: ComputerConfig, fn: (h: OperatorHost, d: RemoteDriver) => Promise<T>): Promise<{ value: T } | Response> => {
+  const onMachine = async <T>(c: Context, computer: ComputerConfig, fn: (h: OperatorHost, d: RemoteDriver) => Promise<T>, o?: { passive?: boolean }): Promise<{ value: T } | Response> => {
     try {
-      const out = await deps.manager().whenRunning(computer, async (d) => ({ value: await fn(hostOf(d), d) }));
+      const out = await deps.manager().whenRunning(computer, async (d) => ({ value: await fn(hostOf(d), d) }), o);
       if (!out) return fail(c, 409, `Computer "${computer.id}" is not running: start it first`, "MACHINE_OFF");
       return out;
     } catch (err) {
@@ -241,7 +241,8 @@ export function computerOperatorRoutes(deps: ComputerOperatorRouteDeps): Hono {
   app.get("/:id/screenshot", async (c) => {
     const computer = desktopTarget(c);
     if (computer instanceof Response) return computer;
-    const r = await onMachine(c, computer, (h) => screenshot(h));
+    // looking is not using: the live view polls this, and it must not keep the computer awake
+    const r = await onMachine(c, computer, (h) => screenshot(h), { passive: true });
     if (r instanceof Response) return r;
     return c.body(r.value as unknown as ArrayBuffer, 200, { "Content-Type": "image/png", "Cache-Control": "no-store", "Content-Length": String(r.value.byteLength) });
   });

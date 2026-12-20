@@ -1111,12 +1111,12 @@ export class ComputerManager {
    * Run fn on the computer's machine when it is running now (never starts or resumes it):
    * undefined when it is not running.
    */
-  async whenRunning<T>(c: ComputerConfig, fn: (driver: RemoteDriver) => Promise<T>): Promise<T | undefined> {
+  async whenRunning<T>(c: ComputerConfig, fn: (driver: RemoteDriver) => Promise<T>, o?: { passive?: boolean }): Promise<T | undefined> {
     if (!isRemoteComputer(c)) return undefined;
     const provider = c.kind as RemoteSandboxProvider;
     const running = (await this.machines(c, await this.hibernation(c))).find((m) => computerStatusOf(provider, m.state) === "running");
     if (!running) return undefined;
-    const driver = await this.adapter(provider).connect(running.remoteId, { timeoutMs: computerIdleStopMinutes(c) * 60_000 });
+    const driver = await this.adapter(provider).connect(running.remoteId, { timeoutMs: computerIdleStopMinutes(c) * 60_000, ...(o?.passive ? { passive: true } : {}) });
     return fn(driver);
   }
 

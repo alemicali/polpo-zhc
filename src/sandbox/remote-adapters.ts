@@ -186,7 +186,11 @@ export interface RemoteAdapter {
   suspendById(remoteId: string): Promise<void>;
   create(spec: CreateSpec): Promise<RemoteDriver>;
   /** Reconnect (starting/resuming it); `timeoutMs`: E2B's idle timeout from now (computers). */
-  connect(remoteId: string, opts?: { timeoutMs?: number }): Promise<RemoteDriver>;
+  /**
+   * Connect to a machine (resuming it when paused). `passive`: only look at a running machine
+   * (a screenshot, a health check): its timeout is not re-armed, so it does not keep it alive.
+   */
+  connect(remoteId: string, opts?: { timeoutMs?: number; passive?: boolean }): Promise<RemoteDriver>;
   list(labels: Record<string, string>): Promise<RemoteVmSummary[]>;
   remove(remoteId: string): Promise<void>;
   /** Daytona: a snapshot's state ("active", "inactive", …), undefined when it cannot be read. */
@@ -384,7 +388,7 @@ class DaytonaAdapter implements RemoteAdapter {
 
   async suspendById(remoteId: string) { return (await this.pick()).suspendById(remoteId); }
   async create(spec: CreateSpec) { return (await this.pick()).create(spec); }
-  async connect(remoteId: string, opts?: { timeoutMs?: number }) { return (await this.pick()).connect(remoteId, opts); }
+  async connect(remoteId: string, opts?: { timeoutMs?: number; passive?: boolean }) { return (await this.pick()).connect(remoteId, opts); }
   async list(labels: Record<string, string>) { return (await this.pick()).list(labels); }
   async remove(remoteId: string) { return (await this.pick()).remove(remoteId); }
   /** v0 snapshots only (v2 has images, and "snapshot" there means a saved machine). */
@@ -644,10 +648,10 @@ class E2BAdapter implements RemoteAdapter {
     return this.driver(mod, conn, sbx, minutes);
   }
 
-  async connect(remoteId: string, o?: { timeoutMs?: number }): Promise<RemoteDriver> {
+  async connect(remoteId: string, o?: { timeoutMs?: number; passive?: boolean }): Promise<RemoteDriver> {
     const { mod, conn } = await this.sdk();
-    // connecting resumes a paused sandbox
-    const sbx = await mod.Sandbox.connect(remoteId, { ...conn, ...(o?.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) } as any);
+    // connecting resumes a paused sandbox; a passive look at a running one leaves its timeout as it is
+    const sbx = await mod.Sandbox.connect(remoteId, { ...conn, ...(o?.timeoutMs && !o.passive ? { timeoutMs: o.timeoutMs } : {}) } as any);
     return this.driver(mod, conn, sbx, o?.timeoutMs ? o.timeoutMs / 60_000 : undefined);
   }
 

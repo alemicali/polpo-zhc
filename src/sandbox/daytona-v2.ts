@@ -205,13 +205,13 @@ export class DaytonaV2Adapter implements RemoteAdapter {
     return this.driver(sandbox);
   }
 
-  async connect(remoteId: string): Promise<RemoteDriver> {
+  async connect(remoteId: string, o?: { passive?: boolean }): Promise<RemoteDriver> {
     const { client } = await this.client();
     const sandbox = await client.get(remoteId);
     if (GONE.has(sandbox.state)) throw new Error(`Daytona sandbox ${remoteId} is ${sandbox.state}`);
     // start() resumes a paused sandbox (and waits out a pause still in progress); resuming re-arms the timeout
     if (sandbox.state !== "started") await sandbox.start({ timeoutSeconds: WAIT_SECONDS });
-    else await this.rearm(sandbox);
+    else if (!o?.passive) await this.rearm(sandbox);
     return this.driver(sandbox);
   }
 
