@@ -121,6 +121,25 @@ export const CLIENT_CAPABILITIES_META = {
 } as const;
 
 /**
+ * The stateless protocol version. Google Workspace servers take a confirmation's answers (inputResponses)
+ * only from a request that speaks it (MCP-Protocol-Version header and `_meta`); on an older version they
+ * keep asking again. Spoken only to servers known to support it: an older server would refuse the header.
+ */
+export const STATELESS_PROTOCOL_VERSION = "2026-07-28";
+
+/** A server known to speak the stateless protocol (Google Workspace's MCP servers, *.googleapis.com). */
+export function speaksStatelessProtocol(url: string | URL | undefined): boolean {
+  try { return !!url && /(^|\.)googleapis\.com$/i.test(new URL(String(url)).hostname); } catch { return false; }
+}
+
+/** `_meta` for a tools/call: the capability always; version and client too for a stateless server. */
+export function toolCallMeta(stateless: boolean, client: { name: string; version: string }): Record<string, unknown> {
+  return stateless
+    ? { ...CLIENT_CAPABILITIES_META, "io.modelcontextprotocol/protocolVersion": STATELESS_PROTOCOL_VERSION, "io.modelcontextprotocol/clientInfo": client }
+    : { ...CLIENT_CAPABILITIES_META };
+}
+
+/**
  * Stateless MCP: a tools/call answered with `resultType: "input_required"` carries the questions in
  * `inputRequests`; the client calls the tool again with the same arguments, the `requestState` and
  * its `inputResponses`. Answers each question like a form elicitation (see answerElicitation);
@@ -202,4 +221,33 @@ function jsonSchemaOf(elicit: Record<string, unknown>): Record<string, unknown> 
   }
   const required = Array.isArray(elicit.requiredFields) ? elicit.requiredFields : Object.keys(properties);
   return { type: "object", properties, required };
+}
+
+/**
+ * Stateless MCP over HTTP (2026-07-28) also carries the request in headers: `Mcp-Method` on every
+ * request and `Mcp-Name` (the tool, prompt or resource) on tools/call, prompts/get and resources/read.
+ * Google Workspace answers "Header missing" / "Header mismatch" without them, and refuses a request
+ * whose `_meta` lacks the version ("Unsupported protocol version"): it is added to every request. Added only to requests
+ * that speak that version, so initialize and older servers are untouched.
+ */
+export function withStatelessHeaders(fetchImpl: typeof fetch, client: { name: string; version: string } = { name: "polpo", version: "1.0.0" }): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!init || typeof init.body !== "string") return fetchImpl(input, init);
+    const headers = new Headers(init.headers);
+    if (headers.get("mcp-protocol-version") !== STATELESS_PROTOCOL_VERSION) return fetchImpl(input, init);
+    let message: { method?: unknown; params?: { name?: unknown; uri?: unknown } } | undefined;
+    try { message = JSON.parse(init.body); } catch { return fetchImpl(input, init); }
+    if (!message || Array.isArray(message) || typeof message.method !== "string") return fetchImpl(input, init);
+    headers.set("mcp-method", message.method);
+    const name = message.method === "resources/read" ? message.params?.uri : message.params?.name;
+    if (["tools/call", "prompts/get", "resources/read"].includes(message.method) && typeof name === "string") headers.set("mcp-name", name);
+    // every request carries version, client and capabilities in _meta (the server keeps no session)
+    let body = init.body;
+    if (message.method !== "initialize" && !message.method.startsWith("notifications/")) {
+      const params = (message.params && typeof message.params === "object" ? message.params : {}) as Record<string, unknown>;
+      const meta = (params._meta && typeof params._meta === "object" ? params._meta : {}) as Record<string, unknown>;
+      body = JSON.stringify({ ...message, params: { ...params, _meta: { ...toolCallMeta(true, client), ...meta } } });
+    }
+    return fetchImpl(input, { ...init, headers, body });
+  }) as typeof fetch;
 }

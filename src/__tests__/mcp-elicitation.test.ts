@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ConnectorManager } from "../mcp/manager.js";
-import { answerInputRequests, confirmationContent, inputRequiredOf, needsPersonConfirmation, resetElicitationState, runApprovedCall } from "../mcp/elicitation.js";
+import { answerInputRequests, confirmationContent, inputRequiredOf, needsPersonConfirmation, resetElicitationState, runApprovedCall, speaksStatelessProtocol, toolCallMeta, withStatelessHeaders } from "../mcp/elicitation.js";
 
 const allowLocal = () => ({ connectors: { allowPrivateNetwork: true } });
 let server: Server;
@@ -210,5 +210,36 @@ describe("Google Workspace's proto-JSON input_required (as Gmail sends it)", () 
     const pending = inputRequiredOf(result as Record<string, unknown>)!;
     expect(answerInputRequests(pending.inputRequests, { connectorId: "gmail", toolName: "send_message" })).toBeUndefined();
     expect(needsPersonConfirmation("gmail", "send_message")).toBe(true);
+  });
+});
+
+describe("stateless protocol version for Google Workspace", () => {
+  it("is spoken to googleapis.com servers only, with version and client in _meta", () => {
+    expect(speaksStatelessProtocol("https://gmailmcp.googleapis.com/mcp/v1")).toBe(true);
+    expect(speaksStatelessProtocol("https://evilgoogleapis.com/mcp")).toBe(false);
+    expect(speaksStatelessProtocol("https://mcp.example.com/mcp")).toBe(false);
+    expect(toolCallMeta(true, { name: "polpo", version: "1" })).toMatchObject({
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "polpo", version: "1" },
+      "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+    });
+    expect(toolCallMeta(false, { name: "polpo", version: "1" })).not.toHaveProperty("io.modelcontextprotocol/protocolVersion");
+  });
+});
+
+describe("stateless HTTP headers", () => {
+  it("adds Mcp-Method, and Mcp-Name on tools/call, only to requests on the stateless version", async () => {
+    const seen: Headers[] = [];
+    const bodies: any[] = [];
+    const f = withStatelessHeaders((async (_u: unknown, init?: RequestInit) => { seen.push(new Headers(init?.headers)); bodies.push(JSON.parse(String(init?.body))); return new Response("{}"); }) as typeof fetch);
+    const v = { "mcp-protocol-version": "2026-07-28" };
+    await f("https://x.googleapis.com/mcp", { method: "POST", headers: v, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message" } }) });
+    await f("https://x.googleapis.com/mcp", { method: "POST", headers: v, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) });
+    await f("https://x.googleapis.com/mcp", { method: "POST", headers: {}, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "initialize", params: {} }) });
+    expect([seen[0]!.get("mcp-method"), seen[0]!.get("mcp-name")]).toEqual(["tools/call", "send_message"]);
+    expect([seen[1]!.get("mcp-method"), seen[1]!.get("mcp-name")]).toEqual(["tools/list", null]);
+    expect(seen[2]!.get("mcp-method")).toBeNull();
+    expect(bodies[1].params._meta).toMatchObject({ "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } } });
+    expect(bodies[2].params._meta).toBeUndefined();
   });
 });
