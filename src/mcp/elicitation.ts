@@ -222,3 +222,32 @@ function jsonSchemaOf(elicit: Record<string, unknown>): Record<string, unknown> 
   const required = Array.isArray(elicit.requiredFields) ? elicit.requiredFields : Object.keys(properties);
   return { type: "object", properties, required };
 }
+
+/**
+ * Stateless MCP over HTTP (2026-07-28) also carries the request in headers: `Mcp-Method` on every
+ * request and `Mcp-Name` (the tool, prompt or resource) on tools/call, prompts/get and resources/read.
+ * Google Workspace answers "Header missing" / "Header mismatch" without them, and refuses a request
+ * whose `_meta` lacks the version ("Unsupported protocol version"): it is added to every request. Added only to requests
+ * that speak that version, so initialize and older servers are untouched.
+ */
+export function withStatelessHeaders(fetchImpl: typeof fetch, client: { name: string; version: string } = { name: "polpo", version: "1.0.0" }): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!init || typeof init.body !== "string") return fetchImpl(input, init);
+    const headers = new Headers(init.headers);
+    if (headers.get("mcp-protocol-version") !== STATELESS_PROTOCOL_VERSION) return fetchImpl(input, init);
+    let message: { method?: unknown; params?: { name?: unknown; uri?: unknown } } | undefined;
+    try { message = JSON.parse(init.body); } catch { return fetchImpl(input, init); }
+    if (!message || Array.isArray(message) || typeof message.method !== "string") return fetchImpl(input, init);
+    headers.set("mcp-method", message.method);
+    const name = message.method === "resources/read" ? message.params?.uri : message.params?.name;
+    if (["tools/call", "prompts/get", "resources/read"].includes(message.method) && typeof name === "string") headers.set("mcp-name", name);
+    // every request carries version, client and capabilities in _meta (the server keeps no session)
+    let body = init.body;
+    if (message.method !== "initialize" && !message.method.startsWith("notifications/")) {
+      const params = (message.params && typeof message.params === "object" ? message.params : {}) as Record<string, unknown>;
+      const meta = (params._meta && typeof params._meta === "object" ? params._meta : {}) as Record<string, unknown>;
+      body = JSON.stringify({ ...message, params: { ...params, _meta: { ...toolCallMeta(true, client), ...meta } } });
+    }
+    return fetchImpl(input, { ...init, headers, body });
+  }) as typeof fetch;
+}

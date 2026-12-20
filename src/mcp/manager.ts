@@ -47,7 +47,7 @@ import { isPathAllowed } from "../tools/path-sandbox.js";
 import { clientMetadataUrlFor } from "./paths.js";
 import { catalogEntry } from "./catalog.js";
 import { accountFromIdToken, connectorLabel } from "./view.js";
-import { answerElicitation, answerInputRequests, CANNOT_ANSWER_TEXT, currentApprovedCall, inputRequiredOf, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT, speaksStatelessProtocol, STATELESS_PROTOCOL_VERSION, toolCallMeta } from "./elicitation.js";
+import { answerElicitation, answerInputRequests, CANNOT_ANSWER_TEXT, currentApprovedCall, inputRequiredOf, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT, speaksStatelessProtocol, STATELESS_PROTOCOL_VERSION, toolCallMeta, withStatelessHeaders } from "./elicitation.js";
 import { accountFromToolResult, pickIdentityTool } from "./account-identity.js";
 
 const VERSION = "1.0.0";
@@ -381,7 +381,10 @@ export class ConnectorManager {
       provider = await new VaultOAuthProvider(connector, this.secrets, { interactive: false, preregistered: await this.preregisteredClient(connector), service: target.service }).init();
     }
     const requestInit: RequestInit = { headers };
-    const transportOptions = { requestInit, ...(provider ? { authProvider: provider, fetch: provider.fetch } : {}) };
+    // a stateless server (Google Workspace) also wants Mcp-Method / Mcp-Name headers on its protocol version
+    const baseFetch = provider ? provider.fetch : undefined;
+    const fetchFn = speaksStatelessProtocol(url) ? withStatelessHeaders(baseFetch ?? ((input, init) => fetch(input, init)), { name: "polpo", version: VERSION }) : baseFetch;
+    const transportOptions = { requestInit, ...(provider ? { authProvider: provider } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) };
     const http = () => new StreamableHTTPClientTransport(url, transportOptions);
     const sse = () => new SSEClientTransport(url, transportOptions);
     return { transports: t.type === "sse" ? [sse] : [http, sse], provider };
