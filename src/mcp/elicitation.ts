@@ -61,6 +61,8 @@ export function confirmationContent(schema: unknown): Record<string, string | nu
     else if (p.const !== undefined) value = p.const;
     else if (p.type === "boolean") value = true;
     else if (choices && choices.length === 1) value = choices[0];
+    // a choice of how to allow (Google Workspace: ALLOW_ONCE, DENY_ONCE, ALLOW_TOOL_ALWAYS…): allow this once
+    else if (choices && choices.length > 1) value = allowOnceChoice(choices);
     if (value === undefined) {
       if (required.has(name)) return undefined;
       continue;
@@ -73,6 +75,13 @@ export function confirmationContent(schema: unknown): Record<string, string | nu
     }
   }
   return content;
+}
+
+/** The choice that allows this one action, never an "always": allow once, else a plain allow / yes / confirm. */
+function allowOnceChoice(choices: unknown[]): unknown {
+  const strings = choices.filter((c): c is string => typeof c === "string");
+  return strings.find((c) => /^allow[_ -]?once$/i.test(c))
+    ?? strings.find((c) => /^(allow|approve|approved|accept|confirm|confirmed|yes|send|ok)$/i.test(c));
 }
 
 export type ElicitationAnswer =
@@ -100,3 +109,38 @@ export function answerElicitation(
 /** What the agent hears when the server wanted the person's confirmation and Polpo had none. */
 export const NEEDS_CONFIRMATION_TEXT = "This connector asks the person to confirm this action before it runs, and they have not approved it in Polpo yet. "
   + "Call the tool again with the same arguments: Polpo asks the person first, and it runs once they approve.";
+
+/**
+ * Stateless MCP (2026-07-28, Google Workspace servers): the client declares form elicitation on every
+ * request, in `_meta`, because the server keeps no initialize session.
+ */
+export const CLIENT_CAPABILITIES_META = {
+  "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+} as const;
+
+/**
+ * Stateless MCP: a tools/call answered with `resultType: "input_required"` carries the questions in
+ * `inputRequests`; the client calls the tool again with the same arguments, the `requestState` and
+ * its `inputResponses`. Answers each question like a form elicitation (see answerElicitation);
+ * undefined when one of them cannot be answered for the person (no approval, or a question only
+ * they can answer), so the call is not retried.
+ */
+export function answerInputRequests(
+  inputRequests: unknown,
+  call: { connectorId: string; toolName: string; approvalId?: string },
+): Record<string, ElicitationAnswer> | undefined {
+  if (!inputRequests || typeof inputRequests !== "object") return undefined;
+  const responses: Record<string, ElicitationAnswer> = {};
+  for (const [key, request] of Object.entries(inputRequests as Record<string, unknown>)) {
+    const r = request && typeof request === "object" ? request as { method?: unknown; params?: unknown } : {};
+    if (r.method !== "elicitation/create") return undefined;
+    const answer = answerElicitation((r.params ?? {}) as { mode?: unknown; requestedSchema?: unknown }, call);
+    if (answer.action !== "accept") return undefined;
+    responses[key] = answer;
+  }
+  return Object.keys(responses).length ? responses : undefined;
+}
+
+/** What the agent hears when the person approved but the connector asked something only they can answer. */
+export const CANNOT_ANSWER_TEXT = "This connector asked the person a question that Polpo cannot answer for them, so the action did not run. "
+  + "Tell the person: they can do it themselves in the service.";
