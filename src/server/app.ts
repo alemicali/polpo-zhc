@@ -1231,7 +1231,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
             agent: agentConfig.name, ...(sessionId ? { sessionId } : {}), ...(exec?.toolCallId ? { toolCallId: exec.toolCallId } : {}), tool: name, args, meta: metaByTool.get(name),
             ...(classifierByTool.has(name) ? { classifier: classifierByTool.get(name) } : {}),
           });
-          return verdict.run ? executor(name, verdict.args ?? args, exec) : verdict.text;
+          if (!verdict.run) return verdict.text;
+          // approved by the person: a connector that asks to confirm the action is answered for them
+          const { runApprovedCall } = await import("../mcp/elicitation.js");
+          return runApprovedCall(verdict.approvalId, () => executor(name, verdict.args ?? args, exec));
         });
       // agent suites: a case's tool mocks answer before anything runs (no side effect)
       return { tools, executor: suiteToolExecutor(attributed), isInteractive };
@@ -1287,7 +1290,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         args = verdict.args ?? args;
         if (!connectorTool) return executeOrchestratorTool(name, args, o, context);
         try {
-          const result = await connectorTool.execute(`polpo-${Date.now()}`, args as any);
+          const { runApprovedCall } = await import("../mcp/elicitation.js");
+          const result = await runApprovedCall(verdict.approvalId, () => connectorTool.execute(`polpo-${Date.now()}`, args as any));
           const by = currentEventOrigin()?.by;
           return await connectorResultText(result, {
             kind: "chat", id: "polpo", label: "Polpo's chat", ...(by ? { by } : {}), ...(context?.sessionId ? { sessionId: context.sessionId } : {}),

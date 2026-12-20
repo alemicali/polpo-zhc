@@ -8,6 +8,7 @@
  * Tools with their own approval flow keep it: hosted MCP tools that need approval (they queue the
  * call), card payments (their approval rule). The gate does not ask twice for them.
  */
+import { runApprovedCall } from "../mcp/elicitation.js";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { harnessBuiltinEffect, type AutonomyCall, type AutonomyContext, type AutonomyResult, type AutonomyRule, type ConnectorToolMeta } from "@polpo-ai/core/autonomy";
 import type { ApprovalOrigin } from "@polpo-ai/core";
@@ -52,7 +53,6 @@ export function wrapToolsWithGate(tools: AgentTool<any>[], g: GateContext): Agen
   const pending = new Map<string, string>();
   return tools.map((tool) => {
     const meta = metaOf(tool);
-    const connectorRules: AutonomyRule[] = meta?.ask ? [{ id: `connector-ask:${tool.name}`, match: { tools: [tool.name] }, decision: "ask", note: "The connector is set to ask before this tool" }] : [];
     const original = tool.execute.bind(tool);
     const classifier = classifierOf(tool);
     const wrapped: AgentTool<any> = {
@@ -62,6 +62,8 @@ export function wrapToolsWithGate(tools: AgentTool<any>[], g: GateContext): Agen
         // a browser click that reads like buy, publish, send… is decided with that effect (§6.4)
         const target = await classify(classifier, args);
         const call: AutonomyCall = { tool: tool.name, args: withTarget(args, target), ...(target ? { effect: target.effect } : {}), ...(target?.domain ? { domain: target.domain } : {}) };
+        // read at each call: a connector tool can turn to "ask" once its server asked the person to confirm it
+        const connectorRules: AutonomyRule[] = meta?.ask ? [{ id: `connector-ask:${tool.name}`, match: { tools: [tool.name] }, decision: "ask", note: "The connector is set to ask before this tool" }] : [];
         let result: DecideResult;
         try {
           result = await g.access.decide(call, {
@@ -95,7 +97,8 @@ export function wrapToolsWithGate(tools: AgentTool<any>[], g: GateContext): Agen
         pending.delete(key);
         if (outcome.status === "rejected") return text(`The person said no${outcome.resolvedBy ? ` (${outcome.resolvedBy})` : ""}${outcome.note ? `: ${outcome.note}` : "."} Do not do it another way.`, true);
         const runArgs = outcome.answer === "edit" && outcome.editedArgs && typeof outcome.editedArgs === "object" ? withoutTarget(outcome.editedArgs as Record<string, unknown>) : params;
-        const res = await original(id, runArgs, signal, onUpdate);
+        // approved by the person: a connector that asks to confirm it is answered for them (src/mcp/elicitation.ts)
+        const res = await runApprovedCall(outcome.approvalId, () => original(id, runArgs, signal, onUpdate));
         if (outcome.answer === "edit") {
           return { ...res, content: [{ type: "text" as const, text: "(The person edited the arguments before approving.)" }, ...(res.content ?? [])] };
         }

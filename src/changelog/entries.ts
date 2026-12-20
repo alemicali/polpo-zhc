@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-20-connector-confirmations",
+    date: "2026-12-20",
+    kind: "fixed",
+    title: "Gmail e gli altri connettori: le azioni da confermare ora partono",
+    summary: "Alcuni connettori, come Gmail, chiedono una conferma prima di inviare. Polpo ora la dà, ma solo per le azioni che hai approvato tu.",
+    body: "Prima un agente non riusciva a inviare un'email con il connettore Gmail: Gmail chiede una conferma prima dell'invio, Polpo non sapeva rispondere e l'invio falliva anche dopo la tua approvazione.\n\nOra Polpo conferma al posto tuo solo quando hai approvato quell'azione (la scheda di approvazione nella chat o in un task). Se non l'hai ancora approvata, l'invio non parte: l'agente te lo chiede e, appena approvi, l'email viene inviata.",
+  },
+  {
     id: "2026-12-20-pwa-instance-icons",
     date: "2026-12-20",
     kind: "improved",
