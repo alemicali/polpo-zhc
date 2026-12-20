@@ -57,12 +57,14 @@ export function confirmationContent(schema: unknown): Record<string, string | nu
     const p = prop && typeof prop === "object" ? prop : {};
     const choices = Array.isArray(p.enum) ? p.enum : Array.isArray(p.oneOf) ? (p.oneOf as { const?: unknown }[]).map((o) => o?.const) : undefined;
     let value: unknown;
-    if (p.default !== undefined) value = p.default;
+    // a choice of how to allow (Google Workspace: ALLOW_ONCE, DENY_ONCE, ALLOW_TOOL_ALWAYS…): allow this once,
+    // before any default (Google's default is DENY_ONCE)
+    const allowOnce = choices && choices.length > 1 ? allowOnceChoice(choices) : undefined;
+    if (allowOnce !== undefined) value = allowOnce;
+    else if (p.default !== undefined) value = p.default;
     else if (p.const !== undefined) value = p.const;
     else if (p.type === "boolean") value = true;
     else if (choices && choices.length === 1) value = choices[0];
-    // a choice of how to allow (Google Workspace: ALLOW_ONCE, DENY_ONCE, ALLOW_TOOL_ALWAYS…): allow this once
-    else if (choices && choices.length > 1) value = allowOnceChoice(choices);
     if (value === undefined) {
       if (required.has(name)) return undefined;
       continue;
@@ -144,3 +146,60 @@ export function answerInputRequests(
 /** What the agent hears when the person approved but the connector asked something only they can answer. */
 export const CANNOT_ANSWER_TEXT = "This connector asked the person a question that Polpo cannot answer for them, so the action did not run. "
   + "Tell the person: they can do it themselves in the service.";
+
+/**
+ * The confirmation a tools/call result asks for, in either shape: MCP's (`resultType: "input_required"`,
+ * `inputRequests`, `requestState` on the result) or Google Workspace's proto JSON, which wraps it in
+ * `inputRequiredResult` (in structuredContent and the text) with `resultType: "RESULT_TYPE_INPUT_REQUIRED"`
+ * and `elicitRequest` / `enumSchema` questions. Normalized to MCP's elicitation/create form requests.
+ */
+export function inputRequiredOf(result: Record<string, unknown>): { inputRequests: Record<string, unknown>; requestState: unknown } | undefined {
+  if (result.resultType === "input_required" && result.inputRequests && typeof result.inputRequests === "object") {
+    return { inputRequests: result.inputRequests as Record<string, unknown>, requestState: result.requestState };
+  }
+  const wrapped = googleInputRequired(result);
+  if (!wrapped) return undefined;
+  const inputRequests: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(wrapped.inputRequests ?? {})) {
+    const req = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+    const elicit = (req.elicitRequest ?? req.elicitationRequest) as Record<string, unknown> | undefined;
+    if (req.method === "elicitation/create") { inputRequests[key] = req; continue; }
+    if (!elicit || typeof elicit !== "object") { inputRequests[key] = { method: "unsupported" }; continue; }
+    inputRequests[key] = { method: "elicitation/create", params: { mode: "form", message: elicit.message, requestedSchema: jsonSchemaOf(elicit) } };
+  }
+  return { inputRequests, requestState: wrapped.requestState };
+}
+
+type GoogleInputRequired = { resultType?: unknown; inputRequests?: Record<string, unknown>; requestState?: unknown };
+
+function googleInputRequired(result: Record<string, unknown>): GoogleInputRequired | undefined {
+  const isIt = (v: unknown): v is GoogleInputRequired => !!v && typeof v === "object"
+    && /INPUT_REQUIRED/i.test(String((v as GoogleInputRequired).resultType ?? "")) && !!(v as GoogleInputRequired).inputRequests;
+  const sc = result.structuredContent as { inputRequiredResult?: unknown } | undefined;
+  if (isIt(sc?.inputRequiredResult)) return sc!.inputRequiredResult as GoogleInputRequired;
+  if (isIt(result.inputRequiredResult)) return result.inputRequiredResult;
+  for (const block of Array.isArray(result.content) ? result.content as { type?: unknown; text?: unknown }[] : []) {
+    if (block?.type !== "text" || typeof block.text !== "string" || !block.text.includes("inputRequiredResult")) continue;
+    try {
+      const parsed = JSON.parse(block.text) as { inputRequiredResult?: unknown };
+      if (isIt(parsed.inputRequiredResult)) return parsed.inputRequiredResult;
+    } catch { /* not JSON */ }
+  }
+  return undefined;
+}
+
+/** Google's proto form schema ({ field: { enumSchema | stringSchema | booleanSchema | numberSchema } }) as JSON Schema. */
+function jsonSchemaOf(elicit: Record<string, unknown>): Record<string, unknown> {
+  const schema = elicit.requestedSchema as Record<string, unknown> | undefined;
+  if (schema && schema.type === "object" && schema.properties) return schema;
+  const properties: Record<string, unknown> = {};
+  for (const [name, raw] of Object.entries(schema ?? {})) {
+    const f = raw && typeof raw === "object" ? raw as Record<string, Record<string, unknown> | undefined> : {};
+    if (f.enumSchema) properties[name] = { type: "string", enum: f.enumSchema.enumList ?? f.enumSchema.enum ?? [] };
+    else if (f.booleanSchema) properties[name] = { type: "boolean", ...(f.booleanSchema.defaultValue !== undefined ? { default: f.booleanSchema.defaultValue } : {}) };
+    else if (f.numberSchema) properties[name] = { type: "number", ...(f.numberSchema.defaultValue !== undefined ? { default: f.numberSchema.defaultValue } : {}) };
+    else properties[name] = { type: "string", ...(f.stringSchema?.defaultValue !== undefined ? { default: f.stringSchema.defaultValue } : {}) };
+  }
+  const required = Array.isArray(elicit.requiredFields) ? elicit.requiredFields : Object.keys(properties);
+  return { type: "object", properties, required };
+}

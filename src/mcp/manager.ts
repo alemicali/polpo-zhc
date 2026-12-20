@@ -47,7 +47,7 @@ import { isPathAllowed } from "../tools/path-sandbox.js";
 import { clientMetadataUrlFor } from "./paths.js";
 import { catalogEntry } from "./catalog.js";
 import { accountFromIdToken, connectorLabel } from "./view.js";
-import { answerElicitation, answerInputRequests, CANNOT_ANSWER_TEXT, CLIENT_CAPABILITIES_META, currentApprovedCall, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT } from "./elicitation.js";
+import { answerElicitation, answerInputRequests, CANNOT_ANSWER_TEXT, CLIENT_CAPABILITIES_META, currentApprovedCall, inputRequiredOf, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT } from "./elicitation.js";
 import { accountFromToolResult, pickIdentityTool } from "./account-identity.js";
 
 const VERSION = "1.0.0";
@@ -565,11 +565,12 @@ export class ConnectorManager {
           const result = await connection.client.request({ method: "tools/call", params: params as never }, CallToolResultSchema, options) as Record<string, unknown>;
           if (call.declined) return needsConfirmationResult();
           // stateless confirmation: the server asks (input_required), Polpo answers for an approved call and calls again
-          if (result.resultType !== "input_required" || round >= 3) return result;
-          const responses = answerInputRequests(result.inputRequests, call);
+          const pending = inputRequiredOf(result);
+          if (!pending || round >= 3) return result;
+          const responses = answerInputRequests(pending.inputRequests, call);
           this.log(`${connector.id}: confirmation asked for ${toolName}: ${responses ? "accept" : "decline"}${approvalId ? ` (approved: ${approvalId})` : ""}`);
           if (!responses) return approvalId ? textResult(CANNOT_ANSWER_TEXT) : needsConfirmationResult();
-          params = { name: toolName, arguments: args, _meta: CLIENT_CAPABILITIES_META, requestState: result.requestState, inputResponses: responses };
+          params = { name: toolName, arguments: args, _meta: CLIENT_CAPABILITIES_META, requestState: pending.requestState, inputResponses: responses };
         }
       } catch (err) {
         // the server gave up after Polpo declined its confirmation: the person is asked on the next call
