@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-20-screenshot-keeps-sleep",
+    date: "2026-12-20",
+    kind: "fixed",
+    title: "La vista dal vivo non tiene più sveglio il computer",
+    summary: "Guardare lo schermo di un computer non conta più come usarlo: si iberna quando l'agente ha finito.",
+    body: "La vista dal vivo chiede di continuo un'immagine dello schermo. Prima ogni immagine allungava la scadenza del computer, che così restava acceso finché la pagina era aperta.\n\nOra guardare non conta come usare: il computer resta acceso solo per i comandi dell'agente o i tuoi clic e la tua tastiera.",
+  },
+  {
     id: "2026-12-20-approval-loop",
     date: "2026-12-20",
     kind: "fixed",

@@ -48,7 +48,8 @@ class LocalProvider implements RemoteAdapter {
   private n = 0;
   constructor(readonly provider: RemoteSandboxProvider) {}
   async create(spec: CreateSpec) { const id = `m-${++this.n}`; this.machines.set(id, { state: "started", labels: spec.labels }); return localDriver(id, this.log); }
-  async connect(id: string) { this.machines.get(id)!.state = "started"; return localDriver(id, this.log); }
+  connects: Array<{ timeoutMs?: number; passive?: boolean } | undefined> = [];
+  async connect(id: string, o?: { timeoutMs?: number; passive?: boolean }) { this.connects.push(o); this.machines.get(id)!.state = "started"; return localDriver(id, this.log); }
   async list(labels: Record<string, string>): Promise<RemoteVmSummary[]> {
     return [...this.machines.entries()].filter(([, m]) => Object.entries(labels).every(([k, v]) => m.labels[k] === v)).map(([remoteId, m]) => ({ remoteId, state: m.state, labels: m.labels }));
   }
@@ -238,6 +239,22 @@ describe("computer use", () => {
     const e2b = makeApp({ computers: [{ id: "eva", name: "Eva", kind: "e2b" } as ComputerConfig], control: { holder: "person", person: "someone" } });
     expect((await e2b.app.request("/eva/input", json({ action: "click", x: 1, y: 1 }))).status).toBe(400);
     expect((await e2b.app.request("/eva/screenshot")).status).toBe(400);
+  });
+
+  it("a screenshot only looks: it does not touch lastUsedAt or re-arm the machine's timeout", async () => {
+    const t = makeApp();
+    await t.start();
+    await settle();
+    const before = t.manager.live("nina").lastUsedAt;
+    expect(before).toBeTruthy();
+    t.provider.connects.length = 0;
+    await new Promise((r) => setTimeout(r, 20));
+    const r = await t.app.request("/nina/screenshot");
+    expect([200, 409]).toContain(r.status); // no display here: NO_DISPLAY after the command reached the machine
+    expect(t.provider.log.some((c) => c.includes("scrot"))).toBe(true);
+    expect(t.provider.connects).toEqual([expect.objectContaining({ passive: true })]);
+    await settle();
+    expect(t.manager.live("nina").lastUsedAt).toBe(before);
   });
 
   it("browser/open accepts only http(s)", async () => {
