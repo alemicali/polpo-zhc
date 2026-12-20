@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ConnectorManager } from "../mcp/manager.js";
-import { answerInputRequests, confirmationContent, inputRequiredOf, needsPersonConfirmation, resetElicitationState, runApprovedCall } from "../mcp/elicitation.js";
+import { answerInputRequests, confirmationContent, inputRequiredOf, needsPersonConfirmation, resetElicitationState, runApprovedCall, speaksStatelessProtocol, toolCallMeta } from "../mcp/elicitation.js";
 
 const allowLocal = () => ({ connectors: { allowPrivateNetwork: true } });
 let server: Server;
@@ -210,5 +210,19 @@ describe("Google Workspace's proto-JSON input_required (as Gmail sends it)", () 
     const pending = inputRequiredOf(result as Record<string, unknown>)!;
     expect(answerInputRequests(pending.inputRequests, { connectorId: "gmail", toolName: "send_message" })).toBeUndefined();
     expect(needsPersonConfirmation("gmail", "send_message")).toBe(true);
+  });
+});
+
+describe("stateless protocol version for Google Workspace", () => {
+  it("is spoken to googleapis.com servers only, with version and client in _meta", () => {
+    expect(speaksStatelessProtocol("https://gmailmcp.googleapis.com/mcp/v1")).toBe(true);
+    expect(speaksStatelessProtocol("https://evilgoogleapis.com/mcp")).toBe(false);
+    expect(speaksStatelessProtocol("https://mcp.example.com/mcp")).toBe(false);
+    expect(toolCallMeta(true, { name: "polpo", version: "1" })).toMatchObject({
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "polpo", version: "1" },
+      "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+    });
+    expect(toolCallMeta(false, { name: "polpo", version: "1" })).not.toHaveProperty("io.modelcontextprotocol/protocolVersion");
   });
 });
