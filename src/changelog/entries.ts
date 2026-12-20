@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-20-pwa-instance-icons",
+    date: "2026-12-20",
+    kind: "improved",
+    title: "L'app installata ha il logo della tua istanza",
+    summary: "Quando installi Polpo sul telefono o sul computer, l'icona è il logo della tua istanza, sullo sfondo dei suoi colori. Anche la scheda del browser lo mostra.",
+    body: "L'icona dell'app installata (PWA) e quella della scheda del browser non sono più sempre quelle di Polpo: vengono create dal logo caricato in Branding, centrato sul colore di sfondo dell'istanza.\n\nSe cambi il logo, le icone si aggiornano da sole. Su iPhone l'icona viene presa quando installi l'app: per vedere quella nuova togli l'app dalla schermata Home e aggiungila di nuovo. Su Android si aggiorna da sola dopo un po'.\n\nSenza un logo resta l'icona di Polpo.",
+  },
+  {
     id: "2026-12-19-chat-list-groups",
     date: "2026-12-19",
     kind: "improved",

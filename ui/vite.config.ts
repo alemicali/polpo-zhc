@@ -66,7 +66,6 @@ const pwaPlugin = VitePWA({
       "assets/vendor-react-*.js",
       "assets/vendor-ui-*.js",
       "assets/*.css",
-      "favicon.svg",
     ],
     maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
     runtimeCaching: [
@@ -78,6 +77,16 @@ const pwaPlugin = VitePWA({
         options: {
           cacheName: "lazy-chunks",
           expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 },
+        },
+      },
+      {
+        // The favicon and the app icons come from the instance's logo (ui/server.mjs): shown from the
+        // cache, refreshed in the background, so a new logo shows up at the next visit.
+        urlPattern: /\/(?:favicon\.svg|icons\/[A-Za-z0-9_-]+\.png)(?:\?.*)?$/,
+        handler: "StaleWhileRevalidate",
+        options: {
+          cacheName: "instance-icons",
+          expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 },
         },
       },
       {
