@@ -83,6 +83,18 @@ describe("an action asked in a chat", () => {
     expect(approvals.size).toBe(2);
   });
 
+  it("approved, then called again with reworded arguments: the approved arguments run, once, no new request", async () => {
+    const { dir, resolve, approvals } = await setup(ASK_SEND);
+    const call = { agent: "ada", sessionId: "s1", tool: "gmail_send", args: { to: "a@b.it", body: "ciao" } };
+    await gateChatCall(dir, call);
+    resolve("apr_1", "approved", { answer: "once" });
+    const reworded = await gateChatCall(dir, { ...call, args: { to: "a@b.it", body: "Ciao, ecco il file" } });
+    expect(reworded).toEqual({ run: true, args: { to: "a@b.it", body: "ciao" }, approvalId: "apr_1" });
+    expect(approvals.size).toBe(1);
+    // used: the next one asks again
+    expect(await gateChatCall(dir, { ...call, args: { to: "a@b.it", body: "altro" } })).toMatchObject({ run: false, approvalId: "apr_2" });
+  });
+
   it("refused: the next call is told no (with the note), once; other arguments are a new request", async () => {
     const { dir, resolve } = await setup(ASK_SEND);
     const call = { agent: "ada", sessionId: "s1", tool: "gmail_send", args: { to: "a@b.it" } };
