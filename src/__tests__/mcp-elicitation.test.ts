@@ -106,3 +106,74 @@ describe("confirmationContent", () => {
     expect(confirmationContent({ type: "object", properties: {} })).toEqual({});
   });
 });
+
+// ── stateless confirmation (MCP 2026-07-28, as Google Workspace's Gmail server does it) ──
+
+describe("stateless confirmation: input_required, then the same call with the answers", () => {
+  let raw: Server;
+  let rawBase: string;
+  const calls: Record<string, unknown>[] = [];
+  beforeAll(async () => {
+    raw = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const msg = JSON.parse(Buffer.concat(chunks).toString() || "{}") as { id?: number; method?: string; params?: Record<string, any> };
+      if (msg.id === undefined) { res.writeHead(202).end(); return; }
+      const reply = (body: Record<string, unknown>) => { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, ...body })); };
+      if (msg.method === "initialize") return reply({ result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "gmail", version: "1" } } });
+      if (msg.method === "tools/list") return reply({ result: { tools: [{ name: "send_message", inputSchema: { type: "object" } }] } });
+      if (msg.method !== "tools/call") return reply({ error: { code: -32601, message: "no" } });
+      const p = msg.params ?? {};
+      calls.push(p);
+      if (!p._meta?.["io.modelcontextprotocol/clientCapabilities"]?.elicitation) {
+        return reply({ error: { code: -32021, message: "Action could not be completed. This action requires user confirmation, which this client does not support.", data: { requiredCapabilities: { elicitation: { form: {} } } } } });
+      }
+      if (!p.inputResponses) {
+        return reply({ result: {
+          resultType: "input_required", requestState: "{\"elicitationId\":\"e1\"}",
+          inputRequests: { approval_choice: { method: "elicitation/create", params: { mode: "form", message: "Send this email?", requestedSchema: {
+            type: "object", required: ["approval_choice"],
+            properties: { approval_choice: { type: "string", enum: ["ALLOW_ONCE", "DENY_ONCE", "ALLOW_TOOL_ALWAYS"], enumNames: ["Once", "No", "Always"] } },
+          } } } },
+        } });
+      }
+      const ok = p.requestState && p.inputResponses?.approval_choice?.action === "accept" && p.inputResponses.approval_choice.content?.approval_choice === "ALLOW_ONCE";
+      return reply({ result: ok ? { resultType: "complete", content: [{ type: "text", text: "sent" }] } : { resultType: "complete", isError: true, content: [{ type: "text", text: "Action canceled." }] } });
+    });
+    await new Promise<void>((r) => raw.listen(0, "127.0.0.1", () => r()));
+    rawBase = `http://127.0.0.1:${(raw.address() as { port: number }).port}`;
+  });
+  afterAll(() => new Promise<void>((r) => { raw.closeAllConnections?.(); raw.close(() => r()); }));
+  beforeEach(() => { calls.length = 0; });
+
+  async function withGmail(fn: (m: ConnectorManager) => Promise<void>) {
+    const polpoDir = mkdtempSync(join(tmpdir(), "polpo-elicit-raw-"));
+    const manager = new ConnectorManager({ polpoDir, settings: allowLocal, log: () => undefined });
+    manager.store.create({ id: "gmail", name: "Gmail", kind: "mcp", transport: { type: "http", url: `${rawBase}/mcp` }, auth: { type: "none" }, access: { agents: ["atlas"], polpo: true }, enabled: true, createdAt: new Date().toISOString() });
+    try { await fn(manager); } finally { await manager.closeAll(); rmSync(polpoDir, { recursive: true, force: true }); }
+  }
+
+  it("an approved call answers allow once and is sent; the request declares form elicitation", async () => {
+    await withGmail(async (m) => {
+      const r = await runApprovedCall("apr_9", () => m.callTool("gmail", "send_message", { draftId: "d1" }));
+      expect(textOf(r)).toBe("sent");
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toMatchObject({ name: "send_message", arguments: { draftId: "d1" }, requestState: "{\"elicitationId\":\"e1\"}", inputResponses: { approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } } });
+    });
+  });
+
+  it("without an approval nothing is answered: the agent is told to call again and the tool turns to ask", async () => {
+    await withGmail(async (m) => {
+      const r = await m.callTool("gmail", "send_message", { draftId: "d1" });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toMatch(/asks the person to confirm/);
+      expect(calls).toHaveLength(1);
+      expect(needsPersonConfirmation("gmail", "send_message")).toBe(true);
+    });
+  });
+
+  it("allow-once is picked from Google's choices, never an always", () => {
+    expect(confirmationContent({ type: "object", required: ["c"], properties: { c: { type: "string", enum: ["ALLOW_TOOL_ALWAYS", "DENY_ONCE", "ALLOW_ONCE"] } } })).toEqual({ c: "ALLOW_ONCE" });
+    expect(confirmationContent({ type: "object", required: ["c"], properties: { c: { type: "string", enum: ["ALWAYS", "NEVER"] } } })).toBeUndefined();
+  });
+});

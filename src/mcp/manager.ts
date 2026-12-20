@@ -22,7 +22,7 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { auth, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { ElicitRequestSchema, ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema, ElicitRequestSchema, ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createHostedMcpServer } from "../mcp-servers/runtime.js";
 import { hostedDeps } from "../mcp-servers/host.js";
@@ -47,7 +47,7 @@ import { isPathAllowed } from "../tools/path-sandbox.js";
 import { clientMetadataUrlFor } from "./paths.js";
 import { catalogEntry } from "./catalog.js";
 import { accountFromIdToken, connectorLabel } from "./view.js";
-import { answerElicitation, currentApprovedCall, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT } from "./elicitation.js";
+import { answerElicitation, answerInputRequests, CANNOT_ANSWER_TEXT, CLIENT_CAPABILITIES_META, currentApprovedCall, needsPersonConfirmation, NEEDS_CONFIRMATION_TEXT } from "./elicitation.js";
 import { accountFromToolResult, pickIdentityTool } from "./account-identity.js";
 
 const VERSION = "1.0.0";
@@ -558,8 +558,19 @@ export class ConnectorManager {
       const call: InFlightCall = { connectorId: connector.id, toolName, ...(approvalId ? { approvalId } : {}) };
       connection.inFlight.add(call);
       try {
-        const result = await connection.client.callTool({ name: toolName, arguments: args }, undefined, { timeout, ...(signal ? { signal } : {}) }) as Record<string, unknown>;
-        return call.declined ? needsConfirmationResult() : result;
+        const options = { timeout, ...(signal ? { signal } : {}) };
+        // form elicitation declared on the request too: stateless servers (MCP 2026-07-28) keep no initialize session
+        let params: Record<string, unknown> = { name: toolName, arguments: args, _meta: CLIENT_CAPABILITIES_META };
+        for (let round = 0; ; round++) {
+          const result = await connection.client.request({ method: "tools/call", params: params as never }, CallToolResultSchema, options) as Record<string, unknown>;
+          if (call.declined) return needsConfirmationResult();
+          // stateless confirmation: the server asks (input_required), Polpo answers for an approved call and calls again
+          if (result.resultType !== "input_required" || round >= 3) return result;
+          const responses = answerInputRequests(result.inputRequests, call);
+          this.log(`${connector.id}: confirmation asked for ${toolName}: ${responses ? "accept" : "decline"}${approvalId ? ` (approved: ${approvalId})` : ""}`);
+          if (!responses) return approvalId ? textResult(CANNOT_ANSWER_TEXT) : needsConfirmationResult();
+          params = { name: toolName, arguments: args, _meta: CLIENT_CAPABILITIES_META, requestState: result.requestState, inputResponses: responses };
+        }
       } catch (err) {
         // the server gave up after Polpo declined its confirmation: the person is asked on the next call
         if (call.declined) return needsConfirmationResult();
@@ -1045,5 +1056,9 @@ export async function closeAllConnectorManagers(): Promise<void> {
 
 /** A connector call the server would not run without the person's confirmation, which Polpo did not have. */
 function needsConfirmationResult(): Record<string, unknown> {
-  return { content: [{ type: "text", text: NEEDS_CONFIRMATION_TEXT }], isError: true };
+  return textResult(NEEDS_CONFIRMATION_TEXT);
+}
+
+function textResult(text: string): Record<string, unknown> {
+  return { content: [{ type: "text", text }], isError: true };
 }
