@@ -6,7 +6,8 @@
  * A chat turn does not wait for the person: the request is shown as a card in the chat (origin
  * sessionId + toolCallId) and the turn goes on. When the person answers, the chat continues by
  * itself (chat-resume.ts) and the agent's next call with the same arguments picks the answer up:
- * approved runs (with the person's edits), refused is refused — once.
+ * approved runs (with the person's edits), refused is refused — once. A next call of the same tool
+ * with reworded arguments runs the approved arguments, so a reworded call does not ask again.
  */
 import type { AutonomyContext, ConnectorToolMeta } from "@polpo-ai/core/autonomy";
 import { autonomyFor } from "./service.js";
@@ -58,6 +59,16 @@ export async function gateChatCall(polpoDir: string, o: {
       if (earlier?.status === "rejected") {
         service.consume(earlier.id);
         return { run: false, text: `The person said no${earlier.note ? `: ${earlier.note}` : "."} Do not do it another way.`, approvalId: earlier.id };
+      }
+      // approved, but the agent reworded the arguments when it called again: run what was approved
+      if (!earlier) {
+        const approved = await service.findApprovedChatRequest(o.sessionId, o.tool);
+        const approvedArgs = approved && (approved.resolution?.answer === "edit" && approved.resolution.editedArgs && typeof approved.resolution.editedArgs === "object"
+          ? approved.resolution.editedArgs : approved.preview?.args);
+        if (approved && approvedArgs && typeof approvedArgs === "object") {
+          service.consume(approved.id);
+          return { run: true, args: withoutTarget(approvedArgs as Record<string, unknown>), approvalId: approved.id };
+        }
       }
     }
 

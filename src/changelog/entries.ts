@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-20-approval-loop",
+    date: "2026-12-20",
+    kind: "fixed",
+    title: "Approvazioni: niente più richieste a ripetizione",
+    summary: "Dopo il tuo ok l'agente non ti chiede più di nuovo la stessa cosa, e «Sempre» vale davvero.",
+    body: "Prima, dopo un'approvazione, l'agente riscriveva il messaggio con parole diverse e Polpo lo trattava come una richiesta nuova: la scheda tornava subito, anche dieci volte di fila.\n\nOra, dopo il tuo ok, parte esattamente quello che hai approvato. «Sempre» non viene più scavalcato da un vecchio piano d'azione dell'agente, e i piani senza scadenza si chiudono da soli dopo un giorno senza attività.",
+  },
+  {
     id: "2026-12-20-connector-confirmations",
     date: "2026-12-20",
     kind: "fixed",

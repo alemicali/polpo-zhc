@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ApprovalRequest } from "@polpo-ai/core";
-import { classifyClick, comparePreview, intentCovers, type Intent } from "@polpo-ai/core/intents";
+import { classifyClick, comparePreview, intentCovers, intentLive, type Intent } from "@polpo-ai/core/intents";
 import { AutonomyService, registerAutonomy } from "../autonomy/service.js";
 import { directAutonomy, handleAutonomyWire } from "../autonomy/bridge.js";
 import { wrapToolsWithGate } from "../autonomy/gate.js";
@@ -114,6 +114,29 @@ describe("intent coverage (pure)", () => {
 });
 
 describe("intents in the service and the gates", () => {
+  it("an intent with no expiry stops after a day without activity; standing ones stay", () => {
+    const now = new Date("2026-12-20T12:00:00Z");
+    const old = intent({ tools: ["browser_*"] }, { createdAt: "2026-12-17T16:00:00Z", updatedAt: "2026-12-17T16:00:00Z" });
+    expect(intentLive(old, now)).toBe(false);
+    expect(intentLive({ ...old, updatedAt: "2026-12-20T09:00:00Z" }, now)).toBe(true);
+    expect(intentLive({ ...old, standing: true }, now)).toBe(true);
+    expect(intentLive({ ...old, scope: { ...old.scope, expiresAt: "2026-12-21T00:00:00Z" } }, now)).toBe(true);
+  });
+
+  it("a tool the person allowed always is not asked again because it is outside a live intent", async () => {
+    const { service } = await setup({ level: "L2", rules: [{ id: "ask-msg", match: { tools: ["message_agent"] }, decision: "ask" }] });
+    const thread = { kind: "session" as const, id: "s1" };
+    const now = new Date().toISOString();
+    const live = intent({ tools: ["browser_*"], effects: ["communicate"], domains: ["web.whatsapp.com"] }, { id: "int_live", thread, createdAt: now, updatedAt: now });
+    (service.intents as unknown as { load(): Intent[] }).load().push(live);
+    const call = { tool: "message_agent", args: { agent: "whatsapp", message: "x" }, effect: { effect: "communicate" as const } };
+    const before = await service.decide(call, { agent: "atlas", context: "chat", thread });
+    expect(before.decision).toBe("ask");
+    service.addAlways("atlas", { id: "always-x", match: { tools: ["message_agent"] }, decision: "auto" });
+    const after = await service.decide(call, { agent: "atlas", context: "chat", thread });
+    expect(after.decision).toBe("auto");
+  });
+
   it("proposed → approval kind intent → active; calls inside run counted, the rest asks", async () => {
     const { service, approvals, resolve, events } = await setup({ level: "L3" });
     const thread = { kind: "task" as const, id: "t1" };

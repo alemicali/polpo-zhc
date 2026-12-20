@@ -202,6 +202,29 @@ export class AutonomyService {
       .sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt))[0];
   }
 
+  /**
+   * The newest approved, unused request for this tool in this chat, whatever its arguments: the
+   * model often rewrites the arguments (a message reworded) when it calls again after the answer,
+   * and asking again for each rewording loops. The approved arguments are what runs.
+   */
+  async findApprovedChatRequest(sessionId: string, tool: string): Promise<ApprovalRequest | undefined> {
+    if (!this.deps.listApprovals) return undefined;
+    const all = await this.deps.listApprovals().catch(() => [] as ApprovalRequest[]);
+    const used = new Set(this.consumedIds());
+    const now = Date.now();
+    return all
+      .filter((r) => r.gateId === AUTONOMY_APPROVAL_GATE && r.kind === "action" && r.origin?.sessionId === sessionId
+        && r.preview?.tool === tool && r.status === "approved" && !used.has(r.id)
+        && now - Date.parse(r.resolvedAt ?? r.requestedAt) < CHAT_ANSWER_WINDOW_MS)
+      .sort((a, b) => Date.parse(b.resolvedAt ?? b.requestedAt) - Date.parse(a.resolvedAt ?? a.requestedAt))[0];
+  }
+
+  /** The person allowed this tool for the agent from now on ("always"). */
+  alwaysAllows(agent: string | undefined, tool: string): boolean {
+    if (!agent) return false;
+    return this.alwaysRules(agent).some((r) => r.decision === "auto" && Array.isArray(r.match?.tools) && r.match.tools.includes(tool));
+  }
+
   // ── the cascade ──
 
   async inputFor(o: DecideOptions): Promise<AutonomyInput> {
@@ -227,11 +250,11 @@ export class AutonomyService {
     const input = await this.inputFor({
       ...o,
       ...(check.grants.length ? { grants: [...check.grants, ...(o.grants ?? [])] } : {}),
-      ...(check.deviations.length ? { threadRules: [...(o.threadRules ?? []), ...check.deviations] } : {}),
+      ...(check.deviations.length && !this.alwaysAllows(o.agent, call.tool) ? { threadRules: [...(o.threadRules ?? []), ...check.deviations] } : {}),
     });
     const result: DecideResult = resolveAutonomy(call, input, o.meta);
     // it asks anyway (the level, a hard limit): say it is because it left the intent
-    const dev = check.deviations[0];
+    const dev = this.alwaysAllows(o.agent, call.tool) ? undefined : check.deviations[0];
     if (dev && result.decision === "ask" && !result.source.ruleId?.startsWith("intent-deviated:")) {
       result.reason = dev.note ?? result.reason;
       result.source = { layer: "thread", ruleId: dev.id };

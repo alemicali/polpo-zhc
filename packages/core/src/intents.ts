@@ -89,9 +89,15 @@ export type IntentCoverage =
 /** Actions an intent covers only when it says so: they cannot be taken back (or go public). */
 export const isIrreversible = (e: ToolEffect): boolean => e.reversible === "no" || e.effect === "delete" || e.effect === "spend" || e.effect === "publish";
 
+/** A thread intent with no expiry stops after this long without activity (standing ones never do). */
+export const INTENT_IDLE_MS = 24 * 60 * 60_000;
+
 export function intentLive(i: Intent, now = new Date()): boolean {
   if (i.status !== "active") return false;
-  return !(i.scope.expiresAt && Date.parse(i.scope.expiresAt) <= now.getTime());
+  if (i.scope.expiresAt) return Date.parse(i.scope.expiresAt) > now.getTime();
+  if (i.standing) return true;
+  const last = Date.parse(i.updatedAt ?? i.createdAt);
+  return !Number.isFinite(last) || now.getTime() - last < INTENT_IDLE_MS;
 }
 
 const lower = (s: string) => s.trim().toLowerCase();
