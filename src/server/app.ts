@@ -130,7 +130,8 @@ import { driveRoutes } from "./routes/drive.js";
 import { syncRoutes } from "./routes/sync.js";
 import { browserDashboardRoutes } from "./routes/browser-dashboard.js";
 import { browserProfileRoutes } from "./routes/browser-profiles.js";
-import { connectorRoutes, connectorOAuthCallback } from "./routes/connectors.js";
+import { connectorRoutes, connectorOAuthCallback, oauthResultPage } from "./routes/connectors.js";
+import { MCP_SERVER_OAUTH_CALLBACK_PATH } from "../mcp-servers/service.js";
 import { mcpServerRoutes } from "./routes/mcp-servers.js";
 import { mcpServerServiceFor, setHostedSuiteGate } from "./mcp-servers-runtime.js";
 import { handlePublicMcpRequest, RateLimiter, PUBLIC_MCP_SERVERS_PATH } from "../mcp-servers/public.js";
@@ -1557,6 +1558,30 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     if (!orchestrator?.isInitialized) return next();
     // back to the dashboard (POLPO_DASHBOARD_URL), not to the API's public origin
     return connectorOAuthCallback({ manager: () => connectorManagerFor(o), uiUrl: (ctx) => connectorDashboardBase(publicOrigin(ctx)) })(c);
+  });
+  // Hosted servers' connected accounts (Etsy, eBay): the same, for the connect-account flow
+  app.get(MCP_SERVER_OAUTH_CALLBACK_PATH, async (c, next) => {
+    if (!orchestrator?.isInitialized) return next();
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    const ui = connectorDashboardBase(publicOrigin(c));
+    const back = `${ui}/connectors`;
+    const state = c.req.query("state") ?? "";
+    const code = c.req.query("code");
+    const svc = mcpServerServiceFor(o);
+    const type = "polpo:mcp-server-oauth";
+    if (!code) {
+      const reason = [c.req.query("error") ?? "no code", c.req.query("error_description")].filter(Boolean).join(": ");
+      return c.html(oauthResultPage("Not connected", `Authorization was not completed (${reason}).`, back, false, undefined, undefined, type), 400);
+    }
+    try {
+      const r = await svc.finishOAuth(state, code);
+      const installed = r.install?.status === "installed" ? ` ${r.name} is installed (v${r.install.version}).`
+        : r.install && r.install.status !== "up_to_date" ? ` The install stopped: ${r.install.status.replace(/_/g, " ")}; open the server in Connectors.` : "";
+      return c.html(oauthResultPage(`${r.name} connected`, `The account is connected.${installed} You can close this tab and go back to Polpo.`, back, true, r.id, undefined, type));
+    } catch (err) {
+      return c.html(oauthResultPage("Not connected", err instanceof Error ? err.message : String(err), back, false, undefined, undefined, type), 400);
+    }
   });
   // Our OAuth Client ID Metadata Document: servers that support CIMD fetch it (its URL is our client_id)
   app.get(CONNECTOR_CLIENT_METADATA_PATH, (c) => {

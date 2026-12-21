@@ -8,9 +8,13 @@
  *   printful      https://static.cdn.printful.com/static/v882/images/layout/logo-icon.svg (www.printful.com header)
  *   printify      https://printify.com/pfh/assets/logo-small.svg (printify.com header); the dark variant is the
  *                 same mark in the white of https://printify.com/pfh/media/logo-white-BDD3KAV2.svg
+ *   ebay          the #gh-logo SVG in the header of https://www.ebay.com/ (centred in a square viewBox)
+ *   etsy          https://www.etsy.com/images/safari-pinned-tab.svg (etsy.com mask icon), filled with Etsy orange #F1641E
  *   gelato        https://www.gelato.com/assets/favicon.svg (www.gelato.com apple-touch-icon; white mark on a black disc)
  */
 export const HOSTED_SERVER_ICONS: Record<string, { light: string; dark?: string }> = {
+  ebay: { light: "ebay.svg" },
+  etsy: { light: "etsy.svg" },
   gelato: { light: "gelato.svg" },
   printful: { light: "printful.svg" },
   printify: { light: "printify.svg", dark: "printify-dark.svg" },

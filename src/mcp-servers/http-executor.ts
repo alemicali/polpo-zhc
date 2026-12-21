@@ -9,9 +9,10 @@
  *   Retry-After honored (capped);
  * - the request is returned masked (secret values replaced) for the Test section and the logs.
  */
+import { createHash } from "node:crypto";
 import { authorizeDestination, type Resolver } from "../sandbox/net-proxy.js";
 import { fitText, truncateText, renderBody, renderString, renderUrl, shapeResponse, TemplateError, placeholdersOf } from "./template.js";
-import { limitsOf, type MaskedRequest, type McpServerSettingValues, type McpServerSpec, type McpServerTool, type McpToolCallResult } from "./types.js";
+import { limitsOf, type MaskedRequest, type McpServerOAuthAccountAuth, type McpServerSettingValues, type McpServerSpec, type McpServerTool, type McpToolCallResult } from "./types.js";
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -27,6 +28,8 @@ export interface HttpExecOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Do not send: return the request that would go out (destructive tools in the Test section). */
   dryRun?: boolean;
+  /** Write a secret back to the vault (a connected account's rotated refresh token). */
+  saveSecret?: (name: string, value: string) => Promise<void>;
 }
 
 export class HttpToolError extends Error {}
@@ -58,6 +61,12 @@ export function secretsNeeded(spec: McpServerSpec, tool: McpServerTool): string[
   if (auth.type === "bearer" || auth.type === "header" || auth.type === "query") names.add(auth.secret);
   if (auth.type === "basic") { names.add(auth.usernameSecret); names.add(auth.passwordSecret); }
   if (auth.type === "oauth2_client_credentials") { names.add(auth.clientIdSecret); names.add(auth.clientSecretSecret); }
+  if (auth.type === "oauth2_authorization_code") {
+    names.add(auth.clientIdSecret);
+    if (auth.clientSecretSecret) names.add(auth.clientSecretSecret);
+    // a tool that runs with the application token needs no connected account
+    if (!usesAppToken(auth, tool)) names.add(auth.refreshTokenSecret);
+  }
   const t = requestTemplates(spec, tool);
   for (const p of placeholdersOf([t.headers, t.query])) {
     if (p.startsWith("secrets.")) names.add(p.slice("secrets.".length));
@@ -153,13 +162,120 @@ function errorDetail(text: string): string {
 }
 
 const oauthTokens = new Map<string, { token: string; expiresAt: number }>();
+/** Refreshes in flight, by cache key: two calls at once share one refresh (a rotated token is used once). */
+const refreshing = new Map<string, Promise<string>>();
+
+/** Whether a tool of a connected-account server runs with the application token (no account needed). */
+export function usesAppToken(auth: McpServerOAuthAccountAuth, tool: Pick<McpServerTool, "name">): boolean {
+  return !!auth.appToken?.tools.includes(tool.name);
+}
+
+const short = (v: string) => createHash("sha256").update(v).digest("hex").slice(0, 16);
+
+/** The token endpoint's client authentication: Basic header, or client_id (and secret) in the form. */
+function clientAuthOf(auth: McpServerOAuthAccountAuth, id: string, secret: string | undefined): { headers: Record<string, string>; form: Record<string, string> } {
+  if (secret && auth.clientAuth !== "body") return { headers: { authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}` }, form: {} };
+  return { headers: {}, form: { client_id: id, ...(secret ? { client_secret: secret } : {}) } };
+}
+
+/** POST a form to a token endpoint (allowed domain, public address, no redirects); the JSON answer. */
+async function tokenRequest(spec: McpServerSpec, tokenUrl: string, form: Record<string, string>, headers: Record<string, string>,
+  mask: (s: string) => string, fetchImpl: FetchLike, resolve?: Resolver): Promise<{ status: number; json: Record<string, unknown>; text: string }> {
+  const url = new URL(tokenUrl);
+  await checkDestination(url, spec.allowedDomains, resolve);
+  const res = await fetchImpl(url.toString(), {
+    method: "POST", body: new URLSearchParams(form), redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json", ...headers },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const text = await res.text();
+  let json: Record<string, unknown> = {};
+  try { json = JSON.parse(text) as Record<string, unknown>; } catch { /* not JSON */ }
+  if (!res.ok) {
+    const err = typeof json.error === "string" ? json.error : "";
+    const description = typeof json.error_description === "string" ? json.error_description : errorDetail(text);
+    throw new HttpToolError(`The token endpoint answered ${res.status}${err ? ` (${err})` : ""}: ${mask(description)}`);
+  }
+  return { status: res.status, json, text };
+}
+
+/** An access token for a connected-account server: the application token for app-token tools, else the account's. */
+async function accountToken(spec: McpServerSpec, auth: McpServerOAuthAccountAuth, tool: McpServerTool,
+  secrets: Record<string, string>, opts: HttpExecOptions, fetchImpl: FetchLike): Promise<string> {
+  const id = secrets[auth.clientIdSecret]!;
+  const secret = auth.clientSecretSecret ? secrets[auth.clientSecretSecret] : undefined;
+  if (usesAppToken(auth, tool)) {
+    return clientCredentialsToken(spec, { type: "oauth2_client_credentials", tokenUrl: auth.tokenUrl, clientIdSecret: auth.clientIdSecret, clientSecretSecret: auth.clientSecretSecret!, scopes: auth.appToken?.scopes },
+      { ...opts, secret: async (n) => secrets[n] }, fetchImpl);
+  }
+  const refreshToken = secrets[auth.refreshTokenSecret]!;
+  const key = `${auth.tokenUrl}\0${id}\0${short(refreshToken)}`;
+  const cached = oauthTokens.get(key);
+  if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
+  const inFlight = refreshing.get(key);
+  if (inFlight) return inFlight;
+  const run = (async () => {
+    const client = clientAuthOf(auth, id, secret);
+    const form: Record<string, string> = {
+      grant_type: "refresh_token", refresh_token: refreshToken, ...client.form,
+      ...(auth.scopesOnRefresh && auth.scopes?.length ? { scope: auth.scopes.join(" ") } : {}),
+    };
+    let json: Record<string, unknown>;
+    try {
+      ({ json } = await tokenRequest(spec, auth.tokenUrl, form, client.headers, masker([id, refreshToken, ...(secret ? [secret] : [])]), fetchImpl, opts.resolve));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/invalid_grant|\b40[01]\b/.test(message)) {
+        throw new HttpToolError(`The connected account's authorization is no longer valid (expired or revoked): connect the account again in the server's Settings. ${message}`);
+      }
+      throw err;
+    }
+    const token = typeof json.access_token === "string" ? json.access_token : "";
+    if (!token) throw new HttpToolError("The token endpoint returned no access_token");
+    const entry = { token, expiresAt: Date.now() + (typeof json.expires_in === "number" ? json.expires_in : 3600) * 1000 };
+    oauthTokens.set(key, entry);
+    const rotated = typeof json.refresh_token === "string" && json.refresh_token && json.refresh_token !== refreshToken ? json.refresh_token : undefined;
+    if (rotated) {
+      // the provider rotated the refresh token: keep the new one (and the access token under it)
+      oauthTokens.set(`${auth.tokenUrl}\0${id}\0${short(rotated)}`, entry);
+      await opts.saveSecret?.(auth.refreshTokenSecret, rotated).catch(() => undefined);
+    }
+    return token;
+  })();
+  refreshing.set(key, run);
+  try { return await run; } finally { refreshing.delete(key); }
+}
+
+/**
+ * The connect flow's last step: exchange the authorization code for the account's tokens. Returns the
+ * refresh token to keep (and primes the access token cache).
+ */
+export async function exchangeAuthorizationCode(spec: McpServerSpec, auth: McpServerOAuthAccountAuth, o: {
+  code: string; redirectUri: string; codeVerifier?: string; clientId: string; clientSecret?: string; fetch?: FetchLike; resolve?: Resolver;
+}): Promise<{ refreshToken: string; scope?: string }> {
+  const client = clientAuthOf(auth, o.clientId, o.clientSecret);
+  const form: Record<string, string> = {
+    grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, ...client.form,
+    ...(o.codeVerifier ? { code_verifier: o.codeVerifier } : {}),
+  };
+  const { json } = await tokenRequest(spec, auth.tokenUrl, form, client.headers, masker([o.code, o.clientId, ...(o.clientSecret ? [o.clientSecret] : [])]),
+    o.fetch ?? ((u, i) => fetch(u, i)), o.resolve);
+  const refreshToken = typeof json.refresh_token === "string" ? json.refresh_token : "";
+  if (!refreshToken) throw new HttpToolError("The provider returned no refresh token: the account cannot stay connected");
+  if (typeof json.access_token === "string" && json.access_token) {
+    oauthTokens.set(`${auth.tokenUrl}\0${o.clientId}\0${short(refreshToken)}`, {
+      token: json.access_token, expiresAt: Date.now() + (typeof json.expires_in === "number" ? json.expires_in : 3600) * 1000,
+    });
+  }
+  return { refreshToken, ...(typeof json.scope === "string" ? { scope: json.scope } : {}) };
+}
 
 async function clientCredentialsToken(spec: McpServerSpec, auth: Extract<McpServerSpec["auth"], { type: "oauth2_client_credentials" }>,
   opts: HttpExecOptions, fetchImpl: FetchLike): Promise<string> {
   const id = await opts.secret(auth.clientIdSecret);
   const secret = await opts.secret(auth.clientSecretSecret);
   if (!id || !secret) throw new HttpToolError(`The secrets ${auth.clientIdSecret} / ${auth.clientSecretSecret} are not set in the vault`);
-  const cacheKey = `${auth.tokenUrl}\0${id}`;
+  const cacheKey = `${auth.tokenUrl}\0${id}\0app\0${(auth.scopes ?? []).join(" ")}`;
   const cached = oauthTokens.get(cacheKey);
   if (cached && cached.expiresAt > Date.now() + 30_000) return cached.token;
   const url = new URL(auth.tokenUrl);
@@ -230,12 +346,17 @@ export async function executeHttpTool(spec: McpServerSpec, tool: McpServerTool, 
       const token = await clientCredentialsToken(spec, auth, { ...opts, secret: async (n) => secretValues[n] }, fetchImpl);
       secretValues.__oauth_token = token;
       headers.authorization = `Bearer ${token}`;
+    } else if (auth.type === "oauth2_authorization_code" && !opts.dryRun) {
+      const token = await accountToken(spec, auth, tool, secretValues, opts, fetchImpl);
+      secretValues.__oauth_token = token;
+      headers.authorization = `Bearer ${token}`;
     }
     if (http.body !== undefined && http.method !== "GET") {
       const rendered = renderBody(http.body, { input, settings });
       if (http.bodyType === "form") {
         const form = new URLSearchParams();
-        for (const [k, v] of Object.entries((rendered ?? {}) as Record<string, unknown>)) form.set(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+        // arrays as comma-separated values (Etsy: tags, materials), objects as JSON
+        for (const [k, v] of Object.entries((rendered ?? {}) as Record<string, unknown>)) form.set(k, Array.isArray(v) ? v.map(String).join(",") : typeof v === "object" ? JSON.stringify(v) : String(v));
         body = form.toString();
         headers["content-type"] = "application/x-www-form-urlencoded";
       } else {

@@ -3,13 +3,14 @@
  * connector bound to each server. Used by the REST routes (and through them by the MCP tools,
  * Polpo's chat and the SDK).
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { ConnectorConfig, VaultStore } from "@polpo-ai/core";
 import { CONNECTOR_ID_PATTERN, connectorAccessProblem } from "@polpo-ai/core";
 import type { ConnectorManager } from "../mcp/manager.js";
 import type { HostedServerSuiteSettings } from "@polpo-ai/core/agent-suites";
-import { runTool, secretStatus, type HostedRuntimeDeps } from "./runtime.js";
-import type { FetchLike } from "./http-executor.js";
+import { readSecret, runTool, secretStatus, writeSecretValue, type HostedRuntimeDeps } from "./runtime.js";
+import { exchangeAuthorizationCode, type FetchLike } from "./http-executor.js";
+import { renderString } from "./template.js";
 import { McpServerStore } from "./store.js";
 import { McpServerInputError, normalizeSpec, specProblems } from "./validate.js";
 import { compareSemver, nextVersion, specChanges, specsEqual, suggestBump, unifiedSpecDiff } from "./versioning.js";
@@ -18,9 +19,12 @@ import { MCP_SERVER_TEMPLATES, serverTemplate, type McpServerTemplate } from "./
 import { HOSTED_SERVER_ICON_FILES } from "./icons.js";
 import {
   DEFAULT_RATE_LIMITS, isSensitiveTool, MCP_SERVER_ID_PATTERN,
-  type McpSecretRef, type McpServerBump, type McpServerDeploy, type McpServerMeta, type McpServerSpec, type McpServerTestCase, type McpServerVersion,
+  type McpSecretRef, type McpServerBump, type McpServerOAuthAccountAuth, type McpServerDeploy, type McpServerMeta, type McpServerSpec, type McpServerTestCase, type McpServerVersion,
   type McpServerVisibility, type McpToolCallResult, type PendingCall, type PublicRateLimits,
 } from "./types.js";
+
+/** Public path of the connect-account flow's callback (the browser comes back here from the provider). */
+export const MCP_SERVER_OAUTH_CALLBACK_PATH = "/api/v1/mcp-servers/oauth/callback";
 
 /** Where a template stands on this instance. */
 export type TemplateStatus = "available" | "draft" | "installed" | "update_available";
@@ -188,6 +192,7 @@ export class McpServerService {
       draft: draft ? { ...draft, problems: specProblems(draft.spec), ...(draft.baseVersion && production && draft.baseVersion !== production ? { stale: true } : {}) } : null,
       ...(prod ? { productionSpec: prod.spec } : {}),
       secrets: spec ? await secretStatus(this.deps.vault(), spec) : {},
+      ...(spec?.auth.type === "oauth2_authorization_code" ? { account: await this.accountStatus(id, spec) } : {}),
       tests: this.store.tests(id),
       rateLimits: meta.rateLimits ?? DEFAULT_RATE_LIMITS,
     };
@@ -593,6 +598,129 @@ export class McpServerService {
     return this.deploy(id, target, { actor: opts.actor, ...(opts.note ? { note: opts.note } : {}), action: "rollback" });
   }
 
+  // ── the connected account (auth oauth2_authorization_code) ──
+
+  /** Whether the server's account is connected (its refresh token is in the vault), and what it uses. */
+  async accountStatus(id: string, spec?: McpServerSpec) {
+    const meta = this.need(id);
+    const s = spec ?? this.store.draft(id)?.spec ?? this.specAt(id, "production");
+    if (s?.auth.type !== "oauth2_authorization_code") return undefined;
+    const vault = this.deps.vault();
+    const connected = !!(await readSecret(vault, s, s.auth.refreshTokenSecret));
+    const clientReady = !!(await readSecret(vault, s, s.auth.clientIdSecret)) && (!s.auth.clientSecretSecret || !!(await readSecret(vault, s, s.auth.clientSecretSecret)));
+    return {
+      connected, clientReady,
+      refreshTokenSecret: s.auth.refreshTokenSecret,
+      scopes: s.auth.scopes ?? [],
+      ...(s.auth.appToken?.tools.length ? { appTokenTools: s.auth.appToken.tools } : {}),
+      ...(connected && meta.account ? meta.account : {}),
+    };
+  }
+
+  private readonly oauthStates = new Map<string, { id: string; verifier?: string; redirectUri: string; actor: string; createdAt: number }>();
+
+  /**
+   * Start connecting the server's account: the provider's authorization URL to open (the browser comes
+   * back to `callbackUrl`, this instance's /api/v1/mcp-servers/oauth/callback). The state is single-use
+   * and lasts 10 minutes. Needs the client id (and secret) in the vault first.
+   */
+  async startOAuth(id: string, o: { callbackUrl: string; actor: string }): Promise<{ authorizationUrl: string; callbackUrl: string; redirectUri: string; expiresAt: string }> {
+    this.need(id);
+    const spec = this.store.draft(id)?.spec ?? this.specAt(id, "production");
+    if (!spec) throw new McpServerError(`${id} has no spec`, "NOT_FOUND");
+    const auth = spec.auth;
+    if (auth.type !== "oauth2_authorization_code") throw new McpServerError(`${id} does not connect an account (its auth is ${auth.type})`);
+    const vault = this.deps.vault();
+    if (!vault) throw new McpServerError("The vault is not available on this instance (POLPO_VAULT_KEY)", "CONFLICT");
+    const clientId = await readSecret(vault, spec, auth.clientIdSecret);
+    if (!clientId) throw new McpServerError(`Save the ${auth.clientIdSecret} secret first (the app's client id)`, "CONFLICT");
+    if (auth.clientSecretSecret && !(await readSecret(vault, spec, auth.clientSecretSecret))) {
+      throw new McpServerError(`Save the ${auth.clientSecretSecret} secret first (the app's client secret)`, "CONFLICT");
+    }
+    const settings = effectiveSettings(spec.settingsSchema, this.need(id).settings);
+    let redirectUri = o.callbackUrl;
+    if (auth.redirectUri) {
+      const rendered = renderString(auth.redirectUri, { input: {}, settings, secrets: {} });
+      if (!rendered) throw new McpServerError(`Set the server's settings first: the redirect value (${auth.redirectUri}) is empty`, "CONFLICT");
+      redirectUri = rendered;
+    }
+    const now = Date.now();
+    for (const [k, v] of this.oauthStates) if (now - v.createdAt > 10 * 60_000) this.oauthStates.delete(k);
+    const state = randomBytes(24).toString("base64url");
+    const verifier = auth.pkce ? randomBytes(48).toString("base64url") : undefined;
+    this.oauthStates.set(state, { id, ...(verifier ? { verifier } : {}), redirectUri, actor: o.actor, createdAt: now });
+    const url = new URL(auth.authorizeUrl);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("client_id", clientId);
+    url.searchParams.set("redirect_uri", redirectUri);
+    if (auth.scopes?.length) url.searchParams.set("scope", auth.scopes.join(" "));
+    url.searchParams.set("state", state);
+    if (verifier) {
+      url.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
+      url.searchParams.set("code_challenge_method", "S256");
+    }
+    for (const [k, v] of Object.entries(auth.authorizeParams ?? {})) url.searchParams.set(k, v);
+    // URLSearchParams writes spaces as "+": some providers (Etsy) want %20 in the scope
+    const authorizationUrl = url.toString().replace(/\+/g, "%20");
+    return { authorizationUrl, callbackUrl: o.callbackUrl, redirectUri, expiresAt: new Date(now + 10 * 60_000).toISOString() };
+  }
+
+  /** Whether a state belongs to a connect flow in progress (the callback tells it apart from the connectors'). */
+  hasOAuthState(state: string): boolean {
+    return this.oauthStates.has(state);
+  }
+
+  /**
+   * Finish connecting: exchange the code, keep the refresh token in the vault, note who connected it.
+   * A template install that waited for the account carries on (read-only tests, publish, deploy).
+   */
+  async finishOAuth(state: string, code: string): Promise<{ id: string; name: string; install?: InstallResult }> {
+    const pending = this.oauthStates.get(state);
+    this.oauthStates.delete(state);
+    if (!pending || Date.now() - pending.createdAt > 10 * 60_000) throw new McpServerError("This authorization link expired or was already used: start the connection again", "CONFLICT");
+    const meta = this.need(pending.id);
+    const spec = this.store.draft(pending.id)?.spec ?? this.specAt(pending.id, "production");
+    if (!spec || spec.auth.type !== "oauth2_authorization_code") throw new McpServerError(`${pending.id} no longer connects an account`, "CONFLICT");
+    const auth: McpServerOAuthAccountAuth = spec.auth;
+    const vault = this.deps.vault();
+    const clientId = await readSecret(vault, spec, auth.clientIdSecret);
+    const clientSecret = auth.clientSecretSecret ? await readSecret(vault, spec, auth.clientSecretSecret) : undefined;
+    if (!clientId) throw new McpServerError(`The ${auth.clientIdSecret} secret is no longer set`, "CONFLICT");
+    const rt = this.runtimeDeps();
+    const { refreshToken, scope } = await exchangeAuthorizationCode(spec, auth, {
+      code, redirectUri: pending.redirectUri, clientId, ...(clientSecret ? { clientSecret } : {}), ...(pending.verifier ? { codeVerifier: pending.verifier } : {}),
+      ...(rt.fetch ? { fetch: rt.fetch } : {}), ...(rt.resolve ? { resolve: rt.resolve } : {}),
+    });
+    await writeSecretValue(vault, spec, auth.refreshTokenSecret, refreshToken);
+    this.touch(meta, { account: { connectedAt: new Date().toISOString(), connectedBy: pending.actor, ...(scope ? { scope } : {}) } });
+    this.deps.changed?.(pending.id, "secrets");
+    let install: InstallResult | undefined;
+    if (meta.template && !this.store.production(pending.id)) {
+      install = await this.install(meta.template, { id: pending.id }, pending.actor).catch(() => undefined);
+    }
+    return { id: pending.id, name: spec.name, ...(install ? { install } : {}) };
+  }
+
+  /** Forget the connected account: its refresh token is removed from the vault (the app's keys stay). */
+  async disconnectAccount(id: string): Promise<{ id: string; connected: false }> {
+    const meta = this.need(id);
+    const spec = this.store.draft(id)?.spec ?? this.specAt(id, "production");
+    if (spec?.auth.type !== "oauth2_authorization_code") throw new McpServerError(`${id} does not connect an account`);
+    const ref = spec.secrets[spec.auth.refreshTokenSecret];
+    const vault = this.deps.vault();
+    if (ref && vault) {
+      const existing = await vault.get(ref.owner, ref.service).catch(() => undefined);
+      if (existing?.credentials?.[ref.key] !== undefined) {
+        const { [ref.key]: _dropped, ...rest } = existing.credentials;
+        await vault.set(ref.owner, ref.service, { ...existing, credentials: rest });
+      }
+    }
+    const { account: _account, ...without } = meta;
+    this.store.saveMeta({ ...without, updatedAt: new Date().toISOString() });
+    this.deps.changed?.(id, "secrets");
+    return { id, connected: false };
+  }
+
   // ── secrets (write-only) ──
 
   /** Save one declared secret's value in the vault entry it references. The value is never returned. */
@@ -648,7 +776,12 @@ export class McpServerService {
     return {
       id: t.id, name: t.name, vendor: t.vendor, category: t.category, description: t.description, ...(t.icon ? { icon: t.icon } : {}),
       docs: t.docs, setup: t.setup, revision: t.revision, changelog: t.changelog, maturity: t.maturity,
-      secrets: Object.entries(t.spec.secrets).map(([name, ref]) => ({ name, vault: ref, ...(t.secrets[name] ?? { label: name, howTo: "" }) })),
+      secrets: Object.entries(t.spec.secrets).map(([name, ref]) => ({
+        name, vault: ref, ...(t.secrets[name] ?? { label: name, howTo: "" }),
+        // filled by connecting the account (never typed)
+        ...(t.spec.auth.type === "oauth2_authorization_code" && t.spec.auth.refreshTokenSecret === name ? { account: true } : {}),
+      })),
+      ...(t.spec.auth.type === "oauth2_authorization_code" ? { connectsAccount: true } : {}),
       settings: t.spec.settingsSchema ?? [],
       toolCount: tools.length, tools,
       readOnlyTools: tools.filter((x) => x.readOnly).map((x) => x.name),

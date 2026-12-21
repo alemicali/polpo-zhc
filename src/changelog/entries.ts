@@ -33,6 +33,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-21-etsy-ebay-connectors",
+    date: "2026-12-21",
+    kind: "new",
+    title: "Connettori pronti per Etsy ed eBay",
+    summary: "Etsy ed eBay tra i connettori pronti, sulle loro API ufficiali: colleghi l'account del negozio e gli agenti vedono annunci, ordini e pagamenti.",
+    body: [
+      "Tra i **connettori pronti** (Connettori → Server ospitati) ci sono **Etsy** ed **eBay**, sulle API ufficiali e con i loro marchi.",
+      "",
+      "- **Etsy**: negozio, annunci, inventario e prezzi, ordini, spedizioni, recensioni, movimenti del conto, ricerca su Etsy. Bozze di annuncio, modifiche, inventario e codici di spedizione chiedono la tua approvazione.",
+      "- **eBay**: ricerca sul marketplace (anche senza account), inventario, offerte, ordini, condizioni di vendita, transazioni e fondi. Inserire o pubblicare annunci, cambiare prezzi e quantità e spedire chiedono la tua approvazione.",
+      "- **Collega account**: salvi le chiavi dell'app, poi accedi su Etsy o eBay e autorizzi; l'installazione si completa da sola. L'indirizzo da registrare nell'app è mostrato accanto al pulsante.",
+      "- Anche da API, MCP (`polpo_mcp_server_connect`), chat con Polpo e SDK.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
+  },
+  {
     id: "2026-12-20-screenshot-keeps-sleep",
     date: "2026-12-20",
     kind: "fixed",

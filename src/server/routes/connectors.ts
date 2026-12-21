@@ -444,8 +444,13 @@ export function connectorRoutes(deps: ConnectorRouteDeps): Hono {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]!));
 
-function page(title: string, message: string, back: string, ok: boolean, id?: string, account?: string): string {
-  const payload = JSON.stringify({ type: "polpo:connector-oauth", ok, id: id ?? null, ...(account ? { account } : {}) }).replace(/</g, "\\u003c");
+/** The page the browser lands on after an OAuth authorization: tells the dashboard (opener) and closes. */
+export function oauthResultPage(title: string, message: string, back: string, ok: boolean, id?: string, account?: string, type = "polpo:connector-oauth"): string {
+  return page(title, message, back, ok, id, account, type);
+}
+
+function page(title: string, message: string, back: string, ok: boolean, id?: string, account?: string, type = "polpo:connector-oauth"): string {
+  const payload = JSON.stringify({ type, ok, id: id ?? null, ...(account ? { account } : {}) }).replace(/</g, "\\u003c");
   // the opener is the dashboard, which may be on another origin than this callback (the public API URL)
   const dashboardOrigin = (() => { try { return new URL(back).origin; } catch { return undefined; } })();
   const target = dashboardOrigin ? JSON.stringify(dashboardOrigin).replace(/</g, "\\u003c") : "location.origin";

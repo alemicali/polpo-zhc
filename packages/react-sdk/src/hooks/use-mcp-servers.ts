@@ -86,6 +86,10 @@ export interface UseMcpServerReturn {
   runTests: (ref?: string) => Promise<{ results: McpToolTestResult[]; passed: number; failed: number; skipped: number }>;
   /** Save a secret's value to the vault entry the server names (write-only: never read back). */
   saveSecret: (name: string, value: string) => Promise<void>;
+  /** Connect the server's account (Etsy, eBay): the provider's authorization URL to open in a new tab. */
+  startOAuth: () => Promise<{ authorizationUrl: string; callbackUrl: string; redirectUri: string; expiresAt: string }>;
+  /** Forget the connected account. */
+  disconnectAccount: () => Promise<void>;
   saveTests: (tests: Parameters<ReturnType<typeof usePolpoContext>["client"]["saveMcpServerTests"]>[1]) => Promise<void>;
   /** Publish the draft; with `deploy`, a failing required suite leaves it published (`deployBlocked`). */
   publish: (req?: { bump?: "major" | "minor" | "patch"; version?: string; note?: string; deploy?: boolean; force?: boolean; override?: { reason: string } }) => Promise<{ version: string; deployed?: McpServerDeploy; deployBlocked?: McpServerDeployBlocked; tests?: { passed: number; failed: number; skipped: number } }>;
@@ -127,6 +131,8 @@ export function useMcpServer(id: string | undefined): UseMcpServerReturn {
     runTests: (ref) => client.runMcpServerTests(key, ref),
     saveTests: (tests) => after(client.saveMcpServerTests(key, tests)).then(() => undefined),
     saveSecret: (name, value) => after(client.saveMcpServerSecret(key, name, value)).then(() => undefined),
+    startOAuth: () => client.startMcpServerOAuth(key),
+    disconnectAccount: () => after(client.disconnectMcpServerAccount(key)).then(() => undefined),
     publish: (req) => after(client.publishMcpServer(key, req ?? {})),
     deploy: (version, note, opts) => after(client.deployMcpServer(key, version, note, opts ?? {})),
     rollback: (opts) => after(client.rollbackMcpServer(key, opts ?? {})),

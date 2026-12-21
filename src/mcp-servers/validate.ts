@@ -57,6 +57,34 @@ function auth(v: unknown): McpServerAuth {
         type: "oauth2_client_credentials", tokenUrl: v.tokenUrl, clientIdSecret: v.clientIdSecret, clientSecretSecret: v.clientSecretSecret,
         ...(Array.isArray(v.scopes) ? { scopes: v.scopes.filter(str) } : {}),
       };
+    case "oauth2_authorization_code": {
+      if (!str(v.authorizeUrl) || !str(v.tokenUrl) || !str(v.clientIdSecret) || !str(v.refreshTokenSecret)) {
+        throw new McpServerInputError("auth.authorizeUrl, auth.tokenUrl, auth.clientIdSecret and auth.refreshTokenSecret are required");
+      }
+      for (const [k, u] of [["authorizeUrl", v.authorizeUrl], ["tokenUrl", v.tokenUrl]] as const) {
+        let parsed: URL;
+        try { parsed = new URL(u); } catch { throw new McpServerInputError(`auth.${k} is not a valid URL`); }
+        if (parsed.protocol !== "https:") throw new McpServerInputError(`auth.${k} must use https`);
+      }
+      if (v.clientAuth !== undefined && v.clientAuth !== "basic" && v.clientAuth !== "body") throw new McpServerInputError('auth.clientAuth must be "basic" or "body"');
+      let appToken: { scopes?: string[]; tools: string[] } | undefined;
+      if (v.appToken !== undefined && v.appToken !== null) {
+        if (!obj(v.appToken) || !Array.isArray(v.appToken.tools)) throw new McpServerInputError("auth.appToken.tools (tool names) is required");
+        if (!str(v.clientSecretSecret)) throw new McpServerInputError("auth.appToken needs auth.clientSecretSecret (the client credentials grant)");
+        appToken = { tools: v.appToken.tools.filter(str), ...(Array.isArray(v.appToken.scopes) ? { scopes: v.appToken.scopes.filter(str) } : {}) };
+      }
+      return {
+        type: "oauth2_authorization_code", authorizeUrl: v.authorizeUrl, tokenUrl: v.tokenUrl, clientIdSecret: v.clientIdSecret, refreshTokenSecret: v.refreshTokenSecret,
+        ...(str(v.clientSecretSecret) ? { clientSecretSecret: v.clientSecretSecret } : {}),
+        ...(Array.isArray(v.scopes) ? { scopes: v.scopes.filter(str) } : {}),
+        ...(v.clientAuth ? { clientAuth: v.clientAuth as "basic" | "body" } : {}),
+        ...(v.pkce === true ? { pkce: true } : {}),
+        ...(v.scopesOnRefresh === true ? { scopesOnRefresh: true } : {}),
+        ...(str(v.redirectUri) ? { redirectUri: v.redirectUri } : {}),
+        ...(v.authorizeParams !== undefined ? { authorizeParams: stringRecord(v.authorizeParams, "auth.authorizeParams") ?? {} } : {}),
+        ...(appToken ? { appToken } : {}),
+      };
+    }
     default:
       throw new McpServerInputError(`Unknown auth.type "${String(v.type)}"`);
   }
@@ -243,9 +271,14 @@ export function specProblems(spec: McpServerSpec): string[] {
     if (a.type === "bearer" || a.type === "header" || a.type === "query") return [a.secret];
     if (a.type === "basic") return [a.usernameSecret, a.passwordSecret];
     if (a.type === "oauth2_client_credentials") return [a.clientIdSecret, a.clientSecretSecret];
+    if (a.type === "oauth2_authorization_code") return [a.clientIdSecret, ...(a.clientSecretSecret ? [a.clientSecretSecret] : []), a.refreshTokenSecret];
     return [];
   })();
   for (const s of authSecrets) if (!secretNames.has(s)) problems.push(`auth uses the secret "${s}", which the server does not declare`);
+  if (spec.auth.type === "oauth2_authorization_code" && spec.auth.appToken) {
+    const names = new Set(spec.tools.map((t) => t.name));
+    for (const t of spec.auth.appToken.tools) if (!names.has(t)) problems.push(`auth.appToken lists "${t}", which is not a tool of the server`);
+  }
   const hasHttp = spec.tools.some((t) => t.kind === "http");
   const hasCode = spec.tools.some((t) => t.kind === "code");
   if ((hasHttp || hasCode) && spec.allowedDomains.length === 0 && (hasHttp || authSecrets.length)) problems.push("List the domains the server may call (allowedDomains)");

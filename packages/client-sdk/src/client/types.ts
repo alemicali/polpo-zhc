@@ -5058,7 +5058,43 @@ export type McpServerAuth =
   | { type: "header"; header: string; secret: string; prefix?: string }
   | { type: "query"; param: string; secret: string }
   | { type: "basic"; usernameSecret: string; passwordSecret: string }
-  | { type: "oauth2_client_credentials"; tokenUrl: string; clientIdSecret: string; clientSecretSecret: string; scopes?: string[] };
+  | { type: "oauth2_client_credentials"; tokenUrl: string; clientIdSecret: string; clientSecretSecret: string; scopes?: string[] }
+  | McpServerOAuthAccountAuth;
+
+/** A person's account connected with the OAuth authorization-code grant (Etsy, eBay): see startMcpServerOAuth. */
+export interface McpServerOAuthAccountAuth {
+  type: "oauth2_authorization_code";
+  authorizeUrl: string;
+  tokenUrl: string;
+  clientIdSecret: string;
+  clientSecretSecret?: string;
+  /** Written by the connect flow (never typed). */
+  refreshTokenSecret: string;
+  scopes?: string[];
+  clientAuth?: "basic" | "body";
+  pkce?: boolean;
+  scopesOnRefresh?: boolean;
+  /** The redirect_uri sent to the provider when it is not the callback URL (eBay: `{{settings.ru_name}}`). */
+  redirectUri?: string;
+  authorizeParams?: Record<string, string>;
+  /** Tools that run with an application token (no account needed). */
+  appToken?: { scopes?: string[]; tools: string[] };
+}
+
+/** Where a hosted server's connected account stands. */
+export interface McpServerAccountStatus {
+  connected: boolean;
+  /** The app's client id (and secret) are saved. */
+  clientReady: boolean;
+  refreshTokenSecret: string;
+  scopes: string[];
+  appTokenTools?: string[];
+  /** The URL to register in the provider's app (Etsy: callback URL; eBay: the RuName's accepted URL). */
+  callbackUrl?: string;
+  connectedAt?: string;
+  connectedBy?: string;
+  scope?: string;
+}
 
 export interface McpServerTool {
   name: string;
@@ -5157,6 +5193,8 @@ export interface McpHostedServer extends McpServerSummary {
     id: string; name: string; latestRevision: number; installedRevision?: number; docs: string;
     secrets: Record<string, McpServerTemplateSecret>; maturity: { testedWithLiveApi: boolean; note?: string };
   };
+  /** A server that works on a person's account (auth oauth2_authorization_code). */
+  account?: McpServerAccountStatus;
 }
 
 /** A credential a template needs, with the vendor's instructions (never a value). */
@@ -5168,7 +5206,12 @@ export type McpServerTemplateStatus = "available" | "draft" | "installed" | "upd
 export interface McpServerTemplateInfo {
   id: string; name: string; vendor: string; category: string; description: string; icon?: string; docs: string; setup: string;
   revision: number; changelog: Array<{ revision: number; note: string }>; maturity: { testedWithLiveApi: boolean; note?: string };
-  secrets: Array<McpServerTemplateSecret & { name: string; vault: McpSecretRef }>;
+  /** `account`: filled by connecting the account (never typed). */
+  secrets: Array<McpServerTemplateSecret & { name: string; vault: McpSecretRef; account?: boolean }>;
+  /** It works on a person's account: after the keys, the person connects it (startMcpServerOAuth). */
+  connectsAccount?: boolean;
+  /** The URL to register in the provider's app. */
+  callbackUrl?: string;
   settings: McpServerSettingField[];
   toolCount: number; testCount: number;
   tools: Array<{ name: string; title?: string; description: string; readOnly: boolean; requiresApproval: boolean; destructive: boolean }>;

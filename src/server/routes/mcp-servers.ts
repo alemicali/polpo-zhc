@@ -26,10 +26,15 @@
  *   GET    /mcp-servers/{id}/diff?from=&to=     per-field changes + unified diff (refs: draft, production, semver)
  *   GET    /mcp-servers/{id}/logs?limit=        call log
  *   GET    /mcp-servers/{id}/pending            calls waiting for approval (and their outcome)
+ *   POST   /mcp-servers/{id}/oauth/start        connect the account (auth oauth2_authorization_code): { authorizationUrl, callbackUrl }
+ *   POST   /mcp-servers/{id}/oauth/disconnect   forget the connected account (its refresh token leaves the vault)
+ *
+ * The connect flow's callback (GET /api/v1/mcp-servers/oauth/callback) is mounted publicly in app.ts:
+ * the browser comes back from the provider without the API key; the single-use state authenticates it.
  */
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
-import { McpServerError, type McpServerService } from "../../mcp-servers/service.js";
+import { MCP_SERVER_OAUTH_CALLBACK_PATH, McpServerError, type McpServerService } from "../../mcp-servers/service.js";
 import { McpServerInputError } from "../../mcp-servers/validate.js";
 import { CodeBuildError } from "../../mcp-servers/code-build.js";
 import { generateServer, type GenerateInput, type LlmQuery } from "../../mcp-servers/generate.js";
@@ -81,9 +86,13 @@ async function body(c: Context): Promise<Record<string, any>> {
 export function mcpServerRoutes(deps: McpServerRouteDeps): OpenAPIHono {
   const app = new OpenAPIHono();
   const svc = () => deps.service();
-  const withUrl = (c: Context, s: { id: string; visibility: string }) => ({
+  const callbackUrl = (c: Context) => `${deps.publicBase(c)}${MCP_SERVER_OAUTH_CALLBACK_PATH}`;
+  const withUrl = <S extends { id: string; visibility: string; account?: Record<string, unknown> }>(c: Context, s: S) => ({
     ...s, ...(s.visibility === "public" ? { publicUrl: `${deps.publicBase(c)}${PUBLIC_MCP_SERVERS_PATH}/${s.id}` } : {}),
+    // the URL to register with the provider (Etsy: the app's callback URL; eBay: the RuName's accepted URL)
+    ...(s.account ? { account: { ...s.account, callbackUrl: callbackUrl(c) } } : {}),
   });
+  const withCallback = <T extends { connectsAccount?: boolean }>(c: Context, t: T) => (t.connectsAccount ? { ...t, callbackUrl: callbackUrl(c) } : t);
 
   app.openapi(createRoute({ method: "get", path: "/", tags, summary: "List hosted MCP servers", description: "Custom MCP servers Polpo hosts: name, tools, production version, draft state, visibility, pending approvals.", responses: responses("The servers") }),
     async (c) => { try { return c.json({ ok: true, data: { servers: svc().list().map((s) => withUrl(c, s)) } }, 200); } catch (err) { return fail(c, err) as never; } });
@@ -93,14 +102,14 @@ export function mcpServerRoutes(deps: McpServerRouteDeps): OpenAPIHono {
       + "the settings and secrets each needs (with the vendor's instructions; never values), read-only and approval tools, and where each stands here: "
       + "available, draft, installed (server and version) or update_available.",
     responses: responses("The templates") }),
-    async (c) => { try { return c.json({ ok: true, data: { templates: svc().templates() } }, 200); } catch (err) { return fail(c, err) as never; } });
+    async (c) => { try { return c.json({ ok: true, data: { templates: svc().templates().map((t) => withCallback(c, t)) } }, 200); } catch (err) { return fail(c, err) as never; } });
 
   app.openapi(createRoute({ method: "get", path: "/templates/{template}", tags, summary: "One ready-made connector", description: "A template with its tools, settings, secrets' instructions, changelog and install status.", request: { params: z.object({ template: z.string() }) }, responses: responses("The template") }),
     async (c) => {
       try {
         const t = serverTemplate(c.req.valid("param").template);
         if (!t) throw new McpServerError(`No template "${c.req.valid("param").template}"`, "NOT_FOUND");
-        return c.json({ ok: true, data: svc().templateInfo(t) }, 200);
+        return c.json({ ok: true, data: withCallback(c, svc().templateInfo(t)) }, 200);
       } catch (err) { return fail(c, err) as never; }
     });
 
@@ -178,6 +187,18 @@ export function mcpServerRoutes(deps: McpServerRouteDeps): OpenAPIHono {
       + "the server's GET says only whether it is set.",
     request: { params: z.object({ id: z.string(), name: z.string() }), ...anyBody("{ value }") }, responses: responses("Saved (set: true)") }),
     async (c) => { try { const p = c.req.valid("param"); const b = await body(c); return c.json({ ok: true, data: await svc().saveSecret(p.id, p.name, b.value) }, 200); } catch (err) { return fail(c, err) as never; } });
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/oauth/start", tags, summary: "Connect the account",
+    description: "For a server whose auth is a connected account (oauth2_authorization_code: Etsy, eBay): the provider's authorization URL to open in the person's browser. "
+      + "The provider sends the browser back to callbackUrl (register it in the provider's app: Etsy's callback URL, eBay's RuName \"auth accepted URL\"); the refresh token goes to the vault "
+      + "and an install that waited for the account carries on. Needs the app's client id (and secret) saved first. The link is single-use and lasts 10 minutes.",
+    request: { params: idParam }, responses: responses("{ authorizationUrl, callbackUrl, redirectUri, expiresAt }") }),
+    async (c) => { try { return c.json({ ok: true, data: await svc().startOAuth(c.req.valid("param").id, { callbackUrl: callbackUrl(c), actor: deps.actor(c) }) }, 200); } catch (err) { return fail(c, err) as never; } });
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/oauth/disconnect", tags, summary: "Disconnect the account",
+    description: "Forget the connected account: its refresh token is removed from the vault (the app's client id and secret stay). Tools that need the account stop until it is connected again.",
+    request: { params: idParam }, responses: responses("Disconnected") }),
+    async (c) => { try { return c.json({ ok: true, data: await svc().disconnectAccount(c.req.valid("param").id) }, 200); } catch (err) { return fail(c, err) as never; } });
 
   app.openapi(createRoute({ method: "put", path: "/{id}/tests", tags, summary: "Save the test cases", description: "A list of { name?, tool, input, expect? (\"ok\" | \"error\"), contains? }. They run on publish (destructive / approval tools are always skipped).", request: { params: idParam, ...anyBody("{ tests: [...] }") }, responses: responses("Saved") }),
     async (c) => { try { const b = await body(c); return c.json({ ok: true, data: { tests: svc().saveTests(c.req.valid("param").id, b.tests) } }, 200); } catch (err) { return fail(c, err) as never; } });

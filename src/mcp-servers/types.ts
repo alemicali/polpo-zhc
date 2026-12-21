@@ -39,7 +39,45 @@ export type McpServerAuth =
   | { type: "header"; header: string; secret: string; prefix?: string }
   | { type: "query"; param: string; secret: string }
   | { type: "basic"; usernameSecret: string; passwordSecret: string }
-  | { type: "oauth2_client_credentials"; tokenUrl: string; clientIdSecret: string; clientSecretSecret: string; scopes?: string[] };
+  | { type: "oauth2_client_credentials"; tokenUrl: string; clientIdSecret: string; clientSecretSecret: string; scopes?: string[] }
+  | McpServerOAuthAccountAuth;
+
+/**
+ * A person's account, connected once with the OAuth authorization-code grant (Etsy, eBay): the
+ * connect flow (POST /mcp-servers/{id}/oauth/start → the provider → GET /api/v1/mcp-servers/oauth/callback)
+ * saves the refresh token in `refreshTokenSecret`; every call then uses an access token from it
+ * (refreshed when it expires; a rotated refresh token is written back to the vault).
+ */
+export interface McpServerOAuthAccountAuth {
+  type: "oauth2_authorization_code";
+  authorizeUrl: string;
+  tokenUrl: string;
+  clientIdSecret: string;
+  /** Absent for a public client (PKCE, client_id in the form: Etsy). */
+  clientSecretSecret?: string;
+  /** Where the account's refresh token is kept (written by the connect flow, never typed). */
+  refreshTokenSecret: string;
+  scopes?: string[];
+  /** How the client authenticates to the token endpoint: "basic" (default with a secret) or "body". */
+  clientAuth?: "basic" | "body";
+  /** PKCE (S256) on the authorization request. */
+  pkce?: boolean;
+  /** Send the scopes again when refreshing (eBay requires them). */
+  scopesOnRefresh?: boolean;
+  /**
+   * The redirect_uri sent to the provider when it is not this instance's callback URL itself, as a
+   * template (eBay: the app's RuName, `{{settings.ru_name}}`). The provider must still send the browser
+   * back to the callback URL (eBay: the RuName's "auth accepted URL").
+   */
+  redirectUri?: string;
+  /** Extra query parameters on the authorization request (e.g. { prompt: "login" }). */
+  authorizeParams?: Record<string, string>;
+  /**
+   * Tools that need no account: they run with an application token (client credentials grant, these
+   * scopes) instead of the person's (eBay Browse search). Needs clientSecretSecret.
+   */
+  appToken?: { scopes?: string[]; tools: string[] };
+}
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -286,6 +324,8 @@ export interface McpServerMeta {
   installAccess?: { agents: string[] | "*" };
   /** The saved tests as a suite: shared HTTP mocks, datasets, the deploy gate (required before production). */
   suite?: HostedServerSuiteSettings;
+  /** The connected account (auth oauth2_authorization_code): when and by whom; the token is in the vault. */
+  account?: { connectedAt: string; connectedBy?: string; scope?: string };
 }
 
 export type McpServerBump = "major" | "minor" | "patch";
