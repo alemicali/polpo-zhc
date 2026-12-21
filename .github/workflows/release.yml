@@ -33,6 +33,9 @@ jobs:
           pnpm --filter @polpo-ai/sdk build
           ./node_modules/.bin/tsc
           pnpm --filter @polpo-ai/react build
+        env:
+          # the root project outgrew Node's default heap (as ci.yml typecheck)
+          NODE_OPTIONS: --max-old-space-size=6144
 
       # Sync version + build Vite UI for desktop
       - name: Sync version
