@@ -10,6 +10,7 @@ vi.mock("@polpo-ai/react", () => {
   const client = { approveRequest: async () => ({}), rejectRequest: async () => ({}) };
   return {
     usePolpo: () => ({ client }),
+    useAgents: () => ({ agents: [] }),
     useEvents: () => ({ events: [] }),
     useApprovalContext: () => ({ context: null, isLoading: false, error: null, refetch: () => {} }),
     useCardSpending: () => ({ payments: state.payments, isLoading: false, error: null, refetch: () => {} }),
