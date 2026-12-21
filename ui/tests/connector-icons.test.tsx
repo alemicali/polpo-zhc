@@ -154,6 +154,8 @@ test("a dark variant is shown on a dark tile in dark mode", async () => {
 test("template icons resolve to the bundled vendor marks (Printful, Gelato, Printify with a dark variant), same map as the server", () => {
   expect(hostedServerIcon("printful")).toEqual({ iconUrl: "/hosted-server-icons/printful.svg" });
   expect(hostedServerIcon("gelato")).toEqual({ iconUrl: "/hosted-server-icons/gelato.svg" });
+  expect(hostedServerIcon("etsy")).toEqual({ iconUrl: "/hosted-server-icons/etsy.svg" });
+  expect(hostedServerIcon("ebay")).toEqual({ iconUrl: "/hosted-server-icons/ebay.svg" });
   expect(hostedServerIcon("printify")).toEqual({ iconUrl: "/hosted-server-icons/printify.svg", iconDarkUrl: "/hosted-server-icons/printify-dark.svg" });
   expect(hostedServerIcon("my-api")).toEqual({});
   expect(hostedServerIcon("toString")).toEqual({});
@@ -165,7 +167,7 @@ test("template icons resolve to the bundled vendor marks (Printful, Gelato, Prin
     for (const file of [files.light, files.dark].filter(Boolean) as string[]) {
       const svg = readFileSync(join(dir, file), "utf-8");
       expect(svg, file).toMatch(/^<svg[\s>]/);
-      expect(svg, file).toMatch(/<!-- .*https:\/\/(?:[\w-]+\.)*(?:printful|printify|gelato)\.com\//s);
+      expect(svg, file).toMatch(/<!-- .*https:\/\/(?:[\w-]+\.)*(?:printful|printify|gelato|ebay|etsy)\.com\//s);
       expect(svg, file).not.toMatch(/<script|\son\w+=/i);
     }
     expect(HOSTED_SERVER_ICON_FILES[key], key).toEqual(files);

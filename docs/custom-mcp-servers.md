@@ -137,6 +137,22 @@ installed size is capped (`limits.depsMaxMb`, default 100 MB).
 auth uses them by name (`{ "type": "bearer", "secret": "token" }`). A literal value is refused, and
 so are reserved owners (`$connectors`, `$providers`…). Responses only say whether each secret is set.
 
+**Connected accounts** (`"type": "oauth2_authorization_code"`: Etsy, eBay). The tools work on a
+person's account on the vendor: the app's client id (and secret) are secrets as usual, and the
+account's refresh token is a secret too, but nobody types it — **Connect account** (dashboard,
+`POST /mcp-servers/{id}/oauth/start`, MCP `polpo_mcp_server_connect`) returns the vendor's
+authorization URL; the vendor sends the browser back to this instance's public callback
+`/api/v1/mcp-servers/oauth/callback` (register it in the vendor's app; eBay: as the RuName's *auth
+accepted URL*), authenticated by a single-use 10-minute state; the code is exchanged (PKCE when `pkce`)
+and the refresh token goes to the vault. Each call then gets a short-lived access token (cached in
+memory, never logged); a rotated refresh token (Etsy) is written back to the vault. `appToken` lists
+tools that run with an application token instead (client credentials; eBay's marketplace search), so
+they work before an account is connected. `POST /mcp-servers/{id}/oauth/disconnect` removes the refresh
+token. Fields: `authorizeUrl`, `tokenUrl` (https), `clientIdSecret`, `clientSecretSecret?`,
+`refreshTokenSecret`, `scopes`, `clientAuth` (`basic` | `body`), `pkce`, `scopesOnRefresh`,
+`redirectUri?` (when it is not the callback URL, e.g. `{{settings.ru_name}}`), `authorizeParams`,
+`appToken { scopes?, tools }`.
+
 **HTTP calls** (`src/mcp-servers/http-executor.ts`):
 1. the URL must be `https` (http only for `localhost` / `127.0.0.1` listed explicitly) without
    credentials in it;
@@ -254,6 +270,14 @@ tools that need approval, its maturity ("tested with the live API" or not) and i
 | **Printful** (revision 2) | Print on demand | stores, categories, products (filter + paging), product summary, **find_variant** (color / size), variant, shipping rates, order cost estimate, mockup result, orders | `create_order` (a **draft**, never confirmed) | `store_id` (→ `X-PF-Store-Id` on store endpoints) | revision 1 only |
 | **Gelato** (revision 1) | Print on demand | catalogs, catalog attributes, product search, product, prices, shipping methods, order quote, order, order search | `create_draft_order` (`orderType: "draft"`, fixed) | `currency`, `country` (defaults) | no |
 | **Printify** (revision 1) | Print on demand | shops, blueprints (search + paging), blueprint, print providers, **find_variant**, catalog shipping, shop products, product summary, shipping cost, orders | `create_order` (kept on hold; never sent to production) | `shop_id` (in the shop URLs) | no |
+| **Etsy** (revision 1) | Marketplace | connected account, shop, listings (by state, paged), listing, inventory, marketplace search, receipts (orders), receipt, shipping profiles, return policies, sections, reviews, payment ledger, categories | `create_draft_listing` (a **draft**), `update_listing` (activating publishes), `update_listing_inventory` (replaces it all), `add_tracking` | `shop_id` | no |
+| **eBay** (revision 1) | Marketplace | marketplace search and item (app token, no account needed), connected account, inventory items, offers, locations, business policies, orders, order, transactions, funds | `upsert_inventory_item`, `create_offer` (unpublished), `publish_offer` (a live listing), `withdraw_offer`, `update_price_quantity`, `ship_order` | `marketplace_id` (EBAY_IT), `content_language` (it-IT), `ru_name` | no |
+
+Etsy and eBay work on a **connected account** (see Security model): install with the app's keys, then
+**Connect account** — the install finishes by itself when the person authorizes. Etsy: create an app on
+developers.etsy.com (keystring + shared secret; a new app has personal access to your own shop) and add
+the callback URL shown in Polpo. eBay: a Production keyset (App ID + Cert ID) and a RuName whose *auth
+accepted URL* is the callback URL; put the RuName in the settings.
 
 `create_mockup_task` (Printful) is free of charge on Printful's side and rate-limited; it needs no
 approval by default (turn `requiresApproval` on in the draft if you want one).
@@ -280,9 +304,9 @@ right. At the same revision, install only saves settings and access.
 | Surface | |
 |---|---|
 | REST | `GET /mcp-servers/templates` (catalog + status), `GET /mcp-servers/templates/{t}`, `POST /mcp-servers/templates/{t}/install { id?, settings?, secrets?, agents?, publish?, force? }` → `status`: `installed`, `needs_secrets` (`missingSecrets`), `tests_failed`, `draft`, `upgrade_draft` (`diff`), `up_to_date`; `PUT /mcp-servers/{id}/secrets/{name} { value }` (write-only). |
-| MCP | `polpo_mcp_server_templates` (read), `polpo_mcp_server_install` (admin). Secrets never pass through MCP: a missing one returns `setup_url` / `setup_ids` (`mcp-server:<id>:<secret>`) that open the server's Settings with the secret's input focused; `polpo_setup_wait` waits for it, then install again. |
+| MCP | `polpo_mcp_server_templates` (read), `polpo_mcp_server_install` (admin), `polpo_mcp_server_connect` (admin: `start` → the authorization link, `status`, `disconnect`). Secrets never pass through MCP: a missing one returns `setup_url` / `setup_ids` (`mcp-server:<id>:<secret>`) that open the server's Settings with the secret's input focused; `polpo_setup_wait` waits for it, then install again. |
 | Polpo's chat | "install the Printful connector" (the same tools). |
-| SDK | `getMcpServerTemplates`, `getMcpServerTemplate`, `installMcpServerTemplate`, `saveMcpServerSecret`; React `useMcpServers().install`, `useMcpServer().saveSecret`. |
+| SDK | `getMcpServerTemplates`, `getMcpServerTemplate`, `installMcpServerTemplate`, `saveMcpServerSecret`, `startMcpServerOAuth`, `disconnectMcpServerAccount`; React `useMcpServers().install`, `useMcpServer().saveSecret` / `.startOAuth` / `.disconnectAccount`. |
 
 ### How to add a template
 
@@ -376,5 +400,5 @@ No tool confirms, cancels or pays for an order.
 - No "run on a computer" option and no external deployment (later).
 - Pagination is described to the model, not followed automatically (local paging of a full answer is,
   see Output shaping).
-- Gelato and Printify templates are built from the vendors' docs and tested against recorded-shaped
+- Gelato, Printify, Etsy and eBay templates are built from the vendors' docs and tested against recorded-shaped
   responses only: run them read-only against the real API before relying on them.

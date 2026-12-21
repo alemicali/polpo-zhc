@@ -16,7 +16,7 @@ import { effectiveSettings, validateSettings } from "../mcp-servers/settings.js"
 import { normalizeSpec, specProblems } from "../mcp-servers/validate.js";
 import { McpServerService } from "../mcp-servers/service.js";
 import { runTool } from "../mcp-servers/runtime.js";
-import { GELATO_TEMPLATE, MCP_SERVER_TEMPLATES, PRINTFUL_TEMPLATE, PRINTIFY_TEMPLATE } from "../mcp-servers/templates/index.js";
+import { EBAY_TEMPLATE, ETSY_TEMPLATE, GELATO_TEMPLATE, MCP_SERVER_TEMPLATES, PRINTFUL_TEMPLATE, PRINTIFY_TEMPLATE } from "../mcp-servers/templates/index.js";
 import type { McpServerTemplate } from "../mcp-servers/templates/index.js";
 import { ConnectorManager } from "../mcp/manager.js";
 import { mcpServerRoutes } from "../server/routes/mcp-servers.js";
@@ -172,9 +172,28 @@ describe("output shaping", () => {
 /** A fetch that answers every template's endpoints with recorded-shaped bodies. */
 function vendorFetch(seen: Array<{ url: string; method: string; headers: Record<string, string>; body?: any }>) {
   return vi.fn(async (url: string, init: RequestInit) => {
-    seen.push({ url, method: init.method ?? "GET", headers: init.headers as Record<string, string>, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    const raw = init.body === undefined || init.body === null ? undefined : String(init.body);
+    const parsed = raw === undefined ? undefined : (() => { try { return JSON.parse(raw); } catch { return Object.fromEntries(new URLSearchParams(raw)); } })();
+    seen.push({ url, method: init.method ?? "GET", headers: init.headers as Record<string, string>, ...(parsed !== undefined ? { body: parsed } : {}) });
     const u = new URL(url);
     const p = u.pathname;
+    // OAuth token endpoints (Etsy, eBay): the access token carries TOKEN so the credential checks see it
+    if (u.host === "api.etsy.com" && p === "/v3/public/oauth/token") return json(200, { access_token: `12345.at-${TOKEN}`, token_type: "Bearer", expires_in: 3600, refresh_token: `rt-rotated-${TOKEN}` });
+    if (u.host === "api.ebay.com" && p === "/identity/v1/oauth2/token") return json(200, { access_token: `v^1.1#at-${TOKEN}`, token_type: "User Access Token", expires_in: 7200 });
+    // Etsy
+    if (u.host === "openapi.etsy.com") {
+      if (p === "/v3/application/users/me") return json(200, { user_id: 12345, shop_id: 555 });
+      if (p.endsWith("/receipts") || p.endsWith("/listings") || p.endsWith("/listings/active") || p.endsWith("/reviews") || p.endsWith("/ledger-entries")) {
+        return json(200, { count: 1, results: [{ listing_id: 1, receipt_id: 9, title: "Mug", price: { amount: 2450, divisor: 100, currency_code: "EUR" }, name: "Ann", formatted_address: "secret street" }] });
+      }
+      return json(200, { count: 1, results: [{ id: 1, name: "Home & Living" }], listing_id: 1, shop_id: 555, title: "x" });
+    }
+    // eBay
+    if (u.host === "api.ebay.com" || u.host === "apiz.ebay.com") {
+      if (p === "/buy/browse/v1/item_summary/search") return json(200, { total: 1, itemSummaries: [{ itemId: "v1|1|0", title: "LEGO", price: { value: "10.00", currency: "EUR" } }] });
+      if (p === "/sell/fulfillment/v1/order") return json(200, { total: 1, orders: [{ orderId: "o-1", buyer: { username: "bob" }, lineItems: [{ lineItemId: "li-1", title: "Mug", quantity: 1 }] }] });
+      return json(200, { total: 1, userId: "u1", username: "seller", inventoryItems: [], offers: [], locations: [], transactions: [] });
+    }
     // Printful
     if (u.host === "api.printful.com") {
       if (p === "/stores") return json(200, { code: 200, result: [{ id: 4242, name: "Lumea", type: "native" }] });
@@ -224,12 +243,15 @@ function vendorFetch(seen: Array<{ url: string; method: string; headers: Record<
   });
 }
 
+const isToken = (url: string) => /\/oauth\/token$|\/oauth2\/token$/.test(new URL(url).pathname);
+
 /** A valid sample input for a tool: required properties from the schema. */
 function sample(tool: McpServerTool): Record<string, unknown> {
-  const props = (tool.inputSchema.properties ?? {}) as Record<string, { type?: string }>;
+  const props = (tool.inputSchema.properties ?? {}) as Record<string, { type?: string; enum?: unknown[] }>;
   const out: Record<string, unknown> = {};
   for (const name of (tool.inputSchema.required ?? []) as string[]) {
     const t = props[name]?.type;
+    if (props[name]?.enum?.length) { out[name] = props[name]!.enum![0]; continue; }
     out[name] = t === "integer" || t === "number" ? 71 : t === "array" ? [{ variant_id: 4012, quantity: 1, productUid: "x", files: [] }] : t === "object" ? { country_code: "IT", country: "IT", zip: "20121" } : "A1";
   }
   return out;
@@ -240,8 +262,13 @@ describe("every template's tools against its mocked API", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "polpo-mcp-tpl-")); });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  const secretsFor = (t: McpServerTemplate) => Object.fromEntries(Object.values(t.spec.secrets).map((r) => [`${r.owner}/${r.service}`, { [r.key]: TOKEN }]));
-  const settingsFor: Record<string, Record<string, string>> = { printful: { store_id: "4242" }, gelato: {}, printify: { shop_id: "555" } };
+  const secretsFor = (t: McpServerTemplate) => {
+    const out: Record<string, Record<string, string>> = {};
+    for (const r of Object.values(t.spec.secrets)) (out[`${r.owner}/${r.service}`] ??= {})[r.key] = TOKEN;
+    return out;
+  };
+  const settingsFor: Record<string, Record<string, string>> = { printful: { store_id: "4242" }, gelato: {}, printify: { shop_id: "555" }, etsy: { shop_id: "555" }, ebay: {} };
+  const isTokenCall = (url: string) => /\/oauth\/token$|\/oauth2\/token$/.test(new URL(url).pathname);
 
   for (const t of MCP_SERVER_TEMPLATES) {
     it(`${t.id}: valid, read-only tools answer from the vendor's hosts with the credential; approval tools queue; saved tests are read-only`, async () => {
@@ -263,9 +290,11 @@ describe("every template's tools against its mocked API", () => {
         }
         expect(r.ok, `${t.id}/${tool.name}: ${r.error}`).toBe(true);
       }
-      expect(seen.length).toBe(t.spec.tools.filter((x) => !x.requiresApproval).length);
+      const calls = seen.filter((s) => !isTokenCall(s.url));
+      expect(calls.length).toBe(t.spec.tools.filter((x) => !x.requiresApproval).length);
       for (const s of seen) {
         expect(t.spec.allowedDomains).toContain(new URL(s.url).host);
+        if (isTokenCall(s.url)) continue;
         const credential = s.headers.authorization ?? s.headers["x-api-key"];
         expect(credential).toContain(TOKEN);
       }
@@ -311,6 +340,156 @@ describe("every template's tools against its mocked API", () => {
     expect(seen[0].headers["user-agent"]).toBe("Polpo");
     const variants = await runTool({ serverId: "printify", spec: PRINTIFY_TEMPLATE.spec, toolName: "find_variant", input: { blueprint_id: 6, print_provider_id: 99, color: "white", size: "M" }, source: "test" }, deps);
     expect(JSON.parse(variants.text).items).toEqual([{ id: 12100, title: "White / M", options: { color: "White", size: "M" }, placeholders: [] }]);
+  });
+});
+
+describe("connected accounts (Etsy, eBay: OAuth authorization code)", () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "polpo-mcp-acct-")); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const tool = (t: McpServerTemplate, name: string) => t.spec.tools.find((x) => x.name === name)!;
+
+  it("Etsy: refresh with client_id in the form (PKCE public client, no secret), x-api-key keystring:secret, the rotated refresh token saved, the token cached", async () => {
+    const seen: any[] = [];
+    const fetch = vendorFetch(seen);
+    const saved: Array<[string, string]> = [];
+    const values: Record<string, string> = { keystring: "ks-etsy-1", shared_secret: "ss-etsy-1", refresh_token: "rt-etsy-first" };
+    const opts = { secret: async (n: string) => values[n], saveSecret: async (n: string, v: string) => { saved.push([n, v]); values[n] = v; }, fetch, resolve, settings: { shop_id: "555" } };
+    const r = await executeHttpTool(ETSY_TEMPLATE.spec, tool(ETSY_TEMPLATE, "list_listings"), {}, opts);
+    expect(r.ok, r.error).toBe(true);
+    const token = seen.find((s) => isToken(s.url));
+    expect(token.body).toEqual({ grant_type: "refresh_token", refresh_token: "rt-etsy-first", client_id: "ks-etsy-1" });
+    expect(token.headers.authorization).toBeUndefined();
+    const call = seen.find((s) => !isToken(s.url));
+    expect(call.headers["x-api-key"]).toBe("ks-etsy-1:ss-etsy-1");
+    expect(call.headers.authorization).toBe(`Bearer 12345.at-${TOKEN}`);
+    expect(new URL(call.url).pathname).toBe("/v3/application/shops/555/listings");
+    expect(new URL(call.url).searchParams.get("state")).toBe("active");
+    expect(saved).toEqual([["refresh_token", `rt-rotated-${TOKEN}`]]);
+    expect(r.text).not.toContain("rt-etsy-first");
+    // the next call reuses the access token (cached under the rotated refresh token)
+    await executeHttpTool(ETSY_TEMPLATE.spec, tool(ETSY_TEMPLATE, "get_me"), {}, opts);
+    expect(seen.filter((s) => isToken(s.url))).toHaveLength(1);
+  });
+
+  it("Etsy: form bodies send lists comma-separated (tags); an expired refresh token says to connect the account again", async () => {
+    const seen: any[] = [];
+    const values: Record<string, string> = { keystring: "ks-etsy-2", shared_secret: "ss", refresh_token: "rt-etsy-2" };
+    const opts = { secret: async (n: string) => values[n], fetch: vendorFetch(seen), resolve, settings: { shop_id: "555" } };
+    const r = await executeHttpTool(ETSY_TEMPLATE.spec, tool(ETSY_TEMPLATE, "update_listing"), { listing_id: 7, tags: ["mug", "ceramic"], title: "Mug" }, opts);
+    expect(r.ok, r.error).toBe(true);
+    const patch = seen.find((s) => s.method === "PATCH");
+    expect(patch.headers["content-type"]).toBe("application/x-www-form-urlencoded");
+    expect(patch.body).toEqual({ title: "Mug", tags: "mug,ceramic" });
+    const bad = vi.fn(async () => json(400, { error: "invalid_grant", error_description: "refresh token expired" }));
+    const failed = await executeHttpTool(ETSY_TEMPLATE.spec, tool(ETSY_TEMPLATE, "get_me"), {}, { ...opts, secret: async (n: string) => ({ ...values, refresh_token: "rt-expired" })[n], fetch: bad });
+    expect(failed.ok).toBe(false);
+    expect(failed.error).toMatch(/connect the account again/i);
+    expect(failed.error).not.toContain("rt-expired");
+  });
+
+  it("eBay: the marketplace search runs with an app token (no account needed); account calls refresh with Basic auth and the scopes", async () => {
+    const seen: any[] = [];
+    const fetch = vendorFetch(seen);
+    const values: Record<string, string> = { client_id: "ebay-app-1", client_secret: "ebay-cert-1" };
+    const base = { secret: async (n: string) => values[n], fetch, resolve, settings: effectiveSettings(EBAY_TEMPLATE.spec.settingsSchema, {}) };
+    const search = await executeHttpTool(EBAY_TEMPLATE.spec, tool(EBAY_TEMPLATE, "search_items"), { q: "lego" }, base);
+    expect(search.ok, search.error).toBe(true);
+    const app = seen.find((s) => isToken(s.url));
+    expect(app.body).toEqual({ grant_type: "client_credentials", scope: "https://api.ebay.com/oauth/api_scope" });
+    expect(app.headers.authorization).toBe(`Basic ${Buffer.from("ebay-app-1:ebay-cert-1").toString("base64")}`);
+    const browse = seen.find((s) => !isToken(s.url));
+    expect(browse.headers["x-ebay-c-marketplace-id"]).toBe("EBAY_IT");
+    // no account yet: account tools say what is missing, nothing is sent
+    const before = seen.length;
+    const noAccount = await executeHttpTool(EBAY_TEMPLATE.spec, tool(EBAY_TEMPLATE, "list_orders"), {}, base);
+    expect(noAccount.ok).toBe(false);
+    expect(noAccount.error).toMatch(/refresh_token/);
+    expect(seen.length).toBe(before);
+    values.refresh_token = "v^1.1#rt-ebay";
+    const orders = await executeHttpTool(EBAY_TEMPLATE.spec, tool(EBAY_TEMPLATE, "list_orders"), {}, base);
+    expect(orders.ok, orders.error).toBe(true);
+    const refresh = seen.filter((s) => isToken(s.url)).at(-1);
+    expect(refresh.body.grant_type).toBe("refresh_token");
+    expect(refresh.body.scope.split(" ")).toContain("https://api.ebay.com/oauth/api_scope/sell.fulfillment");
+    expect(refresh.headers.authorization).toMatch(/^Basic /);
+    // a body with Content-Language from the settings
+    const upsert = await executeHttpTool(EBAY_TEMPLATE.spec, tool(EBAY_TEMPLATE, "upsert_inventory_item"), { sku: "MUG-1", product: { title: "Mug" }, condition: "NEW", quantity: 3 }, base);
+    expect(upsert.ok, upsert.error).toBe(true);
+    const put = seen.find((s) => s.method === "PUT");
+    expect(put.headers["content-language"]).toBe("it-IT");
+    expect(put.body).toEqual({ product: { title: "Mug" }, condition: "NEW", availability: { shipToLocationAvailability: { quantity: 3 } } });
+  });
+
+  it("validation: endpoints must be https, appToken needs the client secret and existing tools", () => {
+    expect(() => normalizeSpec({ ...EBAY_TEMPLATE.spec, auth: { ...EBAY_TEMPLATE.spec.auth, tokenUrl: "http://api.ebay.com/token" } })).toThrow(/https/);
+    const { clientSecretSecret: _s, ...noSecret } = EBAY_TEMPLATE.spec.auth as Extract<typeof EBAY_TEMPLATE.spec.auth, { type: "oauth2_authorization_code" }>;
+    expect(() => normalizeSpec({ ...EBAY_TEMPLATE.spec, auth: noSecret })).toThrow(/client/i);
+    const s = normalizeSpec({ ...EBAY_TEMPLATE.spec, auth: { ...EBAY_TEMPLATE.spec.auth, appToken: { tools: ["nope"] } } });
+    expect(specProblems(s).join("\n")).toMatch(/nope/);
+  });
+
+  it("connect flow: install waits for the account; start → the provider's URL (PKCE S256, scopes, callback) → callback finishes the install; the state is single-use", async () => {
+    const seen: any[] = [];
+    const fetch = vendorFetch(seen);
+    const { vault, entries } = memoryVault({ "polpo-infra/etsy": { keystring: "ks-etsy-3", shared_secret: "ss-3" } });
+    const manager = new ConnectorManager({ polpoDir: dir, vaultStore: vault, log: () => undefined });
+    const service = new McpServerService({ polpoDir: dir, vault: () => vault, connectors: () => manager, runtime: () => ({ fetch, resolve, sleep: noSleep }) });
+    const routes = mcpServerRoutes({ service: () => service, llm: () => async () => "{}", actor: () => "person:a@b.c", publicBase: () => "https://polpo.test" });
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await routes.request(path, { method, headers: { "content-type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+      return { status: res.status, body: await res.json() as any };
+    };
+    const tpl = (await call("GET", "/templates/etsy")).body.data;
+    expect(tpl).toMatchObject({ connectsAccount: true, callbackUrl: "https://polpo.test/api/v1/mcp-servers/oauth/callback" });
+    expect(tpl.secrets.find((x: any) => x.name === "refresh_token").account).toBe(true);
+
+    const first = await service.install("etsy", { settings: { shop_id: "555" }, agents: [] }, "person:a@b.c");
+    expect(first).toMatchObject({ status: "needs_secrets", missingSecrets: ["refresh_token"] });
+    const status = (await call("GET", "/etsy")).body.data.account;
+    expect(status).toMatchObject({ connected: false, clientReady: true, refreshTokenSecret: "refresh_token", callbackUrl: "https://polpo.test/api/v1/mcp-servers/oauth/callback" });
+
+    const started = (await call("POST", "/etsy/oauth/start")).body.data;
+    const url = new URL(started.authorizationUrl);
+    expect(url.origin + url.pathname).toBe("https://www.etsy.com/oauth/connect");
+    expect(url.searchParams.get("client_id")).toBe("ks-etsy-3");
+    expect(url.searchParams.get("redirect_uri")).toBe("https://polpo.test/api/v1/mcp-servers/oauth/callback");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("scope")).toBe("shops_r listings_r listings_w transactions_r transactions_w");
+    expect(started.authorizationUrl).toContain("scope=shops_r%20listings_r");
+    const state = url.searchParams.get("state")!;
+    expect(service.hasOAuthState(state)).toBe(true);
+
+    const done = await service.finishOAuth(state, "code-123");
+    const exchange = seen.find((s) => isToken(s.url) && s.body.grant_type === "authorization_code");
+    expect(exchange.body).toMatchObject({ code: "code-123", client_id: "ks-etsy-3", redirect_uri: "https://polpo.test/api/v1/mcp-servers/oauth/callback" });
+    expect(exchange.body.code_verifier).toMatch(/^[A-Za-z0-9_-]{43,}$/);
+    expect(entries.get("polpo-infra/etsy").credentials).toMatchObject({ keystring: "ks-etsy-3", shared_secret: "ss-3" });
+    expect(entries.get("polpo-infra/etsy").credentials.refresh_token).toMatch(/^rt-rotated-/);
+    expect(done.install).toMatchObject({ status: "installed", version: "1.0.0" });
+    expect((await call("GET", "/etsy")).body.data.account).toMatchObject({ connected: true, connectedBy: "person:a@b.c" });
+    await expect(service.finishOAuth(state, "code-123")).rejects.toThrow(/expired or was already used/);
+
+    const off = await call("POST", "/etsy/oauth/disconnect");
+    expect(off.body.data).toEqual({ id: "etsy", connected: false });
+    expect(entries.get("polpo-infra/etsy").credentials.refresh_token).toBeUndefined();
+    expect(entries.get("polpo-infra/etsy").credentials.keystring).toBe("ks-etsy-3");
+    await manager.closeAll();
+  });
+
+  it("eBay: the redirect is the RuName setting (refused until it is set); client keys are needed first", async () => {
+    const { vault } = memoryVault();
+    const service = new McpServerService({ polpoDir: dir, vault: () => vault, runtime: () => ({ fetch: vendorFetch([]), resolve }) });
+    service.create({ id: "ebay", spec: EBAY_TEMPLATE.spec, template: "ebay", templateRevision: 1 }, "x");
+    await expect(service.startOAuth("ebay", { callbackUrl: "https://polpo.test/cb", actor: "x" })).rejects.toThrow(/client_id/);
+    await vault.set("polpo-infra", "ebay", { type: "api_key", credentials: { client_id: "app", client_secret: "cert" } } as never);
+    await expect(service.startOAuth("ebay", { callbackUrl: "https://polpo.test/cb", actor: "x" })).rejects.toThrow(/settings/);
+    service.updateSettings("ebay", { settings: { ru_name: "Polpo_Lumea-PolpoLum-Polpo-abcde" } });
+    const r = await service.startOAuth("ebay", { callbackUrl: "https://polpo.test/cb", actor: "x" });
+    const url = new URL(r.authorizationUrl);
+    expect(url.searchParams.get("redirect_uri")).toBe("Polpo_Lumea-PolpoLum-Polpo-abcde");
+    expect(url.searchParams.get("code_challenge")).toBeNull();
+    expect(r.callbackUrl).toBe("https://polpo.test/cb");
   });
 });
 
@@ -385,7 +564,7 @@ describe("install flow, write-only secrets, upgrade, catalog (service + REST)", 
 
   it("catalog statuses; an older installed revision → the new revision is a draft with the diff (not published); the same revision → up to date", async () => {
     let catalog = (await call("GET", "/templates")).body.data.templates;
-    expect(catalog.map((t: any) => [t.id, t.status])).toEqual([["printful", "available"], ["gelato", "available"], ["printify", "available"]]);
+    expect(catalog.map((t: any) => [t.id, t.status])).toEqual([["printful", "available"], ["gelato", "available"], ["printify", "available"], ["etsy", "available"], ["ebay", "available"]]);
     expect(catalog[0]).toMatchObject({ vendor: "Printful", category: "Print on demand", revision: 2, maturity: { testedWithLiveApi: false }, approvalTools: ["create_order"] });
     expect(catalog[0].readOnlyTools).toContain("find_variant");
     expect(catalog[0].secrets[0]).toMatchObject({ name: "token", label: "Private token", vault: { owner: "polpo-infra", service: "printful", key: "token" } });
@@ -464,7 +643,7 @@ describe("MCP: polpo_mcp_server_templates / install (setup link for the secret) 
     expect(readOnly).not.toContain("polpo_mcp_server_install");
 
     const list = await callTool("polpo_mcp_server_templates");
-    expect(list.structuredContent.templates.map((t: any) => t.id)).toEqual(["printful", "gelato", "printify"]);
+    expect(list.structuredContent.templates.map((t: any) => t.id)).toEqual(["printful", "gelato", "printify", "etsy", "ebay"]);
     expect(list.content[0].text).toMatch(/printful "Printful" \(Print on demand, revision 2\) — available · not yet tested with the live API/);
     expect((await callTool("polpo_mcp_server_templates", { id: "printful" })).content[0].text).toMatch(/find_variant \[read-only\]/);
 
@@ -491,5 +670,6 @@ describe("MCP: polpo_mcp_server_templates / install (setup link for the secret) 
     const names = bridgedTools().map((t) => t.name);
     expect(names).toContain("mcp_server_templates");
     expect(names).toContain("mcp_server_install");
+    expect(names).toContain("mcp_server_connect");
   }, 60_000);
 });

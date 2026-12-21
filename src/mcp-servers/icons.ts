@@ -4,6 +4,8 @@
  * A template's `icon` names one; the connector a server becomes gets it as its iconUrl (and MCP's icon_url).
  */
 export const HOSTED_SERVER_ICON_FILES: Record<string, { light: string; dark?: string }> = {
+  ebay: { light: "ebay.svg" },
+  etsy: { light: "etsy.svg" },
   gelato: { light: "gelato.svg" },
   printful: { light: "printful.svg" },
   printify: { light: "printify.svg", dark: "printify-dark.svg" },

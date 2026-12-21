@@ -3222,6 +3222,20 @@ export class PolpoClient {
     return this.put<{ name: string; set: true; vault: McpSecretRef }>(`/mcp-servers/${encodeURIComponent(id)}/secrets/${encodeURIComponent(name)}`, { value });
   }
 
+  /**
+   * Connect a hosted server's account (auth oauth2_authorization_code: Etsy, eBay): open
+   * `authorizationUrl` in the person's browser; the provider sends it back to `callbackUrl`, the
+   * refresh token goes to the vault and a waiting install carries on. Single-use, 10 minutes.
+   */
+  startMcpServerOAuth(id: string): Promise<{ authorizationUrl: string; callbackUrl: string; redirectUri: string; expiresAt: string }> {
+    return this.post<{ authorizationUrl: string; callbackUrl: string; redirectUri: string; expiresAt: string }>(`/mcp-servers/${encodeURIComponent(id)}/oauth/start`, {});
+  }
+
+  /** Forget a hosted server's connected account (its refresh token leaves the vault). */
+  disconnectMcpServerAccount(id: string): Promise<{ id: string; connected: false }> {
+    return this.post<{ id: string; connected: false }>(`/mcp-servers/${encodeURIComponent(id)}/oauth/disconnect`, {});
+  }
+
   getMcpServer(id: string): Promise<McpHostedServer> {
     return this.get<McpHostedServer>(`/mcp-servers/${encodeURIComponent(id)}`);
   }

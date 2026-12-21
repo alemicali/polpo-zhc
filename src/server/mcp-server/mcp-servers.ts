@@ -43,7 +43,8 @@ type TemplateInfo = {
   installs: Array<{ serverId: string; production?: string; revision?: number; status: string }>;
   readOnlyTools: string[]; approvalTools: string[];
   settings: Array<{ key: string; label: string; required?: boolean; default?: unknown }>;
-  secrets: Array<{ name: string; label: string; howTo: string }>;
+  secrets: Array<{ name: string; label: string; howTo: string; account?: boolean }>;
+  connectsAccount?: boolean; callbackUrl?: string;
   tools: Array<{ name: string; description: string; readOnly: boolean; requiresApproval: boolean }>;
   changelog: Array<{ revision: number; note: string }>;
 };
@@ -213,12 +214,22 @@ export function registerMcpServerTools(tool: Register, deps: McpDeps): void {
     switch (d.status) {
       case "needs_secrets": {
         const info = await apiGet(deps, `/mcp-servers/templates/${enc(template)}`);
-        const secrets = info.ok ? (info.data as TemplateInfo).secrets : [];
-        const handoff = setupHandoffs(deps, (d.missingSecrets ?? []).map((name) => {
+        const t = info.ok ? info.data as TemplateInfo : undefined;
+        const secrets = t?.secrets ?? [];
+        // the connected account's token is never typed: it comes from polpo_mcp_server_connect
+        const typed = (d.missingSecrets ?? []).filter((name) => !secrets.find((x) => x.name === name)?.account);
+        const account = (d.missingSecrets ?? []).some((name) => secrets.find((x) => x.name === name)?.account);
+        if (!typed.length && account) {
+          return ok(`${d.id}: the app's keys are saved; now the person connects their account. Call polpo_mcp_server_connect { id: "${d.id}" } and give the person the link: `
+            + `when they authorize, the install carries on by itself (tests, publish, deploy).${t?.callbackUrl ? ` The provider's app must list this callback URL: ${t.callbackUrl}` : ""}`,
+          { ...base, missing_secrets: d.missingSecrets ?? [], next_step: `polpo_mcp_server_connect { id: "${d.id}" }` });
+        }
+        const handoff = setupHandoffs(deps, typed.map((name) => {
           const s = secrets.find((x) => x.name === name);
           return { target: { kind: "mcp-server" as const, item: d.id, field: name }, what: `${s?.label ?? name}${s?.howTo ? ` (${s.howTo})` : ""}` };
         }));
-        return ok(`${d.id}: almost there — the ${(d.missingSecrets ?? []).join(", ")} secret is not in the vault yet, so nothing was published. ${"next_step" in handoff ? handoff.next_step : ""} Then call polpo_mcp_server_install again.`,
+        return ok(`${d.id}: almost there — the ${typed.join(", ")} secret is not in the vault yet, so nothing was published. ${"next_step" in handoff ? handoff.next_step : ""} Then call polpo_mcp_server_install again`
+          + `${account ? `, and connect the account with polpo_mcp_server_connect { id: "${d.id}" }` : ""}.`,
           { ...base, missing_secrets: d.missingSecrets ?? [], ...handoff });
       }
       case "tests_failed":
@@ -236,6 +247,46 @@ export function registerMcpServerTools(tool: Register, deps: McpDeps): void {
         return ok(`Installed ${d.id} v${d.version} (template revision ${d.revision}); read-only tests: ${d.tests?.passed ?? 0} passed, ${d.tests?.skipped ?? 0} skipped. `
           + `It is the connector ${d.connectorId ?? d.id}${who ? `, used by ${who}` : ""}. Dashboard: ${link(d.id)}`, base);
     }
+  });
+
+  tool("connectors", "polpo_mcp_server_connect", {
+    title: "Connect a hosted server's account",
+    description: "For a hosted server that works on a person's account (Etsy, eBay: auth oauth2_authorization_code): action \"start\" returns the provider's authorization link — "
+      + "give it to the person to open and authorize (single-use, 10 minutes); the refresh token goes to the vault and a waiting install carries on by itself. "
+      + "\"status\" says whether the account is connected and which callback URL the provider's app must list; \"disconnect\" forgets the account (the app's keys stay).",
+    inputSchema: {
+      id: z.string().describe("The server id"),
+      action: z.enum(["start", "status", "disconnect"]).optional().describe("Default start"),
+    },
+    outputSchema: {
+      id: z.string(), connected: z.boolean().optional(), authorization_url: z.string().optional(), callback_url: z.string().optional(),
+      redirect_uri: z.string().optional(), expires_at: z.string().optional(), scopes: z.array(z.string()).optional(),
+    },
+    annotations: WRITE,
+    scope: ADMIN,
+  }, async ({ id, action }) => {
+    const what = action ?? "start";
+    if (what === "disconnect") {
+      const r = await apiSend(deps, "POST", `/mcp-servers/${enc(id)}/oauth/disconnect`, {});
+      if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Disconnecting ${id}`);
+      return ok(`${id}: the account is disconnected (its token left the vault). Connect it again with polpo_mcp_server_connect { id: "${id}" }.`, { id, connected: false });
+    }
+    if (what === "status") {
+      const r = await apiGet(deps, `/mcp-servers/${enc(id)}`);
+      if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Reading ${id}`);
+      const a = (r.data as { account?: { connected: boolean; clientReady: boolean; scopes: string[]; callbackUrl?: string; connectedAt?: string; connectedBy?: string } }).account;
+      if (!a) return fail(`${id} does not work on a connected account (its auth uses keys only).`);
+      return ok(`${id}: ${a.connected ? `account connected${a.connectedAt ? ` on ${a.connectedAt.slice(0, 10)}` : ""}${a.connectedBy ? ` by ${a.connectedBy}` : ""}` : "no account connected"}`
+        + `${a.clientReady ? "" : "; the app's client id / secret are not saved yet"}. Callback URL for the provider's app: ${a.callbackUrl ?? "(open the dashboard)"}.`,
+      { id, connected: a.connected, ...(a.callbackUrl ? { callback_url: a.callbackUrl } : {}), scopes: a.scopes });
+    }
+    const r = await apiSend(deps, "POST", `/mcp-servers/${enc(id)}/oauth/start`, {});
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Connecting ${id}`);
+    const d = r.data as { authorizationUrl: string; callbackUrl: string; redirectUri: string; expiresAt: string };
+    return ok(`Give the person this link to authorize their account (single-use, until ${d.expiresAt.slice(11, 16)} UTC): ${d.authorizationUrl}\n`
+      + `When they approve, the account is connected and a waiting install carries on by itself; check with polpo_mcp_server_connect { id: "${id}", action: "status" }. `
+      + `If the provider refuses the redirect, its app must list this callback URL: ${d.callbackUrl}`,
+    { id, authorization_url: d.authorizationUrl, callback_url: d.callbackUrl, redirect_uri: d.redirectUri, expires_at: d.expiresAt });
   });
 
   tool("connectors", "polpo_mcp_server_generate", {

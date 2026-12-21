@@ -73,6 +73,17 @@ export async function readSecret(vault: VaultStore | undefined, spec: McpServerS
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+/** Write one declared secret's value into the vault entry it references (the entry's other fields stay). */
+export async function writeSecretValue(vault: VaultStore | undefined, spec: McpServerSpec, name: string, value: string): Promise<void> {
+  const ref = spec.secrets[name];
+  if (!ref || !vault) return;
+  const existing = await vault.get(ref.owner, ref.service).catch(() => undefined);
+  await vault.set(ref.owner, ref.service, {
+    ...(existing ?? { type: "api_key" as const }),
+    credentials: { ...(existing?.credentials ?? {}), [ref.key]: value },
+  });
+}
+
 /** Which declared secrets are set (names only). */
 export async function secretStatus(vault: VaultStore | undefined, spec: McpServerSpec): Promise<Record<string, boolean>> {
   const out: Record<string, boolean> = {};
@@ -144,6 +155,7 @@ export async function runTool(opts: RunToolOptions, deps: HostedRuntimeDeps): Pr
   if (tool.kind === "http") {
     const result = await executeHttpTool(opts.spec, tool, opts.input, {
       secret: (name) => readSecret(deps.vault, opts.spec, name), settings,
+      saveSecret: (name, value) => writeSecretValue(deps.vault, opts.spec, name, value),
       ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.resolve ? { resolve: deps.resolve } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}), ...(opts.dryRun ? { dryRun: true } : {}),
     });

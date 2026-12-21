@@ -27,6 +27,7 @@ import { hostedServerIconFor } from "@/lib/hosted-server-icons";
 import { blankTool, hostedLabel, isSensitive, parseJson, pretty, sampleInput, schemaParams, serverPill, settingsPayload } from "@/lib/mcp-servers";
 import { productName, useInstanceBranding } from "@/lib/branding";
 import { SecretHelp, SecretInput, SettingInput, type SettingValue } from "./template-fields";
+import { HostedAccount } from "./hosted-account";
 import { cn } from "@/lib/utils";
 
 const selectClass = "h-9 w-full rounded-md border bg-transparent px-2 text-sm";
@@ -187,8 +188,16 @@ function SettingsTab({ spec, onChange, secretsSet }: { spec: McpServerSpec; onCh
             set({ auth: t === "none" ? { type: "none" } : t === "bearer" ? { type: "bearer", secret: firstSecret } : t === "header" ? { type: "header", header: "X-API-Key", secret: firstSecret } : { type: "query", param: "api_key", secret: firstSecret } });
           }}>
             <option value="none">None</option><option value="bearer">Bearer token</option><option value="header">API key header</option><option value="query">API key query parameter</option>
+            {/* OAuth: edited as JSON below (token endpoints, scopes, the account's refresh token) */}
+            {spec.auth.type === "oauth2_client_credentials" && <option value="oauth2_client_credentials" disabled>OAuth 2.0 client credentials</option>}
+            {spec.auth.type === "oauth2_authorization_code" && <option value="oauth2_authorization_code" disabled>OAuth 2.0 connected account</option>}
           </select>
         </Field>
+        {(spec.auth.type === "oauth2_client_credentials" || spec.auth.type === "oauth2_authorization_code") && (
+          <div className="sm:col-span-2">
+            <JsonField title="OAuth" hint="(endpoints, the secrets it uses, scopes)" value={spec.auth} onChange={(v) => set({ auth: v as McpServerAuth })} rows={6} />
+          </div>
+        )}
         {authSecrets(spec.auth).length > 0 && (
           <Field title="Credential">
             <select className={selectClass} value={authSecrets(spec.auth)[0]} aria-label="Auth credential" onChange={(e) => set({ auth: { ...(spec.auth as { type: "bearer"; secret: string }), secret: e.target.value } })}>
@@ -226,10 +235,16 @@ function ServerValues({ server, saveSecret, saveSettings, focus, busy }: {
           <Button size="sm" disabled={busy} onClick={() => void saveSettings(settingsPayload(values, server.settings ?? {}))}><Save className="h-3.5 w-3.5" /> Save settings</Button>
         </div>
       )}
+      {server.account && (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">Account</p>
+          <HostedAccount serverId={server.id} provider={server.templateInfo?.name ?? server.name} account={server.account} />
+        </div>
+      )}
       {secretNames.length > 0 && (
         <div className="space-y-3">
           <p className="text-sm font-medium">Secrets <span className="font-normal text-muted-foreground">(written to the vault; never shown)</span></p>
-          {secretNames.map((name) => {
+          {secretNames.filter((name) => name !== server.account?.refreshTokenSecret).map((name) => {
             const info = server.templateInfo?.secrets[name];
             return (
               <div key={name} className="space-y-1.5">

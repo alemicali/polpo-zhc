@@ -21,6 +21,7 @@ import { ConnectorCard } from "./connector-card";
 import { HostedStatusPill } from "./connector-bits";
 import type { AgentOption } from "./connector-detail-sheet";
 import { SecretHelp, SecretInput, SettingInput, type SettingValue } from "./template-fields";
+import { CallbackUrl, HostedAccount } from "./hosted-account";
 import { productName, useInstanceBranding } from "@/lib/branding";
 
 /** A ready-made connector, as a catalog card (the same card as Browse): pill, tools that are safe or need approval, maturity. */
@@ -108,12 +109,16 @@ export function InstallTemplateDialog({ template: t, agents, open, onOpenChange,
   const [result, setResult] = useState<McpServerInstallResult | null>(null);
   const updating = t.status === "update_available" || t.status === "installed";
   const outcome = useMemo(() => (result ? installOutcome(result) : null), [result]);
+  // the secret a connected account fills (never typed), and whether the install only waits for it
+  const accountSecrets = t.secrets.filter((s) => s.account).map((s) => s.name);
+  const waitingAccount = result?.status === "needs_secrets" && (result.missingSecrets ?? []).length > 0
+    && (result.missingSecrets ?? []).every((n) => accountSecrets.includes(n));
 
   const run = async () => {
     setBusy(true);
     setResult(null);
     try {
-      const values = Object.fromEntries(Object.entries(secrets).filter(([, v]) => v.trim()));
+      const values = Object.fromEntries(Object.entries(secrets).filter(([k, v]) => v.trim() && !accountSecrets.includes(k)));
       const r = await install(t.id, {
         settings: settingsPayload(settings),
         ...(Object.keys(values).length ? { secrets: values } : {}),
@@ -163,13 +168,21 @@ export function InstallTemplateDialog({ template: t, agents, open, onOpenChange,
 
           <section className="space-y-3 border-t pt-4">
             <h3 className="text-sm font-medium">{t.settings.length ? "2" : "1"} · Credentials <span className="font-normal text-muted-foreground">(saved in the vault; never shown again)</span></h3>
-            {t.secrets.map((s) => (
+            {t.secrets.filter((s) => !s.account).map((s) => (
               <div key={s.name} className="space-y-1.5">
                 <SecretInput name={s.name} label={s.label} disabled={busy} value={secrets[s.name] ?? ""} onChange={(v) => setSecrets((x) => ({ ...x, [s.name]: v }))} />
                 <SecretHelp info={s} />
                 <p className="text-micro text-muted-foreground">Vault entry {s.vault.owner} / {s.vault.service}, field {s.vault.key}{updating ? " — leave it empty to keep the saved one" : ""}.</p>
               </div>
             ))}
+            {t.connectsAccount && (
+              <div className="space-y-1.5" data-testid="install-account-note">
+                <p className="text-xs text-muted-foreground">
+                  Then you connect the {t.name} account: after Install, {product} asks you to sign in on {t.name}, and finishes the install by itself.
+                </p>
+                {t.callbackUrl && <CallbackUrl url={t.callbackUrl} provider={t.name} />}
+              </div>
+            )}
           </section>
 
           <section className="space-y-2 border-t pt-4">
@@ -195,10 +208,13 @@ export function InstallTemplateDialog({ template: t, agents, open, onOpenChange,
           {outcome && (
             <div className={outcome.tone === "ok" ? "space-y-1 border-t pt-4 text-sm" : "space-y-1 border-t pt-4 text-sm text-warning"} role="status" data-testid="install-outcome">
               <p className="flex items-center gap-1.5 font-medium">
-                {outcome.tone === "ok" ? <CheckCircle2 className="h-4 w-4 text-success" /> : <AlertTriangle className="h-4 w-4" />} {outcome.title}
+                {outcome.tone === "ok" ? <CheckCircle2 className="h-4 w-4 text-success" /> : <AlertTriangle className="h-4 w-4" />} {waitingAccount ? `Keys saved: now connect the ${t.name} account` : outcome.title}
               </p>
-              {outcome.lines.map((l) => <p key={l} className="text-xs">{l}</p>)}
+              {!waitingAccount && outcome.lines.map((l) => <p key={l} className="text-xs">{l}</p>)}
             </div>
+          )}
+          {waitingAccount && result && (
+            <HostedAccount serverId={result.id} provider={t.name} onConnected={() => onOpenServer(result.id)} />
           )}
         </DialogBody>
         <DialogFooter>
