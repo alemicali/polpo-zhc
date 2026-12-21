@@ -2668,6 +2668,16 @@ export class PolpoClient {
     return this.get<ExpoPushStatus>("/expo-push/status");
   }
 
+  /** Web Push: the VAPID key, the subscribed browsers and the built-in browser notifications (what waits for a person). */
+  getWebPushStatus(): Promise<{ supported: boolean; publicKey: string; subscriptions: number; builtin: { enabled: boolean; events: string[] } }> {
+    return this.get<{ supported: boolean; publicKey: string; subscriptions: number; builtin: { enabled: boolean; events: string[] } }>("/push/status");
+  }
+
+  /** A test notification to every subscribed browser (a click opens the approvals). */
+  sendWebPushTest(): Promise<{ sent: number }> {
+    return this.post<{ sent: number }>("/push/test", {});
+  }
+
   // ── Peers: the people on the channels ──────────────────────
 
   getPeers(channel?: string): Promise<ChannelPeer[]> {

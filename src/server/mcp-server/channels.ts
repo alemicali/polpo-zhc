@@ -40,11 +40,12 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
       telegram: z.object({ bots: z.array(z.object({ key: z.string(), agent: z.string().optional() })), chats: z.array(z.object({ id: z.string(), kind: z.string(), name: z.string() })) }),
       whatsapp: z.array(z.object({ profile: z.string(), status: z.string() })),
       slack: z.array(z.object({ channel: z.string(), state: z.string(), inbound: z.boolean() })),
+      browser: z.object({ enabled: z.boolean(), browsers: z.number(), events: z.array(z.string()) }),
       setup_url: z.string(),
     },
     annotations: READ,
   }, async () => {
-    const [cfg, tg, wa] = await Promise.all([apiGet(deps, "/config"), apiGet(deps, "/telegram/chats"), apiGet(deps, "/whatsapp/profiles")]);
+    const [cfg, tg, wa, push] = await Promise.all([apiGet(deps, "/config"), apiGet(deps, "/telegram/chats"), apiGet(deps, "/whatsapp/profiles"), apiGet(deps, "/push/status")]);
     if (!cfg.ok) return apiError(cfg, "Reading the channels");
     const n = (cfg.data as { settings?: { notifications?: { channels?: Record<string, { type?: string }>; rules?: Rule[] } } })?.settings?.notifications;
     // the Slack apps' connection, only when there is one (each call counts against the API's rate limit)
@@ -58,8 +59,11 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
     };
     const whatsapp = ((wa.ok ? (wa.data as { profiles?: Array<{ profileDir: string; status: string }> })?.profiles : []) ?? []).map((p) => ({ profile: p.profileDir, status: p.status }));
     const slack = ((sl?.ok ? (sl.data as { channels?: Array<{ channel: string; state: string; inbound: boolean }> })?.channels : []) ?? []).map((s) => ({ channel: s.channel, state: s.state, inbound: s.inbound }));
+    const pd = (push.ok ? push.data : {}) as { subscriptions?: number; builtin?: { enabled?: boolean; events?: string[] } };
+    const browser = { enabled: pd.builtin?.enabled !== false, browsers: pd.subscriptions ?? 0, events: pd.builtin?.events ?? [] };
     const text = [
       `notification channels: ${channels.map((c) => `${c.name} (${c.type})`).join(", ") || "none"}`,
+      `browser notifications (built in, what waits for a person; test with polpo_channel_test name "browser"): ${browser.enabled ? "on" : "off"}, ${browser.browsers} browser(s) subscribed`,
       `rules: ${rules.map((r) => `${r.name ?? r.id} [${r.events.join(", ")} → ${r.channels.join(", ")}]`).join("; ") || "none"}`,
       `Telegram bots: ${telegram.bots.map((b) => `${b.key}${b.agent ? ` (as ${b.agent})` : " (as Polpo)"}`).join(", ") || "none"}`,
       ...(telegram.chats.length ? ["Telegram chats:", ...telegram.chats.slice(0, 50).map((c) => `- ${c.id} (${c.kind}) ${c.name}`)] : []),
@@ -67,17 +71,23 @@ export function registerChannelTools(tool: Register, deps: McpDeps): void {
       ...(slack.length ? [`Slack: ${slack.map((s) => `${s.channel} (${s.inbound ? s.state : "notifications only"})`).join(", ")}`] : []),
       `To set up a channel: polpo_channel_save (its tokens and keys: ${setupUrl()})`,
     ].join("\n");
-    return ok(text, { channels, rules, telegram, whatsapp, slack, setup_url: setupUrl() });
+    return ok(text, { channels, rules, telegram, whatsapp, slack, browser, setup_url: setupUrl() });
   });
 
   tool("channels", "polpo_channel_test", {
     title: "Test a notification channel",
-    description: "Send a test notification on a channel (polpo_channels_list) and say whether it arrived.",
-    inputSchema: { name: z.string().min(1).describe("The channel's name") },
+    description: "Send a test notification on a channel (polpo_channels_list) and say whether it arrived; name \"browser\" tests the built-in browser notifications.",
+    inputSchema: { name: z.string().min(1).describe("The channel's name, or \"browser\"") },
     outputSchema: { name: z.string(), success: z.boolean(), error: z.string().optional() },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     scope: "polpo:messages",
   }, async ({ name }) => {
+    if (name === "browser") {
+      // the built-in browser notifications: a test to every subscribed browser
+      const t = await apiSend(deps, "POST", "/push/test", {});
+      if (!t.ok) return ok(`The browser test was not sent: ${t.error ?? "error"}. A person turns browser notifications on in the dashboard (Notifications).`, { name, success: false, error: t.error ?? "error" });
+      return ok("A test notification was sent to the subscribed browsers (a click opens the approvals).", { name, success: true });
+    }
     const r = await apiSend(deps, "POST", `/config/channels/${enc(name)}/test`);
     if (!r.ok) return r.status === 404 ? fail(`There is no channel "${name}" running. List them with polpo_channels_list; set one up with polpo_channel_save (its secrets: ${setupUrl()}).`) : apiError(r, `Testing channel ${name}`);
     const d = r.data as { success?: boolean; error?: string };

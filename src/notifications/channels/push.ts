@@ -1,4 +1,5 @@
 import webpush from "web-push";
+import { browserNotificationTag, webNotificationLink } from "../web-link.js";
 import type { NotificationChannel, Notification } from "../types.js";
 import type { NotificationChannelConfig } from "../../core/types.js";
 import type { PushVapidConfig } from "../../stores/file-push-subscription-store.js";
@@ -52,13 +53,14 @@ export class PushChannel implements NotificationChannel {
       title: notification.title,
       body: notification.body,
       severity: notification.severity,
-      tag: notification.sourceEvent,
+      tag: browserNotificationTag(notification.sourceEvent, notification.sourceData),
       data: {
         notificationId: notification.id,
         channel: notification.channel,
         event: notification.sourceEvent,
         ruleId: notification.ruleId,
-        url: "/",
+        // where a click takes the person: the page where the action is
+        url: webNotificationLink(notification.sourceEvent, notification.sourceData),
       },
       timestamp: notification.timestamp,
     });

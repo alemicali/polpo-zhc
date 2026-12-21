@@ -1414,6 +1414,12 @@ export interface PolpoSettings {
   /** Notification system — routes events to external channels (Slack, email, Telegram). */
   notifications?: NotificationsConfig;
   /**
+   * Built-in browser notifications: what waits for a person (approvals, decisions, questions,
+   * takeover requests) is sent to every browser that enabled notifications, with no channel or rule.
+   * `{ enabled: false }` turns them off; `events` replaces the default list.
+   */
+  browserNotifications?: { enabled?: boolean; events?: string[] };
+  /**
    * Native iOS push through APNs (token-based auth). Every field falls back to its environment
    * variable (APNS_KEY_PATH, APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_EXPO_BUNDLE_ID);
    * the environment wins when both are set. See docs/mobile-push.md.

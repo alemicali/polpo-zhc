@@ -1117,7 +1117,7 @@ export function InboundGatewayForm({ config, onChange, channelName, otherChannel
 }
 
 /** This browser's push subscription (the Push channel's sheet). */
-export function PushBrowserControls({ hasPushChannel }: { hasPushChannel: boolean }) {
+export function PushBrowserControls(_props: { hasPushChannel?: boolean }) {
   const [state, setState] = useState<PushSubscriptionState>(() => getPushSupportState());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1191,7 +1191,7 @@ export function PushBrowserControls({ hasPushChannel }: { hasPushChannel: boolea
                 {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />} Disable
               </Button>
             ) : (
-              <Button size="sm" className="h-8 text-xs" onClick={enable} disabled={busy || !state.supported || !hasPushChannel || state.permission === "denied"}>
+              <Button size="sm" className="h-8 text-xs" onClick={enable} disabled={busy || !state.supported || state.permission === "denied"}>
                 {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Bell className="h-3 w-3" />} Enable
               </Button>
             )}
