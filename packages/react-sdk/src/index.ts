@@ -407,7 +407,7 @@ export type {
   MeanSd, BenchmarkVariantStats, BenchmarkLeaderboardEntry, BenchmarkLeaderboard, BenchmarkCellStatus, BenchmarkMatrixCell, BenchmarkMatrixRow, BenchmarkMatrix, BenchmarkReport,
   DiffSegment, BenchmarkCompareColumn, BenchmarkCaseComparison, BenchmarkProgressEvent, PlaygroundMocks, PlaygroundPane, PlaygroundPaneInput, PlaygroundExchange, PlaygroundSession, PlaygroundStreamEvent,
   AgentPublishResult,
-  McpSecretRef, McpServerAuth, McpServerTool, McpServerSpec, McpServerSummary, McpHostedServer, McpServerTemplateInfo, McpServerTemplateSecret, McpServerTemplateStatus, McpServerSettingField, McpServerInstallRequest, McpServerInstallResult, McpServerTestCase,
+  McpSecretRef, McpServerAuth, McpServerOAuthAccountAuth, McpServerAccountStatus, McpServerTool, McpServerSpec, McpServerSummary, McpHostedServer, McpServerTemplateInfo, McpServerTemplateSecret, McpServerTemplateStatus, McpServerSettingField, McpServerInstallRequest, McpServerInstallResult, McpServerTestCase,
   McpServerVersionInfo, McpServerDeploy, McpServerDeployBlocked, McpServerDiff, McpToolTestResult, McpServerCallLog, McpPendingCall, McpServerGenerateRequest, McpServerGenerateResult,
   SkillRestoreResult,
   NotificationChannelType,
