@@ -8,8 +8,12 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { usePolpo } from "@polpo-ai/react";
 import type { ApprovalRequest } from "@polpo-ai/react";
+import { plainAskReason } from "@polpo-ai/core/autonomy";
+import { useActionHeadline, useAgentFace } from "@/hooks/use-agent-face";
 import { toast } from "sonner";
-import { Check, Infinity as InfinityIcon, ListChecks, MessageSquare, Pencil, ShieldQuestion, X, FileText, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Infinity as InfinityIcon, Info, ListChecks, MessageSquare, Paperclip, Pencil, X, FileText, Loader2 } from "lucide-react";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -30,28 +34,94 @@ export function ActionOrigin({ request, className }: { request: ApprovalRequest;
   );
 }
 
-/** What the agent wants to do: the tool, its arguments (secrets hidden) and why it asks. */
+const TEXT_KEYS = /^(message|text|body|content|caption|prompt|note|reply|description|instructions?)$/i;
+const AGENT_KEYS = /^(agent|agentName|to_agent)$/i;
+const label = (k: string) => k.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
+const isPath = (v: string) => /^\/?[\w.-]+(\/[\w .()'’-]+)+\.\w{2,5}$/.test(v.trim());
+const baseName = (v: string) => v.trim().split("/").pop() ?? v;
+
+/** What the agent wants to do: the words it would send, the details that matter, why it asks; the raw call folded. */
 export function ActionPreview({ request }: { request: ApprovalRequest }) {
+  const face = useAgentFace(request.origin?.agent);
   const fields = request.preview?.fields ?? [];
+  // the longest free text (a message, a body) reads as a quote; the other fields as short facts
+  const quote = fields.filter((f) => TEXT_KEYS.test(f.label) && f.value.length > 0).sort((a, b) => b.value.length - a.value.length)[0];
+  const facts = fields.filter((f) => f !== quote).slice(0, 6);
+  const why = plainAskReason(request.decision?.reason);
   return (
-    <div className="space-y-2">
-      {request.preview?.summary && <p className="text-sm text-foreground/90">{request.preview.summary}</p>}
-      {fields.length > 0 && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-card border border-border/40 bg-muted/20 px-3 py-2 text-xs">
-          {fields.map((f) => (
-            <div key={f.label} className="contents">
-              <dt className="text-muted-foreground">{f.label}</dt>
-              <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-micro text-foreground">{f.value}</dd>
-            </div>
-          ))}
-        </dl>
+    <div className="space-y-3">
+      {request.preview?.summary && <p className="text-sm leading-relaxed text-foreground/90">{request.preview.summary}</p>}
+      {quote && (
+        <blockquote className="relative rounded-card border border-border/40 bg-muted/30 px-4 py-3 text-sm leading-relaxed text-foreground before:absolute before:inset-y-3 before:left-0 before:w-1 before:rounded-pill before:bg-primary/60" data-testid="action-quote">
+          <p className="line-clamp-6 whitespace-pre-wrap break-words">{quote.value}</p>
+        </blockquote>
       )}
-      {request.decision?.reason && (
-        <p className="flex items-start gap-1.5 text-micro text-muted-foreground">
-          <ShieldQuestion className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
-          <span>Why it asks: {request.decision.reason}</span>
+      {facts.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" data-testid="action-facts">
+          {facts.map((f) => {
+            const value = AGENT_KEYS.test(f.label) ? face.label(f.value) : isPath(f.value) ? baseName(f.value) : f.value;
+            const Icon = isPath(f.value) ? Paperclip : null;
+            return (
+              <span key={f.label} className="inline-flex max-w-full items-center gap-1 rounded-pill border border-border/50 bg-background/60 px-2.5 py-0.5 text-xs" title={f.value}>
+                {Icon && <Icon className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />}
+                <span className="text-muted-foreground">{label(f.label)}</span>
+                <span className="truncate font-medium text-foreground">{value.length > 80 ? `${value.slice(0, 77)}…` : value}</span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {why && (
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+          <span><span className="font-medium text-foreground/80">Why it asks:</span> {why}</span>
         </p>
       )}
+      {request.preview?.tool && (
+        <Collapsible>
+          <CollapsibleTrigger className="group flex items-center gap-1 text-micro text-muted-foreground hover:text-foreground">
+            Technical details <ChevronDown className="h-3 w-3 transition-transform group-data-[state=open]:rotate-180" />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-2">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-card border border-border/40 bg-muted/20 px-3 py-2 text-xs">
+              <dt className="text-muted-foreground">Tool</dt><dd className="font-mono text-micro">{request.preview.tool}</dd>
+              {request.origin?.agent && (<><dt className="text-muted-foreground">Agent</dt><dd className="font-mono text-micro">{request.origin.agent}</dd></>)}
+              {fields.map((f) => (
+                <div key={f.label} className="contents">
+                  <dt className="text-muted-foreground">{f.label}</dt>
+                  <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-micro text-foreground">{f.value}</dd>
+                </div>
+              ))}
+              {request.decision?.reason && why !== request.decision.reason && (<><dt className="text-muted-foreground">Rule</dt><dd className="text-micro">{request.decision.reason}</dd></>)}
+            </dl>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+    </div>
+  );
+}
+
+/** Who asks: the agent's face, its name and title, and what it is waiting for. */
+export function ActionAsker({ request, compact }: { request: ApprovalRequest; compact?: boolean }) {
+  const face = useAgentFace(request.origin?.agent);
+  const intent = request.kind === "intent";
+  return (
+    <div className="flex items-center gap-3">
+      <span className="relative shrink-0">
+        <AgentAvatar avatar={face.avatar} name={face.name ?? "Agent"} color={face.color} size={compact ? "md" : "lg"} fallbackVariant="circle" shape="circle" />
+        {request.status === "pending" && (
+          <span className="absolute -right-0.5 -top-0.5 flex size-3" aria-hidden>
+            <span className="absolute inline-flex size-full animate-ping rounded-pill bg-warning/60" />
+            <span className="relative inline-flex size-3 rounded-pill border-2 border-card bg-warning" />
+          </span>
+        )}
+      </span>
+      <div className="min-w-0">
+        <p className="truncate text-sm font-semibold text-foreground">
+          {face.name ?? "An agent"}{face.title && <span className="font-normal text-muted-foreground"> · {face.title}</span>}
+        </p>
+        <p className="text-micro font-medium uppercase tracking-wide text-warning">{intent ? "A plan to approve" : request.status === "pending" ? "Needs your OK" : "Asked your OK"}</p>
+      </div>
     </div>
   );
 }
@@ -68,6 +138,7 @@ function intentSteps(request: ApprovalRequest): Array<{ id: string; goal: string
 /** The answers: once, always for this tool, with changes (the arguments as JSON), no (with a note). */
 export function ActionAnswers({ request, onResolved, compact }: { request: ApprovalRequest; onResolved?: () => void; compact?: boolean }) {
   const { client } = usePolpo();
+  const face = useAgentFace(request.origin?.agent);
   const [mode, setMode] = useState<Mode>("idle");
   const [busy, setBusy] = useState<string | null>(null);
   const [edited, setEdited] = useState(() => JSON.stringify(request.preview?.args ?? {}, null, 2));
@@ -160,7 +231,7 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
     <div className="flex flex-wrap gap-2">
       {answers.includes("once") && <Button size={size} onClick={() => void approve("once")} disabled={!!busy}>{spin("once") ?? <Check className="h-3.5 w-3.5" />} Approve</Button>}
       {answers.includes("always") && (
-        <Button size={size} variant="outline" onClick={() => void approve("always")} disabled={!!busy} title={`Let ${request.origin?.agent ?? "the agent"} use ${request.preview?.tool ?? "this tool"} without asking from now on`}>
+        <Button size={size} variant="outline" onClick={() => void approve("always")} disabled={!!busy} title={`Let ${face.name ?? "the agent"} do this without asking from now on`}>
           {spin("always") ?? <InfinityIcon className="h-3.5 w-3.5" />} Always
         </Button>
       )}
@@ -175,18 +246,15 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
   );
 }
 
-/** The card in the chat that asked: compact, under the agent's reply. */
+/** The card in the chat that asked: under the agent's reply. */
 export function ChatApprovalCard({ request, onResolved }: { request: ApprovalRequest; onResolved?: () => void }) {
+  const headline = useActionHeadline(request);
   return (
-    <Card className="mt-3 gap-0 border-border/40 bg-card/80 py-0 ring-1 ring-warning/20" data-testid="chat-approval-card" aria-label={request.preview?.title ?? request.gateName}>
-      <CardContent className="space-y-3 p-3">
-        <div className="flex items-start gap-2">
-          <ShieldQuestion className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-          <div className="min-w-0">
-            <p className="text-micro text-muted-foreground">{request.kind === "intent" ? "A plan to approve" : "Needs your OK"}</p>
-            <h4 className="text-sm font-semibold leading-snug text-foreground">{request.preview?.title ?? request.gateName}</h4>
-          </div>
-        </div>
+    <Card className="mt-3 gap-0 overflow-hidden border-warning/30 bg-card/90 py-0 shadow-card ring-1 ring-warning/15" data-testid="chat-approval-card" aria-label={headline}>
+      <div className="h-1 bg-gradient-to-r from-warning/70 via-primary/50 to-transparent" aria-hidden />
+      <CardContent className="space-y-3 p-4">
+        <ActionAsker request={request} compact />
+        <h4 className="text-body font-semibold leading-snug text-foreground">{headline}</h4>
         <ActionPreview request={request} />
         <ActionAnswers request={request} onResolved={onResolved} compact />
       </CardContent>

@@ -57,7 +57,7 @@ export function pushRoutes(getDeps: () => { polpoDir: string; browserNotificatio
       await channel.send({
         id: `push-test-${Date.now()}`, channel: "browser", title: "🔔 Polpo",
         body: "Browser notifications work. Click to open the approvals.", severity: "info",
-        sourceEvent: "approval:test", sourceData: {}, ruleId: "push-test", timestamp: new Date().toISOString(),
+        sourceEvent: "approval:test", sourceData: { id: `test-${Date.now()}` }, ruleId: "push-test", timestamp: new Date().toISOString(),
       });
     } catch (err) {
       return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 502);

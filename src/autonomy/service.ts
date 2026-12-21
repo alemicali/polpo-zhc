@@ -11,7 +11,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSy
 import { join } from "node:path";
 import { nanoid } from "nanoid";
 import {
-  effectOf, resolveAutonomy, seedRules,
+  actionTitle, effectOf, resolveAutonomy, seedRules,
   type AutonomyCall, type AutonomyContext, type AutonomyDecisionRecord, type AutonomyGrant, type AutonomyInput, type AutonomyPolicy,
   type AutonomyResult, type AutonomyRule, type ConnectorToolMeta,
 } from "@polpo-ai/core/autonomy";
@@ -339,7 +339,14 @@ export class AutonomyService {
 
   async ask(call: AutonomyCall, result: AutonomyResult, o: AskOptions & { agent?: string }): Promise<AskOutcome> {
     const effect = result.effect ?? effectOf(call.tool);
-    const title = o.preview?.title ?? `${o.agent ?? "An agent"} wants to use ${call.tool}`;
+    // the agents' display names (identity.displayName), never their technical names
+    const names = new Map<string, string>();
+    const label = (name: string): string => names.get(name) ?? name;
+    for (const n of new Set([o.agent, typeof call.args?.agent === "string" ? call.args.agent : undefined].filter((x): x is string => !!x))) {
+      const a = await this.deps.agent(n).catch(() => undefined);
+      if (a?.identity?.displayName) names.set(n, a.identity.displayName);
+    }
+    const title = o.preview?.title ?? actionTitle(o.agent ? label(o.agent) : undefined, call.tool, call.args, label);
     const request = await this.deps.requestApproval({
       gateId: AUTONOMY_APPROVAL_GATE,
       gateName: title.slice(0, 200),

@@ -64,9 +64,10 @@ export function browserNotificationText(
   const it = language === "it";
   const d = rec(data);
   if (event === "approval:requested" && approval?.preview?.title) {
-    const agent = str(d.agent) ?? approval.origin?.agent;
-    const who = agent ? `${agent} ${it ? "chiede" : "asks"}` : it ? "Da approvare" : "Needs your approval";
-    return { title: `🔔 ${who}: ${approval.preview.title}`, body: approval.preview.summary ?? (it ? "Aprila per approvare o rifiutare." : "Open it to approve or reject.") };
+    const agent = names?.agentName ?? str(d.agent) ?? approval.origin?.agent;
+    const head = `🔔 ${it ? "Serve il tuo ok" : "Needs your OK"}${agent ? ` · ${agent}` : ""}`;
+    const summary = approval.preview.summary ?? (it ? "Toccala per approvare o rifiutare." : "Tap to approve or reject.");
+    return { title: head, body: `${approval.preview.title}\n${summary}` };
   }
   if (event === "decision:node") {
     const branches = Array.isArray(d.branches) ? d.branches.filter((b): b is string => typeof b === "string") : [];

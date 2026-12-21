@@ -59,7 +59,7 @@ describe("BrowserNotifier", () => {
     expect(await n.handle("approval:requested", { requestId: "r1", sessionId: "s1", agent: "Atlas" })).toBe(true);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.payload).toMatchObject({
-      title: "🔔 Atlas chiede: Mandare l'email a Mario", body: "Oggetto: offerta",
+      title: "🔔 Serve il tuo ok · Atlas", body: "Mandare l'email a Mario\nOggetto: offerta",
       tag: "approval:requested:r1", data: { url: "/chat?session=s1" },
     });
   });

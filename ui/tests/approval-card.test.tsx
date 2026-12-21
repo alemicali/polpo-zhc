@@ -21,6 +21,7 @@ vi.mock("@polpo-ai/react", () => {
   };
   return {
     usePolpo: () => ({ client }),
+    useAgents: () => ({ agents: [{ name: "casa", identity: { displayName: "Atlas", title: "Assistente personale" } }] }),
     useEvents: () => ({ events: [] }),
     useApprovalContext: (id: string | null) => ({ context: id ? state.contexts.get(id) ?? null : null, isLoading: false, error: null, refetch: () => {} }),
   };

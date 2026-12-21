@@ -29,7 +29,8 @@ import { JsonBlock } from "@/components/json-block";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { fileReadUrl } from "@/components/shared/file-preview-utils";
 import { ApprovalAttachments } from "./approval-attachments";
-import { ActionAnswers, ActionOrigin, ActionPreview } from "./action-approval";
+import { ActionAnswers, ActionAsker, ActionOrigin, ActionPreview } from "./action-approval";
+import { useActionHeadline } from "@/hooks/use-agent-face";
 import { approvalAge, attachmentCountsLabel, choiceNote, firstThumbnail, isChoiceNote, withApiBase, type ApprovalUrgency } from "@/lib/approvals";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +78,9 @@ function StatusBadge({ status }: { status: ApprovalStatus }) {
 // ── Header ──
 
 function Header({ request, ctx, compact }: { request: ApprovalRequest; ctx?: ApprovalContext | null; compact?: boolean }) {
+  const action = request.kind === "action" || request.kind === "intent";
+  const headline = useActionHeadline(request);
+  if (action) return <ActionHeader request={request} headline={headline} compact={compact} />;
   const agent = ctx?.agent;
   const question = ctx?.question ?? request.gateName;
   return (
@@ -115,6 +119,20 @@ function Header({ request, ctx, compact }: { request: ApprovalRequest; ctx?: App
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** An agent's action: who asks (face, name, title), the action in plain words, where it was asked. */
+function ActionHeader({ request, headline, compact }: { request: ApprovalRequest; headline: string; compact?: boolean }) {
+  return (
+    <div className="min-w-0 space-y-2">
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1"><ActionAsker request={request} compact={compact} /></div>
+        {request.status === "pending" ? <AgeBadge requestedAt={request.requestedAt} /> : <StatusBadge status={request.status} />}
+      </div>
+      <h3 className={cn("font-semibold leading-snug text-foreground", compact ? "text-sm" : "text-body")}>{headline}</h3>
+      <ActionOrigin request={request} />
     </div>
   );
 }
@@ -445,7 +463,7 @@ export function ApprovalCard({ request, onApprove, onReject, onResolved, highlig
         className,
       )}
       data-testid="approval-card"
-      aria-label={ctx?.question ?? request.gateName}
+      aria-label={action ? request.preview?.title ?? request.gateName : ctx?.question ?? request.gateName}
     >
       <CardContent className="space-y-3 p-4">
         <Header request={request} ctx={ctx} />
