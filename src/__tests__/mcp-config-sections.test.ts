@@ -52,7 +52,8 @@ beforeAll(async () => {
   const { createApp } = await import("../server/app.js");
   const orchestrator = new Orchestrator(tmpDir);
   await orchestrator.initInteractive("mcp-config", { name: "t", agents: [{ name: "agent-1", role: "Test agent" }] });
-  app = createApp(orchestrator, new SSEBridge(orchestrator), { workDir: tmpDir });
+  // the whole Configuration page in one run: more calls than the default per-minute API limit
+  app = createApp(orchestrator, new SSEBridge(orchestrator), { workDir: tmpDir, apiRateLimit: { maxReqs: 10_000, windowMs: 60_000 } });
 }, 30_000);
 
 afterAll(async () => {
