@@ -1,5 +1,6 @@
 /** The dashboard's "Manage the chat" form → a Telegram manage action (POST /telegram/manage). */
-import type { TelegramManageAction } from "@polpo-ai/sdk";
+// through @polpo-ai/react: the UI image (ui/Dockerfile) installs only the UI's own dependencies
+import type { TelegramManageAction } from "@polpo-ai/react";
 
 export type ManageKind = TelegramManageAction["action"];
 
