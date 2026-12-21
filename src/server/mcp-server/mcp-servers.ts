@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import {
-  DESTRUCTIVE, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, dashboardLink, enc, fail, ok, short,
+  DESTRUCTIVE, READ, UPDATE, WRITE, apiError, apiGet, apiSend, confirmParam, dashboardLink, enc, fail, looseObject, ok, short,
   type McpDeps, type Register,
 } from "./kit.js";
 import { setupHandoffs } from "./setup.js";
@@ -322,25 +322,32 @@ export function registerMcpServerTools(tool: Register, deps: McpDeps): void {
   tool("connectors", "polpo_mcp_server_update", {
     title: "Change a hosted server",
     description: "Save the draft (spec: the whole spec) and/or settings: settings (the server's declared values, e.g. a store id), visibility (private | public — public means ANYONE with the URL can call it with the instance's credentials: "
-      + "ask the person and pass confirm: true), disabled (kill switch), on_test_failure (warn | block), rate_limits. Changes to the draft go live only after publish + deploy.",
+      + "ask the person and pass confirm: true), disabled (kill switch), require_key (the public URL answers only clients with an access key: polpo_mcp_server_keys), "
+      + "public_writes (approval: keyed clients may also use the write tools, each call waiting for a person's approval — needs keys; ask the person and pass confirm: true; off), "
+      + "on_test_failure (warn | block), rate_limits. Changes to the draft go live only after publish + deploy.",
     inputSchema: {
       id: z.string().describe("The hosted server's id (polpo_mcp_servers_list)"),
       spec: z.record(z.string(), z.any()).optional().describe("The whole draft spec (replaces the draft)"),
       visibility: z.enum(["private", "public"]).optional().describe("private: this instance only; public: anyone with the URL"),
       disabled: z.boolean().optional().describe("Kill switch: true refuses every call"),
+      require_key: z.boolean().optional().describe("The public URL answers only calls with one of the server's access keys (on by itself with the first key)"),
+      public_writes: z.enum(["approval", "off"]).optional().describe("approval: clients with a key may also call the write tools, each call waiting for a person's approval; off: read-only public URL"),
       on_test_failure: z.enum(["warn", "block"]).optional().describe("What publish does when a saved test fails"),
       rate_limits: z.object({ per_ip_per_minute: z.number().int().min(1).describe("Requests per minute from one address"), global_per_minute: z.number().int().min(1).describe("Requests per minute in all") }).optional().describe("The public endpoint's limits"),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional()
         .describe("Setting values the server declares (e.g. { store_id: \"123\" }; null clears one): used at once, no new version"),
       discard_draft: z.boolean().optional().describe("Throw the draft away (back to production)"),
-      confirm: confirmParam("make a server public"),
+      confirm: confirmParam("make a server public or open its write tools to keyed clients"),
     },
     outputSchema: { changed: z.array(z.string()) },
     annotations: UPDATE,
     scope: ADMIN,
-  }, async ({ id, spec, visibility, disabled, on_test_failure, rate_limits, settings, discard_draft, confirm }) => {
+  }, async ({ id, spec, visibility, disabled, require_key, public_writes, on_test_failure, rate_limits, settings, discard_draft, confirm }) => {
     if (visibility === "public" && confirm !== true) {
       return fail("Making it public lets anyone with the URL call its tools with this instance's credentials (destructive and approval tools stay off). Ask the person, then call again with confirm: true.");
+    }
+    if (public_writes === "approval" && confirm !== true) {
+      return fail("Public writes let every client with an access key ask for the write tools (each call still waits for a person's approval in Polpo). Ask the person, then call again with confirm: true.");
     }
     const done: string[] = [];
     if (discard_draft) {
@@ -354,18 +361,53 @@ export function registerMcpServerTools(tool: Register, deps: McpDeps): void {
       const problems = (r.data as { problems: string[] }).problems;
       done.push(`draft saved${problems.length ? ` (to fix before publishing: ${problems.join("; ")})` : ""}`);
     }
-    if (visibility || disabled !== undefined || on_test_failure || rate_limits || settings) {
+    if (visibility || disabled !== undefined || require_key !== undefined || public_writes || on_test_failure || rate_limits || settings) {
       const r = await apiSend(deps, "PATCH", `/mcp-servers/${enc(id)}`, {
         ...(visibility ? { visibility } : {}), ...(disabled !== undefined ? { disabled } : {}), ...(on_test_failure ? { onTestFailure: on_test_failure } : {}),
+        ...(require_key !== undefined ? { requireKey: require_key } : {}), ...(public_writes ? { publicWrites: public_writes } : {}),
         ...(rate_limits ? { rateLimits: { perIpPerMinute: rate_limits.per_ip_per_minute, globalPerMinute: rate_limits.global_per_minute } } : {}),
         ...(settings ? { settings } : {}),
       });
       if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, "Saving the settings");
-      const s = r.data as { visibility: string; disabled?: boolean; publicUrl?: string; settings?: Record<string, unknown> };
-      done.push(`settings saved: ${s.visibility}${s.disabled ? ", switched off" : ""}${s.publicUrl ? ` — public URL ${s.publicUrl}` : ""}`
+      const s = r.data as { visibility: string; disabled?: boolean; requireKey?: boolean; publicWrites?: string; publicUrl?: string; settings?: Record<string, unknown> };
+      done.push(`settings saved: ${s.visibility}${s.disabled ? ", switched off" : ""}${s.requireKey ? ", key required" : ""}${s.publicWrites === "approval" ? ", public writes with approval" : ""}${s.publicUrl ? ` — public URL ${s.publicUrl}` : ""}`
         + `${settings ? ` — values: ${Object.entries(s.settings ?? {}).map(([k, v]) => `${k}=${String(v)}`).join(", ") || "none"}` : ""}`);
     }
     return done.length ? ok(`${id}: ${done.join("; ")}.`, { changed: done }) : fail("Nothing to change.");
+  });
+
+  tool("connectors", "polpo_mcp_server_keys", {
+    title: "Access keys of a hosted server",
+    description: "The public URL's access keys, one per client (Claude Desktop, ChatGPT…): action list (default) shows name, prefix, created, last used and whether calls need a key; "
+      + "revoke (key_id, confirm: true after the person agreed) refuses that client from now on. A new key is created in the dashboard (setup_url): it is shown there once, "
+      + "and never passes through here. With keys, public_writes approval (polpo_mcp_server_update) lets keyed clients ask for the write tools.",
+    inputSchema: {
+      id: z.string().describe("The hosted server's id (polpo_mcp_servers_list)"),
+      action: z.enum(["list", "revoke"]).optional().describe("list (default) or revoke"),
+      key_id: z.string().optional().describe("revoke: the key's id (from list)"),
+      confirm: confirmParam("revoke an access key"),
+    },
+    outputSchema: { require_key: z.boolean(), public_writes: z.string(), keys: z.array(looseObject), setup_url: z.string() },
+    annotations: DESTRUCTIVE,
+    scope: ADMIN,
+  }, async ({ id, action, key_id, confirm }) => {
+    const setup = link(id);
+    if (action === "revoke") {
+      if (!key_id) return fail("Say which key (key_id from action list).");
+      if (confirm !== true) return fail("The client using this key stops working at once. Ask the person, then call again with confirm: true.");
+      const r = await apiSend(deps, "DELETE", `/mcp-servers/${enc(id)}/keys/${enc(key_id)}`);
+      if (!r.ok) return r.status === 404 ? fail(`No key ${key_id} on ${id}: list them with action list.`) : apiError(r, "Revoking the key");
+    }
+    const r = await apiGet(deps, `/mcp-servers/${enc(id)}/keys`);
+    if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, "Reading the keys");
+    const d = r.data as { requireKey: boolean; publicWrites: string; keys: Array<{ id: string; name: string; prefix: string; createdAt: string; lastUsedAt?: string }> };
+    const lines = [
+      `${id}: ${d.requireKey ? "the public URL needs a key" : "the public URL needs no key"}; public writes ${d.publicWrites === "approval" ? "with approval" : "off"}.`,
+      ...(action === "revoke" ? [`Revoked ${key_id}.`] : []),
+      ...(d.keys.length ? d.keys.map((k) => `- ${k.name} (${k.prefix}…, id ${k.id}) created ${k.createdAt.slice(0, 16)}${k.lastUsedAt ? `, last used ${k.lastUsedAt.slice(0, 16)}` : ", never used"}`) : ["No keys."]),
+      `New key (shown once, in the dashboard): ${setup}`,
+    ];
+    return ok(lines.join("\n"), { require_key: d.requireKey, public_writes: d.publicWrites, keys: d.keys as unknown as Record<string, unknown>[], setup_url: setup });
   });
 
   tool("connectors", "polpo_mcp_server_test", {

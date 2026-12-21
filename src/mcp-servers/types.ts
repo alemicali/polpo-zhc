@@ -332,6 +332,32 @@ export interface McpServerMeta {
   suite?: HostedServerSuiteSettings;
   /** The connected account (auth oauth2_authorization_code): when and by whom; the token is in the vault. */
   account?: { connectedAt: string; connectedBy?: string; scope?: string };
+  /** Public endpoint: a call needs one of the access keys (on by itself with the first key). */
+  requireKey?: boolean;
+  /** Access keys for the public endpoint, one per client: only a SHA-256 of each is kept. */
+  accessKeys?: McpServerAccessKeyRecord[];
+  /**
+   * Public endpoint writes: "approval" lets callers with an access key use the destructive / approval
+   * tools, each call waiting for a person's approval. Only with requireKey; off when absent.
+   */
+  publicWrites?: "approval";
+}
+
+/** An access key of a public hosted server (the key itself is shown once, at creation). */
+export interface McpServerAccessKey {
+  id: string;
+  /** Who / what uses it (e.g. "Claude Desktop", "Shop's ChatGPT"). */
+  name: string;
+  /** The first characters, to recognise it (pmk_ab12…). */
+  prefix: string;
+  createdAt: string;
+  createdBy?: string;
+  lastUsedAt?: string;
+}
+
+export interface McpServerAccessKeyRecord extends McpServerAccessKey {
+  /** SHA-256 hex of the key. */
+  hash: string;
 }
 
 export type McpServerBump = "major" | "minor" | "patch";

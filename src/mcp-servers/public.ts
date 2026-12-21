@@ -8,11 +8,16 @@
  *   server that does not exist);
  * - destructive / approval tools are neither listed nor callable unless the tool says publicCallable;
  * - per-IP and global rate limits (requests per minute; 429 with Retry-After);
- * - every tool call is logged with the caller's address; request bodies are capped.
+ * - every tool call is logged with the caller's address; request bodies are capped;
+ * - with requireKey (on by itself with the first access key) a call needs one of the server's keys:
+ *   `Authorization: Bearer <key>`, `X-API-Key`, or `?key=` (401 otherwise); the key's name is logged;
+ * - with publicWrites "approval" (only with requireKey), a keyed caller also sees the destructive /
+ *   approval tools, and each such call waits for a person's approval in Polpo.
  */
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createHostedMcpServer, type HostedRuntimeDeps } from "./runtime.js";
 import { McpServerStore } from "./store.js";
+import { accessKeyOf, matchAccessKey } from "./access-keys.js";
 import { DEFAULT_RATE_LIMITS, MCP_SERVER_ID_PATTERN, type PublicRateLimits } from "./types.js";
 
 export const PUBLIC_MCP_SERVERS_PATH = "/mcp/servers";
@@ -75,13 +80,34 @@ export async function handlePublicMcpRequest(request: Request, opts: PublicMcpOp
       return rpcError(429, "Too many requests: slow down", { "retry-after": String(Math.ceil(r.retryAfterMs / 1000)) });
     }
   }
+  let caller = "";
+  let keyName: string | undefined;
+  if (meta.requireKey) {
+    const key = matchAccessKey(meta.accessKeys, accessKeyOf(request));
+    if (!key) {
+      opts.log?.(`public ${serverId}: refused ${ip} (no valid access key)`);
+      return rpcError(401, "This MCP server needs an access key: send Authorization: Bearer <key> (or X-API-Key, or ?key= on the URL)", { "www-authenticate": 'Bearer realm="polpo-mcp-server"' });
+    }
+    caller = ` key "${key.name}"`;
+    keyName = key.name;
+    // when it was last used, at most once every 5 minutes (a meta write per call would be wasteful)
+    if (!key.lastUsedAt || Date.now() - Date.parse(key.lastUsedAt) > 5 * 60_000) {
+      const fresh = store.meta(serverId);
+      if (fresh) store.saveMeta({ ...fresh, accessKeys: (fresh.accessKeys ?? []).map((k) => (k.id === key.id ? { ...k, lastUsedAt: new Date().toISOString() } : k)) });
+    }
+  }
   const length = Number(request.headers.get("content-length") ?? 0);
   if (length > MAX_BODY_BYTES) return rpcError(413, "Request too large");
   const body = await request.text();
   if (body.length > MAX_BODY_BYTES) return rpcError(413, "Request too large");
-  const server = createHostedMcpServer({ serverId, source: "public", ip }, deps);
+  const publicWrites = meta.publicWrites === "approval" && keyName !== undefined;
+  const server = createHostedMcpServer({
+    serverId, source: "public", ip,
+    ...(keyName !== undefined ? { requestedBy: `public key "${keyName}" (${ip})` } : {}),
+    ...(publicWrites ? { publicWrites: true } : {}),
+  }, deps);
   if (!server) return rpcError(404, "No such MCP server");
-  opts.log?.(`public ${serverId} ${ip}: ${describe(body)}`);
+  opts.log?.(`public ${serverId} ${ip}${caller}: ${describe(body)}`);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   try {

@@ -49,7 +49,7 @@ import type {
   ConnectorCreateInput,
   ConnectorTool,
   ConnectorUpdateInput,
-  McpServerSummary, McpServerTemplateInfo, McpServerInstallRequest, McpServerInstallResult, McpSecretRef, McpHostedServer, McpServerSpec, McpServerGenerateRequest, McpServerGenerateResult,
+  McpServerSummary, McpServerAccessKey, McpServerTemplateInfo, McpServerInstallRequest, McpServerInstallResult, McpSecretRef, McpHostedServer, McpServerSpec, McpServerGenerateRequest, McpServerGenerateResult,
   McpServerTestCase, McpToolTestResult, McpServerVersionInfo, McpServerDeploy, McpServerDeployBlocked, McpServerDiff, McpServerCallLog, McpPendingCall,
   AuthStatusResponse,
   MemberPreferencesPatch,
@@ -3250,7 +3250,22 @@ export class PolpoClient {
     return this.post<McpServerGenerateResult>("/mcp-servers/generate", req);
   }
 
-  updateMcpServerSettings(id: string, req: { visibility?: "private" | "public"; disabled?: boolean; onTestFailure?: "warn" | "block"; rateLimits?: { perIpPerMinute: number; globalPerMinute: number }; settings?: Record<string, string | number | boolean | null> }): Promise<McpServerSummary> {
+  /** The public URL's access keys (never the keys themselves) and whether calls need one. */
+  getMcpServerKeys(id: string): Promise<{ requireKey: boolean; publicWrites: "approval" | "off"; keys: McpServerAccessKey[] }> {
+    return this.get<{ requireKey: boolean; publicWrites: "approval" | "off"; keys: McpServerAccessKey[] }>(`/mcp-servers/${encodeURIComponent(id)}/keys`);
+  }
+
+  /** A new access key for one client: `key` is in this response only — show it to the person once. The first key turns requireKey on. */
+  createMcpServerKey(id: string, name: string): Promise<{ key: string; accessKey: McpServerAccessKey; requireKey: boolean }> {
+    return this.post<{ key: string; accessKey: McpServerAccessKey; requireKey: boolean }>(`/mcp-servers/${encodeURIComponent(id)}/keys`, { name });
+  }
+
+  /** Revoke an access key: that client is refused from now on. */
+  revokeMcpServerKey(id: string, keyId: string): Promise<unknown> {
+    return this.del<unknown>(`/mcp-servers/${encodeURIComponent(id)}/keys/${encodeURIComponent(keyId)}`);
+  }
+
+  updateMcpServerSettings(id: string, req: { visibility?: "private" | "public"; disabled?: boolean; requireKey?: boolean; publicWrites?: "approval" | "off"; onTestFailure?: "warn" | "block"; rateLimits?: { perIpPerMinute: number; globalPerMinute: number }; settings?: Record<string, string | number | boolean | null> }): Promise<McpServerSummary> {
     return this.patch<McpServerSummary>(`/mcp-servers/${encodeURIComponent(id)}`, req);
   }
 
