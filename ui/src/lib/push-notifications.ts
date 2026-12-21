@@ -92,6 +92,12 @@ export async function disablePushNotifications(): Promise<PushSubscriptionState>
   return getCurrentPushState();
 }
 
+/** A test notification to every browser that enabled notifications (a click opens the approvals). */
+export async function sendTestPush(): Promise<void> {
+  const r = await pushApi<{ sent: number }>("/push/test", { method: "POST", body: "{}" });
+  if (!r.ok) throw new Error(r.error ?? "Could not send the test notification");
+}
+
 async function pushApi<T = unknown>(path: string, init?: RequestInit): Promise<
   | { ok: true; data: T }
   | { ok: false; error?: string }

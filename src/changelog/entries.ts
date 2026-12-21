@@ -33,6 +33,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-21-browser-notifications",
+    date: "2026-12-21",
+    kind: "new",
+    title: "Notifiche del browser per quello che aspetta te",
+    summary: "Approvazioni, domande degli agenti e scelte delle missioni arrivano come notifica del browser; un clic ti porta dove rispondere.",
+    body: [
+      "Attiva le **notifiche del browser** dalla barra in alto o da Notifiche → Notifiche del browser: non serve configurare canali o regole.",
+      "",
+      "- Ti arrivano **approvazioni**, **domande degli agenti**, **scelte** che una missione aspetta, richieste di **prendere il controllo** di un computer e chat di codice in attesa di approvazione, anche con Polpo in secondo piano.",
+      "- **Un clic ti porta dove si svolge l'azione**: la chat in cui l'agente ha chiesto l'approvazione, l'approvazione stessa, l'attività, la missione o il computer. Se la dashboard è già aperta ci va senza ricaricare.",
+      "- Ogni richiesta è una notifica a sé, con il testo di cosa chiede l'agente.",
+      "- **Invia una prova** per controllare che arrivino.",
+      "- Anche da API, MCP (`polpo_channel_test` con `browser`) e SDK.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri le notifiche", to: "/notifications" },
+  },
+  {
     id: "2026-12-21-hosted-server-keys",
     date: "2026-12-21",
     kind: "new",

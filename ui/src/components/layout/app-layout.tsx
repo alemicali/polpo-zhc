@@ -14,6 +14,7 @@ import { WhatsNewBar } from "@/components/whats-new/whats-new-bar";
 import { WhatsNewDrawer } from "@/components/whats-new/whats-new-drawer";
 import { AgentColorsSync } from "@/components/agents/agent-colors-sync";
 import { GlobalSearch } from "@/components/search/search-palette";
+import { BrowserNotificationsBridge, BrowserNotificationsPrompt } from "./browser-notifications";
 
 /** Tool surfaces that should meet the surrounding pane edges. */
 function hasNoPagePadding(pathname: string): boolean {
@@ -42,11 +43,13 @@ export function AppLayout() {
       <div className="flex h-[100dvh] w-full max-w-full flex-col overflow-hidden bg-background text-foreground">
         <AgentColorsSync />
         {!artifactEditor && <WhatsNewBar />}
+        {!artifactEditor && <BrowserNotificationsPrompt />}
         <div className="flex min-h-0 w-full flex-1 overflow-hidden">
           <ChatFirstLayout />
         </div>
         {!artifactEditor && <BottomNav />}
         <ChatNavigationEffects />
+        <BrowserNotificationsBridge />
         <WhatsNewDrawer />
         <GlobalSearch />
       </div>
@@ -61,6 +64,7 @@ export function AppLayout() {
       <div className="flex flex-1 flex-col overflow-hidden min-w-0">
         <AgentColorsSync />
         {!artifactEditor && <WhatsNewBar />}
+        {!artifactEditor && <BrowserNotificationsPrompt />}
         {!artifactEditor && <Header />}
         <div className="flex flex-1 min-h-0 overflow-hidden">
           <main
@@ -75,6 +79,7 @@ export function AppLayout() {
       </div>
       {!artifactEditor && <BottomNav />}
       <ChatNavigationEffects />
+      <BrowserNotificationsBridge />
       <ChatRoomRouteSync />
       <WhatsNewDrawer />
       <GlobalSearch />

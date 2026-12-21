@@ -2991,6 +2991,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
 
   authed.route("/push", pushRoutes(() => ({
     polpoDir: o.getPolpoDir(),
+    browserNotifications: () => o.getConfig()?.settings?.browserNotifications,
   })));
 
   authed.route("/expo-push", expoPushRoutes(() => ({

@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { BrowserNotificationsCard } from "@/components/layout/browser-notifications";
 import {
   Card,
   CardContent,
@@ -433,6 +434,9 @@ export function NotificationsPage() {
     <PageScroll className="gap-4 pb-bottom-nav lg:pb-0">
       {/* ── Waiting for a decision: what is asked, at a glance ── */}
       <PendingApprovalsStrip max={2} />
+
+      {/* ── This browser: notifications for what waits for you ── */}
+      <BrowserNotificationsCard />
 
       {/* ── Stats row ── */}
       <div className="grid grid-cols-2 gap-2 shrink-0 sm:grid-cols-4 sm:gap-3">

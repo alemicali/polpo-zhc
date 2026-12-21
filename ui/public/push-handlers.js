@@ -24,18 +24,19 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = safeUrl(event.notification.data && event.notification.data.url);
+  const path = safeUrl(event.notification.data && event.notification.data.url);
+  const href = new URL(path.replace(/^\//, ""), self.registration.scope).href;
 
   event.waitUntil((async () => {
     const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
-    for (const client of windows) {
-      const clientUrl = new URL(client.url);
-      if (clientUrl.origin === self.location.origin && "focus" in client) {
-        if ("navigate" in client) await client.navigate(targetUrl);
-        return client.focus();
-      }
+    // an open dashboard: bring it forward and let its router go to the page (no reload)
+    const open = windows.find((client) => new URL(client.url).origin === self.location.origin && "focus" in client);
+    if (open) {
+      await open.focus();
+      open.postMessage({ type: "polpo:navigate", path });
+      return undefined;
     }
-    return clients.openWindow(targetUrl);
+    return clients.openWindow(href);
   })());
 });
 

@@ -3,6 +3,9 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 import { pushSubscriptionStoreFor } from "../../stores/notification-device-stores.js";
+import { PushChannel } from "../../notifications/channels/push.js";
+import { BROWSER_NOTIFICATION_EVENTS } from "../../notifications/browser.js";
+import type { NotificationChannelConfig } from "../../core/types.js";
 
 const PushSubscriptionSchema = z.object({
   endpoint: z.string().url(),
@@ -17,7 +20,7 @@ const UnsubscribeSchema = z.object({
   endpoint: z.string().url(),
 });
 
-export function pushRoutes(getDeps: () => { polpoDir: string }): OpenAPIHono {
+export function pushRoutes(getDeps: () => { polpoDir: string; browserNotifications?: () => { enabled?: boolean; events?: string[] } | undefined }): OpenAPIHono {
   const app = new OpenAPIHono();
 
   app.get("/public-key", async (c) => {
@@ -35,8 +38,31 @@ export function pushRoutes(getDeps: () => { polpoDir: string }): OpenAPIHono {
         supported: true,
         publicKey: vapid.publicKey,
         subscriptions: await store.count(),
+        // built-in: what waits for a person reaches these browsers with no channel or rule
+        builtin: (() => {
+          const b = getDeps().browserNotifications?.();
+          return { enabled: b?.enabled !== false, events: b?.events?.length ? b.events : [...BROWSER_NOTIFICATION_EVENTS] };
+        })(),
       },
     });
+  });
+
+  // A test notification to every subscribed browser: a click opens the approvals page.
+  app.post("/test", async (c) => {
+    const { polpoDir } = getDeps();
+    const store = pushSubscriptionStoreFor(polpoDir);
+    if ((await store.count()) === 0) return c.json({ ok: false, error: "No browser has enabled notifications yet" }, 409);
+    const channel = new PushChannel({ type: "push", urgency: "high" } as NotificationChannelConfig, polpoDir);
+    try {
+      await channel.send({
+        id: `push-test-${Date.now()}`, channel: "browser", title: "🔔 Polpo",
+        body: "Browser notifications work. Click to open the approvals.", severity: "info",
+        sourceEvent: "approval:test", sourceData: {}, ruleId: "push-test", timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 502);
+    }
+    return c.json({ ok: true, data: { sent: await store.count() } });
   });
 
   app.post("/subscribe", async (c) => {

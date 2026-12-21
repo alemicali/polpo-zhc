@@ -54,3 +54,26 @@ placeholders from the event) is sent as written, whatever the language.
 | `mission:budget-exceeded` | 💸 «Lead Trapani» ha finito il budget — Spesi $12,30 su $10,00. … | 💸 “Lead Trapani” is over budget — Spent $12.30 of $10.00. … |
 
 The texts live in `src/notifications/templates.ts` (`defaultTitle`, `defaultBody`).
+
+## Browser notifications (built in)
+
+What waits for a person reaches every browser that turned notifications on, with no channel or rule
+to set up: an approval (`approval:requested`), a mission's decision node waiting for a branch
+(`decision:node`, status `awaiting`), an agent's question (`task:question`), an escalation to a
+person (`escalation:human`), a request to take over a computer (`computer:takeover`, `requested` or
+`parked`) and a coding chat waiting for an approval (`coding:chat`). The dashboard offers to turn
+them on (a bar at the top, and Notifications → Browser notifications, with **Send a test**); they use
+Web Push (the same subscriptions as a Push channel: HTTPS and a browser with Web Push).
+
+A click opens the page where the person acts: the chat an approval was asked in
+(`/chat?session=<id>`), else the approval (`/approvals?request=<id>`); the task, the mission, the
+computer. An open dashboard moves there without reloading (the service worker posts
+`polpo:navigate`); otherwise a new tab opens. Each thing is its own notification (two approvals are
+two notifications). An action approval is told by its preview ("Atlas chiede: …"), in the
+notifications' language.
+
+`settings.browserNotifications`: `{ "enabled": false }` turns them off; `"events": [...]` replaces
+the list. When a rule already sends an event to a configured Push channel, the built-in send is
+skipped. Sent ones are in the notification history as channel `browser`. API: `GET /push/status`
+(`builtin`), `POST /push/test`; MCP `polpo_channels_list` (`browser`) and `polpo_channel_test` with
+name `browser`; SDK `getWebPushStatus` / `sendWebPushTest`.

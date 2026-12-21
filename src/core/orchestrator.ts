@@ -120,6 +120,7 @@ import { FileDelayStore } from "../stores/file-delay-store.js";
 import { FileDecisionNodeStore } from "../stores/file-decision-node-store.js";
 import { FileImageNodeStore } from "../stores/file-image-node-store.js";
 import { NotificationRouter } from "../notifications/index.js";
+import { BrowserNotifier } from "../notifications/browser.js";
 import { FileNotificationStore } from "../stores/file-notification-store.js";
 import { TelegramCallbackPoller } from "../notifications/channels/telegram.js";
 import { syncTelegramBotProfile } from "../notifications/telegram-bot-profile.js";
@@ -278,6 +279,8 @@ export class Orchestrator extends TypedEmitter {
   private hookRegistry = new HookRegistry();
   private approvalMgr?: ApprovalManager;
   private notificationRouter?: NotificationRouter;
+  /** Built-in browser notifications (what waits for a person), with no channel or rule. */
+  private browserNotifier?: BrowserNotifier;
   private computerBrokenNotifier?: ComputerBrokenNotifier;
   private usageNotifier?: UsageThresholdNotifier;
   private backupNotifier?: BackupAlertNotifier;
@@ -1604,6 +1607,8 @@ export class Orchestrator extends TypedEmitter {
       this.approvalMgr.init();
     }
 
+    this.startBrowserNotifier(ctx.notificationStore);
+
     // Initialize notification router if configured
     if (this.config.settings.notifications) {
       this.notificationRouter = new NotificationRouter(this);
@@ -2418,6 +2423,22 @@ export class Orchestrator extends TypedEmitter {
   async getAllApprovals(status?: ApprovalStatus): Promise<ApprovalRequest[]> {
     return this.engine.getAllApprovals(status);
   }
+  /** Browser notifications for what waits for a person (src/notifications/browser.ts). */
+  private startBrowserNotifier(store?: import("../core/notification-store.js").NotificationStore): void {
+    this.browserNotifier?.dispose();
+    this.browserNotifier = new BrowserNotifier({
+      emitter: this as unknown as ConstructorParameters<typeof BrowserNotifier>[0]["emitter"],
+      polpoDir: this.polpoDir,
+      settings: () => this.config?.settings?.browserNotifications,
+      notifications: () => this.config?.settings?.notifications,
+      names: (data) => this.notificationNames(data),
+      approval: (id) => this.getApprovalRequest(id),
+      store: store ?? new FileNotificationStore(this.polpoDir),
+      log: (message) => this.emit("log", { level: "warn", message }),
+    });
+    this.browserNotifier.start();
+  }
+
   async getApprovalRequest(id: string): Promise<ApprovalRequest | undefined> {
     return this.engine.getApprovalRequest(id);
   }
@@ -3455,6 +3476,8 @@ export class Orchestrator extends TypedEmitter {
     this.unregisterCardPayments = undefined;
     this.approvalMgr?.dispose();
     this.notificationRouter?.dispose();
+    this.browserNotifier?.dispose();
+    this.browserNotifier = undefined;
     this.escalationMgr?.dispose();
     this.slaMonitor?.dispose();
     this.qualityController?.dispose();
@@ -3518,6 +3541,8 @@ export class Orchestrator extends TypedEmitter {
     this.escalationMgr?.dispose();
     this.escalationMgr = undefined;
     this.notificationRouter?.dispose();
+    this.browserNotifier?.dispose();
+    this.browserNotifier = undefined;
     this.notificationRouter = undefined;
     this.approvalMgr?.dispose();
     this.approvalMgr = undefined;
@@ -3554,6 +3579,8 @@ export class Orchestrator extends TypedEmitter {
       this.approvalMgr = new ApprovalManager(ctx, approvalStore);
       this.approvalMgr.init();
     }
+
+    this.startBrowserNotifier(this.drizzleStores?.notificationStore);
 
     // Notification router
     if (this.config.settings.notifications) {
