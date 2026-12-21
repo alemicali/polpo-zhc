@@ -43,6 +43,7 @@ export type {
   EndpointMode, EndpointProtocol, EndpointVoice, EndpointVoiceSession, EndpointRunStatus, EndpointBudget, EndpointKeyView, EndpointTaskOptions, EndpointLimits, EndpointStats, AgentEndpoint, AgentEndpointInput,
   EndpointRunStep, EndpointRunFile, EndpointRun, EndpointRunTimings, EndpointRunSummary, EndpointRunPage, EndpointRunFilters, EndpointSession, EndpointUserSummary,
   EndpointRunRequest, EndpointUserToken, EndpointMessage, EndpointChangedEvent, EndpointRunEvent,
+  TelegramManageAction,
 } from "@polpo-ai/sdk";
 export { useComputerDesktop, useComputerTakeovers } from "./hooks/use-computer-desktop.js";
 export { useComputerEgress } from "./hooks/use-computer-egress.js";
