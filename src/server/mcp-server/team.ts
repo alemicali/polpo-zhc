@@ -390,7 +390,10 @@ export function registerTeamTools(tool: Register, deps: McpDeps): void {
       return ok(`${name}: ${changedInDraft.length ? `${changedInDraft.join(", ")} ` : ""}${where}.`, { agent: result, changed: changedInDraft, versioning: v as Record<string, unknown> });
     }
     const after = await loadAgent(deps, name);
-    const agent = (after.ok ? after.agent : { ...before.agent, ...body }) as Record<string, unknown>;
+    // the agent as saved: read again, else the update's own answer (a refused read, e.g. 429, must not
+    // show the request's raw values as if saved)
+    const saved = result && typeof result === "object" && typeof result.name === "string" ? (({ versioning: _v, ...a }) => a)(result) : undefined;
+    const agent = (after.ok ? after.agent : saved ?? { ...before.agent, ...body }) as Record<string, unknown>;
     const changed = Object.keys(body).filter((k) => JSON.stringify((before.agent as Record<string, unknown>)[k]) !== JSON.stringify(agent[k]));
     const versionNote = v?.deployed ? ` Version ${v.deployed.to} deployed to production${v.deployed.from ? ` (was ${v.deployed.from})` : ""}.` : "";
     const warnings = Array.isArray(result?.warnings) ? result.warnings as string[] : [];
