@@ -5176,6 +5176,24 @@ export interface McpServerSummary {
   pendingApprovals: number;
   /** Public servers: POLPO_PUBLIC_URL/mcp/servers/<id>. */
   publicUrl?: string;
+  /** The public URL answers only calls with one of the access keys (on by itself with the first key). */
+  requireKey?: boolean;
+  /** "approval": keyed clients may also call the write tools, each call waiting for a person's approval. */
+  publicWrites?: "approval" | "off";
+  /** The public URL's access keys (never the keys themselves). */
+  accessKeys?: McpServerAccessKey[];
+}
+
+/** One client's access key to a hosted server's public URL: only its prefix is ever shown again. */
+export interface McpServerAccessKey {
+  id: string;
+  /** The client it is for ("Claude Desktop", "ChatGPT negozio"). */
+  name: string;
+  /** The key's first characters (pmk_ab12…), to recognise it. */
+  prefix: string;
+  createdAt: string;
+  createdBy?: string;
+  lastUsedAt?: string;
 }
 
 export interface McpServerTestCase { id: string; name?: string; tool: string; input: Record<string, unknown>; expect?: "ok" | "error"; contains?: string }

@@ -28,6 +28,7 @@ import { blankTool, hostedLabel, isSensitive, parseJson, pretty, sampleInput, sc
 import { productName, useInstanceBranding } from "@/lib/branding";
 import { SecretHelp, SecretInput, SettingInput, type SettingValue } from "./template-fields";
 import { HostedAccount } from "./hosted-account";
+import { HostedAccessKeys } from "./hosted-access-keys";
 import { cn } from "@/lib/utils";
 
 const selectClass = "h-9 w-full rounded-md border bg-transparent px-2 text-sm";
@@ -475,8 +476,12 @@ export function HostedServerSheet({ id, open, onOpenChange, onOpenConnector }: {
                   {server.visibility === "public" && (
                     <p className="flex gap-2 text-xs text-destructive" role="note">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                      Anyone with {server.publicUrl ?? "the URL"} can call its tools with this instance's credentials ({server.rateLimits.perIpPerMinute}/min per address, {server.rateLimits.globalPerMinute}/min in all). Destructive and approval tools stay off unless a tool allows it.
+                      {server.requireKey ? "Clients with an access key" : `Anyone with ${server.publicUrl ?? "the URL"}`} can call its tools with this instance's credentials ({server.rateLimits.perIpPerMinute}/min per address, {server.rateLimits.globalPerMinute}/min in all). {server.publicWrites === "approval" ? "Write tools wait for a person's approval." : "Destructive and approval tools stay off unless a tool allows it."}
                     </p>
+                  )}
+                  {server.visibility === "public" && (
+                    <HostedAccessKeys server={server} busy={busy} act={act} createKey={s.createKey} revokeKey={s.revokeKey}
+                      updateSettings={(req) => s.updateSettings(req)} />
                   )}
                   <Switch checked={!!server.disabled} label="Kill switch: refuse every call" disabled={busy}
                     onChange={(v) => void act(v ? "Switched off" : "Switched on", () => s.updateSettings({ disabled: v }))} />

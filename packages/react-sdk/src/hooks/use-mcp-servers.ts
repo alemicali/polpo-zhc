@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolpoContext } from "../provider/polpo-context.js";
 import { useEvents } from "./use-events.js";
 import type {
-  McpHostedServer, McpServerCallLog, McpServerDeploy, McpServerDeployBlocked, McpServerDiff, McpServerSpec, McpServerSummary, McpServerTemplateInfo,
+  McpHostedServer, McpServerAccessKey, McpServerCallLog, McpServerDeploy, McpServerDeployBlocked, McpServerDiff, McpServerSpec, McpServerSummary, McpServerTemplateInfo,
   McpServerVersionInfo, McpToolTestResult, McpPendingCall, McpServerGenerateRequest, McpServerGenerateResult,
   McpServerInstallRequest, McpServerInstallResult,
 } from "@polpo-ai/sdk";
@@ -90,6 +90,10 @@ export interface UseMcpServerReturn {
   startOAuth: () => Promise<{ authorizationUrl: string; callbackUrl: string; redirectUri: string; expiresAt: string }>;
   /** Forget the connected account. */
   disconnectAccount: () => Promise<void>;
+  /** A new access key for one client of the public URL: `key` is returned once — show it, it cannot be read again. */
+  createKey: (name: string) => Promise<{ key: string; accessKey: McpServerAccessKey; requireKey: boolean }>;
+  /** Revoke an access key (that client stops working at once). */
+  revokeKey: (keyId: string) => Promise<void>;
   saveTests: (tests: Parameters<ReturnType<typeof usePolpoContext>["client"]["saveMcpServerTests"]>[1]) => Promise<void>;
   /** Publish the draft; with `deploy`, a failing required suite leaves it published (`deployBlocked`). */
   publish: (req?: { bump?: "major" | "minor" | "patch"; version?: string; note?: string; deploy?: boolean; force?: boolean; override?: { reason: string } }) => Promise<{ version: string; deployed?: McpServerDeploy; deployBlocked?: McpServerDeployBlocked; tests?: { passed: number; failed: number; skipped: number } }>;
@@ -133,6 +137,8 @@ export function useMcpServer(id: string | undefined): UseMcpServerReturn {
     saveSecret: (name, value) => after(client.saveMcpServerSecret(key, name, value)).then(() => undefined),
     startOAuth: () => client.startMcpServerOAuth(key),
     disconnectAccount: () => after(client.disconnectMcpServerAccount(key)).then(() => undefined),
+    createKey: (name) => after(client.createMcpServerKey(key, name)),
+    revokeKey: (keyId) => after(client.revokeMcpServerKey(key, keyId)).then(() => undefined),
     publish: (req) => after(client.publishMcpServer(key, req ?? {})),
     deploy: (version, note, opts) => after(client.deployMcpServer(key, version, note, opts ?? {})),
     rollback: (opts) => after(client.rollbackMcpServer(key, opts ?? {})),

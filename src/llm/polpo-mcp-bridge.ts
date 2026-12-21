@@ -91,6 +91,7 @@ export const BRIDGED_TOOLS: BridgedTool[] = [
   { mcp: "polpo_mcp_server_connect", name: "mcp_server_connect", group: "hosted-servers" },
   { mcp: "polpo_mcp_server_generate", name: "mcp_server_generate", group: "hosted-servers" },
   { mcp: "polpo_mcp_server_update", name: "mcp_server_update", group: "hosted-servers" },
+  { mcp: "polpo_mcp_server_keys", name: "mcp_server_keys", group: "hosted-servers" },
   { mcp: "polpo_mcp_server_test", name: "mcp_server_test", group: "hosted-servers" },
   { mcp: "polpo_mcp_server_publish", name: "mcp_server_publish", group: "hosted-servers" },
   { mcp: "polpo_mcp_server_deploy", name: "mcp_server_deploy", group: "hosted-servers" },

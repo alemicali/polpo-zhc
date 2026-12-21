@@ -20,7 +20,7 @@ export function CallbackUrl({ url, provider }: { url: string; provider: string }
     <div className="space-y-1" data-testid="hosted-callback-url">
       <p className="text-xs text-muted-foreground">Register this callback URL in the {provider} app{provider === "eBay" ? " (the RuName's auth accepted URL)" : ""}:</p>
       <div className="flex items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 text-micro">{url}</code>
+        <code className="min-w-0 flex-1 truncate rounded-sm bg-muted px-2 py-1 text-micro">{url}</code>
         <Button type="button" size="sm" variant="outline" aria-label="Copy the callback URL"
           onClick={() => void navigator.clipboard?.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
           {copied ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}

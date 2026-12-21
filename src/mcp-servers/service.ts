@@ -17,11 +17,17 @@ import { compareSemver, nextVersion, specChanges, specsEqual, suggestBump, unifi
 import { effectiveSettings, validateSettings } from "./settings.js";
 import { MCP_SERVER_TEMPLATES, serverTemplate, type McpServerTemplate } from "./templates/index.js";
 import { HOSTED_SERVER_ICON_FILES } from "./icons.js";
+import { hashAccessKey } from "./access-keys.js";
 import {
   DEFAULT_RATE_LIMITS, isSensitiveTool, MCP_SERVER_ID_PATTERN,
   type McpSecretRef, type McpServerBump, type McpServerOAuthAccountAuth, type McpServerDeploy, type McpServerMeta, type McpServerSpec, type McpServerTestCase, type McpServerVersion,
-  type McpServerVisibility, type McpToolCallResult, type PendingCall, type PublicRateLimits,
+  type McpServerVisibility, type McpToolCallResult, type PendingCall, type PublicRateLimits, type McpServerAccessKey, type McpServerAccessKeyRecord,
 } from "./types.js";
+
+/** Meta as it leaves the service: access keys without their hashes. */
+function withoutKeyHashes(meta: McpServerMeta): Omit<McpServerMeta, "accessKeys"> & { accessKeys?: McpServerAccessKey[] } {
+  return meta.accessKeys ? { ...meta, accessKeys: meta.accessKeys.map(({ hash: _hash, ...k }) => k) } : meta;
+}
 
 /** Public path of the connect-account flow's callback (the browser comes back here from the provider). */
 export const MCP_SERVER_OAUTH_CALLBACK_PATH = "/api/v1/mcp-servers/oauth/callback";
@@ -155,7 +161,7 @@ export class McpServerService {
     const spec = prodSpec ?? draft?.spec;
     const versions = this.store.versions(id).map((v) => v.version).sort(compareSemver);
     return {
-      ...meta,
+      ...withoutKeyHashes(meta),
       name: spec?.name ?? id,
       ...(spec?.description ? { description: spec.description } : {}),
       ...(spec?.icon ? { icon: spec.icon } : {}),
@@ -178,7 +184,7 @@ export class McpServerService {
     const template = meta.template ? serverTemplate(meta.template) : undefined;
     return {
       ...this.summary(id),
-      meta,
+      meta: withoutKeyHashes(meta),
       // the settings the deployed (else the draft's) spec declares, and the values templates see
       settingsSchema: settingsSpec?.settingsSchema ?? [],
       settings: meta.settings ?? {},
@@ -195,6 +201,9 @@ export class McpServerService {
       ...(spec?.auth.type === "oauth2_authorization_code" ? { account: await this.accountStatus(id, spec) } : {}),
       tests: this.store.tests(id),
       rateLimits: meta.rateLimits ?? DEFAULT_RATE_LIMITS,
+      requireKey: meta.requireKey === true,
+      publicWrites: meta.publicWrites === "approval" && meta.requireKey === true ? "approval" : "off",
+      accessKeys: this.accessKeys(id),
     };
   }
 
@@ -298,7 +307,7 @@ export class McpServerService {
     this.deps.changed?.(id, "draft");
   }
 
-  updateSettings(id: string, patch: { visibility?: unknown; disabled?: unknown; onTestFailure?: unknown; rateLimits?: unknown; settings?: unknown }) {
+  updateSettings(id: string, patch: { visibility?: unknown; disabled?: unknown; requireKey?: unknown; publicWrites?: unknown; onTestFailure?: unknown; rateLimits?: unknown; settings?: unknown }) {
     const meta = this.need(id);
     const next: Partial<McpServerMeta> = {};
     if (patch.settings !== undefined) {
@@ -315,6 +324,16 @@ export class McpServerService {
       next.visibility = patch.visibility;
     }
     if (patch.disabled !== undefined) next.disabled = patch.disabled === true;
+    if (patch.requireKey !== undefined) next.requireKey = patch.requireKey === true;
+    if (patch.publicWrites !== undefined) {
+      if (patch.publicWrites !== null && patch.publicWrites !== "off" && patch.publicWrites !== "approval") throw new McpServerError('publicWrites must be "approval" or "off"', "INVALID");
+      const on = patch.publicWrites === "approval";
+      const keyed = next.requireKey ?? meta.requireKey === true;
+      if (on && !keyed) throw new McpServerError("Public writes need access keys: create a key (or turn requireKey on) first, so that only keyed clients can write");
+      next.publicWrites = on ? "approval" : undefined;
+    }
+    // without keys, writes stay off
+    if (next.requireKey === false && (next.publicWrites ?? meta.publicWrites)) next.publicWrites = undefined;
     if (patch.onTestFailure !== undefined) {
       if (patch.onTestFailure !== "warn" && patch.onTestFailure !== "block") throw new McpServerError('onTestFailure must be "warn" or "block"');
       next.onTestFailure = patch.onTestFailure;
@@ -327,7 +346,46 @@ export class McpServerService {
     const saved = this.touch(meta, next);
     void this.syncConnector(id).catch(() => undefined);
     this.deps.changed?.(id, "settings");
-    return saved;
+    return withoutKeyHashes(saved);
+  }
+
+  // ── access keys (the public endpoint) ──
+
+  /** The public endpoint's access keys (never the keys themselves). */
+  accessKeys(id: string): McpServerAccessKey[] {
+    return (this.need(id).accessKeys ?? []).map(({ hash: _hash, ...k }) => k);
+  }
+
+  /**
+   * A new access key for one client of the public endpoint. The key is returned once (only its SHA-256
+   * is kept); the first key turns requireKey on, so the endpoint stops answering calls without one.
+   */
+  createAccessKey(id: string, name: unknown, actor: string): { key: string; accessKey: McpServerAccessKey; requireKey: boolean } {
+    const meta = this.need(id);
+    const label = typeof name === "string" ? name.trim().slice(0, 80) : "";
+    if (!label) throw new McpServerError("Name the key after the client that uses it (e.g. \"Claude Desktop\")", "INVALID");
+    const existing = meta.accessKeys ?? [];
+    if (existing.length >= 50) throw new McpServerError("A server may have at most 50 access keys: revoke the unused ones");
+    const key = `pmk_${randomBytes(24).toString("base64url")}`;
+    const record: McpServerAccessKeyRecord = {
+      id: randomUUID().slice(0, 8), name: label, prefix: key.slice(0, 10), createdAt: new Date().toISOString(), createdBy: actor, hash: hashAccessKey(key),
+    };
+    const requireKey = meta.requireKey ?? true; // the first key locks the endpoint unless a person turned it off
+    this.touch(meta, { accessKeys: [...existing, record], requireKey });
+    this.deps.changed?.(id, "settings");
+    const { hash: _hash, ...accessKey } = record;
+    return { key, accessKey, requireKey };
+  }
+
+  /** Revoke an access key: calls with it are refused from now on. */
+  revokeAccessKey(id: string, keyId: string): { id: string; revoked: string; remaining: number; requireKey: boolean } {
+    const meta = this.need(id);
+    const existing = meta.accessKeys ?? [];
+    if (!existing.some((k) => k.id === keyId)) throw new McpServerError(`No access key "${keyId}" on ${id}`, "NOT_FOUND");
+    const rest = existing.filter((k) => k.id !== keyId);
+    this.touch(meta, { accessKeys: rest });
+    this.deps.changed?.(id, "settings");
+    return { id, revoked: keyId, remaining: rest.length, requireKey: meta.requireKey === true };
   }
 
   async remove(id: string): Promise<boolean> {

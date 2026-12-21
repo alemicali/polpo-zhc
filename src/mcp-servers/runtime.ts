@@ -8,7 +8,8 @@
  * - tools that need approval are not run for agents / Polpo: the call is queued (pending/<id>.json)
  *   and a person approves it in Approvals; it then runs once, in the server process;
  * - on the public endpoint, destructive / approval tools are neither listed nor callable unless the
- *   tool says publicCallable;
+ *   tool says publicCallable, or the server allows public writes with approval (publicWrites) and the
+ *   caller sent one of its access keys: then every such call is queued for a person's approval;
  * - secrets are read from the vault for the call only.
  */
 import { randomUUID } from "node:crypto";
@@ -107,6 +108,8 @@ export interface RunToolOptions {
   approved?: boolean;
   approvalId?: string;
   requestedBy?: string;
+  /** Public endpoint: the caller has an access key and the server allows writes with approval. */
+  publicWrites?: boolean;
   /** Settings values to use instead of the server's stored ones (install checks before saving). */
   settings?: McpServerSettingValues;
 }
@@ -129,11 +132,13 @@ export async function runTool(opts: RunToolOptions, deps: HostedRuntimeDeps): Pr
   if (!tool) return fail(`Unknown tool "${opts.toolName}"`);
   const meta = store.meta(opts.serverId);
   if (meta?.disabled && opts.source !== "test") return fail("This server is switched off (kill switch): no calls run until it is switched on again");
-  if (opts.source === "public" && isSensitiveTool(tool) && !tool.publicCallable) return fail(`${tool.name} is not callable on the public endpoint`);
+  // a keyed public caller on a server with public writes: every destructive / approval call waits for a person
+  const publicApproval = opts.source === "public" && !!opts.publicWrites && isSensitiveTool(tool);
+  if (opts.source === "public" && isSensitiveTool(tool) && !tool.publicCallable && !publicApproval) return fail(`${tool.name} is not callable on the public endpoint`);
 
-  // approval: agents and Polpo queue the call; a person approves it in Approvals
-  if (tool.requiresApproval && !opts.approved && !opts.dryRun) {
-    if (opts.source === "public") return fail(`${tool.name} needs a person's approval and is not callable on the public endpoint`);
+  // approval: agents, Polpo and keyed public callers queue the call; a person approves it in Approvals
+  if ((tool.requiresApproval || publicApproval) && !opts.approved && !opts.dryRun) {
+    if (opts.source === "public" && !publicApproval) return fail(`${tool.name} needs a person's approval and is not callable on the public endpoint`);
     const call: PendingCall = {
       id: randomUUID(), serverId: opts.serverId, tool: tool.name, input: opts.input, ...(opts.version ? { version: opts.version } : {}),
       requestedAt: new Date().toISOString(), ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}), status: "pending",
@@ -231,6 +236,8 @@ export interface ServeOptions {
   source: Extract<McpCallSource, "private" | "public">;
   ip?: string;
   requestedBy?: string;
+  /** Public endpoint: a keyed caller on a server that allows writes with approval (see RunToolOptions). */
+  publicWrites?: boolean;
 }
 
 /** The deployed version's spec, or undefined when nothing is deployed. */
@@ -246,7 +253,7 @@ export function createHostedMcpServer(opts: ServeOptions, deps: HostedRuntimeDep
   const deployed = deployedSpec(deps.polpoDir, opts.serverId);
   if (!deployed) return null;
   const { spec, version } = deployed;
-  const visible = (t: McpServerTool) => opts.source !== "public" || !isSensitiveTool(t) || !!t.publicCallable;
+  const visible = (t: McpServerTool) => opts.source !== "public" || !isSensitiveTool(t) || !!t.publicCallable || !!opts.publicWrites;
   const server = new Server(
     { name: spec.name, version, ...(spec.description ? { title: spec.name } : {}) },
     {
@@ -261,6 +268,7 @@ export function createHostedMcpServer(opts: ServeOptions, deps: HostedRuntimeDep
     const result = await runTool({
       serverId: opts.serverId, spec, version, toolName: tool.name, input: (request.params.arguments ?? {}) as Record<string, unknown>,
       source: opts.source, signal: extra.signal, ...(opts.ip ? { ip: opts.ip } : {}), ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}),
+      ...(opts.publicWrites ? { publicWrites: true } : {}),
     }, deps);
     return mcpCallResult(tool, result);
   });

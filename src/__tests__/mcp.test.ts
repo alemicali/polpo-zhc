@@ -167,7 +167,7 @@ describe("Polpo MCP server", () => {
       "polpo_connectors_list", "polpo_connector_catalog", "polpo_connector_add", "polpo_connector_update", "polpo_connector_test", "polpo_connector_connect", "polpo_connector_disconnect", "polpo_connector_remove",
       "polpo_connector_accounts", "polpo_connector_account_add", "polpo_connector_account_update", "polpo_connector_account_connect", "polpo_connector_account_disconnect",
       "polpo_connector_account_remove", "polpo_connector_account_import",
-      "polpo_mcp_servers_list", "polpo_mcp_server_get", "polpo_mcp_server_create", "polpo_mcp_server_templates", "polpo_mcp_server_install", "polpo_mcp_server_connect", "polpo_mcp_server_generate", "polpo_mcp_server_update", "polpo_mcp_server_test",
+      "polpo_mcp_servers_list", "polpo_mcp_server_get", "polpo_mcp_server_create", "polpo_mcp_server_templates", "polpo_mcp_server_install", "polpo_mcp_server_connect", "polpo_mcp_server_generate", "polpo_mcp_server_update", "polpo_mcp_server_keys", "polpo_mcp_server_test",
       "polpo_mcp_server_publish", "polpo_mcp_server_deploy", "polpo_mcp_server_logs", "polpo_mcp_server_delete",
       "polpo_channels_list", "polpo_channel_test", "polpo_message_send", "polpo_telegram_events", "polpo_telegram_refund", "polpo_telegram_manage", "polpo_telegram_send", "polpo_notifications_list", "polpo_notifications_stats", "polpo_notification_rule_save", "polpo_notification_rule_delete",
       "polpo_apns_status", "polpo_apns_test", "polpo_apns_show",

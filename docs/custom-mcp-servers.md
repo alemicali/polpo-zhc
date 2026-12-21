@@ -238,12 +238,30 @@ changed in the server. Deleting the server deletes the connector.
   `outputSchema`, `tools/call` with structured content, `resources/list|read` for MCP Apps widgets
   (`ui://…`, `text/html;profile=mcp-app`, linked from a tool's `uiResource`). Protections:
   - destructive and approval tools are neither listed nor callable unless the tool sets
-    `publicCallable` (approval tools are never callable publicly);
+    `publicCallable`, or the server allows public writes with approval for keyed clients (below);
   - rate limits per client IP and in all (`rateLimits`, default 30 and 300 requests per minute;
     `429` with `Retry-After`); the client IP is the first `X-Forwarded-For` address (Tailscale
     Funnel sets it), else the socket's;
   - request bodies capped at 1 MB; every tool call logged with its caller's address;
   - the kill switch answers `503`.
+
+### Access keys
+
+A public server can require a key per client (Settings → Access keys, `POST /mcp-servers/{id}/keys`
+`{ name }`). A key (`pmk_…`) is shown **once**, in the response that creates it; only its SHA-256 is
+kept, and lists show its name, prefix, creation and last use. The first key turns `requireKey` on:
+from then on the endpoint answers `401` (`WWW-Authenticate: Bearer`) to calls without a valid key.
+Clients send it as `Authorization: Bearer <key>`, `X-API-Key: <key>`, or — for clients that take
+only a URL, like Claude.ai's custom connectors — `?key=<key>` on the URL. Revoking a key
+(`DELETE /mcp-servers/{id}/keys/{keyId}`) stops that client at once; `requireKey: false` reopens the
+endpoint to anyone with the URL. Over MCP (`polpo_mcp_server_keys`) keys are listed and revoked;
+new ones are created in the dashboard, so a key never passes through a model.
+
+**Public writes with approval** (`publicWrites: "approval"`, only while `requireKey` is on): a client
+with a key also sees the destructive and approval tools, and every such call is queued for a
+person's approval in Polpo (requested by `public key "<name>" (<ip>)`); the client gets
+`pending_approval` and the call runs once, in the server process, after a yes. Turning keys off
+turns writes off.
 
 ### Tailscale Funnel
 
@@ -396,7 +414,7 @@ No tool confirms, cancels or pays for an order.
 ## Limits and what is not there yet
 
 - Code tools need Linux with bubblewrap; memory is limited through V8's heap size (no cgroup).
-- Public servers have no per-client keys or OAuth: public means anyone with the URL.
+- Public servers have per-client keys but no OAuth for their clients.
 - No "run on a computer" option and no external deployment (later).
 - Pagination is described to the model, not followed automatically (local paging of a full answer is,
   see Output shaping).

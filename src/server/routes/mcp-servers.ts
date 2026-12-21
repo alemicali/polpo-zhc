@@ -10,7 +10,10 @@
  *   POST   /mcp-servers                         create { id?, spec } or { template } (a draft)
  *   POST   /mcp-servers/generate                draft a spec with the orchestrator model (from an API / a description)
  *   GET    /mcp-servers/{id}                    meta, draft (+ problems), production spec, secrets set, tests
- *   PATCH  /mcp-servers/{id}                    visibility, disabled (kill switch), onTestFailure, rateLimits, settings (non-secret values)
+ *   PATCH  /mcp-servers/{id}                    visibility, disabled (kill switch), requireKey, publicWrites, onTestFailure, rateLimits, settings (non-secret values)
+ *   GET    /mcp-servers/{id}/keys               the public endpoint's access keys (never the keys themselves)
+ *   POST   /mcp-servers/{id}/keys               { name }: a new access key, shown once (the first one turns requireKey on)
+ *   DELETE /mcp-servers/{id}/keys/{keyId}       revoke an access key
  *   DELETE /mcp-servers/{id}                    the server, its bound connector and files
  *   PUT    /mcp-servers/{id}/draft              { spec }: save the draft (problems listed, not refused)
  *   DELETE /mcp-servers/{id}/draft              back to the production spec
@@ -169,9 +172,27 @@ export function mcpServerRoutes(deps: McpServerRouteDeps): OpenAPIHono {
     async (c) => { try { const s = await svc().get(c.req.valid("param").id); return c.json({ ok: true, data: withUrl(c, s) }, 200); } catch (err) { return fail(c, err) as never; } });
 
   app.openapi(createRoute({ method: "patch", path: "/{id}", tags, summary: "Change a server's settings",
-    description: "visibility (\"private\": this instance only; \"public\": anyone with the URL, with the instance's credentials), disabled (kill switch), onTestFailure (\"warn\" | \"block\"), rateLimits { perIpPerMinute, globalPerMinute }, settings (values of the settingsSchema, e.g. { store_id }: validated; null clears a key; no new version needed).",
-    request: { params: idParam, ...anyBody("{ visibility?, disabled?, onTestFailure?, rateLimits?, settings? }") }, responses: responses("Saved") }),
+    description: "visibility (\"private\": this instance only; \"public\": anyone with the URL, with the instance's credentials), disabled (kill switch), "
+      + "requireKey (the public endpoint answers only calls with an access key; on by itself with the first key), publicWrites (\"approval\": keyed clients may use the write tools, each call waits for a person's approval; \"off\"; needs requireKey), "
+      + "onTestFailure (\"warn\" | \"block\"), rateLimits { perIpPerMinute, globalPerMinute }, settings (values of the settingsSchema, e.g. { store_id }: validated; null clears a key; no new version needed).",
+    request: { params: idParam, ...anyBody("{ visibility?, disabled?, requireKey?, publicWrites?, onTestFailure?, rateLimits?, settings? }") }, responses: responses("Saved") }),
     async (c) => { try { const s = svc().updateSettings(c.req.valid("param").id, await body(c)); return c.json({ ok: true, data: withUrl(c, s) }, 200); } catch (err) { return fail(c, err) as never; } });
+
+  app.openapi(createRoute({ method: "get", path: "/{id}/keys", tags, summary: "List the access keys",
+    description: "The public endpoint's access keys, one per client: id, name, prefix, created, last used. Never the keys themselves (only a SHA-256 is kept). Also says whether calls need a key (requireKey).",
+    request: { params: idParam }, responses: responses("{ requireKey, publicWrites, keys }") }),
+    async (c) => { try { const s = await svc().get(c.req.valid("param").id); return c.json({ ok: true, data: { requireKey: s.requireKey, publicWrites: s.publicWrites, keys: s.accessKeys } }, 200); } catch (err) { return fail(c, err) as never; } });
+
+  app.openapi(createRoute({ method: "post", path: "/{id}/keys", tags, summary: "Create an access key",
+    description: "{ name }: a new access key for one client of the public endpoint (e.g. \"Claude Desktop\"). The key is in the response ONCE: give it to the person; it cannot be read again. "
+      + "The first key turns requireKey on: from then on the public endpoint answers only calls with a key (Authorization: Bearer <key>, X-API-Key, or ?key= on the URL).",
+    request: { params: idParam, ...anyBody("{ name }") }, responses: responses("{ key, accessKey, requireKey }") }),
+    async (c) => { try { const b = await body(c); return c.json({ ok: true, data: svc().createAccessKey(c.req.valid("param").id, b.name, deps.actor(c)) }, 200); } catch (err) { return fail(c, err) as never; } });
+
+  app.openapi(createRoute({ method: "delete", path: "/{id}/keys/{keyId}", tags, summary: "Revoke an access key",
+    description: "Calls with this key are refused from now on; the other keys keep working. Revoking the last key leaves the endpoint closed while requireKey is on.",
+    request: { params: z.object({ id: z.string(), keyId: z.string() }) }, responses: responses("Revoked") }),
+    async (c) => { try { const p = c.req.valid("param"); return c.json({ ok: true, data: svc().revokeAccessKey(p.id, p.keyId) }, 200); } catch (err) { return fail(c, err) as never; } });
 
   app.openapi(createRoute({ method: "delete", path: "/{id}", tags, summary: "Delete a hosted MCP server", description: "Removes the server, its versions, logs and the connector bound to it.", request: { params: idParam }, responses: responses("Deleted") }),
     async (c) => { try { const removed = await svc().remove(c.req.valid("param").id); return removed ? c.json({ ok: true, data: { removed } }, 200) : c.json({ ok: false, error: "No such server", code: "NOT_FOUND" }, 404); } catch (err) { return fail(c, err) as never; } });

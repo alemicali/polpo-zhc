@@ -325,7 +325,7 @@ export type {
   AgentVersionDiff,
   AgentDeployEntry,
   AgentDeployOutcome,
-  McpSecretRef, McpServerAuth, McpServerOAuthAccountAuth, McpServerAccountStatus, McpServerTool, McpServerSpec, McpServerSummary, McpHostedServer, McpServerTemplateInfo, McpServerTemplateSecret, McpServerTemplateStatus, McpServerSettingField, McpServerInstallRequest, McpServerInstallResult, McpServerTestCase,
+  McpSecretRef, McpServerAuth, McpServerOAuthAccountAuth, McpServerAccountStatus, McpServerTool, McpServerSpec, McpServerSummary, McpServerAccessKey, McpHostedServer, McpServerTemplateInfo, McpServerTemplateSecret, McpServerTemplateStatus, McpServerSettingField, McpServerInstallRequest, McpServerInstallResult, McpServerTestCase,
   McpServerVersionInfo, McpServerDeploy, McpServerDeployBlocked, McpServerDiff, McpToolTestResult, McpServerCallLog, McpPendingCall, McpServerGenerateRequest, McpServerGenerateResult,
   AgentPublishResult,
   AgentTestCheckId, AgentTestStatus, AgentTestFixAction, AgentTestItem, AgentTestCheckResult, AgentTestRun, AgentTestRunRequest,

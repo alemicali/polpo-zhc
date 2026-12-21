@@ -6,7 +6,7 @@
  * template with a mocked API, and the REST routes. Never calls a real API.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -386,6 +386,69 @@ describe("public endpoint", () => {
     expect((await post("d")).status).toBe(503);
     void clientFor;
   });
+
+  const ping = (url: string, headers: Record<string, string> = {}) => handlePublicMcpRequest(new Request(url, {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+  }), { serverId: "shop", ip: "5.5.5.5", limiter: new RateLimiter(), deps: { polpoDir: dir } });
+
+  it("access keys: the first key locks the URL; Bearer, X-API-Key and ?key= open it; a revoked key is refused; only a hash is kept", async () => {
+    service.updateSettings("shop", { visibility: "public" });
+    const url = "https://polpo.test/mcp/servers/shop";
+    expect((await ping(url)).status).toBe(200);
+    const { key, accessKey, requireKey } = service.createAccessKey("shop", "Claude Desktop", "person:test");
+    expect(requireKey).toBe(true);
+    expect(key).toMatch(/^pmk_[A-Za-z0-9_-]{32}$/);
+    expect(accessKey).toMatchObject({ name: "Claude Desktop", prefix: key.slice(0, 10) });
+    expect(JSON.stringify(accessKey)).not.toContain("hash");
+    const denied = await ping(url);
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get("www-authenticate")).toContain("Bearer");
+    expect((await ping(url, { authorization: "Bearer pmk_wrong" })).status).toBe(401);
+    expect((await ping(url, { authorization: `Bearer ${key}` })).status).toBe(200);
+    expect((await ping(url, { "x-api-key": key })).status).toBe(200);
+    expect((await ping(`${url}?key=${encodeURIComponent(key)}`)).status).toBe(200);
+    const raw = readFileSync(join(dir, "mcp-servers", "shop", "server.json"), "utf8");
+    expect(raw).not.toContain(key);
+    const shown = await service.get("shop");
+    expect(shown.accessKeys?.[0]?.lastUsedAt).toBeTruthy();
+    expect(JSON.stringify(shown)).not.toContain('"hash"');
+    expect(JSON.stringify(service.list())).not.toContain('"hash"');
+    const second = service.createAccessKey("shop", "ChatGPT", "person:test");
+    service.revokeAccessKey("shop", accessKey.id);
+    expect((await ping(url, { authorization: `Bearer ${key}` })).status).toBe(401);
+    expect((await ping(url, { authorization: `Bearer ${second.key}` })).status).toBe(200);
+    service.updateSettings("shop", { requireKey: false });
+    expect((await ping(url)).status).toBe(200);
+    expect(() => service.createAccessKey("shop", "  ", "x")).toThrow(/Name the key/);
+  });
+
+  it("public writes: only with keys; a keyed client sees the write tools and each call waits for approval, never runs", async () => {
+    service.updateSettings("shop", { visibility: "public" });
+    expect(() => service.updateSettings("shop", { publicWrites: "approval" })).toThrow(/access keys/);
+    const { key } = service.createAccessKey("shop", "Negozio", "person:test");
+    service.updateSettings("shop", { publicWrites: "approval" });
+    expect((await service.get("shop")).publicWrites).toBe("approval");
+    fetch.mockClear();
+    const client = new Client({ name: "test", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL("https://polpo.test/mcp/servers/shop"), {
+      requestInit: { headers: { authorization: `Bearer ${key}` } },
+      fetch: (async (url: string | URL, init?: RequestInit) => handlePublicMcpRequest(new Request(url, init), { serverId: "shop", ip: "6.6.6.6", limiter: new RateLimiter(), deps: { polpoDir: dir, vault, fetch, resolve } })) as typeof globalThis.fetch,
+    }));
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name).sort()).toEqual(["delete_item", "get_item"]);
+    const r = await client.callTool({ name: "delete_item", arguments: { id: "1" } });
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent).toMatchObject({ status: "pending_approval" });
+    expect(fetch).not.toHaveBeenCalled();
+    const pending = service.pending("shop").filter((p) => p.status === "pending");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ tool: "delete_item", requestedBy: expect.stringContaining('"Negozio"') });
+    await client.close();
+    // keys off: writes go off with them
+    service.updateSettings("shop", { requireKey: false });
+    expect((await service.get("shop")).publicWrites).toBe("off");
+  });
 });
 
 describe("generation (mocked model)", () => {
@@ -535,6 +598,19 @@ describe("REST routes", () => {
     expect((await call("GET", "/templates")).body.data.templates[0]).toMatchObject({ id: "printful", toolCount: 13 });
     const created = await call("POST", "/", { template: "printful" });
     expect(created.body.data).toMatchObject({ id: "printful", problems: [] });
+    // access keys over REST: the key once in the POST, never in GET; DELETE revokes
+    const made = await call("POST", "/printful/keys", { name: "Claude Desktop" });
+    expect(made.status).toBe(200);
+    expect(made.body.data.key).toMatch(/^pmk_/);
+    const listed = await call("GET", "/printful/keys");
+    expect(listed.body.data).toMatchObject({ requireKey: true, publicWrites: "off", keys: [{ name: "Claude Desktop" }] });
+    expect(JSON.stringify(listed.body)).not.toContain(made.body.data.key);
+    expect(JSON.stringify((await call("GET", "/printful")).body)).not.toContain('"hash"');
+    expect((await call("POST", "/printful/keys", {})).status).toBe(400);
+    expect((await call("PATCH", "/printful", { publicWrites: "approval" })).body.data.publicWrites).toBe("approval");
+    expect((await call("DELETE", `/printful/keys/${made.body.data.accessKey.id}`)).status).toBe(200);
+    expect((await call("DELETE", "/printful/keys/nope")).status).toBe(404);
+    expect((await call("PATCH", "/printful", { requireKey: false })).body.data.publicWrites).toBeUndefined();
     expect(created.body.data.setup).toMatch(/polpo-infra/);
     const got = await call("GET", "/printful");
     expect(got.body.data.secrets).toEqual({ token: true });
@@ -605,6 +681,12 @@ describe("MCP tools (polpo_mcp_server_*) and Polpo's chat tools", () => {
     expect(withDiff.structuredContent.diff.changes).toEqual([{ field: "description", kind: "changed" }]);
     expect((await call("polpo_mcp_server_deploy", { id: "printful", rollback: true })).structuredContent).toMatchObject({ to: "1.0.0", action: "rollback" });
     expect((await call("polpo_mcp_server_logs", { id: "printful" })).structuredContent.logs.length).toBeGreaterThan(0);
+    // access keys: listed (never the key), revoked only with confirm; public writes need confirm and keys
+    const keysEmpty = await call("polpo_mcp_server_keys", { id: "printful" });
+    expect(keysEmpty.structuredContent).toMatchObject({ require_key: false, public_writes: "off", keys: [] });
+    expect(keysEmpty.content[0].text).toMatch(/New key \(shown once, in the dashboard\)/);
+    expect((await call("polpo_mcp_server_update", { id: "printful", public_writes: "approval" })).isError).toBe(true);
+    expect((await call("polpo_mcp_server_keys", { id: "printful", action: "revoke", key_id: "nope" })).isError).toBe(true);
     expect((await call("polpo_mcp_server_delete", { id: "printful" })).isError).toBe(true);
     expect((await call("polpo_mcp_server_delete", { id: "printful", confirm: true })).structuredContent).toEqual({ removed: true });
     expect(manager.store.get("printful")).toBeUndefined();

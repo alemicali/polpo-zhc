@@ -33,6 +33,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-21-hosted-server-keys",
+    date: "2026-12-21",
+    kind: "new",
+    title: "Chiavi d'accesso per i connettori pubblici",
+    summary: "Un server ospitato pubblico può chiedere una chiave per ogni client, e chi ha una chiave può anche scrivere, con la tua approvazione.",
+    body: [
+      "Un **server ospitato pubblico** (Connettori → Server ospitati → Impostazioni) ora ha le **chiavi d'accesso**:",
+      "",
+      "- **Una chiave per client** (Claude Desktop, ChatGPT…), con il nome che scegli. La vedi una sola volta, quando la crei; Polpo ne tiene solo un'impronta.",
+      "- **Dalla prima chiave l'indirizzo pubblico si chiude**: senza una chiave valida risponde 401. Il client la manda come `Authorization: Bearer`, oppure in fondo all'indirizzo con `?key=` se accetta solo un URL.",
+      "- **Revoca** una chiave e quel client si ferma subito, gli altri no. Per ogni chiave vedi quando è stata usata l'ultima volta.",
+      "- **Scrittura pubblica con approvazione**: chi ha una chiave vede anche gli strumenti di scrittura (per esempio creare o modificare annunci Etsy). Ogni scrittura aspetta il tuo sì in Approvazioni prima di partire.",
+      "- Anche da API, MCP (`polpo_mcp_server_keys`, `polpo_mcp_server_update`), chat con Polpo e SDK.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
+  },
+  {
     id: "2026-12-21-etsy-ebay-connectors",
     date: "2026-12-21",
     kind: "new",
