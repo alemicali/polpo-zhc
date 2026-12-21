@@ -454,7 +454,31 @@ export const PromptInput = ({
             return (formData.get("message") as string) || "";
           })();
 
-      // Keep the draft until acknowledgement. Failed conversion/send must remain retryable.
+      // The text leaves the box at once, like any chat; it comes back if the send fails, so a
+      // failed conversion or send stays retryable. Attachments stay until acknowledgement.
+      const textareaOf = () => form.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+      const setText = (value: string) => {
+        if (usingProvider) {
+          if (value) controller.textInput.setInput(value);
+          else controller.textInput.clear();
+          return;
+        }
+        const textarea = textareaOf();
+        if (!textarea) return;
+        textarea.value = value;
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      if (text) setText("");
+      const restore = () => {
+        if (!text) return;
+        const latest = latestSubmissionRef.current;
+        if (latest.submissionKey !== submissionKey || !form.isConnected) return;
+        // the person already typed something new: leave it
+        const current = usingProvider ? latest.controller?.textInput.value : textareaOf()?.value;
+        if (current) return;
+        setText(text);
+      };
+
       let acknowledged = false;
       const acknowledge = () => {
         if (acknowledged) return;
@@ -500,14 +524,16 @@ export const PromptInput = ({
             await result;
             acknowledge();
           } catch {
-            // Don't clear on error - user may want to retry
+            // the send failed: the text comes back so the person can retry
+            restore();
           }
         } else {
           // Sync function completed without throwing, clear inputs
           acknowledge();
         }
       } catch {
-        // Don't clear on error - user may want to retry
+        // an attachment could not be read or the send threw: the text comes back
+        restore();
       } finally {
         if (submittingRef.current === submission) submittingRef.current = null;
       }

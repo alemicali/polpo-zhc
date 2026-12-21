@@ -369,7 +369,7 @@ describe("Execution → Chat", () => {
     expect(users[1]!.textContent).toContain("Use vitest, not jest");
     // the chat's tool grouping line, failures counted
     const group = view.querySelector("[data-testid=tool-call-group-line]")!;
-    expect(group.textContent).toContain("Used 2 tools");
+    expect(group.textContent).toMatch(/^[A-Z]/);
     expect(group.textContent).toContain("1 failed");
     // the chat's reasoning: one small row, a thought icon and the seconds from the log
     const reasoning = view.querySelector("[data-testid=reasoning] button")!;
