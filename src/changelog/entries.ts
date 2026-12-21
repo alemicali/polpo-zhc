@@ -33,6 +33,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-21-approvals-plain-words",
+    date: "2026-12-21",
+    kind: "improved",
+    title: "Approvazioni più chiare",
+    summary: "Vedi chi chiede (Atlas, non il nome tecnico), cosa vuole fare in parole semplici e il messaggio che manderebbe.",
+    body: [
+      "Le richieste di approvazione degli agenti sono state ridisegnate.",
+      "",
+      "- **Chi chiede**: foto, nome e ruolo dell'agente come lo conosci (es. «Atlas · Assistente personale»), con il pallino «Needs your OK».",
+      "- **Cosa vuole fare** in una frase: «Atlas wants to message the agent WhatsApp» invece di «casa wants to use message_agent».",
+      "- Il **messaggio** che manderebbe è in evidenza; gli altri dati sono etichette brevi (i file col loro nome).",
+      "- **Perché te lo chiede**, in parole semplici. I dettagli tecnici sono in fondo, chiusi.",
+      "- Anche le notifiche usano il nome vero dell'agente, e una nuova notifica della stessa richiesta ora si fa vedere invece di sostituire la vecchia in silenzio.",
+    ].join("\n"),
+    cta: { label: "Apri le approvazioni", to: "/approvals" },
+  },
+  {
     id: "2026-12-21-browser-notifications",
     date: "2026-12-21",
     kind: "new",

@@ -7,7 +7,10 @@ import { connectorSignIn } from "../src/lib/connector-connect";
 
 const approveRequest = vi.fn(async () => ({}));
 const rejectRequest = vi.fn(async () => ({}));
-vi.mock("@polpo-ai/react", () => ({ usePolpo: () => ({ client: { approveRequest, rejectRequest } }) }));
+vi.mock("@polpo-ai/react", () => ({
+  usePolpo: () => ({ client: { approveRequest, rejectRequest } }),
+  useAgents: () => ({ agents: [{ name: "ada", identity: { displayName: "Ada", title: "Sales" } }] }),
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 afterEach(() => cleanup());
@@ -24,7 +27,10 @@ describe("an action asked in a chat (web)", () => {
     const { ChatApprovalCard } = await import("../src/components/approvals/action-approval");
     render(<MemoryRouter><ChatApprovalCard request={request} /></MemoryRouter>);
     const card = screen.getByTestId("chat-approval-card");
-    expect(card.textContent).toContain("ada wants to use gmail_send");
+    // the agent as people know it, the action in plain words; the technical names only in the details
+    expect(card.textContent).toContain("Ada · Sales");
+    expect(card.textContent).toContain("Ada wants to send a gmail message to a@b.it");
+    expect(card.textContent).not.toContain("ada wants to use gmail_send");
     expect(card.textContent).toContain("a@b.it");
     expect(card.textContent).toContain("Why it asks: Agent rule ask-send: ask");
     fireEvent.click(screen.getByRole("button", { name: /Always/ }));

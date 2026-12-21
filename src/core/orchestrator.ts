@@ -2454,15 +2454,22 @@ export class Orchestrator extends TypedEmitter {
     let taskId = id(d.taskId) ?? id((d.task as Record<string, unknown> | undefined)?.id) ?? (d.entityType === "task" ? id(d.entityId) : undefined);
     let missionId = id(d.missionId) ?? (d.entityType === "mission" ? id(d.entityId) : undefined);
     // approval events that carry only the request: its task / mission
-    if (!taskId && !missionId && id(d.requestId)) {
+    let requestAgent: string | undefined;
+    if (id(d.requestId)) {
       const request = await this.getApprovalRequest(id(d.requestId)!).catch(() => undefined);
-      taskId = request?.taskId;
-      missionId = request?.missionId;
+      requestAgent = request?.origin?.agent;
+      if (!taskId && !missionId) {
+        taskId = request?.taskId;
+        missionId = request?.missionId;
+      }
     }
     const task = taskId ? await this.registry.getTask(taskId) : undefined;
     missionId ??= task?.missionId;
     const mission = missionId ? await this.registry.getMission?.(missionId) : undefined;
-    const names = { taskTitle: task?.title, agentName: task?.assignTo, missionName: mission?.name ?? task?.group };
+    // the agent as people know it (identity.displayName), not its technical name
+    const agentId = task?.assignTo ?? id(d.agent) ?? id(d.agentName) ?? requestAgent;
+    const agent = agentId ? (await this.getAgents().catch(() => [])).find((a) => a.name === agentId) : undefined;
+    const names = { taskTitle: task?.title, agentName: agent?.identity?.displayName ?? agentId, missionName: mission?.name ?? task?.group };
     return names.taskTitle || names.agentName || names.missionName ? names : undefined;
   }
 

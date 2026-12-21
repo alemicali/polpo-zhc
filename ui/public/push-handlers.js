@@ -13,8 +13,10 @@ self.addEventListener("push", (event) => {
     body,
     icon: "/icons/icon-192.png",
     badge: "/icons/icon-192-maskable.png",
-    tag: typeof payload.tag === "string" ? payload.tag : undefined,
-    renotify: severity === "critical",
+    tag: typeof payload.tag === "string" && payload.tag ? payload.tag : undefined,
+    // A notification that replaces one with the same tag alerts again (otherwise Chrome swaps it in silently).
+    renotify: typeof payload.tag === "string" && payload.tag !== "",
+    requireInteraction: severity !== "info",
     data: {
       ...(payload.data && typeof payload.data === "object" ? payload.data : {}),
       url,

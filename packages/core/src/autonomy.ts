@@ -538,3 +538,68 @@ export function harnessBuiltinEffect(tool: string): ToolEffect {
   if (BUILTIN_WRITE.test(name)) return { effect: "write_local", reversible: "yes" };
   return { effect: "execute", reversible: "window" };
 }
+
+// ── Plain words for a tool call (approval cards, notifications) ────────
+
+const words = (s: string): string => s.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+const argStr = (args: Record<string, unknown> | undefined, ...keys: string[]): string | undefined => {
+  for (const k of keys) {
+    const v = args?.[k];
+    if (typeof v === "string" && v.trim()) return v.trim().length > 60 ? `${v.trim().slice(0, 57)}…` : v.trim();
+    if (typeof v === "number") return String(v);
+  }
+  return undefined;
+};
+
+/**
+ * What a tool call does, in plain words after "wants to …" ("message the agent WhatsApp", "send an
+ * email to anna@…", "run a command"). `label` turns an agent name into its display name.
+ */
+export function describeToolCall(tool: string, args?: Record<string, unknown>, label: (agent: string) => string = (a) => a): string {
+  const conn = splitConnectorTool(tool);
+  if (conn) return `use ${words(conn.tool)} on ${words(conn.connector)}`;
+  const to = argStr(args, "to", "recipient", "chat", "chatId", "phone", "email", "name");
+  const agent = argStr(args, "agent", "agentName", "to_agent");
+  switch (tool) {
+    case "message_agent": case "ask_agent": return agent ? `message the agent ${label(agent)}` : "message another agent";
+    case "whatsapp_send": return `send a WhatsApp message${to ? ` to ${to}` : ""}`;
+    case "whatsapp_send_file": return `send a file on WhatsApp${to ? ` to ${to}` : ""}`;
+    case "whatsapp_react": return "react to a WhatsApp message";
+    case "email_send": return `send an email${to ? ` to ${to}` : ""}`;
+    case "email_reply": return "reply to an email";
+    case "telegram_send": return `send a Telegram message${to ? ` to ${to}` : ""}`;
+    case "sms_send": return `send an SMS${to ? ` to ${to}` : ""}`;
+    case "phone_call": return `make a phone call${to ? ` to ${to}` : ""}`;
+    case "send_message": return `send a message${to ? ` to ${to}` : ""}`;
+    case "send_notification": return "send a notification";
+    case "browser_autofill": return "fill in a form with saved details";
+    case "bash": case "exec": return "run a command";
+    case "write": return "write a file";
+    case "edit": case "multi_edit": return "change a file";
+    case "http_fetch": return "call a web address";
+    case "http_download": return "download a file";
+    case "run_with_vault": return "run a command with saved credentials";
+    case "vault_get": return "read a saved credential";
+    case "vault_create_login": return "save a new login";
+    case "task": return "start a task";
+    case "delete": return "delete something";
+  }
+  if (tool.startsWith("browser_")) return `${words(tool.slice(8))} in the browser`;
+  const send = /^(.+)_send$/.exec(tool);
+  if (send) return `send a ${words(send[1])} message${to ? ` to ${to}` : ""}`;
+  return `use ${words(tool)}`;
+}
+
+/** "Atlas wants to message the agent WhatsApp". */
+export function actionTitle(agentLabel: string | undefined, tool: string, args?: Record<string, unknown>, label?: (agent: string) => string): string {
+  return `${agentLabel || "An agent"} wants to ${describeToolCall(tool, args, label)}`;
+}
+
+/** The reason an action was asked, in plain words (the policy's own words otherwise). */
+export function plainAskReason(reason: string | undefined): string | undefined {
+  if (!reason) return undefined;
+  const intent = /^outside the intent "([^"]*)"/.exec(reason);
+  if (intent) return `It goes beyond the plan you approved («${intent[1]}»).`;
+  if (/^rule seed-chat-message-preview|message to a person/i.test(reason)) return "It sends a message to a person.";
+  return reason;
+}

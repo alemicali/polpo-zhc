@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Action approvals read like a person wrote them** (2026-12-21). The card (chat and Approvals page) shows the agent as people know it — avatar, display name and title («Atlas · Assistente personale», not `casa`) with a live «Needs your OK» dot — and the action in plain words («Atlas wants to message the agent WhatsApp», not «casa wants to use message_agent»): `describeToolCall` / `actionTitle` in `@polpo-ai/core/autonomy`, also used for new requests' titles server-side. The message it would send reads as a quote, the other arguments as short chips (file paths by their name, agents by their display name), the reason in plain words (`plainAskReason`: «It goes beyond the plan you approved («…»)»); tool, technical names and raw arguments are folded under Technical details. Older requests are shown the same way.
+- Notifications name agents by their display name (`notificationNames`, also Telegram and other channels); an approval's browser notification reads «🔔 Serve il tuo ok · Atlas» with the action and its summary.
+
+### Fixed
+- Browser notifications that replace one with the same tag (a second test, a request updated) now alert again (`renotify`); before Chrome swapped them in silently, so a repeated test seemed not to arrive. Each test has its own tag; warnings stay on screen until dismissed.
+
 ### Fixed
 - Etsy / eBay install, finishing it (2026-12-21): Finish install of a connector that connects an account now offers **Connect account** right in the dialog (the saved keys can stay empty), instead of only the empty form. A setting can be filled from the connected account (`settingsSchema[].fromAccount: { tool, field }`, a read-only tool of the server): Etsy's `shop_id` comes from `get_me` when the account is connected, so the install finishes by itself; on a reconnect an empty setting is filled too. `src/mcp-servers/service.ts`, `src/mcp-servers/settings.ts`, `src/mcp-servers/validate.ts`, `ui/src/components/connectors/ready-made-connectors.tsx`.
 - Computers: a screenshot (`GET /computers/:id/screenshot`, polled by the live view) only looks (2026-12-20). It reaches a running machine with `whenRunning(..., { passive: true })`, so it neither touches `lastUsedAt` nor re-arms the provider's timeout (Daytona v2 lifecycle re-arm, E2B connect timeout): an open live view no longer keeps a computer awake. Commands, file operations and a person's input still count as use. `src/server/routes/computer-operator.ts`, `src/sandbox/computers.ts`, `src/sandbox/daytona-v2.ts`, `src/sandbox/remote-adapters.ts`.
