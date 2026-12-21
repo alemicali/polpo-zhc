@@ -337,7 +337,7 @@ right. At the same revision, install only saves settings and access.
 
 | Field | |
 |---|---|
-| `spec.settingsSchema[]` | `{ key, label, type: string \| number \| enum \| boolean, help?, required?, default?, options?, pattern?, min?, max? }` |
+| `spec.settingsSchema[]` | `{ key, label, type: string \| number \| enum \| boolean, help?, required?, default?, options?, pattern?, min?, max?, fromAccount? }`. `fromAccount: { tool, field }` (servers with a connected account): when the account is connected and the setting is empty, the read-only `tool` runs and the setting takes `field` of its result (Etsy's `shop_id` from `get_me`). |
 | `spec.headers`, `spec.query` | templates sent with every HTTP tool |
 | `spec.scopes.<name>` | `{ description?, headers?, query? }`, applied to tools with `scopes: ["<name>"]` |
 | `tool.http.response` | `pick`, `fields`, `maxChars`, `filters[] { path, input? \| value?, match? }`, `page { offsetInput?, limitInput?, defaultLimit?, maxLimit? }`, `aggregates.<key> { path, op }` |

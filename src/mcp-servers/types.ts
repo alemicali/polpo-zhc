@@ -225,6 +225,12 @@ export interface McpServerSettingField {
   /** number: bounds. */
   min?: number;
   max?: number;
+  /**
+   * Filled by itself once the account is connected (auth oauth2_authorization_code), when empty:
+   * the named read-only tool runs and the setting takes `field` of its result (e.g. Etsy's shop id
+   * from get_me). A person can still change it.
+   */
+  fromAccount?: { tool: string; field: string };
 }
 
 export type McpServerSettingValues = Record<string, string | number | boolean>;

@@ -285,6 +285,13 @@ export function specProblems(spec: McpServerSpec): string[] {
   if (spec.dependencies && !hasCode) problems.push("dependencies are only for code tools");
   const resourceUris = new Set((spec.resources ?? []).map((r) => r.uri));
   const settingKeys = new Set((spec.settingsSchema ?? []).map((f) => f.key));
+  for (const f of spec.settingsSchema ?? []) {
+    if (!f.fromAccount) continue;
+    const tool = spec.tools.find((t) => t.name === f.fromAccount!.tool);
+    if (spec.auth.type !== "oauth2_authorization_code") problems.push(`settings.${f.key}: fromAccount needs auth oauth2_authorization_code (a connected account)`);
+    else if (!tool) problems.push(`settings.${f.key}: fromAccount names "${f.fromAccount.tool}", which is not a tool of the server`);
+    else if (!tool.annotations?.readOnlyHint || tool.requiresApproval) problems.push(`settings.${f.key}: fromAccount's tool ${tool.name} must be read-only`);
+  }
   // server-level defaults (every tool, or the tools of a scope): settings and secrets must be declared
   const serverLevel = [spec.headers ?? {}, spec.query ?? {}, ...Object.values(spec.scopes ?? {}).flatMap((s) => [s.headers ?? {}, s.query ?? {}])];
   for (const p of placeholdersOf(serverLevel)) {

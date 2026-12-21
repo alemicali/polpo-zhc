@@ -88,7 +88,7 @@ export const ETSY_TEMPLATE: McpServerTemplate = {
     },
     headers: { "x-api-key": "{{secrets.keystring}}:{{secrets.shared_secret}}" },
     settingsSchema: [
-      { key: "shop_id", label: "Shop id", type: "string", pattern: "\\d{1,14}", help: "The shop the tools work on (get_me shows it after you connect the account)." },
+      { key: "shop_id", label: "Shop id", type: "string", pattern: "\\d{1,14}", help: "The shop the tools work on: filled by itself from get_me when you connect the account (change it only for another shop).", fromAccount: { tool: "get_me", field: "shop_id" } },
     ],
     limits: { timeoutMs: 30_000, maxResultChars: 30_000, retries: 2 },
     tools: [

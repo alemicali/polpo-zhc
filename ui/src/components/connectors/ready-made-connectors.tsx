@@ -108,6 +108,8 @@ export function InstallTemplateDialog({ template: t, agents, open, onOpenChange,
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<McpServerInstallResult | null>(null);
   const updating = t.status === "update_available" || t.status === "installed";
+  // an install that stopped before publishing: the keys may be saved already, only the account is missing
+  const resuming = t.status === "draft" ? t.installs.find((x) => x.status === "draft")?.serverId : undefined;
   const outcome = useMemo(() => (result ? installOutcome(result) : null), [result]);
   // the secret a connected account fills (never typed), and whether the install only waits for it
   const accountSecrets = t.secrets.filter((s) => s.account).map((s) => s.name);
@@ -172,15 +174,19 @@ export function InstallTemplateDialog({ template: t, agents, open, onOpenChange,
               <div key={s.name} className="space-y-1.5">
                 <SecretInput name={s.name} label={s.label} disabled={busy} value={secrets[s.name] ?? ""} onChange={(v) => setSecrets((x) => ({ ...x, [s.name]: v }))} />
                 <SecretHelp info={s} />
-                <p className="text-micro text-muted-foreground">Vault entry {s.vault.owner} / {s.vault.service}, field {s.vault.key}{updating ? " — leave it empty to keep the saved one" : ""}.</p>
+                <p className="text-micro text-muted-foreground">Vault entry {s.vault.owner} / {s.vault.service}, field {s.vault.key}{updating || resuming ? " — leave it empty to keep the saved one" : ""}.</p>
               </div>
             ))}
             {t.connectsAccount && (
               <div className="space-y-1.5" data-testid="install-account-note">
                 <p className="text-xs text-muted-foreground">
-                  Then you connect the {t.name} account: after Install, {product} asks you to sign in on {t.name}, and finishes the install by itself.
+                  {resuming && !result
+                    ? `With the app's keys saved, connect the ${t.name} account here: ${product} finishes the install by itself (settings it can read from the account are filled in).`
+                    : `Then you connect the ${t.name} account: after Install, ${product} asks you to sign in on ${t.name}, and finishes the install by itself.`}
                 </p>
-                {t.callbackUrl && <CallbackUrl url={t.callbackUrl} provider={t.name} />}
+                {resuming && !result
+                  ? <HostedAccount serverId={resuming} provider={t.name} onConnected={() => onOpenServer(resuming)} />
+                  : t.callbackUrl && <CallbackUrl url={t.callbackUrl} provider={t.name} />}
               </div>
             )}
           </section>
