@@ -24,8 +24,11 @@ export function useAgentFace(name: string | undefined) {
 export function useActionHeadline(request: ApprovalRequest): string {
   const face = useAgentFace(request.origin?.agent);
   const p = request.preview;
-  if (!p?.tool) return p?.title ?? request.gateName;
+  // a title that starts with the agent's technical name («casa proposes: …») gets its display name
+  const agent = request.origin?.agent;
+  const named = (t: string) => (agent && face.name && t.startsWith(`${agent} `) ? `${face.name}${t.slice(agent.length)}` : t);
+  if (!p?.tool) return named(p?.title ?? request.gateName);
   const generated = !p.title || / wants to use \S+$/.test(p.title) || (!!request.origin?.agent && p.title.startsWith(`${request.origin.agent} wants to`));
-  return generated ? actionTitle(face.name, p.tool, p.args as Record<string, unknown> | undefined, face.label) : p.title!;
+  return generated ? actionTitle(face.name, p.tool, p.args as Record<string, unknown> | undefined, face.label) : named(p.title!);
 }
 

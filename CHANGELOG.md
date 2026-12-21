@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Action approvals read like a person wrote them** (2026-12-21). The card (chat and Approvals page) shows the agent as people know it — avatar, display name and title («Atlas · Assistente personale», not `casa`) with a live «Needs your OK» dot — and the action in plain words («Atlas wants to message the agent WhatsApp», not «casa wants to use message_agent»): `describeToolCall` / `actionTitle` in `@polpo-ai/core/autonomy`, also used for new requests' titles server-side. The message it would send reads as a quote, the other arguments as short chips (file paths by their name, agents by their display name), the reason in plain words (`plainAskReason`: «It goes beyond the plan you approved («…»)»); tool, technical names and raw arguments are folded under Technical details. Older requests are shown the same way.
+- Proposed plans (intents) name the agent by its display name too («Atlas proposes: …», server-side for new ones, in the card for older ones), and so does «In the chat with …».
 - Notifications name agents by their display name (`notificationNames`, also Telegram and other channels); an approval's browser notification reads «🔔 Serve il tuo ok · Atlas» with the action and its summary.
 
 ### Fixed
