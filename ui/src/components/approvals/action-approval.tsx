@@ -4,7 +4,7 @@
  * answers — once, always for this tool, with changes, no. Used in the chat that asked (the card
  * sits under the reply) and on the Approvals page.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { usePolpo } from "@polpo-ai/react";
 import type { ApprovalRequest } from "@polpo-ai/react";
@@ -37,42 +37,118 @@ export function ActionOrigin({ request, className }: { request: ApprovalRequest;
   );
 }
 
-const TEXT_KEYS = /^(message|text|body|content|caption|prompt|note|reply|description|instructions?)$/i;
+const TEXT_KEYS = /(^|\b)(message|messaggio|text|testo|body|corpo|content|contenuto|caption|didascalia|prompt|note|nota|reply|risposta|description|descrizione|instructions?|istruzioni|email|mail)$/i;
 const AGENT_KEYS = /^(agent|agentName|to_agent)$/i;
-const label = (k: string) => k.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
+const MUST_SHOW = /^must show:\s*/i;
+const label = (k: string) => k.replace(MUST_SHOW, "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
 const isPath = (v: string) => /^\/?[\w.-]+(\/[\w .()'’-]+)+\.\w{2,5}$/.test(v.trim());
+const isUrl = (v: string) => /^https?:\/\/\S+$/i.test(v.trim());
 const baseName = (v: string) => v.trim().split("/").pop() ?? v;
+
+type Field = { label: string; value: string };
+
+/** The free text the person reads before saying yes (a message, a body): the longest one. */
+function quoteOf(fields: Field[]): Field | undefined {
+  return fields
+    .filter((f) => (TEXT_KEYS.test(f.label.replace(MUST_SHOW, "").trim()) || f.value.length > 160) && f.value.trim().length > 0)
+    .sort((a, b) => b.value.length - a.value.length)[0];
+}
+
+/** A value as people read it: links clickable, files by their name. */
+function FieldValue({ value }: { value: string }) {
+  if (isUrl(value)) {
+    return (
+      <a href={value.trim()} target="_blank" rel="noreferrer noopener" className="break-all text-foreground underline decoration-border underline-offset-2 hover:decoration-foreground">
+        {value.trim().replace(/^https?:\/\/(www\.)?/i, "")}
+      </a>
+    );
+  }
+  if (isPath(value)) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1" title={value}>
+        <Paperclip className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="break-all">{baseName(value)}</span>
+      </span>
+    );
+  }
+  return <span className="whitespace-pre-wrap break-words">{value}</span>;
+}
+
+/** Label → value rows, every field in full. */
+function FieldList({ fields, agentLabel, testId }: { fields: Field[]; agentLabel: (v: string) => string; testId?: string }) {
+  if (fields.length === 0) return null;
+  return (
+    <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-[minmax(6rem,max-content)_minmax(0,1fr)]" data-testid={testId}>
+      {fields.map((f) => (
+        <div key={f.label} className="contents">
+          <dt className="text-muted-foreground">{label(f.label)}</dt>
+          <dd className="mb-1 min-w-0 font-medium text-foreground sm:mb-0">
+            <FieldValue value={AGENT_KEYS.test(f.label) ? agentLabel(f.value) : f.value} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** "browser_*" → "Browser", "read, communicate" → "Read, communicate": an intent's limits in words. */
+function scopeValue(f: Field): string {
+  if (/^tools$/i.test(f.label)) {
+    return f.value.split(/,\s*/).map((t) => t.replace(/_\*$/, "").replace(/^mcp__([^_]+)__.*$/, "$1").replace(/[_-]+/g, " ")).map((t) => t.charAt(0).toUpperCase() + t.slice(1)).join(", ");
+  }
+  if (/^kinds of action$/i.test(f.label)) return f.value.charAt(0).toUpperCase() + f.value.slice(1);
+  if (/^irreversible actions$/i.test(f.label)) return f.value === "0" ? "None" : `At most ${f.value}`;
+  if (/^until$/i.test(f.label)) {
+    const d = new Date(f.value);
+    return Number.isNaN(d.getTime()) ? f.value : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  }
+  return f.value;
+}
+
+function Heading({ children }: { children: ReactNode }) {
+  return <p className="mb-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">{children}</p>;
+}
 
 /** What the agent wants to do: the words it would send, the details that matter, why it asks; the raw call folded. */
 export function ActionPreview({ request }: { request: ApprovalRequest }) {
   const face = useAgentFace(request.origin?.agent);
-  const fields = request.preview?.fields ?? [];
-  // the longest free text (a message, a body) reads as a quote; the other fields as short facts
-  const quote = fields.filter((f) => TEXT_KEYS.test(f.label) && f.value.length > 0).sort((a, b) => b.value.length - a.value.length)[0];
-  const facts = fields.filter((f) => f !== quote).slice(0, 6);
+  const fields: Field[] = request.preview?.fields ?? [];
+  const intent = request.kind === "intent";
   const why = plainAskReason(request.decision?.reason);
+  // a plan: what it will show (the message, the price…), its limits, how it proves it is done
+  const shown = intent ? fields.filter((f) => MUST_SHOW.test(f.label)) : fields;
+  const proof = intent ? fields.find((f) => /^proof$/i.test(f.label)) : undefined;
+  const limits = intent ? fields.filter((f) => !MUST_SHOW.test(f.label) && f !== proof) : [];
+  // the longest free text (a message, a body) reads as a quote; the other fields as label → value
+  const quote = quoteOf(shown);
+  const details = shown.filter((f) => f !== quote);
   return (
     <div className="space-y-3">
       {request.preview?.summary && <p className="text-sm leading-relaxed text-foreground/90">{request.preview.summary}</p>}
       {quote && (
-        <blockquote className="relative rounded-card border border-border/40 bg-muted/30 px-4 py-3 text-sm leading-relaxed text-foreground before:absolute before:inset-y-3 before:left-0 before:w-1 before:rounded-pill before:bg-primary/60" data-testid="action-quote">
-          <p className="line-clamp-6 whitespace-pre-wrap break-words">{quote.value}</p>
-        </blockquote>
+        <figure className="space-y-1" data-testid="action-quote">
+          <figcaption className="text-micro font-medium uppercase tracking-wide text-muted-foreground">{label(quote.label)}</figcaption>
+          <blockquote className="relative rounded-card border border-border/40 bg-muted/30 px-4 py-3 text-sm leading-relaxed text-foreground before:absolute before:inset-y-3 before:left-0 before:w-1 before:rounded-pill before:bg-primary/60">
+            <p className="whitespace-pre-wrap break-words">{quote.value}</p>
+          </blockquote>
+        </figure>
       )}
-      {facts.length > 0 && (
-        <div className="flex flex-wrap gap-1.5" data-testid="action-facts">
-          {facts.map((f) => {
-            const value = AGENT_KEYS.test(f.label) ? face.label(f.value) : isPath(f.value) ? baseName(f.value) : f.value;
-            const Icon = isPath(f.value) ? Paperclip : null;
-            return (
-              <span key={f.label} className="inline-flex max-w-full items-center gap-1 rounded-pill border border-border/50 bg-background/60 px-2.5 py-0.5 text-xs" title={f.value}>
-                {Icon && <Icon className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />}
-                <span className="text-muted-foreground">{label(f.label)}</span>
-                <span className="truncate font-medium text-foreground">{value.length > 80 ? `${value.slice(0, 77)}…` : value}</span>
-              </span>
-            );
-          })}
+      {details.length > 0 && (
+        <div className="rounded-card border border-border/40 bg-background/40 px-3 py-2.5" data-testid="action-facts">
+          <FieldList fields={details} agentLabel={face.label} />
         </div>
+      )}
+      {limits.length > 0 && (
+        <div data-testid="intent-limits">
+          <Heading>Within these limits</Heading>
+          <FieldList fields={limits.map((f) => ({ label: f.label, value: scopeValue(f) }))} agentLabel={face.label} />
+        </div>
+      )}
+      {proof && (
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground" data-testid="intent-proof">
+          <ListChecks className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" aria-hidden />
+          <span><span className="font-medium text-foreground/80">How it proves it’s done:</span> {proof.value}</span>
+        </p>
       )}
       {why && (
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
@@ -80,14 +156,14 @@ export function ActionPreview({ request }: { request: ApprovalRequest }) {
           <span><span className="font-medium text-foreground/80">Why it asks:</span> {why}</span>
         </p>
       )}
-      {request.preview?.tool && (
+      {(request.preview?.tool || fields.length > 0) && (
         <Collapsible>
           <CollapsibleTrigger className="group flex items-center gap-1 text-micro text-muted-foreground hover:text-foreground">
             Technical details <ChevronDown className="h-3 w-3 transition-transform group-data-[state=open]:rotate-180" />
           </CollapsibleTrigger>
           <CollapsibleContent className="mt-2">
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-card border border-border/40 bg-muted/20 px-3 py-2 text-xs">
-              <dt className="text-muted-foreground">Tool</dt><dd className="font-mono text-micro">{request.preview.tool}</dd>
+              {request.preview?.tool && (<><dt className="text-muted-foreground">Tool</dt><dd className="font-mono text-micro">{request.preview.tool}</dd></>)}
               {request.origin?.agent && (<><dt className="text-muted-foreground">Agent</dt><dd className="font-mono text-micro">{request.origin.agent}</dd></>)}
               {fields.map((f) => (
                 <div key={f.label} className="contents">

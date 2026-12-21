@@ -72,13 +72,13 @@ const KIND_ICON: Record<ToolKind, LucideIcon> = {
 };
 
 /** The muted icon at the start of a tool line (an edit gets a pen). */
-export function ToolKindIcon({ name }: { name: string }) {
+export function ToolKindIcon({ name, className }: { name: string; className?: string }) {
   const kind = toolKind(name);
   const Icon = kind === "file" && /write|edit|change|patch/i.test(name) ? FilePen : KIND_ICON[kind];
-  return <Icon className="h-3 w-3 shrink-0 opacity-70" aria-hidden data-testid="tool-kind-icon" data-kind={kind} />;
+  return <Icon className={cn("h-3 w-3 shrink-0 opacity-70", className)} aria-hidden data-testid="tool-kind-icon" data-kind={kind} />;
 }
 
-const BADGE = "inline-flex shrink-0 items-center rounded-badge border border-border/60 px-1 text-micro tabular-nums";
+const BADGE = "inline-flex h-4 shrink-0 items-center rounded-badge bg-muted/70 px-1.5 text-micro tabular-nums";
 
 /** Exit code, rows, HTTP status, lines: the one fact worth seeing without opening the call. */
 export function ToolLineBadges({ tool }: { tool: ToolCallInfo }) {
@@ -90,7 +90,7 @@ export function ToolLineBadges({ tool }: { tool: ToolCallInfo }) {
     const ok = exit === 0;
     return (
       <span
-        className={cn(BADGE, ok ? "text-muted-foreground" : "border-destructive/40 text-destructive")}
+        className={cn(BADGE, ok ? "text-muted-foreground" : "bg-destructive/10 text-destructive")}
         data-testid="tool-exit-code"
       >
         {exit === "timeout" ? "timed out" : `exit ${exit}`}
@@ -105,7 +105,7 @@ export function ToolLineBadges({ tool }: { tool: ToolCallInfo }) {
     const status = fetchStatusOf(tool);
     if (!status) return null;
     const bad = /^[45]\d\d$/.test(status);
-    return <span className={cn(BADGE, bad ? "border-destructive/40 text-destructive" : "text-muted-foreground")} data-testid="tool-status">{status}</span>;
+    return <span className={cn(BADGE, bad ? "bg-destructive/10 text-destructive" : "text-muted-foreground")} data-testid="tool-status">{status}</span>;
   }
   if (kind === "file") {
     const info = fileInfoOf(tool);
@@ -244,7 +244,7 @@ export function ToolThumbStrip({ tools, onOpen, max = 6 }: { tools: ToolCallInfo
 
 // ── The card under the line ──
 
-const CARD = "mt-1 min-w-0 max-w-full rounded-control border border-border/60 bg-muted/20 px-2.5 py-1.5";
+const CARD = "mt-1.5 min-w-0 max-w-full rounded-card border border-border/50 bg-muted/20 px-3 py-2";
 
 function PageCard({ title, host, url }: { title?: string; host?: string; url?: string }) {
   const body = (
@@ -366,12 +366,12 @@ export function ToolPreview({ tool, ctx, onOpenImage, expanded = false }: {
     const results = webResultsOf(tool, 3);
     if (results.length === 0) return null;
     return (
-      <ul className={cn(CARD, "space-y-0.5 sm:max-w-xl")} data-testid="tool-preview" data-kind="search">
+      <ul className={cn(CARD, "space-y-1 sm:max-w-xl")} data-testid="tool-preview" data-kind="search">
         {results.map((r) => (
           <li key={r.url} className="min-w-0">
-            <a href={r.url} target="_blank" rel="noreferrer noopener" className="flex min-w-0 items-baseline gap-1.5 text-caption hover:underline">
-              <span className="min-w-0 truncate text-foreground">{r.title}</span>
-              {r.host && <span className="shrink-0 text-micro text-muted-foreground">{r.host}</span>}
+            <a href={r.url} target="_blank" rel="noreferrer noopener" className="group/result flex min-w-0 items-baseline gap-2 text-caption">
+              <span className="min-w-0 truncate text-foreground group-hover/result:underline">{r.title}</span>
+              {r.host && <span className="ml-auto shrink-0 text-micro text-muted-foreground">{r.host}</span>}
             </a>
           </li>
         ))}

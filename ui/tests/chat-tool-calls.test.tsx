@@ -2,7 +2,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ToolCallGroup, ToolCallList, ToolInvocation } from "../src/components/ai-elements/tool";
-import { describeTool, toolErrorReason, type ToolCallInfo } from "../src/components/ai-elements/tool-summary";
+import { describeTool, groupSummary, toolErrorReason, type ToolCallInfo } from "../src/components/ai-elements/tool-summary";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "../src/components/ai-elements/reasoning";
 import { WhatsAppPreviewCard } from "../src/components/send-preview-card";
 import { TooltipProvider } from "../src/components/ui/tooltip";
@@ -28,6 +28,14 @@ const click = (el: Element | null) => act(async () => { (el as HTMLElement).clic
 const tool = (over: Partial<ToolCallInfo>): ToolCallInfo => ({ id: "t1", name: "read", state: "completed", ...over });
 
 describe("tool call line text", () => {
+  test("a finished group says what it did, in words, like claude.ai", () => {
+    const t = (name: string, args: Record<string, unknown> = {}) => tool({ id: Math.random().toString(), name, arguments: args });
+    expect(groupSummary([t("search_web"), t("search_web"), t("read"), t("read"), t("edit")])).toBe("Searched the web 2 times, read 2 files, edited a file");
+    expect(groupSummary([t("bash"), t("get_status"), t("read")])).toBe("Ran a command, read a file, used a tool");
+    expect(groupSummary([t("get_status"), t("thread_update")])).toBe("Used 2 tools");
+    expect(groupSummary([t("bash"), t("read"), t("edit"), t("search_web"), t("http_fetch")])).toBe("Ran a command, read a file, edited a file and 2 more steps");
+  });
+
   test("one plain line per tool kind, present tense while running, past once done", () => {
     expect(describeTool(tool({ name: "read", arguments: { path: "src/app.ts" } })).text).toBe("Read file · src/app.ts");
     expect(describeTool(tool({ name: "read", state: "calling", arguments: { path: "src/app.ts" } })).text).toBe("Reading file · src/app.ts");
@@ -38,6 +46,9 @@ describe("tool call line text", () => {
     expect(describeTool(tool({ name: "http_fetch", arguments: { url: "https://polpo.sh" } })).text).toBe("Fetched · https://polpo.sh");
     // unknown tools: their name in sentence case, plus what they are about when known
     expect(describeTool(tool({ name: "get_status" })).text).toBe("Get status");
+    // a connector's tool: what it does and where, not its wire name
+    expect(describeTool(tool({ name: "mcp__gmail-personale__search_threads", arguments: { query: "in:sent" } })).text).toBe("Search threads in Gmail personale · in:sent");
+    expect(describeTool(tool({ name: "intent_propose" })).text).toBe("Proposed a plan");
     expect(describeTool(tool({ name: "create_task", state: "preparing", arguments: { title: "Ship it" } })).text).toBe("Creating task · Ship it");
   });
 
@@ -134,7 +145,7 @@ describe("ToolCallGroup", () => {
   test("collapses consecutive calls into one plain line with the failures, no status icons", async () => {
     await render(<ToolCallGroup tools={tools} />);
     const line = q("[data-testid=tool-call-group-line]")!;
-    expect(line.textContent).toBe("Used 3 tools, 1 failed");
+    expect(line.textContent).toBe("Read a file, ran a command, searched files · 1 failed");
     expect(line.querySelectorAll("svg").length).toBe(1); // just the chevron
     expect(q("[data-testid=tool-call-group-errors]")!.className).toContain("text-destructive");
     expect(qa("[data-testid=tool-call-line]").length).toBe(0);
@@ -153,7 +164,7 @@ describe("ToolCallGroup", () => {
 
   test("no failures: no failed part", async () => {
     await render(<ToolCallGroup tools={[tools[0], tools[2]]} />);
-    expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Used 2 tools");
+    expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Read a file, searched files");
   });
 
   test("running: shimmering 'Using N tools' with the call in progress, live", async () => {
@@ -163,7 +174,7 @@ describe("ToolCallGroup", () => {
     expect(line.textContent).toBe("Using 2 tools· Running bash · npm run build");
     expect(line.querySelector(".text-shimmer")).not.toBeNull();
     await render(<ToolCallGroup tools={[tools[0], { ...running[1], state: "completed", result: "ok" }]} />);
-    expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Used 2 tools");
+    expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Read a file, ran a command");
     expect(q("[data-testid=tool-call-group-line] .text-shimmer")).toBeNull();
   });
 
@@ -179,7 +190,7 @@ describe("ToolCallGroup", () => {
 
   test("a list of several calls (messages without segments) is grouped too", async () => {
     await render(<ToolCallList tools={tools} />);
-    expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Used 3 tools, 1 failed");
+    expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Read a file, ran a command, searched files · 1 failed");
   });
 });
 

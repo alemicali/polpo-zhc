@@ -292,3 +292,44 @@ describe("approval helpers", () => {
     expect(pendingApprovalIds("No approval requests found.")).toEqual([]);
   });
 });
+
+describe("a plan to approve (intent)", () => {
+  const MESSAGE = "Buonasera Sara, considerando anche la spesa per il passaggio di proprietà, posso venirle incontro e scendere a 2.800 €. È il massimo che riesco a fare. Se per lei va bene, possiamo sentirci telefonicamente.";
+  const intent: ApprovalRequest = {
+    id: "I1", gateId: "autonomy-intent", gateName: "Atlas proposes: Inviare a Sara la proposta", kind: "intent", status: "pending",
+    payload: { kind: "autonomy_intent", steps: [], intentId: "int_1" }, requestedAt: new Date().toISOString(),
+    origin: { agent: "casa", sessionId: "s1" },
+    preview: {
+      title: "Atlas proposes: Inviare a Sara la proposta",
+      summary: "Un solo messaggio inviato e verificato nella chat di Sara.",
+      fields: [
+        { label: "Tools", value: "browser_*" },
+        { label: "Kinds of action", value: "read, communicate" },
+        { label: "Sites", value: "www.subito.it, areariservata.subito.it" },
+        { label: "Recipients", value: "sara · Subito · Toyota Aygo" },
+        { label: "Irreversible actions", value: "1" },
+        { label: "Must show: destinatario", value: "sara" },
+        { label: "Must show: annuncio", value: "https://www.subito.it/vi/672628901.htm" },
+        { label: "Must show: prezzo privato", value: "2.800 €" },
+        { label: "Must show: messaggio", value: MESSAGE },
+        { label: "Must show: allegati", value: "Nessuno" },
+        { label: "Proof", value: "Verifica del messaggio in uscita nella conversazione." },
+      ],
+    },
+  } as ApprovalRequest;
+
+  test("the words it will send as a quote, every detail, its limits in words and how it proves it", async () => {
+    await render(<ApprovalCard request={intent} />);
+    const quote = q("[data-testid=action-quote]")!;
+    expect(quote.textContent).toContain("Messaggio");
+    expect(quote.textContent).toContain(MESSAGE);
+    const facts = q("[data-testid=action-facts]")!.textContent!;
+    for (const text of ["Destinatario", "sara", "Prezzo privato", "2.800 €", "Allegati", "Nessuno", "subito.it/vi/672628901.htm"]) expect(facts).toContain(text);
+    const limits = q("[data-testid=intent-limits]")!.textContent!;
+    expect(limits).toContain("Browser");
+    expect(limits).toContain("Read, communicate");
+    expect(limits).toContain("At most 1");
+    expect(limits).toContain("areariservata.subito.it");
+    expect(q("[data-testid=intent-proof]")!.textContent).toContain("Verifica del messaggio in uscita");
+  });
+});

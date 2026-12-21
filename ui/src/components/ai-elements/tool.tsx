@@ -23,11 +23,12 @@ import {
   ExternalLink,
   PictureInPicture2,
 } from "lucide-react";
+import { ToolInputFields } from "./tool-input-fields";
 import { useChatSandbox } from "@/components/sandbox/sandbox-context";
 import { PLACEMENT_INFO, toolPlacement } from "@/lib/sandbox-api";
 import { EnvFromVaultChips } from "@/components/ai-elements/env-from-vault-chips";
 import { envFromVaultRefs } from "@/components/ai-elements/env-from-vault";
-import { describeTool, isRunning, toolErrorReason, type ToolCallInfo } from "./tool-summary";
+import { describeTool, groupSummary, isRunning, toolErrorReason, type ToolCallInfo } from "./tool-summary";
 import { ToolKindDetails, ToolKindIcon, ToolLineBadges, ToolMediaImages, ToolPreview, ToolThumbStrip } from "./tool-cards";
 import { fileInfoOf, planItemsOf, agentAnswerOf, agentQuestionOf, toolKind } from "./tool-kinds";
 import { ToolBrowserContext, useToolBrowserContext } from "./tool-context";
@@ -122,26 +123,29 @@ function CopyIcon({ text, label }: { text: string; label: string }) {
           setTimeout(() => setCopied(false), 1200);
         }).catch(() => undefined);
       }}
-      className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/section:opacity-100"
+      className="inline-flex size-5 shrink-0 items-center justify-center rounded-control text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/section:opacity-100 [@media(hover:none)]:opacity-100"
     >
       {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
     </button>
   );
 }
 
-function Section({ title, copyText, children }: { title: string; copyText?: string; children: ReactNode }) {
+/** One part of an opened call (what it was given, what came back), a hairline above the next. */
+function Section({ title, copyText, meta, children }: { title: string; copyText?: string; meta?: ReactNode; children: ReactNode }) {
   return (
-    <div className="group/section min-w-0">
-      <div className="flex items-center gap-1 text-micro text-muted-foreground/70">
-        <span>{title}</span>
+    <section className="group/section min-w-0 border-t border-border/50 px-3 py-2 first:border-t-0">
+      <header className="mb-1 flex min-h-5 items-center gap-1.5 text-micro text-muted-foreground">
+        <span className="font-medium">{title}</span>
+        {meta ? <span className="text-muted-foreground/70">{meta}</span> : null}
+        <span className="flex-1" />
         {copyText ? <CopyIcon text={copyText} label={`Copy ${title.toLowerCase()}`} /> : null}
-      </div>
+      </header>
       {children}
-    </div>
+    </section>
   );
 }
 
-const MONO = "max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-caption";
+const MONO = "max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed";
 
 function DiffText({ text }: { text: string }) {
   return (
@@ -151,8 +155,8 @@ function DiffText({ text }: { text: string }) {
           key={i}
           className={cn(
             "block",
-            line.startsWith("+") && !line.startsWith("+++") && "text-success",
-            line.startsWith("-") && !line.startsWith("---") && "text-destructive",
+            line.startsWith("+") && !line.startsWith("+++") && "bg-success/10 text-success",
+            line.startsWith("-") && !line.startsWith("---") && "bg-destructive/10 text-destructive",
             line.startsWith("@@") && "text-info",
           )}
         >
@@ -163,7 +167,7 @@ function DiffText({ text }: { text: string }) {
   );
 }
 
-/** Where the tool ran: plain muted text for sandboxed tools when the chat has a sandbox. */
+/** Where the tool ran: "Sandbox · Daytona" when the chat has a sandbox. */
 function SandboxNote({ toolName }: { toolName: string }) {
   const sandbox = useChatSandbox();
   if (!sandbox || sandbox.provider === "local") return null;
@@ -173,16 +177,20 @@ function SandboxNote({ toolName }: { toolName: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className="shrink-0 text-caption text-muted-foreground/70">sandbox · {where}</span>
+        <span className="shrink-0">Ran in sandbox · {where}</span>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-64 text-xs">{PLACEMENT_INFO[placement].description}</TooltipContent>
     </Tooltip>
   );
 }
 
+function linesOf(text: string): number {
+  return text.replace(/\n$/, "").split("\n").length;
+}
+
 // ── Details (expanded) ──
 
-function ToolDetails({ tool }: { tool: ToolCallInfo }) {
+function ToolDetails({ tool, onOpenFile }: { tool: ToolCallInfo; onOpenFile?: () => void }) {
   const draftRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
@@ -196,6 +204,8 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
   const lower = tool.name.toLowerCase();
   const rawCommand = lower === "bash" || lower === "shell" ? args?.command : undefined;
   const command = typeof rawCommand === "string" ? rawCommand : Array.isArray(rawCommand) ? rawCommand.map(String).join(" ") : undefined;
+  // the command is shown on its own: the other arguments (timeout, cwd…) still listed under it
+  const otherArgs = command !== undefined && args ? Object.fromEntries(Object.entries(args).filter(([k]) => k !== "command")) : undefined;
   const result = tool.result;
   const isError = tool.state === "error";
   const mono = !!result && (MONO_RESULT_TOOLS.has(lower) || looksLikeJson(result) || isError);
@@ -207,25 +217,33 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
   const hasAnything = !!tool.progress || !!args || !!tool.argumentsText || !!result || !!diff;
   if (!hasAnything) {
     return (
-      <p className="text-caption text-muted-foreground/70">
+      <p className="mt-1 text-caption text-muted-foreground/70">
         {isRunning(tool.state) ? "Waiting for input…" : "No input or output."}
       </p>
     );
   }
 
   return (
-    <div className="space-y-1.5" data-testid="tool-call-details">
+    <div
+      className="mt-1.5 min-w-0 overflow-hidden rounded-card border border-border/60 bg-muted/20"
+      data-testid="tool-call-details"
+    >
       {tool.state === "calling" && tool.progress && (
-        <p className="text-caption text-muted-foreground" title={tool.progress.message}>
+        <p className="border-b border-border/50 px-3 py-1.5 text-caption text-muted-foreground" title={tool.progress.message}>
           {formatProgress(tool.progress)}
         </p>
       )}
 
       {kindDetails ? (
-        <ToolKindDetails tool={tool} renderDiff={(text) => <div data-testid="tool-call-diff"><DiffText text={text} /></div>} />
+        <section className="min-w-0 px-3 py-2">
+          <ToolKindDetails tool={tool} renderDiff={(text) => <div data-testid="tool-call-diff"><DiffText text={text} /></div>} />
+        </section>
       ) : command !== undefined ? (
         <Section title="Command" copyText={command}>
-          <pre className={cn(MONO, "text-muted-foreground")}>$ {command}</pre>
+          <pre className={cn(MONO, "text-foreground")}>$ {command}</pre>
+          {otherArgs && Object.keys(otherArgs).length > 0 && (
+            <div className="mt-1.5"><ToolInputFields args={otherArgs} /></div>
+          )}
         </Section>
       ) : diff ? (
         <Section title="Changes" copyText={diff}>
@@ -233,7 +251,7 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
         </Section>
       ) : args && argsText ? (
         <Section title="Input" copyText={argsText}>
-          <pre className={cn(MONO, "text-muted-foreground")}>{argsText}</pre>
+          <ToolInputFields args={args} />
         </Section>
       ) : null}
 
@@ -244,7 +262,11 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
       )}
 
       {result && ((kindDetails !== "agent" && kindDetails !== "plan") || isError) && (
-        <Section title={isError ? "Error" : "Output"} copyText={result}>
+        <Section
+          title={isError ? "Error" : "Output"}
+          copyText={result}
+          meta={mono && !isError && linesOf(result) > 1 ? `${linesOf(result)} lines` : undefined}
+        >
           {isError ? (
             <pre className={cn(MONO, "text-destructive")}>{result}</pre>
           ) : looksLikeDiff(result) ? (
@@ -252,14 +274,59 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
           ) : mono ? (
             <pre className={cn(MONO, "text-muted-foreground")}>{looksLikeJson(result) ? prettyJson(result) : result}</pre>
           ) : (
-            <div className="max-h-48 overflow-auto text-caption text-muted-foreground">
+            <div className="max-h-64 overflow-auto text-caption text-foreground">
               <MessageResponse>{result}</MessageResponse>
             </div>
           )}
           {!isError && <ToolResultArtifacts result={result} className="mt-1.5" />}
         </Section>
       )}
+
+      {/* the technical side, kept but quiet: the tool's own name, where it ran, the file it touched */}
+      <footer className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/50 px-3 py-1.5 text-micro text-muted-foreground/80">
+        <span className="font-mono" title="Tool name">{tool.name}</span>
+        <SandboxNote toolName={tool.name} />
+        {onOpenFile && (
+          <button type="button" onClick={onOpenFile} className="inline-flex items-center gap-1 hover:text-foreground">
+            <ExternalLink className="h-3 w-3" aria-hidden />
+            Open file
+          </button>
+        )}
+      </footer>
     </div>
+  );
+}
+
+/** "annunci/2026/" faded, "scheda.md" plain: a path reads by its file name. */
+function TargetText({ target }: { target: string }) {
+  const slash = target.lastIndexOf("/");
+  if (slash > 0 && slash < target.length - 1 && !/\s/.test(target) && !/^https?:/i.test(target)) {
+    return (
+      <span className="text-muted-foreground">
+        <span className="opacity-60">{target.slice(0, slash + 1)}</span>
+        {target.slice(slash + 1)}
+      </span>
+    );
+  }
+  return <span className="text-muted-foreground">{target}</span>;
+}
+
+/** The round marker on the left of a call: its kind, a spinner while it runs, red when it failed. */
+function StatusNode({ tool }: { tool: ToolCallInfo }) {
+  const running = isRunning(tool.state);
+  const isError = tool.state === "error";
+  return (
+    <span
+      className={cn(
+        "relative z-10 flex size-5 shrink-0 items-center justify-center rounded-pill border bg-background",
+        isError ? "border-destructive/40 text-destructive" : tool.state === "interrupted" ? "border-warning/40 text-warning" : "border-border text-muted-foreground",
+      )}
+      aria-hidden
+    >
+      {running
+        ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+        : <ToolKindIcon name={tool.name} className="opacity-100" />}
+    </span>
   );
 }
 
@@ -268,14 +335,17 @@ function ToolDetails({ tool }: { tool: ToolCallInfo }) {
 export interface ToolInvocationProps extends HTMLAttributes<HTMLDivElement> {
   tool: ToolCallInfo;
   defaultOpen?: boolean;
-  /** Inside a group's box: the details are plain indented text, no box of their own. */
+  /** A step in a group's timeline: the rail runs down to the next step. */
   nested?: boolean;
+  /** The group's last step: no rail below it. */
+  last?: boolean;
 }
 
 export function ToolInvocation({
   tool,
   defaultOpen,
   nested = false,
+  last = false,
   className,
   ...props
 }: ToolInvocationProps) {
@@ -331,7 +401,7 @@ export function ToolInvocation({
     if (tool.state === "preparing" && !tool.argumentsText && !tool.arguments) {
       return (
         <div
-          className={cn("flex items-center gap-1.5 py-0.5 text-small text-muted-foreground", className)}
+          className={cn("flex items-center gap-2 py-0.5 text-small text-muted-foreground", className)}
           data-testid="tool-call"
           data-tool-state={tool.state}
           {...props}
@@ -348,99 +418,104 @@ export function ToolInvocation({
   const running = isRunning(tool.state);
   const isError = tool.state === "error";
   const reason = isError ? toolErrorReason(tool) : undefined;
+  // "Read file · a.md" or, for searches, "Searched the web for “x”"
+  const dotted = !!summary.target && summary.text === `${summary.label} · ${summary.target}`;
 
   return (
     <>
       <Collapsible
         open={open}
         onOpenChange={setOpen}
-        className={cn(nested ? "py-0.5" : "my-1.5", "min-w-0 text-small", className)}
+        className={cn("group/call relative flex min-w-0 gap-2.5 text-small", !nested && "my-1.5", className)}
         data-testid="tool-call"
         data-tool-state={tool.state}
         {...props}
       >
-        <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-          <CollapsibleTrigger
-            className="group/line flex min-w-0 items-center gap-1.5 text-left transition-colors hover:text-foreground"
-            data-testid="tool-call-line"
-            title={summary.text}
-          >
-            <ToolKindIcon name={tool.name} />
-            <span
-              className={cn(
-                "min-w-0 truncate",
-                running && "text-shimmer",
-                isError && "text-destructive",
-                tool.state === "interrupted" && "text-warning",
-              )}
-            >
-              {summary.text}
-            </span>
-            {running && tool.state === "calling" && tool.progress && (
-              <span className="min-w-0 shrink truncate text-caption text-muted-foreground/70" title={tool.progress.message}>
-                · {formatProgress(tool.progress)}
-              </span>
-            )}
-            {isError && (
-              <span className="min-w-0 shrink truncate text-destructive/80" data-testid="tool-call-reason">
-                · {reason ?? "failed"}
-              </span>
-            )}
-            {tool.state === "interrupted" && <span className="shrink-0 text-warning/80">· waiting</span>}
-            <ChevronRight
-              className="h-3 w-3 shrink-0 transition-transform group-data-[state=open]/line:rotate-90 motion-reduce:transition-none"
-              aria-hidden
-            />
-          </CollapsibleTrigger>
-          <ToolLineBadges tool={tool} />
-          {filePath && tool.state === "completed" && (
-            <button
-              type="button"
-              onClick={handleFileClick}
-              className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
-              title={`Open ${filePath}`}
-              aria-label={`Open ${filePath.split("/").pop()}`}
-            >
-              <ExternalLink className="h-3 w-3" />
-            </button>
+        {/* the rail: the marker, and in a group a hairline down to the next step */}
+        <div className="relative flex w-5 shrink-0 justify-center">
+          {nested && !last && (
+            <span className="absolute bottom-0 left-1/2 top-5 w-px -translate-x-1/2 bg-border" aria-hidden />
           )}
-          <EnvFromVaultChips refs={vaultEnv} />
-          <SandboxNote toolName={tool.name} />
-          {tool.name === "wait_for_task" && tool.state === "calling" && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-50"
-                  onClick={() => { void moveToBackground(); }}
-                  disabled={movingToBackground}
-                  aria-label="Move wait to background"
-                >
-                  {movingToBackground
-                    ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
-                    : <PictureInPicture2 className="h-3 w-3" />}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top" className="text-xs">Move wait to background</TooltipContent>
-            </Tooltip>
-          )}
+          <StatusNode tool={tool} />
         </div>
 
-        {/* the page, screenshot, images, answer or results: visible without opening the call */}
-        <ToolPreview tool={tool} ctx={browserCtx} onOpenImage={openImage} expanded={open} />
-        {/* images the tool returned (a connector's camera snapshot), kept in the media log */}
-        {tool.images?.length ? <ToolMediaImages images={tool.images} label={summary.text} /> : null}
-
-        <CollapsibleContent>
-          <div
-            className={cn(
-              "mt-1 min-w-0",
-              nested ? "pl-3" : "rounded-control bg-muted/30 px-2.5 py-1.5",
+        <div className={cn("min-w-0 flex-1", nested && !last && "pb-2")}>
+          <div className="flex min-h-5 min-w-0 items-center gap-1.5">
+            <CollapsibleTrigger
+              className="group/line flex min-w-0 items-center gap-1.5 rounded-control text-left text-foreground/90 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+              data-testid="tool-call-line"
+              title={summary.text}
+            >
+              <span
+                className={cn(
+                  "min-w-0 truncate",
+                  running && "text-shimmer",
+                  isError && "text-destructive",
+                  tool.state === "interrupted" && "text-warning",
+                )}
+              >
+                <span className="font-medium">{summary.label}</span>
+                {summary.target && (dotted ? <span className="text-muted-foreground/50"> · </span> : " ")}
+                {summary.target && <TargetText target={summary.target} />}
+              </span>
+              {running && tool.state === "calling" && tool.progress && (
+                <span className="min-w-0 shrink truncate text-caption text-muted-foreground/70" title={tool.progress.message}>
+                  · {formatProgress(tool.progress)}
+                </span>
+              )}
+              {isError && (
+                <span className="min-w-0 shrink truncate text-caption text-destructive/80" data-testid="tool-call-reason">
+                  · {reason ?? "failed"}
+                </span>
+              )}
+              {tool.state === "interrupted" && <span className="shrink-0 text-caption text-warning/80">· waiting</span>}
+              <ChevronRight
+                className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-[transform,opacity] group-hover/call:opacity-100 group-focus-visible/line:opacity-100 group-data-[state=open]/line:rotate-90 group-data-[state=open]/line:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100"
+                aria-hidden
+              />
+            </CollapsibleTrigger>
+            <ToolLineBadges tool={tool} />
+            {filePath && tool.state === "completed" && (
+              <button
+                type="button"
+                onClick={handleFileClick}
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-control text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/call:opacity-100 [@media(hover:none)]:opacity-100"
+                title={`Open ${filePath}`}
+                aria-label={`Open ${filePath.split("/").pop()}`}
+              >
+                <ExternalLink className="h-3 w-3" />
+              </button>
             )}
-          >
-            <ToolDetails tool={tool} />
+            <EnvFromVaultChips refs={vaultEnv} />
+            {tool.name === "wait_for_task" && tool.state === "calling" && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-control text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    onClick={() => { void moveToBackground(); }}
+                    disabled={movingToBackground}
+                    aria-label="Move wait to background"
+                  >
+                    {movingToBackground
+                      ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+                      : <PictureInPicture2 className="h-3 w-3" />}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="text-xs">Move wait to background</TooltipContent>
+              </Tooltip>
+            )}
           </div>
-        </CollapsibleContent>
+
+          {/* the page, screenshot, images, answer or results: visible without opening the call */}
+          <ToolPreview tool={tool} ctx={browserCtx} onOpenImage={openImage} expanded={open} />
+          {/* images the tool returned (a connector's camera snapshot), kept in the media log */}
+          {tool.images?.length ? <ToolMediaImages images={tool.images} label={summary.text} /> : null}
+
+          <CollapsibleContent className="data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none">
+            <ToolDetails tool={tool} onOpenFile={filePath && tool.state === "completed" ? handleFileClick : undefined} />
+          </CollapsibleContent>
+        </div>
       </Collapsible>
 
       {/* File preview dialog (only mounts when active) */}
@@ -449,7 +524,7 @@ export function ToolInvocation({
   );
 }
 
-// ── Grouped tool calls (2+): "Used 4 tools ›", closed; opened, one light box with a line each ──
+// ── Grouped tool calls (2+): "Searched the web, read 4 files ›", closed; opened, a timeline ──
 
 export interface ToolCallGroupProps extends HTMLAttributes<HTMLDivElement> {
   tools: ToolCallInfo[];
@@ -471,7 +546,7 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
   const errorCount = listTools.filter((t) => t.state === "error").length;
   const isCalling = active.length > 0;
   const hasError = errorCount > 0;
-  // "Using 3 tools" / "Used 3 tools": closed until the person opens it, never by itself.
+  // closed until the person opens it, never by itself
   const [open, setOpen] = useState(false);
 
   const browserContexts = useContext(ToolBrowserContext);
@@ -483,6 +558,8 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
   const n = listTools.length;
   const currentTool = isCalling ? active[active.length - 1] : undefined;
   const current = currentTool ? describeTool(currentTool, browserContexts?.get(currentTool.id)).text : undefined;
+  // running: "Using 3 tools · Reading file · a.md"; done: what they did, in words
+  const headline = isCalling ? `Using ${n} ${n === 1 ? "tool" : "tools"}` : groupSummary(listTools);
 
   return (
     <>
@@ -501,15 +578,16 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
           {...props}
         >
           <CollapsibleTrigger
-            className="group/line flex min-w-0 max-w-full items-center gap-1.5 text-left text-muted-foreground transition-colors hover:text-foreground"
+            className="group/line flex min-w-0 max-w-full items-center gap-1.5 rounded-control text-left text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
             data-testid="tool-call-group-line"
+            title={`${n} ${n === 1 ? "tool" : "tools"}`}
           >
-            {/* Plain text, no status icons: "Used 4 tools, 1 failed ›" */}
-            <span className={cn("shrink-0", isCalling && "text-shimmer")}>
-              {`${isCalling ? "Using" : "Used"} ${n} ${n === 1 ? "tool" : "tools"}`}
+            {/* Plain text, no status icons: "Read 4 files, ran a command · 1 failed ›" */}
+            <span className={cn("min-w-0 truncate", isCalling && "text-shimmer")}>
+              {headline}
               {hasError && (
                 <span className="text-destructive" data-testid="tool-call-group-errors">
-                  {`, ${errorCount} failed`}
+                  {` · ${errorCount} failed`}
                 </span>
               )}
             </span>
@@ -526,10 +604,10 @@ export function ToolCallGroup({ tools, className, ...props }: ToolCallGroupProps
           {!open && <ToolThumbStrip tools={listTools} onOpen={openImage} />}
           {!open && <ToolMediaImages images={listTools.flatMap((t) => t.images ?? [])} />}
 
-          <CollapsibleContent>
-            <div className="mt-1 min-w-0 rounded-control bg-muted/30 px-2.5 py-1">
-              {listTools.map((tool) => (
-                <ToolInvocation key={tool.id} tool={tool} nested />
+          <CollapsibleContent className="data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none">
+            <div className="mt-2 min-w-0">
+              {listTools.map((tool, i) => (
+                <ToolInvocation key={tool.id} tool={tool} nested last={i === listTools.length - 1} />
               ))}
             </div>
           </CollapsibleContent>

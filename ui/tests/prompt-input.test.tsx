@@ -44,11 +44,12 @@ function pendingSend() {
   return { send, accept: () => accept(), finish: () => finish(), fail: () => fail(new Error("failed")) };
 }
 
-test.each([false, true])("acknowledgement clears before stream ends, preserves next draft (provider=%s)", async provider => {
+test.each([false, true])("the text leaves the box at once on send, the next draft survives the reply (provider=%s)", async provider => {
   const stream = pendingSend();
   await render(stream.send, "a", provider);
   await type("sent prompt"); await submit();
-  expect(textarea().value).toBe("sent prompt");
+  expect(stream.send.mock.calls[0][0].text).toBe("sent prompt");
+  expect(textarea().value).toBe("");
   await act(async () => stream.accept());
   expect(textarea().value).toBe("");
   await type("next draft");
@@ -60,6 +61,17 @@ test.each([false, true])("editing while request is pending survives acknowledgem
   await type("first"); await submit(); await type("edited");
   await act(async () => { stream.accept(); stream.finish(); });
   expect(textarea().value).toBe("edited");
+});
+test.each([false, true])("a failed send puts the text back, unless something new was typed (provider=%s)", async provider => {
+  const stream = pendingSend(); await render(stream.send, "a", provider);
+  await type("lost?"); await submit();
+  expect(textarea().value).toBe("");
+  await act(async () => stream.fail());
+  expect(textarea().value).toBe("lost?");
+  const again = pendingSend(); await render(again.send, "a", provider);
+  await submit(); await type("new words");
+  await act(async () => again.fail());
+  expect(textarea().value).toBe("new words");
 });
 test("failed sends preserve the prompt and allow retry", async () => {
   const stream = pendingSend(); await render(stream.send);
@@ -81,8 +93,16 @@ test("late acknowledgement cannot erase another chat's identical text", async ()
   const stream = pendingSend(); await render(stream.send);
   await type("same text"); await submit();
   await render(stream.send, "other-chat");
+  await type("same text");
   await act(async () => { stream.accept(); stream.finish(); });
   expect(textarea().value).toBe("same text");
+});
+test("a late failure does not write the prompt into another chat", async () => {
+  const stream = pendingSend(); await render(stream.send);
+  await type("first chat"); await submit();
+  await render(stream.send, "other-chat");
+  await act(async () => stream.fail());
+  expect(textarea().value).toBe("");
 });
 test("completion after acknowledgement does not clear a new identical draft", async () => {
   const stream = pendingSend(); await render(stream.send);

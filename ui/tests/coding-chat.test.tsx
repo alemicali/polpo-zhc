@@ -87,8 +87,8 @@ describe("a coding chat", () => {
     expect(badge.textContent).toContain("170 tokens");
     // the tool lines, in Claude Code's names
     fireEvent.click(screen.getByTestId("tool-call-group-line"));
-    expect(screen.getByText(/Edited file · \/work\/wt\/lisbon\/src\/a\.ts/)).toBeTruthy();
     const lines = screen.getAllByTestId("tool-call-line");
+    expect(lines.some((l) => l.textContent === "Edited file · /work/wt/lisbon/src/a.ts")).toBe(true);
     fireEvent.click(lines.find((l) => /Edited file/.test(l.textContent ?? ""))!);
     const diff = screen.getByTestId("tool-call-diff");
     expect(diff.textContent).toContain("+const b = 3;");

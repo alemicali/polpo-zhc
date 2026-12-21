@@ -255,7 +255,11 @@ describe("per-tool cards", () => {
     expect(line()).toBe("Get status · x");
     expect(q("[data-testid=tool-preview]")).toBeNull();
     expect(q("[data-testid=tool-kind-icon]")!.getAttribute("data-kind")).toBe("generic");
-    expect(q("[data-testid=tool-call-details]")!.textContent).toContain("\"id\": \"x\"");
+    // every argument, by name and value, not as JSON; the tool's own name in the footer
+    const fields = q("[data-testid=tool-input-fields]")!;
+    expect(fields.querySelector("dt")!.textContent).toBe("ID");
+    expect(fields.querySelector("dd")!.textContent).toBe("x");
+    expect(q("[data-testid=tool-call-details]")!.textContent).toContain("get_status");
   });
 
   test("a group shows the screenshots and images it made under its collapsed line", async () => {
@@ -263,7 +267,7 @@ describe("per-tool cards", () => {
     await render(<ToolCallGroup tools={[navigate, screenshot, image, tool({ id: "r", name: "read", arguments: { path: "a.ts" } })]} />);
     const strip = q("[data-testid=tool-thumb-strip]")!;
     expect(strip.querySelectorAll("[data-testid=tool-thumb]").length).toBe(2);
-    expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Used 4 tools");
+    expect(q("[data-testid=tool-call-group-line]")!.textContent).toBe("Used the browser, worked on an image, read a file");
     await click(q("[data-testid=tool-call-group-line]"));
     // open: each call shows its own card instead
     expect(q("[data-testid=tool-thumb-strip]")).toBeNull();

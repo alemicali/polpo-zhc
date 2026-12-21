@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-21-tool-calls-redrawn",
+    date: "2026-12-21",
+    kind: "improved",
+    title: "Strumenti in chat più leggibili",
+    summary: "I passaggi degli agenti si leggono a parole («Ha letto 4 file, cercato sul web»), i dettagli sono ordinati e i piani da approvare mostrano il messaggio che verrà inviato.",
+    body: [
+      "- **Gruppi di passaggi a parole**: invece di «Used 12 tools» vedi cosa ha fatto l'agente, per esempio «Searched the web, read 4 files, edited a file». Aperto, il gruppo è una linea del tempo con un'icona per passaggio.",
+      "- **Dettagli ordinati**: aprendo un passaggio vedi i dati ricevuti come etichetta e valore (niente JSON), il risultato con il numero di righe e, in fondo, il nome tecnico e la sandbox dove è stato eseguito.",
+      "- **Connettori con nomi umani**: «Search threads in Gmail personale» invece di «mcp gmail personale search threads».",
+      "- **Piani da approvare completi**: il messaggio che l'agente manderà appare come citazione, con destinatario, annuncio, prezzo, allegati, i limiti del piano e come proverà di averlo fatto. Prima il testo e alcuni dettagli non si vedevano.",
+      "- **Invio più rapido**: il messaggio sparisce subito dalla casella quando lo mandi; se l'invio non riesce, torna lì.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-21-approvals-plain-words",
     date: "2026-12-21",
     kind: "improved",

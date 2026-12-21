@@ -4,7 +4,7 @@
  * kept out of tool.tsx so that file only exports components.
  */
 
-import { friendlyLine, type BrowserContext } from "./tool-kinds";
+import { friendlyLine, toolKind, type BrowserContext } from "./tool-kinds";
 
 export type ToolState = "preparing" | "calling" | "completed" | "error" | "interrupted";
 
@@ -76,7 +76,20 @@ const TOOL_VERBS: Record<string, [string, string]> = {
   webfetch: ["Fetching", "Fetched"],
   websearch: ["Searching the web for", "Searched the web for"],
   todowrite: ["Updating the plan", "Updated the plan"],
+  // Polpo's own autonomy tools (plans to approve, the thread's notes)
+  intent_propose: ["Proposing a plan", "Proposed a plan"],
+  intent_list: ["Checking the plans", "Checked the plans"],
+  intent_update: ["Updating a plan", "Updated a plan"],
+  thread_update: ["Updating the thread notes", "Updated the thread notes"],
+  thread_get: ["Reading the thread notes", "Read the thread notes"],
 };
+
+/** "mcp__gmail-personale__search_threads" → the connector ("Gmail personale") and its tool ("Search threads"). */
+function mcpParts(name: string): { connector: string; action: string } | undefined {
+  const m = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (!m) return undefined;
+  return { connector: formatToolName(m[1]), action: formatToolName(m[2]) };
+}
 
 /** The tool's verbs: its own name, else in lower case (Claude Code names them Edit, Bash, Read…). */
 function verbsOf(name: string): [string, string] | undefined {
@@ -142,7 +155,9 @@ export function describeTool(tool: ToolCallInfo, ctx?: BrowserContext): ToolSumm
   }
   const running = tool.state === "preparing" || tool.state === "calling";
   const verbs = verbsOf(tool.name);
-  const label = verbs ? verbs[running ? 0 : 1] : formatToolName(tool.name);
+  // a connector's tool: what it does, then where ("Search threads in Gmail personale")
+  const mcp = verbs ? undefined : mcpParts(tool.name);
+  const label = verbs ? verbs[running ? 0 : 1] : mcp ? `${mcp.action} in ${mcp.connector}` : formatToolName(tool.name);
   const raw = toolTarget(tool);
   const target = raw && QUOTED_TARGET.has(tool.name.toLowerCase()) ? `“${raw}”` : raw;
   const text = target
@@ -155,3 +170,59 @@ export function isRunning(state: ToolState) {
   return state === "preparing" || state === "calling";
 }
 
+
+/** "a file" / "4 files": a count in words for the summary of a group. */
+function counted(n: number, one: string, many: string): string {
+  return n === 1 ? `${/^[aeiou]/i.test(one) ? "an" : "a"} ${one}` : `${n} ${many}`;
+}
+
+/** The activity a call stands for in a group's summary, with its noun when it counts things. */
+function activityOf(tool: ToolCallInfo): { key: string; phrase: (n: number) => string } {
+  const name = tool.name.toLowerCase();
+  const kind = toolKind(name);
+  switch (kind) {
+    case "file":
+      if (/^(read|read_file)$/.test(name)) return { key: "read", phrase: (n) => `read ${counted(n, "file", "files")}` };
+      if (/^(glob|grep|grep_files|ls)$/.test(name)) return { key: "find", phrase: (n) => (n === 1 ? "searched files" : `searched files ${n} times`) };
+      if (/^(write|write_file)$/.test(name)) return { key: "write", phrase: (n) => `wrote ${counted(n, "file", "files")}` };
+      return { key: "edit", phrase: (n) => `edited ${counted(n, "file", "files")}` };
+    case "shell": return { key: "shell", phrase: (n) => `ran ${counted(n, "command", "commands")}` };
+    case "search": return { key: "search", phrase: (n) => (n === 1 ? "searched the web" : `searched the web ${n} times`) };
+    case "fetch": return { key: "fetch", phrase: (n) => `fetched ${counted(n, "page", "pages")}` };
+    case "browser": return { key: "browser", phrase: () => "used the browser" };
+    case "image": return { key: "image", phrase: (n) => `worked on ${counted(n, "image", "images")}` };
+    case "agent": return { key: "agent", phrase: (n) => (n === 1 ? "talked to an agent" : `talked to agents ${n} times`) };
+    case "data": return { key: "data", phrase: (n) => (n === 1 ? "queried data" : `queried data ${n} times`) };
+    case "decide": return { key: "decide", phrase: (n) => (n === 1 ? "made a decision" : `made ${n} decisions`) };
+    case "plan": return { key: "plan", phrase: () => "updated the plan" };
+    case "skill": return { key: "skill", phrase: (n) => `used ${counted(n, "skill", "skills")}` };
+    case "outcome": return { key: "outcome", phrase: (n) => `registered ${counted(n, "outcome", "outcomes")}` };
+    default: return { key: "other", phrase: (n) => `used ${counted(n, "tool", "tools")}` };
+  }
+}
+
+/**
+ * What a finished group of calls did, in words, like claude.ai: "Searched the web, read 4 files,
+ * edited 4 files". The first three activities in the order they happened, then "and N more steps".
+ */
+export function groupSummary(tools: ToolCallInfo[]): string {
+  const order: string[] = [];
+  const counts = new Map<string, { n: number; phrase: (n: number) => string }>();
+  for (const t of tools) {
+    const a = activityOf(t);
+    const entry = counts.get(a.key);
+    if (entry) entry.n += 1;
+    else { counts.set(a.key, { n: 1, phrase: a.phrase }); order.push(a.key); }
+  }
+  // "other" tools go last: the named activities read first
+  const keys = [...order.filter((k) => k !== "other"), ...order.filter((k) => k === "other")];
+  const parts = keys.map((k) => { const e = counts.get(k)!; return e.phrase(e.n); });
+  const shown = parts.slice(0, 3);
+  let text = shown.join(", ");
+  if (parts.length > 3) {
+    const rest = keys.slice(3).reduce((sum, k) => sum + counts.get(k)!.n, 0);
+    text += ` and ${rest} more ${rest === 1 ? "step" : "steps"}`;
+  }
+  if (parts.length === 1 && keys[0] === "other") text = `used ${tools.length} ${tools.length === 1 ? "tool" : "tools"}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
