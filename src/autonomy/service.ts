@@ -115,7 +115,14 @@ export class AutonomyService {
     deps.onApprovalResolved((e) => { void this.onResolved(e.requestId, e.status, e.resolvedBy); });
     this.intents = new IntentService({
       dir: () => this.dir(),
-      requestApproval: (opts) => deps.requestApproval(opts),
+      // the plan's title names the agent as people know it (identity.displayName)
+      requestApproval: async (opts) => {
+        const name = opts.origin?.agent;
+        const display = name ? (await deps.agent(name).catch(() => undefined))?.identity?.displayName : undefined;
+        if (!name || !display || display === name) return deps.requestApproval(opts);
+        const rename = (t: string) => (t.startsWith(`${name} `) ? `${display}${t.slice(name.length)}` : t);
+        return deps.requestApproval({ ...opts, gateName: rename(opts.gateName), preview: { ...opts.preview, ...(opts.preview.title ? { title: rename(opts.preview.title) } : {}) } });
+      },
       allowsAlone: async (agent, context, probe) => {
         const r = resolveAutonomy({ tool: probe.tool, ...(probe.effect ? { effect: { effect: probe.effect } } : {}) }, await this.inputFor({ agent, context }));
         return r.decision === "auto" || r.decision === "notify";

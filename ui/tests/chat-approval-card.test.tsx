@@ -68,6 +68,7 @@ describe("an action asked in a chat (web)", () => {
     render(<MemoryRouter><ChatApprovalCard request={intentReq} /></MemoryRouter>);
     const card = screen.getByTestId("chat-approval-card");
     expect(card.textContent).toContain("A plan to approve");
+    expect(card.textContent).toContain("Ada proposes: Sell two items");
     expect(card.textContent).toContain("vinted.it, subito.it");
     expect(screen.queryByRole("button", { name: /Always/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Choose steps/ }));

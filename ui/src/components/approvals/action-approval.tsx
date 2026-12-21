@@ -24,12 +24,15 @@ import { cn } from "@/lib/utils";
 /** Where it was asked: a link to the chat or the task. */
 export function ActionOrigin({ request, className }: { request: ApprovalRequest; className?: string }) {
   const link = approvalOriginLink(request);
+  const face = useAgentFace(request.origin?.agent);
   if (!link) return null;
+  const agent = request.origin?.agent;
+  const text = agent && face.name && link.label.endsWith(` ${agent}`) ? `${link.label.slice(0, -agent.length)}${face.name}` : link.label;
   const Icon = link.kind === "chat" ? MessageSquare : FileText;
   return (
     <Link to={link.to} className={cn("inline-flex min-w-0 items-center gap-1 text-micro text-muted-foreground hover:text-foreground hover:underline", className)}>
       <Icon className="h-2.5 w-2.5 shrink-0" aria-hidden />
-      <span className="truncate">{link.label}</span>
+      <span className="truncate">{text}</span>
     </Link>
   );
 }
@@ -120,7 +123,7 @@ export function ActionAsker({ request, compact }: { request: ApprovalRequest; co
         <p className="truncate text-sm font-semibold text-foreground">
           {face.name ?? "An agent"}{face.title && <span className="font-normal text-muted-foreground"> · {face.title}</span>}
         </p>
-        <p className="text-micro font-medium uppercase tracking-wide text-warning">{intent ? "A plan to approve" : request.status === "pending" ? "Needs your OK" : "Asked your OK"}</p>
+        <p className="text-micro font-medium uppercase tracking-wide text-warning">{request.status === "pending" ? (intent ? "A plan to approve" : "Needs your OK") : intent ? "A proposed plan" : "Asked your OK"}</p>
       </div>
     </div>
   );
