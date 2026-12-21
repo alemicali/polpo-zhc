@@ -674,7 +674,7 @@ export class McpServerService {
    * Finish connecting: exchange the code, keep the refresh token in the vault, note who connected it.
    * A template install that waited for the account carries on (read-only tests, publish, deploy).
    */
-  async finishOAuth(state: string, code: string): Promise<{ id: string; name: string; install?: InstallResult }> {
+  async finishOAuth(state: string, code: string): Promise<{ id: string; name: string; settings?: Record<string, string | number | boolean>; install?: InstallResult }> {
     const pending = this.oauthStates.get(state);
     this.oauthStates.delete(state);
     if (!pending || Date.now() - pending.createdAt > 10 * 60_000) throw new McpServerError("This authorization link expired or was already used: start the connection again", "CONFLICT");
@@ -694,11 +694,42 @@ export class McpServerService {
     await writeSecretValue(vault, spec, auth.refreshTokenSecret, refreshToken);
     this.touch(meta, { account: { connectedAt: new Date().toISOString(), connectedBy: pending.actor, ...(scope ? { scope } : {}) } });
     this.deps.changed?.(pending.id, "secrets");
+    const discovered = await this.settingsFromAccount(pending.id, spec);
     let install: InstallResult | undefined;
     if (meta.template && !this.store.production(pending.id)) {
-      install = await this.install(meta.template, { id: pending.id }, pending.actor).catch(() => undefined);
+      install = await this.install(meta.template, { id: pending.id, ...(Object.keys(discovered).length ? { settings: discovered } : {}) }, pending.actor).catch(() => undefined);
+    } else if (Object.keys(discovered).length) {
+      this.updateSettings(pending.id, { settings: discovered });
     }
-    return { id: pending.id, name: spec.name, ...(install ? { install } : {}) };
+    return { id: pending.id, name: spec.name, ...(Object.keys(discovered).length ? { settings: discovered } : {}), ...(install ? { install } : {}) };
+  }
+
+  /**
+   * The empty settings a connected account fills (settingsSchema[].fromAccount): each named read-only
+   * tool runs once and the setting takes that field of its result. Best effort: a failing call leaves
+   * the setting empty (the person fills it).
+   */
+  private async settingsFromAccount(id: string, spec: McpServerSpec): Promise<Record<string, string | number | boolean>> {
+    const current = this.need(id).settings ?? {};
+    const out: Record<string, string | number | boolean> = {};
+    const results = new Map<string, unknown>();
+    for (const f of spec.settingsSchema ?? []) {
+      if (!f.fromAccount || (current[f.key] !== undefined && current[f.key] !== "")) continue;
+      const tool = spec.tools.find((t) => t.name === f.fromAccount!.tool);
+      if (!tool?.annotations?.readOnlyHint || tool.requiresApproval) continue;
+      if (!results.has(tool.name)) {
+        const r = await runTool({ serverId: id, spec, toolName: tool.name, input: {}, source: "test", approved: true }, this.runtimeDeps()).catch(() => undefined);
+        let data: unknown = r?.ok ? r.structured : undefined;
+        if (r?.ok && data === undefined) { try { data = JSON.parse(r.text); } catch { /* not JSON */ } }
+        results.set(tool.name, data);
+      }
+      const data = results.get(tool.name);
+      const v = data && typeof data === "object" ? (data as Record<string, unknown>)[f.fromAccount.field] : undefined;
+      if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") continue;
+      const { values, problems } = validateSettings([f], { [f.key]: f.type === "string" ? String(v) : v });
+      if (!problems.length && values[f.key] !== undefined) out[f.key] = values[f.key]!;
+    }
+    return out;
   }
 
   /** Forget the connected account: its refresh token is removed from the vault (the app's keys stay). */

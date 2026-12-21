@@ -5128,6 +5128,8 @@ export interface McpServerTool {
 export interface McpServerSettingField {
   key: string; label: string; type: "string" | "number" | "enum" | "boolean";
   help?: string; required?: boolean; default?: string | number | boolean; options?: string[]; pattern?: string; min?: number; max?: number;
+  /** Filled by itself from this read-only tool's result field once the account is connected (when empty). */
+  fromAccount?: { tool: string; field: string };
 }
 
 export interface McpServerSpec {

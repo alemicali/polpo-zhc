@@ -41,8 +41,18 @@ export function normalizeSettingsSchema(input: unknown): McpServerSettingField[]
       ...(typeof raw.pattern === "string" && raw.pattern ? { pattern: raw.pattern } : {}),
       ...(typeof raw.min === "number" ? { min: raw.min } : {}),
       ...(typeof raw.max === "number" ? { max: raw.max } : {}),
+      ...(fromAccount(raw.fromAccount, key)),
     };
   });
+}
+
+/** `fromAccount: { tool, field }` (a tool's result field fills the setting after the account is connected). */
+function fromAccount(raw: unknown, key: string): Pick<McpServerSettingField, "fromAccount"> {
+  if (raw === undefined || raw === null) return {};
+  if (!obj(raw) || typeof raw.tool !== "string" || !raw.tool.trim() || typeof raw.field !== "string" || !raw.field.trim()) {
+    throw new Error(`settingsSchema.${key}: fromAccount must be { tool, field }`);
+  }
+  return { fromAccount: { tool: raw.tool.trim(), field: raw.field.trim() } };
 }
 
 /** One value against its field: the coerced value, or a problem. */

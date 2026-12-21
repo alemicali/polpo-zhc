@@ -429,6 +429,14 @@ describe("connected accounts (Etsy, eBay: OAuth authorization code)", () => {
     expect(specProblems(s).join("\n")).toMatch(/nope/);
   });
 
+  it("validation: a setting filled from the account names a read-only tool of an account server", () => {
+    const withField = (fromAccount: unknown, auth = ETSY_TEMPLATE.spec.auth) => normalizeSpec({ ...ETSY_TEMPLATE.spec, auth, settingsSchema: [{ key: "shop_id", label: "Shop", type: "string", fromAccount }] });
+    expect(specProblems(withField({ tool: "get_me", field: "shop_id" }))).toEqual([]);
+    expect(specProblems(withField({ tool: "nope", field: "shop_id" })).join("\n")).toMatch(/not a tool/);
+    expect(specProblems(withField({ tool: "create_draft_listing", field: "x" })).join("\n")).toMatch(/read-only/);
+    expect(() => withField({ tool: "get_me" })).toThrow(/fromAccount/);
+  });
+
   it("connect flow: install waits for the account; start → the provider's URL (PKCE S256, scopes, callback) → callback finishes the install; the state is single-use", async () => {
     const seen: any[] = [];
     const fetch = vendorFetch(seen);
@@ -444,7 +452,7 @@ describe("connected accounts (Etsy, eBay: OAuth authorization code)", () => {
     expect(tpl).toMatchObject({ connectsAccount: true, callbackUrl: "https://polpo.test/api/v1/mcp-servers/oauth/callback" });
     expect(tpl.secrets.find((x: any) => x.name === "refresh_token").account).toBe(true);
 
-    const first = await service.install("etsy", { settings: { shop_id: "555" }, agents: [] }, "person:a@b.c");
+    const first = await service.install("etsy", { agents: [] }, "person:a@b.c"); // no shop id: the account fills it
     expect(first).toMatchObject({ status: "needs_secrets", missingSecrets: ["refresh_token"] });
     const status = (await call("GET", "/etsy")).body.data.account;
     expect(status).toMatchObject({ connected: false, clientReady: true, refreshTokenSecret: "refresh_token", callbackUrl: "https://polpo.test/api/v1/mcp-servers/oauth/callback" });
@@ -466,7 +474,8 @@ describe("connected accounts (Etsy, eBay: OAuth authorization code)", () => {
     expect(exchange.body.code_verifier).toMatch(/^[A-Za-z0-9_-]{43,}$/);
     expect(entries.get("polpo-infra/etsy").credentials).toMatchObject({ keystring: "ks-etsy-3", shared_secret: "ss-3" });
     expect(entries.get("polpo-infra/etsy").credentials.refresh_token).toMatch(/^rt-rotated-/);
-    expect(done.install).toMatchObject({ status: "installed", version: "1.0.0" });
+    expect(done.settings).toEqual({ shop_id: "555" }); // from get_me (settingsSchema fromAccount)
+    expect(done.install).toMatchObject({ status: "installed", version: "1.0.0", settings: { shop_id: "555" } });
     expect((await call("GET", "/etsy")).body.data.account).toMatchObject({ connected: true, connectedBy: "person:a@b.c" });
     await expect(service.finishOAuth(state, "code-123")).rejects.toThrow(/expired or was already used/);
 

@@ -167,3 +167,24 @@ test("the server's Settings tab: settings saved without a new version; secrets w
   expect(document.body.innerHTML).not.toContain(TOKEN);
   window.history.replaceState(null, "", "/");
 });
+
+test("Finish install of an account connector: the keys may be kept, and the dialog offers to connect the account", async () => {
+  state.templates = [printful({
+    id: "etsy", name: "Etsy", vendor: "Etsy", connectsAccount: true, callbackUrl: "https://polpo.test/api/v1/mcp-servers/oauth/callback",
+    secrets: [
+      { name: "keystring", label: "Keystring", howTo: "x", vault: { owner: "polpo-infra", service: "etsy", key: "keystring" } },
+      { name: "refresh_token", label: "Account", howTo: "", account: true, vault: { owner: "polpo-infra", service: "etsy", key: "refresh_token" } },
+    ],
+    status: "draft", installs: [{ serverId: "etsy", status: "draft" }],
+  })];
+  state.server = { id: "etsy", account: { connected: false, clientReady: true, refreshTokenSecret: "refresh_token", callbackUrl: "https://polpo.test/api/v1/mcp-servers/oauth/callback" } };
+  await act(async () => root.render(<TooltipProvider><ReadyMadeConnectors agents={agents} onOpenServer={vi.fn()} /></TooltipProvider>));
+  await act(async () => button("Finish install")!.click());
+  await flush();
+  const dialog = document.querySelector('[data-testid="install-template-dialog"]')!;
+  expect(dialog.textContent).toMatch(/leave it empty to keep the saved one/);
+  expect(dialog.querySelector('[data-testid="hosted-account"]')).not.toBeNull();
+  expect(button("Connect Etsy account")).toBeDefined();
+  expect(dialog.textContent).toMatch(/connect the Etsy account here/);
+  state.server = undefined;
+});
