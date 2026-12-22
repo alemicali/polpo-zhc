@@ -239,7 +239,8 @@ coding policy), coding chats (their policy, unchanged), and the person's own act
 
 - **Pre-submit check**: when an intent with `scope.preview` is active and the agent clicks a
   submit-like control, Polpo snapshots the form (fields, labels, values) and compares it with
-  the preview; a mismatch blocks the click and reports the difference.
+  the preview's title, price and message text; a mismatch blocks the click and reports the
+  difference. The other preview fields (recipient, attachments, when…) are for the person.
 - **Irreversible-click net**: a click/press whose target label or page matches
   publish/buy/pay/send/delete/confirm patterns (Italian and English) on a page with no active
   intent covering that domain is classified with the matching effect and goes through the gate.
@@ -397,7 +398,10 @@ interface Topic { id: string; title: string; status: "active" | "paused" | "clos
   English); a match gives the call its effect (spend, communicate, publish, delete) and domain, so
   it goes through the gate even at high levels. The approval shows the element and the page. When
   the call runs inside an intent with `scope.preview`, the page text and input values must show
-  every preview value (prices compared as numbers) or the click is refused with the difference.
+  its title, price (compared as a number) and message text (compared by words: emoji and line
+  breaks do not count; of several messages one is enough) or the click is refused with the
+  difference. The classifier reads the page in the click's own browser context (same egress proxy):
+  with another one the agent's Chrome would be relaunched and lose its pages.
 - **Surfaces**: REST `/intents` (GET list with agent / status / sessionId / taskId, GET `/{id}`
   with steps, POST — written by a person, active at once —, PATCH progress / evidence / close,
   POST `/{id}/revoke`), event `intent:updated`; MCP `polpo_intents_list`, `polpo_intent_create`,

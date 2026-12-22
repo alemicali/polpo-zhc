@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-22-browser-click-blank",
+    date: "2026-12-22",
+    kind: "fixed",
+    title: "Il browser degli agenti non si svuota più al clic",
+    summary: "Quando un agente cliccava, il suo Chrome si riavviava e la pagina diventava bianca. Ora il clic funziona.",
+    body: [
+      "Succedeva agli agenti che escono dalla connessione di casa, per esempio su WhatsApp Web e Subito.",
+      "",
+      "- Il controllo di sicurezza prima del clic faceva **riavviare Chrome**: le pagine aperte si perdevano e il clic falliva.",
+      "- Ora il controllo usa lo stesso Chrome del clic, senza riavvii.",
+      "- Il controllo torna anche a **leggere davvero il pulsante**: riconosce un invio, un pagamento o un'eliminazione e ti chiede l'ok se serve.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-22-plan-approval-gmail",
     date: "2026-12-22",
     kind: "fixed",

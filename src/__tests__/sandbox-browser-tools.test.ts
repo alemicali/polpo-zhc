@@ -283,6 +283,56 @@ describe("browser egress through a residential proxy", () => {
     const r = await tool(remote, "browser_navigate").execute("1", { url: "https://example.com" });
     expect(JSON.stringify(r)).not.toMatch(/paused|unreachable/);
   });
+
+  test("a click's safety check reads the page behind the same proxy as the click (Chrome is not relaunched)", async () => {
+    const { tailnetEgress, TAILNET_BROWSER_PROXY } = await import("../sandbox/tailnet-egress.js");
+    const ensure = vi.spyOn(tailnetEgress, "ensure").mockResolvedValue({ computerId: "pc", tailnet: "up", proxyReachable: true, checkedAt: "" } as any);
+    try {
+      const shell = new FakeVmShell();
+      shell.execute = async (command: string) => {
+        shell.commands.push(command);
+        const text = command.includes("'get' 'url'") ? "https://shop.example.com/checkout" : "Paga ora";
+        return { stdout: JSON.stringify({ success: true, data: text }), stderr: "", exitCode: 0 };
+      };
+      const tools = createBrowserTools(CWD, "growth-egress-6", ["browser_click", "browser_press"], undefined, "/tmp/out", undefined, undefined,
+        { shell, egress: { name: "home", url: "socks5://127.0.0.1:1", tailnet: { computerId: "pc", mode: "full" } as any } });
+      const click = tool(tools, "browser_click");
+      const target = await click.autonomyClassify({ selector: "#pay" });
+      expect(target).toMatchObject({ label: "Paga ora", domain: "shop.example.com", effect: { effect: "spend" } });
+      await target.snapshot();
+      await click.execute("1", { selector: "#pay" });
+      await tool(tools, "browser_press").autonomyClassify({ key: "Enter" });
+      const launching = shell.commands.filter((c) => c.includes("--cdp"));
+      expect(launching.length).toBeGreaterThanOrEqual(5);
+      // the settings agentChromeEnsureScript compares: one value, so the Chrome that runs is kept
+      const settings = new Set(launching.flatMap((c) => c.match(/"proxy":(?:null|"[^"]*")/g) ?? []));
+      expect([...settings]).toEqual([`"proxy":"${TAILNET_BROWSER_PROXY}"`]);
+    } finally {
+      ensure.mockRestore();
+    }
+  });
+
+  test("a click that will be refused (line down, policy block) never touches the browser first", async () => {
+    const { tailnetEgress } = await import("../sandbox/tailnet-egress.js");
+    const ensure = vi.spyOn(tailnetEgress, "ensure").mockResolvedValue({ computerId: "pc", tailnet: "up", proxyReachable: false, checkedAt: "" } as any);
+    try {
+      const shell = new FakeVmShell();
+      const tools = createBrowserTools(CWD, "growth-egress-7", ["browser_click"], undefined, "/tmp/out", undefined, undefined,
+        { shell, egress: { name: "home", url: "socks5://127.0.0.1:1", tailnet: { computerId: "pc", mode: "full" } as any } });
+      await expect(tool(tools, "browser_click").autonomyClassify({ selector: "#pay" })).rejects.toThrow(/unreachable/);
+      expect(shell.commands.filter((c) => c.includes("--cdp"))).toHaveLength(0);
+    } finally {
+      ensure.mockRestore();
+    }
+  });
+
+  test("on this server the click's safety check runs behind the sandbox network proxy", async () => {
+    const tools = createBrowserTools(CWD, "growth-egress-8", ["browser_click"], undefined, "/tmp/out", undefined, network());
+    await tool(tools, "browser_click").autonomyClassify({ selector: "#pay" });
+    const gets = spawned.filter((a) => a.includes("get"));
+    expect(gets.length).toBeGreaterThan(0);
+    for (const a of gets) expect(a).toEqual(expect.arrayContaining(["--proxy", "http://127.0.0.1:9"]));
+  });
 });
 
 describe("payment cards in the browser", () => {
