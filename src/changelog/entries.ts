@@ -33,6 +33,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-22-etsy-complete",
+    date: "2026-12-22",
+    kind: "improved",
+    title: "Etsy: ora il connettore fa tutto",
+    summary: "Spedizioni, resi, foto, video, varianti, traduzioni: tutto quello che Etsy permette di gestire da fuori.",
+    body: [
+      "Il connettore Etsy passa da 18 a **87 strumenti**.",
+      "",
+      "- **Negozio**: profili di spedizione, tempi di lavorazione, politiche di reso, sezioni, testi e festività.",
+      "- **Annunci**: foto, video, file digitali, varianti, attributi, personalizzazione, traduzioni e dati di sicurezza europei.",
+      "- **Ordini**: stato, tracking completo, articoli venduti e pagamenti.",
+      "- **Categorie**: la ricerca ora trova quelle a ogni livello, prima solo le 15 principali.",
+      "",
+      "Ogni modifica aspetta il tuo ok. Dopo l'aggiornamento premi **Reconnect** nelle impostazioni del connettore: servono due permessi nuovi.",
+      "",
+      "Messaggi con gli acquirenti, rimborsi, coupon e pubblicità restano su Etsy: le sue API non li prevedono.",
+    ].join("\n"),
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
+  },
+  {
     id: "2026-12-22-browser-click-blank",
     date: "2026-12-22",
     kind: "fixed",
@@ -2188,7 +2208,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- **Ovunque**: dalla pagina Connectors (scegli il tipo quando aggiungi un connettore), dalla pagina dell'agente, chiedendo a Polpo in chat, dall'API, dall'SDK e dal connettore MCP.",
     ].join("\n"),
     highlight: true,
-    cta: { label: "Apri i connettori", to: "/connectors" },
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
   },
   {
     id: "2026-11-28-run-with-vault",
@@ -2296,7 +2316,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- **Ovunque**: dalla pagina Connectors, chiedendo a Polpo in chat, dall'API, dall'SDK e dal connettore MCP.",
     ].join("\n"),
     highlight: true,
-    cta: { label: "Apri i connettori", to: "/connectors" },
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
   },
   {
     id: "2026-11-28-continue-reopens-mission",
@@ -3420,7 +3440,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- Per tutti basta accedere con il proprio account: nessuna app OAuth da creare.",
     ].join("\n"),
     highlight: false,
-    cta: { label: "Apri i connettori", to: "/connectors" },
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
   },
   {
     id: "2026-11-22-opencode",
@@ -3516,7 +3536,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- Le icone compaiono ovunque ci sono i connettori: elenco, impostazioni, strumenti dell'agente e strumenti del task; via MCP (`icon_url`) e nelle risposte di Polpo. La rilevazione è disponibile anche dall'API (`POST /api/v1/connectors/discover`), da MCP (`polpo_connector_add` con `detect_only`) e chiedendolo a Polpo.",
     ].join("\n"),
     highlight: false,
-    cta: { label: "Apri i connettori", to: "/connectors" },
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
   },
   {
     id: "2026-11-22-harness-gateways",
@@ -3599,7 +3619,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- Le finestre dei connettori ora stanno sempre nello schermo: i pulsanti restano visibili e si scorre solo il contenuto.",
     ].join("\n"),
     highlight: true,
-    cta: { label: "Apri i connettori", to: "/connectors" },
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
   },
   {
     id: "2026-11-22-compaction-fix",
@@ -3799,7 +3819,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "- Puoi anche chiedere a Polpo in chat: \"collega Notion\" o \"dai Gmail all'assistente\".",
     ].join("\n"),
     highlight: true,
-    cta: { label: "Apri i connettori", to: "/connectors" },
+    cta: { label: "Apri i connettori", to: "/connectors?tab=servers" },
   },
   {
     id: "2026-11-19-agents-talk-live",

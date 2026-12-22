@@ -274,11 +274,12 @@ export function registerMcpServerTools(tool: Register, deps: McpDeps): void {
     if (what === "status") {
       const r = await apiGet(deps, `/mcp-servers/${enc(id)}`);
       if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Reading ${id}`);
-      const a = (r.data as { account?: { connected: boolean; clientReady: boolean; scopes: string[]; callbackUrl?: string; connectedAt?: string; connectedBy?: string } }).account;
+      const a = (r.data as { account?: { connected: boolean; clientReady: boolean; scopes: string[]; missingScopes?: string[]; callbackUrl?: string; connectedAt?: string; connectedBy?: string } }).account;
       if (!a) return fail(`${id} does not work on a connected account (its auth uses keys only).`);
       return ok(`${id}: ${a.connected ? `account connected${a.connectedAt ? ` on ${a.connectedAt.slice(0, 10)}` : ""}${a.connectedBy ? ` by ${a.connectedBy}` : ""}` : "no account connected"}`
+        + `${a.missingScopes?.length ? `; it lacks permissions this version's tools need (${a.missingScopes.join(", ")}): connect it again with action "start"` : ""}`
         + `${a.clientReady ? "" : "; the app's client id / secret are not saved yet"}. Callback URL for the provider's app: ${a.callbackUrl ?? "(open the dashboard)"}.`,
-      { id, connected: a.connected, ...(a.callbackUrl ? { callback_url: a.callbackUrl } : {}), scopes: a.scopes });
+      { id, connected: a.connected, ...(a.callbackUrl ? { callback_url: a.callbackUrl } : {}), scopes: a.scopes, ...(a.missingScopes?.length ? { missing_scopes: a.missingScopes } : {}) });
     }
     const r = await apiSend(deps, "POST", `/mcp-servers/${enc(id)}/oauth/start`, {});
     if (!r.ok) return r.status === 404 ? notFound(id) : apiError(r, `Connecting ${id}`);

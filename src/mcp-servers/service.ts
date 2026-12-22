@@ -10,6 +10,7 @@ import type { ConnectorManager } from "../mcp/manager.js";
 import type { HostedServerSuiteSettings } from "@polpo-ai/core/agent-suites";
 import { readSecret, runTool, secretStatus, writeSecretValue, type HostedRuntimeDeps } from "./runtime.js";
 import { exchangeAuthorizationCode, type FetchLike } from "./http-executor.js";
+import { withoutFileContents } from "./file-parts.js";
 import { renderString } from "./template.js";
 import { McpServerStore } from "./store.js";
 import { McpServerInputError, normalizeSpec, specProblems } from "./validate.js";
@@ -666,10 +667,14 @@ export class McpServerService {
     const vault = this.deps.vault();
     const connected = !!(await readSecret(vault, s, s.auth.refreshTokenSecret));
     const clientReady = !!(await readSecret(vault, s, s.auth.clientIdSecret)) && (!s.auth.clientSecretSecret || !!(await readSecret(vault, s, s.auth.clientSecretSecret)));
+    // permissions the tools need that the account did not give (a newer version asks for more): connect it again
+    const granted = connected && meta.account?.scope ? new Set(meta.account.scope.split(/[\s,]+/)) : undefined;
+    const missingScopes = granted ? (s.auth.scopes ?? []).filter((x) => !granted.has(x)) : [];
     return {
       connected, clientReady,
       refreshTokenSecret: s.auth.refreshTokenSecret,
       scopes: s.auth.scopes ?? [],
+      ...(missingScopes.length ? { missingScopes } : {}),
       ...(s.auth.appToken?.tools.length ? { appTokenTools: s.auth.appToken.tools } : {}),
       ...(connected && meta.account ? meta.account : {}),
     };
@@ -1032,7 +1037,7 @@ export class McpServerService {
     if (!call || call.status !== "pending") return call;
     const at = new Date().toISOString();
     if (decision === "rejected") {
-      const next: PendingCall = { ...call, status: "rejected", resolvedAt: at, ...(by ? { resolvedBy: by } : {}) };
+      const next: PendingCall = { ...call, input: withoutFileContents(call.input), status: "rejected", resolvedAt: at, ...(by ? { resolvedBy: by } : {}) };
       this.store.savePending(next);
       this.deps.changed?.(serverId, "pending");
       return next;
@@ -1043,7 +1048,8 @@ export class McpServerService {
       ? await runTool({ serverId, spec, ...(call.version ? { version: call.version } : {}), toolName: call.tool, input: call.input, source: "approval", approved: true, ...(call.approvalId ? { approvalId: call.approvalId } : {}) }, this.runtimeDeps())
       : { ok: false, text: "The server has no deployed version any more", error: "The server has no deployed version any more", ms: 0 };
     const next: PendingCall = {
-      ...call, status: result.ok ? "done" : "failed", resolvedAt: at, ...(by ? { resolvedBy: by } : {}),
+      // the call ran: the record keeps what was asked, not the uploaded bytes
+      ...call, input: withoutFileContents(call.input), status: result.ok ? "done" : "failed", resolvedAt: at, ...(by ? { resolvedBy: by } : {}),
       result: { ok: result.ok, text: result.text.slice(0, 4000), ...(result.error ? { error: result.error } : {}) },
     };
     this.store.savePending(next);

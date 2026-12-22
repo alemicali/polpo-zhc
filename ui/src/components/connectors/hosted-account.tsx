@@ -89,6 +89,11 @@ export function HostedAccount({ serverId, provider, account, onConnected }: {
         </Button>
       </div>
       {!status.clientReady && <p className="text-xs text-warning">Save the app's keys first: then you can connect the account.</p>}
+      {status.missingScopes?.length ? (
+        <p className="text-xs text-warning" data-testid="hosted-account-missing-scopes">
+          This version needs new permissions from {provider} ({status.missingScopes.join(", ")}): reconnect the account to allow them. Until then the tools that need them are refused.
+        </p>
+      ) : null}
       {status.callbackUrl && <CallbackUrl url={status.callbackUrl} provider={provider} />}
       {status.appTokenTools?.length ? <p className="text-micro text-muted-foreground">Without an account only {status.appTokenTools.join(", ")} work.</p> : null}
     </div>

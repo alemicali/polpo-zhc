@@ -148,7 +148,9 @@ and the refresh token goes to the vault. Each call then gets a short-lived acces
 memory, never logged); a rotated refresh token (Etsy) is written back to the vault. `appToken` lists
 tools that run with an application token instead (client credentials; eBay's marketplace search), so
 they work before an account is connected. `POST /mcp-servers/{id}/oauth/disconnect` removes the refresh
-token. Fields: `authorizeUrl`, `tokenUrl` (https), `clientIdSecret`, `clientSecretSecret?`,
+token. When a newer version of the server asks for more `scopes` than the account gave, its status
+lists them in `missingScopes` (dashboard: a warning next to **Reconnect**; `polpo_mcp_server_connect`
+says it too). Fields: `authorizeUrl`, `tokenUrl` (https), `clientIdSecret`, `clientSecretSecret?`,
 `refreshTokenSecret`, `scopes`, `clientAuth` (`basic` | `body`), `pkce`, `scopesOnRefresh`,
 `redirectUri?` (when it is not the callback URL, e.g. `{{settings.ru_name}}`), `authorizeParams`,
 `appToken { scopes?, tools }`.
@@ -288,7 +290,7 @@ tools that need approval, its maturity ("tested with the live API" or not) and i
 | **Printful** (revision 2) | Print on demand | stores, categories, products (filter + paging), product summary, **find_variant** (color / size), variant, shipping rates, order cost estimate, mockup result, orders | `create_order` (a **draft**, never confirmed) | `store_id` (→ `X-PF-Store-Id` on store endpoints) | revision 1 only |
 | **Gelato** (revision 1) | Print on demand | catalogs, catalog attributes, product search, product, prices, shipping methods, order quote, order, order search | `create_draft_order` (`orderType: "draft"`, fixed) | `currency`, `country` (defaults) | no |
 | **Printify** (revision 1) | Print on demand | shops, blueprints (search + paging), blueprint, print providers, **find_variant**, catalog shipping, shop products, product summary, shipping cost, orders | `create_order` (kept on hold; never sent to production) | `shop_id` (in the shop URLs) | no |
-| **Etsy** (revision 1) | Marketplace | connected account, shop, listings (by state, paged), listing, inventory, marketplace search, receipts (orders), receipt, shipping profiles, return policies, sections, reviews, payment ledger, categories | `create_draft_listing` (a **draft**), `update_listing` (activating publishes), `update_listing_inventory` (replaces it all), `add_tracking` | `shop_id` | no |
+| **Etsy** (revision 2) | Marketplace | 45 tools: account, shop, holidays, production partners, economic operators (GPSR), sections, shipping profiles and carriers, processing profiles, return policies, listings (own, featured, any shop's, batch), inventory, attributes, photos, videos, digital files, variation photos, personalization, translations, orders, items sold, payments, ledger, reviews, categories (every level, with their path) and their attributes, marketplace search | 42 tools: create / change / delete for everything above; `create_draft_listing` makes a **draft**, `update_listing` with `state: active` publishes it, `update_listing_inventory` replaces it all | `shop_id` | reads of revision 1 |
 | **eBay** (revision 1) | Marketplace | marketplace search and item (app token, no account needed), connected account, inventory items, offers, locations, business policies, orders, order, transactions, funds | `upsert_inventory_item`, `create_offer` (unpublished), `publish_offer` (a live listing), `withdraw_offer`, `update_price_quantity`, `ship_order` | `marketplace_id` (EBAY_IT), `content_language` (it-IT), `ru_name` | no |
 
 Etsy and eBay work on a **connected account** (see Security model): install with the app's keys, then
@@ -296,6 +298,14 @@ Etsy and eBay work on a **connected account** (see Security model): install with
 developers.etsy.com (keystring + shared secret; a new app has personal access to your own shop) and add
 the callback URL shown in Polpo. eBay: a Production keyset (App ID + Cert ID) and a RuName whose *auth
 accepted URL* is the callback URL; put the RuName in the settings.
+
+The Etsy template has a tool for every operation of the Open API v3 a seller uses on a shop
+(`src/__tests__/etsy-template.test.ts` checks tools, inputs, answers and scopes against Etsy's spec and
+lists what is left out and why). Upgrading from revision 1 asks for two more permissions (`shops_w`,
+`listings_d`): **Reconnect** the account after the update. To sell a physical item: shipping profile →
+processing profile → return policy → draft listing → photos → activate. Etsy's API has no buyer
+messages, refunds, coupons, ads or shipping labels: those stay on etsy.com. 87 tool definitions are about
+15,000 tokens for whoever may use them all: give an agent only the ones it needs (`connectorTools`).
 
 `create_mockup_task` (Printful) is free of charge on Printful's side and rate-limited; it needs no
 approval by default (turn `requiresApproval` on in the draft if you want one).
@@ -358,7 +368,9 @@ right. At the same revision, install only saves settings and access.
 | `spec.settingsSchema[]` | `{ key, label, type: string \| number \| enum \| boolean, help?, required?, default?, options?, pattern?, min?, max?, fromAccount? }`. `fromAccount: { tool, field }` (servers with a connected account): when the account is connected and the setting is empty, the read-only `tool` runs and the setting takes `field` of its result (Etsy's `shop_id` from `get_me`). |
 | `spec.headers`, `spec.query` | templates sent with every HTTP tool |
 | `spec.scopes.<name>` | `{ description?, headers?, query? }`, applied to tools with `scopes: ["<name>"]` |
-| `tool.http.response` | `pick`, `fields`, `maxChars`, `filters[] { path, input? \| value?, match? }`, `page { offsetInput?, limitInput?, defaultLimit?, maxLimit? }`, `aggregates.<key> { path, op }` |
+| `tool.http.bodyType` | `json` (default), `form` (lists comma-separated), `multipart` (the body's keys are text fields, `files` the file parts). A list in `query` goes comma-separated too |
+| `tool.http.files.<field>` | multipart: `{ base64?, url?, filename?, accept?, maxBytes? }`, templates on the input. `base64`: the content (Polpo's agents pass `$file:<path>`, one of their files); `url`: a public https URL Polpo downloads without credentials, never from a private address, at most 3 redirects. `accept`: content-type prefixes checked on the bytes; `maxBytes`: default 20 MB, at most 100 MB. Approvals and logs keep the file's name and size, not its bytes |
+| `tool.http.response` | `pick`, `flatten { children, name?, as? }` (a tree as a list, with the path of names), `fields`, `maxChars`, `filters[] { path, input? \| value?, match? }`, `page { offsetInput?, limitInput?, defaultLimit?, maxLimit? }`, `aggregates.<key> { path, op }` |
 | placeholders | `{{input.x}}`, `{{settings.x}}`, `{{secrets.X}}` (headers / query only), fallbacks `?? "literal"` or `?? settings.x` |
 
 ## Surfaces
