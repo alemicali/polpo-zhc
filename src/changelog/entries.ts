@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-22-plan-approval-gmail",
+    date: "2026-12-22",
+    kind: "fixed",
+    title: "Email inviate dopo l'ok al piano",
+    summary: "Se approvi il piano di un agente che prevede un'email, ora l'email parte davvero: prima Gmail la rifiutava.",
+    body: [
+      "Alcuni servizi, come Gmail, chiedono una conferma prima di inviare.",
+      "",
+      "- Il tuo **ok al piano** ora vale anche come conferma per le azioni previste dal piano.",
+      "- Prima il piano risultava approvato ma l'invio veniva rifiutato, anche riprovando.",
+      "- Quello che esce dal piano continua a chiederti l'ok.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-22-tailscale-no-expiry",
     date: "2026-12-22",
     kind: "improved",

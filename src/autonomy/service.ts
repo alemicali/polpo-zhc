@@ -67,7 +67,15 @@ export interface DecideOptions {
 }
 
 /** A decision, with the intent whose preview the final submit must match (§6.4). */
-export type DecideResult = AutonomyResult & { intent?: { id: string; goal: string; preview?: Record<string, string> } };
+export type DecideResult = AutonomyResult & {
+  intent?: { id: string; goal: string; preview?: Record<string, string> };
+  /**
+   * The call runs because a person approved the intent it is inside: that approval's request id (the
+   * intent's id when they wrote it). A connector whose server asks to confirm the action is answered
+   * for them, as after an approval of the single call (src/mcp/elicitation.ts).
+   */
+  approvalId?: string;
+};
 
 export interface AskOptions {
   origin: ApprovalOrigin;
@@ -269,6 +277,10 @@ export class AutonomyService {
     const inside = check.inside[0];
     if (inside && call.domain && inside.intent.scope.preview && (result.decision === "auto" || result.decision === "notify")) {
       result.intent = { id: inside.intent.id, goal: inside.intent.goal, preview: inside.intent.scope.preview };
+    }
+    // resolvedBy: a person said yes (an intent that started by itself has none)
+    if (inside?.intent.resolvedBy && result.source.layer === "intent" && (result.decision === "auto" || result.decision === "notify")) {
+      result.approvalId = inside.intent.approvalId ?? inside.intent.id;
     }
     if (!o.dryRun) {
       if (inside && result.source.layer === "intent") this.intents.counted(inside.intent, { irreversible: inside.irreversible, ...(call.amount !== undefined ? { amount: call.amount } : {}) });

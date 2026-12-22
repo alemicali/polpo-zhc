@@ -4,7 +4,7 @@
  * it gets error -32021 and the action never runs.
  *
  * Polpo answers for the person only when the person approved this very call in Polpo (an approval
- * card in the chat, or a task's approval): the call then runs inside `runApprovedCall`, and the
+ * card in the chat, a task's approval, or an approved intent the call is inside): the call then runs inside `runApprovedCall`, and the
  * server's form is filled with its defaults (a confirmation box: yes). Without that approval the form
  * is declined and the tool is remembered as one that needs the person (`needsPersonConfirmation`):
  * the autonomy gate asks them on the next call, and that call goes through.
