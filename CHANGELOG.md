@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Notifications name agents by their display name (`notificationNames`, also Telegram and other channels); an approval's browser notification reads «🔔 Serve il tuo ok · Atlas» with the action and its summary.
 
 ### Fixed
+- An approved plan is enough for connectors that ask to confirm an action (2026-12-22): a call inside an intent a person approved now carries that approval, so Gmail's confirmation of `send_message` is answered for them. Before, only the approval of the single call counted: the plan was approved, the email was refused («they have not approved it in Polpo yet») and calling again gave the same refusal. An intent that started by itself is nobody's approval, as before. `src/autonomy/service.ts`, `src/autonomy/chat-gate.ts`, `src/autonomy/gate.ts`.
 - Browser notifications that replace one with the same tag (a second test, a request updated) now alert again (`renotify`); before Chrome swapped them in silently, so a repeated test seemed not to arrive. Each test has its own tag; warnings stay on screen until dismissed.
 
 ### Fixed

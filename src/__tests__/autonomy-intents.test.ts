@@ -15,6 +15,7 @@ import { AutonomyService, registerAutonomy } from "../autonomy/service.js";
 import { directAutonomy, handleAutonomyWire } from "../autonomy/bridge.js";
 import { wrapToolsWithGate } from "../autonomy/gate.js";
 import { gateChatCall } from "../autonomy/chat-gate.js";
+import { currentApprovedCall } from "../mcp/elicitation.js";
 import { approvalMessage, chatToContinue } from "../autonomy/chat-resume.js";
 import { intentRoutes } from "../server/routes/intents.js";
 
@@ -166,6 +167,43 @@ describe("intents in the service and the gates", () => {
     expect(again.reason).toMatch(/outside the intent "Publish the lamp on Vinted": the intent's 1 irreversible actions are used up/);
     // another thread is not covered
     expect((await service.decide(click, { agent: "atlas", context: "task", thread: { kind: "task", id: "t2" } })).source.layer).not.toBe("intent");
+  });
+
+  it("a call inside an intent the person approved carries that approval: a connector that asks to confirm it (Gmail) is answered for them", async () => {
+    const { dir, service, resolve } = await setup({ level: "L2" });
+    const mail = { goal: "Answer Andrea", outcome: "one email sent", scope: { tools: ["mcp__gmail__send_message"], effects: ["communicate"], maxActions: 2, maxIrreversible: 2 } };
+    const args = { to: ["andrea@example.com"], body: "Hi" };
+    // the connector already asked once: its tool is on "ask", and the approved intent still covers it
+    const meta = { ask: true };
+
+    // the chat loop
+    await service.intentTool("intent_propose", mail, { agent: "atlas", context: "chat", thread: { kind: "session", id: "s1" }, origin: { sessionId: "s1" } });
+    await resolve("apr_1", "approved");
+    expect(await gateChatCall(dir, { agent: "atlas", sessionId: "s1", tool: "mcp__gmail__send_message", args, meta })).toEqual({ run: true, approvalId: "apr_1" });
+    // outside it (another chat) the person is asked as before
+    expect(await gateChatCall(dir, { agent: "atlas", sessionId: "s2", tool: "mcp__gmail__send_message", args, meta })).toMatchObject({ run: false });
+
+    // the run toolset (tasks)
+    const thread = { kind: "task" as const, id: "t1" };
+    await service.intentTool("intent_propose", mail, { agent: "atlas", context: "task", thread, origin: { taskId: "t1" } });
+    const id = service.intents.list({ taskId: "t1" })[0].approvalId!;
+    await resolve(id, "approved");
+    const seen: Array<string | undefined> = [];
+    const tool = { name: "mcp__gmail__send_message", label: "send", description: "", parameters: {}, autonomyMeta: meta,
+      execute: async () => { seen.push(currentApprovedCall()); return { content: [], details: undefined }; } } as unknown as AgentTool<any>;
+    const [wrapped] = wrapToolsWithGate([tool], { access: directAutonomy(service), agent: "atlas", context: "task", thread, origin: { taskId: "t1" } });
+    await wrapped.execute("c1", args);
+    expect(seen).toEqual([id]);
+  });
+
+  it("an intent that started by itself is nobody's approval", async () => {
+    const { service } = await setup({ level: "L3" });
+    const thread = { kind: "session" as const, id: "s1" };
+    const now = new Date().toISOString();
+    (service.intents as unknown as { load(): Intent[] }).load().push(intent({ tools: ["mcp__gmail__send_message"], effects: ["communicate"], maxIrreversible: 1 }, { thread, createdAt: now, updatedAt: now }));
+    const r = await service.decide({ tool: "mcp__gmail__send_message", args: {} }, { agent: "atlas", context: "chat", thread });
+    expect(r.source.layer).toBe("intent");
+    expect(r.approvalId).toBeUndefined();
   });
 
   it("composite: the person leaves a step out; a step that leaves its scope stops alone", async () => {

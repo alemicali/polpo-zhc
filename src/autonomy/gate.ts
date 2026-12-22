@@ -78,7 +78,8 @@ export function wrapToolsWithGate(tools: AgentTool<any>[], g: GateContext): Agen
         if (result.decision === "deny") return text(`Not allowed: ${result.reason}. Do not try another way to do the same thing; tell the person if it matters.`, true);
         if (result.decision !== "ask" || OWN_APPROVAL.has(tool.name) || meta?.requiresApproval) {
           const mismatch = await preSubmitCheck(result, target);
-          return mismatch ? text(mismatch, true) : original(id, params, signal, onUpdate);
+          // inside an intent the person approved: a connector that asks to confirm it is answered for them
+          return mismatch ? text(mismatch, true) : runApprovedCall(result.approvalId, () => original(id, params, signal, onUpdate));
         }
         // a message to a person from a chat: the chat's own preview already asked (the person sends it)
         if (g.context !== "task" && result.source.ruleId === "seed-chat-message-preview") return original(id, params, signal, onUpdate);

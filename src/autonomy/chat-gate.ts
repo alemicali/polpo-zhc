@@ -43,7 +43,7 @@ export async function gateChatCall(polpoDir: string, o: {
     if (result.decision === "deny") return { run: false, text: `Not allowed: ${result.reason}. Do not try another way to do the same thing; tell the person if it matters.` };
     if (result.decision !== "ask" || result.source.ruleId === "seed-chat-message-preview" || o.meta?.requiresApproval || o.tool === "browser_autofill") {
       const mismatch = await preSubmitCheck(result, target);
-      return mismatch ? { run: false, text: mismatch } : { run: true };
+      return mismatch ? { run: false, text: mismatch } : { run: true, ...(result.approvalId ? { approvalId: result.approvalId } : {}) };
     }
 
     // the same call was already asked in this chat: its answer (once), or still waiting
