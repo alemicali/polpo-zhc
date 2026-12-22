@@ -36,14 +36,14 @@ import { FREE_DAEMON_FN, FREE_PORT_FN } from "./port-strays.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { VaultStore } from "@polpo-ai/core";
-import { TAILSCALE_AUTH_KEY_NAMES, egressDirectNoProxy, type EgressMode, type TailnetEgressRef } from "@polpo-ai/core/sandbox";
+import { egressDirectNoProxy, type EgressMode, type TailnetEgressRef } from "@polpo-ai/core/sandbox";
 import {
   blockKeepsExemption, EGRESS_FETCH_FN, EGRESS_IP_URL, EGRESS_NET_USER, EGRESS_TUNNEL_INSTALL_COMMAND, EGRESS_TUNNEL_SCRIPT, EGRESS_TUNNEL_SCRIPT_FILE, EGRESS_TUNNEL_SCRIPT_VERSION,
   EGRESS_TUNNEL_TABLE, EGRESS_VERIFY_TTL_MS, desiredTunnel, egressTunnelCommand, observedTunnelState, parseDirectSync, parseEgressProbe, parseExitIps,
   parseTunnelInspection, refFailurePolicy, tunnelHealthy, tunnelNeedsExempt, tunnelNeedsTailnetRestart, tunnelPresent,
   type EgressTunnelStatus, type TunnelInspection,
 } from "./egress-tunnel.js";
-import { pickCredential, resolveVaultRef } from "@polpo-ai/core/vault-ref";
+import { tailscaleJoinKey } from "./tailscale-auth.js";
 import { createSecretMasker } from "../vault/env-from-vault.js";
 
 /** Pinned Tailscale release for VMs without it (the runner images install the same one). */
@@ -599,11 +599,6 @@ function updateSharedState(file: string, fn: (state: SharedTailnetState) => void
     writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
     renameSync(tmp, file);
   } catch { /* best effort */ }
-}
-
-/** The auth key from its vault entry (only in memory, on its way to the VM's 0600 file). */
-async function readAuthKey(ref: TailnetEgressRef, store: VaultStore | undefined): Promise<string | undefined> {
-  return pickCredential(await resolveVaultRef(store, ref.authKey), TAILSCALE_AUTH_KEY_NAMES);
 }
 
 // ── The runtime ─────────────────────────────────────────────────────────
@@ -1257,7 +1252,7 @@ export class TailnetEgress {
           // blocked (a machine blocked before it joined: recreated by recover / reset): tailscaled
           // joins with the block still in place, exempt (never by lowering the block for everything)
           if (!started) await exempt();
-          key = await readAuthKey(ref, this.opts.vaultStore ?? vaultStore);
+          key = await tailscaleJoinKey(this.opts.vaultStore ?? vaultStore, ref.authKey, ref.tags, ref.hostname);
           if (!key) return down(`No Tailscale auth key in the vault entry ${ref.authKey.owner} / ${ref.authKey.service} (settings.tailscale.authKey)`);
           if (!rejoinReason) this.opts.onProgress?.(`Computer "${ref.computerId}" is joining the tailnet as ${ref.hostname}…`);
           let failed: string | undefined;
