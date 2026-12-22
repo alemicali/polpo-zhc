@@ -5088,6 +5088,8 @@ export interface McpServerAccountStatus {
   clientReady: boolean;
   refreshTokenSecret: string;
   scopes: string[];
+  /** Permissions this version's tools need that the connected account did not give: connect it again. */
+  missingScopes?: string[];
   appTokenTools?: string[];
   /** The URL to register in the provider's app (Etsy: callback URL; eBay: the RuName's accepted URL). */
   callbackUrl?: string;
@@ -5108,9 +5110,11 @@ export interface McpServerTool {
   kind: "http" | "code";
   http?: {
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; url: string; headers?: Record<string, string>; query?: Record<string, string>; body?: unknown;
-    bodyType?: "json" | "form";
+    bodyType?: "json" | "form" | "multipart";
+    /** multipart: the file parts by form field (base64 or a public https URL, as templates on the input). */
+    files?: Record<string, { base64?: string; url?: string; filename?: string; accept?: string[]; maxBytes?: number }>;
     response?: {
-      pick?: string; fields?: string[]; maxChars?: number;
+      pick?: string; flatten?: { children: string; name?: string; as?: string }; fields?: string[]; maxChars?: number;
       filters?: Array<{ path: string; input?: string; value?: string | number | boolean; match?: "equals" | "contains" | "in" | "gte" | "lte" }>;
       page?: { offsetInput?: string; limitInput?: string; defaultLimit?: number; maxLimit?: number };
       aggregates?: Record<string, { path: string; op: "count" | "unique" | "min" | "max" | "sum" | "value" }>;

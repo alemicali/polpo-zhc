@@ -85,6 +85,12 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export interface HttpResponseMapping {
   /** JSONPath-ish pick: `result`, `$.data.items`, `items[0]`, `items[*].id`. Default: the whole body. */
   pick?: string;
+  /**
+   * Turn a picked tree into a flat list: every item followed by the items in its `children` field,
+   * recursively (that field is left out). With `name`, each item also gets `as` (default "path"): the
+   * names from the root ("Home & Living > Lighting > Lamps"). Applied before filters and paging.
+   */
+  flatten?: { children: string; name?: string; as?: string };
   /** Keep only these fields of the picked object (or of each item of a picked list). Dotted paths allowed. */
   fields?: string[];
   /** Cut the text the model sees at this many characters (default: the server's maxResultChars). */
@@ -150,6 +156,20 @@ export interface HttpErrorMapping {
   message: string;
 }
 
+/** A file of a multipart body: its bytes come in base64, or from a public https URL Polpo downloads (no credentials sent). */
+export interface HttpFilePart {
+  /** Template of the base64 content (a data: URL is fine; agents pass "$file:<path>", which becomes base64 before the call). */
+  base64?: string;
+  /** Template of a public https URL. */
+  url?: string;
+  /** Template of the file name sent (default: the URL's, else the field's name). */
+  filename?: string;
+  /** Content types accepted, as prefixes ("image/", "application/pdf"); default any. */
+  accept?: string[];
+  /** Most bytes (default 20 MB, at most 100 MB). */
+  maxBytes?: number;
+}
+
 /** A declarative HTTP tool: one request built from the input, executed by Polpo. */
 export interface HttpToolSpec {
   method: HttpMethod;
@@ -165,7 +185,9 @@ export interface HttpToolSpec {
    * value is missing are left out. Omitted: no body.
    */
   body?: unknown;
-  bodyType?: "json" | "form";
+  bodyType?: "json" | "form" | "multipart";
+  /** multipart: the file parts by form field (the body's keys are the text fields). A file whose sources are both empty is left out. */
+  files?: Record<string, HttpFilePart>;
   response?: HttpResponseMapping;
   pagination?: HttpPagination;
   errors?: HttpErrorMapping[];
@@ -486,6 +508,10 @@ export const DEFAULT_LIMITS: Required<McpServerLimits> = {
   idleMs: 5 * 60_000,
   depsMaxMb: 100,
 };
+
+/** A file of a multipart body: the default and the most a tool may allow. */
+export const DEFAULT_FILE_PART_BYTES = 20 * 1024 * 1024;
+export const MAX_FILE_PART_BYTES = 100 * 1024 * 1024;
 
 export const DEFAULT_RATE_LIMITS: PublicRateLimits = { perIpPerMinute: 30, globalPerMinute: 300 };
 

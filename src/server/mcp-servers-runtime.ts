@@ -9,6 +9,7 @@ import { connectorManagerFor } from "../mcp/runtime.js";
 import { McpServerService, type HostedSuiteCheck, type HostedSuiteGate } from "../mcp-servers/service.js";
 import { buildCodeTools } from "../mcp-servers/code-build.js";
 import { setHostedApprovalHook, hostedDeps, sharedCodeRunner } from "../mcp-servers/host.js";
+import { withoutFileContents } from "../mcp-servers/file-parts.js";
 import type { McpServerSpec, McpServerTool, PendingCall } from "../mcp-servers/types.js";
 
 export const MCP_SERVER_APPROVAL_GATE = "mcp-server-call";
@@ -55,13 +56,15 @@ export function mcpServerServiceFor(o: Orchestrator): McpServerService {
 }
 
 async function requestApproval(o: Orchestrator, call: PendingCall, tool: Pick<McpServerTool, "name" | "title">, spec: Pick<McpServerSpec, "name">): Promise<string | undefined> {
+  // the approval shows and keeps what is asked, not the bytes of an uploaded file (the queued call has them)
+  const input = withoutFileContents(call.input);
   const request = await o.requestHumanApproval({
     gateId: MCP_SERVER_APPROVAL_GATE,
     gateName: `${spec.name} · ${tool.title ?? tool.name}`,
     payload: {
       kind: "mcp_server_call", serverId: call.serverId, callId: call.id, tool: call.tool, ...(call.version ? { version: call.version } : {}),
-      input: call.input, ...(call.requestedBy ? { requestedBy: call.requestedBy } : {}),
-      summary: `${spec.name}: ${tool.title ?? tool.name} wants to run with ${JSON.stringify(call.input).slice(0, 400)}`,
+      input, ...(call.requestedBy ? { requestedBy: call.requestedBy } : {}),
+      summary: `${spec.name}: ${tool.title ?? tool.name} wants to run with ${JSON.stringify(input).slice(0, 400)}`,
     },
   });
   return request?.id;

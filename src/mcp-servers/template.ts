@@ -10,7 +10,7 @@
  *
  * Picks are JSONPath-ish: `result`, `$.data.items`, `items[0]`, `items[*].id`, `a.b[2].c`.
  *
- * Shaping (so large responses stay useful): pick → filters (by the tool's input) → local paging →
+ * Shaping (so large responses stay useful): pick → flatten (trees) → filters (by the tool's input) → local paging →
  * fields, plus aggregates computed on the whole response (counts, unique values, min / max); and
  * when the text is still too long, whole list items are dropped (saying how many) instead of
  * cutting the JSON in the middle.
@@ -249,13 +249,30 @@ export function aggregate(body: unknown, agg: HttpResponseAggregate): unknown {
   }
 }
 
+/** A tree as a flat list, parents before their children (see HttpResponseMapping.flatten). */
+export function flattenTree(items: unknown[], opts: NonNullable<HttpResponseMapping["flatten"]>): unknown[] {
+  const out: unknown[] = [];
+  const walk = (list: unknown[], above: string) => {
+    for (const item of list) {
+      if (!isPlain(item)) { out.push(item); continue; }
+      const { [opts.children]: children, ...rest } = item;
+      const path = opts.name ? [above, String(rest[opts.name] ?? "")].filter(Boolean).join(" > ") : "";
+      out.push(opts.name ? { ...rest, [opts.as ?? "path"]: path } : rest);
+      if (Array.isArray(children)) walk(children, path);
+    }
+  };
+  walk(items, "");
+  return out;
+}
+
 /**
- * Shape a response for the model: pick, filters (by input), local paging, fields, aggregates.
+ * Shape a response for the model: pick, flatten, filters (by input), local paging, fields, aggregates.
  * `input` is the tool call's input (filters and paging read it).
  */
 export function shapeResponse(body: unknown, mapping: HttpResponseMapping | undefined, input: Record<string, unknown> = {}): unknown {
   if (!mapping) return body;
   let value = mapping.pick ? getPath(body, mapping.pick) : body;
+  if (mapping.flatten && Array.isArray(value)) value = flattenTree(value, mapping.flatten);
   if (mapping.filters?.length && Array.isArray(value)) value = value.filter((item) => mapping.filters!.every((f) => matchesFilter(item, f, input)));
   let paging: { total: number; offset: number; limit: number } | undefined;
   if (mapping.page && Array.isArray(value)) {

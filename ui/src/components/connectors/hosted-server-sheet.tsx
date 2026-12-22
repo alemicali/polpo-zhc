@@ -123,6 +123,7 @@ function ToolEditor({ tool, onChange, onRemove }: { tool: McpServerTool; onChang
               <JsonField title="Query" hint="(name → template)" value={tool.http.query} onChange={(v) => set({ http: { ...tool.http!, query: v as Record<string, string> } })} rows={2} />
               <JsonField title="Headers" hint="({{secrets.NAME}} allowed here)" value={tool.http.headers} onChange={(v) => set({ http: { ...tool.http!, headers: v as Record<string, string> } })} rows={2} />
               {tool.http.method !== "GET" && <JsonField title="Body" hint="(JSON template)" value={tool.http.body} onChange={(v) => set({ http: { ...tool.http!, body: v } })} />}
+              {tool.http.bodyType === "multipart" && <JsonField title="Files" hint="(form field → { base64, url, filename, accept, maxBytes })" value={tool.http.files} onChange={(v) => set({ http: { ...tool.http!, files: v as never } })} rows={2} />}
               <JsonField title="Response mapping" hint="({ pick, fields, maxChars })" value={tool.http.response} onChange={(v) => set({ http: { ...tool.http!, response: v as never } })} rows={2} />
               <JsonField title="Error mapping" hint="([{ status, match?, message }])" value={tool.http.errors} onChange={(v) => set({ http: { ...tool.http!, errors: v as never } })} rows={2} />
             </div>

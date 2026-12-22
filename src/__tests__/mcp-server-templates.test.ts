@@ -463,8 +463,8 @@ describe("connected accounts (Etsy, eBay: OAuth authorization code)", () => {
     expect(url.searchParams.get("client_id")).toBe("ks-etsy-3");
     expect(url.searchParams.get("redirect_uri")).toBe("https://polpo.test/api/v1/mcp-servers/oauth/callback");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-    expect(url.searchParams.get("scope")).toBe("shops_r listings_r listings_w transactions_r transactions_w");
-    expect(started.authorizationUrl).toContain("scope=shops_r%20listings_r");
+    expect(url.searchParams.get("scope")).toBe("shops_r shops_w listings_r listings_w listings_d transactions_r transactions_w");
+    expect(started.authorizationUrl).toContain("scope=shops_r%20shops_w%20listings_r");
     const state = url.searchParams.get("state")!;
     expect(service.hasOAuthState(state)).toBe(true);
 
@@ -478,6 +478,12 @@ describe("connected accounts (Etsy, eBay: OAuth authorization code)", () => {
     expect(done.install).toMatchObject({ status: "installed", version: "1.0.0", settings: { shop_id: "555" } });
     expect((await call("GET", "/etsy")).body.data.account).toMatchObject({ connected: true, connectedBy: "person:a@b.c" });
     await expect(service.finishOAuth(state, "code-123")).rejects.toThrow(/expired or was already used/);
+
+    // an account connected before the tools needed more permissions: says which ones are missing
+    const connected = service.store.meta("etsy")!;
+    expect((await call("GET", "/etsy")).body.data.account.missingScopes).toBeUndefined(); // the provider did not say what it granted
+    service.store.saveMeta({ ...connected, account: { ...connected.account!, scope: "shops_r listings_r listings_w transactions_r transactions_w" } });
+    expect((await call("GET", "/etsy")).body.data.account.missingScopes).toEqual(["shops_w", "listings_d"]);
 
     const off = await call("POST", "/etsy/oauth/disconnect");
     expect(off.body.data).toEqual({ id: "etsy", connected: false });

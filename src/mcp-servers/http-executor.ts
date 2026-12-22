@@ -11,7 +11,8 @@
  */
 import { createHash } from "node:crypto";
 import { authorizeDestination, type Resolver } from "../sandbox/net-proxy.js";
-import { fitText, truncateText, renderBody, renderString, renderUrl, shapeResponse, TemplateError, placeholdersOf } from "./template.js";
+import { fitText, truncateText, renderBody, renderString, renderUrl, shapeResponse, TemplateError, placeholdersOf, renderValue } from "./template.js";
+import { FilePartError, loadFilePart } from "./file-parts.js";
 import { limitsOf, type MaskedRequest, type McpServerOAuthAccountAuth, type McpServerSettingValues, type McpServerSpec, type McpServerTool, type McpToolCallResult } from "./types.js";
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -326,7 +327,9 @@ export async function executeHttpTool(spec: McpServerSpec, tool: McpServerTool, 
   const mask = masker(Object.values(secretValues));
 
   const headers: Record<string, string> = { accept: "application/json" };
-  let body: string | undefined;
+  let body: string | FormData | undefined;
+  // what the logs and the Test section show of the body (a multipart body: its fields, never the bytes)
+  let shownBody: string | undefined;
   try {
     const templates = requestTemplates(spec, tool);
     for (const [name, template] of Object.entries(templates.headers)) {
@@ -334,7 +337,9 @@ export async function executeHttpTool(spec: McpServerSpec, tool: McpServerTool, 
       if (v !== undefined && v !== "") headers[name.toLowerCase()] = v;
     }
     for (const [name, template] of Object.entries(templates.query)) {
-      const v = renderString(template, { input, settings, secrets: secretValues });
+      const value = renderValue(template, { input, settings, secrets: secretValues });
+      // a list of plain values goes comma-separated (listing_ids=1,2), not as JSON
+      const v = value === undefined ? undefined : Array.isArray(value) && value.every((x) => typeof x !== "object") ? value.map(String).join(",") : typeof value === "object" ? JSON.stringify(value) : String(value);
       if (v !== undefined && v !== "") url.searchParams.set(name, v);
     }
     const auth = spec.auth;
@@ -351,7 +356,32 @@ export async function executeHttpTool(spec: McpServerSpec, tool: McpServerTool, 
       secretValues.__oauth_token = token;
       headers.authorization = `Bearer ${token}`;
     }
-    if (http.body !== undefined && http.method !== "GET") {
+    if (http.bodyType === "multipart" && http.method !== "GET") {
+      const form = new FormData();
+      const shown: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries((renderBody(http.body ?? {}, { input, settings }) ?? {}) as Record<string, unknown>)) {
+        const text = Array.isArray(v) ? v.map(String).join(",") : typeof v === "object" ? JSON.stringify(v) : String(v);
+        form.set(k, text);
+        shown[k] = text;
+      }
+      for (const [field, part] of Object.entries(http.files ?? {})) {
+        if (opts.dryRun) {
+          const url = part.url ? renderString(part.url, { input, settings }) : undefined;
+          if ((part.base64 && renderString(part.base64, { input, settings })) || url) shown[field] = `[file${url ? ` from ${url}` : ""}]`;
+          continue;
+        }
+        const timeout = AbortSignal.timeout(limits.timeoutMs);
+        const file = await loadFilePart(field, part, { input, settings }, {
+          signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout, ...(opts.resolve ? { resolve: opts.resolve } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}),
+        });
+        if (!file) continue;
+        form.set(field, new Blob([new Uint8Array(file.bytes)], { type: file.contentType }), file.filename);
+        shown[field] = `[${file.filename}, ${file.contentType}, ${file.bytes.length} bytes]`;
+      }
+      // no content-type header: fetch writes it with the boundary
+      body = form;
+      shownBody = JSON.stringify(shown);
+    } else if (http.body !== undefined && http.method !== "GET") {
       const rendered = renderBody(http.body, { input, settings });
       if (http.bodyType === "form") {
         const form = new URLSearchParams();
@@ -365,14 +395,14 @@ export async function executeHttpTool(spec: McpServerSpec, tool: McpServerTool, 
       }
     }
   } catch (err) {
-    return fail(err instanceof TemplateError || err instanceof HttpToolError ? err.message : `Could not build the request: ${err instanceof Error ? err.message : String(err)}`);
+    return fail(err instanceof TemplateError || err instanceof HttpToolError || err instanceof FilePartError ? err.message : `Could not build the request: ${err instanceof Error ? err.message : String(err)}`);
   }
   const maskAll = masker(Object.values(secretValues));
   const request: MaskedRequest = {
     method: http.method,
     url: maskAll(url.toString()),
     headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, k === "authorization" || k.includes("key") || k.includes("token") ? MASK : maskAll(v)])),
-    ...(body !== undefined ? { body: maskAll(body).slice(0, 20_000) } : {}),
+    ...(body !== undefined ? { body: maskAll(shownBody ?? String(body)).slice(0, 20_000) } : {}),
   };
   if (opts.dryRun) return { ok: true, text: "Not sent (dry run): this is the request that would go out.", ms: Date.now() - started, request };
 
@@ -408,6 +438,8 @@ export async function executeHttpTool(spec: McpServerSpec, tool: McpServerTool, 
       const message = rule ? `${rule.message}${detail ? ` (${res.status}: ${detail})` : ` (${res.status})`}` : `HTTP ${res.status}${detail ? `: ${detail}` : ""}`;
       return fail(message, { status: res.status, request, response: responseText.slice(0, 4000), attempts: attempt + 1 });
     }
+    // DELETE and some updates answer with no body: say it worked
+    if (!responseText.trim()) return { ok: true, text: `Done (${res.status}, no content)`, status: res.status, ms: Date.now() - started, request, response: "", attempts: attempt + 1 };
     let parsed: unknown = responseText;
     if (!truncated) { try { parsed = JSON.parse(responseText); } catch { /* text */ } }
     let mapped: unknown;

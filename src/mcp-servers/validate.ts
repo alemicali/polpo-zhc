@@ -6,7 +6,7 @@ import { placeholdersOf, parsePath, TemplateError } from "./template.js";
 import { normalizeSettingsSchema } from "./settings.js";
 import {
   MCP_TOOL_NAME_PATTERN, SECRET_NAME_PATTERN,
-  type HttpResponseAggregate, type HttpResponseFilter, type HttpResponseMapping, type McpServerAuth, type McpServerScope, type McpServerSpec, type McpServerTool,
+  MAX_FILE_PART_BYTES, type HttpFilePart, type HttpResponseAggregate, type HttpResponseFilter, type HttpResponseMapping, type McpServerAuth, type McpServerScope, type McpServerSpec, type McpServerTool,
 } from "./types.js";
 
 export class McpServerInputError extends Error {}
@@ -120,12 +120,30 @@ function responseMapping(r: Record<string, unknown>, name: string): HttpResponse
   }
   return {
     ...(str(r.pick) ? { pick: r.pick } : {}),
+    ...(obj(r.flatten) && str(r.flatten.children) ? { flatten: {
+      children: r.flatten.children.trim(), ...(str(r.flatten.name) ? { name: r.flatten.name.trim() } : {}), ...(str(r.flatten.as) ? { as: r.flatten.as.trim() } : {}),
+    } } : {}),
     ...(Array.isArray(r.fields) ? { fields: r.fields.filter(str) } : {}),
     ...(typeof r.maxChars === "number" && r.maxChars > 0 ? { maxChars: Math.min(200_000, Math.floor(r.maxChars)) } : {}),
     ...(filters.length ? { filters } : {}),
     ...(page ? { page } : {}),
     ...(Object.keys(aggregates).length ? { aggregates } : {}),
   };
+}
+
+function fileParts(v: unknown, name: string, bodyType: unknown): Record<string, HttpFilePart> {
+  if (bodyType !== "multipart") throw new McpServerInputError(`${name}: http.files needs bodyType "multipart"`);
+  if (!obj(v)) throw new McpServerInputError(`${name}: http.files must be an object: form field → { base64?, url?, filename?, accept?, maxBytes? }`);
+  const out: Record<string, HttpFilePart> = {};
+  for (const [field, f] of Object.entries(v)) {
+    if (!obj(f) || (!str(f.base64) && !str(f.url))) throw new McpServerInputError(`${name}: http.files.${field} needs base64 or url (templates on the input)`);
+    out[field] = {
+      ...(str(f.base64) ? { base64: f.base64.trim() } : {}), ...(str(f.url) ? { url: f.url.trim() } : {}), ...(str(f.filename) ? { filename: f.filename.trim() } : {}),
+      ...(Array.isArray(f.accept) && f.accept.some(str) ? { accept: f.accept.filter(str).map((a) => a.trim().toLowerCase()) } : {}),
+      ...(typeof f.maxBytes === "number" && f.maxBytes > 0 ? { maxBytes: Math.min(MAX_FILE_PART_BYTES, Math.floor(f.maxBytes)) } : {}),
+    };
+  }
+  return out;
 }
 
 function tool(v: unknown, i: number): McpServerTool {
@@ -165,7 +183,8 @@ function tool(v: unknown, i: number): McpServerTool {
       ...(stringRecord(h.headers, `${name}.http.headers`) ? { headers: stringRecord(h.headers, `${name}.http.headers`) } : {}),
       ...(stringRecord(h.query, `${name}.http.query`) ? { query: stringRecord(h.query, `${name}.http.query`) } : {}),
       ...(h.body !== undefined && h.body !== null ? { body: h.body } : {}),
-      ...(h.bodyType === "form" ? { bodyType: "form" as const } : {}),
+      ...(h.bodyType === "form" || h.bodyType === "multipart" ? { bodyType: h.bodyType as "form" | "multipart" } : {}),
+      ...(h.files !== undefined && h.files !== null ? { files: fileParts(h.files, name, h.bodyType) } : {}),
       ...(obj(h.response) ? { response: responseMapping(h.response, name) } : {}),
       ...(obj(h.pagination) && ["offset", "cursor", "page"].includes(String(h.pagination.style)) ? { pagination: h.pagination as never } : {}),
       ...(Array.isArray(h.errors) ? { errors: h.errors.filter((e): e is Record<string, unknown> => obj(e) && str(e.message)).map((e) => ({
@@ -312,7 +331,7 @@ export function specProblems(spec: McpServerSpec): string[] {
     if (t.annotations?.readOnlyHint && (t.annotations.destructiveHint || t.requiresApproval)) problems.push(`${t.name}: a read-only tool cannot be destructive or need approval`);
     if (t.kind === "http" && t.http) {
       const props = Object.keys((t.inputSchema.properties ?? {}) as Record<string, unknown>);
-      for (const p of placeholdersOf([t.http.url, t.http.headers ?? {}, t.http.query ?? {}, t.http.body ?? null])) {
+      for (const p of placeholdersOf([t.http.url, t.http.headers ?? {}, t.http.query ?? {}, t.http.body ?? null, t.http.files ?? {}])) {
         try {
           const [root, first] = parsePath(p);
           if (root === "input" && typeof first === "string" && !props.includes(first)) problems.push(`${t.name}: {{${p}}} is not an input property`);
@@ -325,7 +344,7 @@ export function specProblems(spec: McpServerSpec): string[] {
       }
       for (const s of t.scopes ?? []) if (!spec.scopes?.[s]) problems.push(`${t.name}: scope "${s}" is not declared (scopes)`);
       for (const f of t.http.response?.filters ?? []) if (f.input && !props.includes(f.input)) problems.push(`${t.name}: response filter input "${f.input}" is not an input property`);
-      for (const p of placeholdersOf([t.http.url, t.http.body ?? null])) if (p.startsWith("secrets.")) problems.push(`${t.name}: secrets may only appear in headers and query parameters`);
+      for (const p of placeholdersOf([t.http.url, t.http.body ?? null, t.http.files ?? {}])) if (p.startsWith("secrets.")) problems.push(`${t.name}: secrets may only appear in headers and query parameters`);
       if (!/^https?:\/\//i.test(t.http.url) && !spec.baseUrl) problems.push(`${t.name}: relative URL but the server has no baseUrl`);
       if (t.http.response?.pick) { try { parsePath(t.http.response.pick); } catch (err) { problems.push(`${t.name}: response.pick: ${(err as Error).message}`); } }
     }
