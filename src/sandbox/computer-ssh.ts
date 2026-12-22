@@ -18,11 +18,11 @@
  */
 import type { PolpoSettings, VaultStore } from "@polpo-ai/core";
 import {
-  DEFAULT_TAILSCALE_TAGS, TAILSCALE_AUTH_KEY_NAMES, isRemoteComputer, tailnetEgressFor, tailnetHostname, tailscaleSettingsOf,
+  DEFAULT_TAILSCALE_TAGS, isRemoteComputer, tailnetEgressFor, tailnetHostname, tailscaleSettingsOf,
   type ComputerConfig,
 } from "@polpo-ai/core/sandbox";
-import { pickCredential, resolveVaultRef } from "@polpo-ai/core/vault-ref";
 import { createSecretMasker } from "../vault/env-from-vault.js";
+import { tailscaleJoinKey } from "./tailscale-auth.js";
 import {
   TAILNET_AUTH_KEY_FILE, TAILNET_DAEMON_COMMAND, TAILNET_FIND_BINARIES, TAILNET_INSTALL_COMMAND, TAILNET_LOGOUT_COMMAND,
   tailnetEgress, tailnetUpCommand, type TailnetHost,
@@ -201,13 +201,14 @@ export async function applyComputerSsh(host: TailnetHost, computer: ComputerConf
       }
       const daemon = await host.exec(TAILNET_DAEMON_COMMAND, { timeoutMs: 30_000 });
       if (daemon.exitCode !== 0) return fail(`tailscaled could not start: ${why(daemon)}`);
-      key = pickCredential(await resolveVaultRef(d.vault, ts.authKey), TAILSCALE_AUTH_KEY_NAMES);
-      if (!key) return fail(`No Tailscale auth key in the vault entry ${ts.authKey.owner} / ${ts.authKey.service} (settings.tailscale.authKey)`);
       const hostname = computerNodeName(computer.id, d.settings, d.instance);
+      const tags = ts.tags ?? [...DEFAULT_TAILSCALE_TAGS];
+      key = await tailscaleJoinKey(d.vault, ts.authKey, tags, hostname);
+      if (!key) return fail(`No Tailscale auth key in the vault entry ${ts.authKey.owner} / ${ts.authKey.service} (settings.tailscale.authKey)`);
       let failed: string | undefined;
       try {
         await host.writeFile(TAILNET_AUTH_KEY_FILE, new TextEncoder().encode(key));
-        const r = await host.exec(tailnetUpCommand(hostname, ts.tags ?? [...DEFAULT_TAILSCALE_TAGS], true), { timeoutMs: 90_000 });
+        const r = await host.exec(tailnetUpCommand(hostname, tags, true), { timeoutMs: 90_000 });
         if (r.exitCode !== 0) failed = `tailscale up failed: ${why(r)}`;
       } finally {
         await host.exec(`rm -f ${TAILNET_AUTH_KEY_FILE}`, { timeoutMs: 15_000 }).catch(() => undefined);

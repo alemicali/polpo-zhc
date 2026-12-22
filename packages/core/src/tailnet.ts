@@ -7,6 +7,9 @@
  * remote providers' API keys do. The key should be ephemeral (the node disappears when the VM
  * goes away), reusable (every computer and every restart uses it), pre-approved and tagged
  * (tag:polpo-sandbox by default), so an ACL can let sandboxes reach the proxy port and nothing else.
+ * An auth key expires after at most 90 days; an OAuth client secret (tskey-client-…, scope Auth
+ * Keys: write, same tag) in its place does not: the server makes a single-use key with it for each
+ * join (src/sandbox/tailscale-auth.ts), and the secret never reaches a computer.
  *
  * The rules shared by the config file, the API and the agents' tools live here; the runtime in the
  * VM is src/sandbox/tailnet-egress.ts.
@@ -14,7 +17,7 @@
 import { normalizeVaultRef, type VaultRef } from "./vault-ref.js";
 
 export interface TailscaleSettings {
-  /** Vault entry holding the auth key (any of authKey, auth_key, key, token). */
+  /** Vault entry holding the auth key or the OAuth client secret (any of authKey, auth_key, key, token). */
   authKey: VaultRef;
   /** Tags the sandbox nodes advertise (the auth key must be allowed to use them). Default ["tag:polpo-sandbox"]. */
   tags?: string[];

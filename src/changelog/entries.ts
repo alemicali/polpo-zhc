@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-22-tailscale-no-expiry",
+    date: "2026-12-22",
+    kind: "improved",
+    title: "Collegamento Tailscale senza scadenza",
+    summary: "I computer degli agenti non perdono più la connessione ogni 90 giorni perché è scaduta la chiave Tailscale.",
+    body: [
+      "Le chiavi Tailscale durano al massimo 90 giorni: quando scadevano, i browser dei computer degli agenti si fermavano.",
+      "",
+      "- Nel vault puoi salvare un **client secret OAuth** di Tailscale, che vale finché non lo revochi.",
+      "- Il segreto **resta sul server**: ogni computer riceve solo una chiave usa e getta, valida 10 minuti.",
+      "- Le chiavi normali continuano a funzionare.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-21-tool-calls-redrawn",
     date: "2026-12-21",
     kind: "improved",

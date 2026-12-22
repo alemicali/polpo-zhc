@@ -160,6 +160,14 @@ Auth key (Settings → Keys → Generate auth key): **Reusable** (every computer
 and an expiry you are comfortable rotating (the key is used only to join; rotating it means updating the
 vault entry).
 
+**Without an expiry (recommended).** Tailscale's auth keys last 90 days at most: when one expires, computers
+stop joining and, with the failure policy `block`, their browsers stop too. Store an **OAuth client secret**
+instead (Settings → Trust credentials → OAuth, scope **Auth Keys: Write**, tag `tag:polpo-sandbox`; it starts
+with `tskey-client-`). It lasts until you revoke it and stays on the Polpo server: for each join the server
+makes a single-use, ephemeral, pre-approved auth key with `settings.tailscale.tags`, valid 10 minutes, and
+only that one reaches the computer (`src/sandbox/tailscale-auth.ts`). Store it as it is, without the
+`?ephemeral=…` options of Tailscale's CLI (they are ignored). `settings.tailscale.tags` must be the client's tags.
+
 ### 2. The key in the vault
 
 Store it in a vault entry whose owner is **not** an agent that works on the computer (an agent could read
@@ -481,6 +489,7 @@ allows it, or UPnP/NAT-PMP is on).
 |---|---|
 | `No Tailscale auth key in the vault entry …` | The entry exists, with a field named `authKey` (or `key`, `token`). |
 | `tailscale up failed: … invalid key` / `requested tags … are invalid or not permitted` | The key expired or was revoked; the key's tags and `settings.tailscale.tags` must match, and `tagOwners` must list the tag. |
+| `Tailscale refused the OAuth client secret` / `Tailscale refused a new auth key` | The OAuth client was revoked, or it lacks Auth Keys: Write or the tag in `settings.tailscale.tags` (default `tag:polpo-sandbox`). |
 | `tailnet up`, `proxyReachable: false` | The home machine or `microsocks` is off, or the ACL lacks `tag:polpo-sandbox → ahp0:1080`. From the VM: `/tmp/polpo-tailnet/bin/tailscale --socket=/tmp/polpo-tailnet/tailscaled.sock ping 100.101.55.7` (or `tailscale` if in PATH). |
 | `Tailscale is not installed in the VM and its download failed` | The VM has no network to `pkgs.tailscale.com` (network rule), or an unsupported architecture. On a blocked machine (full mode) the message says how it went out: `as the network user polpo-net` / `from the direct cgroup` (the exemption: check that `sudo -u polpo-net curl https://api.ipify.org` answers in the VM). Rebuild the runner image so it is preinstalled. Retried on every check. |
 | `The full tunnel could not be installed (tun2socks missing)` | As above, for `github.com` (tun2socks release). The machine stays blocked meanwhile; retried on every check. |
