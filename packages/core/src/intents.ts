@@ -235,6 +235,7 @@ const CLICK_PATTERNS: Array<[RegExp, ToolEffect]> = [
   [/\b(send( message)?|reply|invia( messaggio)?|manda|rispondi)\b/i, { effect: "communicate", reversible: "no", audience: "known" }],
 ];
 const CONFIRM = /\b(confirm|submit|conferma|procedi|continua all'acquisto)\b/i;
+const MAX_BUTTON_LABEL = 80;
 const MONEY_PAGE = /(checkout|cart|basket|payment|pay|order|carrello|cassa|pagamento|ordine)/i;
 
 /**
@@ -242,8 +243,9 @@ const MONEY_PAGE = /(checkout|cart|basket|payment|pay|order|carrello|cassa|pagam
  * send, or a generic confirm on a checkout page. Undefined: an ordinary click.
  */
 export function classifyClick(label: string | undefined, url?: string): ToolEffect | undefined {
-  const l = (label ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
-  if (!l) return undefined;
+  const l = (label ?? "").replace(/\s+/g, " ").trim();
+  // a button says it in a few words; a long text is a row (a chat with its last message, a listing)
+  if (!l || l.length > MAX_BUTTON_LABEL) return undefined;
   for (const [re, eff] of CLICK_PATTERNS) if (re.test(l)) return eff;
   if (CONFIRM.test(l)) return url && MONEY_PAGE.test(url) ? { effect: "spend", amount: true, reversible: "no" } : { effect: "communicate", reversible: "no", audience: "known" };
   return undefined;
@@ -256,16 +258,37 @@ const amountForms = (v: string): string[] => {
   return [n.toFixed(2), n.toFixed(2).replace(".", ","), String(n), String(n).replace(".", ",")];
 };
 
-/** Pre-submit check: the preview values the page does not show (empty: all there). */
+/** Preview fields that are values of the page's form, as they are written there. */
+const FORM_FIELD = /^(title|titolo|price|prezzo|amount|importo)$/i;
+/** Preview fields that are the text being sent ("Messaggio", "Messaggio 2", "Testo Vinted"). */
+const MESSAGE_FIELD = /^(message|messaggio|text|testo|body)(\s+\S+)?$/i;
+/** "Nessuno", "nessuna didascalia": the plan has none of it. */
+const NOTHING = /^(no|none|nothing|nessun[oa]?|n\/a|-|—)(\s+(text|message|caption|testo|messaggio|didascalia))?\.?$/i;
+/** Words only: a page may draw emoji as images and typeset quotes and line breaks its own way. */
+const words = (s: string) => norm(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Pre-submit check: the preview values the page does not show (empty: all there). Only what a page
+ * shows as written is compared: title, price and the text being sent (of several messages, the one
+ * being sent now is enough). The other fields (recipient, attachments, links, when, what will
+ * change) describe the plan for the person who approves it, and a page never shows them verbatim.
+ */
 export function comparePreview(preview: Record<string, string>, pageText: string): Array<{ field: string; expected: string }> {
   const page = norm(pageText);
+  const pageWords = ` ${words(pageText)} `;
   const missing: Array<{ field: string; expected: string }> = [];
-  for (const [field, expected] of Object.entries(preview)) {
+  const messages: Array<{ field: string; expected: string; shown: boolean }> = [];
+  for (const [rawField, expected] of Object.entries(preview)) {
+    const field = rawField.trim();
     const e = norm(expected);
-    if (!e) continue;
-    const forms = [e, ...amountForms(expected)];
-    if (!forms.some((f) => page.includes(f))) missing.push({ field, expected });
+    if (!e || NOTHING.test(e)) continue;
+    const w = words(expected);
+    // only emoji: nothing to look for
+    const shown = !w || pageWords.includes(` ${w} `) || [e, ...amountForms(expected)].some((f) => page.includes(f));
+    if (MESSAGE_FIELD.test(field)) messages.push({ field: rawField, expected, shown });
+    else if (FORM_FIELD.test(field) && !shown) missing.push({ field: rawField, expected });
   }
+  if (messages.length && !messages.some((m) => m.shown)) missing.push(...messages.map(({ field, expected }) => ({ field, expected })));
   return missing;
 }
 
@@ -273,7 +296,7 @@ export function comparePreview(preview: Record<string, string>, pageText: string
 export const INTENT_PROPOSE_DESCRIPTION = "Propose an intent before a multi-step job with side effects (publish listings, answer buyers, buy something, send a batch): "
   + "the goal, the expected outcome and the scope (tools, effects, sites, recipients, limits). Once the person approves it (or at once when your autonomy already allows it), "
   + "the calls inside it run without asking one by one; a call outside it asks. Irreversible actions (publish, send, pay, delete) are covered only when the scope names them (their effect or the exact tool), up to scope.maxIrreversible when set. "
-  + "With scope.preview (e.g. {\"title\": \"…\", \"price\": \"25\"}) the final submit click is checked against the page. Use steps for a composite job (one child intent per step).";
+  + "With scope.preview (e.g. {\"title\": \"…\", \"price\": \"25\", \"message\": \"…\"}) the final submit click is checked against the page: title, price and the message's text must be there as written. Use steps for a composite job (one child intent per step).";
 export const INTENT_UPDATE_DESCRIPTION = "Report an intent's progress (step, of, note), add evidence (text, links), or close it: status completed (with proof) or revoked (you stop it).";
 export const INTENT_LIST_DESCRIPTION = "Your intents in this conversation or task (and your standing ones): status, scope, usage.";
 
@@ -289,7 +312,7 @@ const SCOPE_SCHEMA = {
     maxIrreversible: { type: "number", description: "How many irreversible actions (publish, send, pay, delete) it includes" },
     maxSpend: { type: "number", description: "Most money spent in total" },
     expiresAt: { type: "string", description: "ISO time it ends" },
-    preview: { type: "object", additionalProperties: { type: "string" }, description: "Values the final page must show before the submit click (title, price…)" },
+    preview: { type: "object", additionalProperties: { type: "string" }, description: "What the person approves, exact values. Title, price and the message's text are checked on the page before the submit click; other fields (recipient, attachments…) are shown to the person" },
   },
 };
 export const INTENT_PROPOSE_PARAMETERS = {

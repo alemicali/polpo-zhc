@@ -112,6 +112,25 @@ describe("intent coverage (pure)", () => {
     expect(comparePreview({ title: "Lampada vintage anni 70", price: "25" }, page)).toEqual([]);
     expect(comparePreview({ title: "Lampada vintage anni 70", price: "30" }, page)).toEqual([{ field: "price", expected: "30" }]);
   });
+
+  it("the pre-submit check compares what a page shows as written, not the plan's description", () => {
+    const text = "Ciao Andrea, sono Alessio 👋\n\nÈ ancora «disponibile», quando ti posso chiamare?";
+    const plan = { Destinatario: "Andrea (AutoScout24) · +39 329 000 0000", Testo: text, Allegati: "Nessuno", Quando: "23/12/2026 alle 09:10, una sola volta", chat: "https://www.vinted.it/inbox/1" };
+    // the page draws the emoji as an image and breaks lines its own way
+    const page = "+39 329 000 0000\nCiao Andrea, sono Alessio È ancora «disponibile»,\nquando ti posso chiamare?";
+    expect(comparePreview(plan, page)).toEqual([]);
+    expect(comparePreview(plan, "Bozza: 📦 Ender 3 Pro – 100 €").map((m) => m.field)).toEqual(["Testo"]);
+    expect(comparePreview({ testo: "Nessuna didascalia", messaggio: "👍" }, "chat")).toEqual([]);
+    // two messages: the one being sent now is enough; neither is not
+    const two = { "Messaggio 1": "Primo messaggio", "Messaggio 2": "Secondo messaggio" };
+    expect(comparePreview(two, "… Primo messaggio")).toEqual([]);
+    expect(comparePreview(two, "altro")).toHaveLength(2);
+  });
+
+  it("a long text is a row, not a button", () => {
+    expect(classifyClick("Invia messaggio")?.effect).toBe("communicate");
+    expect(classifyClick("Davide Micali 14:49 Bozza: domani ti rispondo e ti mando la stampante con il corriere, poi mi dici se è arrivata bene")).toBeUndefined();
+  });
 });
 
 describe("intents in the service and the gates", () => {

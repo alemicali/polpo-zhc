@@ -47,7 +47,7 @@ import { decideEgress, decideRemoteEgress, execWithin, shellHost, type BrowserEg
 import { DESKTOP_DISPLAY, DESKTOP_SCREEN, desktopDisplayCommand, ensureDesktopDisplay, type DesktopOptions } from "../sandbox/desktop.js";
 import { waitForAgentControl, type ComputerControlStore } from "../sandbox/computer-control.js";
 import { classifyClick, domainOf } from "@polpo-ai/core/intents";
-import type { ClassifiedTarget } from "../autonomy/browser-net.js";
+import type { ClassifiedTarget, ToolClassifier } from "../autonomy/browser-net.js";
 import {
   AGENT_CHROME_PROFILES_DIR, agentChromeEnsureScript, agentChromeLauncherCommand, agentChromeLocale, agentChromePortCommand, agentChromeProfileName, hostChromeArgs,
   SANDBOX_CHROME_INSTALL_COMMAND,
@@ -1176,6 +1176,27 @@ export const ALL_BROWSER_TOOL_NAMES: BrowserToolName[] = [
   "browser_reload", "browser_tabs", "browser_set_user_agent", "browser_autofill", "browser_upload",
 ];
 
+/** Runs browser commands where and how a tool's own call runs them. */
+type InBrowserContext = <T>(fn: () => Promise<T>) => Promise<T>;
+
+/**
+ * The tool's click classifier (read by the autonomy gate before the call) in the same browser
+ * context as the call itself. Its commands go through agentChromeEnsureScript too: with another
+ * proxy than the call's they would relaunch the agent's Chrome, and every page it had open would be
+ * lost (a blank tab) right before the click.
+ */
+function classifierIn(tool: AgentTool<any>, inContext: InBrowserContext): { autonomyClassify?: ToolClassifier } {
+  const classify = (tool as { autonomyClassify?: ToolClassifier }).autonomyClassify;
+  if (!classify) return {};
+  return {
+    autonomyClassify: async (args) => {
+      const target = await inContext(() => classify(args));
+      const snapshot = target?.snapshot;
+      return target && snapshot ? { ...target, snapshot: () => inContext(snapshot) } : target;
+    },
+  };
+}
+
 /**
  * Enforce the sandbox network rule on the browser running here: refuse navigations it forbids,
  * run everything else behind the proxy. A browser in a remote sandbox follows the VM's network.
@@ -1184,6 +1205,7 @@ function guardedByNetwork(tool: AgentTool<any>, network: BrowserNetworkGuard | u
   if (!network) return tool;
   return {
     ...tool,
+    ...classifierIn(tool, async (fn) => (await inSandbox() ? fn() : browserProxyContext.run({ proxy: await network.proxyUrl() }, fn))),
     async execute(id, params: any, signal, ...rest) {
       if (await inSandbox()) return tool.execute(id, params, signal, ...rest);
       if (tool.name === "browser_navigate") {
@@ -1220,19 +1242,32 @@ function withEgress(
   remote: { host?: () => ReturnType<typeof shellHost> | undefined; profilePath?: string; close: () => Promise<unknown>; prewarm?: (tool: string) => void },
 ): AgentTool<any> {
   if (!egress) return tool;
+  /** The egress this call goes through; undefined: not this egress's business (the tool as it is). */
+  const decide = async (prewarm: boolean) => {
+    const vm = await inSandbox();
+    if (vm && !egress.tailnet) return undefined;
+    if (!vm && (network || egress.tailnet)) return undefined;
+    const host = vm ? remote.host?.() : undefined;
+    if (vm && !host) return undefined;
+    // the VM's preflights (agent-browser and Chrome there, the display) run while the egress is decided
+    if (vm && prewarm) remote.prewarm?.(tool.name);
+    const decision = await timedBrowserStep("egress", () => (vm
+      ? decideRemoteEgress(egress as BrowserEgressConfig & { tailnet: NonNullable<BrowserEgressConfig["tailnet"]> }, host!, remote.profilePath)
+      : decideEgress(egress, profileDir)));
+    return { vm, decision };
+  };
   return {
     ...tool,
+    ...classifierIn(tool, async (fn) => {
+      const decided = await decide(false);
+      // the call itself will be refused: nothing to read on the page
+      if (decided?.decision.refusal) throw new Error(decided.decision.refusal);
+      return decided?.decision.proxy ? browserProxyContext.run({ proxy: decided.decision.proxy }, fn) : fn();
+    }),
     async execute(id, params: any, signal, ...rest) {
-      const vm = await inSandbox();
-      if (vm && !egress.tailnet) return tool.execute(id, params, signal, ...rest);
-      if (!vm && (network || egress.tailnet)) return tool.execute(id, params, signal, ...rest);
-      const host = vm ? remote.host?.() : undefined;
-      if (vm && !host) return tool.execute(id, params, signal, ...rest);
-      // the VM's preflights (agent-browser and Chrome there, the display) run while the egress is decided
-      if (vm) remote.prewarm?.(tool.name);
-      const decision = await timedBrowserStep("egress", () => (vm
-        ? decideRemoteEgress(egress as BrowserEgressConfig & { tailnet: NonNullable<BrowserEgressConfig["tailnet"]> }, host!, remote.profilePath)
-        : decideEgress(egress, profileDir)));
+      const decided = await decide(true);
+      if (!decided) return tool.execute(id, params, signal, ...rest);
+      const { vm, decision } = decided;
       if (decision.refusal) return { content: [{ type: "text", text: `Browser error: ${decision.refusal}` }], details: { error: decision.refusal, egress: decision.label } };
       // the proxy is fixed when the browser starts: switching means a fresh browser on the same
       // profile. In a VM the agent's own Chrome does that itself (agentChromeEnsureScript relaunches
