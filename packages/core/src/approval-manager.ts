@@ -4,6 +4,7 @@ import type { ApprovalStore } from "./approval-store.js";
 import type { ApprovalAnswer, ApprovalGate, ApprovalKind, ApprovalOrigin, ApprovalPreview, ApprovalRequest, ApprovalStatus } from "./types.js";
 import type { HookRegistry, LifecycleHook } from "./hooks.js";
 import type { NotificationRouterPort } from "./notification-router-port.js";
+import { revisedPreview } from "./approval-revisions.js";
 
 /**
  * Gate hooks currently registered on a HookRegistry, by gate id. Kept per registry (not per
@@ -233,7 +234,11 @@ export class ApprovalManager {
   async requestHumanApproval(opts: {
     gateId: string; gateName: string; taskId?: string; missionId?: string; payload?: unknown;
     kind?: ApprovalKind; origin?: ApprovalOrigin; preview?: ApprovalPreview; decision?: { reason: string; source: string }; answers?: ApprovalAnswer[];
+    /** Earlier requests this one takes the place of: those still waiting are withdrawn. The first is the version it follows. */
+    replaces?: string[];
   }): Promise<ApprovalRequest> {
+    const replaced = (await Promise.all((opts.replaces ?? []).map((id) => this.store.get(id)))).filter((r): r is ApprovalRequest => !!r);
+    const preview = opts.preview && replaced[0] ? revisedPreview(replaced[0], opts.preview) : opts.preview;
     const request: ApprovalRequest = {
       id: nanoid(),
       gateId: opts.gateId,
@@ -246,11 +251,12 @@ export class ApprovalManager {
       requestedAt: new Date().toISOString(),
       ...(opts.kind ? { kind: opts.kind } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
-      ...(opts.preview ? { preview: opts.preview } : {}),
+      ...(preview ? { preview } : {}),
       ...(opts.decision ? { decision: opts.decision } : {}),
       ...(opts.answers?.length ? { answers: opts.answers } : {}),
     };
     await this.store.upsert(request);
+    for (const old of replaced) await this.withdraw(old.id, { reason: "a newer version took its place", replacedBy: request.id });
     this.ctx.emitter.emit("approval:requested", {
       requestId: request.id,
       gateId: request.gateId,
@@ -260,6 +266,33 @@ export class ApprovalManager {
       ...(request.kind ? { kind: request.kind } : {}),
       ...(request.origin?.sessionId ? { sessionId: request.origin.sessionId } : {}),
       ...(request.origin?.agent ? { agent: request.origin.agent } : {}),
+      ...(request.preview?.revision ? { version: request.preview.revision.number } : {}),
+    });
+    return request;
+  }
+
+  /**
+   * Take back a request nobody has to answer any more (an action or a plan): a newer version took
+   * its place, the agent gave it up, or what it was for is over. Never a task's gate. Null: it was
+   * already answered.
+   */
+  async withdraw(requestId: string, opts: { reason?: string; replacedBy?: string; by?: string } = {}): Promise<ApprovalRequest | null> {
+    const request = await this.store.get(requestId);
+    if (!request || request.status !== "pending" || !request.kind || request.kind === "gate") return null;
+    request.status = "withdrawn";
+    request.resolvedAt = new Date().toISOString();
+    request.resolvedBy = opts.by ?? request.origin?.agent ?? "system";
+    if (opts.reason) request.note = opts.reason;
+    if (opts.replacedBy) request.resolution = { replacedBy: opts.replacedBy };
+    await this.store.upsert(request);
+    this.clearTimer(requestId);
+    this.ctx.emitter.emit("approval:withdrawn", {
+      requestId,
+      ...(opts.reason ? { reason: opts.reason } : {}),
+      ...(opts.replacedBy ? { replacedBy: opts.replacedBy } : {}),
+      ...(request.resolvedBy ? { by: request.resolvedBy } : {}),
+      kind: request.kind,
+      ...(request.origin ? { origin: request.origin } : {}),
     });
     return request;
   }
@@ -268,11 +301,15 @@ export class ApprovalManager {
     return this.resolve(requestId, "approved", resolvedBy, note, resolution);
   }
 
-  async reject(requestId: string, feedback: string, resolvedBy?: string): Promise<ApprovalRequest | null> {
+  /**
+   * Say no, with why. `answer` "revise" on an action or a plan: nothing runs and the agent is asked
+   * for a new version (a task's gate always works like that: the task goes back with the feedback).
+   */
+  async reject(requestId: string, feedback: string, resolvedBy?: string, resolution?: { answer: "revise" | "no" }): Promise<ApprovalRequest | null> {
     const request = await this.store.get(requestId);
     if (!request || request.status !== "pending") return null;
     // a request about no task (an escalation, a hosted MCP server's call, an agent's action): rejecting just resolves it
-    if (!request.taskId || (request.kind && request.kind !== "gate")) return this.resolve(requestId, "rejected", resolvedBy, feedback, { answer: "no" });
+    if (!request.taskId || (request.kind && request.kind !== "gate")) return this.resolve(requestId, "rejected", resolvedBy, feedback, { answer: resolution?.answer ?? "no" });
 
     const gate = this.ctx.config.settings.approvalGates?.find(g => g.id === request.gateId);
     const maxRevisions = gate?.maxRevisions ?? 3;
@@ -346,9 +383,10 @@ export class ApprovalManager {
     request.resolvedBy = resolvedBy ?? "user";
     request.note = note;
     if (request.kind && request.kind !== "gate") {
-      const answer: ApprovalAnswer = resolution?.answer && (request.answers ?? ["once", "always", "edit", "no"]).includes(resolution.answer)
-        ? resolution.answer : status === "approved" ? "once" : "no";
-      request.resolution = { answer: status === "rejected" ? "no" : answer === "no" ? "once" : answer, ...(answer === "edit" && resolution?.editedArgs !== undefined ? { editedArgs: resolution.editedArgs } : {}) };
+      const answer: ApprovalAnswer = status === "rejected"
+        ? (resolution?.answer === "revise" ? "revise" : "no")
+        : resolution?.answer && resolution.answer !== "no" && resolution.answer !== "revise" && (request.answers ?? ["once", "always", "edit"]).includes(resolution.answer) ? resolution.answer : "once";
+      request.resolution = { answer, ...(answer === "edit" && resolution?.editedArgs !== undefined ? { editedArgs: resolution.editedArgs } : {}) };
     }
     await this.store.upsert(request);
     this.forgetPending(request);
@@ -360,7 +398,7 @@ export class ApprovalManager {
       status,
       resolvedBy: request.resolvedBy,
       ...(request.kind ? { kind: request.kind } : {}),
-      ...(request.resolution ? { answer: request.resolution.answer } : {}),
+      ...(request.resolution?.answer ? { answer: request.resolution.answer } : {}),
       ...(request.origin ? { origin: request.origin } : {}),
     });
 

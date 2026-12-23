@@ -368,7 +368,7 @@ export interface ApprovalAttachment {
 }
 
 const EXT_KIND: Record<string, ApprovalAttachmentKind> = {
-  png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", avif: "image", bmp: "image",
+  png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", avif: "image", bmp: "image", heic: "image", heif: "image",
   svg: "svg", csv: "csv", tsv: "csv", md: "markdown", markdown: "markdown", mdx: "markdown", pdf: "pdf",
   html: "html", htm: "html", json: "json", txt: "text", log: "text",
   mp3: "audio", wav: "audio", ogg: "audio", m4a: "audio", mp4: "video", webm: "video", mov: "video",
@@ -398,6 +398,8 @@ export function approvalAttachmentKind(o: Pick<TaskOutcome, "type" | "mimeType" 
 export function approvalFileUrl(path: string, download = false): string {
   const qs = new URLSearchParams({ path });
   if (download) qs.set("download", "1");
+  // iPhone photos: a version every browser shows
+  else if (/\.hei[cf]$/i.test(path)) qs.set("view", "1");
   return `/api/v1/files/read?${qs.toString()}`;
 }
 

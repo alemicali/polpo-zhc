@@ -5,7 +5,8 @@
  * GET /api/v1/approvals; the widget answers through polpo_approval_resolve. The text form is what
  * hosts without apps (and the model) read.
  */
-import type { ApprovalRequest } from "@polpo-ai/core";
+import type { ApprovalAnswer, ApprovalRequest, ApprovalRevision } from "@polpo-ai/core";
+import { REVISION_FIELD } from "@polpo-ai/core/approval-revisions";
 import type { CardAppearance } from "./mcp-server/card-appearance.js";
 
 export interface ApprovalCardItem {
@@ -20,7 +21,11 @@ export interface ApprovalCardItem {
   fields: Array<{ label: string; value: string }>;
   /** The arguments an "edit" starts from (actions only). */
   args?: Record<string, unknown>;
-  answers: Array<"once" | "always" | "edit" | "no">;
+  answers: ApprovalAnswer[];
+  /** A new version of an earlier request: what the person asked and what is different. */
+  revision?: ApprovalRevision;
+  /** Withdrawn: the request that took its place. */
+  replacedBy?: string;
   requestedAt: string;
   resolvedAt?: string;
   resolvedBy?: string;
@@ -57,9 +62,11 @@ export function approvalCardItem(r: ApprovalRequest, link?: (path: string) => st
     ...(r.preview?.tool ? { tool: r.preview.tool } : {}),
     ...(r.preview?.summary ? { summary: short(r.preview.summary, 600) } : {}),
     ...(r.decision?.reason ? { reason: short(r.decision.reason, 300) } : {}),
-    fields: (r.preview?.fields ?? []).slice(0, 12).map((f) => ({ label: f.label, value: short(f.value, 400) })),
+    fields: (r.preview?.fields ?? []).filter((f) => !(r.preview?.revision?.asked && f.label === REVISION_FIELD)).slice(0, 12).map((f) => ({ label: f.label, value: short(f.value, 400) })),
     ...(args ? { args } : {}),
-    answers: kind === "gate" ? ["once", "no"] : (r.answers ?? ["once", "always", "edit", "no"]),
+    answers: kind === "gate" ? ["once", "no"] : [...new Set<ApprovalAnswer>([...(r.answers ?? ["once", "always", "edit"]).filter((a) => a !== "no"), "revise", "no"])],
+    ...(r.preview?.revision ? { revision: r.preview.revision } : {}),
+    ...(r.resolution?.replacedBy ? { replacedBy: r.resolution.replacedBy } : {}),
     requestedAt: r.requestedAt,
     ...(r.resolvedAt ? { resolvedAt: r.resolvedAt } : {}),
     ...(r.resolvedBy ? { resolvedBy: r.resolvedBy } : {}),
@@ -86,6 +93,9 @@ export function approvalCardText(c: ApprovalCard): string {
   const lines = c.items.map((i) => {
     const head = `- [${i.id}] ${i.status.toUpperCase()} ${i.kind === "action" ? "action" : i.kind}: ${i.title}${i.agent ? ` (${i.agent})` : ""}`;
     const more: string[] = [];
+    if (i.revision) more.push(`  version ${i.revision.number}${i.revision.asked ? `, the person asked: ${short(i.revision.asked.replace(/\s+/g, " "), 300)}` : ""}`);
+    for (const c of i.revision?.changes ?? []) more.push(`  changed ${c.label}: ${c.before ? short(c.before.replace(/\s+/g, " "), 120) : "(new)"} → ${c.after ? short(c.after.replace(/\s+/g, " "), 120) : "(gone)"}`);
+    if (i.replacedBy) more.push(`  replaced by: ${i.replacedBy}`);
     if (i.reason) more.push(`  why: ${i.reason}`);
     for (const f of i.fields.slice(0, 6)) more.push(`  ${f.label}: ${short(f.value.replace(/\s+/g, " "), 160)}`);
     if (i.where) more.push(`  asked in: ${i.where.kind}${i.where.link ? ` ${i.where.link}` : ""}`);

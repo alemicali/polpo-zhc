@@ -368,7 +368,11 @@ function render(ctx: TemplateContext): Rendered {
       const body: string[] = [];
       if (gate && subject !== quoted(gate, lang)) body.push(t(`Il controllo ${quoted(gate, lang)} aspetta un tuo sì o no.`, `The ${quoted(gate, lang)} check is waiting for your yes or no.`));
       if (missionName && taskTitle) body.push(`${t("Missione", "Mission")}: ${missionRef}.`);
-      body.push(t("Aprila per approvare o rifiutare.", "Open it to approve or reject."));
+      const version = num(data, "version");
+      if (version) body.push(t(`È la versione ${version}: prende il posto della precedente.`, `It is version ${version}: it takes the place of the earlier one.`));
+      body.push(str(data, "kind") === "action" || str(data, "kind") === "intent"
+        ? t("Aprila per approvare, chiedere modifiche o rifiutare.", "Open it to approve, ask for changes or reject.")
+        : t("Aprila per approvare o rifiutare.", "Open it to approve or reject."));
       return { title: `🔔 ${t("Da approvare", "Needs your approval")}${subject ? `: ${subject}` : ""}`, body };
     }
     case "approval:resolved": {
@@ -376,7 +380,7 @@ function render(ctx: TemplateContext): Rendered {
       const by = str(data, "resolvedBy");
       const what = taskTitle ? ` ${taskRef}` : "";
       return {
-        title: approved ? `👍 ${t("Approvata", "Approved")}${what}` : `👎 ${t("Rifiutata", "Rejected")}${what}`,
+        title: str(data, "answer") === "revise" ? `✏️ ${t("Modifiche chieste", "Changes asked")}${what}` : approved ? `👍 ${t("Approvata", "Approved")}${what}` : `👎 ${t("Rifiutata", "Rejected")}${what}`,
         body: by ? [t(`Da ${by}.`, `By ${by}.`)] : [],
       };
     }
@@ -392,6 +396,13 @@ function render(ctx: TemplateContext): Rendered {
         body: [str(data, "action") === "approve"
           ? t("Nessuno ha risposto in tempo: approvata automaticamente.", "Nobody answered in time, so it was approved automatically.")
           : t("Nessuno ha risposto in tempo: rifiutata automaticamente.", "Nobody answered in time, so it was rejected automatically.")],
+      };
+    case "approval:withdrawn":
+      return {
+        title: `↪️ ${t("Approvazione ritirata", "Approval withdrawn")}${taskTitle ? `: ${taskRef}` : ""}`,
+        body: [str(data, "replacedBy")
+          ? t("Una versione più recente ha preso il suo posto.", "A newer version took its place.")
+          : t("Non serve più rispondere.", "Nobody has to answer it any more.")],
       };
     case "approval:auto-blocked":
       return { title: `🚫 ${t("Bloccato da", "Blocked by")} ${quoted(str(data, "gateName"), lang)}`, body: taskTitle ? [`${t("Attività", "Task")}: ${taskRef}.`] : [] };

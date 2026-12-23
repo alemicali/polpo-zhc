@@ -110,7 +110,7 @@ export interface ApprovalRouteDeps {
   getAllApprovals: (status?: string) => Promise<any[]>;
   getApprovalRequest: (id: string) => Promise<any>;
   approveRequest: (id: string, resolvedBy?: string, note?: string) => Promise<any>;
-  rejectRequest: (id: string, feedback: string, resolvedBy?: string) => Promise<any>;
+  rejectRequest: (id: string, feedback: string, resolvedBy?: string, resolution?: { answer: "revise" | "no" }) => Promise<any>;
   canRejectRequest: (id: string) => Promise<{ allowed: boolean; rejectionCount?: number; maxRejections?: number }>;
   getPendingApprovals: () => Promise<any[]>;
 }

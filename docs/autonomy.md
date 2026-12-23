@@ -143,12 +143,38 @@ preview?: { title: string; summary?: string; tool?: string; args?: unknown;
             fields?: { label: string; value: string }[]; media?: string[] };
 scope?: IntentScope;                            // kind = intent
 decision?: { reason: string; source: string };  // why it asks
-answers?: ("once" | "always" | "edit" | "no")[];
-resolution?: { answer: "once" | "always" | "edit" | "no"; editedArgs?: unknown };
+answers?: ("once" | "always" | "edit" | "revise" | "no")[];
+resolution?: { answer?: "once" | "always" | "edit" | "revise" | "no"; editedArgs?: unknown; replacedBy?: string };
+// preview.revision: { number, previousId, asked?, changes?: { label, before?, after? }[] }
 ```
 
 One creator: `approvals.request({ kind, origin, preview, scope, decision, timeoutMs })`
 (generalises `requestHumanApproval`; card payments and hosted MCP calls move onto it).
+
+### Asking for changes, and replacing a request
+
+- **Ask for changes** (`revise`): not a yes and not a plain no. The person says in words what to
+  change; nothing runs, the request is closed (`rejected` with `resolution.answer: "revise"`), and the
+  chat goes on by itself: the agent changes the plan or the call and asks again. The new request is a
+  **new version** (`preview.revision`: its number, what the person asked, what changed field by field)
+  — as many times as needed, until they approve. `POST /approvals/:id/reject { feedback, answer: "revise" }`,
+  MCP `polpo_approval_resolve` `decision: "request_changes"`, Polpo's chat `reject_request` `changes: true`,
+  SDK `requestApprovalChanges` / `useApprovals().requestChanges`. A plain no with a note that says how
+  they want it (the phone app, Telegram) also invites a new version. A task's gate already works like
+  this: a rejection sends the task back with the feedback.
+- **One request at a time for one thing.** A new version withdraws the old one: status `withdrawn`,
+  `resolution.replacedBy`, event `approval:withdrawn`; it can no longer be answered.
+  - Plans: `intent_propose` has `replaces` (ids). While another plan of the same agent waits in the
+    same conversation, a proposal without `replaces` is not accepted: the agent is shown what waits and
+    must say whether it takes its place or is a separate job (`[]`), so two different jobs both stay.
+    A plan already approved that is replaced stops being a grant at once.
+  - Single actions in a chat: the next request of the same tool about the same thing (same recipient,
+    listing, file, agent…: `sameActionTarget`) takes the place of one still waiting; calls made
+    together, or about something else, do not.
+  - Hosted servers: the very same call queued again while it waits is the same request.
+- **Nothing stale**: a request is withdrawn also when the agent gives it up (`intent_update` with
+  `status: "revoked"`, for a single action too, by its request id), when its plan expires, when its
+  chat is deleted and when its task is over (checked every minute, `AutonomyService.sweep`).
 
 ### Where it appears
 

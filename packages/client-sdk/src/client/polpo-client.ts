@@ -4037,6 +4037,11 @@ export class PolpoClient {
     return this.post<ApprovalRequest>(`/approvals/${requestId}/reject`, { feedback, resolvedBy });
   }
 
+  /** Ask for changes on an agent's action or plan: nothing runs, the agent asks again with a new version that takes this one's place. */
+  requestApprovalChanges(requestId: string, feedback: string, resolvedBy?: string): Promise<ApprovalRequest> {
+    return this.post<ApprovalRequest>(`/approvals/${requestId}/reject`, { feedback, resolvedBy, answer: "revise" });
+  }
+
   // ── Playbooks ────────────────────────────────────────────
 
   /** List available playbooks discovered from disk. */

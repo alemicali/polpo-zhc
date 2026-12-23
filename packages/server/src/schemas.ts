@@ -1111,8 +1111,9 @@ export const ApproveRequestSchema = z.object({
 });
 
 export const RejectRequestSchema = z.object({
-  feedback: z.string().min(1),
+  feedback: z.string().min(1).openapi({ description: "Why not, or what to change: the agent gets it" }),
   resolvedBy: z.string().optional(),
+  answer: z.enum(["revise", "no"]).optional().openapi({ description: "An action or a plan: revise (nothing runs; the agent changes it as the feedback says and asks again with a new version that takes this one's place) or no (default). A gate's task always goes back to the agent with the feedback" }),
 });
 
 // ── Memory schema ─────────────────────────────────────────────────────

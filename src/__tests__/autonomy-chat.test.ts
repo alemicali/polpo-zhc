@@ -131,7 +131,7 @@ describe("the chat goes on after the answer", () => {
     expect(chatToContinue({ requestId: "r", status: "approved", kind: "action", origin: { taskId: "t1", context: "task" } })).toBeUndefined();
     expect(approvalMessage({ requestId: "apr_1", status: "approved", answer: "edit", tool: "gmail_send" }))
       .toBe("[approval:apr_1] The person approved with their changes gmail_send. Call gmail_send again now with the same arguments: it runs with their changes. Then go on.");
-    expect(approvalMessage({ requestId: "apr_1", status: "rejected", tool: "gmail_send", note: "no" })).toMatch(/^\[approval:apr_1\] Not approved: gmail_send\. The person said: "no"\./);
+    expect(approvalMessage({ requestId: "apr_1", status: "rejected", tool: "gmail_send", note: "not now" })).toMatch(/^\[approval:apr_1\] Not approved: gmail_send\. The person said: "not now"\./);
   });
 
   it("push for an action asked in a chat carries the chat", () => {
@@ -151,7 +151,7 @@ describe("cards (MCP Apps)", () => {
     expect(card.items[0]).toMatchObject({ kind: "action", agent: "ada", tool: "gmail_send", args: { to: "a@b.it" }, where: { kind: "chat", link: "https://x/chat?session=s1" } });
     const text = approvalCardText(card);
     expect(text).toContain("[apr_1] PENDING action: ada wants to use gmail_send (ada)");
-    expect(text).toContain("answers: once, always, edit, no (polpo_approval_resolve)");
+    expect(text).toContain("answers: once, always, edit, revise, no (polpo_approval_resolve)");
     expect(approvalCardText({ ...card, items: [], total: 0 })).toMatch(/^Nothing is waiting/);
   });
 

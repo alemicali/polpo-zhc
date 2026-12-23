@@ -12,7 +12,7 @@ import { runApprovedCall } from "../mcp/elicitation.js";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { harnessBuiltinEffect, type AutonomyCall, type AutonomyContext, type AutonomyResult, type AutonomyRule, type ConnectorToolMeta } from "@polpo-ai/core/autonomy";
 import type { ApprovalOrigin } from "@polpo-ai/core";
-import type { AskOutcome, DecideOptions, DecideResult } from "./service.js";
+import { refusalText, type AskOutcome, type DecideOptions, type DecideResult } from "./service.js";
 import { classifierOf, classify, preSubmitCheck, withTarget, withoutTarget } from "./browser-net.js";
 
 export interface GateAccess {
@@ -96,7 +96,7 @@ export function wrapToolsWithGate(tools: AgentTool<any>[], g: GateContext): Agen
             + "Go on with other work; call this tool again with the same arguments later to check (it runs then if approved). Do not try another way.");
         }
         pending.delete(key);
-        if (outcome.status === "rejected") return text(`The person said no${outcome.resolvedBy ? ` (${outcome.resolvedBy})` : ""}${outcome.note ? `: ${outcome.note}` : "."} Do not do it another way.`, true);
+        if (outcome.status === "rejected") return text(refusalText(outcome, tool.name), true);
         const runArgs = outcome.answer === "edit" && outcome.editedArgs && typeof outcome.editedArgs === "object" ? withoutTarget(outcome.editedArgs as Record<string, unknown>) : params;
         // approved by the person: a connector that asks to confirm it is answered for them (src/mcp/elicitation.ts)
         const res = await runApprovedCall(outcome.approvalId, () => original(id, runArgs, signal, onUpdate));
@@ -143,7 +143,7 @@ export async function decideHarnessBuiltin(
   if (outcome.status === "pending") {
     return { approved: false, reason: `Waiting for a person's approval (request ${outcome.approvalId}: ${result.reason}). Go on with other work and try again later; do not do it another way.` };
   }
-  if (outcome.status === "rejected") return { approved: false, reason: `The person said no${outcome.note ? `: ${outcome.note}` : "."} Do not do it another way.` };
+  if (outcome.status === "rejected") return { approved: false, reason: refusalText({ ...(outcome.note ? { note: outcome.note } : {}), ...(outcome.revise ? { revise: true } : {}) }, req.toolName) };
   if (outcome.answer === "edit" && outcome.editedArgs !== undefined) {
     return { approved: false, reason: `The person approved it with changes: run it again with these arguments instead: ${JSON.stringify(outcome.editedArgs).slice(0, 2000)}` };
   }

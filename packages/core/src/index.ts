@@ -293,6 +293,7 @@ export * from "./decisions.js";
 export * from "./task-skip.js";
 export * from "./task-facets.js";
 export * from "./approval-context.js";
+export * from "./approval-revisions.js";
 // Media: image generation and editing through the gateway resolver, the media log, image nodes
 export * from "./media.js";
 // Backup: off-host backups of the instance (settings.backup): shape, defaults, bucket layout

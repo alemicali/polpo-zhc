@@ -6,11 +6,16 @@ import { isKnownTextFile } from "./code-viewer/code-language";
 
 // ── Helpers ──
 
+/** iPhone photos: most browsers do not show them as they are. */
+export const isHeicFile = (path?: string): boolean => /\.hei[cf]$/i.test(path ?? "");
+
 /** Build a URL to the files API endpoint for reading a file */
 export function fileReadUrl(path: string, download?: boolean): string {
   const base = config.baseUrl || "";
   const params = new URLSearchParams({ path });
   if (download) params.set("download", "1");
+  // iPhone photos (HEIC): the server gives a version every browser shows
+  else if (isHeicFile(path)) params.set("view", "1");
   return `${base}/api/v1/files/read?${params.toString()}`;
 }
 
@@ -73,7 +78,7 @@ export function mimeFromPath(path: string): string | undefined {
     txt: "text/plain", csv: "text/csv", log: "text/plain",
     svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg",
     jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
-    ico: "image/x-icon", bmp: "image/bmp",
+    ico: "image/x-icon", bmp: "image/bmp", avif: "image/avif", heic: "image/heic", heif: "image/heif",
     mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
     mp4: "video/mp4", webm: "video/webm",
     pdf: "application/pdf",

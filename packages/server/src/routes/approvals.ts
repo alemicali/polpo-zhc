@@ -11,7 +11,7 @@ const listApprovalsRoute = createRoute({
   summary: "List approval requests",
   request: {
     query: z.object({
-      status: z.string().optional().openapi({ description: "pending, approved, rejected or timeout; absent or \"all\": every status" }),
+      status: z.string().optional().openapi({ description: "pending, approved, rejected, timeout or withdrawn (nobody has to answer it any more: a newer version took its place, or what it was for is over); absent or \"all\": every status" }),
       taskId: z.string().optional(),
       sessionId: z.string().optional().openapi({ description: "Requests from this chat (an agent's action asked in it)" }),
       kind: z.enum(["gate", "action", "intent"]).optional().openapi({ description: "gate (a configured approval gate), action (one of an agent's actions), intent (a plan of actions)" }),
@@ -107,7 +107,8 @@ const rejectRoute = createRoute({
   method: "post",
   path: "/{id}/reject",
   tags: ["Approvals"],
-  summary: "Reject with feedback",
+  summary: "Reject with feedback, or ask for changes",
+  description: "With answer \"revise\" on an agent's action or plan nothing runs and the agent asks again with a new version (preview.revision: its number, what was asked, what changed); the old request never stays pending.",
   request: {
     params: z.object({ id: z.string() }),
     body: { content: { "application/json": { schema: RejectRequestSchema } } },
@@ -137,17 +138,17 @@ const rejectRoute = createRoute({
 /**
  * Approval routes.
  *
- * GET  /approvals           — list approvals (optional ?status=pending|approved|rejected|timeout; absent or all: every status)
+ * GET  /approvals           — list approvals (optional ?status=pending|approved|rejected|timeout|withdrawn; absent or all: every status)
  * GET  /approvals/:id       — get single approval request
  * GET  /approvals/:id/context — the request with its task, mission, agent, decision and attachments
  * POST /approvals/:id/approve — approve a pending request
- * POST /approvals/:id/reject  — reject with feedback (task retries with notes)
+ * POST /approvals/:id/reject  — reject with feedback (task retries with notes); answer "revise": ask for a new version
  */
 export function approvalRoutes(getDeps: () => {
   getAllApprovals: (status?: string) => Promise<any[]>;
   getApprovalRequest: (id: string) => Promise<any>;
   approveRequest: (id: string, resolvedBy?: string, note?: string, resolution?: { answer: "once" | "always" | "edit"; editedArgs?: unknown }) => Promise<any>;
-  rejectRequest: (id: string, feedback: string, resolvedBy?: string) => Promise<any>;
+  rejectRequest: (id: string, feedback: string, resolvedBy?: string, resolution?: { answer: "revise" | "no" }) => Promise<any>;
   canRejectRequest: (id: string) => Promise<any>;
   /** The request with what a person needs to decide it (ApprovalContext); undefined: not found. */
   getApprovalContext?: (id: string) => Promise<any>;
@@ -159,7 +160,7 @@ export function approvalRoutes(getDeps: () => {
     const deps = getDeps();
     const query = c.req.valid("query");
     // no status, or "all": every request (pending and resolved)
-    const status = (query.status && query.status !== "all" ? query.status : undefined) as "pending" | "approved" | "rejected" | "timeout" | undefined;
+    const status = (query.status && query.status !== "all" ? query.status : undefined) as "pending" | "approved" | "rejected" | "timeout" | "withdrawn" | undefined;
     const taskId = query.taskId;
 
     let data = await deps.getAllApprovals(status);
@@ -271,7 +272,7 @@ export function approvalRoutes(getDeps: () => {
       }, 409);
     }
 
-    const result = await deps.rejectRequest(id, body.feedback, body.resolvedBy);
+    const result = await deps.rejectRequest(id, body.feedback, body.resolvedBy, body.answer ? { answer: body.answer } : undefined);
     if (!result) {
       return c.json({ ok: false, error: "Failed to reject request", code: "CONFLICT" }, 409);
     }

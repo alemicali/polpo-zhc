@@ -12,18 +12,23 @@ import {
   type Intent, type IntentCall, type IntentProposeArgs, type IntentScope, type IntentStatus, type IntentThreadRef, type IntentUpdateArgs,
 } from "@polpo-ai/core/intents";
 import { effectOf, type AutonomyContext, type AutonomyGrant, type AutonomyRule, type Effect } from "@polpo-ai/core/autonomy";
-import type { ApprovalOrigin, ApprovalPreview, ApprovalRequest } from "@polpo-ai/core";
+import { askedForChanges } from "@polpo-ai/core/approval-revisions";
+import type { ApprovalAnswer, ApprovalOrigin, ApprovalPreview, ApprovalRequest } from "@polpo-ai/core";
 
 const FILE = "intents.json";
 const MAX_KEPT = 2000;
 export const INTENT_APPROVAL_GATE = "autonomy-intent";
+/** After "ask for changes", the next plan in the conversation is its new version for this long. */
+const REVISE_WINDOW_MS = 24 * 60 * 60_000;
 
 export interface IntentDeps {
   dir(): string;
   requestApproval(opts: {
     gateId: string; gateName: string; payload?: unknown; kind: "intent"; origin: ApprovalOrigin; preview: ApprovalPreview;
-    decision: { reason: string; source: string }; answers: Array<"once" | "always" | "edit" | "no">;
+    decision: { reason: string; source: string }; answers: ApprovalAnswer[]; replaces?: string[];
   }): Promise<ApprovalRequest | null>;
+  /** Take back a request nobody has to answer any more. */
+  withdrawApproval?(id: string, o: { reason: string; by?: string }): Promise<unknown>;
   /** Would the agent's autonomy run a call with this effect alone here (no intent)? */
   allowsAlone(agent: string, context: AutonomyContext, probe: { tool: string; effect?: Effect }): Promise<boolean>;
   emit?(event: "intent:updated", data: { intentId: string; agent: string; status: string; goal: string; sessionId?: string; taskId?: string; approvalId?: string }): void;
@@ -54,8 +59,10 @@ export class IntentService {
     // expiry is applied when read
     const now = Date.now();
     for (const i of this.all) {
-      if (i.status === "active" && i.scope.expiresAt && Date.parse(i.scope.expiresAt) <= now) {
-        i.status = "expired"; i.note = "expired"; i.updatedAt = new Date().toISOString();
+      if ((i.status === "active" || i.status === "proposed") && i.scope.expiresAt && Date.parse(i.scope.expiresAt) <= now) {
+        const waiting = i.status === "proposed" && !i.parentId;
+        i.status = "expired"; i.note = waiting ? "expired before an answer" : "expired"; i.updatedAt = new Date().toISOString();
+        if (waiting) this.takeBack(i, "the time it was for has passed");
       }
     }
     return this.all;
@@ -74,6 +81,12 @@ export class IntentService {
     const file = join(dir, FILE);
     writeFileSync(`${file}.tmp`, JSON.stringify(this.all, null, 2), { mode: 0o600 });
     renameSync(`${file}.tmp`, file);
+  }
+
+  /** Its request leaves the person's approvals (a no-op when it was answered). */
+  private takeBack(i: Intent, reason: string, by?: string): void {
+    if (!i.approvalId || i.parentId) return;
+    void this.deps.withdrawApproval?.(i.approvalId, { reason, by: by ?? i.agent }).catch(() => undefined);
   }
 
   get(id: string): Intent | undefined {
@@ -125,13 +138,22 @@ export class IntentService {
     });
     const parent = make(args);
     if (problems.length) return { intent: parent, children: [], problems };
+    const replaced = this.replacedBy(args.replaces, o);
+    if (typeof replaced === "string") return { intent: parent, children: [], problems: [replaced] };
     const children = (args.steps ?? []).slice(0, 20).map((s) => make(s, parent.id));
     // a composite intent covers what its steps cover
     if (children.length) parent.scope = mergeScopes(parent.scope, children.map((c) => c.scope));
+    // other plans wait for the person here: the agent says whether this one takes the place of one of them
+    const startsAlone = !parent.standing && !(parent.scope.maxIrreversible ?? 0) && await this.alone(parent, o);
+    if (!startsAlone && !args.replaces) {
+      const waiting = this.waiting(o.agent, o.thread);
+      if (waiting.length) return { intent: parent, children: [], problems: [waitingProblem(waiting)] };
+    }
     this.load().push(parent, ...children);
 
     // inside what the agent may already do alone (and nothing irreversible): it starts at once
-    if (!parent.standing && !(parent.scope.maxIrreversible ?? 0) && await this.alone(parent, o)) {
+    if (startsAlone) {
+      this.replace(replaced, parent);
       for (const i of [parent, ...children]) i.status = "active";
       parent.note = "started at once: the agent's autonomy already allows everything in it";
       this.changed(parent, true);
@@ -154,8 +176,9 @@ export class IntentService {
         ],
       },
       decision: { reason: parent.scope.maxIrreversible ? `it includes ${parent.scope.maxIrreversible} irreversible action(s)` : parent.standing ? "a standing intent is always approved by a person" : "it goes beyond what the agent may do alone", source: "intent" },
-      answers: ["once", "edit", "no"],
+      answers: ["once", "edit", "revise", "no"],
       payload: { kind: "autonomy_intent", intentId: parent.id, steps: children.map((c) => ({ id: c.id, goal: c.goal })) },
+      ...(replaced.length ? { replaces: replaced.map((i) => i.approvalId).filter((x): x is string => !!x) } : {}),
     });
     if (!request) {
       parent.status = "rejected"; parent.note = "approvals are not available on this server";
@@ -163,6 +186,7 @@ export class IntentService {
       this.changed(parent, true);
       return { intent: parent, children, problems: [parent.note] };
     }
+    this.replace(replaced, parent);
     parent.approvalId = request.id;
     for (const c of children) c.approvalId = request.id;
     this.changed(parent, true);
@@ -188,6 +212,49 @@ export class IntentService {
     return { intent: parent, children };
   }
 
+  /** The agent's plans waiting for the person in this conversation, oldest first. */
+  waiting(agent: string, thread: IntentThreadRef | undefined): Intent[] {
+    if (!thread) return [];
+    return this.load().filter((i) => i.agent === agent && i.status === "proposed" && !i.parentId && i.thread?.kind === thread.kind && i.thread.id === thread.id);
+  }
+
+  /**
+   * The plans a new one takes the place of, the version it follows first: the ones the agent names
+   * (or their requests' ids) and the one the person last asked to change here. A string: why not.
+   */
+  private replacedBy(ids: string[] | undefined, o: { agent: string; thread?: IntentThreadRef }): Intent[] | string {
+    const list = this.load();
+    const here = (i: Intent) => i.agent === o.agent && !i.parentId && (i.standing || (!!o.thread && i.thread?.kind === o.thread.kind && i.thread.id === o.thread.id));
+    const out: Intent[] = [];
+    if (ids !== undefined && !Array.isArray(ids)) return "replaces must be a list of ids";
+    for (const id of ids ?? []) {
+      const i = list.find((x) => x.id === id) ?? list.find((x) => x.approvalId === id && !x.parentId);
+      if (!i || !here(i)) return `replaces: there is no plan of yours ${JSON.stringify(id)} in this conversation (intent_list)`;
+      if (i.status !== "completed" && !out.includes(i)) out.push(i);
+    }
+    // the person asked for changes and this is the first plan since: it is the new version, named or not
+    if (ids === undefined) {
+      const last = list.filter((i) => here(i) && i.revise && !i.replacedBy).at(-1);
+      if (last && Date.now() - Date.parse(last.updatedAt) < REVISE_WINDOW_MS) out.push(last);
+    }
+    return out.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }
+
+  /** The plans a new one took the place of stop: nothing runs under them any more. */
+  private replace(replaced: Intent[], by: Intent): void {
+    for (const i of replaced) {
+      const waiting = i.status === "proposed";
+      i.replacedBy = by.id;
+      if (!INTENT_CLOSED.includes(i.status)) {
+        i.status = "revoked";
+        i.note = `replaced by ${by.id}`;
+        for (const k of this.children(i.id)) if (!INTENT_CLOSED.includes(k.status)) k.status = "revoked";
+      }
+      if (waiting) this.takeBack(i, "a newer version took its place");
+      this.changed(i);
+    }
+  }
+
   private async alone(i: Intent, o: { agent: string; context: AutonomyContext }): Promise<boolean> {
     const probes: Array<{ tool: string; effect?: Effect }> = [
       ...(i.scope.tools ?? []).filter((t) => !t.includes("*")).map((tool) => ({ tool })),
@@ -202,7 +269,7 @@ export class IntentService {
   resolved(req: ApprovalRequest): void {
     const id = (req.payload as { intentId?: string } | null)?.intentId;
     const parent = id ? this.get(id) : undefined;
-    if (!parent || parent.status !== "proposed") return;
+    if (!parent || parent.status !== "proposed" || req.status === "withdrawn") return;
     const kids = this.children(parent.id);
     if (req.status === "approved") {
       const edited = req.resolution?.answer === "edit" && req.resolution.editedArgs && typeof req.resolution.editedArgs === "object"
@@ -220,6 +287,7 @@ export class IntentService {
     } else {
       parent.status = "rejected";
       parent.resolvedBy = req.resolvedBy;
+      if (askedForChanges(req)) parent.revise = true;
       if (req.note) parent.note = req.note;
       for (const k of kids) k.status = "rejected";
     }
@@ -240,6 +308,7 @@ export class IntentService {
       i.evidence = { ...(i.evidence ?? {}), ...(args.evidence.text ? { text: String(args.evidence.text).slice(0, 2000) } : {}), ...(links.length ? { links } : {}) };
     }
     if (args.status === "completed" || args.status === "revoked") {
+      if (i.status === "proposed") this.takeBack(i, args.status === "completed" ? "it is already done" : "it is no longer needed", o.by);
       i.status = args.status;
       if (args.status === "revoked") i.note = o.by ? `revoked by ${o.by}` : "stopped by the agent";
       for (const k of this.children(i.id)) if (!INTENT_CLOSED.includes(k.status)) k.status = args.status;
@@ -310,12 +379,30 @@ export class IntentService {
     this.changed(i);
   }
 
+  /** The conversation or task is over: its plans stop, and what waited for the person is taken back. */
+  closeThread(thread: IntentThreadRef, reason: string): void {
+    for (const i of this.load().filter((x) => x.thread?.kind === thread.kind && x.thread.id === thread.id && x.status === "proposed" && !x.parentId)) {
+      this.takeBack(i, reason);
+      i.status = "revoked";
+      i.note = reason;
+      for (const k of this.children(i.id)) if (!INTENT_CLOSED.includes(k.status)) k.status = "revoked";
+      this.changed(i);
+    }
+  }
+
   /** The agent's view (intent_list). */
   describe(agent: string, thread: IntentThreadRef | undefined, all = false): string {
     const mine = this.load().filter((i) => i.agent === agent && (i.standing || (thread && i.thread?.kind === thread.kind && i.thread.id === thread.id)) && (all || !INTENT_CLOSED.includes(i.status)) && !i.parentId);
     if (!mine.length) return all ? "No intents here." : "No open intents here. Propose one with intent_propose before a multi-step job with side effects.";
     return mine.map((i) => [intentLine(i), ...this.children(i.id).map((c) => `  - ${intentLine(c)}`)].join("\n")).join("\n");
   }
+}
+
+/** What the agent is told when it proposes while other plans of its own wait here. */
+function waitingProblem(waiting: Intent[]): string {
+  return `not proposed yet, because the person still has to answer ${waiting.length === 1 ? "another plan" : "other plans"} of yours in this conversation:\n`
+    + waiting.map((i) => `- ${i.id}: ${i.goal}`).join("\n")
+    + "\nIf the new plan takes the place of one of them, call intent_propose again with replaces: [its id] (it is withdrawn and the person sees only the new one). If it is a separate job, call it again with replaces: []";
 }
 
 function cleanScope(s: IntentScope): IntentScope {

@@ -113,6 +113,7 @@ const EVENT_CATALOG: { [K in PolpoEvent]: Omit<HookEventDef, "name"> } = {
   // ── Approval gates ────────────────────────────────────────────
   "approval:requested": { label: "Approval requested", description: "A gate matched and is waiting for human approval.", category: "approval", placeholders: ["requestId", "gateId", "gateName", "taskId", "missionId"] },
   "approval:resolved": { label: "Approval resolved", description: "An approval was granted or rejected.", category: "approval", placeholders: ["requestId", "status", "resolvedBy"] },
+  "approval:withdrawn": { label: "Approval withdrawn", description: "A request nobody has to answer any more: a newer version took its place, or what it was for is over.", category: "approval", placeholders: ["requestId", "reason", "replacedBy"] },
   "approval:timeout": { label: "Approval timed out", description: "An approval request hit its timeout and applied the timeout action.", category: "approval", placeholders: ["requestId", "action"] },
 
   // ── Escalation ────────────────────────────────────────────────

@@ -11,8 +11,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  CheckCircle2, ChevronDown, Clock, CreditCard, ExternalLink, FileText, Loader2, MessageSquare, Paperclip, Sparkles,
-  ThumbsDown, ThumbsUp, Timer, User, XCircle, Target,
+  CheckCircle2, ChevronDown, Clock, CreditCard, ExternalLink, FileText, Loader2, MessageSquare, MessageSquareReply, Paperclip, Sparkles,
+  ThumbsDown, ThumbsUp, Timer, Undo2, User, XCircle, Target,
 } from "lucide-react";
 import { CARD_BRAND_LABELS, type CardBrand } from "@polpo-ai/core/vault-cards";
 import { useApprovalContext, usePolpo } from "@polpo-ai/react";
@@ -41,7 +41,15 @@ const APPROVAL_STATUS: Record<ApprovalStatus, { icon: React.ElementType; color: 
   approved: { icon: CheckCircle2, color: "text-success", label: "Approved" },
   rejected: { icon: XCircle, color: "text-destructive", label: "Rejected" },
   timeout: { icon: Timer, color: "text-muted-foreground", label: "Timed out" },
+  withdrawn: { icon: Undo2, color: "text-muted-foreground", label: "Withdrawn" },
 };
+
+/** The status as people read it: a refusal that asks for a new version, a request a newer one replaced. */
+function statusOf(request: ApprovalRequest): { icon: React.ElementType; color: string; label: string } {
+  if (request.status === "rejected" && request.resolution?.answer === "revise") return { icon: MessageSquareReply, color: "text-warning", label: "Changes asked" };
+  if (request.status === "withdrawn" && request.resolution?.replacedBy) return { ...APPROVAL_STATUS.withdrawn, label: "Replaced" };
+  return APPROVAL_STATUS[request.status] ?? APPROVAL_STATUS.withdrawn;
+}
 
 const URGENCY: Record<ApprovalUrgency, string> = {
   fresh: "text-muted-foreground border-border/60",
@@ -64,8 +72,8 @@ function AgeBadge({ requestedAt }: { requestedAt: string }) {
   );
 }
 
-function StatusBadge({ status }: { status: ApprovalStatus }) {
-  const cfg = APPROVAL_STATUS[status];
+function StatusBadge({ request }: { request: ApprovalRequest }) {
+  const cfg = statusOf(request);
   const Icon = cfg.icon;
   return (
     <Badge variant="outline" className={cn("gap-1 text-micro px-1.5 py-0", cfg.color)}>
@@ -95,7 +103,7 @@ function Header({ request, ctx, compact }: { request: ApprovalRequest; ctx?: App
           <span className="text-xs text-muted-foreground">Approval requested</span>
         )}
         <span className="ml-auto flex items-center gap-1.5">
-          {request.status === "pending" ? <AgeBadge requestedAt={request.requestedAt} /> : <StatusBadge status={request.status} />}
+          {request.status === "pending" ? <AgeBadge requestedAt={request.requestedAt} /> : <StatusBadge request={request} />}
         </span>
       </div>
       <h3 className={cn("font-semibold leading-snug text-foreground", compact ? "text-sm" : "text-body")}>{question}</h3>
@@ -129,7 +137,7 @@ function ActionHeader({ request, headline, compact }: { request: ApprovalRequest
     <div className="min-w-0 space-y-2">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1"><ActionAsker request={request} compact={compact} /></div>
-        {request.status === "pending" ? <AgeBadge requestedAt={request.requestedAt} /> : <StatusBadge status={request.status} />}
+        {request.status === "pending" ? <AgeBadge requestedAt={request.requestedAt} /> : <StatusBadge request={request} />}
       </div>
       <h3 className={cn("font-semibold leading-snug text-foreground", compact ? "text-sm" : "text-body")}>{headline}</h3>
       <ActionOrigin request={request} />
@@ -386,12 +394,17 @@ function Resolution({ request }: { request: ApprovalRequest }) {
   return (
     <div className="space-y-1 rounded-card bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge status={request.status} />
+        <StatusBadge request={request} />
         {request.resolvedBy && <span className="inline-flex items-center gap-1"><User className="h-2.5 w-2.5" aria-hidden />{request.resolvedBy}</span>}
         {request.resolvedAt && <span>{new Date(request.resolvedAt).toLocaleString()}</span>}
       </div>
       {request.note && (
         <p className="flex items-start gap-1.5 text-foreground/90"><MessageSquare className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />{request.note}</p>
+      )}
+      {request.resolution?.replacedBy && (
+        <Link to={`/approvals?request=${encodeURIComponent(request.resolution.replacedBy)}`} className="inline-flex items-center gap-1 text-primary hover:underline">
+          Open the newer version <ExternalLink className="h-2.5 w-2.5" aria-hidden />
+        </Link>
       )}
     </div>
   );

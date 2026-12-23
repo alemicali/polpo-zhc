@@ -1,7 +1,7 @@
 /**
  * The approval card: an MCP App (interactive UI in Claude, ChatGPT…; text elsewhere) shown by
  * polpo_approval_show — the requests waiting for a person (an agent's actions asked by the autonomy
- * gate, approval gates) or one of them, with the answers once / always / edit / no. Its UI answers
+ * gate, approval gates) or one of them, with the answers once / always / edit / ask for changes / no. Its UI answers
  * through polpo_approval_resolve and calls polpo_approval_show again to refresh.
  */
 import { z } from "zod";
@@ -64,7 +64,7 @@ export function registerApprovalCards(app: AppRegister, deps: McpDeps): void {
   registerAppTool(card, "polpo_approval_show", {
     title: "Show approvals",
     description: "Show what waits for a person's decision as a card: an agent's actions (what it wants to do, why it asks, the chat or task it came from) and approval gates, "
-      + "with the answers (approve once, always for this tool, edit the arguments, no). The person answers on the card; without a card, answer with polpo_approval_resolve "
+      + "with the answers (approve once, always for this tool, edit the arguments, ask for changes, no). A new version of an earlier request says what the person asked and what changed. The person answers on the card; without a card, answer with polpo_approval_resolve "
       + "only when the person has said so. Without id, the pending requests (newest first).",
     inputSchema: {
       id: z.string().optional().describe("One request (from polpo_approvals_list); without it, the pending ones"),

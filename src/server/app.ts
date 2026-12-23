@@ -582,6 +582,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         const content = approvalMessage({
           ...e, ...(req.preview?.tool ? { tool: req.preview.tool } : {}), ...(req.note ? { note: req.note } : {}),
           ...(req.kind === "intent" && req.preview?.title ? { goal: req.preview.title.replace(/^.*? proposes: /, "") } : {}),
+          ...(typeof (req.payload as { intentId?: unknown } | null)?.intentId === "string" ? { intentId: (req.payload as { intentId: string }).intentId } : {}),
         });
         // a WhatsApp / Telegram / Slack conversation goes on in its chat: the reply is sent there
         const { continueChannelSession } = await import("../notifications/channel-gateway.js");
@@ -2642,7 +2643,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     getAllApprovals: (status?: string) => o.getAllApprovals(status as any),
     getApprovalRequest: (id: string) => o.getApprovalRequest(id),
     approveRequest: (id: string, resolvedBy?: string, note?: string, resolution?: { answer: "once" | "always" | "edit"; editedArgs?: unknown }) => o.approveRequest(id, resolvedBy, note, resolution),
-    rejectRequest: (id: string, feedback: string, resolvedBy?: string) => o.rejectRequest(id, feedback, resolvedBy),
+    rejectRequest: (id: string, feedback: string, resolvedBy?: string, resolution?: { answer: "revise" | "no" }) => o.rejectRequest(id, feedback, resolvedBy, resolution),
     canRejectRequest: (id: string) => o.canRejectRequest(id),
     getApprovalContext: (id: string) => o.getApprovalContext(id),
   })));

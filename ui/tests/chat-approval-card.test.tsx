@@ -7,8 +7,9 @@ import { connectorSignIn } from "../src/lib/connector-connect";
 
 const approveRequest = vi.fn(async () => ({}));
 const rejectRequest = vi.fn(async () => ({}));
+const requestApprovalChanges = vi.fn(async () => ({}));
 vi.mock("@polpo-ai/react", () => ({
-  usePolpo: () => ({ client: { approveRequest, rejectRequest } }),
+  usePolpo: () => ({ client: { approveRequest, rejectRequest, requestApprovalChanges } }),
   useAgents: () => ({ agents: [{ name: "ada", identity: { displayName: "Ada", title: "Sales" } }] }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -48,6 +49,35 @@ describe("an action asked in a chat (web)", () => {
     fireEvent.change(screen.getByLabelText("Note for the agent"), { target: { value: "not now" } });
     fireEvent.click(screen.getByRole("button", { name: /Don't do it/ }));
     await waitFor(() => expect(rejectRequest).toHaveBeenCalledWith("apr_1", "not now", "ui-operator"));
+  });
+
+  it("ask for changes: words, not a plain no; nothing is sent empty", async () => {
+    const { ChatApprovalCard } = await import("../src/components/approvals/action-approval");
+    render(<MemoryRouter><ChatApprovalCard request={request} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /Ask for changes/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Send/ }));
+    expect(requestApprovalChanges).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("What to change"), { target: { value: " offer 89 " } });
+    fireEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() => expect(requestApprovalChanges).toHaveBeenCalledWith("apr_1", "offer 89", "ui-operator"));
+    expect(approvalNotice("[approval:apr_1] Changes requested on: gmail_send. The person said: \"offer 89\". Nothing ran.")).toEqual({ id: "apr_1", approved: false, revise: true, text: "Changes asked" });
+  });
+
+  it("a new version says its number, what was asked and what changed", async () => {
+    const { ChatApprovalCard } = await import("../src/components/approvals/action-approval");
+    const second = {
+      ...request, id: "apr_2",
+      preview: { ...request.preview, fields: [{ label: "You asked for", value: "offer 89" }, { label: "to", value: "a@b.it" }],
+        revision: { number: 2, previousId: "apr_1", asked: "offer 89", changes: [{ label: "price", before: "109", after: "89" }] } },
+    } as unknown as ApprovalRequest;
+    render(<MemoryRouter><ChatApprovalCard request={second} /></MemoryRouter>);
+    const block = screen.getByTestId("approval-revision");
+    expect(block.textContent).toContain("Version 2");
+    expect(block.textContent).toContain("You asked: «offer 89»");
+    expect(block.querySelector("del")?.textContent).toBe("109");
+    expect(block.querySelector("ins")?.textContent).toBe("89");
+    // said once, not again among the fields
+    expect(screen.getByTestId("action-facts").textContent).not.toContain("offer 89");
   });
 
   it("the answer given back to the agent reads as a line; origin links to the chat", () => {

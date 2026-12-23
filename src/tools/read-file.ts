@@ -37,7 +37,7 @@ export type ReadSelection =
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
-  ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff", ".ico": "image/x-icon", ".heic": "image/heic", ".avif": "image/avif",
+  ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff", ".ico": "image/x-icon", ".heic": "image/heic", ".heif": "image/heif", ".avif": "image/avif",
 };
 
 /** An image's MIME type from its first bytes (or, for formats without a clear signature, its extension). */

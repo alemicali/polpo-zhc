@@ -11,7 +11,7 @@ export interface UseApprovalContextReturn {
   refetch: () => void;
 }
 
-const APPROVAL_EVENTS = ["approval:resolved", "approval:rejected", "approval:timeout"];
+const APPROVAL_EVENTS = ["approval:resolved", "approval:rejected", "approval:timeout", "approval:withdrawn"];
 
 /**
  * One approval request with what a person needs to decide it (GET /approvals/:id/context).

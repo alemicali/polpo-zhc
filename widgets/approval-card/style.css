@@ -6,3 +6,9 @@
 .edit { width: 100%; min-height: 120px; box-sizing: border-box; padding: 8px; border: var(--bw) solid var(--line2); border-radius: var(--r-sm); background: transparent; color: var(--fg); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--t-xs); }
 .note { width: 100%; box-sizing: border-box; min-height: 36px; padding: 0 10px; border: var(--bw) solid var(--line2); border-radius: var(--r-sm); background: transparent; color: var(--fg); font-size: var(--t-sm); }
 .link { color: var(--fg2); font-size: var(--t-xs); text-decoration: underline; cursor: pointer; background: none; border: 0; padding: 0; }
+.note.area { min-height: 72px; padding: 8px 10px; font-family: inherit; resize: vertical; }
+.revision { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: var(--bw) solid var(--line2); border-radius: var(--r-sm); }
+.revision p { margin: 0; }
+.revision-head { font-size: var(--t-xs); color: var(--fg2); }
+.revision del { color: var(--fg3); }
+.revision ins { color: var(--fg); text-decoration: none; }

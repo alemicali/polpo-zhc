@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useEvents, usePolpo } from "@polpo-ai/react";
 import type { ApprovalRequest } from "@polpo-ai/react";
 
-const APPROVAL_EVENTS = ["approval:requested", "approval:resolved", "approval:rejected", "approval:timeout"];
+const APPROVAL_EVENTS = ["approval:requested", "approval:resolved", "approval:rejected", "approval:timeout", "approval:withdrawn"];
 
 /** Pending requests (of one task, or of one mission), live on approval events. */
 export function usePendingApprovals(filter: { taskId?: string; missionId?: string; enabled?: boolean } = {}): { pending: ApprovalRequest[]; refetch: () => void } {

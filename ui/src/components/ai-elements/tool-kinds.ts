@@ -65,7 +65,7 @@ export function baseName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
-const IMAGE_EXT = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|avif|bmp|heic|heif)$/i;
 export const isImagePath = (p?: string): p is string => !!p && IMAGE_EXT.test(p.trim());
 
 function lineCount(text: string): number {

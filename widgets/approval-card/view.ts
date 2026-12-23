@@ -7,17 +7,19 @@ import type { ApprovalCard, ApprovalCardItem } from "../../src/server/mcp-approv
 export const STRINGS = {
   en: {
     title: "Waiting for you", one: "Approval", none: "Nothing is waiting for a decision.", refresh: "Read again", openDashboard: "Open in the dashboard",
-    once: "Approve", always: "Always", edit: "Edit", no: "No", run: "Run with these", back: "Back", dont: "Don't do it",
+    once: "Approve", always: "Always", edit: "Edit", revise: "Ask for changes", no: "No", run: "Run with these", back: "Back", dont: "Don't do it", send: "Send",
+    revisePlaceholder: "What to change, e.g. offer 89 instead of 109", version: (n: number) => `Version ${n}`, asked: "You asked", changed: "What changed", added: "new", removed: "removed",
     notePlaceholder: "Why not, or what to do instead (optional)", why: "Why it asks", inChat: "Asked in a chat", inTask: "Asked in a task",
-    action: "Action", gate: "Gate", intent: "Plan", pending: "Waiting", approved: "Approved", rejected: "Refused", timeout: "Expired",
+    action: "Action", gate: "Gate", intent: "Plan", pending: "Waiting", approved: "Approved", rejected: "Refused", timeout: "Expired", revised: "Changes asked", replaced: "Replaced", withdrawn: "Withdrawn",
     answered: (a: string, by?: string) => `${a}${by ? ` by ${by}` : ""}`, more: (n: number) => `${n} more in the dashboard`,
     invalid: "The arguments must be a JSON object", error: "Could not load the card", superseded: "There is a newer card for this below",
   },
   it: {
     title: "In attesa di te", one: "Approvazione", none: "Non c'è niente da decidere.", refresh: "Rileggi", openDashboard: "Apri nella dashboard",
-    once: "Approva", always: "Sempre", edit: "Modifica", no: "No", run: "Esegui così", back: "Indietro", dont: "Non farlo",
+    once: "Approva", always: "Sempre", edit: "Modifica", revise: "Chiedi modifiche", no: "No", run: "Esegui così", back: "Indietro", dont: "Non farlo", send: "Invia",
+    revisePlaceholder: "Cosa cambiare, es. proponi 89 invece di 109", version: (n: number) => `Versione ${n}`, asked: "Hai chiesto", changed: "Cosa è cambiato", added: "nuovo", removed: "tolto",
     notePlaceholder: "Perché no, o cosa fare invece (facoltativo)", why: "Perché chiede", inChat: "Chiesto in una chat", inTask: "Chiesto in un task",
-    action: "Azione", gate: "Gate", intent: "Piano", pending: "In attesa", approved: "Approvata", rejected: "Rifiutata", timeout: "Scaduta",
+    action: "Azione", gate: "Gate", intent: "Piano", pending: "In attesa", approved: "Approvata", rejected: "Rifiutata", timeout: "Scaduta", revised: "Modifiche chieste", replaced: "Sostituita", withdrawn: "Ritirata",
     answered: (a: string, by?: string) => `${a}${by ? ` da ${by}` : ""}`, more: (n: number) => `altre ${n} nella dashboard`,
     invalid: "Gli argomenti devono essere un oggetto JSON", error: "Non riesco a caricare la scheda", superseded: "C'è una scheda più recente più sotto",
   },
@@ -25,7 +27,7 @@ export const STRINGS = {
 export type Strings = typeof STRINGS.en;
 export const stringsFor = (locale: string | undefined): Strings => ((locale ?? "en").toLowerCase().startsWith("it") ? STRINGS.it : STRINGS.en) as Strings;
 
-export type Answer = { id: string; decision: "approve" | "reject"; answer?: "once" | "always" | "edit"; editedArgs?: Record<string, unknown>; note?: string };
+export type Answer = { id: string; decision: "approve" | "reject"; answer?: "once" | "always" | "edit" | "revise"; editedArgs?: Record<string, unknown>; note?: string };
 
 export interface ViewEnv {
   card?: ApprovalCard;
@@ -34,7 +36,7 @@ export interface ViewEnv {
   busy: boolean;
   superseded: boolean;
   /** The request being edited or refused, and what is typed. */
-  editing?: { id: string; mode: "edit" | "no"; text: string };
+  editing?: { id: string; mode: "edit" | "revise" | "no"; text: string };
   onAnswer?: (a: Answer) => void;
   onMode?: (editing: ViewEnv["editing"]) => void;
   /** What is typed in the edit / note field (kept across renders). */
@@ -60,8 +62,10 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, 
 }
 
 const statusChip = (i: ApprovalCardItem, str: Strings) => {
-  const cls = i.status === "pending" ? "chip-warning" : i.status === "approved" ? "chip-success" : "chip-danger";
-  const label = i.status === "pending" ? str.pending : i.status === "approved" ? str.approved : i.status === "rejected" ? str.rejected : str.timeout;
+  const revised = i.status === "rejected" && i.answer === "revise";
+  const cls = i.status === "pending" || revised ? "chip-warning" : i.status === "approved" ? "chip-success" : i.status === "withdrawn" ? "" : "chip-danger";
+  const label = i.status === "pending" ? str.pending : i.status === "approved" ? str.approved : revised ? str.revised : i.status === "rejected" ? str.rejected
+    : i.status === "withdrawn" ? (i.replacedBy ? str.replaced : str.withdrawn) : str.timeout;
   return h("span", { class: `chip chip-sm ${cls}`, "data-status": i.status }, label);
 };
 
@@ -80,6 +84,17 @@ function answers(i: ApprovalCardItem, str: Strings): HTMLElement {
       } }, str.run),
       h("button", { class: "btn btn-sm", disabled, onclick: () => env.onMode?.(undefined) }, str.back)));
   }
+  if (ed?.mode === "revise") {
+    const area = h("textarea", { class: "note area", placeholder: str.revisePlaceholder, "aria-label": str.revise, oninput: (e: Event) => env.onType?.((e.target as HTMLTextAreaElement).value) });
+    area.value = ed.text;
+    return h("div", { class: "stack" }, area, h("div", { class: "actions" },
+      h("button", { class: "btn btn-primary btn-sm", disabled, "data-answer": "send-changes", onclick: () => {
+        const note = area.value.trim();
+        if (!note) { area.setAttribute("aria-invalid", "true"); area.focus(); return; }
+        env.onAnswer?.({ id: i.id, decision: "reject", answer: "revise", note });
+      } }, str.send),
+      h("button", { class: "btn btn-sm", disabled, onclick: () => env.onMode?.(undefined) }, str.back)));
+  }
   if (ed?.mode === "no") {
     const input = h("input", { class: "note", placeholder: str.notePlaceholder, "aria-label": str.notePlaceholder, value: ed.text,
       oninput: (e: Event) => env.onType?.((e.target as HTMLInputElement).value) });
@@ -91,12 +106,27 @@ function answers(i: ApprovalCardItem, str: Strings): HTMLElement {
     i.answers.includes("once") ? h("button", { class: "btn btn-primary btn-sm", disabled, "data-answer": "once", onclick: () => env.onAnswer?.({ id: i.id, decision: "approve", ...(i.kind === "gate" ? {} : { answer: "once" as const }) }) }, str.once) : null,
     i.answers.includes("always") && i.kind !== "gate" ? h("button", { class: "btn btn-sm", disabled, "data-answer": "always", onclick: () => env.onAnswer?.({ id: i.id, decision: "approve", answer: "always" }) }, str.always) : null,
     i.answers.includes("edit") && i.args ? h("button", { class: "btn btn-sm", disabled, "data-answer": "edit", onclick: () => env.onMode?.({ id: i.id, mode: "edit", text: JSON.stringify(i.args, null, 2) }) }, str.edit) : null,
+    i.answers.includes("revise") ? h("button", { class: "btn btn-sm", disabled, "data-answer": "revise", onclick: () => env.onMode?.({ id: i.id, mode: "revise", text: "" }) }, str.revise) : null,
     i.answers.includes("no") ? h("button", { class: "btn btn-sm", disabled, "data-answer": "no", onclick: () => env.onMode?.({ id: i.id, mode: "no", text: "" }) }, str.no) : null);
 }
 
 function alertInvalid(el: HTMLElement, str: Strings): void {
   el.setAttribute("aria-invalid", "true");
   el.title = str.invalid;
+}
+
+/** A new version: its number, what the person asked, what is different from the one before. */
+function revisionView(i: ApprovalCardItem, str: Strings): HTMLElement | null {
+  const r = i.revision;
+  if (!r) return null;
+  return h("div", { class: "revision", "data-version": r.number },
+    h("div", { class: "revision-head" }, str.version(r.number)),
+    r.asked ? h("p", { class: "small" }, `${str.asked}: «${r.asked}»`) : null,
+    r.changes?.length ? h("dl", { class: "facts" }, ...r.changes.flatMap((c) => [
+      h("dt", {}, c.label),
+      h("dd", {}, c.before !== undefined ? h("del", {}, c.before) : h("span", { class: "muted" }, `(${str.added}) `), c.before !== undefined ? " " : "",
+        c.after !== undefined ? h("ins", {}, c.after) : h("span", { class: "muted" }, `(${str.removed})`)),
+    ])) : null);
 }
 
 function itemView(i: ApprovalCardItem, str: Strings): HTMLElement {
@@ -107,6 +137,7 @@ function itemView(i: ApprovalCardItem, str: Strings): HTMLElement {
         h("div", { class: "name" }, i.title),
         h("div", { class: "role" }, [kindLabel, i.agent, i.tool].filter(Boolean).join(" · "))),
       statusChip(i, str)),
+    revisionView(i, str),
     i.summary ? h("p", { class: "prose small" }, i.summary) : null,
     i.fields.length ? h("dl", { class: "facts" }, ...i.fields.flatMap((f) => [h("dt", {}, f.label), h("dd", { class: "mono" }, f.value)])) : null,
     i.reason ? h("div", { class: "why" }, `${str.why}: ${i.reason}`) : null,
@@ -114,7 +145,7 @@ function itemView(i: ApprovalCardItem, str: Strings): HTMLElement {
       ? h("button", { class: "link", onclick: () => env.onLink?.(i.where!.link!) }, i.where.kind === "chat" ? str.inChat : str.inTask)
       : h("div", { class: "muted small" }, i.where.kind === "chat" ? str.inChat : str.inTask)) : null,
     i.status === "pending" ? answers(i, str)
-      : h("div", { class: "muted small" }, str.answered(i.answer ?? i.status, i.resolvedBy), i.note ? ` — ${i.note}` : ""));
+      : h("div", { class: "muted small" }, str.answered(i.answer === "revise" ? str.revised : i.status === "withdrawn" ? (i.replacedBy ? str.replaced : str.withdrawn) : i.answer ?? i.status, i.resolvedBy), i.note ? ` — ${i.note}` : ""));
 }
 
 export function approvalView(c: ApprovalCard, str: Strings): HTMLElement {

@@ -11,7 +11,7 @@ export const POLPO_EVENT_NAMES = [
   "deadlock:resolving", "deadlock:resolved", "deadlock:unresolvable", "mission:saved",
   "mission:executed", "mission:completed", "mission:resumed", "mission:deleted", "mission:budget-exceeded", "mission:budget-resumed", "session:created",
   "session:updated", "session:deleted", "message:added", "approval:requested", "approval:resolved",
-  "approval:timeout", "escalation:triggered", "escalation:resolved", "escalation:human",
+  "approval:timeout", "approval:withdrawn", "escalation:triggered", "escalation:resolved", "escalation:human",
   "sla:warning", "sla:violated", "sla:met", "quality:gate:passed", "quality:gate:failed",
   "quality:threshold:failed", "checkpoint:reached", "checkpoint:resumed", "schedule:triggered",
   "schedule:created", "schedule:completed", "schedule:expired", "notification:sent",

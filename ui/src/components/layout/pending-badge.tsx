@@ -3,7 +3,7 @@ import { useEvents, usePolpo } from "@polpo-ai/react";
 
 /** Lightweight pending-approval counter — fetches directly from client to avoid
  *  the useApprovals → useEvents → useSyncExternalStore re-render loop. */
-const APPROVAL_EVENTS = ["approval:requested", "approval:resolved", "approval:rejected", "approval:timeout"];
+const APPROVAL_EVENTS = ["approval:requested", "approval:resolved", "approval:rejected", "approval:timeout", "approval:withdrawn"];
 
 export const PendingBadge = memo(function PendingBadge({ collapsed }: { collapsed: boolean }) {
   const { client, connectionStatus } = usePolpo();
