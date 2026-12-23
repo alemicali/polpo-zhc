@@ -13,6 +13,7 @@
  * - secrets are read from the vault for the call only.
  */
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema,
@@ -139,6 +140,14 @@ export async function runTool(opts: RunToolOptions, deps: HostedRuntimeDeps): Pr
   // approval: agents, Polpo and keyed public callers queue the call; a person approves it in Approvals
   if ((tool.requiresApproval || publicApproval) && !opts.approved && !opts.dryRun) {
     if (opts.source === "public" && !publicApproval) return fail(`${tool.name} needs a person's approval and is not callable on the public endpoint`);
+    // the very same call still waits (a client that retries): the person has one request to answer, not two
+    const twin = store.pending(opts.serverId).find((p) => p.status === "pending" && !!p.approvalId && p.tool === tool.name && p.requestedBy === opts.requestedBy && p.version === opts.version && isDeepStrictEqual(p.input, opts.input));
+    if (twin) {
+      return done({
+        ok: true, ms: Date.now() - started, structured: { status: "pending_approval", call_id: twin.id, approval_id: twin.approvalId }, pendingApproval: { id: twin.id, approvalId: twin.approvalId! },
+        text: `Already waiting for approval: ${opts.spec.name} · ${tool.title ?? tool.name} with these same arguments was queued before (request ${twin.approvalId}) and a person has not answered yet. It has NOT run; do not call it again.`,
+      });
+    }
     const call: PendingCall = {
       id: randomUUID(), serverId: opts.serverId, tool: tool.name, input: opts.input, ...(opts.version ? { version: opts.version } : {}),
       requestedAt: new Date().toISOString(), ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}), status: "pending",

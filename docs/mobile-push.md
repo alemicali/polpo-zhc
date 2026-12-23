@@ -24,7 +24,7 @@ body, every push carries what the app needs to route and act on it. The payload 
 
 | Event | `data.link` |
 |---|---|
-| `approval:requested`, `approval:resolved`, `approval:rejected`, `approval:timeout` | `approvals/<requestId>` |
+| `approval:requested`, `approval:resolved`, `approval:rejected`, `approval:timeout`, `approval:withdrawn` | `approvals/<requestId>` |
 | `approval:auto-blocked` | `task/<taskId>` (or `approvals/history`) |
 | `decision:node` waiting | `approvals/<node>` (the approvals deck) |
 | `decision:node` deciding / decided | `mission/<missionId or group>` |

@@ -1,7 +1,7 @@
 /**
  * Polpo approval card: an MCP App (https://modelcontextprotocol.io/extensions/apps/overview) shown by
  * `polpo_approval_show` in Claude, ChatGPT and other hosts — what waits for a person (an agent's
- * actions, approval gates) with the answers once / always / edit / no, given through
+ * actions, approval gates) with the answers once / always / edit / ask for changes / no, given through
  * `polpo_approval_resolve`. Several cards: the newest stays live.
  *
  * Built by widgets/build.mjs into one HTML file (src/server/mcp-widgets.generated.ts).
@@ -73,7 +73,7 @@ async function answer(a: Answer): Promise<void> {
   try {
     const res = await app.callServerTool({
       name: "polpo_approval_resolve",
-      arguments: { id: a.id, decision: a.decision, ...(a.answer ? { answer: a.answer } : {}), ...(a.editedArgs ? { edited_args: a.editedArgs } : {}), ...(a.note ? { note: a.note } : {}) },
+      arguments: { id: a.id, decision: a.answer === "revise" ? "request_changes" : a.decision, ...(a.answer && a.answer !== "revise" ? { answer: a.answer } : {}), ...(a.editedArgs ? { edited_args: a.editedArgs } : {}), ...(a.note ? { note: a.note } : {}) },
     });
     if (res.isError) throw new Error(text(res as never));
     editing = undefined;

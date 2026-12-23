@@ -173,7 +173,7 @@ export {
   countTaskOutcomes,
 } from "@polpo-ai/sdk";
 export type { AgentVoiceCall, VoiceCallSession, SpeechProvider, SpeechVoice, SpeechVoices, SpeechVoicePreview, TelegramOutbound, TelegramChats, TelegramSendRequest, TelegramSendResult, TelegramEvent } from "@polpo-ai/sdk";
-export type { ApprovalKind, ApprovalAnswer, ApprovalOrigin, ApprovalPreview, AutonomyLevel, AutonomyContext, AutonomyDecisionKind, AutonomyEffect, AutonomyRule, AutonomyPolicy, AutonomyOverview, AgentAutonomy, AutonomyDecision, AutonomyDecisionRecord, Intent, IntentCreate, IntentScope, IntentStatus } from "@polpo-ai/sdk";
+export type { ApprovalKind, ApprovalAnswer, ApprovalOrigin, ApprovalPreview, ApprovalRevision, AutonomyLevel, AutonomyContext, AutonomyDecisionKind, AutonomyEffect, AutonomyRule, AutonomyPolicy, AutonomyOverview, AgentAutonomy, AutonomyDecision, AutonomyDecisionRecord, Intent, IntentCreate, IntentScope, IntentStatus } from "@polpo-ai/sdk";
 
 // Re-export all types from client SDK
 export type {

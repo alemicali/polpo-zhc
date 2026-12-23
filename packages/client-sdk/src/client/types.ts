@@ -1557,12 +1557,13 @@ export interface SendNotificationResult {
 // === Approval Gates ===
 
 export type ApprovalGateHandler = "auto" | "human";
-export type ApprovalStatus = "pending" | "approved" | "rejected" | "timeout";
+/** withdrawn: nobody has to answer it any more (a newer version took its place, or what it was for is over). */
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "timeout" | "withdrawn";
 
 /** gate (a configured approval gate), action (one of an agent's actions), intent (a plan of actions). */
 export type ApprovalKind = "gate" | "action" | "intent";
-/** How a person may answer an action: once, always allow it, run it with changes, refuse. */
-export type ApprovalAnswer = "once" | "always" | "edit" | "no";
+/** How a person may answer an action or a plan: once, always allow it, run it with changes, ask for a new version (revise), refuse. */
+export type ApprovalAnswer = "once" | "always" | "edit" | "revise" | "no";
 /** Where a request comes from: the conversation (chat or task) that waits for it. */
 export interface ApprovalOrigin {
   agent?: string; sessionId?: string; messageId?: string; toolCallId?: string; taskId?: string; missionId?: string; runId?: string; topicId?: string;
@@ -1572,6 +1573,12 @@ export interface ApprovalOrigin {
 /** What the person sees before answering. */
 export interface ApprovalPreview {
   title: string; summary?: string; tool?: string; args?: unknown; fields?: Array<{ label: string; value: string }>; media?: string[];
+  /** A new version of an earlier request. */
+  revision?: ApprovalRevision;
+}
+/** What a new version changes: what the person asked, and what is different (before absent: new; after absent: gone). */
+export interface ApprovalRevision {
+  number: number; previousId: string; asked?: string; changes?: Array<{ label: string; before?: string; after?: string }>;
 }
 
 export interface ApprovalRequest {
@@ -1593,7 +1600,7 @@ export interface ApprovalRequest {
   /** Why the autonomy policy asked (action, intent). */
   decision?: { reason: string; source: string };
   answers?: ApprovalAnswer[];
-  resolution?: { answer: ApprovalAnswer; editedArgs?: unknown };
+  resolution?: { answer?: ApprovalAnswer; editedArgs?: unknown; replacedBy?: string };
 }
 
 // === Autonomy (docs/autonomy.md) ===
@@ -1674,6 +1681,10 @@ export interface Intent {
   usage: { actions: number; irreversible: number; spent?: number };
   evidence?: { text?: string; links?: string[]; media?: string[] };
   approvalId?: string; createdAt: string; updatedAt: string; resolvedBy?: string; note?: string;
+  /** The newer plan that took its place. */
+  replacedBy?: string;
+  /** Not approved as it was: the person asked for a new version. */
+  revise?: boolean;
 }
 
 /** An intent a person writes for an agent (active at once). */

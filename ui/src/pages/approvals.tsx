@@ -115,7 +115,7 @@ export function ApprovalsPage() {
     }
     if (tab === "pending") list = list.filter((a) => a.status === "pending");
     else if (tab === "approved") list = list.filter((a) => a.status === "approved");
-    else if (tab === "rejected") list = list.filter((a) => a.status === "rejected" || a.status === "timeout");
+    else if (tab === "rejected") list = list.filter((a) => a.status === "rejected" || a.status === "timeout" || a.status === "withdrawn");
 
     if (search) {
       const q = search.toLowerCase();
@@ -140,7 +140,7 @@ export function ApprovalsPage() {
   const counts = useMemo(() => ({
     pending: approvals.filter((a) => a.status === "pending").length,
     approved: approvals.filter((a) => a.status === "approved").length,
-    rejected: approvals.filter((a) => a.status === "rejected" || a.status === "timeout").length,
+    rejected: approvals.filter((a) => a.status === "rejected" || a.status === "timeout" || a.status === "withdrawn").length,
     all: approvals.length,
   }), [approvals]);
 
@@ -156,7 +156,7 @@ export function ApprovalsPage() {
     { value: "pending" as const, label: "Pending", count: counts.pending, accent: true },
     { value: "all" as const, label: "All", count: counts.all },
     { value: "approved" as const, label: "Approved", count: counts.approved },
-    { value: "rejected" as const, label: "Rejected", count: counts.rejected },
+    { value: "rejected" as const, label: "Not approved", count: counts.rejected },
   ];
 
   return (
@@ -186,7 +186,7 @@ export function ApprovalsPage() {
           bg="bg-success/10"
         />
         <StatCard
-          label="Rejected / Timed Out"
+          label="Not approved"
           value={counts.rejected}
           icon={XCircle}
           color="text-destructive"

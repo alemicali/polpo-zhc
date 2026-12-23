@@ -64,6 +64,10 @@ export interface Intent {
   evidence?: { text?: string; links?: string[]; media?: string[] };
   /** The approval request that decides it. */
   approvalId?: string;
+  /** The newer plan that took its place (it is revoked, or stays rejected). */
+  replacedBy?: string;
+  /** Not approved as it was: the person asked for a new version. */
+  revise?: boolean;
   createdAt: string;
   updatedAt: string;
   resolvedBy?: string;
@@ -296,9 +300,10 @@ export function comparePreview(preview: Record<string, string>, pageText: string
 export const INTENT_PROPOSE_DESCRIPTION = "Propose an intent before a multi-step job with side effects (publish listings, answer buyers, buy something, send a batch): "
   + "the goal, the expected outcome and the scope (tools, effects, sites, recipients, limits). Once the person approves it (or at once when your autonomy already allows it), "
   + "the calls inside it run without asking one by one; a call outside it asks. Irreversible actions (publish, send, pay, delete) are covered only when the scope names them (their effect or the exact tool), up to scope.maxIrreversible when set. "
-  + "With scope.preview (e.g. {\"title\": \"…\", \"price\": \"25\", \"message\": \"…\"}) the final submit click is checked against the page: title, price and the message's text must be there as written. Use steps for a composite job (one child intent per step).";
-export const INTENT_UPDATE_DESCRIPTION = "Report an intent's progress (step, of, note), add evidence (text, links), or close it: status completed (with proof) or revoked (you stop it).";
-export const INTENT_LIST_DESCRIPTION = "Your intents in this conversation or task (and your standing ones): status, scope, usage.";
+  + "With scope.preview (e.g. {\"title\": \"…\", \"price\": \"25\", \"message\": \"…\"}) the final submit click is checked against the page: title, price and the message's text must be there as written. Use steps for a composite job (one child intent per step). "
+  + "A new version of a plan (the person asked for changes, or things changed) is proposed with replaces: the ids of the plans it takes the place of; they are withdrawn, so the person sees only the new one.";
+export const INTENT_UPDATE_DESCRIPTION = "Report an intent's progress (step, of, note), add evidence (text, links), or close it: status completed (with proof) or revoked (you stop it). Revoking what still waits for the person takes it back from their approvals: do it as soon as it is no longer needed (also for a single action waiting, by its request id).";
+export const INTENT_LIST_DESCRIPTION = "Your intents in this conversation or task (and your standing ones): status, scope, usage; and your single actions still waiting for the person.";
 
 const SCOPE_SCHEMA = {
   type: "object",
@@ -322,6 +327,7 @@ export const INTENT_PROPOSE_PARAMETERS = {
     outcome: { type: "string", description: "The expected result" },
     scope: SCOPE_SCHEMA,
     proof: { type: "string", description: "What will prove it is done (a link, a screenshot…)" },
+    replaces: { type: "array", items: { type: "string" }, description: "Ids of your earlier plans here that this one takes the place of (waiting, active, or not approved with changes to make): they are withdrawn. [] when it is a separate job" },
     standing: { type: "boolean", description: "A standing intent: no expiry, for every conversation (e.g. answering buyers about availability and shipping)" },
     steps: {
       type: "array", description: "Composite job: one child intent per step, approved together",
@@ -333,7 +339,7 @@ export const INTENT_PROPOSE_PARAMETERS = {
 export const INTENT_UPDATE_PARAMETERS = {
   type: "object",
   properties: {
-    id: { type: "string", description: "The intent's id" },
+    id: { type: "string", description: "The intent's id (or the request id of a single action still waiting, to take it back with status revoked)" },
     step: { type: "number", description: "The step reached" },
     of: { type: "number", description: "Steps in total" },
     note: { type: "string", description: "What happened" },
@@ -350,6 +356,8 @@ export const INTENT_LIST_PARAMETERS = {
 export interface IntentProposeArgs {
   goal: string; outcome: string; scope: IntentScope; proof?: string; standing?: boolean;
   steps?: Array<{ goal: string; outcome: string; scope: IntentScope }>;
+  /** Earlier plans of the same conversation this one takes the place of (ids). [] says it is a separate job. */
+  replaces?: string[];
 }
 export interface IntentUpdateArgs {
   id: string; step?: number; of?: number; note?: string;

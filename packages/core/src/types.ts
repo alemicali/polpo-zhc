@@ -1567,12 +1567,16 @@ export interface ApprovalGate {
   includeOutcomes?: boolean;
 }
 
-export type ApprovalStatus = "pending" | "approved" | "rejected" | "timeout";
+/** withdrawn: nobody has to answer it any more (the agent asked again with a newer version, or what it was for is over). */
+export type ApprovalStatus = "pending" | "approved" | "rejected" | "timeout" | "withdrawn";
 
 /** gate: a task's approval gate; action: one tool call an agent wants to make; intent: a plan of actions (docs/autonomy.md §4). */
 export type ApprovalKind = "gate" | "action" | "intent";
-/** How a person may answer an action: run it once, always allow it, run it with changes, refuse. */
-export type ApprovalAnswer = "once" | "always" | "edit" | "no";
+/**
+ * How a person may answer an action or a plan: run it once, always allow it, run it with changes,
+ * ask the agent to change it and ask again (revise: nothing runs), refuse.
+ */
+export type ApprovalAnswer = "once" | "always" | "edit" | "revise" | "no";
 /** Where a request comes from: the conversation (chat or task) that waits for it. */
 export interface ApprovalOrigin {
   agent?: string;
@@ -1594,6 +1598,19 @@ export interface ApprovalPreview {
   args?: unknown;
   fields?: Array<{ label: string; value: string }>;
   media?: string[];
+  /** A new version of an earlier request (the person asked for changes, or the agent asked again). */
+  revision?: ApprovalRevision;
+}
+/** What a new version changes from the request it follows. */
+export interface ApprovalRevision {
+  /** 2 for the first new version. */
+  number: number;
+  /** The request it follows. */
+  previousId: string;
+  /** What the person asked to change. */
+  asked?: string;
+  /** What is different from the previous version (before absent: new; after absent: gone). */
+  changes?: Array<{ label: string; before?: string; after?: string }>;
 }
 
 export interface ApprovalRequest {
@@ -1625,10 +1642,10 @@ export interface ApprovalRequest {
   preview?: ApprovalPreview;
   /** Why it asks: the autonomy decision (reason, and the layer/rule it comes from). */
   decision?: { reason: string; source: string };
-  /** The answers offered (actions: once, always, edit, no). */
+  /** The answers offered (actions: once, always, edit, revise, no). */
   answers?: ApprovalAnswer[];
-  /** The answer given, with the edited arguments for "edit". */
-  resolution?: { answer: ApprovalAnswer; editedArgs?: unknown };
+  /** The answer given, with the edited arguments for "edit"; a withdrawn request says which one took its place. */
+  resolution?: { answer?: ApprovalAnswer; editedArgs?: unknown; replacedBy?: string };
 }
 
 // === Channel Gateway & Peer Identity ===

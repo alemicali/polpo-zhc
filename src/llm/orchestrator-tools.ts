@@ -347,7 +347,7 @@ const listApprovalsTool: Tool = {
   name: "list_approvals",
   description: "List approval requests. Optionally filter by status.",
   parameters: Type.Object({
-    status: Type.Optional(Type.String({ description: "Filter: pending, approved, rejected, timeout" })),
+    status: Type.Optional(Type.String({ description: "Filter: pending, approved, rejected, timeout, withdrawn (a newer version took its place, or what it was for is over)" })),
   }),
 };
 
@@ -1526,10 +1526,11 @@ const approveRequestTool: Tool = {
 
 const rejectRequestTool: Tool = {
   name: "reject_request",
-  description: "Reject a pending approval request with feedback.",
+  description: "Reject a pending approval request with feedback, or ask for changes (changes: true): nothing runs and the agent asks again with a new version that takes this one's place.",
   parameters: Type.Object({
     requestId: Type.String({ description: "Approval request ID" }),
-    feedback: Type.String({ description: "Rejection feedback" }),
+    feedback: Type.String({ description: "Why not, or what to change" }),
+    changes: Type.Optional(Type.Boolean({ description: "true: the person wants it done differently (feedback says how), not a plain no" })),
   }),
 };
 
@@ -5175,7 +5176,9 @@ async function execRejectRequest(polpo: Orchestrator, args: Record<string, unkno
     args.requestId as string,
     args.feedback as string,
     "polpo",
+    args.changes === true ? { answer: "revise" } : undefined,
   );
+  if (result && args.changes === true) return `Changes asked on ${args.requestId}: the agent works on a new version and asks again.`;
   return result ? `Request ${args.requestId} rejected.` : `Error: Request "${args.requestId}" not found or already resolved.`;
 }
 

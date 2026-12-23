@@ -1,7 +1,8 @@
 /**
  * An agent's action waiting for a person (approval kind "action", docs/autonomy.md §4): what it
- * wants to do (preview fields), why it asks, where it was asked (the chat or the task) and the four
- * answers — once, always for this tool, with changes, no. Used in the chat that asked (the card
+ * wants to do (preview fields), why it asks, where it was asked (the chat or the task) and the
+ * answers — once, always for this tool, with the person's edits, ask for changes (the agent comes
+ * back with a new version that takes this one's place), no. Used in the chat that asked (the card
  * sits under the reply) and on the Approvals page.
  */
 import { useState, type ReactNode } from "react";
@@ -9,9 +10,10 @@ import { Link } from "react-router-dom";
 import { usePolpo } from "@polpo-ai/react";
 import type { ApprovalRequest } from "@polpo-ai/react";
 import { plainAskReason } from "@polpo-ai/core/autonomy";
+import { REVISION_FIELD } from "@polpo-ai/core/approval-revisions";
 import { useActionHeadline, useAgentFace } from "@/hooks/use-agent-face";
 import { toast } from "sonner";
-import { Check, ChevronDown, Infinity as InfinityIcon, Info, ListChecks, MessageSquare, Paperclip, Pencil, X, FileText, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Infinity as InfinityIcon, Info, ListChecks, MessageSquare, MessageSquareReply, Paperclip, Pencil, X, FileText, Loader2 } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { Button } from "@/components/ui/button";
@@ -109,10 +111,42 @@ function Heading({ children }: { children: ReactNode }) {
   return <p className="mb-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">{children}</p>;
 }
 
+/** A new version of an earlier request: its number, what the person asked, what is different. */
+export function RevisionSummary({ request }: { request: ApprovalRequest }) {
+  const revision = request.preview?.revision;
+  if (!revision) return null;
+  return (
+    <section aria-label={`Version ${revision.number}`} className="space-y-2 rounded-card border border-primary/30 bg-primary/5 px-3 py-2.5" data-testid="approval-revision">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+        <span className="font-semibold text-foreground">Version {revision.number}</span>
+        <span className="text-muted-foreground">takes the place of the earlier one</span>
+      </p>
+      {revision.asked && (
+        <p className="text-sm text-foreground/90"><span className="text-muted-foreground">You asked:</span> «{revision.asked}»</p>
+      )}
+      {!!revision.changes?.length && (
+        <dl className="space-y-1.5 text-xs" data-testid="approval-revision-changes">
+          {revision.changes.map((c) => (
+            <div key={c.label}>
+              <dt className="text-muted-foreground">{label(c.label)}</dt>
+              <dd className="min-w-0 whitespace-pre-wrap break-words">
+                {c.before !== undefined && <del className="text-muted-foreground">{c.before}</del>}
+                {c.before !== undefined && c.after !== undefined && <span aria-hidden className="text-muted-foreground"> → </span>}
+                {c.after !== undefined ? <ins className="font-medium text-foreground no-underline">{c.after}</ins> : <span className="text-muted-foreground"> (removed)</span>}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
 /** What the agent wants to do: the words it would send, the details that matter, why it asks; the raw call folded. */
 export function ActionPreview({ request }: { request: ApprovalRequest }) {
   const face = useAgentFace(request.origin?.agent);
-  const fields: Field[] = request.preview?.fields ?? [];
+  // what the person asked is in the version's own block
+  const fields: Field[] = (request.preview?.fields ?? []).filter((f) => !(request.preview?.revision && f.label === REVISION_FIELD));
   const intent = request.kind === "intent";
   const why = plainAskReason(request.decision?.reason);
   // a plan: what it will show (the message, the price…), its limits, how it proves it is done
@@ -124,6 +158,7 @@ export function ActionPreview({ request }: { request: ApprovalRequest }) {
   const details = shown.filter((f) => f !== quote);
   return (
     <div className="space-y-3">
+      <RevisionSummary request={request} />
       {request.preview?.summary && <p className="text-sm leading-relaxed text-foreground/90">{request.preview.summary}</p>}
       {quote && (
         <figure className="space-y-1" data-testid="action-quote">
@@ -205,7 +240,7 @@ export function ActionAsker({ request, compact }: { request: ApprovalRequest; co
   );
 }
 
-type Mode = "idle" | "edit" | "no" | "steps";
+type Mode = "idle" | "edit" | "revise" | "no" | "steps";
 
 /** An intent's steps (composite intent): the person may leave some out before approving. */
 function intentSteps(request: ApprovalRequest): Array<{ id: string; goal: string }> {
@@ -214,7 +249,7 @@ function intentSteps(request: ApprovalRequest): Array<{ id: string; goal: string
   return Array.isArray(steps) ? steps.filter((x): x is { id: string; goal: string } => !!x && typeof x.id === "string" && typeof x.goal === "string") : [];
 }
 
-/** The answers: once, always for this tool, with changes (the arguments as JSON), no (with a note). */
+/** The answers: once, always for this tool, with edits (the arguments as JSON), ask for changes (in words), no (with a note). */
 export function ActionAnswers({ request, onResolved, compact }: { request: ApprovalRequest; onResolved?: () => void; compact?: boolean }) {
   const { client } = usePolpo();
   const face = useAgentFace(request.origin?.agent);
@@ -222,6 +257,7 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
   const [busy, setBusy] = useState<string | null>(null);
   const [edited, setEdited] = useState(() => JSON.stringify(request.preview?.args ?? {}, null, 2));
   const [note, setNote] = useState("");
+  const [changes, setChanges] = useState("");
   const answers = request.answers ?? ["once", "always", "edit", "no"];
   const steps = intentSteps(request);
   const [kept, setKept] = useState<Set<string>>(() => new Set(steps.map((x) => x.id)));
@@ -256,6 +292,11 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
     const skip = steps.filter((x) => !kept.has(x.id)).map((x) => x.id);
     if (skip.length === steps.length) { toast.error("Keep at least one step, or answer No"); return; }
     void run("steps", () => client.approveRequest(request.id, { resolvedBy: "ui-operator", answer: "edit", editedArgs: { skip } }), skip.length ? "Approved without the steps you left out" : "Approved");
+  };
+  const askChanges = () => {
+    const text = changes.trim();
+    if (!text) { toast.error("Write what to change"); return; }
+    void run("revise", () => client.requestApprovalChanges(request.id, text, "ui-operator"), `${face.name ?? "The agent"} is working on a new version`);
   };
   const refuse = () => run("no", () => client.rejectRequest(request.id, note.trim() || "No", "ui-operator"), "Refused: the agent is told");
 
@@ -294,10 +335,24 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
       </div>
     );
   }
+  if (mode === "revise") {
+    return (
+      <div className="space-y-2">
+        <Textarea value={changes} onChange={(e) => setChanges(e.target.value)} rows={3} autoFocus className="text-sm"
+          placeholder="What to change, e.g. offer 89 € instead of 109 €, and ask for a phone call" aria-label="What to change"
+          onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); askChanges(); } }} />
+        <p className="text-micro text-muted-foreground">Nothing runs. {face.name ?? "The agent"} comes back with a new version that takes this one’s place.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size={size} onClick={askChanges} disabled={!!busy}>{spin("revise") ?? <MessageSquareReply className="h-3.5 w-3.5" />} Send</Button>
+          <Button size={size} variant="ghost" onClick={() => setMode("idle")} disabled={!!busy}>Back</Button>
+        </div>
+      </div>
+    );
+  }
   if (mode === "no") {
     return (
       <div className="space-y-2">
-        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why not, or what to do instead (optional)" aria-label="Note for the agent"
+        <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why not (optional)" aria-label="Note for the agent"
           onKeyDown={(e) => { if (e.key === "Enter") void refuse(); }} autoFocus />
         <div className="flex flex-wrap gap-2">
           <Button size={size} variant="destructive" onClick={() => void refuse()} disabled={!!busy}>{spin("no") ?? <X className="h-3.5 w-3.5" />} Don't do it</Button>
@@ -309,6 +364,7 @@ export function ActionAnswers({ request, onResolved, compact }: { request: Appro
   return (
     <div className="flex flex-wrap gap-2">
       {answers.includes("once") && <Button size={size} onClick={() => void approve("once")} disabled={!!busy}>{spin("once") ?? <Check className="h-3.5 w-3.5" />} Approve</Button>}
+      {answers.includes("no") && <Button size={size} variant="outline" onClick={() => setMode("revise")} disabled={!!busy}><MessageSquareReply className="h-3.5 w-3.5" /> Ask for changes</Button>}
       {answers.includes("always") && (
         <Button size={size} variant="outline" onClick={() => void approve("always")} disabled={!!busy} title={`Let ${face.name ?? "the agent"} do this without asking from now on`}>
           {spin("always") ?? <InfinityIcon className="h-3.5 w-3.5" />} Always
@@ -342,8 +398,8 @@ export function ChatApprovalCard({ request, onResolved }: { request: ApprovalReq
 }
 
 /** The line in a chat where an approval's answer was given back to the agent (instead of a bubble). */
-export function ApprovalNoticeLine({ notice, ts }: { notice: { approved: boolean; text: string }; ts?: string }) {
-  const Icon = notice.approved ? Check : X;
+export function ApprovalNoticeLine({ notice, ts }: { notice: { approved: boolean; revise?: boolean; text: string }; ts?: string }) {
+  const Icon = notice.revise ? MessageSquareReply : notice.approved ? Check : X;
   return (
     <div className="w-full px-4 py-1.5" data-testid="approval-notice">
       <div className="mx-auto flex max-w-3xl justify-center">

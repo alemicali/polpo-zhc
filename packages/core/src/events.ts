@@ -192,10 +192,12 @@ export interface PolpoEventMap {
   "background-wait:requeued": { wait: BackgroundWait };
 
   // Approval gates
-  "approval:requested": { requestId: string; gateId: string; gateName: string; taskId?: string; missionId?: string; kind?: "gate" | "action" | "intent"; sessionId?: string; agent?: string };
-  "approval:resolved": { requestId: string; status: "approved" | "rejected"; resolvedBy?: string; kind?: "gate" | "action" | "intent"; answer?: "once" | "always" | "edit" | "no"; origin?: import("./types.js").ApprovalOrigin };
+  "approval:requested": { requestId: string; gateId: string; gateName: string; taskId?: string; missionId?: string; kind?: "gate" | "action" | "intent"; sessionId?: string; agent?: string; /** 2 and up: a new version of an earlier request. */ version?: number };
+  "approval:resolved": { requestId: string; status: "approved" | "rejected"; resolvedBy?: string; kind?: "gate" | "action" | "intent"; answer?: import("./types.js").ApprovalAnswer; origin?: import("./types.js").ApprovalOrigin };
   "approval:rejected": { requestId: string; taskId?: string; feedback: string; rejectionCount: number; resolvedBy?: string };
   "approval:timeout": { requestId: string; action: "approve" | "reject" };
+  /** Nobody has to answer it any more: a newer version took its place (replacedBy), or what it was for is over. */
+  "approval:withdrawn": { requestId: string; reason?: string; replacedBy?: string; by?: string; kind?: "gate" | "action" | "intent"; origin?: import("./types.js").ApprovalOrigin };
   /** An automatic gate's condition blocked an operation (no person involved). */
   "approval:auto-blocked": { gateId: string; gateName: string; hook: string; taskId?: string; missionId?: string };
 

@@ -33,6 +33,39 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-23-approval-changes",
+    date: "2026-12-23",
+    kind: "new",
+    title: "Autorizzazioni: ora puoi chiedere modifiche",
+    summary: "Non solo sì o no: scrivi cosa cambiare e l'agente ti ripropone la nuova versione al posto della vecchia.",
+    body: [
+      "Quando un agente ti chiede il permesso, oltre ad approvare o rifiutare puoi premere **Ask for changes** e scrivere cosa cambiare, per esempio «proponi 89 € invece di 109».",
+      "",
+      "- Non parte niente finché non approvi. L'agente corregge e ti ripropone la richiesta, quante volte serve.",
+      "- La nuova richiesta dice che versione è, cosa avevi chiesto e **cosa è cambiato**, prima e dopo.",
+      "- La vecchia **sparisce da sola**: non puoi più approvarla per sbaglio e non resta in coda.",
+      "- Se l'agente ti chiede due cose diverse, restano entrambe.",
+      "- Spariscono anche le richieste scadute, quelle a cui l'agente ha rinunciato e quelle di chat eliminate o attività finite.",
+      "",
+      "Dal telefono: premi No e scrivi come la vuoi, l'agente ti ripropone la versione corretta.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Apri le autorizzazioni", to: "/approvals" },
+  },
+  {
+    id: "2026-12-23-heic-photos",
+    date: "2026-12-23",
+    kind: "new",
+    title: "Foto iPhone nel visualizzatore",
+    summary: "Le immagini HEIC si vedono nei file, nelle anteprime e nei risultati.",
+    body: [
+      "Le foto scattate con l'iPhone (**HEIC**) ora si aprono nel visualizzatore come tutte le altre, anche nelle miniature della pagina File.",
+      "",
+      "La prima apertura richiede qualche secondo, poi è immediata. Il download resta il file originale.",
+    ].join("\n"),
+    cta: { label: "Apri i file", to: "/files" },
+  },
+  {
     id: "2026-12-22-etsy-complete",
     date: "2026-12-22",
     kind: "improved",

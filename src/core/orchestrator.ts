@@ -276,6 +276,7 @@ export class Orchestrator extends TypedEmitter {
   private unregisterCardPayments?: () => void;
   private autonomy?: import("../autonomy/service.js").AutonomyService;
   private unregisterAutonomy?: () => void;
+  private approvalSweep?: ReturnType<typeof setInterval>;
   private hookRegistry = new HookRegistry();
   private approvalMgr?: ApprovalManager;
   private notificationRouter?: NotificationRouter;
@@ -1485,6 +1486,14 @@ export class Orchestrator extends TypedEmitter {
         onApprovalResolved: (listener) => {
           this.on("approval:resolved", (e) => listener({ requestId: e.requestId, status: e.status, ...(e.resolvedBy ? { resolvedBy: e.resolvedBy } : {}) }));
           this.on("approval:timeout", (e) => listener({ requestId: e.requestId, status: "timeout" }));
+          // a deleted chat: what it asked leaves the person's approvals
+          this.on("session:deleted", (e) => { void this.autonomy?.closeThread({ kind: "session", id: e.sessionId }, "the chat was deleted").catch(() => undefined); });
+          this.on("approval:withdrawn", (e) => listener({ requestId: e.requestId, status: "withdrawn", ...(e.by ? { resolvedBy: e.by } : {}) }));
+        },
+        withdrawApproval: (id, o) => this.withdrawApproval(id, o),
+        taskOver: async (taskId) => {
+          const task = await this.registry.getTask(taskId);
+          return !task || task.status === "done" || task.status === "failed" || task.status === "cancelled";
         },
         emit: (event, data) => this.emit(event as never, data as never),
         threadEvent: async (thread, type, payload, agent) => {
@@ -1493,6 +1502,11 @@ export class Orchestrator extends TypedEmitter {
       });
       this.unregisterAutonomy?.();
       this.unregisterAutonomy = registerAutonomy(this.polpoDir, this.autonomy);
+      // requests nobody has to answer any more leave the person's approvals
+      const autonomy = this.autonomy;
+      if (this.approvalSweep) clearInterval(this.approvalSweep);
+      this.approvalSweep = setInterval(() => { void autonomy.sweep().catch(() => undefined); }, 60_000);
+      this.approvalSweep.unref?.();
     }
     // card payments (browser_autofill): chats in this process, task runs over the socket above
     this.cardPayments = new CardPaymentService({
@@ -2407,12 +2421,16 @@ export class Orchestrator extends TypedEmitter {
   async approveRequest(requestId: string, resolvedBy?: string, note?: string, resolution?: { answer: import("@polpo-ai/core").ApprovalAnswer; editedArgs?: unknown }): Promise<ApprovalRequest | null> {
     return this.engine.approveRequest(requestId, resolvedBy, note, resolution);
   }
-  async rejectRequest(requestId: string, feedback: string, resolvedBy?: string): Promise<ApprovalRequest | null> {
-    return this.engine.rejectRequest(requestId, feedback, resolvedBy);
+  async rejectRequest(requestId: string, feedback: string, resolvedBy?: string, resolution?: { answer: "revise" | "no" }): Promise<ApprovalRequest | null> {
+    return this.engine.rejectRequest(requestId, feedback, resolvedBy, resolution);
   }
   /** A human approval asked by the system itself (no configured gate), e.g. a hosted MCP server's approval tool call. */
   async requestHumanApproval(opts: Parameters<NonNullable<typeof this.approvalMgr>["requestHumanApproval"]>[0]): Promise<ApprovalRequest | null> {
     return (await this.approvalMgr?.requestHumanApproval(opts)) ?? null;
+  }
+  /** Take back an agent's action or plan nobody has to answer any more. */
+  async withdrawApproval(requestId: string, opts?: { reason?: string; by?: string; replacedBy?: string }): Promise<ApprovalRequest | null> {
+    return (await this.approvalMgr?.withdraw(requestId, opts)) ?? null;
   }
   async canRejectRequest(requestId: string): Promise<{ allowed: boolean; rejectionCount: number; maxRejections: number }> {
     return this.engine.canRejectRequest(requestId);
@@ -3481,6 +3499,8 @@ export class Orchestrator extends TypedEmitter {
     this.unregisterComputerTakeover = undefined;
     this.unregisterCardPayments?.();
     this.unregisterCardPayments = undefined;
+    if (this.approvalSweep) clearInterval(this.approvalSweep);
+    this.approvalSweep = undefined;
     this.approvalMgr?.dispose();
     this.notificationRouter?.dispose();
     this.browserNotifier?.dispose();

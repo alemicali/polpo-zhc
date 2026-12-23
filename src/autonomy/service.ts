@@ -15,7 +15,8 @@ import {
   type AutonomyCall, type AutonomyContext, type AutonomyDecisionRecord, type AutonomyGrant, type AutonomyInput, type AutonomyPolicy,
   type AutonomyResult, type AutonomyRule, type ConnectorToolMeta,
 } from "@polpo-ai/core/autonomy";
-import type { AgentConfig, ApprovalOrigin, ApprovalPreview, ApprovalRequest, Team } from "@polpo-ai/core";
+import { askedForChanges, sameActionTarget } from "@polpo-ai/core/approval-revisions";
+import type { AgentConfig, ApprovalAnswer, ApprovalOrigin, ApprovalPreview, ApprovalRequest, Team } from "@polpo-ai/core";
 import type { IntentProposeArgs, IntentThreadRef, IntentUpdateArgs } from "@polpo-ai/core/intents";
 import { INTENT_APPROVAL_GATE, IntentService } from "./intents.js";
 
@@ -38,8 +39,14 @@ export interface AutonomyServiceDeps {
   teams(): Promise<Team[]>;
   requestApproval(opts: {
     gateId: string; gateName: string; payload?: unknown; kind: "action" | "intent"; origin: ApprovalOrigin; preview: ApprovalPreview;
-    decision: { reason: string; source: string }; answers: Array<"once" | "always" | "edit" | "no">;
+    decision: { reason: string; source: string }; answers: ApprovalAnswer[];
+    /** Earlier requests this one takes the place of (the version it follows first). */
+    replaces?: string[];
   }): Promise<ApprovalRequest | null>;
+  /** Take back a request nobody has to answer any more. */
+  withdrawApproval?(id: string, o: { reason: string; by?: string; replacedBy?: string }): Promise<unknown>;
+  /** Is the task over (done, failed, deleted)? What it still asks cannot run any more. */
+  taskOver?(taskId: string): Promise<boolean>;
   getApproval(id: string): Promise<ApprovalRequest | undefined>;
   /** Every request (to find the one a chat call already asked). */
   listApprovals?(): Promise<ApprovalRequest[]>;
@@ -86,9 +93,20 @@ export interface AskOptions {
 
 export type AskOutcome =
   | { status: "approved"; approvalId: string; answer: "once" | "always" | "edit"; editedArgs?: unknown; resolvedBy?: string }
-  | { status: "rejected"; approvalId: string; note?: string; resolvedBy?: string }
+  | { status: "rejected"; approvalId: string; note?: string; resolvedBy?: string; /** The person wants a new version, not a no. */ revise?: boolean }
   | { status: "pending"; approvalId: string }
   | { status: "error"; error: string };
+
+/** What the agent is told when the person did not approve a call. */
+export function refusalText(o: { note?: string; resolvedBy?: string; revise?: boolean }, tool = "the tool"): string {
+  if (o.revise) return `Not run: the person asks for changes${o.note ? `: "${o.note}"` : ""}. Change it as they say and call ${tool} again: they see the new version and decide. If it is not clear what they want, ask them one short question first.`;
+  return `The person said no${o.resolvedBy ? ` (${o.resolvedBy})` : ""}${o.note ? `: ${o.note}` : "."} Do not do it another way.`;
+}
+
+/** Asked this soon after another one: calls of the same batch, not a second try. */
+const SAME_BATCH_MS = 5_000;
+/** After "ask for changes", the tool's next request in the conversation is the new version for this long. */
+const REVISE_WINDOW_MS = 24 * 60 * 60_000;
 
 /** A short, safe preview of the arguments (no long blobs). */
 export function previewArgs(args: Record<string, unknown> | undefined): Array<{ label: string; value: string }> {
@@ -135,6 +153,7 @@ export class AutonomyService {
         const r = resolveAutonomy({ tool: probe.tool, ...(probe.effect ? { effect: { effect: probe.effect } } : {}) }, await this.inputFor({ agent, context }));
         return r.decision === "auto" || r.decision === "notify";
       },
+      ...(deps.withdrawApproval ? { withdrawApproval: (id, o) => deps.withdrawApproval!(id, o) } : {}),
       ...(deps.emit ? { emit: (event, data) => deps.emit!(event, data) } : {}),
       ...(deps.threadEvent ? { threadEvent: deps.threadEvent } : {}),
     });
@@ -300,8 +319,20 @@ export class AutonomyService {
   // ── the agent's intent tools (intent_propose, intent_update, intent_list) ──
 
   async intentTool(name: string, args: Record<string, unknown>, o: { agent: string; context: AutonomyContext; thread?: IntentThreadRef; origin: ApprovalOrigin }): Promise<string> {
-    if (name === "intent_list") return this.intents.describe(o.agent, o.thread, args?.all === true);
+    if (name === "intent_list") {
+      const waiting = await this.waitingActions(o.agent, o.thread);
+      return [this.intents.describe(o.agent, o.thread, args?.all === true),
+        ...(waiting.length ? [`Single actions waiting for the person:\n${waiting.map((r) => `- ${r.id}: ${r.preview?.title ?? r.gateName}`).join("\n")}`] : [])].join("\n");
+    }
     if (name === "intent_update") {
+      // a single action still waiting, by its request id: the agent takes it back
+      if (args?.status === "revoked" && typeof args.id === "string" && !this.intents.get(args.id)) {
+        const mine = (await this.waitingActions(o.agent, o.thread)).find((r) => r.id === args.id);
+        if (mine) {
+          await this.deps.withdrawApproval?.(mine.id, { reason: "it is no longer needed", by: o.agent });
+          return `Taken back: ${mine.preview?.title ?? mine.gateName} (request ${mine.id}). The person no longer sees it.`;
+        }
+      }
       const r = this.intents.update(args as unknown as IntentUpdateArgs, { agent: o.agent });
       return r.error ? `Error: ${r.error}` : `Updated: ${this.intents.describe(o.agent, o.thread, true).split("\n").find((l) => l.includes(r.intent!.id)) ?? r.intent!.id}`;
     }
@@ -309,7 +340,8 @@ export class AutonomyService {
     const r = await this.intents.propose(args as unknown as IntentProposeArgs, o);
     if (r.problems?.length) return `Error: the intent is not valid: ${r.problems.join("; ")}`;
     if (r.intent.status === "active") return `Intent ${r.intent.id} is active (your autonomy already allows everything in it): go on. Report progress with intent_update, and close it with status completed when done.`;
-    return `Intent ${r.intent.id} is proposed: the person sees it${o.context === "chat" ? " as a card in this chat" : " in their Approvals"} (request ${r.intent.approvalId}). `
+    const version = args.replaces === undefined || (Array.isArray(args.replaces) && args.replaces.length) ? (await this.deps.getApproval(r.intent.approvalId ?? "").catch(() => undefined))?.preview?.revision?.number : undefined;
+    return `Intent ${r.intent.id} is proposed${version ? ` as version ${version} (the earlier one is withdrawn)` : ""}: the person sees it${o.context === "chat" ? " as a card in this chat" : " in their Approvals"} (request ${r.intent.approvalId}). `
       + (o.context === "chat" ? "Stop here and wait: when they answer, this conversation goes on by itself." : "Go on with what does not need it; its calls run once it is approved.");
   }
 
@@ -356,6 +388,68 @@ export class AutonomyService {
 
   // ── asking a person ──
 
+  private inThread(r: ApprovalRequest, agent: string | undefined, thread: { sessionId?: string; taskId?: string }): boolean {
+    return (r.origin?.agent ?? undefined) === agent && (thread.sessionId ? r.origin?.sessionId === thread.sessionId : !!thread.taskId && r.origin?.taskId === thread.taskId);
+  }
+
+  /** The agent's single actions still waiting for the person in this conversation, oldest first. */
+  async waitingActions(agent: string | undefined, thread: IntentThreadRef | undefined): Promise<ApprovalRequest[]> {
+    if (!thread || !this.deps.listApprovals) return [];
+    const at = thread.kind === "session" ? { sessionId: thread.id } : { taskId: thread.id };
+    return (await this.deps.listApprovals().catch(() => [] as ApprovalRequest[]))
+      .filter((r) => r.gateId === AUTONOMY_APPROVAL_GATE && r.status === "pending" && this.inThread(r, agent, at));
+  }
+
+  /**
+   * The requests a new one of the same tool takes the place of, the version it follows first: the
+   * one the person asked to change, and in a chat (where the agent stops after asking) an earlier
+   * one still waiting about the same thing — same recipient, listing, file…
+   */
+  private async replacedBy(call: AutonomyCall, agent: string | undefined, origin: ApprovalOrigin): Promise<string[]> {
+    if (!this.deps.listApprovals || !(origin.sessionId || origin.taskId)) return [];
+    const now = Date.now();
+    const mine = (await this.deps.listApprovals().catch(() => [] as ApprovalRequest[]))
+      .filter((r) => r.gateId === AUTONOMY_APPROVAL_GATE && r.preview?.tool === call.tool && this.inThread(r, agent, origin))
+      .sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt));
+    const followed = new Set(mine.map((r) => r.preview?.revision?.previousId));
+    const revise = mine.filter((r) => askedForChanges(r) && !followed.has(r.id) && now - Date.parse(r.resolvedAt ?? r.requestedAt) < REVISE_WINDOW_MS);
+    // several to change at once: the one about the same thing, else the last
+    const changed = revise.find((r) => sameActionTarget(r.preview?.args, call.args)) ?? revise[0];
+    const waiting = origin.sessionId ? mine.filter((r) => r.status === "pending" && now - Date.parse(r.requestedAt) > SAME_BATCH_MS && sameActionTarget(r.preview?.args, call.args)) : [];
+    return [...(changed ? [changed.id] : []), ...waiting.map((r) => r.id)];
+  }
+
+  /** A conversation or task is over: what it still asked is taken back. */
+  async closeThread(thread: IntentThreadRef, reason: string): Promise<void> {
+    this.intents.closeThread(thread, reason);
+    const at = thread.kind === "session" ? "sessionId" : "taskId";
+    for (const r of await this.deps.listApprovals?.().catch(() => [] as ApprovalRequest[]) ?? []) {
+      if (r.status === "pending" && (r.gateId === AUTONOMY_APPROVAL_GATE || r.gateId === INTENT_APPROVAL_GATE) && r.origin?.[at] === thread.id) {
+        await this.deps.withdrawApproval?.(r.id, { reason, by: "system" });
+      }
+    }
+  }
+
+  /** Take back the requests nobody has to answer any more: plans closed or expired, tasks that are over. */
+  async sweep(): Promise<void> {
+    if (!this.deps.listApprovals || !this.deps.withdrawApproval) return;
+    this.intents.list({ status: "proposed" });
+    for (const r of await this.deps.listApprovals().catch(() => [] as ApprovalRequest[])) {
+      if (r.status !== "pending") continue;
+      if (r.gateId === INTENT_APPROVAL_GATE) {
+        const id = (r.payload as { intentId?: string } | null)?.intentId;
+        const intent = id ? this.intents.get(id) : undefined;
+        // (a request just made: its plan is written right after it)
+        if ((!intent || intent.status !== "proposed") && Date.now() - Date.parse(r.requestedAt) > 60_000) {
+          await this.deps.withdrawApproval(r.id, { reason: intent?.note ?? "the plan is no longer there", by: "system" });
+          continue;
+        }
+      } else if (r.gateId !== AUTONOMY_APPROVAL_GATE) continue;
+      const taskId = r.origin?.sessionId ? undefined : r.origin?.taskId;
+      if (taskId && await this.deps.taskOver?.(taskId).catch(() => false)) await this.closeThread({ kind: "task", id: taskId }, "the task is over");
+    }
+  }
+
   async ask(call: AutonomyCall, result: AutonomyResult, o: AskOptions & { agent?: string }): Promise<AskOutcome> {
     const effect = result.effect ?? effectOf(call.tool);
     // the agents' display names (identity.displayName), never their technical names
@@ -366,6 +460,7 @@ export class AutonomyService {
       if (a?.identity?.displayName) names.set(n, a.identity.displayName);
     }
     const title = o.preview?.title ?? actionTitle(o.agent ? label(o.agent) : undefined, call.tool, call.args, label);
+    const replaces = await this.replacedBy(call, o.agent, o.origin);
     const request = await this.deps.requestApproval({
       gateId: AUTONOMY_APPROVAL_GATE,
       gateName: title.slice(0, 200),
@@ -380,8 +475,9 @@ export class AutonomyService {
         ...(o.preview?.media?.length ? { media: o.preview.media.slice(0, 8) } : {}),
       },
       decision: { reason: result.reason, source: `${result.source.layer}${result.source.ruleId ? `:${result.source.ruleId}` : ""}` },
-      answers: ["once", "always", "edit", "no"],
+      answers: ["once", "always", "edit", "revise", "no"],
       payload: { kind: "autonomy_action", tool: call.tool, effect: effect.effect, agent: o.agent, level: result.level },
+      ...(replaces.length ? { replaces } : {}),
     });
     if (!request) return { status: "error", error: "approvals are not available on this server" };
     return this.settle(request.id, Math.min(Math.max(o.waitMs ?? 0, 0), AUTONOMY_ASK_MAX_WAIT_MS));
@@ -397,7 +493,7 @@ export class AutonomyService {
     }
     if (current.status === "pending") return { status: "pending", approvalId };
     if (current.status !== "approved") {
-      return { status: "rejected", approvalId, ...(current.note ? { note: current.note } : {}), ...(current.resolvedBy ? { resolvedBy: current.resolvedBy } : {}) };
+      return { status: "rejected", approvalId, ...(askedForChanges(current) ? { revise: true } : {}), ...(current.note ? { note: current.note } : {}), ...(current.resolvedBy ? { resolvedBy: current.resolvedBy } : {}) };
     }
     const answer = current.resolution?.answer === "always" || current.resolution?.answer === "edit" ? current.resolution.answer : "once";
     return {
@@ -409,6 +505,12 @@ export class AutonomyService {
 
   private async onResolved(requestId: string, status: string, resolvedBy?: string): Promise<void> {
     const req = await this.deps.getApproval(requestId).catch(() => undefined);
+    // taken back: whoever was waiting for the answer goes on, nobody answered
+    if (status === "withdrawn") {
+      const waiting = this.waiters.get(requestId);
+      if (waiting) for (const w of [...waiting]) w(status, resolvedBy);
+      return;
+    }
     if (req?.gateId === INTENT_APPROVAL_GATE) {
       this.intents.resolved(req);
       const waiting = this.waiters.get(requestId);

@@ -49685,10 +49685,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "pending, approved, rejected or timeout; absent or \"all\": every status"
+              "description": "pending, approved, rejected, timeout or withdrawn (nobody has to answer it any more: a newer version took its place, or what it was for is over); absent or \"all\": every status"
             },
             "required": false,
-            "description": "pending, approved, rejected or timeout; absent or \"all\": every status",
+            "description": "pending, approved, rejected, timeout or withdrawn (nobody has to answer it any more: a newer version took its place, or what it was for is over); absent or \"all\": every status",
             "name": "status",
             "in": "query"
           },
@@ -50090,7 +50090,8 @@
         "tags": [
           "Approvals"
         ],
-        "summary": "Reject with feedback",
+        "summary": "Reject with feedback, or ask for changes",
+        "description": "With answer \"revise\" on an agent's action or plan nothing runs and the agent asks again with a new version (preview.revision: its number, what was asked, what changed); the old request never stays pending.",
         "parameters": [
           {
             "schema": {
@@ -50109,10 +50110,19 @@
                 "properties": {
                   "feedback": {
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "description": "Why not, or what to change: the agent gets it"
                   },
                   "resolvedBy": {
                     "type": "string"
+                  },
+                  "answer": {
+                    "type": "string",
+                    "enum": [
+                      "revise",
+                      "no"
+                    ],
+                    "description": "An action or a plan: revise (nothing runs; the agent changes it as the feedback says and asks again with a new version that takes this one's place) or no (default). A gate's task always goes back to the agent with the feedback"
                   }
                 },
                 "required": [

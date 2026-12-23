@@ -210,6 +210,7 @@ export type {
   ApprovalAnswer,
   ApprovalOrigin,
   ApprovalPreview,
+  ApprovalRevision,
   AutonomyLevel,
   AutonomyContext,
   AutonomyDecisionKind,

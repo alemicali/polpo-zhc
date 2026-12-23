@@ -348,6 +348,7 @@ export function reduceEvent(state: StoreState, sseEvent: SSEEvent): StoreState {
     case "approval:resolved":
     case "approval:rejected":
     case "approval:timeout":
+    case "approval:withdrawn":
       return next;
 
     // ── Notifications ─────────────────────────────────────────

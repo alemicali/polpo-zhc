@@ -183,10 +183,11 @@ export function approvalOriginLink(request: { origin?: { sessionId?: string; tas
 }
 
 /** A chat message that tells the agent how an approval was answered (`[approval:<id>] …`, server chat-resume.ts). */
-export function approvalNotice(content: string): { id: string; approved: boolean; text: string } | undefined {
+export function approvalNotice(content: string): { id: string; approved: boolean; /** The person asked for a new version. */ revise?: boolean; text: string } | undefined {
   const m = /^\[approval:([\w-]+)\]\s*(.*)$/s.exec(content.trim());
   if (!m) return undefined;
   const rest = m[2];
+  if (/^Changes requested/i.test(rest)) return { id: m[1], approved: false, revise: true, text: "Changes asked" };
   const intent = /^Intent (not )?approved/i.exec(rest);
   if (intent) return { id: m[1], approved: !intent[1], text: intent[1] ? "Intent not approved" : "Intent approved" };
   const approved = !/^Not approved/i.test(rest);

@@ -12,13 +12,16 @@ export interface UseApprovalsReturn {
   isApproving: boolean;
   reject: (requestId: string, feedback: string, resolvedBy?: string) => Promise<void>;
   isRejecting: boolean;
+  /** Ask for changes on an agent's action or plan: it asks again with a new version. */
+  requestChanges: (requestId: string, feedback: string, resolvedBy?: string) => Promise<void>;
+  isRequestingChanges: boolean;
   refetch: () => void;
   isLoading: boolean;
   /** @deprecated Use `isLoading` instead. */
   loading: boolean;
 }
 
-const APPROVAL_EVENTS = ["approval:requested", "approval:resolved", "approval:rejected", "approval:timeout"];
+const APPROVAL_EVENTS = ["approval:requested", "approval:resolved", "approval:rejected", "approval:timeout", "approval:withdrawn"];
 
 /**
  * Hook for managing approval gates.
@@ -95,5 +98,16 @@ export function useApprovals(status?: ApprovalStatus, opts: UseApprovalsOptions 
     ),
   );
 
-  return { approvals, pending, approve, isApproving, reject, isRejecting, refetch, isLoading, loading: isLoading };
+  const { mutate: requestChanges, isPending: isRequestingChanges } = useMutation(
+    useCallback(
+      async (requestId: string, feedback: string, resolvedBy?: string) => {
+        if (!client) throw new Error("Client not initialized");
+        await client.requestApprovalChanges(requestId, feedback, resolvedBy);
+        refetch();
+      },
+      [client, refetch],
+    ),
+  );
+
+  return { approvals, pending, approve, isApproving, reject, isRejecting, requestChanges, isRequestingChanges, refetch, isLoading, loading: isLoading };
 }

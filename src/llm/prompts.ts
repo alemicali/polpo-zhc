@@ -966,7 +966,7 @@ export async function buildChatSystemPrompt(
     `  Checkpoints are defined in the mission JSON "checkpoints" array (see create_mission schema above).`,
     `- Approval gates are global policies defined in polpo.json settings (not in missions).`,
     `  They intercept lifecycle events (task:complete, task:spawn, etc.) and require approve/reject.`,
-    `- reject_request: Requires feedback (the feedback is injected into the task retry).`,
+    `- reject_request: Requires feedback (the feedback is injected into the task retry). When the person wants an agent's action or plan done differently, pass changes: true with what to change: the agent asks again with a new version, and the old request goes away.`,
     `  Write clear, actionable feedback — the agent will use it to redo the work.`,
     `- resume_checkpoint: Requires BOTH missionId AND checkpointName. When the user says "resume the`,
     `  checkpoint", call list_checkpoints first to get the missionId and checkpointName, then call`,

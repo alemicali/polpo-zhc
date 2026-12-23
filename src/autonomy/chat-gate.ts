@@ -10,7 +10,8 @@
  * with reworded arguments runs the approved arguments, so a reworded call does not ask again.
  */
 import type { AutonomyContext, ConnectorToolMeta } from "@polpo-ai/core/autonomy";
-import { autonomyFor } from "./service.js";
+import { askedForChanges } from "@polpo-ai/core/approval-revisions";
+import { autonomyFor, refusalText } from "./service.js";
 import { classify, preSubmitCheck, withTarget, withoutTarget, type ToolClassifier } from "./browser-net.js";
 
 export type ChatGateVerdict =
@@ -58,7 +59,7 @@ export async function gateChatCall(polpoDir: string, o: {
       }
       if (earlier?.status === "rejected") {
         service.consume(earlier.id);
-        return { run: false, text: `The person said no${earlier.note ? `: ${earlier.note}` : "."} Do not do it another way.`, approvalId: earlier.id };
+        return { run: false, text: refusalText({ ...(earlier.note ? { note: earlier.note } : {}), ...(askedForChanges(earlier) ? { revise: true } : {}) }, o.tool), approvalId: earlier.id };
       }
       // approved, but the agent reworded the arguments when it called again: run what was approved
       if (!earlier) {
@@ -83,7 +84,7 @@ export async function gateChatCall(polpoDir: string, o: {
     }
     if (outcome.status === "rejected") {
       service.consume(outcome.approvalId);
-      return { run: false, text: `The person said no${outcome.note ? `: ${outcome.note}` : "."}`, approvalId: outcome.approvalId };
+      return { run: false, text: refusalText({ ...(outcome.note ? { note: outcome.note } : {}), ...(outcome.revise ? { revise: true } : {}) }, o.tool), approvalId: outcome.approvalId };
     }
     if (outcome.status === "error") return { run: false, text: `This needs the person's approval, but it could not be asked: ${outcome.error}` };
     if (!o.sessionId) return { run: false, text: `This needs the person's approval (${result.reason}): request ${outcome.approvalId} is waiting in their Approvals. Tell them what you want to do and why; do not try another way.`, approvalId: outcome.approvalId };
