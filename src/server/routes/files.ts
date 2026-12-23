@@ -1,7 +1,9 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { InvalidCursorError, invalidCursorBody, pageQuery, paginate, parseLimit, wantsPage } from "@polpo-ai/server";
-import { resolve, relative, extname, basename, dirname, isAbsolute, sep } from "node:path";
+import { resolve, relative, extname, basename, dirname, isAbsolute, join, sep } from "node:path";
+import { buffer as streamBuffer } from "node:stream/consumers";
 import { Readable } from "node:stream";
+import { HEIC_MAX_BYTES, heicAsWebp, isHeicPath } from "../../media/heic.js";
 import type { DirectVolume } from "../../storage/direct.js";
 
 /** Paths in API responses always use "/", whatever the server OS (the UI builds mentions and URLs from them). */
@@ -30,7 +32,9 @@ const EXT_MIME: Record<string, string> = {
   // Images
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
   ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
-  ".ico": "image/x-icon", ".bmp": "image/bmp",
+  ".ico": "image/x-icon", ".bmp": "image/bmp", ".avif": "image/avif",
+  // iPhone photos: view=1 or thumb=1 give them as WebP, which every browser shows
+  ".heic": "image/heic", ".heif": "image/heif",
   // Audio
   ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg",
   ".flac": "audio/flac", ".m4a": "audio/mp4", ".aac": "audio/aac",
@@ -252,6 +256,25 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     return null;
   }
 
+  /**
+   * An iPhone photo (HEIC) as WebP for the viewer (?view=1) or a tile (?thumb=1): most browsers do
+   * not show HEIC. Undefined: not asked, not a HEIC, or it cannot be decoded (the original is served).
+   */
+  async function heicView(c: any, file: { name: string; key: string; size: number }, source: () => Promise<Uint8Array>): Promise<Response | undefined> {
+    const thumb = !!c.req.query("thumb");
+    if ((!thumb && !c.req.query("view")) || c.req.query("download") || !isHeicPath(file.name) || file.size > HEIC_MAX_BYTES) return undefined;
+    try {
+      const bytes = await heicAsWebp({ key: `${file.key}\0${file.size}`, thumb, cacheDir: join(getDeps().polpoDir, "cache", "heic"), source });
+      return new Response(new Uint8Array(bytes) as any, {
+        status: 200,
+        headers: { "Content-Type": "image/webp", "Content-Length": String(bytes.byteLength), "Cache-Control": "private, max-age=300", "Content-Disposition": `inline; filename="${basename(file.name)}.webp"` },
+      });
+    } catch (err) {
+      console.warn(`[files] ${basename(file.name)}: could not convert the HEIC photo (${err instanceof Error ? err.message : String(err)})`);
+      return undefined;
+    }
+  }
+
   /** Stream a moved output (Range supported), or redirect to a short-lived signed URL (?redirect=1). */
   async function serveMoved(c: any, file: { path: string; size: number }, download: string | undefined): Promise<Response> {
     const outputs = getDeps().outputs!;
@@ -262,6 +285,8 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       }
       const mime = guessMime(file.path);
       const fileName = basename(file.path);
+      const shown = await heicView(c, { name: fileName, key: file.path, size: file.size }, async () => streamBuffer((await outputs.open(file)).body));
+      if (shown) return shown;
       const range = parseByteRange(c.req.header("range"), file.size);
       if (range === "invalid") {
         return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${file.size}`, "Accept-Ranges": "bytes" } });
@@ -505,6 +530,8 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
         const mime = guessMime(direct.key);
         const fileName = basename(direct.key);
         const disposition = `${download || !isPreviewable(mime) ? "attachment" : "inline"}; filename="${fileName}"`;
+        const shown = await heicView(c, { name: fileName, key: `${reqPath}\0${info.modifiedAt ?? ""}`, size: info.size }, async () => streamBuffer(await direct.open(direct.key, {})));
+        if (shown) return shown;
         // thumb=1: a small cached webp for image tiles (the original when one cannot be made)
         if (c.req.query("thumb") && !download && mime.startsWith("image/") && mime !== "image/svg+xml") {
           const thumb = await direct.thumbnail(direct.key).catch(() => null);
@@ -549,6 +576,10 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
 
     const mime = guessMime(resolved);
     const fileName = basename(resolved);
+
+    const shown = await heicView(c, { name: fileName, key: `${resolved}\0${s.modifiedAt?.getTime() ?? ""}`, size: s.size },
+      async () => (fs.readFileBuffer ? fs.readFileBuffer(resolved) : new TextEncoder().encode(await fs.readFile(resolved))));
+    if (shown) return shown;
 
     // Read via buffer abstraction (works with Node, Sandbox, etc.)
     const buffer = fs.readFileBuffer

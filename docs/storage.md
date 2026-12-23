@@ -68,7 +68,9 @@ the error (bad keys, unknown bucket, unreachable endpoint) and a Retry button.
   through Polpo (Files, the file tools, the `storage_*` tools); changes made elsewhere show within
   that time. Image tiles ask for `GET /files/read?path=…&thumb=1`: a 320 px webp made once and kept
   on disk in `.polpo/cache/storage-direct/thumbs/` (256 MB at most, least recently used first out);
-  images over 30 MB, and files that are not images sharp can read, are served as they are.
+  images over 30 MB, and files that are not images sharp can read, are served as they are. iPhone
+  photos (HEIC/HEIF, on disk too): `view=1` gives a WebP every browser shows (`thumb=1` a tile),
+  kept in `.polpo/cache/heic/`; `download=1` is always the original.
 - **Limits.** At most 6 rclone processes at once (others wait up to 20 seconds, then `503`, "the
   bucket is busy"); a listing or small read that takes over 30 seconds stops with `504`; uploads,
   moves and folder deletes may take 15 minutes; a download stops after 60 seconds without data.
