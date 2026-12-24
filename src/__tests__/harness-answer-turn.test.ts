@@ -169,8 +169,8 @@ describe("harness agents answer other agents on their harness", () => {
     const second = await agents.askAndWait({ agent: "ada", chain: [] }, "nina", "Are you sure?");
     expect(second.answer).toBe("Yes, confirmed on their site.");
     expect(h.created[1]).toMatchObject({ sessionId: rec!.sessionId, resumeFrom: { type: "resume-session" } });
-    expect(h.prompts[0]).toBe("[ada asks you, in the middle of their work: answer briefly and to the point]\nWhere is the lead based?");
-    expect(h.prompts[1]).toBe("[ada asks you, in the middle of their work: answer briefly and to the point]\nAre you sure?");
+    expect(h.prompts[0]).toMatch(/^\[ada asks you, in the middle of their work: answer briefly and to the point\]\nWhere is the lead based\?\n\n<now>[^<]+<\/now>$/);
+    expect(h.prompts[1]).toMatch(/^\[ada asks you, in the middle of their work: answer briefly and to the point\]\nAre you sure\?\n\n<now>[^<]+<\/now>$/);
     const rec2 = store.get(rec!.key)!;
     expect(rec2.turnLog).toHaveLength(2);
     expect(rec2.costUsd).toBeCloseTo(0.1);
