@@ -60,6 +60,10 @@ if [[ -n "$EXT" ]]; then NM_PATH="$(cygpath -w "$NM_PATH")"; fi
 CHECK_CWD="$(mktemp -d)"
 (cd "$CHECK_CWD" && NODE_PATH="$NM_PATH" "$SCRIPT_DIR/.sidecar-check${EXT}")
 rm -rf "$CHECK_CWD"
-rm -f "$SCRIPT_DIR/.sidecar-check.mjs" "$SCRIPT_DIR/.sidecar-check${EXT}"
+# Windows can keep a program that just ended locked for a moment: try again, and never fail the build for it
+for _ in 1 2 3 4 5; do
+  rm -f "$SCRIPT_DIR/.sidecar-check.mjs" "$SCRIPT_DIR/.sidecar-check${EXT}" 2>/dev/null && break
+  sleep 1
+done
 
 du -sh "$SCRIPT_DIR/node_modules"

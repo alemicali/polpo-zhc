@@ -274,11 +274,20 @@ export function effectOf(tool: string, meta?: ConnectorToolMeta): ToolEffect {
  */
 export const CHAT_PREVIEW_TOOLS: readonly string[] = ["whatsapp_send", "whatsapp_send_file", "email_send"];
 
+/**
+ * Tools that write on Telegram. To the chat the turn came from, or to the owner's own chat, they are
+ * the agent's answer; to anybody else a chat asks first (seed-chat-telegram-others). Who receives is
+ * read per call (audience "self" or "known", src/autonomy/chat-target.ts).
+ */
+export const CHAT_TELEGRAM_TOOLS: readonly string[] = ["send_message", "schedule_check", "telegram_*"];
+
 /** Today's rules as data. Shown in the UI as "built-in", removable by adding a rule above them. */
 export function seedRules(): AutonomyRule[] {
   return [
     { id: "seed-chat-message-preview", match: { tools: [...CHAT_PREVIEW_TOOLS], context: ["chat", "endpoint", "channel_peer"] }, decision: "ask",
       note: "A message to a person from a chat is shown as a preview: the person sends it." },
+    { id: "seed-chat-telegram-others", match: { tools: [...CHAT_TELEGRAM_TOOLS], effect: ["communicate"], audience: ["known", "new"], context: ["chat", "endpoint", "channel_peer"] }, decision: "ask",
+      note: "A Telegram message to someone else (a group, a person) waits for your OK." },
     { id: "seed-hosted-mcp-approval", match: { effect: ["delete"], tools: ["mcp__*"] }, decision: "ask",
       note: "Hosted MCP tools that need approval queue the call until a person approves it." },
     { id: "seed-task-acts-alone", match: { context: ["task"] }, decision: "auto",
@@ -297,7 +306,7 @@ export function hasExplicitLevel(policy: AutonomyPolicy | undefined, context: Au
 }
 
 /** The "acts alone" built-ins: today's behaviour while nobody chose a level or a ceiling. */
-const ACTS_ALONE = new Set(["seed-task-acts-alone", "seed-chat-acts"]);
+const ACTS_ALONE = new Set(["seed-task-acts-alone", "seed-chat-acts", "seed-chat-telegram-others"]);
 
 /**
  * Rules about a hosted MCP tool's approval flag only apply when the tool says so. The "acts alone"
@@ -558,7 +567,7 @@ const argStr = (args: Record<string, unknown> | undefined, ...keys: string[]): s
 export function describeToolCall(tool: string, args?: Record<string, unknown>, label: (agent: string) => string = (a) => a): string {
   const conn = splitConnectorTool(tool);
   if (conn) return `use ${words(conn.tool)} on ${words(conn.connector)}`;
-  const to = argStr(args, "to", "recipient", "chat", "chatId", "phone", "email", "name");
+  const to = argStr(args, "__chat", "to", "recipient", "chat", "chatId", "phone", "email", "name");
   const agent = argStr(args, "agent", "agentName", "to_agent");
   switch (tool) {
     case "message_agent": case "ask_agent": return agent ? `message the agent ${label(agent)}` : "message another agent";
@@ -570,7 +579,8 @@ export function describeToolCall(tool: string, args?: Record<string, unknown>, l
     case "telegram_send": return `send a Telegram message${to ? ` to ${to}` : ""}`;
     case "sms_send": return `send an SMS${to ? ` to ${to}` : ""}`;
     case "phone_call": return `make a phone call${to ? ` to ${to}` : ""}`;
-    case "send_message": return `send a message${to ? ` to ${to}` : ""}`;
+    case "send_message": return `send a Telegram message${to ? ` to ${to}` : ""}`;
+    case "schedule_check": return to ? `schedule messages to ${to} on Telegram` : "schedule a check";
     case "send_notification": return "send a notification";
     case "browser_autofill": return "fill in a form with saved details";
     case "bash": case "exec": return "run a command";

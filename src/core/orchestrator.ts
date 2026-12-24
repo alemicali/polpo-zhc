@@ -2616,6 +2616,12 @@ export class Orchestrator extends TypedEmitter {
     });
   }
 
+  /** The owner's own Telegram chats: the chat each Telegram channel is set up with. */
+  telegramOwnerChatIds(): string[] {
+    return Object.values(this.config?.settings.notifications?.channels ?? {})
+      .filter((c) => c.type === "telegram" && c.chatId).map((c) => String(c.chatId));
+  }
+
   /** Every Telegram group, topic and person the bots have met, newest first. */
   async listChats(): Promise<ReachableChat[]> {
     const [peers, rooms] = await Promise.all([

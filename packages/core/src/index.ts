@@ -326,7 +326,7 @@ export type {
   StorageRegistryChangeEvent, StorageRegistryChangeEmitter, StorageRegistryStore, StorageCredentials,
   StorageCredentialStatus, StorageAccessGrant, StorageVolumeSettings, StorageBrowseMode,
 } from "./storage-registry.js";
-export { CHECK_NOTHING_TO_REPORT, MIN_CHECK_INTERVAL_MINUTES, afterCheckRun, todayLine } from "./conversation-checks.js";
+export { CHECK_NOTHING_TO_REPORT, MIN_CHECK_INTERVAL_MINUTES, afterCheckRun, nowLine, todayLine } from "./conversation-checks.js";
 export type {
   ConversationCheck, ConversationCheckState, ConversationCheckStore, ConversationCheckTarget, NewConversationCheck,
 } from "./conversation-checks.js";

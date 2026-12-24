@@ -301,7 +301,7 @@ describe("sending anywhere", () => {
     expect(await execSendMessage({ to: "Team", text: "x" }, { chats: access })).toMatch(/several chats/);
     expect(await execSendMessage({ to: "Team Sales", text: "x" }, {})).toMatch(/no Telegram bot/);
     const list = await execListChats({ chats: access });
-    expect(list).toMatch(/^Now: .*Telegram bots: main \(Polpo\), ops-bot \(ops\)/);
+    expect(list).toMatch(/^Telegram bots: main \(Polpo\), ops-bot \(ops\)/);
     expect(list).toContain("- Team Marketing [group] to: telegram:group:-100123");
   });
 
@@ -372,9 +372,23 @@ describe("chat messaging tools follow allowedTools", () => {
     expect(sorted(chatMessagingToolsGranted(["read", "bash", "http_fetch", "image_*"]))).toEqual([]);
     expect(sorted(chatMessagingToolsGranted([]))).toEqual([]);
     expect(sorted(chatMessagingToolsGranted(["send_message"]))).toEqual(["list_chats", "send_message"]);
-    expect(sorted(chatMessagingToolsGranted(["SCHEDULE_CHECK"]))).toEqual(["cancel_check", "confirm_check", "list_chats", "list_checks", "schedule_check"]);
+    expect(sorted(chatMessagingToolsGranted(["SCHEDULE_CHECK"]))).toEqual(["cancel_check", "confirm_check", "list_checks", "schedule_check"]);
     expect(sorted(chatMessagingToolsGranted(["*"]))).toHaveLength(6);
     expect(sorted(chatMessagingToolsGranted(["send_*"]))).toEqual(["list_chats", "send_message"]);
     expect(sorted(chatMessagingToolsGranted(["search_*", "send_notification"]))).toEqual([]);
+  });
+  it("without a Telegram bot nobody can list chats or write to them", () => {
+    expect(sorted(chatMessagingToolsGranted(undefined, { telegram: false }))).toEqual(["cancel_check", "confirm_check", "list_checks", "schedule_check"]);
+    expect(sorted(chatMessagingToolsGranted(["send_message", "schedule_check"], { telegram: false }))).toEqual(["cancel_check", "confirm_check", "list_checks", "schedule_check"]);
+  });
+  it("an agent with only schedule_check reports in its own chat", async () => {
+    const create = vi.fn();
+    const resolveChatTarget = vi.fn();
+    const ctx = { manager: { create } as any, sessionId: "s1", agent: "casa", thisChatOnly: true, chats: { resolveChatTarget } as any };
+    expect(await execScheduleCheck({ message: "ciao", in_minutes: 1, to: "Grazia" }, ctx)).toMatch(/^Error: You can only report in this chat/);
+    expect(create).not.toHaveBeenCalled();
+    expect(resolveChatTarget).not.toHaveBeenCalled();
+    create.mockResolvedValue({ id: "chk_1", state: "active", everyMinutes: 0, nextRunAt: new Date().toISOString() });
+    expect(await execScheduleCheck({ message: "ciao", in_minutes: 1 }, ctx)).toMatch(/^Check chk_1 scheduled/);
   });
 });
