@@ -141,8 +141,8 @@ export function botOrder(bots: readonly ChatBot[], target: Pick<ConversationChec
 }
 
 /** One line per chat, for list_chats. */
-export function describeChats(chats: readonly ReachableChat[], bots: readonly ChatBot[], now = new Date()): string {
-  const header = `Now: ${now.toISOString()}. Telegram bots: ${bots.length ? bots.map(b => `${b.key} (${b.agent ?? "Polpo"})`).join(", ") : "none running"}.`;
+export function describeChats(chats: readonly ReachableChat[], bots: readonly ChatBot[]): string {
+  const header = `Telegram bots: ${bots.length ? bots.map(b => `${b.key} (${b.agent ?? "Polpo"})`).join(", ") : "none running"}.`;
   if (chats.length === 0) return `${header}\nNo chats yet: add a bot to a group, or have the person write to a bot first.`;
   return [header, ...chats.slice(0, 100).map(c => `- ${c.name} [${c.kind}] to: ${c.id}${c.lastSeenAt ? `, last active ${c.lastSeenAt.slice(0, 16)}` : ""}`)].join("\n");
 }

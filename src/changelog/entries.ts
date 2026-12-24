@@ -33,6 +33,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-24-telegram-ask-first",
+    date: "2026-12-24",
+    kind: "improved",
+    title: "Telegram: gli agenti chiedono prima di scrivere ad altri",
+    summary: "In chat, un messaggio Telegram a un gruppo o a una persona che non sei tu aspetta il tuo ok. E l'elenco delle chat lo vede solo chi può scrivere.",
+    body: [
+      "- **Prima il tuo ok**: se un agente (o Polpo) vuole scrivere su Telegram a qualcun altro, subito o con un promemoria, ti arriva un'autorizzazione con il nome della chat e il testo.",
+      "- **Senza chiedere**: i messaggi a te e le risposte nella chat da cui gli stai scrivendo. I promemoria già programmati continuano a partire.",
+      "- **Elenco delle chat**: lo vede solo un agente che ha «Send to chats» tra i suoi strumenti; con i soli promemoria può scrivere solo nella sua chat.",
+      "- **L'ora esatta**: ora gli agenti la ricevono con ogni messaggio. Prima aprivano l'elenco delle chat solo per sapere che ore erano.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-23-approval-changes",
     date: "2026-12-23",
     kind: "new",

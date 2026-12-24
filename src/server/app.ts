@@ -1102,10 +1102,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // names (schedule_check, send_message), never the rest by default.
       if (!existingToolNames.has("schedule_check")) {
         const { createConversationCheckTools, chatMessagingToolsGranted } = await import("../tools/conversation-check-tools.js");
-        const messagingGranted = chatMessagingToolsGranted(agentConfig.allowedTools);
+        const messagingGranted = chatMessagingToolsGranted(agentConfig.allowedTools, { telegram: o.chatBots().length > 0 });
         tools.push(...createConversationCheckTools(() => ({
           manager: o.getConversationCheckManager(), sessionId: context?.sessionId?.(), agent: agentConfig.name, origin: telegramOrigin(context?.origin),
-          chats: o, noteTurnReply: (t: import("@polpo-ai/core").ConversationCheckTarget) => o.noteTelegramTurnReply(t), ...(agentConfig.identity?.timezone ? { timezone: agentConfig.identity.timezone } : {}),
+          chats: o, ...(messagingGranted.has("send_message") ? {} : { thisChatOnly: true }), noteTurnReply: (t: import("@polpo-ai/core").ConversationCheckTarget) => o.noteTelegramTurnReply(t), ...(agentConfig.identity?.timezone ? { timezone: agentConfig.identity.timezone } : {}),
           ...(agentConfig.drive?.enabled ? {
             autonomy: agentConfig.drive.autonomy ?? "balanced",
             reflecting: () => !!drive?.isReflecting(agentConfig.name, context?.sessionId?.()),
@@ -1220,6 +1220,13 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // actually goes out. The TASK runner is unaffected — tasks are
       // pre-authorised by the user when they're queued. See
       // SIDE_EFFECT_GATED_TOOLS in src/llm/orchestrator-tools.ts.
+      // a Telegram message to somebody else than the person in this chat, or the owner, asks first
+      const { withChatTargets } = await import("../autonomy/chat-target.js");
+      withChatTargets(tools as any[], {
+        ...(telegramOrigin(context?.origin) ? { origin: telegramOrigin(context?.origin) } : {}),
+        ownerChatIds: () => o.telegramOwnerChatIds(), resolve: (to) => o.resolveChatTarget(to, { agent: agentConfig.name }),
+        proposes: () => agentConfig.drive?.enabled === true && agentConfig.drive.autonomy === "propose" && !!drive?.isReflecting(agentConfig.name, context?.sessionId?.()),
+      });
       const isInteractive = (name: string) => name === "ask_user" || name === "request_vault_entry" || isClientSideChatTool(name) || isSideEffectGated(name);
       // Whatever the agent's tools change is attributed to the agent
       // the autonomy gate decides each call before it runs (docs/autonomy.md §6.1)
@@ -1285,7 +1292,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         const connectorTool = connectorToolMap.get(name);
         // the autonomy gate on Polpo's own chat (instance policy; Polpo is not an agent of the team)
         const { gateChatCall } = await import("../autonomy/chat-gate.js");
+        const { chatTargetClassifier, isChatMessagingTool } = await import("../autonomy/chat-target.js");
+        const tgOrigin = telegramOrigin(context?.origin);
         const verdict = await gateChatCall(o.getPolpoDir(), {
+          ...(isChatMessagingTool(name) ? { classifier: chatTargetClassifier(name, { ...(tgOrigin ? { origin: tgOrigin } : {}), ownerChatIds: () => o.telegramOwnerChatIds(), resolve: (to) => o.resolveChatTarget(to) }) } : {}),
           ...(context?.sessionId ? { sessionId: context.sessionId } : {}), ...(context?.toolCallId ? { toolCallId: context.toolCallId } : {}), tool: name, args, meta: (connectorTool as any)?.autonomyMeta,
         });
         if (!verdict.run) return verdict.text;
@@ -1308,7 +1318,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         systemPrompt,
         model: m,
         streamOpts: buildStreamOpts(undefined, settings?.reasoning, m.maxTokens),
-        tools: role ? [] : [...ALL_ORCHESTRATOR_TOOLS, ...connectorTools.tools],
+        // without a Telegram bot there is no chat to list or write to
+        tools: role ? [] : [...ALL_ORCHESTRATOR_TOOLS.filter((t) => o.chatBots().length > 0 || (t.name !== "list_chats" && t.name !== "send_message")), ...connectorTools.tools],
         executor: (name: string, args: Record<string, unknown>, context) =>
           withEventOrigin({ source: "polpo" }, () => runTool(name, args, context)),
         isInteractive,

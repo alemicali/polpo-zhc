@@ -322,8 +322,8 @@ describe("POST /v1/chat/completions", () => {
       const nextChunks = await parseSSE(next);
       expect(nextChunks.some((c: any) => c.choices?.[0]?.context_compaction)).toBe(false);
       expect(contexts.at(-1).messages[0].content).toContain("Context checkpoint");
-      // the thread-state block rides on the latest user message (the model's copy only)
-      expect(contexts.at(-1).messages.at(-1).content).toMatch(/^Continue from the decisions\.(\n\n<thread-state>[\s\S]*<\/thread-state>)?$/);
+      // the time and the thread-state block ride on the latest user message (the model's copy only)
+      expect(contexts.at(-1).messages.at(-1).content).toMatch(/^Continue from the decisions\.\n\n<now>[^<]+<\/now>(\n<thread-state>[\s\S]*<\/thread-state>)?$/);
       const persisted = await orchestrator.getSessionStore()!.getMessages(sid);
       expect(persisted.filter(m => m.role === "user").map(m => m.content)).toEqual([
         "Keep these decisions and answer now.", "Continue from the decisions.",

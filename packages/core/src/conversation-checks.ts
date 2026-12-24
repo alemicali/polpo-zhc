@@ -120,7 +120,8 @@ export function afterCheckRun(check: ConversationCheck, at: Date, next?: Date | 
 
 /**
  * Today's date for a prompt ("Today is Tuesday 2026-10-13 (Europe/Rome)."), so "tomorrow at 9" can be
- * scheduled. Day precision keeps the prompt stable within a day; list_chats tells the exact time.
+ * scheduled. Day precision keeps the prompt stable within a day; the exact time comes with each
+ * message (nowLine).
  */
 export function todayLine(timezone?: string, now = new Date()): string {
   let zone = timezone;
@@ -131,5 +132,21 @@ export function todayLine(timezone?: string, now = new Date()): string {
     return `Today is ${weekday} ${date}${zone ? ` (${zone})` : ""}.`;
   } catch {
     return `Today is ${now.toISOString().slice(0, 10)} (UTC).`;
+  }
+}
+
+/**
+ * The exact time, for the model's copy of the latest message ("Thursday 2026-12-24 16:37 (Europe/Rome)").
+ * Never in the system prompt: it would change the cached prefix at every turn.
+ */
+export function nowLine(timezone?: string, now = new Date()): string {
+  let zone = timezone;
+  try { zone ||= Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* the server's */ }
+  try {
+    const time = now.toLocaleString("sv-SE", { timeZone: zone }).slice(0, 16);
+    const weekday = now.toLocaleDateString("en-US", { timeZone: zone, weekday: "long" });
+    return `${weekday} ${time}${zone ? ` (${zone})` : ""}`;
+  } catch {
+    return `${now.toISOString().slice(0, 16).replace("T", " ")} (UTC)`;
   }
 }

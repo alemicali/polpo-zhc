@@ -15,6 +15,8 @@ export interface ClassifiedTarget {
   label?: string;
   url?: string;
   domain?: string;
+  /** A message's chat, by name (chat-target.ts). */
+  chat?: string;
   /** The page's text and field values, for the pre-submit check. */
   snapshot?: () => Promise<string>;
 }
@@ -31,7 +33,7 @@ export async function classify(c: ToolClassifier | undefined, args: Record<strin
 /** The arguments the person sees (and that identify the request): the element and the page added. */
 export function withTarget(args: Record<string, unknown>, t: ClassifiedTarget | undefined): Record<string, unknown> {
   if (!t) return args;
-  return { ...args, ...(t.label ? { __element: t.label } : {}), ...(t.url ? { __page: t.url } : {}) };
+  return { ...args, ...(t.label ? { __element: t.label } : {}), ...(t.url ? { __page: t.url } : {}), ...(t.chat ? { __chat: t.chat } : {}) };
 }
 
 /** The person's edited arguments, without what withTarget added. */

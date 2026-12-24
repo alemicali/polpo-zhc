@@ -124,6 +124,11 @@ interface AutonomyRule {
 
 - Agents: `level: { chat: "L2", task: "L3" }` with these instance rules seeded:
   - `whatsapp_send`, `whatsapp_send_file`, `email_send` in chat → `ask` (today's preview);
+  - `send_message`, `telegram_*` and `schedule_check` with `to`, in chat → `ask` when they write to
+    somebody else (`seed-chat-telegram-others`, since 2026-12-24). To the chat the turn came from, or
+    to the owner's own chat (a Telegram channel's `chatId`), they go. Who receives is read per call
+    (`src/autonomy/chat-target.ts`) and the card names the chat. Reports of checks already planned keep
+    going out; an agent with a level or an own rule follows that instead;
   - tasks: everything `auto` except approval gates (today's behaviour);
   - hosted MCP tools with `requiresApproval` → `ask`;
   - card payments → the card's approval rule.

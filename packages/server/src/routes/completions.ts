@@ -42,11 +42,23 @@ import { type ContextCheckpointStore } from "../context-checkpoint.js";
 import { createSessionCompaction, threadTopicCompaction } from "../session-compactor.js";
 import { reviewThreadTurn } from "../thread-review.js";
 import type { TokenUsageRecord } from "@polpo-ai/core/token-usage";
-import { todayLine, type ConversationCheckTarget } from "@polpo-ai/core/conversation-checks";
+import { nowLine, todayLine, type ConversationCheckTarget } from "@polpo-ai/core/conversation-checks";
 import { renderThreadHeader, threadUpdateToEvents, type NewThreadEvent, type ThreadRef, type ThreadState, type ThreadUpdateArgs } from "@polpo-ai/core/thread-state";
 import { checkToolCalls, type ToolArgumentsValidator } from "../tool-arguments.js";
 
 const DEFAULT_MAX_TURNS = 200;
+
+/** How an agent sends and schedules messages in a chat, for the tools it has ("" when it has neither). */
+export function messagingGuide(tools: ReadonlySet<string>): string {
+  const send = tools.has("send_message");
+  const later = tools.has("schedule_check");
+  return [
+    send ? "You can write to other chats too: send_message sends now to a Telegram group, topic or person. list_chats is only for picking one of them:"
+      + " do not call it for anything else. A message to anyone but the person you are talking to waits for their OK." : "",
+    later ? `schedule_check does something later, once (at, in_minutes) or on a schedule (every_minutes, cron), and reports ${send ? "here or in another chat (to)" : "in this chat"}, with a fixed message or instructions to run.`
+      + " Use it when asked to remind or follow up; never promise to notify later without it: nothing runs after this turn." : "",
+  ].filter(Boolean).join("\n");
+}
 
 /**
  * Asked once when a turn ends without a word (often right after tool calls): a channel would have
@@ -878,6 +890,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
     const { piMessages, extraSystemParts } = convertMessages(body.messages);
     /** The agent's chat runs on the CLI engine. */
     let cliRunner: CliChatRunner | undefined;
+    /** The agent's timezone, for the time that goes with the message. */
+    let turnTimezone: string | undefined;
 
     if (agentMode) {
       // ── Agent-direct mode ──
@@ -901,6 +915,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       // a user's turn never runs a CLI program (it would reach this machine): Polpo's engine
       cliRunner = userScope ? undefined : deps.cliChat?.(agentConfig, { chain });
       agentCompactionSettings = agentConfig.compaction;
+      turnTimezone = agentConfig.identity?.timezone;
       progressiveMode = progressiveModeFor(agentConfig, toolsSettings);
       deferrableGroups = AGENT_TOOL_GROUPS;
       // Per-agent maxTurns override
@@ -929,10 +944,6 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
         "the user asks to view a file, move to a Polpo page, or open an external URL.",
         "After one of those client-side tools completes, the UI sends a system acknowledgement;",
         "treat it as the tool result and do not repeat the same UI action for the same request.",
-        "You can write to any chat, not only this one: send_message sends now to any Telegram group, topic or person",
-        "(list_chats lists them); schedule_check does it later, once (at, in_minutes) or on a schedule (every_minutes, cron),",
-        "to any of them (to), with a fixed message or instructions to run. Use them when asked to notify, remind or follow up;",
-        "never promise to notify later without schedule_check: nothing runs after this turn.",
         "You can talk to the other agents during the chat: ask_agent asks one and waits for the answer (what they know or can do),",
         "message_agent hands them work and their reply comes back to you here later. They do not see this chat: give them the context.",
         todayLine(agentConfig.identity?.timezone),
@@ -976,6 +987,9 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       effectiveTools = tools;
       effectiveToolExecutor = executor;
       isInteractiveFn = isInteractive;
+      // what it can send, to whom, only when it has the tools
+      const guide = userScope ? "" : messagingGuide(new Set(tools.map((t: any) => String(t?.name ?? ""))));
+      if (guide) fullSystemPrompt += `\n\n${guide}`;
       }
     } else {
       // ── Orchestrator mode (default) ──
@@ -1135,6 +1149,9 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
     // the model's copy of the latest user message, not the system prompt, so the cached prefix of the
     // conversation stays the same from turn to turn.
     const threadRef: ThreadRef | undefined = sessionId ? { kind: "session", id: sessionId } : undefined;
+    const turnNotes: string[] = [];
+    // the exact time, with every message: nobody has to look for it with a tool
+    if (!userScope) turnNotes.push(`<now>${nowLine(turnTimezone)}</now>`);
     const threadOffered = !!threadRef && !!deps.threadState && effectiveTools.some((t: any) => t?.name === "thread_update");
     if (!threadOffered) effectiveTools = effectiveTools.filter((t: any) => t?.name !== "thread_update");
     if (threadRef && deps.threadState) {
@@ -1144,16 +1161,17 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
       const header = rendered || (threadOffered && userTurns >= 3
         ? "No thread state yet. When this conversation has a goal, a topic or settled facts, record them with thread_update."
         : "");
-      if (header) {
-        let index = piMessages.length - 1;
-        while (index >= 0 && piMessages[index].role !== "user") index--;
-        if (index >= 0) {
-          const block = `<thread-state>\n${header}\n</thread-state>`;
-          const content = piMessages[index].content;
-          piMessages[index].content = typeof content === "string"
-            ? `${content}\n\n${block}`
-            : [...(Array.isArray(content) ? content : []), { type: "text", text: block }];
-        }
+      if (header) turnNotes.push(`<thread-state>\n${header}\n</thread-state>`);
+    }
+    if (turnNotes.length) {
+      let index = piMessages.length - 1;
+      while (index >= 0 && piMessages[index].role !== "user") index--;
+      if (index >= 0) {
+        const block = turnNotes.join("\n");
+        const content = piMessages[index].content;
+        piMessages[index].content = typeof content === "string"
+          ? `${content}\n\n${block}`
+          : [...(Array.isArray(content) ? content : []), { type: "text", text: block }];
       }
     }
 

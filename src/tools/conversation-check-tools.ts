@@ -55,7 +55,7 @@ export const SCHEDULE_CHECK_DESCRIPTION = "Do something later, once or on a sche
 export const LIST_CHECKS_DESCRIPTION = "List scheduled checks and reminders (this chat's, or all with all=true): id, schedule, target, instructions, runs, next run, last report or error.";
 export const CANCEL_CHECK_DESCRIPTION = "Stop a scheduled check or reminder, or drop a proposed one (by id).";
 export const CONFIRM_CHECK_DESCRIPTION = "Say yes to a proposed check (an agent's intention waiting for approval): it runs from then on. Use it when the person it concerns agrees.";
-export const LIST_CHATS_DESCRIPTION = "The chats you can send to: every Telegram group, topic and person the instance's bots have met, with the id to use in `to` (send_message, schedule_check). Also tells the current time.";
+export const LIST_CHATS_DESCRIPTION = "The chats you can send to: every Telegram group, topic and person the instance's bots have met, with the id to use in `to` (send_message, schedule_check). Only to pick a chat to write to; the current time comes with each message.";
 export const SEND_MESSAGE_DESCRIPTION = "Send a message now, with files if you want (`files`: documents, images, audio from your workspace, sent as attachments), "
   + "to any chat: a Telegram group, topic or person (by name or id from list_chats), or this chat when `to` is omitted. "
   + "This is how you send a file on Telegram. If your bot is not in that chat, another bot of the instance sends it. For later or recurring messages use schedule_check.";
@@ -79,6 +79,8 @@ export interface CheckToolContext {
   origin?: ConversationCheckTarget;
   /** Any chat, by name or id (send_message, schedule_check `to`). */
   chats?: ChatAccess;
+  /** The agent may not write to other chats (its tools do not name send_message): checks report here only. */
+  thisChatOnly?: boolean;
   /** Default timezone of cron and at (the agent's identity). */
   timezone?: string;
   /** The agent's autonomy (drive): with "propose" its own intentions wait for a yes. */
@@ -145,6 +147,7 @@ async function targetOf(args: Record<string, unknown>, ctx: CheckToolContext): P
     }
     return ctx.origin;
   }
+  if (ctx.thisChatOnly) throw new Error("You can only report in this chat: writing to other chats is not among your tools (send_message). Leave `to` empty");
   if (!ctx.chats) throw new Error("Sending to other chats is not available here (no Telegram bot)");
   return ctx.chats.resolveChatTarget(to, { ...(ctx.agent ? { agent: ctx.agent } : {}), ...(topic !== undefined ? { topic } : {}) });
 }
@@ -265,19 +268,22 @@ const text = (t: string): Result => ({ content: [{ type: "text", text: t }], det
 
 /**
  * Which chat messaging tools an agent with this allowedTools gets. Without a list (every tool): all.
- * With one, only what it grants: "schedule_check" → the checks (schedule, list, cancel, confirm) and
- * list_chats; "send_message" → send_message and list_chats (wildcards work: "*", "send_*").
- * These tools reach chats outside the conversation (Telegram), so a restricted agent never gets
- * them by default.
+ * With one, only what it grants: "schedule_check" → the checks (schedule, list, cancel, confirm),
+ * reporting in this chat; "send_message" → send_message and list_chats, and checks may report to other
+ * chats too (wildcards work: "*", "send_*"). Writing to other chats, and seeing which there are, always
+ * takes send_message; without a Telegram bot on the instance nobody gets them.
  */
 export const CHAT_MESSAGING_TOOL_GRANTS: Record<string, readonly string[]> = {
-  schedule_check: ["schedule_check", "list_checks", "cancel_check", "confirm_check", "list_chats"],
+  schedule_check: ["schedule_check", "list_checks", "cancel_check", "confirm_check"],
   send_message: ["send_message", "list_chats"],
 };
 
-export function chatMessagingToolsGranted(allowedTools: readonly string[] | undefined): Set<string> {
-  const all = new Set(Object.values(CHAT_MESSAGING_TOOL_GRANTS).flat());
-  if (!allowedTools) return all;
+export function chatMessagingToolsGranted(allowedTools: readonly string[] | undefined, o: { telegram?: boolean } = {}): Set<string> {
+  const withoutBot = (names: Set<string>) => {
+    if (o.telegram === false) for (const n of CHAT_MESSAGING_TOOL_GRANTS.send_message!) names.delete(n);
+    return names;
+  };
+  if (!allowedTools) return withoutBot(new Set(Object.values(CHAT_MESSAGING_TOOL_GRANTS).flat()));
   const granted = new Set<string>();
   const matches = (pattern: string, name: string) => {
     const p = pattern.toLowerCase();
@@ -286,7 +292,7 @@ export function chatMessagingToolsGranted(allowedTools: readonly string[] | unde
   for (const [grant, names] of Object.entries(CHAT_MESSAGING_TOOL_GRANTS)) {
     if (allowedTools.some((a) => matches(a, grant))) for (const n of names) granted.add(n);
   }
-  return granted;
+  return withoutBot(granted);
 }
 
 /** The tools for an agent chat (checks, list_chats, send_message); `context` is read when a tool runs (the session is known late). */
