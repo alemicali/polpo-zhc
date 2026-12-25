@@ -33,6 +33,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-25-long-tasks",
+    date: "2026-12-25",
+    kind: "fixed",
+    title: "I lavori più lunghi di un'ora arrivano in fondo",
+    summary: "Sui computer Daytona un lavoro veniva dato per interrotto a 60 minuti e ripartiva da capo. Ora finisce.",
+    body: [
+      "- **Prima**: a 60 minuti esatti Polpo perdeva il contatto con il lavoro, lo segnava come fallito e lo faceva ripartire dall'inizio, mentre il primo continuava sul computer.",
+      "- **Ora**: Polpo riprende il contatto da solo e aspetta la fine vera, anche se il lavoro dura ore.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-25-claude-5-6",
     date: "2026-12-25",
     kind: "new",
