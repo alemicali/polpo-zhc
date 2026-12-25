@@ -593,6 +593,13 @@ export class Orchestrator extends TypedEmitter {
     entry.timer = setTimeout(() => void this.closeChatWorkspace(key, "idle"), idleMs);
     entry.timer.unref?.();
     entry.workspace.catch(() => this.chatWorkspaces.delete(key));
+    // already open on a remote computer: what was published here since (skills, playbooks) goes there first
+    if (existing) {
+      return entry.workspace.then(async (workspace) => {
+        if (workspace instanceof RemoteWorkspace) await workspace.refreshContext();
+        return workspace;
+      });
+    }
     return entry.workspace;
   }
 

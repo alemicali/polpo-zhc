@@ -725,10 +725,16 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
           takeover: remote && !!o.getComputerTakeover() && wantsComputerTakeoverTool(agentConfig, computer),
         })}`;
       }
+      // on a remote computer: the server's files are not on its disk (server_files, copy_to_computer)
+      let filesNote = "";
+      if (remote && !agentConfig.allowedPaths) {
+        const { serverFilesPromptNote } = await import("../tools/computer-file-tools.js");
+        filesNote = `\n${serverFilesPromptNote()}`;
+      }
       return buildSystemPrompt(agentConfig, o.getAgentWorkDir(), o.getPolpoDir(), undefined, undefined, mailboxes)
         + sandboxPromptNote(sandbox, remote ? volumes.filter((v) => v.remote) : volumes.filter((v) => v.hostPath),
           remote ? { outputDir: o.chatOutputDir(agentConfig.name) } : {})
-        + connectorsNote + browserNote;
+        + connectorsNote + browserNote + filesNote;
     },
     resolveAgentTools: async (agentConfig: any, context?: { sessionId: () => string | undefined; origin?: import("@polpo-ai/core").ConversationCheckTarget; chain?: string[]; memoryScope?: string }) => {
       // a suite role's turn (judge, simulated user, generator, reviewer): text only, no tools
@@ -895,6 +901,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         ...(agentConfig.imageModel ? { imageModel: agentConfig.imageModel } : {}),
         allowedTools: agentConfig.allowedTools,
         allowedPaths: undefined,
+        ...(agentConfig.allowedPaths ? { browseServerFiles: false } : {}),
         // its skills' bundled files (references/, scripts/) and the playbooks, read-only: the chat
         // workspace makes the same folders readable to commands
         readablePaths: [joinPath(polpoDir, "skills"), joinPath(polpoDir, "playbooks"),

@@ -20,7 +20,8 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { lstat, readdir } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
 import { nanoid } from "nanoid";
 import {
   DEFAULT_ISOLATION, VOLUME_REVISION_OBJECT, isRemoteComputer, effectiveLifecycle,
@@ -39,6 +40,8 @@ export type { RemoteDriver } from "./remote-adapters.js";
 /** Context larger than this is refused rather than uploaded slowly (compressed bytes). */
 const MAX_CONTEXT_BYTES = 300 * 1024 * 1024;
 const CONTEXT_EXCLUDES = ["node_modules", ".polpo", ".venv", "__pycache__", ".next", ".turbo", "dist/.cache"];
+/** An open workspace looks for changed context (a published skill) at most this often. */
+const CONTEXT_CHECK_MS = 5_000;
 const DEFAULT_TIMEOUT_MIN = 60;
 /** Kept across reuse: installed dependencies are the point of reusing a VM. */
 const KEEP_ON_RESET = ["node_modules", ".venv"];
@@ -77,6 +80,8 @@ export interface RemoteWorkspaceOptions {
   labels?: Record<string, string>;
   /** Wall-clock lifetime of a machine this workspace creates, minutes (default: the task timeout + 15). */
   lifetimeMinutes?: number;
+  /** How often an open workspace looks for changed context, ms (default 5 s; tests: 0). */
+  contextCheckMs?: number;
   /** Provider adapter (tests inject one). */
   adapter?: RemoteAdapter;
   /** Computers' manager (tests inject one; default: the project's). */
@@ -104,6 +109,25 @@ function hostRun(argv: string[], input?: Uint8Array, maxBytes = MAX_CONTEXT_BYTE
   });
 }
 
+/** What a context directory holds here: each file's size and time, by path relative to it. */
+async function contextFiles(dir: string): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  const walk = async (rel: string): Promise<void> => {
+    const entries = await readdir(join(dir, rel), { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      if (CONTEXT_EXCLUDES.includes(e.name)) continue;
+      const path = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) { await walk(path); continue; }
+      const info = await lstat(join(dir, path)).catch(() => undefined);
+      if (info) files.set(path, `${info.size}:${info.mtimeMs}:${info.mode}`);
+    }
+  };
+  await walk("");
+  return files;
+}
+
+const sameFiles = (a: Map<string, string>, b: Map<string, string>) => a.size === b.size && [...a].every(([path, v]) => b.get(path) === v);
+
 /**
  * One run's VM as an open Polpo SandboxSession: acquired and prepared by RemoteVmProvider.open,
  * driven by Polpo's SandboxLease (lazy acquire, idle suspend, metering) through RemoteWorkspace.
@@ -121,6 +145,8 @@ export class RemoteVmSession implements SandboxSession {
   private shared = false;
   /** Hydrated volumes: the revision each was copied at. */
   private readonly volumeBase = new Map<string, number>();
+  /** Read-only context as it was copied in, by directory (refreshContext compares with it). */
+  private readonly context = new Map<string, Map<string, string>>();
   private acquiredAt = 0;
   private suspendedAt = 0;
 
@@ -265,7 +291,7 @@ export class RemoteVmSession implements SandboxSession {
       // The working directory is the sandbox's own scratch space (empty, at the same path as
       // here); a reused VM is reset first (installed dependencies kept). A shared VM is shared.
       const writable = this.vm.paths.filter((p) => !p.readOnly && !this.isVolume(p.path)).map((p) => p.path);
-      const readable = this.vm.paths.filter((p) => p.readOnly && !this.isVolume(p.path)).map((p) => p.path);
+      const readable = this.contextDirs();
       const keep = KEEP_ON_RESET.map((k) => `! -name ${q(k)}`).join(" ");
       const reset = source === "pool" || source === "warm" ? `find "$d" -mindepth 1 -maxdepth 1 ${keep} -exec rm -rf {} + 2>/dev/null; ` : "";
       const dirs = [this.vm.root, ...writable, ...readable];
@@ -277,7 +303,10 @@ export class RemoteVmSession implements SandboxSession {
       let uploaded = 0;
       for (const dir of readable) {
         if (!existsSync(dir)) continue;
+        // read before the copy: a file changed meanwhile is seen as changed at the next check
+        const files = await contextFiles(dir);
         uploaded += await this.uploadTree(driver, dir);
+        this.context.set(dir, files);
       }
       await driver.exec(`touch ${q(this.marker)}`, {});
       const synced = Date.now() - t1;
@@ -304,6 +333,38 @@ export class RemoteVmSession implements SandboxSession {
       }
       throw err;
     }
+  }
+
+  /** Read-only directories of this machine copied into the VM (skills, playbooks, saved tool outputs). */
+  private contextDirs(): string[] {
+    return this.vm.paths.filter((p) => p.readOnly && !this.isVolume(p.path)).map((p) => p.path);
+  }
+
+  /** The context directories that changed here since they were copied in. */
+  async changedContext(): Promise<Array<{ dir: string; files: Map<string, string> }>> {
+    const changed: Array<{ dir: string; files: Map<string, string> }> = [];
+    for (const dir of this.contextDirs()) {
+      const before = this.context.get(dir);
+      // gone or never there: nothing to copy (an emptied directory still removes its files)
+      if (!before && !existsSync(dir)) continue;
+      const files = await contextFiles(dir);
+      if (!sameFiles(before ?? new Map(), files)) changed.push({ dir, files });
+    }
+    return changed;
+  }
+
+  /** Copy changed context again, and remove the files that are no longer here (only those copied by this session). */
+  async refreshContext(changed: Array<{ dir: string; files: Map<string, string> }>): Promise<void> {
+    const t0 = Date.now();
+    for (const { dir, files } of changed) {
+      if (existsSync(dir)) await this.uploadTree(this.driver, dir);
+      const gone = [...(this.context.get(dir)?.keys() ?? [])].filter((path) => !files.has(path));
+      for (let i = 0; i < gone.length; i += 200) {
+        await this.driver.exec(`rm -f -- ${gone.slice(i, i + 200).map((path) => q(`${dir}/${path}`)).join(" ")}`, {});
+      }
+      this.context.set(dir, files);
+    }
+    this.vm.emit({ kind: "progress", message: `updated in the sandbox: ${changed.map((c) => c.dir).join(", ")} (${Date.now() - t0} ms)` });
   }
 
   /** Volumes this VM can attach: those with a remote bucket and keys. */
@@ -624,6 +685,8 @@ export class RemoteWorkspace implements Workspace {
   private readonly lease: SandboxLease;
   private disposed = false;
   private runningMs = 0;
+  private contextCheckedAt = 0;
+  private contextCheck?: Promise<void>;
 
   constructor(readonly provider: RemoteSandboxProvider, protected readonly opts: RemoteWorkspaceOptions) {
     this.vm = new RemoteVmProvider(provider, opts, this.id);
@@ -725,6 +788,27 @@ export class RemoteWorkspace implements Workspace {
   /** sandbox_volume_checkpoint (through the lease, as in open Polpo). */
   async checkpointVolume(name?: string): Promise<void> {
     await this.lease.checkpointVolume(name);
+  }
+
+  /**
+   * A chat's workspace stays open between messages and scheduled checks, for days when they are
+   * frequent: skills and playbooks changed here meanwhile are copied in again. Checked at most every
+   * few seconds; a failed copy is reported and tried again, never stops the agent's work.
+   */
+  async refreshContext(): Promise<void> {
+    const session = this.vm.session;
+    if (!session || this.disposed) return;
+    if (this.contextCheck) return this.contextCheck;
+    if (Date.now() - this.contextCheckedAt < (this.opts.contextCheckMs ?? CONTEXT_CHECK_MS)) return;
+    this.contextCheck = (async () => {
+      const changed = await session.changedContext();
+      if (!changed.length) return;
+      await this.lease.shell.execute(":"); // awake (a suspended VM is resumed)
+      await session.refreshContext(changed);
+    })()
+      .catch((err) => this.vm.emit({ kind: "warning", message: `Changed skills or playbooks could not be copied to the sandbox: ${(err as Error).message}` }))
+      .finally(() => { this.contextCheckedAt = Date.now(); this.contextCheck = undefined; });
+    return this.contextCheck;
   }
 
   /** Copy back what changed in the output directory now (chats after each command). */

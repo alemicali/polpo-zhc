@@ -36,6 +36,12 @@ export class WorkspaceFileSystem implements FileSystem {
 
   async readdirWithTypes(path: string): Promise<FileEntry[]> {
     const entries = await this.workspace.list(path);
+    // a listing says nothing about why it is empty: a missing folder is not an empty one
+    if (entries.length === 0) {
+      const at = await this.workspace.stat(path);
+      if (!at) throw Object.assign(new Error(`ENOENT: no such file or directory, scandir '${path}'`), { code: "ENOENT" });
+      if (at.type === "file") throw Object.assign(new Error(`ENOTDIR: not a directory, scandir '${path}'`), { code: "ENOTDIR" });
+    }
     return entries.map((e) => ({
       name: e.path.slice(e.path.lastIndexOf("/") + 1),
       isDirectory: e.type === "dir",

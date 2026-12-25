@@ -33,6 +33,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-25-server-files",
+    date: "2026-12-25",
+    kind: "new",
+    title: "Gli agenti con un computer proprio vedono i file del workspace",
+    summary: "Metti un file in Files e dillo all'agente: lo trova e se lo copia, anche una cartella intera. E le skill aggiornate gli arrivano subito.",
+    body: [
+      "Un agente con un computer proprio ha un disco separato: i file che mettevi in Files non li vedeva, e a volte rispondeva che la cartella era vuota.",
+      "",
+      "- **Trova i file**: può aprire le cartelle del workspace e cercare per nome, anche se non lo scrivi esatto.",
+      "- **Copia cartelle intere** sul suo computer, non solo un file alla volta.",
+      "- **Errori chiari**: se un file sta sul server e non sul suo computer, ora lo sa e lo va a prendere.",
+      "- **Skill aggiornate subito**: una skill pubblicata arriva sul computer dell'agente al messaggio o al controllo successivo. Prima poteva restare quella vecchia per tutta la giornata.",
+      "",
+      "La copia non segue le modifiche: se cambi il file, di' all'agente di riprenderlo.",
+    ].join("\n"),
+    highlight: true,
+  },
+  {
     id: "2026-12-24-telegram-ask-first",
     date: "2026-12-24",
     kind: "improved",

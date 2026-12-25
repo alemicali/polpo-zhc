@@ -333,6 +333,16 @@ Everywhere:
   and the volumes attached to the run (`/volumes/<name>`). Their files are read and written on the
   computer; `register_outcome` copies a registered file (one on a volume too) into the task output
   on the server. Other paths are refused with these folders listed.
+- The computer has its own disk: the server's workspace (what people see in **Files**) and the chat
+  attachments are **not** on it, although the paths look the same. Every agent on a remote computer
+  has `server_files` (list a workspace folder, or find files by words of their name; never `.polpo`),
+  `copy_to_computer` (a file, or a folder up to 200 files and 300 MB) and `copy_from_computer`; when
+  `read` or `ls` does not find a path that exists on the server, the error says so. An agent limited
+  by `allowedPaths` does not get `server_files`. Copies do not follow later changes.
+- Skills and playbooks are copied in when a chat's workspace opens. While it stays open (frequent
+  scheduled checks can keep it open for days) what is published meanwhile is copied in at the next
+  tool call, looked for at most every 5 seconds; files dropped by the new version are removed. A
+  running task keeps the version it started with.
 - The browser profile lives in the machine's home (`~/.polpo/browser-profiles/<agent>`): it survives
   stops, pauses and archiving.
 - Runtime state (status, machine id, last use, uptime) is cached in `.polpo/computers-state.json`;
