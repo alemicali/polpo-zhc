@@ -246,7 +246,7 @@ vi.mock("../sandbox/tailnet-egress.js", async (importOriginal) => ({
 }));
 
 const { remoteAdapter, resetRemoteAdapters, SandboxNetworkConfigError } = await import("../sandbox/remote-adapters.js");
-const { daytonaV2NetworkPolicy, daytonaV2Resources, daytonaV2Lifecycle, DAYTONA_V2_COMPUTER_TIMEOUT_SECONDS, resetDaytonaV2ImageFallback } = await import("../sandbox/daytona-v2.js");
+const { daytonaV2NetworkPolicy, daytonaV2Resources, daytonaV2Lifecycle, DAYTONA_V2_COMPUTER_TIMEOUT_SECONDS, daytonaProcessWait, followDaytonaProcess, resetDaytonaV2ImageFallback } = await import("../sandbox/daytona-v2.js");
 const { ComputerManager, ComputerBrokenError, ComputerNotBrokenError, brokenReason, computerMachineName, computerSnapshotName, isComputerSnapshotName } = await import("../sandbox/computers.js");
 const { SnapshotRestoreError } = await import("../sandbox/remote-adapters.js");
 const { onComputerStarted } = await import("../sandbox/tailnet-egress.js");
@@ -1197,6 +1197,9 @@ describe("computers on Daytona v2: hibernate (memory and disk snapshots)", () =>
 // ── agent harnesses on v2: processes, ports, hibernation ─────────────────
 
 describe("agent harnesses on Daytona v2", () => {
+  const waitDefaults = { ...daytonaProcessWait };
+  beforeEach(() => { Object.assign(daytonaProcessWait, { lostAfterMs: 50, retryMs: 5 }); });
+  afterEach(() => { Object.assign(daytonaProcessWait, waitDefaults); });
   const nina: ComputerConfig = { id: "nina", name: "Nina", kind: "daytona", lifecycle: { idleStopMinutes: 15 } };
   const sb = () => sandbox({ computer: nina });
   const setup = () => {
@@ -1229,6 +1232,45 @@ describe("agent harnesses on Daytona v2", () => {
     const p = await driver.spawn!("sleep 1000", {});
     v2.sandboxes.get(driver.remoteId)!.s.state = "destroyed";
     expect(await p.wait()).toEqual({ exitCode: 137 });
+  });
+
+  test("a process longer than an hour: a cut wait request or log stream is asked again, its real exit and whole output arrive", async () => {
+    const waits: any[] = [];
+    const cursors: Array<string | undefined> = [];
+    const p = followDaytonaProcess({
+      id: "proc_long",
+      streamLogs: async function* (o) {
+        cursors.push(o?.cursor);
+        const n = cursors.length;
+        yield { type: "log", frame: { cursor: String(n), channel: "stdout", data: `part ${n}\n` } };
+        if (n < 3) throw new Error("process log stream ended before eof");
+        yield { type: "eof", cursor: "end" };
+      },
+      wait: async (o) => {
+        waits.push(o);
+        // as seen live: the request is cut at 60 minutes, the process goes on
+        if (waits.length === 1) throw Object.assign(new Error("502 BAD_GATEWAY"), { statusCode: 502 });
+        if (waits.length === 2) return { reason: "timed_out" };
+        await new Promise((r) => setTimeout(r, 1_500));
+        return { reason: "exited", exitCode: 0 };
+      },
+      kill: async () => undefined,
+    });
+    expect(await read(p.stdout)).toBe("part 1\npart 2\npart 3\n");
+    expect(cursors).toEqual([undefined, "1", "2"]);
+    expect(await p.wait()).toEqual({ exitCode: 0 });
+    expect(waits).toEqual(Array(3).fill({ timeoutSeconds: daytonaProcessWait.pollSeconds }));
+    expect(daytonaProcessWait.pollSeconds).toBeLessThan(3600);
+  });
+
+  test("a process the VM does not know any more (404) is read as killed at once", async () => {
+    let n = 0;
+    const p = followDaytonaProcess({
+      id: "proc_x", streamLogs: async function* () { yield { type: "eof" }; }, kill: async () => undefined,
+      wait: async () => { n++; throw Object.assign(new Error("process not found"), { statusCode: 404 }); },
+    });
+    expect(await p.wait()).toEqual({ exitCode: 137 });
+    expect(n).toBe(1);
   });
 
   test("port endpoint: a signed link for long uses (no token header), the preview token header for short ones; ws:// for WebSockets", async () => {

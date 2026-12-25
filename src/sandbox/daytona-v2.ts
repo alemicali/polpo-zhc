@@ -427,7 +427,7 @@ export class DaytonaV2Adapter implements RemoteAdapter {
           ...(opts.cwd ? { cwd: opts.cwd } : {}),
           ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}),
         });
-        const done = handle.wait().then(
+        const done = daytonaProcessExit(handle as unknown as DaytonaProcessHandleLike).then(
           (w) => ({ exitCode: w.exitCode ?? (w.signal ? 128 + (SIGNALS[w.signal] ?? 0) : 1) }),
           () => ({ exitCode: 137 }),
         ).finally(() => { try { connection.close(); } catch { /* closed */ } });
@@ -480,7 +480,8 @@ const SIGNALS: Record<string, number> = { KILL: 9, TERM: 15, INT: 2, HUP: 1, QUI
 export interface DaytonaProcessHandleLike {
   readonly id: string;
   streamLogs(options?: { signal?: AbortSignal; cursor?: string }): AsyncIterable<{ type: string; cursor?: string; frame?: { cursor?: string; channel?: string; data?: string } }>;
-  wait(): Promise<{ exitCode?: number | null; signal?: string | null }>;
+  /** `reason: "timed_out"` without an exit: the wait budget ended, the process still runs. */
+  wait(options?: { timeoutSeconds?: number }): Promise<{ reason?: string; exitCode?: number | null; signal?: string | null }>;
   kill(options?: { signal?: "TERM" | "KILL"; escalateAfterSeconds?: number; escalateTo?: "KILL" }): Promise<void>;
   writeStdin?(data: string | Uint8Array): Promise<void>;
   closeStdin?(): Promise<void>;
@@ -488,11 +489,49 @@ export interface DaytonaProcessHandleLike {
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** How a followed process's exit is awaited (tests shorten it). */
+export const daytonaProcessWait = {
+  /** One wait request: short enough to end well before the provider cuts it (seen live: at 60 minutes). */
+  pollSeconds: 600,
+  /** Failures in a row for this long mean the VM is gone, not that a request was cut. */
+  lostAfterMs: 120_000,
+  retryMs: 2_000,
+};
+
+/**
+ * The exit of a Daytona v2 process, however long it runs. One open-ended wait() fails when the
+ * provider cuts the request, 60 minutes in, while the process keeps running: every task longer
+ * than an hour was read as killed and started again next to its first process. So the wait is made
+ * of short requests, and one that fails is asked again; it rejects only when the process is not
+ * known any more, or when nothing answers for `lostAfterMs` (a deleted VM answers 502, as a cut
+ * request does).
+ */
+export async function daytonaProcessExit(
+  handle: Pick<DaytonaProcessHandleLike, "wait">,
+): Promise<{ exitCode?: number | null; signal?: string | null }> {
+  let failingSince: number | undefined;
+  for (;;) {
+    try {
+      const w = await handle.wait({ timeoutSeconds: daytonaProcessWait.pollSeconds });
+      if (w.reason !== "timed_out" || w.exitCode != null || w.signal) return w;
+      failingSince = undefined;
+    } catch (err) {
+      const status = (err as { statusCode?: number } | undefined)?.statusCode;
+      failingSince ??= Date.now();
+      if (status === 404 || status === 410 || Date.now() - failingSince >= daytonaProcessWait.lostAfterMs) throw err;
+      await new Promise((r) => setTimeout(r, daytonaProcessWait.retryMs));
+    }
+  }
+}
+
+/** Log stream reconnections in a row, without a new event, before giving up on it. */
+const MAX_STREAM_FAILURES = 20;
+
 /**
  * A Daytona v2 process as a RemoteProcess: stdout and stderr from its log stream (SSE, resumed
- * from the last cursor when the connection drops), its exit from wait(). A VM that went away under
- * it (hibernated, deleted) reads as killed: wait() resolves 137 and never rejects (an unhandled
- * rejection there crashed the host in the spike).
+ * from the last cursor when the connection drops), its exit from daytonaProcessExit(). A VM that
+ * went away under it (hibernated, deleted) reads as killed: wait() resolves 137 and never rejects
+ * (an unhandled rejection there crashed the host in the spike).
  */
 export function followDaytonaProcess(handle: DaytonaProcessHandleLike, o: { stdin?: boolean } = {}): RemoteProcess {
   const enc = new TextEncoder();
@@ -507,9 +546,10 @@ export function followDaytonaProcess(handle: DaytonaProcessHandleLike, o: { stdi
   };
   const pump = (async () => {
     let cursor: string | undefined;
-    for (let attempt = 0; attempt < 20 && !ac.signal.aborted; attempt++) {
+    for (let failures = 0; failures < MAX_STREAM_FAILURES && !ac.signal.aborted; failures++) {
       try {
         for await (const ev of handle.streamLogs({ signal: ac.signal, ...(cursor ? { cursor } : {}) })) {
+          failures = 0; // it works again: a long process may be cut many times
           if (ev.type === "log" && ev.frame) {
             cursor = ev.frame.cursor ?? cursor;
             const ctl = ev.frame.channel === "stderr" ? errCtl : outCtl;
@@ -527,7 +567,7 @@ export function followDaytonaProcess(handle: DaytonaProcessHandleLike, o: { stdi
     }
   })().finally(close);
   const done = (async () => {
-    const w = await handle.wait();
+    const w = await daytonaProcessExit(handle);
     // the last frames may arrive after the exit: give the stream a moment
     await Promise.race([pump, new Promise((r) => setTimeout(r, 3000))]);
     ac.abort();
