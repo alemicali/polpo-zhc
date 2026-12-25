@@ -13,11 +13,11 @@ import { listModels, resolveModel, resolveModelSpec } from "./pi-client.js";
  * in the catalog is picked); a provider's catalog order is alphabetical, so it is the last resort.
  */
 const PREFERRED: Record<string, string[]> = {
-  "anthropic": ["claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-sonnet-4-5"],
+  "anthropic": ["claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-sonnet-4-5"],
   "openai-codex": ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"],
   "openai": ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra", "gpt-5.5"],
   "google": ["gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-3.5-flash"],
-  "openrouter": ["~anthropic/claude-sonnet-latest", "anthropic/claude-sonnet-5.5"],
+  "openrouter": ["~anthropic/claude-sonnet-latest", "anthropic/claude-sonnet-5.6", "anthropic/claude-sonnet-5.5"],
   // Bedrock: always a global.* inference profile, never a regional one (us.*, eu.*…)
   "amazon-bedrock": ["global.anthropic.claude-sonnet-5-5", "global.anthropic.claude-sonnet-5", "global.anthropic.claude-sonnet-4-6"],
 };

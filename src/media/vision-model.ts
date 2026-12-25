@@ -56,11 +56,11 @@ export const VISION_MODEL_SETTING = "settings.visionModel (Settings â†’ Media â†
 /** Connected providers tried first, with their preferred vision models (best first). */
 const PREFERRED: Array<[string, string[]]> = [
   ["amazon-bedrock", ["global.anthropic.claude-sonnet-5-5", "global.anthropic.claude-haiku-5-5", "global.anthropic.claude-sonnet-4-6", "global.anthropic.claude-haiku-4-5-20251001-v1:0"]],
-  ["anthropic", ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-haiku-4-5"]],
+  ["anthropic", ["claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-haiku-4-5"]],
   ["openai", ["gpt-5.4-mini", "gpt-4.1-mini", "gpt-4o-mini"]],
   ["google", ["gemini-3.5-flash", "gemini-2.5-flash"]],
-  ["openrouter", ["~anthropic/claude-sonnet-latest", "anthropic/claude-sonnet-5.5", "~anthropic/claude-haiku-latest"]],
-  ["vercel-ai-gateway", ["anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"]],
+  ["openrouter", ["~anthropic/claude-sonnet-latest", "anthropic/claude-sonnet-5.6", "anthropic/claude-sonnet-5.5", "~anthropic/claude-haiku-latest"]],
+  ["vercel-ai-gateway", ["anthropic/claude-sonnet-5.6", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"]],
 ];
 
 const BEDROCK = "amazon-bedrock";

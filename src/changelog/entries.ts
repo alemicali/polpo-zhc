@@ -33,6 +33,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-25-claude-5-6",
+    date: "2026-12-25",
+    kind: "new",
+    title: "Claude Opus 5.6 e Sonnet 5.6",
+    summary: "I due modelli nuovi si possono scegliere per Polpo e per gli agenti. Chi non ha scelto un modello passa da solo a Sonnet 5.6.",
+    body: [
+      "- **Nell'elenco dei modelli**: Opus 5.6 e Sonnet 5.6 ci sono con Anthropic, OpenRouter e Vercel AI Gateway.",
+      "- **Modello automatico**: dove non ne hai scelto uno, Polpo e la lettura delle immagini usano Sonnet 5.6 con quei tre fornitori.",
+      "- **Amazon Bedrock**: per ora resta a Opus 5.5 e Sonnet 5.5, i nuovi non sono ancora nell'elenco.",
+      "",
+      "Un modello scelto da te non cambia.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-25-server-files",
     date: "2026-12-25",
     kind: "new",
