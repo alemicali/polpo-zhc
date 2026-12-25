@@ -175,7 +175,7 @@ export function maskProxies(value: unknown): Record<string, string> | undefined 
 }
 
 const modelSpec = z.union([
-  z.string().min(3).describe("provider:model, e.g. anthropic:claude-opus-5-5"),
+  z.string().min(3).describe("provider:model, e.g. anthropic:claude-opus-5-6"),
   z.object({ primary: z.string().min(3).describe("provider:model"), fallbacks: z.array(z.string().min(3)).optional().describe("Models to try when the primary fails, in order") }),
 ]);
 
