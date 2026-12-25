@@ -889,7 +889,7 @@ import { createSearchTools, ALL_SEARCH_TOOL_NAMES } from "./search-tools.js";
 import { createWhatsAppTools, ALL_WHATSAPP_TOOL_NAMES } from "./whatsapp-tools.js";
 import { createPhoneTools, ALL_PHONE_TOOL_NAMES } from "./phone-tools.js";
 import { createAttachmentTools, ALL_ATTACHMENT_TOOL_NAMES } from "./attachment-tools.js";
-import { createComputerFileTools, serverAttachmentsDir, ALL_COMPUTER_FILE_TOOL_NAMES } from "./computer-file-tools.js";
+import { createComputerFileTools, serverAttachmentsDir, withServerFileHints, ALL_COMPUTER_FILE_TOOL_NAMES } from "./computer-file-tools.js";
 import { ALL_OUTCOME_TOOL_NAMES } from "./outcome-tools.js";
 
 export type { BrowserToolName } from "./browser-tools.js";
@@ -954,6 +954,8 @@ export interface CreateAllToolsOptions {
   outcomeVolumes?: OutcomeVolume[];
   /** More folders the file-reading tools may open, read-only (a chat's skills and playbooks). */
   readablePaths?: string[];
+  /** false: no server_files on a remote computer (an agent limited to some folders by its allowedPaths). */
+  browseServerFiles?: boolean;
   /** Where chat and channel attachments are saved on this server (default: <workDir>/workspace/attachments). */
   attachmentsDir?: string;
   /** Working directory for the agent */
@@ -1109,7 +1111,7 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
 
   // A remote computer: files move between this server and the computer (copy_to_computer / copy_from_computer)
   if (onRemoteComputer && options.fs) {
-    tools.push(...createComputerFileTools({ fs: options.fs, roots: serverFiles, ...(allowedPaths ? { computerRoots: allowedPaths } : {}) }));
+    tools.push(...createComputerFileTools({ fs: options.fs, roots: serverFiles, ...(allowedPaths ? { computerRoots: allowedPaths } : {}), ...(options.browseServerFiles === false ? { browse: false } : {}) }));
   }
 
   // Email tools — activated when any email_* tool is in allowedTools
@@ -1176,5 +1178,6 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
 
   // HTTP, register_outcome, and vault are already included via createSystemTools() above — no need to add again
 
-  return tools;
+  // on a remote computer, "not found" says when the file is on this server instead
+  return onRemoteComputer ? withServerFileHints(tools, serverFiles) : tools;
 }

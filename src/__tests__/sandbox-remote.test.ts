@@ -105,6 +105,57 @@ describe("remote workspace", () => {
     expect(driver.destroyed).toBe(true);
   });
 
+  test("an open workspace gets the skills published meanwhile, changed files only when something changed", async () => {
+    const root = tmp("polpo-remote-root-");
+    const skills = tmp("polpo-remote-skills-");
+    mkdirSync(join(skills, "annunci", "references"), { recursive: true });
+    writeFileSync(join(skills, "annunci", "SKILL.md"), "v1");
+    writeFileSync(join(skills, "annunci", "references", "old.md"), "old");
+    const driver = new DirDriver(tmp("polpo-remote-vm-"));
+    const events: string[] = [];
+    const ws = new RemoteWorkspace("e2b", { root, readable: [skills], sandbox, adapter: singleAdapter(driver), contextCheckMs: 0, onEvent: (e) => { if (e.kind === "progress" || e.kind === "warning") events.push(`${e.kind}: ${e.message}`); } });
+    await ws.refreshContext(); // nothing open yet: no machine is started for this
+    expect(ws.remoteId).toBeUndefined();
+    expect((await ws.exec(`cat ${skills}/annunci/SKILL.md`)).stdout).toBe("v1");
+    await ws.refreshContext();
+    expect(events).toEqual([]);
+
+    // the agent's own file next to them stays; the published version replaces ours, dropped files go
+    await ws.exec(`echo note > ${skills}/annunci/mine.txt`);
+    writeFileSync(join(skills, "annunci", "SKILL.md"), "version 2");
+    writeFileSync(join(skills, "annunci", "references", "feedback.md"), "new");
+    rmSync(join(skills, "annunci", "references", "old.md"));
+    await Promise.all([ws.refreshContext(), ws.refreshContext()]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toContain(`updated in the sandbox: ${skills}`);
+    expect((await ws.exec(`cat ${skills}/annunci/SKILL.md`)).stdout).toBe("version 2");
+    expect((await ws.exec(`ls ${skills}/annunci/references`)).stdout.trim()).toBe("feedback.md");
+    expect((await ws.exec(`cat ${skills}/annunci/mine.txt`)).stdout.trim()).toBe("note");
+
+    // a copy that fails is reported and tried again at the next check
+    writeFileSync(join(skills, "annunci", "SKILL.md"), "version three");
+    const write = driver.writeFile.bind(driver);
+    driver.writeFile = async () => { throw new Error("connection lost"); };
+    await ws.refreshContext();
+    expect(events.at(-1)).toMatch(/^warning: .*connection lost/);
+    driver.writeFile = write;
+    await ws.refreshContext();
+    expect((await ws.exec(`cat ${skills}/annunci/SKILL.md`)).stdout).toBe("version three");
+    await ws.dispose();
+  });
+
+  test("listing a folder that is not there is an error, not an empty folder", async () => {
+    const root = tmp("polpo-remote-root-");
+    const ws = new RemoteWorkspace("e2b", { root, sandbox, adapter: singleAdapter(new DirDriver(tmp("polpo-remote-vm-"))) });
+    const fs = new WorkspaceFileSystem(ws);
+    await fs.mkdir(join(root, "empty"));
+    await fs.writeFile(join(root, "a.txt"), "a");
+    expect(await fs.readdir(join(root, "empty"))).toEqual([]);
+    await expect(fs.readdir(join(root, "bigo"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.readdirWithTypes(join(root, "a.txt"))).rejects.toMatchObject({ code: "ENOTDIR" });
+    await ws.dispose();
+  });
+
   test("the file tools' FileSystem goes through the workspace", async () => {
     const root = tmp("polpo-remote-root-");
     const vm = tmp("polpo-remote-vm-");

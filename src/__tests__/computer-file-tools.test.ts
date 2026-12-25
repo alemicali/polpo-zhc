@@ -4,7 +4,7 @@
  * move a file across, browser_upload attaches chat files to a page (copied to the computer first).
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FileEntry, FileStat, FileSystem } from "@polpo-ai/core/filesystem";
@@ -128,6 +128,80 @@ describe("copy_to_computer / copy_from_computer", () => {
   });
 });
 
+describe("server_files", () => {
+  const make = (extra: object = {}) => {
+    const fs = new MemoryFs();
+    return { fs, tools: createComputerFileTools({ fs, roots: { cwd: workDir, attachmentsDir: attachments }, ...extra }) };
+  };
+  beforeEach(() => {
+    mkdirSync(join(workDir, "bigo", "sub"), { recursive: true });
+    writeFileSync(join(workDir, "bigo", "Spillo-Film.mp4"), "it");
+    writeFileSync(join(workDir, "bigo", "Spillo-Film-EN.mp4"), "eng");
+    writeFileSync(join(workDir, "bigo", "sub", "note.txt"), "n");
+    mkdirSync(join(workDir, ".polpo"), { recursive: true });
+    writeFileSync(join(workDir, ".polpo", "vault.json"), "secret film");
+    writeFileSync(join(root, "outside-film.txt"), "x");
+  });
+
+  test("a person's folder is listed whatever the case, and files are found by words of their name", async () => {
+    const { tools } = make();
+    const listed = text(await tool(tools, "server_files").execute("1", { path: "BIGO" }));
+    expect(listed).toContain(join(workDir, "bigo", "Spillo-Film-EN.mp4"));
+    expect(listed).toContain(`${join(workDir, "bigo", "sub")}/`);
+    expect(listed).not.toContain("note.txt"); // one level
+
+    const found = text(await tool(tools, "server_files").execute("2", { query: "spillo film" }));
+    expect(found).toContain("Spillo-Film.mp4");
+    expect(found).toContain("Spillo-Film-EN.mp4");
+    expect(found).not.toContain("note.txt");
+    expect(text(await tool(tools, "server_files").execute("3", { query: "bigo english" }))).toMatch(/Nothing named "bigo english"/);
+    expect(text(await tool(tools, "server_files").execute("4", { path: "missing" }))).toMatch(/There is no "missing" on Polpo's server/);
+    expect(text(await tool(tools, "server_files").execute("5", { query: "film", limit: 1 }))).toContain("[1 of 2 shown");
+  });
+
+  test("never Polpo's own data nor anything outside the workspace, links included", async () => {
+    symlinkSync(root, join(workDir, "up"));
+    symlinkSync(join(root, "outside-film.txt"), join(workDir, "film-link.txt"));
+    const { fs, tools } = make();
+    const all = text(await tool(tools, "server_files").execute("1", { query: "film" }));
+    expect(all).not.toMatch(/outside-film|film-link|vault/);
+    expect(text(await tool(tools, "server_files").execute("2", {}))).not.toMatch(/\.polpo|film-link|\/up/);
+    for (const path of ["..", root, ".polpo", "/etc"]) {
+      expect(text(await tool(tools, "server_files").execute("3", { path }))).toMatch(/not a file on Polpo's server you can use/);
+    }
+    for (const path of ["up", "up/outside-film.txt", "film-link.txt", ".polpo/vault.json"]) {
+      expect(text(await tool(tools, "copy_to_computer").execute("4", { path }))).toMatch(/^Error/);
+    }
+    expect(fs.files.size).toBe(0);
+  });
+
+  test("copy_to_computer copies a whole folder, subfolders included", async () => {
+    const { fs, tools } = make();
+    const r = text(await tool(tools, "copy_to_computer").execute("1", { path: "Bigo", to: "/home/daytona/bigo" }));
+    expect(r).toContain("Copied to your computer: /home/daytona/bigo (3 files)");
+    expect(await fs.readFile("/home/daytona/bigo/Spillo-Film-EN.mp4")).toBe("eng");
+    expect(await fs.readFile("/home/daytona/bigo/sub/note.txt")).toBe("n");
+    mkdirSync(join(workDir, "empty"));
+    expect(text(await tool(tools, "copy_to_computer").execute("2", { path: "empty" }))).toMatch(/has no files/);
+  });
+
+  test("who may copy may look; an agent limited to some folders does not browse", () => {
+    expect(make({ allowedTools: ["copy_to_computer"] }).tools.map((t) => t.name)).toEqual(["server_files", "copy_to_computer"]);
+    expect(make({ allowedTools: ["read"] }).tools).toEqual([]);
+    expect(make({ browse: false }).tools.map((t) => t.name)).toEqual(["copy_to_computer", "copy_from_computer"]);
+  });
+
+  test("read and ls on the computer say when the file is on the server instead", async () => {
+    const fs = new MemoryFs();
+    fs.readdirWithTypes = async (path) => { throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" }); };
+    const tools = await createAllTools({ cwd: workDir, polpoDir: join(root, ".polpo"), allowedTools: ["read", "ls", "read_attachment"], shell: new FakeVmShell(), fs } as any);
+    expect(text(await tool(tools, "ls").execute("1", { path: "BIGO" }))).toContain(`It is on Polpo's server: ${join(workDir, "bigo")}. copy_to_computer`);
+    expect(text(await tool(tools, "read").execute("2", { path: "bigo/sub/note.txt" }))).toContain("copy_to_computer copies it");
+    expect(text(await tool(tools, "read").execute("3", { path: "nothing.txt" }))).toContain("look for it with server_files");
+    expect(text(await tool(tools, "read_attachment").execute("4", { path: "bigo/Spillo Film.pdf" }))).toContain("server_files");
+  });
+});
+
 describe("browser_upload", () => {
   test("on a remote computer, chat files are copied there and attached with agent-browser upload", async () => {
     const fs = new MemoryFs();
@@ -160,7 +234,7 @@ describe("createAllTools", () => {
   test("an agent on a remote computer gets the copy tools and browser_upload with browser_*; one on this server does not", async () => {
     const remote = await createAllTools({ cwd: workDir, polpoDir: join(root, ".polpo"), allowedTools: ["read", "browser_*"], shell: new FakeVmShell(), fs: new MemoryFs() } as any);
     const names = remote.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["copy_to_computer", "copy_from_computer", "browser_upload"]));
+    expect(names).toEqual(expect.arrayContaining(["server_files", "copy_to_computer", "copy_from_computer", "browser_upload"]));
     const local = await createAllTools({ cwd: workDir, polpoDir: join(root, ".polpo"), allowedTools: ["read", "browser_*"] } as any);
     expect(local.map((t) => t.name)).not.toContain("copy_to_computer");
     expect(local.map((t) => t.name)).toContain("browser_upload");

@@ -87,6 +87,7 @@ import { COMPUTER_TAKEOVER_TOOL, createComputerTakeoverTools } from "../tools/co
 import { computerTakeoverFor } from "../core/computer-takeover.js";
 import { computerControlStore } from "../sandbox/computer-control.js";
 import { browserPromptNote, effectiveBrowserHeaded } from "../tools/browser-tools.js";
+import { ALL_COMPUTER_FILE_TOOL_NAMES, serverFilesPromptNote } from "../tools/computer-file-tools.js";
 import { agentNotifierFor } from "../notifications/agent-notify.js";
 import { createTaskResultTools, wantsTaskResultTools } from "../tools/task-result-tools.js";
 import { createAgentTalkTools } from "../tools/agent-talk-tools.js";
@@ -614,7 +615,8 @@ export function spawnEngine(agentConfig: AgentConfig, task: Task, cwd: string, c
     return lc.startsWith("browser_") || lc.startsWith("email_")
       || lc.startsWith("image_") || lc.startsWith("video_") || lc.startsWith("audio_")
       || lc.startsWith("excel_") || lc.startsWith("pdf_") || lc.startsWith("docx_")
-      || lc.startsWith("search_") || lc.startsWith("whatsapp_") || lc.startsWith("phone_");
+      || lc.startsWith("search_") || lc.startsWith("whatsapp_") || lc.startsWith("phone_")
+      || (ALL_COMPUTER_FILE_TOOL_NAMES as readonly string[]).includes(lc);
   }) ?? false;
 
   // Derive output directory from context (per-task output dir for deliverables)
@@ -1224,6 +1226,7 @@ export async function buildAgentToolset(o: {
       ...(agentConfig.imageModel ? { imageModel: agentConfig.imageModel } : {}),
       allowedTools: agentConfig.allowedTools,
       allowedPaths: effectiveAllowedPaths,
+      ...(agentConfig.allowedPaths ? { browseServerFiles: false } : {}),
       browserSession: agentConfig.name,
       browserProfileDir,
       browserNetwork,
@@ -1362,6 +1365,11 @@ export async function buildAgentToolset(o: {
   if (allTools.some((t) => t.name.startsWith("browser_"))) {
     const takeover = allTools.some((t) => t.name === COMPUTER_TAKEOVER_TOOL);
     const note = browserPromptNote({ headed: effectiveBrowserHeaded(agentConfig.browserHeaded, !!remoteComputer), ...(remoteComputer ? { computer: { id: remoteComputer.id, name: remoteComputer.name } } : {}), takeover, session: agentConfig.name });
+    connectorNote = connectorNote ? `${connectorNote}\n${note}` : note.trimStart();
+  }
+  // on a remote computer: the server's files are not on its disk
+  if (allTools.some((t) => t.name === "server_files")) {
+    const note = serverFilesPromptNote();
     connectorNote = connectorNote ? `${connectorNote}\n${note}` : note.trimStart();
   }
   return {
