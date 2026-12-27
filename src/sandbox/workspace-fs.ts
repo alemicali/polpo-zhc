@@ -57,7 +57,7 @@ export class WorkspaceFileSystem implements FileSystem {
     const r = await this.workspace.exec(
       `find ${q(root.endsWith("/") ? root : `${root}/`)} -mindepth 1${opts.maxDepth ? ` -maxdepth ${Math.floor(opts.maxDepth)}` : ""}`
         + `${skip ? ` -type d \\( ${skip} \\) -prune -o` : ""} ! -type d${opts.name ? ` -name ${q(opts.name)}` : ""} -printf '%P\\0'`,
-      { timeoutMs: LIST_FILES_TIMEOUT_MS },
+      { timeoutMs: LIST_FILES_TIMEOUT_MS, readOnly: true },
     );
     if (r.timedOut) throw new Error(`the search timed out after ${LIST_FILES_TIMEOUT_MS / 1000} s. Narrow the path or the pattern.`);
     // exit 1 with output: some directories could not be read, the rest is good

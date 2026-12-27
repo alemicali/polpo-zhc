@@ -154,13 +154,14 @@ export class RemoteVmSession implements SandboxSession {
     this.shell = {
       execute: async (command, opts = {}) => {
         const r = await this.driver.exec(command, { cwd: opts.cwd ?? this.vm.root, env: opts.env, timeoutMs: opts.timeout ?? this.vm.defaultTimeoutMs });
-        if (this.vm.opts.syncEachExec) await this.syncBackSafely();
+        if (this.vm.opts.syncEachExec && !opts.readOnly) await this.syncBackSafely();
         return { exitCode: r.timedOut ? 124 : r.exitCode, stdout: r.stdout, stderr: r.stderr };
       },
       isRemote: async () => true,
     };
     // open Polpo's shell-backed FileSystem, with the provider's native transfer for file contents
-    const shellFs = new ShellBackedFileSystem(this.shell);
+    // (what is left to the shell — stat, listings, mkdir, rm — makes no file to copy back)
+    const shellFs = new ShellBackedFileSystem({ execute: (command, opts) => this.shell.execute(command, { ...opts, readOnly: true }) });
     const native = {
       readFileBuffer: (path: string) => this.driver.readFile(path),
       readFile: async (path: string) => Buffer.from(await this.driver.readFile(path)).toString("utf8"),
@@ -608,7 +609,14 @@ export class RemoteVmSession implements SandboxSession {
     // the next sync starts from now: a fresh marker before listing
     const nextMarker = `/tmp/.polpo-context-${nanoid(8)}`;
     const find = `find ${targets.map(q).join(" ")} \\( ${prune} \\) -o -type f -newer ${q(this.marker)} -print0 2>/dev/null`;
-    const r = await driver.exec(`touch ${q(nextMarker)}; ${find} | tar -czf ${q(tarPath)} --null -T - 2>/dev/null; echo ok`, { timeoutMs: 300_000 });
+    // most commands change nothing there: that is known in this one round trip
+    const list = `${nextMarker}.files`;
+    const r = await driver.exec(
+      `touch ${q(nextMarker)}; ${find} > ${q(list)}; `
+        + `if [ -s ${q(list)} ]; then tar -czf ${q(tarPath)} --null -T ${q(list)} 2>/dev/null; echo ok; else rm -f ${q(this.marker)}; echo unchanged; fi; rm -f ${q(list)}`,
+      { timeoutMs: 300_000 },
+    );
+    if (r.stdout.includes("unchanged")) { this.marker = nextMarker; return; }
     if (!r.stdout.includes("ok")) throw new Error((r.stderr || r.stdout).trim().slice(0, 200));
     const tarball = await driver.readFile(tarPath);
     await driver.exec(`rm -f ${q(tarPath)} ${q(this.marker)}`, {}).catch(() => undefined);
@@ -734,7 +742,7 @@ export class RemoteWorkspace implements Workspace {
     if (this.disposed) throw new Error("This sandbox has been closed");
     const t0 = Date.now();
     const script = opts.stdin !== undefined ? `printf %s ${q(opts.stdin)} | (${command})` : command;
-    const r = await this.lease.shell.execute(script, { cwd: opts.cwd ?? this.root, env: opts.env, timeout: opts.timeoutMs });
+    const r = await this.lease.shell.execute(script, { cwd: opts.cwd ?? this.root, env: opts.env, timeout: opts.timeoutMs, ...(opts.readOnly ? { readOnly: true } : {}) });
     if (r.stdout) opts.onOutput?.(r.stdout);
     return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr, timedOut: r.exitCode === 124, durationMs: Date.now() - t0 };
   }
@@ -751,7 +759,7 @@ export class RemoteWorkspace implements Workspace {
   }
 
   async stat(path: string): Promise<WorkspaceFileStat | null> {
-    const r = await this.lease.shell.execute(`stat -c '%F|%s|%Y' -- ${q(path)} 2>/dev/null`);
+    const r = await this.lease.shell.execute(`stat -c '%F|%s|%Y' -- ${q(path)} 2>/dev/null`, { readOnly: true });
     if (r.exitCode !== 0 || !r.stdout.trim()) return null;
     const [kind, size, mtime] = r.stdout.trim().split("|");
     const type = kind === "directory" ? "dir" : kind?.includes("regular") ? "file" : kind === "symbolic link" ? "symlink" : "other";
@@ -760,7 +768,7 @@ export class RemoteWorkspace implements Workspace {
 
   async list(path: string, opts?: { recursive?: boolean; maxEntries?: number }): Promise<WorkspaceEntry[]> {
     const depth = opts?.recursive ? "" : "-maxdepth 1";
-    const r = await this.lease.shell.execute(`find ${q(path)} -mindepth 1 ${depth} -printf '%y|%s|%p\\n' 2>/dev/null | head -n ${opts?.maxEntries ?? 10000}`);
+    const r = await this.lease.shell.execute(`find ${q(path)} -mindepth 1 ${depth} -printf '%y|%s|%p\\n' 2>/dev/null | head -n ${opts?.maxEntries ?? 10000}`, { readOnly: true });
     return r.stdout.split("\n").filter(Boolean).map((line) => {
       const [y, size, ...rest] = line.split("|");
       const type = y === "d" ? "dir" : y === "f" ? "file" : y === "l" ? "symlink" : "other";

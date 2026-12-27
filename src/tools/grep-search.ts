@@ -43,7 +43,7 @@ const rgAvailable = new WeakMap<Shell, Promise<boolean>>();
 export function hasRipgrep(shell: Shell, cwd?: string): Promise<boolean> {
   let known = rgAvailable.get(shell);
   if (!known) {
-    known = execArgv(shell, ["rg", "--version"], { cwd, timeout: 10_000 })
+    known = execArgv(shell, ["rg", "--version"], { cwd, timeout: 10_000, readOnly: true })
       .then((r) => r.exitCode === 0 && /ripgrep/i.test(r.stdout))
       .catch(() => false);
     rgAvailable.set(shell, known);
@@ -116,7 +116,7 @@ export function parseGrepOutput(stdout: string): { lines: GrepLine[]; matches: n
 export async function grepSearch(shell: Shell, o: GrepOptions): Promise<GrepOutcome> {
   const engine: GrepEngine = o.engine ?? (await hasRipgrep(shell, o.cwd) ? "rg" : "grep");
   const timeout = o.timeout ?? 30_000;
-  const r = await execArgv(shell, engine === "rg" ? ripgrepArgs(o) : grepArgs(o), { cwd: o.cwd, timeout });
+  const r = await execArgv(shell, engine === "rg" ? ripgrepArgs(o) : grepArgs(o), { cwd: o.cwd, timeout, readOnly: true });
   if (r.timedOut) {
     return { ok: false, engine, kind: "timeout", error: `the search timed out after ${Math.round(timeout / 1000)} s. Narrow path or glob.` };
   }

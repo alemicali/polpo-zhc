@@ -33,6 +33,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-27-remote-long-results",
+    date: "2026-12-27",
+    kind: "fixed",
+    title: "Gli agenti non restano più fermi per minuti",
+    summary: "Su un computer remoto una ricerca con tanti risultati poteva bloccare la risposta fino a 5 minuti. Ora continua subito.",
+    body: [
+      "- **Prima**: i risultati lunghi venivano salvati sul computer dell'agente, e ogni volta Polpo ricontrollava uno per uno tutti quelli già salvati. Più l'agente lavorava, più l'attesa cresceva.",
+      "- **Ora**: il controllo è uno solo, al massimo una volta all'ora, e l'agente non lo aspetta.",
+      "- **In più**: ogni comando in chat su un computer remoto fa meno viaggi di andata e ritorno.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-27-remote-file-search",
     date: "2026-12-27",
     kind: "fixed",

@@ -122,6 +122,30 @@ describe("retention", () => {
     expect(names).toContain(saved.split("/").pop());
   });
 
+  it("on another machine: one listing, no stat per file, only expired files removed (seen: 5 minutes with 250 files)", async () => {
+    const now = Date.now();
+    const old = `grep-${now - TOOL_OUTPUT_RETENTION_MS - 60_000}-0123abcd.txt`;
+    const names = [old, "notes.txt", ...Array.from({ length: 250 }, (_, i) => `grep-${now - i * 1000}-89abcdef.txt`)];
+    const calls: string[] = [];
+    const record = (op: string) => async (path: string) => { calls.push(`${op} ${path}`); };
+    const fs = {
+      mkdir: record("mkdir"), writeFile: record("writeFile"), remove: record("remove"), stat: record("stat"),
+      readdir: async (path: string) => { calls.push(`readdir ${path}`); return names; },
+    } as any;
+    const dir = `/vm/tool-output-${now}`;
+    await saveToolOutput("data", "grep", dir, now, fs);
+    await saveToolOutput("data", "grep", dir, now + 1000, fs);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.filter((c) => c.startsWith("stat"))).toEqual([]);
+    expect(calls.filter((c) => c.startsWith("readdir"))).toHaveLength(1);
+    expect(calls.filter((c) => c.startsWith("remove"))).toEqual([`remove ${join(dir, old)}`]);
+  });
+
+  it("the result does not wait for the clean-up", async () => {
+    const fs = { mkdir: async () => {}, writeFile: async () => {}, readdir: () => new Promise(() => {}) } as any;
+    await expect(saveToolOutput("data", "grep", `/vm/slow-${Date.now()}`, Date.now(), fs)).resolves.toMatch(/grep-/);
+  });
+
   it("cleanup of a missing dir is a no-op", async () => {
     expect(await cleanupToolOutputDir(join(root, "missing"))).toBe(0);
   });

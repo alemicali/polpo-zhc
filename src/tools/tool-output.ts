@@ -46,7 +46,7 @@ export const TOOL_OUTPUT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const TOOL_OUTPUT_SUBDIR = "tool-output";
 
 /** `<tool>-<epoch ms>-<8 hex>.txt` — the only files retention may delete. */
-const OFFLOAD_FILE_RE = /^[a-z0-9_-]+-\d{10,}-[0-9a-f]{8}\.txt$/;
+const OFFLOAD_FILE_RE = /^[a-z0-9_-]+-(\d{10,})-[0-9a-f]{8}\.txt$/;
 
 function safeSegment(value: string, fallback: string): string {
   const s = value.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
@@ -142,17 +142,30 @@ export function offloadHint(path: string): string {
   return `Full output saved to ${path}. Read it with \`read\` using offset/limit, or search it with \`grep\`; do not read it all at once.`;
 }
 
-/** Retention through a FileSystem (remote sandbox). Best-effort. */
-async function cleanupToolOutputDirIn(fs: FileSystem, dir: string, now: number, retentionMs = TOOL_OUTPUT_RETENTION_MS): Promise<number> {
+/** How often a directory on another machine is checked for expired files. */
+const REMOTE_CLEANUP_EVERY_MS = 60 * 60_000;
+const remoteCleanups = new Map<string, number>();
+
+/**
+ * Retention through a FileSystem (remote sandbox), where every operation is a round trip: one
+ * listing, the age read from the file name (never a `stat` per file: with 250 files kept, a long
+ * grep result took 5 minutes to come back), and only expired files are touched. Best-effort.
+ */
+export async function cleanupToolOutputDirIn(fs: FileSystem, dir: string, now: number, retentionMs = TOOL_OUTPUT_RETENTION_MS): Promise<number> {
   let removed = 0;
   for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
-    if (!OFFLOAD_FILE_RE.test(name)) continue;
-    try {
-      const s = await fs.stat(join(dir, name));
-      if (s.isFile && s.modifiedAt && now - s.modifiedAt.getTime() > retentionMs) { await fs.remove(join(dir, name)); removed++; }
-    } catch { /* skip */ }
+    const savedAt = Number(OFFLOAD_FILE_RE.exec(name)?.[1]);
+    if (!savedAt || now - savedAt <= retentionMs) continue;
+    try { await fs.remove(join(dir, name)); removed++; } catch { /* skip */ }
   }
   return removed;
+}
+
+/** At most once an hour per directory, while the tool's result goes back to the agent. */
+function scheduleRemoteCleanup(fs: FileSystem, dir: string, now: number): void {
+  if (now - (remoteCleanups.get(dir) ?? 0) < REMOTE_CLEANUP_EVERY_MS) return;
+  remoteCleanups.set(dir, now);
+  void cleanupToolOutputDirIn(fs, dir, now).catch(() => 0);
 }
 
 /** Delete our own files older than the retention window. Best-effort. */
@@ -189,7 +202,7 @@ export async function saveToolOutput(output: string, tool: string, dir: string, 
     // when that FileSystem is a proxy to this machine's disk (a chat that is not remote), keep
     // the file private; in a VM these paths do not exist here and nothing happens
     await chmod(file, 0o600).catch(() => {});
-    await cleanupToolOutputDirIn(fs, dir, now).catch(() => 0);
+    scheduleRemoteCleanup(fs, dir, now);
     return file;
   }
   await mkdir(dir, { recursive: true, mode: 0o700 });
