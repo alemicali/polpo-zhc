@@ -6,7 +6,7 @@
  */
 
 import { join } from "node:path";
-import type { FileSystem } from "@polpo-ai/core/filesystem";
+import type { FileSystem, ListFilesOptions } from "@polpo-ai/core/filesystem";
 
 /** Directories walked only when the pattern names them: huge, and almost never what is looked for. */
 const SKIPPED_DIRS = new Set(["node_modules", ".git"]);
@@ -44,9 +44,37 @@ export function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${re}$`);
 }
 
+/** What a pattern lets a single listing leave out: directories, other names, deeper levels. */
+export function listOptionsFor(pattern: string): ListFilesOptions {
+  const p = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
+  const skipDirs = [...SKIPPED_DIRS].filter((dir) => !pattern.includes(dir));
+  // alternatives may hold a "/" ("{a,b/c}.md"): nothing is left out on names or depth
+  if (/[{}]/.test(p)) return { skipDirs };
+  const parts = p.split("/");
+  const name = parts[parts.length - 1]!;
+  return {
+    skipDirs,
+    // classes and "**" inside a name keep to the regular expression: find reads them its own way
+    ...(name && !name.includes("[") && !name.includes("**") && name !== "*" ? { name } : {}),
+    ...(parts.length > 1 && !p.includes("**") ? { maxDepth: parts.length } : {}),
+  };
+}
+
+/** The order of a walk that reads each directory sorted by name. */
+function byPath(a: string, b: string): number {
+  const x = a.split("/");
+  const y = b.split("/");
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i]!.localeCompare(y[i]!);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
 /**
  * Files under `root` whose path relative to it (with "/") matches `pattern`, sorted, at most
- * `limit`. `canEnter(dir)` decides which directories are walked (the sandbox).
+ * `limit`. `canEnter(dir)` decides which directories are walked (the sandbox). On another machine
+ * the files are listed there with one command; here, directory by directory.
  */
 export async function globFiles(
   fs: FileSystem,
@@ -57,6 +85,23 @@ export async function globFiles(
   const limit = opts.limit ?? 200;
   const re = globToRegExp(pattern);
   const named = (dir: string) => pattern.includes(dir);
+  const listed = await fs.listFiles?.(root, listOptionsFor(pattern));
+  if (listed) {
+    const entered = new Map<string, boolean>([["", true]]);
+    const mayEnter = (dir: string): boolean => {
+      let ok = entered.get(dir);
+      if (ok === undefined) {
+        const up = dir.lastIndexOf("/");
+        ok = mayEnter(up === -1 ? "" : dir.slice(0, up)) && (!opts.canEnter || opts.canEnter(join(root, dir)));
+        entered.set(dir, ok);
+      }
+      return ok;
+    };
+    return listed
+      .filter((path) => re.test(path) && mayEnter(path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""))
+      .sort(byPath)
+      .slice(0, limit);
+  }
   const found: string[] = [];
   const walk = async (dir: string, rel: string): Promise<void> => {
     let entries: Array<{ name: string; isDirectory: boolean }>;

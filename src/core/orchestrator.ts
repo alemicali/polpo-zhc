@@ -569,7 +569,7 @@ export class Orchestrator extends TypedEmitter {
     const call = <K extends keyof FileSystem>(name: K) => async (...args: any[]) => ((await pick())[name] as any)(...args);
     return {
       readFile: call("readFile"), writeFile: call("writeFile"), exists: call("exists"), readdir: call("readdir"),
-      readdirWithTypes: call("readdirWithTypes"), mkdir: call("mkdir"), remove: call("remove"), stat: call("stat"),
+      readdirWithTypes: call("readdirWithTypes"), listFiles: async (root, opts) => (await pick()).listFiles?.(root, opts), mkdir: call("mkdir"), remove: call("remove"), stat: call("stat"),
       rename: call("rename"), readFileBuffer: call("readFileBuffer"), writeFileBuffer: call("writeFileBuffer"),
     } as FileSystem;
   }
