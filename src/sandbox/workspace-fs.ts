@@ -2,10 +2,12 @@
  * The FileSystem the file tools (read, write, edit, ls) use, backed by a Workspace — for remote
  * sandboxes, where the agent's files live in the VM rather than on this server's disk.
  */
-import type { FileEntry, FileStat, FileSystem } from "@polpo-ai/core/filesystem";
+import type { FileEntry, FileStat, FileSystem, ListFilesOptions } from "@polpo-ai/core/filesystem";
 import type { Workspace } from "@polpo-ai/core/sandbox";
 
 const decoder = new TextDecoder();
+const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const LIST_FILES_TIMEOUT_MS = 30_000;
 
 export class WorkspaceFileSystem implements FileSystem {
   constructor(private readonly workspace: Workspace) {}
@@ -49,6 +51,20 @@ export class WorkspaceFileSystem implements FileSystem {
     }));
   }
 
+  /** One `find` on the machine: reading directory by directory costs a round trip each. */
+  async listFiles(root: string, opts: ListFilesOptions = {}): Promise<string[] | undefined> {
+    const skip = (opts.skipDirs ?? []).map((d) => `-name ${q(d)}`).join(" -o ");
+    const r = await this.workspace.exec(
+      `find ${q(root.endsWith("/") ? root : `${root}/`)} -mindepth 1${opts.maxDepth ? ` -maxdepth ${Math.floor(opts.maxDepth)}` : ""}`
+        + `${skip ? ` -type d \\( ${skip} \\) -prune -o` : ""} ! -type d${opts.name ? ` -name ${q(opts.name)}` : ""} -printf '%P\\0'`,
+      { timeoutMs: LIST_FILES_TIMEOUT_MS },
+    );
+    if (r.timedOut) throw new Error(`the search timed out after ${LIST_FILES_TIMEOUT_MS / 1000} s. Narrow the path or the pattern.`);
+    // exit 1 with output: some directories could not be read, the rest is good
+    if (r.exitCode !== 0 && !r.stdout) return undefined;
+    return r.stdout.split("\0").filter(Boolean);
+  }
+
   async mkdir(path: string): Promise<void> {
     await this.workspace.mkdir(path);
   }
@@ -64,7 +80,6 @@ export class WorkspaceFileSystem implements FileSystem {
   }
 
   async rename(oldPath: string, newPath: string): Promise<void> {
-    const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
     const r = await this.workspace.exec(`mkdir -p "$(dirname ${q(newPath)})" && mv -- ${q(oldPath)} ${q(newPath)}`);
     if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `mv failed (${r.exitCode})`);
   }

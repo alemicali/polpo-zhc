@@ -24,6 +24,13 @@ export interface FileSystem {
   /** List entries in a directory with type metadata. */
   readdirWithTypes?(path: string): Promise<FileEntry[]>;
 
+  /**
+   * Every file under a directory in one operation (relative paths, "/"-separated, any order), for
+   * file systems where each directory read is a round trip to another machine. Absent, or
+   * undefined when it cannot tell: walk the directories instead.
+   */
+  listFiles?(root: string, opts?: ListFilesOptions): Promise<string[] | undefined>;
+
   /** Create a directory (recursive). */
   mkdir(path: string): Promise<void>;
 
@@ -44,6 +51,15 @@ export interface FileSystem {
 
   /** Write raw bytes to a file (for uploads, binary content). */
   writeFileBuffer?(path: string, data: Uint8Array): Promise<void>;
+}
+
+export interface ListFilesOptions {
+  /** Directory names not entered, at any depth. */
+  skipDirs?: string[];
+  /** Only files whose name matches (`*`, `?` and `[abc]`). */
+  name?: string;
+  /** Deepest level looked at (1: the directory's own files). */
+  maxDepth?: number;
 }
 
 export interface FileEntry {

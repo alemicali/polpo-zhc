@@ -33,6 +33,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-27-remote-file-search",
+    date: "2026-12-27",
+    kind: "fixed",
+    title: "Gli agenti trovano subito i file sul loro computer",
+    summary: "Cercare un file per nome su un computer remoto apriva le cartelle una alla volta. Ora basta una sola richiesta.",
+    body: [
+      "- **Prima**: ogni cartella era un viaggio di andata e ritorno tra Polpo e il computer dell'agente. Con una quarantina di cartelle servivano circa 14 secondi per ogni ricerca.",
+      "- **Ora**: la ricerca si fa direttamente sul computer dell'agente, con gli stessi risultati.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-25-long-tasks",
     date: "2026-12-25",
     kind: "fixed",
