@@ -90,6 +90,7 @@ describe("remote workspace", () => {
     mkdirSync(join(staging, out.slice(1)), { recursive: true });
     writeFileSync(join(staging, out.slice(1), "report.md"), "report");
     driver.backTarball = new Uint8Array(execFileSync("tar", ["-czf", "-", "-C", staging, `${out.slice(1)}/report.md`]));
+    await ws.exec(`sleep 0.02; echo x > ${out}/report.md`);
     await ws.syncNow();
     expect(readFileSync(join(out, "report.md"), "utf8")).toBe("report");
 
@@ -98,11 +99,49 @@ describe("remote workspace", () => {
     mkdirSync(join(evil, "etc"), { recursive: true });
     writeFileSync(join(evil, "etc", "evil"), "x");
     driver.backTarball = new Uint8Array(execFileSync("tar", ["-czf", "-", "-C", evil, "etc/evil"]));
+    await ws.exec(`sleep 0.02; echo y > ${out}/report.md`);
     await ws.dispose();
     expect(warnings.join(" ")).toMatch(/outside the writable paths/);
     expect(existsSync("/etc/evil")).toBe(false);
     expect(existsSync(join(root, "project.txt"))).toBe(true);
     expect(driver.destroyed).toBe(true);
+  });
+
+  test("after a command that changed nothing the copy back is one round trip; searches and listings have none", async () => {
+    const root = tmp("polpo-remote-root-");
+    const out = tmp("polpo-remote-out-");
+    const driver = new DirDriver(tmp("polpo-remote-vm-"));
+    const ws = new RemoteWorkspace("e2b", { root, writable: [out], sandbox, adapter: singleAdapter(driver), syncEachExec: true });
+    await ws.exec("true");
+    const execs: string[] = [];
+    let downloads = 0;
+    const exec = driver.exec.bind(driver);
+    const readFile = driver.readFile.bind(driver);
+    driver.exec = async (command, opts) => { execs.push(command); return exec(command, opts); };
+    driver.readFile = async (path) => { downloads++; return readFile(path); };
+
+    await ws.exec("true");
+    expect(execs).toHaveLength(2);
+    expect(downloads).toBe(0);
+
+    execs.length = 0;
+    await ws.exec("true", { readOnly: true });
+    await ws.stat(out);
+    await ws.list(out);
+    expect(execs).toHaveLength(3);
+
+    driver.backTarball = (() => {
+      const staging = tmp("polpo-remote-staging-");
+      mkdirSync(join(staging, out.slice(1)), { recursive: true });
+      writeFileSync(join(staging, out.slice(1), "report.md"), "report");
+      return new Uint8Array(execFileSync("tar", ["-czf", "-", "-C", staging, `${out.slice(1)}/report.md`]));
+    })();
+    await ws.exec(`sleep 0.02; echo x > ${out}/report.md`);
+    expect(readFileSync(join(out, "report.md"), "utf8")).toBe("report");
+    expect(downloads).toBe(1);
+    await ws.exec("true");
+    expect(downloads).toBe(1);
+    await ws.dispose();
   });
 
   test("an open workspace gets the skills published meanwhile, changed files only when something changed", async () => {

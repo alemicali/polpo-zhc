@@ -23,6 +23,8 @@ export interface ExecOptions {
   timeoutMs?: number;
   stdin?: string;
   signal?: AbortSignal;
+  /** The command changes no file: nothing is copied back after it (see ShellOptions.readOnly). */
+  readOnly?: boolean;
   /** Streamed output (stdout and stderr interleaved). */
   onOutput?: (chunk: string) => void;
 }

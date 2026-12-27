@@ -26,7 +26,7 @@ export interface ArgvResult extends ShellResult {
   missing?: boolean;
 }
 
-export async function execArgv(shell: Shell, argv: string[], opts: { cwd?: string; timeout?: number; maxBuffer?: number } = {}): Promise<ArgvResult> {
+export async function execArgv(shell: Shell, argv: string[], opts: { cwd?: string; timeout?: number; maxBuffer?: number; readOnly?: boolean } = {}): Promise<ArgvResult> {
   if (shell instanceof NodeShell) {
     const r = await execa(argv[0]!, argv.slice(1), {
       cwd: opts.cwd,
@@ -46,6 +46,6 @@ export async function execArgv(shell: Shell, argv: string[], opts: { cwd?: strin
       ...(missing ? { missing: true } : {}),
     };
   }
-  const r = await shell.execute(argvToCommand(argv), { cwd: opts.cwd, timeout: opts.timeout });
+  const r = await shell.execute(argvToCommand(argv), { cwd: opts.cwd, timeout: opts.timeout, ...(opts.readOnly ? { readOnly: true } : {}) });
   return r.exitCode === 127 && /not found|No such file/i.test(r.stderr) ? { ...r, missing: true } : r;
 }

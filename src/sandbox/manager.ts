@@ -170,7 +170,7 @@ export class WorkspaceShell implements Shell {
       }
     }
     const env = base ? { ...base, ...(options.env ?? {}) } : options.env;
-    const result = await this.workspace.exec(command, { cwd: options.cwd, env, timeoutMs: options.timeout, signal: options.signal });
+    const result = await this.workspace.exec(command, { cwd: options.cwd, env, timeoutMs: options.timeout, signal: options.signal, ...(options.readOnly ? { readOnly: true } : {}) });
     return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, ...(result.timedOut ? { timedOut: true } : {}) };
   }
 }
