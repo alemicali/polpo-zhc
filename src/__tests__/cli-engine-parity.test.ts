@@ -115,6 +115,8 @@ describe("Polpo's tools as the run's MCP server", () => {
     expect(cfg.config["mcp_servers.polpo.url"]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
     expect(cfg.config["mcp_servers.polpo.bearer_token_env_var"]).toBe("POLPO_MCP_TOKEN");
     expect(cfg.config.model_reasoning_effort).toBe("xhigh");
+    // Polpo's tools only: not the ChatGPT account's own apps
+    expect(cfg.config).toMatchObject({ "features.apps": false, "features.plugins": false });
     expect(cfg.token).toBe(true);
     // the token is not on the command line
     expect(JSON.stringify(s.calls().find((c) => c.argv)?.argv)).not.toMatch(/Bearer|POLPO_MCP_TOKEN=/);
@@ -196,7 +198,7 @@ describe("Polpo's tools as the run's MCP server", () => {
     expect(polpoToolName("polpo.email_send")).toBe("email_send");
     expect(polpoToolName("Write")).toBeUndefined();
     expect(claudeArgs({ effort: "high", maxBudgetUsd: 5 })).toEqual(expect.arrayContaining(["--effort", "high", "--max-budget-usd", "5"]));
-    expect(codexArgs([], { config: ["-c", "a=1"] })).toEqual(["-c", "a=1", "app-server"]);
+    expect(codexArgs([], { config: ["-c", "a=1"] })).toEqual(["-c", "features.apps=false", "-c", "features.plugins=false", "-c", "a=1", "app-server"]);
   });
 });
 

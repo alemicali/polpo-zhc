@@ -16,6 +16,7 @@
  * declined.
  */
 import type { CliPermissionMode, HarnessEffort } from "@polpo-ai/core";
+import { codexAccountAppsOffArgs } from "../harness/codex-account-apps.js";
 import type { CliProcess } from "./process.js";
 import { ZERO_USAGE, type CliEvent, type CliSession, type CliTurnEnd, type CliUsage } from "./types.js";
 
@@ -30,10 +31,11 @@ export const CODEX_EFFORTS: Record<HarnessEffort, string> = { low: "low", medium
 
 /**
  * `codex [-c overrides] app-server [extra]`: `config` are root config overrides (Polpo's MCP
- * server, the effort), which the app server takes like every subcommand.
+ * server, the effort), which the app server takes like every subcommand. The ChatGPT account's own
+ * apps are off.
  */
 export function codexArgs(extra: string[] = [], o: { config?: string[]; effort?: HarnessEffort } = {}): string[] {
-  const config = [...(o.config ?? [])];
+  const config = [...codexAccountAppsOffArgs(), ...(o.config ?? [])];
   if (o.effort) config.push("-c", `model_reasoning_effort=${JSON.stringify(CODEX_EFFORTS[o.effort])}`);
   return [...config, "app-server", ...extra];
 }

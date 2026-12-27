@@ -33,6 +33,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-27-codex-account-apps",
+    date: "2026-12-27",
+    kind: "fixed",
+    title: "Gli agenti su Codex usano solo gli strumenti di Polpo",
+    summary: "Con l'accesso ChatGPT vedevano anche le app collegate all'account, come Gmail e Drive. Ora non più.",
+    body: [
+      "- **Prima**: un agente su Codex con l'accesso ChatGPT aveva anche tutte le app collegate a quell'account, fuori dai permessi e dalle approvazioni di Polpo. Poteva anche scambiarle per gli strumenti di Polpo.",
+      "- **Ora**: ha solo gli strumenti e i connettori che gli hai dato in Polpo.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-25-long-tasks",
     date: "2026-12-25",
     kind: "fixed",
