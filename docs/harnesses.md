@@ -719,6 +719,7 @@ person's own plan** (Claude Pro/Max, ChatGPT Plus/Pro). This is the CLI engine:
 | Polpo's tools (connectors with their accounts, register_outcome, artifacts, memory, data, messages, vault-granted tools, the task's tool scope, allowedTools) | host tools over the bridge | the same host tools (toHarnessHostTools over buildAgentToolset) as the run's MCP server: `--mcp-config` (Claude), `-c mcp_servers.polpo.*` (Codex) |
 | Many tools: first request or tool search | `ENABLE_TOOL_SEARCH` false up to 40 tools, auto above | the same |
 | Repository / account MCP servers | not loaded (`strictMcpConfig`) | not loaded (`--strict-mcp-config`) |
+| Codex: the ChatGPT account's apps and plugins | off (`features.apps`, `features.plugins`) | off (the same, with `-c`) |
 | Approvals | tasks: side-effect tools run; the runtime's own requests are denied | tasks: the same; chats: email/WhatsApp sends become the chat's preview (the person sends them) |
 | Where | Daytona v2 computer (this server with `allowHost`) | this server, or a Daytona v2 / E2B computer |
 | Remote transport | the bridge process (provider process API) | the provider's process API with **stdin** (Daytona v2 `stdin: "open"`, E2B `stdin: true`) |

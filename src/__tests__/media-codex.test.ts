@@ -54,6 +54,7 @@ describe("runCodexImage", () => {
     expect(r.warnings[0]).toMatch(/ChatGPT subscription/);
     const { args, input } = JSON.parse(readFileSync(join(home, "last-args.json"), "utf8"));
     expect(args.slice(0, 8)).toEqual(["exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-s", "read-only"]);
+    expect(args).toEqual(expect.arrayContaining(["features.apps=false", "features.plugins=false"]));
     expect(args).toContain("-i");
     expect(args[args.length - 1]).toBe("-");
     expect(input).toContain("edit the attached image");

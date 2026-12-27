@@ -234,6 +234,11 @@ describe("SDK wrapper", () => {
     expect(sdk.codex[0]).toMatchObject({ auth: { OPENAI_API_KEY: "sk" }, reasoningEffort: "low" });
   });
 
+  it("Codex: the ChatGPT account's own apps and plugins are off (they are not the agent's tools)", () => {
+    createSdkHarnessRuntime(spec({ harness: "codex", auth: { auth: {}, env: {}, secrets: [] } }) as any);
+    expect(sdk.codex[0].codexConfig).toEqual({ features: { apps: false, plugins: false } });
+  });
+
   it("maps stream parts, usage and the runtime's cumulative cost per turn; denies approvals by default", async () => {
     const runtime = createSdkHarnessRuntime(spec() as any);
     const session = await runtime.createSession({ sandbox: { id: "x", defaultWorkingDirectory: "/w", ports: [4000] } as any });

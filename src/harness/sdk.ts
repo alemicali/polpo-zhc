@@ -155,6 +155,7 @@ function errorText(err: unknown): string {
 // shared with the CLI engine (no AI SDK there)
 export { HOST_TOOLS_EAGER_LIMIT, claudeCodeToolSearch } from "./tool-search.js";
 import { claudeCodeToolSearch } from "./tool-search.js";
+import { CODEX_ACCOUNT_APPS_OFF } from "./codex-account-apps.js";
 
 export function buildHarness(spec: HarnessRuntimeSpec): any {
   const debug = spec.onDebug ? (e: any) => { try { spec.onDebug!({ ...e, type: String(e?.type ?? "debug") }); } catch { /* never breaks the bridge */ } } : undefined;
@@ -193,6 +194,8 @@ export function buildHarness(spec: HarnessRuntimeSpec): any {
   return createCodex({
     auth: { ...spec.auth.auth },
     ...(spec.effort ? { reasoningEffort: spec.effort } : {}),
+    // the ChatGPT account's own apps are not the agent's tools
+    codexConfig: { features: { ...CODEX_ACCOUNT_APPS_OFF } },
     startupTimeoutMs: 180_000,
   });
 }

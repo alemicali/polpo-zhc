@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { codexAccountAppsOffArgs } from "../harness/codex-account-apps.js";
 import { IMAGE_EXTENSIONS, MediaError, sniffImageMime } from "@polpo-ai/core";
 
 /** The pseudo-gateway of settings.imageModel that selects this backend. */
@@ -86,7 +87,7 @@ export async function runCodexImage(req: CodexImageRequest, opts: CodexImageOpti
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(join(root, "polpo-codex-image-"));
   try {
-    const args = ["exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-s", "read-only", "-C", dir];
+    const args = ["exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "-s", "read-only", "-C", dir, ...codexAccountAppsOffArgs()];
     for (const [i, url] of req.images.entries()) {
       const m = /^data:([^;,]+);base64,(.*)$/s.exec(url);
       if (!m) throw new MediaError("The Codex image backend takes input images as data (an https URL is read first)", 400);
