@@ -8,13 +8,14 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AGENT_CHAIN_HEADER, completionRoutes, internalCallHeaders, type CompletionRouteDeps } from "@polpo-ai/server";
+import { completionRoutes, type CompletionRouteDeps } from "@polpo-ai/server";
 import { harnessChatCostEntries } from "@polpo-ai/core";
 import { FileSessionStore } from "../stores/file-session-store.js";
 import { HarnessSessionStore } from "../harness/session-store.js";
 import { liveHarnessSessions } from "../harness/live-sessions.js";
 import { ANSWER_NOTE, answersInFlight, harnessAnswerRunner, type HarnessAnswerDeps } from "../harness/answer-turn.js";
 import { AgentTalk } from "../server/agent-talk.js";
+import { streamAgentTurn } from "../server/agent-talk-turn.js";
 
 const dirs: string[] = [];
 const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
@@ -107,16 +108,7 @@ function routeDeps(h: ReturnType<typeof harness>, extra: Partial<HarnessAnswerDe
 function talk(h: ReturnType<typeof harness>, extra: Partial<HarnessAnswerDeps> = {}) {
   const route = completionRoutes(() => routeDeps(h, extra));
   return new AgentTalk(polpoDir, {
-    turn: async ({ agent, sessionId, messages, chain, signal }) => {
-      const res = await route.request("/", {
-        method: "POST", ...(signal ? { signal } : {}),
-        headers: { "content-type": "application/json", "x-session-id": sessionId, [AGENT_CHAIN_HEADER]: chain.join(","), ...internalCallHeaders() },
-        body: JSON.stringify({ stream: false, agent, messages }),
-      });
-      const payload = await res.json() as any;
-      if (!res.ok) throw new Error(payload?.error?.message ?? `turn failed (${res.status})`);
-      return { text: payload.choices[0].message.content, sessionId: res.headers.get("x-session-id") ?? sessionId };
-    },
+    turn: (turn) => streamAgentTurn(turn, { request: (request) => route.request(request) }),
     history: async (sessionId) => (await sessions.getMessages(sessionId))
       .filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
       .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),

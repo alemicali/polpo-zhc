@@ -24,8 +24,8 @@ export interface AgentTalkState {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  /** Per pair session: bumped when an exchange in it is answered or fails (refresh the transcript). */
-  settled: Record<string, number>;
+  /** Per pair session: bumped when a message is added to it (asked, answered, failed): read it again. */
+  versions: Record<string, number>;
 }
 
 export function useAgentTalk(): AgentTalkState {
@@ -33,13 +33,16 @@ export function useAgentTalk(): AgentTalkState {
   const [recent, setRecent] = useState<AgentExchange[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [settled, setSettled] = useState<Record<string, number>>({});
+  const [versions, setVersions] = useState<Record<string, number>>({});
 
   const refresh = useCallback(async () => {
     try {
       const data = await agentTalkApi.overview();
       // Live copies received meanwhile are at least as new as the fetched ones.
-      setRecent((current) => mergeExchanges(data.recent, current));
+      setRecent((current) => mergeExchanges(current, data.recent.filter((x) => {
+        const known = current.find((k) => k.id === x.id);
+        return !known || known.status === "working";
+      })));
       setPairs((current) => {
         const known = new Set(data.conversations.map((p) => p.sessionId));
         return [...data.conversations, ...current.filter((p) => !known.has(p.sessionId))];
@@ -67,15 +70,16 @@ export function useAgentTalk(): AgentTalkState {
     if (exchanges.length === 0) return;
     setRecent((current) => mergeExchanges(current, exchanges));
     setPairs((current) => exchanges.reduce(mergePairs, current));
-    const done = exchanges.filter((x) => x.dmSessionId && x.status !== "working");
-    if (done.length > 0) {
-      setSettled((current) => {
+    // the question is in the conversation once its turn runs, the answer once it is over
+    const changed = exchanges.filter((x) => x.dmSessionId && (x.status !== "working" || x.turnId));
+    if (changed.length > 0) {
+      setVersions((current) => {
         const next = { ...current };
-        for (const x of done) next[x.dmSessionId!] = (next[x.dmSessionId!] ?? 0) + 1;
+        for (const x of changed) next[x.dmSessionId!] = (next[x.dmSessionId!] ?? 0) + 1;
         return next;
       });
     }
   }, [events]);
 
-  return { pairs, recent, loading, error, refresh, settled };
+  return { pairs, recent, loading, error, refresh, versions };
 }

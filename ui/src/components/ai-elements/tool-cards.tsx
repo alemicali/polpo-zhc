@@ -31,6 +31,8 @@ import {
 import { Link, useInRouterContext } from "react-router-dom";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
+import { useAgentFace } from "@/lib/agent-faces";
+import { useAgentColor } from "@/lib/agent-colors";
 import { fileReadUrl } from "@/components/shared/file-preview-utils";
 import { apiUrl } from "@/lib/config";
 import { cn } from "@/lib/utils";
@@ -356,7 +358,7 @@ export function ToolPreview({ tool, ctx, onOpenImage, expanded = false }: {
     if (!answer) return null;
     return (
       <div className="mt-1 flex min-w-0 items-start gap-1.5 sm:max-w-2xl" data-testid="tool-preview" data-kind="agent">
-        <AgentAvatar name={who} size="xs" fallbackVariant="circle" shape="circle" />
+        <TalkAvatar name={who} />
         <Bubble className="line-clamp-3 whitespace-pre-line">{answer}</Bubble>
       </div>
     );
@@ -385,6 +387,14 @@ export function ToolPreview({ tool, ctx, onOpenImage, expanded = false }: {
   }
 
   return null;
+}
+
+/** The picture of the agent a call talks to, known by its technical name. */
+function TalkAvatar({ name }: { name?: string }) {
+  const face = useAgentFace();
+  const who = name ? face(name) : undefined;
+  const tone = useAgentColor(who?.name);
+  return <AgentAvatar name={who?.label} color={who ? tone.token : undefined} avatar={who?.avatar} size="xs" fallbackVariant="circle" shape="circle" />;
 }
 
 // ── Friendlier details ──
@@ -426,7 +436,7 @@ export function ToolKindDetails({ tool, renderDiff }: { tool: ToolCallInfo; rend
         )}
         {answer && (
           <div className="flex min-w-0 items-start gap-1.5">
-            <AgentAvatar name={who} size="xs" fallbackVariant="circle" shape="circle" />
+            <TalkAvatar name={who} />
             <Bubble className="max-h-72 overflow-auto"><MessageResponse>{answer}</MessageResponse></Bubble>
           </div>
         )}

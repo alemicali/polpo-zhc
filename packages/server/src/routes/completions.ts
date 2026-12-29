@@ -1300,6 +1300,10 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
         let carriedStored = 0;
         const undelivered: PendingSteer[] = [];
         let preview: { kind: string; payload: Record<string, unknown> } | undefined;
+        // an answer to another agent: when the asker gives up (its time limit) the turn stops
+        const callerSignal = chain.length > 0 ? c.req.raw.signal : undefined;
+        const onCallerGone = () => abortController.abort();
+        if (callerSignal?.aborted) onCallerGone(); else callerSignal?.addEventListener("abort", onCallerGone, { once: true });
         const placeholder = async (): Promise<string | null> => {
           if (!sessionStore || !sessionId) return null;
           await afterTimestamp(lastStoredTs);
@@ -1404,6 +1408,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
           carriedStored = carried.length;
           if (abortController.signal.aborted) {
             turnOutcome = "aborted";
+            // out of time, not stopped by a person: the asker is told why
+            if (callerSignal?.aborted) await emit(JSON.stringify({ error: { message: (err as Error)?.message ?? "The time to answer ran out", code: "caller_gone" } }));
           } else {
             turnOutcome = "error";
             undelivered.push(...streamRegistry.closeSteering(turnId));
@@ -1413,6 +1419,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
             streamRegistry.error(turnId, message);
           }
         } finally {
+          callerSignal?.removeEventListener("abort", onCallerGone);
           streamRegistry.complete(turnId);
           const discarded = streamRegistry.isDiscarded(turnId);
           try {
@@ -1687,6 +1694,7 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
         let overflowRetries = 0;
         let turnOutcome: TurnOutcome = "completed";
         let finishedNaturally = false;
+        let nudgedEmpty = false;
         /** Steers the turn could not deliver (it ended first): they become the next message. */
         const undelivered: PendingSteer[] = [];
         const steerReturnedChunk = () => sseChunk(completionId, {}, null, {
@@ -1862,6 +1870,13 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
               const steers = streamRegistry.takeSteers(turnId);
               if (steers.length > 0 && turn + 1 < maxTurns) {
                 await applySteers(steers);
+                continue;
+              }
+              // Another agent waits for the answer: a turn that ends without a word (often right
+              // after tools) is asked once for it, as in the non-streaming mode.
+              if (chain.length > 0 && steers.length === 0 && !finalText.trim() && !nudgedEmpty && turn + 1 < maxTurns) {
+                nudgedEmpty = true;
+                messages.push({ role: "user", content: EMPTY_REPLY_NUDGE, timestamp: Date.now() });
                 continue;
               }
               undelivered.push(...steers, ...streamRegistry.closeSteering(turnId));
@@ -2073,7 +2088,8 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
 
               const callImages: ToolResultImage[] = [];
               const result = invalidCalls.get(call.id) ?? await effectiveToolExecutor(call.name, call.arguments, {
-                signal: abortController.signal,
+                // an answer to another agent: its time limit stops the tools too
+                signal: chain.length > 0 ? AbortSignal.any([abortController.signal, c.req.raw.signal]) : abortController.signal,
                 turnId,
                 toolCallId: call.id,
                 sessionId: sessionId ?? undefined,
@@ -2158,7 +2174,28 @@ export function completionRoutes(getDeps: () => CompletionRouteDeps, apiKeys?: s
           if (abortController.signal.aborted) {
             turnOutcome = "aborted";
           } else {
-            if (!finishedNaturally) turnOutcome = "max_turns";
+            if (!finishedNaturally) {
+              turnOutcome = "max_turns";
+              // another agent waits: one last answer without tools rather than nothing
+              if (chain.length > 0) {
+                const prepared = await prepareContext([...messages, { role: "user", content: STEP_LIMIT_NUDGE, timestamp: Date.now() }]);
+                const noTools = prepared.messages.filter((message: any) => !(message.role === "system" && message.toolsAdded));
+                const closingResult = deps.streamLLM(m, { systemPrompt: fullSystemPrompt, messages: noTools, tools: [] },
+                  { ...streamOpts, ...(sessionId ? { sessionId } : {}), signal: abortController.signal });
+                const closing = typeof closingResult?.[Symbol.asyncIterator] === "function" ? closingResult : await closingResult;
+                let first = finalText.trim().length > 0;
+                for await (const event of closing) {
+                  if (abortController.signal.aborted) break;
+                  if (event.type !== "text_delta") continue;
+                  const delta = (first ? "\n\n" : "") + event.delta;
+                  first = false;
+                  finalText += delta;
+                  appendTextSegment(segmentsAccum, delta);
+                  await emit(sseChunk(completionId, { content: delta }));
+                }
+                if (!abortController.signal.aborted) await recordResponseUsage(await closing.result());
+              }
+            }
             undelivered.push(...streamRegistry.closeSteering(turnId));
             if (undelivered.length > 0) await emit(steerReturnedChunk());
             await emit(sseChunk(completionId, {}, "stop"));

@@ -159,7 +159,7 @@ export interface PolpoEventMap {
   /** A chat turn started a tool (progress for messaging channels); `detail`: a URL's host, a query or a file name. */
   "chat:tool": { sessionId: string; toolId: string; name: string; state: "calling"; detail?: string };
   /** The server started a chat turn on its own (queued prompt, undelivered steer, branch answer). */
-  "chat:turn-started": { sessionId: string; turnId: string; reason: "queue" | "steer" | "fork" | "send-now" | "approval"; userMessageId?: string };
+  "chat:turn-started": { sessionId: string; turnId: string; reason: "queue" | "steer" | "fork" | "send-now" | "approval" | "agent"; userMessageId?: string };
   /** A session's prompt queue changed (items or auto-send). */
   "chat:queue-updated": { sessionId: string };
   /** A conversation's thread state changed (goal, topics, intents, pending approvals, facts): docs/autonomy.md §8. */
@@ -169,9 +169,12 @@ export interface PolpoEventMap {
   "thread:updated": { kind: "session" | "task"; id: string; seq: number; types: string[]; source: string; agentName?: string };
   /** Two agents talking during a chat: an exchange started ("working"), was answered or failed. */
   "agent:message": {
-    id: string; from: string; to: string; kind: "question" | "handoff"; message: string;
+    id: string; from: string; to: string; kind: "question" | "handoff" | "escalation"; message: string;
     status: "working" | "answered" | "failed"; answer?: string; error?: string;
-    fromSessionId?: string; dmSessionId?: string; startedAt: string; answeredAt?: string;
+    fromSessionId?: string; fromTaskId?: string; dmSessionId?: string;
+    /** The answer being written: follow it with GET /v1/chat/completions/resume/<turnId>. */
+    turnId?: string;
+    startedAt: string; answeredAt?: string;
   };
 
   // Rooms (group conversations of people and agents)

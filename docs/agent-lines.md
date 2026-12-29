@@ -73,6 +73,11 @@ engine, never by Polpo's model speaking for it:
 - **The CLI engine**: a turn of the official program with the agent's account, as its chats (a
   personal account answers only its owner, so an exchange started by another agent is refused).
 
+Whatever the engine, the answer is a streamed turn. While it runs, the `agent:message` event (and
+`GET /agent-talk`, or `GET /agent-talk?working=1` for what is going on now) has its `turnId`:
+`GET /v1/chat/completions/resume/<turnId>` replays it and goes on live, tool calls included. A
+chat open on the pair's conversation follows it by itself.
+
 For a harness agent:
 
 - **Concurrency**: its `maxConcurrency` counts its task runs and its answers. A busy agent's answer

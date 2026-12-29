@@ -23,6 +23,8 @@ export interface AgentExchange {
   fromTaskId?: string;
   /** The pair's conversation (a session of the receiving agent). */
   dmSessionId?: string;
+  /** While it is being answered: the turn to follow live (useLiveTurn). */
+  turnId?: string;
   startedAt: string;
   answeredAt?: string;
 }
@@ -32,6 +34,8 @@ export interface AgentPair {
   from: string;
   to: string;
   sessionId: string;
+  /** Its last message, when known. */
+  lastAt?: string;
 }
 
 export interface AgentTalkOverview {
@@ -74,11 +78,17 @@ export const agentTalkApi = {
       recent: Array.isArray(data?.recent) ? data.recent : [],
     };
   },
-  transcript: async (sessionId: string): Promise<TranscriptMessage[]> => {
-    const data = await request<{ messages?: TranscriptMessage[] } | null>(
-      `/chat/sessions/${encodeURIComponent(sessionId)}/messages`,
+  /** The exchanges going on now. */
+  working: async (): Promise<AgentExchange[]> => {
+    const data = await request<Partial<AgentTalkOverview> | null>("/agent-talk?working=1");
+    return Array.isArray(data?.recent) ? data.recent.filter((x) => x.status === "working") : [];
+  },
+  /** The newest `limit` messages of a conversation, oldest first; `more`: there are older ones. */
+  transcript: async (sessionId: string, limit = 60): Promise<{ messages: TranscriptMessage[]; more: boolean }> => {
+    const data = await request<{ messages?: TranscriptMessage[]; hasMore?: boolean } | null>(
+      `/chat/sessions/${encodeURIComponent(sessionId)}/messages?limit=${limit}`,
     );
-    return Array.isArray(data?.messages) ? data.messages : [];
+    return { messages: Array.isArray(data?.messages) ? data.messages : [], more: data?.hasMore === true };
   },
 };
 
@@ -121,12 +131,112 @@ export function mergePairs(current: AgentPair[], exchange: AgentExchange): Agent
   return [{ from: exchange.from, to: exchange.to, sessionId: exchange.dmSessionId }, ...current];
 }
 
-/**
- * A message in a pair's conversation starts with a bracketed intro saying who wrote it
- * ("[health-coach asks you, …]\n<question>"): split it into the intro and the text.
- */
-export function splitIntro(content: string): { intro: string | null; text: string } {
-  const match = /^\[([^\]\n]+)\]\s*\n?/.exec(content);
-  if (!match) return { intro: null, text: content };
-  return { intro: match[1].trim(), text: content.slice(match[0].length) };
+/** The agents who talk to each other, whoever starts: one entry for both directions. */
+export interface AgentCouple {
+  key: string;
+  /** On the left of the conversation, and on the right. */
+  a: string;
+  b: string;
+  pairs: AgentPair[];
+  /** Newest first. */
+  exchanges: AgentExchange[];
+  lastAt?: string;
+}
+
+/** Group the pairs (one per direction) and their exchanges by the two agents, latest first. */
+export function groupCouples(pairs: AgentPair[], recent: AgentExchange[]): AgentCouple[] {
+  const couples = new Map<string, AgentCouple>();
+  const of = (from: string, to: string) => {
+    const [a, b] = [from, to].sort((x, y) => x.localeCompare(y)) as [string, string];
+    const key = `${a}\n${b}`;
+    let couple = couples.get(key);
+    if (!couple) couples.set(key, couple = { key, a, b, pairs: [], exchanges: [] });
+    return couple;
+  };
+  const later = (couple: AgentCouple, at: string | undefined) => {
+    if (time(at) > time(couple.lastAt)) couple.lastAt = at;
+  };
+  for (const pair of pairs) {
+    const couple = of(pair.from, pair.to);
+    couple.pairs.push(pair);
+    later(couple, pair.lastAt);
+  }
+  for (const x of recent) {
+    const couple = of(x.from, x.to);
+    couple.exchanges.push(x);
+    later(couple, x.answeredAt ?? x.startedAt);
+  }
+  return [...couples.values()].sort((x, y) => time(y.lastAt) - time(x.lastAt));
+}
+
+/** What an agent wrote to another at the start of an exchange, and why. */
+export interface AgentAsk {
+  from: string;
+  kind: AgentExchange["kind"];
+  text: string;
+}
+
+const ASK_INTROS: Array<[RegExp, AgentExchange["kind"]]> = [
+  [/^\[([^\]\n]+?) asks you, in the middle of their work[^\]\n]*\]\s*\n?/, "question"],
+  [/^\[([^\]\n]+?), who reports to you, escalates this to you[^\]\n]*\]\s*\n?/, "escalation"],
+  [/^\[([^\]\n]+?) hands this to you[^\]\n]*\]\s*\n?/, "handoff"],
+];
+
+/** A message of an agent to another agent (its first line says who wrote it), or null. */
+export function parseAgentAsk(content: string): AgentAsk | null {
+  if (!content.startsWith("[")) return null;
+  for (const [intro, kind] of ASK_INTROS) {
+    const match = intro.exec(content);
+    if (match) return { from: match[1]!, kind, text: content.slice(match[0].length) };
+  }
+  return null;
+}
+
+export interface AgentReply {
+  agent: string;
+  kind: AgentExchange["kind"];
+  text: string;
+}
+
+/** An answer another agent sent back into a chat (ask_agent / message_agent / escalate), or null. */
+const AGENT_REPLY = /^\[([^\]\n]+?) (answered your question|answered your escalation|replied to what you handed them)\]\n?/;
+
+export function parseAgentReply(content: string): AgentReply | null {
+  const match = AGENT_REPLY.exec(content);
+  if (!match) return null;
+  const kind = match[2]!.endsWith("escalation") ? "escalation" : match[2]!.startsWith("answered") ? "question" : "handoff";
+  return { agent: match[1]!, kind, text: content.slice(match[0].length) };
+}
+
+/** One message of two agents' conversation. */
+export interface TalkItem {
+  id: string;
+  /** Who writes, and to whom. */
+  from: string;
+  to: string;
+  ts: string;
+  text: string;
+  /** Set on what starts an exchange; an answer has none. */
+  kind?: AgentExchange["kind"];
+  exchange?: AgentExchange;
+}
+
+/** The two directions' messages in one conversation, oldest first. */
+export function talkItems(couple: AgentCouple, transcripts: Record<string, TranscriptMessage[]>): TalkItem[] {
+  const items: TalkItem[] = [];
+  for (const pair of couple.pairs) {
+    const exchanges = couple.exchanges.filter((x) => x.dmSessionId === pair.sessionId);
+    let current: AgentExchange | undefined;
+    for (const m of transcripts[pair.sessionId] ?? []) {
+      if (m.role === "user") {
+        const ask = parseAgentAsk(m.content);
+        // a message without the agent's opening line is a person's, written in this conversation
+        current = ask ? exchanges.find((x) => ask.text.startsWith(x.message.slice(0, 1500)) && Math.abs(Date.parse(x.startedAt) - Date.parse(m.ts)) < 15 * 60_000) : undefined;
+        items.push({ id: m.id, from: ask ? pair.from : "You", to: pair.to, ts: m.ts, text: ask?.text ?? m.content, kind: ask?.kind ?? "question", ...(current ? { exchange: current } : {}) });
+      } else if (m.role === "assistant" && m.content.trim() && current?.status !== "working") {
+        items.push({ id: m.id, from: pair.to, to: pair.from, ts: m.ts, text: m.content, ...(current ? { exchange: current } : {}) });
+      }
+    }
+  }
+  return items.sort((x, y) => Date.parse(x.ts) - Date.parse(y.ts));
 }
