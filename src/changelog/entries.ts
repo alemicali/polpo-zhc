@@ -43,6 +43,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       "",
       "- **Sempre la stessa**: la forma viene dal nome dell'agente, il colore è il suo. Nina è la stessa sul web e sull'iPhone.",
       "- **È viva**: respira, ondeggia, ogni tanto salta e sbatte gli occhi. Quando l'agente lavora rimbalza e ha un puntino.",
+      "- **Polpo è Otto**, il polpo dell'app, al posto dell'emoji: respira, sbatte gli occhi e li socchiude quando lavora.",
       "- **Le foto restano**, sempre in un cerchio, e ora si vedono anche negli elenchi dove prima c'era solo un'icona.",
       "- Se nel tuo sistema hai ridotto le animazioni, le creature stanno ferme.",
     ].join("\n"),

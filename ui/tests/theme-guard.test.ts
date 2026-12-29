@@ -52,6 +52,8 @@ const ALLOWLIST: Array<[string, string]> = [
   ["components/config/appearance-editor.tsx", "token definitions: the token editor (colour inputs take #rrggbb) and its preview"],
   // user content, not software
   ["components/artifacts/artifact-content-palette.ts", "user content: a document's own colours (picker defaults, slide themes, exported .docx/.xlsx/.pptx/print/video)"],
+  // the mascot's own artwork
+  ["components/shared/otto-avatar.tsx", "Otto's own colours: eyelids and mouth drawn over its picture"],
   // vendors' own marks
   ["generated/", "generated brand icon data"],
   ["components/connectors/connector-icon.tsx", "vendor brand marks"],

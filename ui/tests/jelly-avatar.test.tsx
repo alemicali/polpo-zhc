@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AgentAvatar } from "../src/components/shared/agent-avatar";
 import { setAgentFaces } from "../src/lib/agent-faces";
+import { OTTO_EYES, ottoBlink, ottoLid, ottoPose } from "../src/lib/otto";
 import { JELLY_SHAPES, JELLY_STILL, jellyFrame, jellyLook, jellyMotion } from "../src/lib/jelly";
 
 let root: Root;
@@ -69,7 +70,7 @@ test("no picture: the creature of the technical name, also when the shown name i
   // Polpo itself, though an agent is shown with that name
   await draw(<AgentAvatar name="Polpo" />);
   expect(jelly()).toBeNull();
-  expect(container.textContent).toBe("🐙");
+  expect(container.querySelector("[data-testid=otto-avatar]")).not.toBeNull();
   await draw(<AgentAvatar name="speaker" />);
   expect(jelly()).not.toBeNull();
 });
@@ -95,4 +96,23 @@ test("on screen it moves; with reduced motion it stays still", async () => {
   reduce.matches = true;
   await draw(<AgentAvatar name="nina" working />);
   expect(body()).toBe(still);
+});
+
+test("Otto: Polpo's own avatar, whatever its name; it breathes and blinks, and half closes its eyes at work", async () => {
+  setAgentFaces([{ name: "speaker", identity: { displayName: "Jarvis", avatar: "s.png" } }]);
+  await draw(<AgentAvatar orchestrator name="Jarvis" />);
+  expect(container.querySelector("[data-testid=otto-avatar] image")).not.toBeNull();
+  let closed = 0;
+  for (let t = 0; t < 42; t += 0.02) {
+    const p = ottoPose(t, false);
+    expect(Math.abs(p.scaleY - 1)).toBeLessThan(0.2);
+    expect(p.offsetY).toBeGreaterThan(-0.13);
+    if (ottoBlink(t) > 0.8) closed += 1;
+    expect(ottoPose(t, true).lid).toBeGreaterThanOrEqual(0.22);
+  }
+  // about one blink every four seconds, each a moment
+  expect(closed).toBeGreaterThan(5);
+  expect(closed).toBeLessThan(60);
+  expect(ottoLid(OTTO_EYES[0], 0).lid).toBe("");
+  expect(ottoLid(OTTO_EYES[0], 1).lid).toMatch(/^M176\.0 215\.0H235\.0V/);
 });

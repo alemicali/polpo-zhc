@@ -167,10 +167,6 @@ function RowAvatar(props: ComponentProps<typeof AgentAvatar>) {
   );
 }
 
-function OrchestratorMark({ className }: { className?: string }) {
-  return <span aria-hidden className={cn("flex shrink-0 items-center justify-center leading-none", className)}>🐙</span>;
-}
-
 // ── a chat row ──
 
 /** What a row can do in the person's own order and groups. */
@@ -317,7 +313,7 @@ function SessionRow({
                     className="size-4"
                   />
                 )
-                : <OrchestratorMark className="size-4 text-micro" />
+                : <RowAvatar orchestrator size="2xs" />
             )}
             {session.parentSessionId && (
               <GitBranch className="h-3 w-3 shrink-0 opacity-60" aria-label="Branch" />
@@ -974,7 +970,7 @@ export function ChatHistoryList({
                 />
               )
               : key === ORCHESTRATOR_KEY
-                ? <OrchestratorMark className="size-5 text-caption" />
+                ? <RowAvatar orchestrator size="xs" />
                 : <RowAvatar name={section.label} size="xs" />}
             <span className="min-w-0 flex-1 truncate font-medium">{section.label}</span>
             <span className={cn("text-micro tabular-nums transition-opacity group-hover/agent:opacity-0", styles.muted)}>
@@ -1062,7 +1058,7 @@ export function ChatHistoryList({
               <DropdownMenuContent align="end" className="max-h-80 w-56 overflow-y-auto">
                 <DropdownMenuLabel className="text-caption font-medium text-muted-foreground">New chat with</DropdownMenuLabel>
                 <DropdownMenuItem onSelect={() => onNew()} className="gap-2">
-                  <OrchestratorMark className="size-4 text-micro" />
+                  <RowAvatar orchestrator size="2xs" />
                   <span className="min-w-0 flex-1 truncate">{orchestratorName}</span>
                 </DropdownMenuItem>
                 {agentChoices.map((agent) => (

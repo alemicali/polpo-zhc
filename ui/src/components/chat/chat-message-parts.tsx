@@ -45,16 +45,13 @@ export function ChatUserBubble({
   );
 }
 
-/** Who answers: the agent's avatar (`name`: its technical name), or Polpo's octopus. */
+/** Who answers: the agent (`name`: its technical name), or Polpo. */
 export function ChatAssistantAvatar({ avatar, name, isAgent, working }: { avatar?: string; name: string; isAgent: boolean; working?: boolean }) {
-  if (isAgent || avatar) {
-    return (
-      <div className="flex h-7 w-7 shrink-0 items-center justify-center mt-0.5">
-        <AgentAvatar avatar={avatar} name={name} size="sm" working={working} />
-      </div>
-    );
-  }
-  return <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-pill bg-primary/10 mt-0.5 text-sm">🐙</div>;
+  return (
+    <div className="flex h-7 w-7 shrink-0 items-center justify-center mt-0.5">
+      <AgentAvatar avatar={avatar} name={name} orchestrator={!isAgent && !avatar} size="sm" working={working} />
+    </div>
+  );
 }
 
 type SegmentGroup =
