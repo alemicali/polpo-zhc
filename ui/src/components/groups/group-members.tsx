@@ -33,8 +33,6 @@ export function MemberAvatar({ member, size = "sm", className }: {
       avatar={member.avatar}
       name={member.name}
       size={size}
-      fallbackVariant="circle"
-      shape="circle"
       className={cn("shrink-0", className)}
     />
   );

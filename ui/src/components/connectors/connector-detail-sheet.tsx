@@ -141,7 +141,7 @@ export function AccessEditor({
       {shown.length > 0 && (
         <div className="mt-1 space-y-1 border-l pl-3">
           {shown.map((agent) => (
-            <Row key={agent.name} icon={<AgentAvatar avatar={agent.avatar} name={agent.name} size="sm" fallbackVariant="circle" shape="circle" />} label={agent.label} hint={agent.label !== agent.name ? agent.name : undefined}>
+            <Row key={agent.name} icon={<AgentAvatar avatar={agent.avatar} name={agent.name} size="sm" />} label={agent.label} hint={agent.label !== agent.name ? agent.name : undefined}>
               <Switch
                 label={`${agent.label} can use it`}
                 checked={agentHasAccess(access, agent.name)}

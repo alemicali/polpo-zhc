@@ -21,20 +21,13 @@ import { cn } from "@/lib/utils";
 const ASKS: Record<AgentExchange["kind"], string> = { question: "asks", handoff: "hands work to", escalation: "escalates to" };
 const ASKED: Record<AgentExchange["kind"], string> = { question: "asked", handoff: "handed work to", escalation: "escalated to" };
 
-/** An agent's picture, or the initials of the name people know, in its colour. */
-export function FaceAvatar({ agent, size = "sm", className }: { agent: string; size?: "sm" | "md"; className?: string }) {
-  const { name, label, avatar } = useAgentFace()(agent);
-  const tone = useAgentColor(name);
-  return <AgentAvatar name={label} color={tone.token} avatar={avatar} size={size} fallbackVariant="circle" shape="circle" className={className} />;
-}
-
 /** "Atlas asks WhatsApp" with Atlas's picture: the first name is who writes. */
-export function WhoLine({ from, verb, to, children }: { from: string; verb: string; to: string; children?: ReactNode }) {
+export function WhoLine({ from, verb, to, working, children }: { from: string; verb: string; to: string; working?: boolean; children?: ReactNode }) {
   const face = useAgentFace();
   const writer = face(from);
   return (
     <div className="flex min-w-0 items-center gap-1.5 text-small" data-testid="agent-who">
-      <FaceAvatar agent={from} />
+      <AgentAvatar name={from} size="sm" working={working} />
       <span className="min-w-0 truncate">
         <span className="font-semibold text-foreground">{writer.label}</span>
         <span className="text-muted-foreground"> {verb} </span>
@@ -131,7 +124,7 @@ export function WaitingExchange({ exchange, onEnd, onGrow }: {
       </div>
       <div className="space-y-1.5">
         <div className="flex items-center gap-1.5 text-small">
-          <FaceAvatar agent={exchange.to} />
+          <AgentAvatar name={exchange.to} size="sm" working />
           <span className="min-w-0 truncate">
             <span className="font-semibold text-foreground">{face(exchange.to).label}</span>
             <span className="text-muted-foreground">{exchange.kind === "handoff" ? " is working on it" : " is answering"}</span>
@@ -152,7 +145,7 @@ export function AgentReplyCard({ reply, asker, ts }: { reply: AgentReply; asker?
     <div className="group w-full px-4 py-3" data-testid="agent-reply">
       <div className="mx-auto max-w-3xl space-y-1.5">
         <div className="flex items-center gap-1.5 text-small">
-          <FaceAvatar agent={reply.agent} />
+          <AgentAvatar name={reply.agent} size="sm" />
           <span className="min-w-0 truncate">
             <span className="font-semibold text-foreground">{writer.label}</span>
             <span className="text-muted-foreground">

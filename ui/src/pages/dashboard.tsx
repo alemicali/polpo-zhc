@@ -755,7 +755,7 @@ const ActiveAgents = memo(function ActiveAgents({ processes, agents, tasks }: { 
               data-testid={`active-agent-${p.agentName}`}
             >
               <div className="flex items-center gap-3 mb-2">
-                <AgentAvatar avatar={agent?.identity?.avatar} name={p.agentName} color={agent?.identity?.color} size="md" />
+                <AgentAvatar avatar={agent?.identity?.avatar} name={p.agentName} color={agent?.identity?.color} size="md" working />
                 <div className="flex-1 min-w-0">
                   <p className="truncate text-sm font-medium">{agent?.identity?.displayName ?? p.agentName}</p>
                   <p className="truncate text-caption text-muted-foreground" title={task?.title}>
@@ -839,8 +839,6 @@ export const RecentTasks = memo(function RecentTasks({ tasks, agents = [] }: { t
                           name={task.assignTo}
                           color={agent?.identity?.color}
                           size="2xs"
-                          shape="circle"
-                          fallbackVariant="circle"
                           className="shrink-0"
                         />
                       )}

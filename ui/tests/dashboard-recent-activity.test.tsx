@@ -76,17 +76,16 @@ describe("Recent Activity", () => {
     const line = screen.getByTestId("recent-task-agent");
     expect(line.textContent).toContain("claudio");
     const avatar = line.firstElementChild as HTMLElement;
-    expect(avatar.className).toContain("size-4");
-    expect(avatar.className).not.toMatch(/(^|\s)size-(5|6|8|10|14)(\s|$)/);
+    expect(avatar.querySelector(".size-4")).toBeTruthy();
+    expect(avatar.querySelector(".size-5, .size-6, .size-8, .size-10, .size-14")).toBeNull();
     expect(avatar.className).toContain("rounded-avatar");
   });
 
-  test("without an avatar image, the initials stand in at the same small size", () => {
+  test("without an avatar image, its creature stands in at the same small size", () => {
     renderList([task({ id: "t2", assignTo: "marta" })], []);
     const line = screen.getByTestId("recent-task-agent");
     const avatar = line.firstElementChild as HTMLElement;
-    expect(avatar.textContent).toBe("MA");
-    expect(avatar.className).toContain("size-4");
+    expect(avatar.querySelector("[data-testid=jelly-avatar].size-4")).toBeTruthy();
   });
 
   test("a task without an assignee shows no avatar", () => {

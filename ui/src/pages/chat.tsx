@@ -2223,7 +2223,7 @@ function ChatToolbar({
               <>
                 <AgentAvatar
                   avatar={agentConfig.identity?.avatar}
-                  name={agentConfig.identity?.displayName ?? agentConfig.name}
+                  name={agentConfig.name}
                   size="xs"
                 />
                 <span className="truncate text-sm font-semibold leading-5 text-foreground">
@@ -2320,7 +2320,7 @@ function ChatToolbar({
             <>
               <AgentAvatar
                 avatar={agentConfig.identity?.avatar}
-                name={agentConfig.identity?.displayName ?? agentConfig.name}
+                name={agentConfig.name}
                 size="xs"
               />
               <span className="truncate text-sm font-semibold leading-5 text-foreground">
@@ -2418,13 +2418,11 @@ function ChatEmptyState() {
   return (
     <div className="flex h-full flex-col items-center justify-center-safe overflow-y-auto px-4 py-8">
       {/* Avatar */}
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 mb-4 text-3xl">
-        {agentConfig ? (
-          <AgentAvatar avatar={agentConfig.identity?.avatar} name={name} size="xl" />
-        ) : (
-          <>🐙</>
-        )}
-      </div>
+      {agentConfig ? (
+        <AgentAvatar avatar={agentConfig.identity?.avatar} name={agentConfig.name} size="xl" className="mb-4" />
+      ) : (
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 mb-4 text-3xl">🐙</div>
+      )}
       <h2 className="mb-2 flex flex-wrap items-center justify-center gap-2 text-2xl font-semibold">
         <span>Chat with</span>
         <DropdownMenu>
@@ -2458,7 +2456,7 @@ function ChatEmptyState() {
               >
                 <AgentAvatar
                   avatar={a.identity?.avatar}
-                  name={a.identity?.displayName ?? a.name}
+                  name={a.name}
                   size="xs"
                 />
                 <div className="flex-1 min-w-0">
@@ -2829,7 +2827,7 @@ function ChatMessages() {
                 <div className="mx-auto max-w-3xl">
                   <Message from="assistant">
                     <div className="flex gap-3">
-                      <ChatAssistantAvatar avatar={assistantAvatar} name={assistantName} isAgent={!!currentAgent} />
+                      <ChatAssistantAvatar avatar={assistantAvatar} name={currentAgent?.name ?? assistantName} isAgent={!!currentAgent} working={isStreaming} />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
                           <p className="text-xs font-semibold">{assistantName}</p>

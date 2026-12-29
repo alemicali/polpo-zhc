@@ -226,7 +226,7 @@ describe("per-tool cards", () => {
       result: "foreman answered:\nYes, go ahead with the local build.",
     })} />);
     const preview = q("[data-testid=tool-preview][data-kind=agent]")!;
-    expect(preview.textContent).toContain("FO");
+    expect(preview.querySelector("[data-testid=jelly-avatar]")).toBeTruthy();
     expect(preview.textContent).toContain("Yes, go ahead with the local build.");
     expect(preview.textContent).not.toContain("answered:");
     await click(q("[data-testid=tool-call-line]"));

@@ -222,7 +222,7 @@ export function ActionAsker({ request, compact }: { request: ApprovalRequest; co
   return (
     <div className="flex items-center gap-3">
       <span className="relative shrink-0">
-        <AgentAvatar avatar={face.avatar} name={face.name ?? "Agent"} color={face.color} size={compact ? "md" : "lg"} fallbackVariant="circle" shape="circle" />
+        <AgentAvatar avatar={face.avatar} name={face.name ?? "Agent"} color={face.color} size={compact ? "md" : "lg"} />
         {request.status === "pending" && (
           <span className="absolute -right-0.5 -top-0.5 flex size-3" aria-hidden>
             <span className="absolute inline-flex size-full animate-ping rounded-pill bg-warning/60" />

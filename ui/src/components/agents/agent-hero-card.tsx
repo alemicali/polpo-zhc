@@ -39,9 +39,7 @@ export function AgentHeroCard() {
       <CardContent className="pt-0 -mt-5 pb-4 space-y-3">
         {/* Avatar + name */}
         <div className="flex items-center gap-3">
-          <div className={cn("relative flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-card border-2 shadow-raised z-10", tc.border)}>
-            <AgentAvatar avatar={identity?.avatar} name={agent.name} color={(identity as { color?: unknown } | undefined)?.color} size="xl" />
-          </div>
+          <AgentAvatar avatar={identity?.avatar} name={agent.name} color={(identity as { color?: unknown } | undefined)?.color} size="xl" working={!!process} className="z-10" />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-2">
               <h1 className="font-heading text-h2 truncate">

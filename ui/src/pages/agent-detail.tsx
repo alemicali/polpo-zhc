@@ -115,9 +115,7 @@ function MobileIdentitySummary() {
   return (
     <div className="lg:hidden mb-4 space-y-3">
       <div className="flex items-start gap-3">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/10">
-          <AgentAvatar avatar={identity?.avatar} name={agent.name} size="lg" />
-        </div>
+        <AgentAvatar avatar={identity?.avatar} name={agent.name} size="lg" working={!!process} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h1 className="font-heading text-h2 truncate">{identity?.displayName ?? agent.name}</h1>

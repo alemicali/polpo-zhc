@@ -96,7 +96,7 @@ function Header({ request, ctx, compact }: { request: ApprovalRequest; ctx?: App
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {agent ? (
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <AgentAvatar avatar={agent.avatar} name={agent.name} color={agent.color} size={compact ? "xs" : "sm"} fallbackVariant="circle" shape="circle" />
+            <AgentAvatar avatar={agent.avatar} name={agent.name} color={agent.color} size={compact ? "xs" : "sm"} />
             <span className="truncate"><span className="font-medium text-foreground">{agent.displayName ?? agent.name}</span>{agent.title ? ` · ${agent.title}` : ""} asks</span>
           </span>
         ) : (

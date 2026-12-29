@@ -4,6 +4,7 @@
  * agents by <AgentColorsSync />, so any piece of the UI can name an agent without fetching.
  */
 import { useCallback, useSyncExternalStore } from "react";
+import { useOrchestratorName } from "@/lib/orchestrator-name";
 
 export interface AgentFace {
   /** The technical name (colour, links). */
@@ -11,6 +12,8 @@ export interface AgentFace {
   /** The name to show. */
   label: string;
   avatar?: string;
+  /** Not an agent: Polpo itself (whatever it is called here). */
+  orchestrator?: boolean;
 }
 
 type AgentLike = { name: string; identity?: { displayName?: string; avatar?: string } | null };
@@ -29,10 +32,12 @@ export function setAgentFaces(agents: AgentLike[]): void {
   for (const l of listeners) l();
 }
 
-function find(all: Map<string, AgentFace>, name: string): AgentFace {
+function find(all: Map<string, AgentFace>, name: string, orchestrator: string): AgentFace {
   const wanted = name.trim().toLowerCase();
   return all.get(name)
     ?? [...all.values()].find((f) => f.name.toLowerCase() === wanted)
+    // before the shown names: an agent may be shown with the orchestrator's name
+    ?? (wanted === "polpo" || wanted === orchestrator.toLowerCase() ? { name, label: name, orchestrator: true } : undefined)
     ?? [...all.values()].find((f) => f.label.toLowerCase() === wanted)
     ?? { name, label: name };
 }
@@ -42,8 +47,9 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-/** How to show an agent, by its name (technical or shown); unknown names (Polpo's) stay as they are. */
+/** How to show an agent, by its name (technical or shown); unknown names stay as they are. */
 export function useAgentFace(): (name: string) => AgentFace {
   const all = useSyncExternalStore(subscribe, () => faces, () => faces);
-  return useCallback((name: string) => find(all, name), [all]);
+  const orchestrator = useOrchestratorName();
+  return useCallback((name: string) => find(all, name, orchestrator), [all, orchestrator]);
 }

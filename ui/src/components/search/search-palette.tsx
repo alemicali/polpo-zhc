@@ -93,7 +93,7 @@ function EntryIcon({ entry }: { entry: PaletteEntry }) {
   if ((entry.kind === "agent" || (entry.kind === "chat" && agent))) {
     return (
       <AgentAvatar avatar={typeof meta?.avatar === "string" ? meta.avatar : undefined} name={agent ?? entry.result?.id ?? entry.title}
-        size="sm" fallbackVariant="circle" shape="circle" className="h-7 w-7 shrink-0" />
+        size="sm" className="h-7 w-7 shrink-0" />
     );
   }
   return (

@@ -88,12 +88,10 @@ function AgentCard({
   agent,
   process,
   showRemove,
-  teamColor,
 }: {
   agent: AgentConfig;
   process?: AgentProcess;
   showRemove: boolean;
-  teamColor?: ReturnType<typeof getTeamColor>;
 }) {
   const capabilityCount =
     (agent.allowedTools?.length ?? 0) + (agent.skills?.length ?? 0);
@@ -105,9 +103,7 @@ function AgentCard({
         process ? "border-primary/30 shadow-glow" : "border-border/40 hover:border-primary/20",
       )}>
         <div className="flex items-center gap-2 p-3 sm:gap-3 sm:p-4">
-          <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-lg", teamColor?.bg ?? "bg-primary/10")}>
-            <AgentAvatar avatar={agent.identity?.avatar} name={agent.name} size="lg" />
-          </div>
+          <AgentAvatar avatar={agent.identity?.avatar} name={agent.name} size="lg" working={!!process} />
           <div className="flex-1 min-w-0">
             <div className="flex min-w-0 items-center gap-2">
               <span className="text-sm font-medium truncate group-hover:text-primary transition-colors">
@@ -239,7 +235,6 @@ export function ListView() {
                             agent={agent}
                             process={processes.find(p => p.agentName === agent.name)}
                             showRemove={!agent.volatile}
-                            teamColor={tc}
                           />
                         </div>,
                         ...children.flatMap(child => renderAgent(child, depth + 1)),

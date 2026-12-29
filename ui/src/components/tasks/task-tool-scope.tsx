@@ -150,7 +150,7 @@ export function TaskToolScopeDialog({
           <DialogTitle className="flex flex-wrap items-center gap-2">
             Tools for this task
             <span className="inline-flex items-center gap-1.5 text-small font-normal text-muted-foreground" data-testid="task-tool-scope-agent">
-              <AgentAvatar avatar={agent.identity?.avatar ?? undefined} name={agent.name} size="xs" fallbackVariant="circle" shape="circle" />
+              <AgentAvatar avatar={agent.identity?.avatar ?? undefined} name={agent.name} size="xs" />
               {agent.name}
             </span>
           </DialogTitle>
