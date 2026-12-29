@@ -1,37 +1,29 @@
 /**
- * Agent conversations — how agents talked to each other, live.
+ * Agent conversations — how agents talk to each other, live.
  *
- * Left: the pairs (one conversation per direction) and a live feed of the recent exchanges
- * (ask_agent questions and message_agent handoffs). Right: the selected pair's full transcript,
- * refreshed when one of its exchanges is answered. On phones the two are shown one at a time.
+ * Left: who talks with whom, one row for two agents whichever of them starts, the latest first, with
+ * what is going on now. Right: their conversation, each agent on its own side with its picture and
+ * colour, and on every message who asks whom; an answer is shown while it is being written.
+ * On phones the two are shown one at a time.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useAgents } from "@polpo-ai/react";
-import { formatDistanceToNow } from "date-fns";
-import {
-  AlertCircle,
-  ArrowLeft,
-  ArrowRight,
-  CheckCircle2,
-  Loader2,
-  MessageCircle,
-  MessagesSquare,
-  RefreshCw,
-} from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { AlertCircle, ArrowLeft, ArrowUpRight, Loader2, MessagesSquare, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AgentAvatar } from "@/components/shared/agent-avatar";
-import { MessageResponse } from "@/components/ai-elements/message";
+import { AgentBubble, Elapsed, FaceAvatar, FoldedText, LiveAnswer, WhoLine } from "@/components/agent-talk/agent-exchange";
 import { useChatActions } from "@/hooks/chat-context";
 import { setActiveChatRoom } from "@/hooks/use-chat-room";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
 import { useAgentTalk } from "@/hooks/use-agent-talk";
+import { useAgentFace } from "@/lib/agent-faces";
+import { chatTimeAgo } from "@/lib/chat-time";
 import {
   agentTalkApi,
-  splitIntro,
+  groupCouples,
+  talkItems,
+  type AgentCouple,
   type AgentExchange,
-  type AgentPair,
+  type TalkItem,
   type TranscriptMessage,
 } from "@/lib/agent-talk-api";
 import { cn } from "@/lib/utils";
@@ -40,20 +32,17 @@ import { PageFill } from "@/components/layout/page-scroll";
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 function ago(iso: string | undefined): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return formatDistanceToNow(date, { addSuffix: true });
+  const date = iso ? new Date(iso) : undefined;
+  return !date || Number.isNaN(date.getTime()) ? "" : chatTimeAgo(date);
 }
 
 function fullDate(iso: string | undefined): string | undefined {
-  if (!iso) return undefined;
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? undefined : date.toLocaleString();
+  const date = iso ? new Date(iso) : undefined;
+  return !date || Number.isNaN(date.getTime()) ? undefined : date.toLocaleString();
 }
 
-function took(start: string, end: string | undefined): string | null {
-  if (!end) return null;
+function took(start: string | undefined, end: string | undefined): string | null {
+  if (!start || !end) return null;
   const ms = Date.parse(end) - Date.parse(start);
   if (!Number.isFinite(ms) || ms < 0) return null;
   const s = Math.round(ms / 1000);
@@ -61,6 +50,8 @@ function took(start: string, end: string | undefined): string | null {
   const m = Math.floor(s / 60);
   return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
 }
+
+const firstLine = (text: string) => text.replace(/[*_`#>]/g, "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 
 /** Opens a chat session in the app's chat. */
 function useOpenChat() {
@@ -77,193 +68,186 @@ function useOpenChat() {
   }, [loadSession, navigate, layoutMode]);
 }
 
-function useAvatars(): (name: string) => string | undefined {
-  const { agents } = useAgents();
-  const byName = useMemo(() => {
-    const map = new Map<string, string | undefined>();
-    for (const agent of agents ?? []) map.set(agent.name, agent.identity?.avatar);
-    return map;
-  }, [agents]);
-  return useCallback((name: string) => byName.get(name), [byName]);
-}
+const VERBS: Record<AgentExchange["kind"], string> = { question: "asks", handoff: "hands work to", escalation: "escalates to" };
 
-// ── Pieces ──────────────────────────────────────────────────────────────────
+// ── The list ────────────────────────────────────────────────────────────────
 
-function PairLabel({ from, to, avatar }: { from: string; to: string; avatar: (name: string) => string | undefined }) {
+function CouplePictures({ couple }: { couple: AgentCouple }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-      <AgentAvatar name={from} avatar={avatar(from)} size="xs" fallbackVariant="circle" shape="circle" />
-      <span className="truncate">{from}</span>
-      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="to" />
-      <AgentAvatar name={to} avatar={avatar(to)} size="xs" fallbackVariant="circle" shape="circle" />
-      <span className="truncate">{to}</span>
+    <span className="flex shrink-0 -space-x-1">
+      {[couple.a, couple.b].map((name) => <FaceAvatar key={name} agent={name} size="md" className="ring-2 ring-card" />)}
     </span>
   );
 }
 
-function StatusBadge({ exchange }: { exchange: AgentExchange }) {
-  if (exchange.status === "working") {
-    return (
-      <Badge variant="outline" className="gap-1 text-micro text-warning">
-        <Loader2 className="animate-spin" />Working
-      </Badge>
-    );
-  }
-  if (exchange.status === "failed") {
-    return (
-      <Badge variant="outline" className="gap-1 text-micro text-destructive">
-        <AlertCircle />Failed
-      </Badge>
-    );
-  }
+function CoupleRow({ couple, active, onSelect }: { couple: AgentCouple; active: boolean; onSelect: () => void }) {
+  const face = useAgentFace();
+  const latest = couple.exchanges[0];
+  const working = couple.exchanges.find((x) => x.status === "working");
   return (
-    <Badge variant="outline" className="gap-1 text-micro text-success">
-      <CheckCircle2 />Answered
-    </Badge>
+    <button
+      type="button"
+      onClick={onSelect}
+      className={cn(
+        "flex w-full items-center gap-3 rounded-card border border-transparent px-3 py-2.5 text-left transition-colors hover:bg-accent/40",
+        active && "border-border bg-accent/50",
+      )}
+      aria-current={active ? "true" : undefined}
+      data-testid="agent-couple"
+    >
+      <CouplePictures couple={couple} />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-2">
+          <span className="min-w-0 truncate text-sm font-medium">{face(couple.a).label} & {face(couple.b).label}</span>
+          <span className="ml-auto shrink-0 text-caption text-muted-foreground" title={fullDate(couple.lastAt)}>{ago(couple.lastAt)}</span>
+        </span>
+        {working ? (
+          <span className="flex items-center gap-1.5 text-caption text-primary">
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" />
+            <span className="truncate">{face(working.to).label} is {working.kind === "handoff" ? "working for" : "answering"} {face(working.from).label}</span>
+          </span>
+        ) : latest?.status === "failed" ? (
+          <span className="flex items-center gap-1.5 text-caption text-destructive">
+            <AlertCircle className="h-3 w-3 shrink-0" /><span className="truncate">{face(latest.to).label} did not answer {face(latest.from).label}</span>
+          </span>
+        ) : latest ? (
+          <span className="block truncate text-caption text-muted-foreground">
+            <span className="text-foreground/80">{face(latest.answer ? latest.to : latest.from).label}:</span> {firstLine(latest.answer ?? latest.message)}
+          </span>
+        ) : null}
+      </span>
+    </button>
   );
 }
 
-function ExchangeCard({
-  exchange, selected, onSelect, onOpenChat, avatar,
-}: {
-  exchange: AgentExchange;
-  selected: boolean;
-  onSelect?: () => void;
-  onOpenChat?: () => void;
-  avatar: (name: string) => string | undefined;
-}) {
-  const duration = took(exchange.startedAt, exchange.answeredAt);
+// ── The conversation ────────────────────────────────────────────────────────
+
+function TalkMessage({ item, right, onOpenChat }: { item: TalkItem; right: boolean; onOpenChat: (sessionId: string) => void }) {
+  const duration = item.kind ? null : took(item.exchange?.startedAt, item.exchange?.answeredAt);
+  const origin = item.kind ? item.exchange : undefined;
   return (
-    <li
-      className={cn(
-        "rounded-lg border bg-card p-3 transition-colors",
-        onSelect && "cursor-pointer hover:bg-accent/40",
-        selected && "border-primary/50 bg-accent/30",
-      )}
-      onClick={onSelect}
-      onKeyDown={onSelect ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); } } : undefined}
-      role={onSelect ? "button" : undefined}
-      tabIndex={onSelect ? 0 : undefined}
-      data-testid="agent-exchange"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <PairLabel from={exchange.from} to={exchange.to} avatar={avatar} />
-        <Badge variant="secondary" className="text-micro">
-          {exchange.kind === "handoff" ? "Handoff" : exchange.kind === "escalation" ? "Escalation" : "Question"}
-        </Badge>
-        <StatusBadge exchange={exchange} />
-      </div>
-      <div className="mt-1 text-caption text-muted-foreground">
-        <span title={fullDate(exchange.startedAt)}>{ago(exchange.startedAt)}</span>
-        {exchange.fromTaskId && <span data-testid="exchange-from-task"> · while working task {exchange.fromTaskId}</span>}
-        {duration && exchange.status !== "working" && (
-          <span title={fullDate(exchange.answeredAt)}> · {exchange.status === "failed" ? "failed" : "answered"} after {duration}</span>
-        )}
-      </div>
-      <div className="mt-2 text-sm whitespace-pre-wrap break-words">{exchange.message}</div>
-      {exchange.status === "answered" && exchange.answer && (
-        <div className="mt-2 rounded-md border-l-2 border-success/50 bg-muted/40 px-3 py-2 text-sm">
-          <div className="mb-1 text-caption font-medium text-muted-foreground">{exchange.to} answered</div>
-          <MessageResponse>{exchange.answer}</MessageResponse>
-        </div>
-      )}
-      {exchange.status === "failed" && (
-        <div className="mt-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive break-words">
-          {exchange.error || "The exchange failed."}
-        </div>
-      )}
-      {onOpenChat && (
-        <div className="mt-2">
-          <Button
-            variant="ghost"
-            size="xs"
-            className="text-muted-foreground"
-            onClick={(e) => { e.stopPropagation(); onOpenChat(); }}
-          >
-            <MessageCircle />Open the chat
-          </Button>
-        </div>
+    <li className={cn("flex flex-col gap-1.5", right ? "items-end" : "items-start")} data-testid="agent-talk-message">
+      <WhoLine from={item.from} verb={item.kind ? VERBS[item.kind] : "answers"} to={item.to}>
+        <span className="shrink-0 text-micro text-muted-foreground" title={fullDate(item.ts)}>
+          {ago(item.ts)}{duration && ` · after ${duration}`}
+        </span>
+      </WhoLine>
+      <AgentBubble agent={item.from} className="max-w-[92%] sm:max-w-[80%]"><FoldedText text={item.text} /></AgentBubble>
+      {origin?.fromSessionId ? (
+        <button
+          type="button"
+          onClick={() => onOpenChat(origin.fromSessionId!)}
+          className="inline-flex items-center gap-0.5 text-caption text-muted-foreground hover:text-foreground"
+        >
+          Open the chat it comes from<ArrowUpRight className="h-3 w-3" />
+        </button>
+      ) : origin?.fromTaskId ? (
+        <span className="text-caption text-muted-foreground" data-testid="exchange-from-task">While working task {origin.fromTaskId}</span>
+      ) : null}
+      {origin?.status === "failed" && (
+        <p className="max-w-[92%] text-caption break-words text-destructive sm:max-w-[80%]">No answer: {origin.error || "the exchange failed"}</p>
       )}
     </li>
   );
 }
 
-function Transcript({
-  pair, version, onBack, avatar,
+const PAGE = 40;
+
+function Conversation({
+  couple, versions, onBack, onOpenChat, onEnd,
 }: {
-  pair: AgentPair;
-  version: number;
+  couple: AgentCouple;
+  versions: Record<string, number>;
   onBack: () => void;
-  avatar: (name: string) => string | undefined;
+  onOpenChat: (sessionId: string) => void;
+  onEnd: () => void;
 }) {
-  const [messages, setMessages] = useState<TranscriptMessage[]>([]);
+  const face = useAgentFace();
+  const [transcripts, setTranscripts] = useState<Record<string, TranscriptMessage[]>>({});
+  const [more, setMore] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
   const [error, setError] = useState<string | null>(null);
-  const [reloads, setReloads] = useState(0);
-  // Loading until the transcript for this pair/version/reload has come back
-  const requestKey = `${pair.sessionId}:${version}:${reloads}`;
+  // Loading until the messages for these conversations and versions have come back
+  const requestKey = `${limit}|${couple.pairs.map((p) => `${p.sessionId}:${versions[p.sessionId] ?? 0}`).join("|")}`;
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const loading = loadedKey !== requestKey;
 
   useEffect(() => {
     let cancelled = false;
-    agentTalkApi.transcript(pair.sessionId).then((list) => {
+    const sessions = requestKey.split("|").slice(1).filter(Boolean).map((part) => part.slice(0, part.lastIndexOf(":")));
+    Promise.all(sessions.map(async (id) => [id, await agentTalkApi.transcript(id, limit)] as const)).then((all) => {
       if (cancelled) return;
-      setMessages(list.filter((m) => m.role === "user" || m.role === "assistant"));
+      setTranscripts(Object.fromEntries(all.map(([id, t]) => [id, t.messages])));
+      setMore(all.some(([, t]) => t.more));
       setError(null);
     }).catch((reason) => {
       if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason));
-    }).finally(() => {
-      if (!cancelled) setLoadedKey(requestKey);
-    });
+    }).finally(() => { if (!cancelled) setLoadedKey(requestKey); });
     return () => { cancelled = true; };
-  }, [pair.sessionId, requestKey]);
+  }, [requestKey, limit]);
+
+  const items = useMemo(() => talkItems(couple, transcripts), [couple, transcripts]);
+  const working = couple.exchanges.filter((x) => x.status === "working").reverse();
+  const shown = new Set(items.flatMap((i) => (i.kind && i.exchange ? [i.exchange.id] : [])));
+
+  // Open at the latest message, and stay there while an answer grows unless one scrolled up
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useEffect(() => {
+    const box = scroller.current;
+    const inner = content.current;
+    if (!box || !inner) return;
+    const follow = () => { if (atEnd.current) box.scrollTop = box.scrollHeight; };
+    follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card" data-testid="agent-transcript">
-      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border bg-card" data-testid="agent-transcript">
+      <div className="flex shrink-0 items-center gap-2.5 border-b px-3 py-2.5">
         <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={onBack} aria-label="Back to the list">
           <ArrowLeft />
         </Button>
-        <div className="min-w-0 flex-1"><PairLabel from={pair.from} to={pair.to} avatar={avatar} /></div>
-        <Button variant="ghost" size="icon-sm" onClick={() => setReloads((n) => n + 1)} aria-label="Refresh the conversation">
-          <RefreshCw className={cn(loading && "animate-spin")} />
-        </Button>
+        <CouplePictures couple={couple} />
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{face(couple.a).label} & {face(couple.b).label}</h2>
+        {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground motion-reduce:animate-none" aria-label="Loading" />}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        {loading && messages.length === 0 ? (
-          <div className="flex h-full items-center justify-center">
-            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-          </div>
-        ) : error ? (
-          <p className="text-sm text-destructive">{error}</p>
-        ) : messages.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No messages in this conversation yet.</p>
-        ) : (
-          <ol className="flex flex-col gap-3">
-            {messages.map((message) => {
-              const mine = message.role === "assistant";
-              const { intro, text } = mine ? { intro: null, text: message.content } : splitIntro(message.content);
-              const author = mine ? pair.to : pair.from;
-              return (
-                <li key={message.id} className={cn("flex flex-col gap-1", mine ? "items-end" : "items-start")}>
-                  <div className="flex max-w-full items-center gap-1.5 text-caption text-muted-foreground">
-                    <AgentAvatar name={author} avatar={avatar(author)} size="xs" fallbackVariant="circle" shape="circle" />
-                    <span className="truncate">{intro ?? author}</span>
-                    <span className="shrink-0" title={fullDate(message.ts)}>· {ago(message.ts)}</span>
-                  </div>
-                  <div
-                    className={cn(
-                      "max-w-[92%] rounded-lg px-3 py-2 text-sm break-words",
-                      mine ? "bg-primary/10" : "bg-muted",
-                    )}
-                  >
-                    <MessageResponse>{text}</MessageResponse>
-                  </div>
-                </li>
-              );
-            })}
+      <div
+        ref={scroller}
+        className="min-h-0 flex-1 overflow-y-auto p-4 max-lg:pb-[calc(var(--mobile-nav-reserve)+1rem)]"
+        onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
+      >
+        <div ref={content}>
+          {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
+          {more && (
+            <div className="mb-4 text-center">
+              <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => { atEnd.current = false; setLimit((n) => Math.min(200, n + PAGE)); }} disabled={loading || limit >= 200}>
+                Show earlier messages
+              </Button>
+            </div>
+          )}
+          {!loading && !error && items.length === 0 && working.length === 0 && (
+            <p className="text-sm text-muted-foreground">No messages in this conversation yet.</p>
+          )}
+          <ol className="flex flex-col gap-5">
+            {items.map((item) => <TalkMessage key={item.id} item={item} right={item.from === couple.b} onOpenChat={onOpenChat} />)}
+            {working.map((x) => (
+              <li key={x.id} className="flex flex-col gap-5">
+                {/* not in the conversation yet: the other agent is still busy with something else */}
+                {!shown.has(x.id) && !loading && (
+                  <ul><TalkMessage item={{ id: `${x.id}-ask`, from: x.from, to: x.to, ts: x.startedAt, text: x.message, kind: x.kind, exchange: x }} right={x.from === couple.b} onOpenChat={onOpenChat} /></ul>
+                )}
+                <div className={cn("flex flex-col gap-1.5", x.to === couple.b ? "items-end" : "items-start")}>
+                  <WhoLine from={x.to} verb={x.kind === "handoff" ? "is working for" : "is answering"} to={x.from}><Elapsed since={x.startedAt} /></WhoLine>
+                  <AgentBubble agent={x.to} className="w-full sm:w-[80%]"><LiveAnswer exchange={x} onEnd={onEnd} /></AgentBubble>
+                </div>
+              </li>
+            ))}
           </ol>
-        )}
+        </div>
       </div>
     </div>
   );
@@ -275,9 +259,8 @@ function EmptyState() {
       <MessagesSquare className="h-10 w-10 text-muted-foreground/60" />
       <div className="text-base font-medium">No agent conversations yet</div>
       <p className="max-w-md text-sm text-muted-foreground">
-        Agents talk to each other with <code className="rounded-xs bg-muted px-1">ask_agent</code> (a quick
-        question, answered while they keep working) and <code className="rounded-xs bg-muted px-1">message_agent</code> (a
-        handoff for real work). Their exchanges show up here live, and you can read each pair's full conversation.
+        When an agent asks another one something, or hands it work, you see it here while it happens:
+        who asks, what, and the answer as it is written.
       </p>
     </div>
   );
@@ -286,23 +269,20 @@ function EmptyState() {
 // ── Page ────────────────────────────────────────────────────────────────────
 
 export function AgentTalkPage() {
-  const { pairs, recent, loading, error, refresh, settled } = useAgentTalk();
-  const [selected, setSelected] = useState<AgentPair | null>(null);
+  const { pairs, recent, loading, error, refresh, versions } = useAgentTalk();
+  const [params] = useSearchParams();
   const openChat = useOpenChat();
-  const avatar = useAvatars();
+  const couples = useMemo(() => groupCouples(pairs, recent), [pairs, recent]);
 
-  const countBySession = useMemo(() => {
-    const counts = new Map<string, { total: number; last?: string; working: number }>();
-    for (const x of recent) {
-      if (!x.dmSessionId) continue;
-      const entry = counts.get(x.dmSessionId) ?? { total: 0, working: 0 };
-      entry.total += 1;
-      if (x.status === "working") entry.working += 1;
-      if (!entry.last || Date.parse(x.startedAt) > Date.parse(entry.last)) entry.last = x.startedAt;
-      counts.set(x.dmSessionId, entry);
-    }
-    return counts;
-  }, [recent]);
+  // A link names the two agents (?with=…&and=…); else the latest conversation, open on wide screens
+  const [selected, setSelected] = useState<string | null>(null);
+  const [left, setLeft] = useState(false);
+  const linked = couples.find((c) => {
+    const [x, y] = [params.get("with"), params.get("and")];
+    return (c.a === x && c.b === y) || (c.a === y && c.b === x);
+  })?.key;
+  const chosen = left ? null : selected ?? linked ?? null;
+  const current = couples.find((c) => c.key === chosen) ?? couples[0];
 
   if (loading) {
     return (
@@ -312,17 +292,10 @@ export function AgentTalkPage() {
     );
   }
 
-  const empty = pairs.length === 0 && recent.length === 0;
-  const selectExchange = (x: AgentExchange) => {
-    if (x.dmSessionId) setSelected({ from: x.from, to: x.to, sessionId: x.dmSessionId });
-  };
-
   return (
     <PageFill className="gap-3">
       <div className="flex shrink-0 items-start justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          How your agents talked to each other: questions and handoffs, live.
-        </p>
+        <p className="text-sm text-muted-foreground">What your agents ask each other and hand over, while it happens.</p>
         <Button variant="outline" size="sm" onClick={() => void refresh()} className="shrink-0">
           <RefreshCw />Refresh
         </Button>
@@ -331,78 +304,27 @@ export function AgentTalkPage() {
         <div className="shrink-0 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</div>
       )}
 
-      {empty ? (
+      {!current ? (
         <EmptyState />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
-          {/* List: pairs + live feed (hidden on phones while a transcript is open) */}
-          <div className={cn("min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex", selected ? "hidden" : "flex")}>
-            {pairs.length > 0 && (
-              <section>
-                <h2 className="mb-2 text-label text-muted-foreground">Conversations</h2>
-                <ul className="flex flex-col gap-1.5">
-                  {pairs.map((pair) => {
-                    const stats = countBySession.get(pair.sessionId);
-                    const active = selected?.sessionId === pair.sessionId;
-                    return (
-                      <li key={pair.sessionId}>
-                        <button
-                          type="button"
-                          onClick={() => setSelected(pair)}
-                          className={cn(
-                            "flex w-full items-center gap-2 rounded-lg border bg-card px-3 py-2 text-left transition-colors hover:bg-accent/40",
-                            active && "border-primary/50 bg-accent/30",
-                          )}
-                          aria-current={active ? "true" : undefined}
-                        >
-                          <div className="min-w-0 flex-1"><PairLabel from={pair.from} to={pair.to} avatar={avatar} /></div>
-                          {stats?.working ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-warning" aria-label="Working" /> : null}
-                          {stats?.last && (
-                            <span className="shrink-0 text-caption text-muted-foreground">{ago(stats.last)}</span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            )}
-            <section>
-              <h2 className="mb-2 text-label text-muted-foreground">Recent exchanges</h2>
-              {recent.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No recent exchanges.</p>
-              ) : (
-                <ul className="flex flex-col gap-2">
-                  {recent.map((x) => (
-                    <ExchangeCard
-                      key={x.id}
-                      exchange={x}
-                      avatar={avatar}
-                      selected={!!x.dmSessionId && selected?.sessionId === x.dmSessionId}
-                      onSelect={x.dmSessionId ? () => selectExchange(x) : undefined}
-                      onOpenChat={x.fromSessionId ? () => openChat(x.fromSessionId!) : undefined}
-                    />
-                  ))}
-                </ul>
-              )}
-            </section>
-          </div>
-
-          {/* Transcript */}
-          <div className={cn("min-h-0 flex-1 flex-col lg:flex", selected ? "flex" : "hidden")}>
-            {selected ? (
-              <Transcript
-                key={selected.sessionId}
-                pair={selected}
-                version={settled[selected.sessionId] ?? 0}
-                onBack={() => setSelected(null)}
-                avatar={avatar}
-              />
-            ) : (
-              <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                Select a conversation or an exchange to read the full transcript.
-              </div>
-            )}
+        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+          {/* hidden on phones while a conversation is open */}
+          <ul className={cn("min-h-0 flex-1 flex-col gap-1 overflow-y-auto lg:flex", chosen ? "hidden" : "flex")}>
+            {couples.map((couple) => (
+              <li key={couple.key}>
+                <CoupleRow couple={couple} active={couple.key === current.key} onSelect={() => { setLeft(false); setSelected(couple.key); }} />
+              </li>
+            ))}
+          </ul>
+          <div className={cn("min-h-0 flex-1 flex-col lg:flex", chosen ? "flex" : "hidden")}>
+            <Conversation
+              key={current.key}
+              couple={current}
+              versions={versions}
+              onBack={() => setLeft(true)}
+              onOpenChat={openChat}
+              onEnd={() => void refresh()}
+            />
           </div>
         </div>
       )}

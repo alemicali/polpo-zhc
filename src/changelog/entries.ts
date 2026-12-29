@@ -33,6 +33,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-29-agents-talk-live",
+    date: "2026-12-29",
+    kind: "improved",
+    title: "Gli agenti che si parlano, in diretta",
+    summary: "Quando un agente chiede qualcosa a un altro vedi la risposta mentre la scrive, e su ogni messaggio c'è chi chiede a chi.",
+    body: [
+      "Prima vedevi solo «sta rispondendo…» fino alla fine. Ora segui tutto mentre succede:",
+      "",
+      "- **Nella chat di chi chiede**: la domanda e, sotto, la risposta dell'altro agente mentre la scrive, con quello che sta facendo (cerca, apre il browser, legge file).",
+      "- **Se apri la chat tra i due**: anche lì la risposta scorre in diretta, e i messaggi dell'altro agente non sembrano più scritti da te.",
+      "- **Pagina Agent conversations rifatta**: una sola conversazione per ogni coppia di agenti, ognuno dal suo lato con il suo colore, e su ogni messaggio «Atlas chiede a WhatsApp».",
+      "- **Nomi veri**: ovunque il nome che conosci (Atlas), non quello tecnico (casa). E puoi dire a un agente di scrivere ad «Atlas»: lo trova.",
+    ].join("\n"),
+    highlight: true,
+    cta: { label: "Guarda", to: "/agent-talk" },
+  },
+  {
     id: "2026-12-27-remote-long-results",
     date: "2026-12-27",
     kind: "fixed",

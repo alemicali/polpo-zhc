@@ -388,6 +388,8 @@ export function agentQuestionOf(tool: ToolCallInfo): string | undefined {
 /** The other agent's answer, without the "foreman answered:" opener. */
 export function agentAnswerOf(tool: ToolCallInfo): string | undefined {
   if (tool.state !== "completed" || !tool.result) return undefined;
+  // the note that the message went out ("Asked foreman. Their answer will arrive…") is not an answer
+  if (/^\s*(?:(?:Asked|Handed to|Escalated to) .+?(?:\.|:) |.+ has not answered yet: )/.test(tool.result)) return undefined;
   return tool.result.replace(/^\s*[\w.-]+ (?:answered|replied|says)\s*:\s*\n?/i, "").trim() || undefined;
 }
 

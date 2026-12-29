@@ -11,6 +11,7 @@ import { FilePreviewDialog } from "@/components/shared/file-preview";
 import { useFilePreview } from "@/components/shared/use-file-preview";
 import { mimeFromPath, previewCategory } from "@/components/shared/file-preview-utils";
 import { cn } from "@/lib/utils";
+import { useAgentFace } from "@/lib/agent-faces";
 import { apiUrl, config } from "@/lib/config";
 import { ToolResultArtifacts } from "@/components/shared/tool-result-artifacts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -353,6 +354,7 @@ export function ToolInvocation({
   // streaming its input or finishing), so the chat does not jump while the agent works.
   const [open, setOpen] = useState(defaultOpen ?? false);
   const [movingToBackground, setMovingToBackground] = useState(false);
+  const face = useAgentFace();
   const browserCtx = useToolBrowserContext(tool.id);
   const filePath = extractFilePath(tool);
   const vaultEnv = tool.name === "bash" ? envFromVaultRefs(tool.arguments) : [];
@@ -414,7 +416,11 @@ export function ToolInvocation({
     if (tool.state !== "preparing") return null;
   }
 
-  const summary = describeTool(tool, browserCtx);
+  const described = describeTool(tool, browserCtx);
+  // an agent is called by the name people know, not its technical one
+  const summary = toolKind(tool.name) === "agent" && described.target
+    ? { ...described, target: face(described.target).label, text: `${described.label} · ${face(described.target).label}` }
+    : described;
   const running = isRunning(tool.state);
   const isError = tool.state === "error";
   const reason = isError ? toolErrorReason(tool) : undefined;

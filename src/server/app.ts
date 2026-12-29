@@ -54,7 +54,6 @@ import {
   isTrustedApiCall,
   TRUSTED_API_CALL_HEADER,
   CHAT_ORIGIN_HEADER,
-  AGENT_CHAIN_HEADER,
 } from "@polpo-ai/server";
 import { getCookie } from "hono/cookie";
 import { createHmac } from "node:crypto";
@@ -153,6 +152,7 @@ import { isMcpToolName } from "../mcp/tools.js";
 import { chatToolResultText, type ChatImageChannel, type ChatToolImage } from "../mcp/chat-images.js";
 import { connectorLabel } from "../mcp/view.js";
 import { AgentTalk } from "./agent-talk.js";
+import { streamAgentTurn } from "./agent-talk-turn.js";
 import { deliverAgentReplyToTask } from "./agent-talk-task.js";
 import { agentTesterFor } from "./agent-tests-host.js";
 import { agentBenchmarksFor, agentDeployGatesFor, agentSuiteRunnerFor } from "./agent-suites-host.js";
@@ -1816,25 +1816,15 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
 
   // Agents talking to each other during a chat: their turns go through the same completions pipeline
   agentTalk = new AgentTalk(activePolpoDir(), {
-    turn: async ({ agent, sessionId, messages, chain, origin, signal }) => {
-      const headers: Record<string, string> = {
-        "content-type": "application/json",
-        "x-session-id": sessionId,
-        [AGENT_CHAIN_HEADER]: chain.join(","),
-        "x-polpo-lease-wait": String(10 * 60 * 1000),
+    // streamed: the exchange can be followed live, from the asker's chat and from its own
+    turn: ({ origin, ...turn }) => streamAgentTurn(turn, {
+      request: (request) => completionApp.request(request),
+      headers: {
         ...(origin ? { [CHAT_ORIGIN_HEADER]: encodeURIComponent(JSON.stringify(origin)) } : {}),
-        ...internalCallHeaders(),
-      };
-      if (opts?.apiKeys?.[0]) headers.authorization = `Bearer ${opts.apiKeys[0]}`;
-      const response = await completionApp.request(new Request("http://polpo.internal/", {
-        method: "POST", headers, ...(signal ? { signal } : {}),
-        body: JSON.stringify({ stream: false, ...(agent ? { agent } : {}), messages }),
-      }));
-      const payload = await response.json().catch(() => null) as any;
-      if (!response.ok) throw new Error(payload?.error?.message ?? `turn failed (${response.status})`);
-      const content = payload?.choices?.[0]?.message?.content;
-      return { text: typeof content === "string" ? content : "", sessionId: response.headers.get("x-session-id") ?? sessionId };
-    },
+        ...(opts?.apiKeys?.[0] ? { authorization: `Bearer ${opts.apiKeys[0]}` } : {}),
+      },
+      announce: ({ sessionId, turnId }) => o.emit("chat:turn-started" as any, { sessionId, turnId, reason: "agent" } as any),
+    }),
     history: async (sessionId) => {
       const messages = await o.getSessionStore()?.getMessages(sessionId) ?? [];
       return messages.filter((m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
@@ -1842,10 +1832,12 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
     },
     agents: async () => (await o.getAgents()).map((a) => ({
       name: a.name, ...(a.role ? { role: a.role } : {}),
+      ...(a.identity?.displayName ? { displayName: a.identity.displayName } : {}),
       ...(a.reportsTo ? { reportsTo: a.reportsTo } : {}), ...(a.talksTo ? { talksTo: a.talksTo } : {}),
     })),
     // a task run's later reply: into the run while it works (a follow-up), else on the task
     toTask: async (task, reply) => { await deliverAgentReplyToTask(o, task, reply); },
+    title: async (sessionId, title) => o.getSessionStore()?.renameSession(sessionId, title),
     orchestratorName: () => orchestratorName(o.getConfig()?.settings),
     // The answer joins the conversation now: into the running answer, else as the next turn
     // (streamed, so an open chat shows it live), whatever auto-send says.
@@ -2867,7 +2859,17 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
 
   authed.route("/browser-dashboard", browserDashboardRoutes());
   // Agent conversations: the pairs' conversations and the latest exchanges (live: agent:message events)
-  authed.get("/agent-talk", (c) => c.json({ ok: true, data: agentTalk?.overview() ?? { conversations: [], recent: [] } }));
+  // `?working=1`: only the exchanges going on now (a chat that opens while it waits for an answer)
+  authed.get("/agent-talk", async (c) => {
+    if (c.req.query("working") === "1") return c.json({ ok: true, data: { conversations: [], recent: agentTalk?.working() ?? [] } });
+    const overview = agentTalk?.overview() ?? { conversations: [], recent: [] };
+    const store = o.getSessionStore();
+    const conversations = await Promise.all(overview.conversations.map(async (pair) => {
+      const session = await store?.getSession(pair.sessionId).catch(() => undefined);
+      return { ...pair, ...(session?.updatedAt ? { lastAt: session.updatedAt } : {}) };
+    }));
+    return c.json({ ok: true, data: { ...overview, conversations } });
+  });
   authed.route("/browser-profiles", browserProfileRoutes({ polpoDir: () => orchestrator.getPolpoDir(), agents: () => orchestrator.getAgents() }));
   authed.use("/connectors/*", async (c, next) => { notePublicOrigin(publicOrigin(c)); return next(); });
   authed.route("/connectors", connectorRoutes({

@@ -41,20 +41,24 @@ export const AGENT_CHAIN_HEADER = "x-polpo-agent-chain";
 export const POLPO = "polpo";
 
 export interface AgentTalkRequest {
-  /** One non-streaming chat turn of `agent` (undefined: Polpo) in `sessionId` ("new" for a new one). */
+  /** One chat turn of `agent` (undefined: Polpo) in `sessionId` ("new" for a new one). */
   turn(input: {
     agent?: string; sessionId: string; messages: Array<{ role: "user" | "assistant"; content: string }>;
     chain: string[]; origin?: ConversationCheckTarget; signal?: AbortSignal;
+    /** The turn is running: its conversation and the turn to follow live. */
+    onStart?: (turn: { sessionId: string; turnId?: string }) => void;
   }): Promise<{ text: string; sessionId: string }>;
   /** The messages of a session (user and assistant text). */
   history(sessionId: string): Promise<Array<{ role: "user" | "assistant"; content: string }>>;
   /** The agents, with what their communication lines need (reportsTo, talksTo). */
-  agents(): Promise<Array<{ name: string; role?: string } & Partial<Pick<AgentConfig, "reportsTo" | "talksTo">>>>;
+  agents(): Promise<Array<{ name: string; role?: string; displayName?: string } & Partial<Pick<AgentConfig, "reportsTo" | "talksTo">>>>;
   /**
    * A reply for a task run (a handoff's, or an answer that came after the run stopped waiting):
    * into the run while it works, else on the task. Without it the reply is only in the exchange.
    */
   toTask?(task: AgentTalkTask, reply: { from: string; kind: AgentExchange["kind"]; content: string }): Promise<void>;
+  /** Name a pair's conversation after the two agents: its first question says nothing of who talks. */
+  title?(sessionId: string, title: string): Promise<unknown>;
   /** The orchestrator's display name (settings.orchestratorName); "Polpo" without it. */
   orchestratorName?(): string;
   /**
@@ -102,12 +106,15 @@ export interface AgentExchange {
   fromTaskId?: string;
   /** The pair's conversation (a session of the receiving agent). */
   dmSessionId?: string;
+  /** The answer being written now, to follow live (GET /v1/chat/completions/resume/<turnId>). */
+  turnId?: string;
   startedAt: string;
   answeredAt?: string;
 }
 
 export interface AgentTalkOverview {
-  conversations: Array<{ from: string; to: string; sessionId: string }>;
+  /** `lastAt`: the last message of the conversation (the list's order), when known. */
+  conversations: Array<{ from: string; to: string; sessionId: string; lastAt?: string }>;
   recent: AgentExchange[];
 }
 
@@ -142,7 +149,7 @@ export class AgentTalk {
   /** Why `from` may not write to `to`, or undefined. `escalation`: `to` is the writer's manager. */
   async refusal(from: AgentTalkFrom, to: string, opts: { escalation?: boolean } = {}): Promise<string | undefined> {
     const agents = await this.io.agents();
-    const target = agents.find((a) => a.name === to) ?? agents.find((a) => a.name.toLowerCase() === to.toLowerCase());
+    const target = findAgent(agents, to);
     if (!target) {
       // an agent only hears of the agents it may reach
       const known = from.agent ? reachableAgents(from.agent, agents) : agents.map((a) => a.name);
@@ -172,7 +179,21 @@ export class AgentTalk {
 
   private async resolve(to: string): Promise<string> {
     const agents = await this.io.agents();
-    return (agents.find((a) => a.name === to) ?? agents.find((a) => a.name.toLowerCase() === to.toLowerCase()))!.name;
+    return findAgent(agents, to)!.name;
+  }
+
+  private async nameConversation(sessionId: string, from: string | undefined, to: string): Promise<void> {
+    if (!this.io.title) return;
+    try {
+      const agents = await this.io.agents();
+      const shown = (name: string) => agents.find((a) => a.name === name)?.displayName ?? name;
+      await this.io.title(sessionId, `${from ? shown(from) : this.label(undefined)} → ${shown(to)}`);
+    } catch { /* the title is a nicety */ }
+  }
+
+  /** The exchanges going on now, newest first. */
+  working(): AgentExchange[] {
+    return this.recent.filter((x) => x.status === "working").reverse();
   }
 
   /** The pairs' conversations and the latest exchanges, newest first. */
@@ -210,6 +231,12 @@ export class AgentTalk {
     const chain = [...from.chain, from.agent ?? POLPO];
     const { text, sessionId } = await this.io.turn({
       agent: to, sessionId: known ?? "new", chain, signal,
+      // a first conversation has its session only now
+      onStart: (turn) => {
+        Object.assign(exchange, { dmSessionId: turn.sessionId, ...(turn.turnId ? { turnId: turn.turnId } : {}) });
+        this.update(exchange);
+        void this.nameConversation(turn.sessionId, from.agent, to);
+      },
       messages: [...history, { role: "user", content: `${intro}\n${exchange.message}` }],
     });
     if (!known) this.remember(key, sessionId);
@@ -238,11 +265,13 @@ export class AgentTalk {
     const answer = (async () => {
       try {
         const reply = await this.exchange(from, exchange, AbortSignal.timeout(ASK_TIMEOUT_MS));
+        delete exchange.turnId;
         Object.assign(exchange, { status: "answered", answer: reply, answeredAt: new Date().toISOString() });
         this.update(exchange);
         return reply;
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
+        delete exchange.turnId;
         Object.assign(exchange, { status: "failed", error, answeredAt: new Date().toISOString() });
         this.update(exchange);
         this.io.log?.(`${kind} ${this.label(from.agent)} → ${target} failed: ${error}`);
@@ -336,6 +365,15 @@ export class AgentTalk {
     }
     return { to: exchange.to, id: exchange.id, answer: result };
   }
+}
+
+/** The agent people mean: its name, whatever the case, else the name it is shown with ("Atlas"). */
+function findAgent<T extends { name: string; displayName?: string }>(agents: T[], who: string): T | undefined {
+  const wanted = who.trim().toLowerCase();
+  const shown = agents.filter((a) => a.displayName?.trim().toLowerCase() === wanted);
+  return agents.find((a) => a.name === who) ?? agents.find((a) => a.name.toLowerCase() === wanted)
+    // two agents shown with the same name: nobody is guessed
+    ?? (shown.length === 1 ? shown[0] : undefined);
 }
 
 /** First line of an answer brought back into a conversation (the web chat shows it as a card). */

@@ -40,6 +40,11 @@ export interface HarnessAnswerDeps {
   engine?: HarnessEngineDeps;
 }
 
+export type HarnessAnswerEvent =
+  | { type: "text"; text: string }
+  | { type: "tool-call"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool-result"; id: string; name?: string; output: string; isError: boolean };
+
 /** One answer's input (the completions route's CliChatRunner turn). */
 export interface HarnessAnswerTurnInput {
   sessionId: string | null;
@@ -47,7 +52,8 @@ export interface HarnessAnswerTurnInput {
   /** The conversation so far as text (used when the runtime lost its own). */
   history?: string;
   signal: AbortSignal;
-  onEvent?: (e: { type: "text"; text: string }) => void | Promise<void>;
+  /** What the agent writes and does while it answers (the conversation shows it live). */
+  onEvent?: (e: HarnessAnswerEvent) => void | Promise<void>;
 }
 
 export interface HarnessAnswerTurnResult {
@@ -156,6 +162,10 @@ export function harnessAnswerRunner(agent: AgentConfig, deps: HarnessAnswerDeps,
           if (e.type === "assistant" && typeof e.text === "string" && e.text !== lastText) {
             lastText = e.text;
             void i.onEvent?.({ type: "text", text: e.text });
+          } else if (e.type === "tool_use" && typeof e.toolId === "string") {
+            void i.onEvent?.({ type: "tool-call", id: e.toolId, name: String(e.tool ?? "tool"), input: (e.input ?? {}) as Record<string, unknown> });
+          } else if (e.type === "tool_result" && typeof e.toolId === "string") {
+            void i.onEvent?.({ type: "tool-result", id: e.toolId, ...(e.tool ? { name: String(e.tool) } : {}), output: String(e.content ?? ""), isError: e.isError === true });
           }
         };
         const stop = () => handle.kill();

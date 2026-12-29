@@ -68,7 +68,6 @@ import {
   Database,
   Table2,
   UsersRound,
-  MessagesSquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -129,6 +128,9 @@ import { useFilePreview } from "@/components/shared/use-file-preview";
 import { mimeFromPath } from "@/components/shared/file-preview-utils";
 import { AssistantSegments, ChatAssistantAvatar, ChatUserBubble } from "@/components/chat/chat-message-parts";
 import { chatTimeAgo } from "@/lib/chat-time";
+import { AgentAskCard, AgentReplyCard, WaitingExchange } from "@/components/agent-talk/agent-exchange";
+import { useWaitingAgents } from "@/hooks/use-waiting-agents";
+import { parseAgentAsk, parseAgentReply, type AgentExchange } from "@/lib/agent-talk-api";
 import { CHAT_COMPOSER_CLASS } from "@/lib/chat-composer";
 import { ToolCallList } from "@/components/ai-elements/tool";
 import { ChatSandboxContext, type ChatSandboxInfo } from "@/components/sandbox/sandbox-context";
@@ -141,7 +143,7 @@ import { composerKeyAction, mergeDraft, onComposerRestore, pendingSteers, usePen
 import { useBackgroundWaits } from "@/hooks/use-background-waits";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AgentModelWithEngine, EngineMark } from "@/components/shared/model-with-engine";
-import { useAgents, useApprovals, useEvents, useSkills, usePolpo } from "@polpo-ai/react";
+import { useAgents, useApprovals, useSkills, usePolpo } from "@polpo-ai/react";
 import type { ApprovalRequest } from "@polpo-ai/react";
 import { ApprovalNoticeLine, ChatApprovalCard } from "@/components/approvals/action-approval";
 import { approvalNotice } from "@/lib/approvals";
@@ -2728,16 +2730,10 @@ function ChatMessages() {
 
   // Stable identities: a new components object each render makes Virtuoso rebuild its parts
   // Agents this chat is waiting on (ask_agent / message_agent): live, from agent:message events
-  const { events: talkEvents } = useEvents(["agent:message"], 100);
-  const waitingOn = useMemo(() => {
-    const latest = new Map<string, AgentTalkEvent>();
-    for (const e of talkEvents) {
-      const data = e.data as AgentTalkEvent;
-      if (data?.id && data.fromSessionId === sessionId) latest.set(data.id, data);
-    }
-    return [...latest.values()].filter((x) => x.status === "working");
-  }, [talkEvents, sessionId]);
-  const virtuosoContext = useMemo(() => ({ isLoading, waitingOn }), [isLoading, waitingOn]);
+  const { waiting: waitingOn, refresh: refreshWaiting } = useWaitingAgents(sessionId);
+  // the list follows new messages by itself, not a footer that grows (an answer being written)
+  const followFooter = useCallback(() => virtuosoRef.current?.autoscrollToBottom(), []);
+  const virtuosoContext = useMemo(() => ({ isLoading, waitingOn, onAgentAnswered: refreshWaiting, onGrow: followFooter }), [isLoading, waitingOn, refreshWaiting, followFooter]);
   const virtuosoAllComponents = useMemo(() => ({ ...virtuosoComponents, Footer: ChatWorkingFooter }), [virtuosoComponents]);
 
   return (
@@ -2772,7 +2768,10 @@ function ChatMessages() {
             const isStreaming = isLoading && i === messages.length - 1;
 
             const agentReply = msg.role === "user" ? parseAgentReply(msg.content) : null;
-            if (agentReply) return <AgentReplyCard reply={agentReply} ts={msg.ts} />;
+            if (agentReply) return <AgentReplyCard reply={agentReply} asker={assistantName} ts={msg.ts} />;
+            // another agent wrote this, not the person: never drawn as their own message
+            const agentAsk = msg.role === "user" ? parseAgentAsk(msg.content) : null;
+            if (agentAsk) return <AgentAskCard ask={agentAsk} to={currentAgent?.name ?? assistantName} ts={msg.ts} />;
             const notice = msg.role === "user" ? approvalNotice(msg.content) : undefined;
             if (notice) return <ApprovalNoticeLine notice={notice} ts={msg.ts} />;
             return msg.role === "user" ? (
@@ -4244,64 +4243,15 @@ function RenameSessionDialog({
   );
 }
 
-/** Footer of the message list while the agent works (reads `isLoading` from the Virtuoso context). */
-interface AgentTalkEvent {
-  id: string;
-  from: string;
-  to: string;
-  kind: "question" | "handoff" | "escalation";
-  status: "working" | "answered" | "failed";
-  fromSessionId?: string;
-}
-
-/** An answer another agent sent back into this chat (ask_agent / message_agent). */
-const AGENT_REPLY = /^\[([^\]\n]+?) (answered your question|answered your escalation|replied to what you handed them)\]\n?/;
-
-function parseAgentReply(content: string): { agent: string; kind: "question" | "handoff" | "escalation"; text: string } | null {
-  const match = AGENT_REPLY.exec(content);
-  if (!match) return null;
-  const kind = match[2]!.endsWith("escalation") ? "escalation" : match[2]!.startsWith("answered") ? "question" : "handoff";
-  return { agent: match[1]!, kind, text: content.slice(match[0].length) };
-}
-
-function AgentReplyCard({ reply, ts }: { reply: { agent: string; kind: "question" | "handoff" | "escalation"; text: string }; ts?: string }) {
-  return (
-    <div className="group w-full py-3 px-4" data-testid="agent-reply">
-      <div className="mx-auto max-w-3xl">
-        <div className="rounded-xl border border-border/70 bg-muted/40 px-4 py-3">
-          <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <MessagesSquare className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              <span className="font-medium text-foreground">{reply.agent}</span>
-              {reply.kind === "question" ? " answered" : reply.kind === "escalation" ? " answered the escalation" : " replied to the handoff"}
-            </span>
-            {ts && <span className="ml-auto text-micro">{chatTimeAgo(new Date(ts))}</span>}
-          </div>
-          <div className="text-sm">
-            <MessageResponse mode="static">{reply.text}</MessageResponse>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ChatWorkingFooter({ context }: { context?: { isLoading: boolean; waitingOn?: AgentTalkEvent[] } }) {
+/** Footer of the message list while the agent works, or waits for other agents (from the Virtuoso context). */
+function ChatWorkingFooter({ context }: { context?: { isLoading: boolean; waitingOn?: AgentExchange[]; onAgentAnswered?: () => void; onGrow?: () => void } }) {
   const waiting = context?.waitingOn ?? [];
   return (
     <>
       {waiting.length > 0 && (
-        <div className="w-full px-4 pt-1" data-testid="agent-waiting">
-          <div className="mx-auto max-w-3xl space-y-1 pl-10">
-            {waiting.map((w) => (
-              <div key={w.id} className="flex items-center gap-2 text-caption text-muted-foreground">
-                <span className="w-3 text-center text-primary" aria-hidden>✻</span>
-                <span>
-                  <span className="font-medium text-foreground">{w.to}</span>
-                  {w.kind === "question" ? ` is answering ${w.from}…` : ` is working on what ${w.from} handed over…`}
-                </span>
-              </div>
-            ))}
+        <div className="w-full px-4 py-3">
+          <div className="mx-auto max-w-3xl space-y-5">
+            {waiting.map((x) => <WaitingExchange key={x.id} exchange={x} onEnd={context?.onAgentAnswered} onGrow={context?.onGrow} />)}
           </div>
         </div>
       )}

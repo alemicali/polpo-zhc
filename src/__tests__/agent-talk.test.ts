@@ -27,12 +27,12 @@ function setup(answer: (agent: string | undefined, last: string) => string = (a)
       return { text, sessionId: id };
     }),
     history: async (id) => sessions.get(id) ?? [],
-    agents: async () => [{ name: "health-coach" }, { name: "wealth-coach" }, { name: "researcher" }, { name: "ops" }],
+    agents: async () => [{ name: "health-coach", displayName: "Coach" }, { name: "wealth-coach", displayName: "Coach" }, { name: "researcher", displayName: "Dr. Research" }, { name: "ops" }],
     post: vi.fn(async (origin, text, agent) => { posted.push([origin.chatId, text, agent]); }),
     deliver: async (sessionId, content) => { delivered.push([sessionId, content]); },
     emit: (_event, data) => events.push({ ...data }),
   };
-  return { talk: new AgentTalk(dir, io), turns, posted, delivered, events, sessions, dir };
+  return { talk: new AgentTalk(dir, io), io, turns, posted, delivered, events, sessions, dir };
 }
 
 describe("agents talking during a chat", () => {
@@ -100,5 +100,25 @@ describe("agents talking during a chat", () => {
     expect(await execAskAgent({ agent: "", question: "x" }, talk, { chain: [] })).toMatch(/required/);
     expect(await execMessageAgent({ agent: "researcher", message: "go" }, talk, { agent: "ops", chain: [] })).toMatch(/^Handed to researcher/);
     expect(await execMessageAgent({ agent: "researcher", message: "go" }, undefined, { chain: [] })).toMatch(/cannot be reached/);
+  });
+
+  it("while it is answered, the exchange says which turn to follow; not once it is over", async () => {
+    const { talk, io, events } = setup();
+    io.title = vi.fn(async () => true);
+    const plain = io.turn;
+    io.turn = async (input) => { input.onStart?.({ sessionId: "s9", turnId: "turn-9" }); return { ...(await plain(input)), sessionId: "s9" }; };
+    await talk.askAndWait({ agent: "ops", chain: [], sessionId: "chat-1" }, "researcher", "Any news?");
+    expect(events.map((e) => [e.status, e.dmSessionId, e.turnId])).toEqual([
+      ["working", undefined, undefined], ["working", "s9", "turn-9"], ["answered", "s9", undefined],
+    ]);
+    expect(talk.working()).toEqual([]);
+    expect(io.title).toHaveBeenCalledWith("s9", "ops → Dr. Research");
+  });
+
+  it("an agent is reached by the name people know, unless two share it", async () => {
+    const { talk, turns } = setup();
+    expect(await talk.ask({ agent: "ops", chain: [] }, "dr. research", "Any news?")).toMatchObject({ to: "researcher" });
+    await vi.waitFor(() => expect(turns).toHaveLength(1));
+    await expect(talk.ask({ agent: "ops", chain: [] }, "Coach", "Hi")).rejects.toThrow('No agent "Coach"');
   });
 });
