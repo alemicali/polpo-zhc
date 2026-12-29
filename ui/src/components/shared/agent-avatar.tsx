@@ -1,6 +1,7 @@
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { HoverCard, HoverCardTrigger, HoverCardContent } from "@/components/ui/hover-card";
 import { JellyAvatar } from "@/components/shared/jelly-avatar";
+import { OttoAvatar } from "@/components/shared/otto-avatar";
 import { cn } from "@/lib/utils";
 import { config } from "@/lib/config";
 import { useAgentColor } from "@/lib/agent-colors";
@@ -16,14 +17,14 @@ function avatarUrl(avatarPath: string): string {
 export type AvatarSize = "2xs" | "xs" | "sm" | "md" | "lg" | "xl";
 
 /** The box, and the initials shown while a picture loads (0.4 of it). */
-const sizeMap: Record<AvatarSize, { box: string; text: string; mark: string }> = {
+const sizeMap: Record<AvatarSize, { box: string; text: string }> = {
   /** inline, one text line tall: next to a name in a list row */
-  "2xs": { box: "size-4", text: "text-micro", mark: "text-micro" },
-  xs: { box: "size-5", text: "text-micro", mark: "text-xs" },
-  sm: { box: "size-6", text: "text-micro", mark: "text-base" },
-  md: { box: "size-8", text: "text-xs", mark: "text-xl" },
-  lg: { box: "size-10", text: "text-sm", mark: "text-2xl" },
-  xl: { box: "size-14", text: "text-xl", mark: "text-4xl" },
+  "2xs": { box: "size-4", text: "text-micro" },
+  xs: { box: "size-5", text: "text-micro" },
+  sm: { box: "size-6", text: "text-micro" },
+  md: { box: "size-8", text: "text-xs" },
+  lg: { box: "size-10", text: "text-sm" },
+  xl: { box: "size-14", text: "text-xl" },
 };
 
 /** "Nina Rossi" → "NR", "foreman" → "F". */
@@ -34,7 +35,7 @@ function initialsOf(name: string): string {
 /**
  * An agent's avatar, the same on every screen and in the iPhone app: its picture in a circle (the
  * initials while it loads, or when it cannot), else its jelly creature in its colour. The
- * orchestrator has its octopus.
+ * orchestrator is Otto, its octopus.
  */
 export function AgentAvatar({
   avatar,
@@ -43,6 +44,7 @@ export function AgentAvatar({
   className,
   color,
   working = false,
+  orchestrator = false,
 }: {
   /** Path from agent.identity.avatar; default: the one of the agent named `name`. */
   avatar?: string;
@@ -54,16 +56,19 @@ export function AgentAvatar({
   color?: unknown;
   /** It is running something now: the creature bounces, and a dot says so. */
   working?: boolean;
+  /** Polpo itself, whatever it is called here (a name that is no agent's also finds it). */
+  orchestrator?: boolean;
 }) {
   const face = useAgentFace()(name ?? "");
   const tone = useAgentColor(face.name, color);
   const s = sizeMap[size];
-  const picture = avatar ?? face.avatar;
+  const picture = orchestrator ? undefined : avatar ?? face.avatar;
 
   if (!picture) {
-    const figure = face.orchestrator
-      ? <span aria-hidden className={cn("flex items-center justify-center leading-none", s.box, s.mark)}>🐙</span>
-      : <JellyAvatar name={face.name} working={working} slow={size === "2xs" || size === "xs"} className={cn(s.box, tone.text)} />;
+    const slow = size === "2xs" || size === "xs";
+    const figure = orchestrator || face.orchestrator
+      ? <OttoAvatar working={working} slow={slow} className={s.box} />
+      : <JellyAvatar name={face.name} working={working} slow={slow} className={cn(s.box, tone.text)} />;
     return (
       // the creature stands on its own: no disc, no ring around it
       <span className={cn("relative inline-flex shrink-0", className, "bg-transparent ring-0")} data-slot="agent-avatar">

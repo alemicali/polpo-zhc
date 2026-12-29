@@ -2233,7 +2233,7 @@ function ChatToolbar({
               </>
             ) : (
               <>
-                <span className="shrink-0 text-sm leading-none">🐙</span>
+                <AgentAvatar orchestrator size="xs" />
                 <span className="truncate text-sm font-semibold leading-5 text-foreground">{orchestratorName}</span>
                 <EngineMark engine="polpo" compact size={12} />
               </>
@@ -2330,7 +2330,7 @@ function ChatToolbar({
             </>
           ) : (
             <>
-              <span className="shrink-0 text-sm leading-none">🐙</span>
+              <AgentAvatar orchestrator size="xs" />
               <span className="truncate text-sm font-semibold leading-5 text-foreground">{orchestratorName}</span>
               <EngineMark engine="polpo" size={12} className="text-micro text-muted-foreground" />
             </>
@@ -2421,7 +2421,7 @@ function ChatEmptyState() {
       {agentConfig ? (
         <AgentAvatar avatar={agentConfig.identity?.avatar} name={agentConfig.name} size="xl" className="mb-4" />
       ) : (
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 mb-4 text-3xl">🐙</div>
+        <AgentAvatar orchestrator size="xl" className="mb-4" />
       )}
       <h2 className="mb-2 flex flex-wrap items-center justify-center gap-2 text-2xl font-semibold">
         <span>Chat with</span>
@@ -2440,7 +2440,7 @@ function ChatEmptyState() {
               onClick={() => setSelectedAgent(null)}
               className="gap-2"
             >
-              <span className="text-xs leading-none">🐙</span>
+              <AgentAvatar orchestrator size="xs" />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium">{orchestratorName}</p>
                 <p className="text-caption text-muted-foreground">Orchestrator</p>

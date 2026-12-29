@@ -1,8 +1,7 @@
 /**
  * Avatars for Groups members.
  *
- * Avatars reuse AgentAvatar (identity.avatar via /api/v1/files/read) and the
- * 🐙 mark the chat page uses for Polpo.
+ * Avatars reuse AgentAvatar: the agents' and Polpo's, as in the chats.
  */
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { cn } from "@/lib/utils";
@@ -10,28 +9,16 @@ import type { GroupMember } from "./use-member-directory";
 
 type AvatarSize = "xs" | "sm" | "md";
 
-const ORCHESTRATOR_SIZE: Record<AvatarSize, string> = {
-  xs: "h-5 w-5 text-micro",
-  sm: "h-6 w-6 text-xs",
-  md: "h-8 w-8 text-base",
-};
-
 export function MemberAvatar({ member, size = "sm", className }: {
   member: GroupMember;
   size?: AvatarSize;
   className?: string;
 }) {
-  if (member.isOrchestrator) {
-    return (
-      <div className={cn("flex shrink-0 items-center justify-center rounded-avatar bg-primary/10", ORCHESTRATOR_SIZE[size], className)}>
-        🐙
-      </div>
-    );
-  }
   return (
     <AgentAvatar
       avatar={member.avatar}
       name={member.name}
+      orchestrator={member.isOrchestrator}
       size={size}
       className={cn("shrink-0", className)}
     />

@@ -150,7 +150,7 @@ export interface JellyMotion {
 export const JELLY_STILL: JellyMotion = { stretchX: 1, stretchY: 1, hop: 0, glance: 0, blink: false, lean: 0, wobble: 0 };
 
 /** One hop in a loop of `period` seconds: squash to take off, up and stretched, down, squash on landing. */
-function hopAt(t: number, period: number): { lift: number; stretch: number } {
+export function hopAt(t: number, period: number): { lift: number; stretch: number } {
   const x = (t % period) / Math.min(0.8, period * 0.95);
   if (x < 0 || x >= 1) return { lift: 0, stretch: 0 };
   if (x < 0.18) return { lift: 0, stretch: -0.12 * Math.sin((x / 0.18) * Math.PI) };
@@ -177,9 +177,6 @@ export function jellyMotion(time: number, seed: number, working: boolean): Jelly
     blink: (time + (seed % 11)) % (3.4 + (seed % 5) * 0.55) < 0.13,
   };
 }
-
-/** The app's clock (seconds since 2001), so an agent is at the same point of its loop everywhere. */
-export const jellyClock = () => Date.now() / 1000 - 978_307_200;
 
 /** The body and the eyes at one moment, as SVG path data in a 100 × 100 box (moves may leave it). */
 export function jellyFrame(shape: JellyShape, eyes: JellyEyes, m: JellyMotion, time = 0): { body: string; eyes: string } {

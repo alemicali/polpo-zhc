@@ -89,7 +89,7 @@ function ChatHeaderCenter() {
               size="xs"
             />
           ) : (
-            <span className="shrink-0 text-sm leading-none">🐙</span>
+            <AgentAvatar orchestrator size="xs" />
           )}
           <span className="truncate text-xs font-semibold text-foreground">{inGroup ? "Group chat" : agentName}</span>
           {!inGroup && (agentConfig
