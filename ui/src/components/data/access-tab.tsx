@@ -67,7 +67,7 @@ export function AccessTab({ source, registry, datasets }: { source: DataSource; 
             const scope = !grant ? "No access" : grant.datasets.length === 0 || grant.datasets.includes("*") ? "All datasets" : `${grant.datasets.length} dataset${grant.datasets.length === 1 ? "" : "s"}: ${grant.datasets.join(", ")}`;
             return (
               <li key={name} className="flex flex-wrap items-center gap-3 px-3 py-3 sm:flex-nowrap">
-                <AgentAvatar avatar={agent?.identity?.avatar} name={name} color={agent?.identity?.color} size="md" fallbackVariant="circle" shape="circle" />
+                <AgentAvatar avatar={agent?.identity?.avatar} name={name} color={agent?.identity?.color} size="md" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{agent?.identity?.displayName ?? name}{!agent && <span className="ml-2 text-micro font-normal text-warning">agent not found</span>}</div>
                   <div className="truncate text-micro text-muted-foreground">{scope}{grant?.excludedFields?.length ? ` · ${grant.excludedFields.length} hidden field${grant.excludedFields.length === 1 ? "" : "s"}` : ""}</div>

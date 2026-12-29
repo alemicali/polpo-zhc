@@ -118,18 +118,16 @@ describe("rendered", () => {
     for (const a of agents) {
       const row = [...host.querySelectorAll("span.block")].find((s) => s.textContent === a.label)?.closest("div");
       expect(row, a.name).toBeTruthy();
-      const avatar = row!.querySelector(`.bg-agent-${agentColorIndexFromName(a.name)}`);
-      expect(avatar, a.name).toBeTruthy();
-      expect(avatar!.textContent).toBe(a.name.slice(0, 2).toUpperCase());
+      expect(row!.querySelector(`[data-testid=jelly-avatar].text-agent-${agentColorIndexFromName(a.name)}`), a.name).toBeTruthy();
     }
     expect(host.querySelector("svg.lucide-bot")).toBeNull();
   });
 
-  it("AgentAvatar's icon fallback keeps the agent's colour when only a size is given", () => {
-    act(() => root.render(<AgentAvatar name="alice" size="md" iconClassName="shrink-0" />));
-    const svg = host.querySelector("svg")!;
-    expect(svg.getAttribute("class")).toContain(`text-agent-${agentColorIndexFromName("alice")}`);
-    expect(svg.getAttribute("class")).toContain("shrink-0");
+  it("an agent without a picture is drawn in its colour, chosen or by its name", () => {
+    act(() => root.render(<AgentAvatar name="alice" size="md" />));
+    expect(host.querySelector("svg")!.getAttribute("class")).toContain(`text-agent-${agentColorIndexFromName("alice")}`);
+    act(() => root.render(<AgentAvatar name="alice" color="agent3" size="md" />));
+    expect(host.querySelector("svg")!.getAttribute("class")).toContain("text-agent-3");
   });
 
   it("lists of agents use the shared avatar, not a plain Bot icon", () => {

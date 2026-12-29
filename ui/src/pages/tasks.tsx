@@ -149,7 +149,6 @@ const TaskRow = memo(function TaskRow({
   const phase = task.phase && task.phase !== "execution" ? phaseConfig[task.phase] : null;
   const agent = agentConfigMap[task.assignTo];
   const identity = agent?.identity;
-  const hasAvatar = !!identity?.avatar;
 
   const unresolvedDeps = task.dependsOn.filter((depId) => {
     const dep = allTasks?.find(t => t.id === depId);
@@ -230,12 +229,7 @@ const TaskRow = memo(function TaskRow({
         <div className="flex items-center gap-1.5 shrink-0 min-w-0 max-w-[140px]">
           {fields.avatar && (
             <div className="shrink-0">
-              {hasAvatar
-                ? <AgentAvatar avatar={identity?.avatar} name={task.assignTo} size="xs" />
-                : <div className="flex items-center justify-center rounded-lg size-5 bg-muted/50">
-                    <AgentAvatar name={task.assignTo} size="xs" />
-                  </div>
-              }
+              <AgentAvatar avatar={identity?.avatar} name={task.assignTo} size="xs" />
             </div>
           )}
           <span className="text-micro text-muted-foreground truncate">
@@ -584,7 +578,6 @@ const TaskCard = memo(function TaskCard({
   const phase = task.phase && task.phase !== "execution" ? phaseConfig[task.phase] : null;
   const agent = agentConfigMap[task.assignTo];
   const identity = agent?.identity;
-  const hasAvatar = !!identity?.avatar;
 
   // Check if task is blocked by unresolved dependencies
   const unresolvedDeps = task.dependsOn.filter((depId) => {
@@ -673,12 +666,7 @@ const TaskCard = memo(function TaskCard({
             <div className="flex items-center gap-1.5 mt-1 min-w-0">
               {fields.avatar && (
                 <div className="shrink-0">
-                  {hasAvatar
-                    ? <AgentAvatar avatar={identity?.avatar} name={task.assignTo} size="xs" />
-                    : <div className="flex items-center justify-center rounded-lg size-5 bg-muted/50">
-                        <AgentAvatar name={task.assignTo} size="xs" />
-                      </div>
-                  }
+                  <AgentAvatar avatar={identity?.avatar} name={task.assignTo} size="xs" />
                 </div>
               )}
               <div className="flex flex-col min-w-0">

@@ -311,12 +311,10 @@ function SessionRow({
                 ? (
                   <RowAvatar
                     avatar={agent?.identity?.avatar}
-                    name={agentName}
+                    name={session.agent}
                     color={agent?.identity?.color}
                     size="xs"
                     className="size-4"
-                    fallbackVariant="circle"
-                    shape="circle"
                   />
                 )
                 : <OrchestratorMark className="size-4 text-micro" />
@@ -970,16 +968,14 @@ export function ChatHistoryList({
               ? (
                 <RowAvatar
                   avatar={agent.identity?.avatar}
-                  name={section.label}
+                  name={agent.name}
                   color={agent.identity?.color}
                   size="xs"
-                  fallbackVariant="circle"
-                  shape="circle"
                 />
               )
               : key === ORCHESTRATOR_KEY
                 ? <OrchestratorMark className="size-5 text-caption" />
-                : <RowAvatar name={section.label} size="xs" fallbackVariant="circle" shape="circle" />}
+                : <RowAvatar name={section.label} size="xs" />}
             <span className="min-w-0 flex-1 truncate font-medium">{section.label}</span>
             <span className={cn("text-micro tabular-nums transition-opacity group-hover/agent:opacity-0", styles.muted)}>
               {section.items.length}
@@ -1073,12 +1069,10 @@ export function ChatHistoryList({
                   <DropdownMenuItem key={agent.name} onSelect={() => onNew(agent.name)} className="gap-2">
                     <RowAvatar
                       avatar={agent.identity?.avatar}
-                      name={agentLabel(agent.name)}
+                      name={agent.name}
                       color={agent.identity?.color}
                       size="xs"
                       className="size-4"
-                      fallbackVariant="circle"
-                      shape="circle"
                     />
                     <span className="min-w-0 flex-1 truncate">{agentLabel(agent.name)}</span>
                   </DropdownMenuItem>

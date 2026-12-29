@@ -153,7 +153,7 @@ function AgentPreview({ result }: { result: SearchResult }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3">
-        <AgentAvatar avatar={a?.identity?.avatar} name={result.id} color={a?.identity?.color} size="lg" fallbackVariant="circle" shape="circle" />
+        <AgentAvatar avatar={a?.identity?.avatar} name={result.id} color={a?.identity?.color} size="lg" />
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold">{a?.identity?.displayName ?? result.title}</p>
           <p className="truncate text-xs text-muted-foreground">{a?.role ?? a?.identity?.title ?? result.subtitle}</p>

@@ -82,7 +82,7 @@ export function AgentHierarchyCard() {
           <div className="min-w-0" data-testid="hierarchy-manager">
             <Label icon={ArrowUpRight}>Reports to</Label>
             <div className="flex min-w-0 items-center gap-2 rounded-md border border-border/30 bg-muted/10 px-2.5 py-1.5 text-xs text-muted-foreground">
-              <AgentAvatar name={agent.reportsTo} size="md" iconClassName="shrink-0" />
+              <AgentAvatar name={agent.reportsTo} size="md" />
               <span className="min-w-0 truncate font-mono" title={agent.reportsTo}>{agent.reportsTo}</span>
             </div>
           </div>

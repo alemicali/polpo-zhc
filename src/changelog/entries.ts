@@ -33,6 +33,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-29-jelly-avatars",
+    date: "2026-12-29",
+    kind: "improved",
+    title: "Gli agenti senza foto hanno la loro creatura, come sull'iPhone",
+    summary: "Al posto delle iniziali, la stessa creaturina gelatinosa dell'app: stessa forma, stesso colore, stessi movimenti.",
+    body: [
+      "Sul telefono un agente senza foto era una creaturina con gli occhi, sul web due lettere o un robot. Ora è uguale dappertutto.",
+      "",
+      "- **Sempre la stessa**: la forma viene dal nome dell'agente, il colore è il suo. Nina è la stessa sul web e sull'iPhone.",
+      "- **È viva**: respira, ondeggia, ogni tanto salta e sbatte gli occhi. Quando l'agente lavora rimbalza e ha un puntino.",
+      "- **Le foto restano**, sempre in un cerchio, e ora si vedono anche negli elenchi dove prima c'era solo un'icona.",
+      "- Se nel tuo sistema hai ridotto le animazioni, le creature stanno ferme.",
+    ].join("\n"),
+  },
+  {
     id: "2026-12-29-agents-talk-live",
     date: "2026-12-29",
     kind: "improved",

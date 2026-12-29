@@ -66,7 +66,7 @@ export function SourceCell({ d, avatars }: { d: DecisionLogSummary; avatars?: Re
   if (c.kind === "agent" && c.id) {
     return (
       <span className="flex min-w-0 items-center gap-2">
-        <AgentAvatar avatar={avatars?.[c.id]} name={c.id} size="xs" fallbackVariant="circle" shape="circle" />
+        <AgentAvatar avatar={avatars?.[c.id]} name={c.id} size="xs" />
         <span className="min-w-0">
           <Link to={`/agents/${encodeURIComponent(c.id)}`} onClick={stop} className="block truncate hover:underline">{c.id}</Link>
           {c.taskId && <Link to={`/tasks/${encodeURIComponent(c.taskId)}`} onClick={stop} className="block truncate text-caption text-muted-foreground hover:underline">Task {c.taskId.slice(0, 8)}</Link>}

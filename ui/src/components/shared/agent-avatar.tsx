@@ -1,9 +1,10 @@
-import { Bot } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { HoverCard, HoverCardTrigger, HoverCardContent } from "@/components/ui/hover-card";
+import { JellyAvatar } from "@/components/shared/jelly-avatar";
 import { cn } from "@/lib/utils";
 import { config } from "@/lib/config";
 import { useAgentColor } from "@/lib/agent-colors";
+import { useAgentFace } from "@/lib/agent-faces";
 
 const base = config.baseUrl || "";
 
@@ -12,99 +13,79 @@ function avatarUrl(avatarPath: string): string {
   return `${base}/api/v1/files/read?path=${encodeURIComponent(avatarPath)}`;
 }
 
-type AvatarSize = "2xs" | "xs" | "sm" | "md" | "lg" | "xl";
+export type AvatarSize = "2xs" | "xs" | "sm" | "md" | "lg" | "xl";
 
-const sizeMap: Record<AvatarSize, { avatar: string; icon: string }> = {
+/** The box, and the initials shown while a picture loads (0.4 of it). */
+const sizeMap: Record<AvatarSize, { box: string; text: string; mark: string }> = {
   /** inline, one text line tall: next to a name in a list row */
-  "2xs": { avatar: "size-4", icon: "h-2.5 w-2.5" },
-  xs: { avatar: "size-5", icon: "h-2.5 w-2.5" },
-  sm: { avatar: "size-6", icon: "h-3 w-3" },
-  md: { avatar: "size-8", icon: "h-4 w-4" },
-  lg: { avatar: "size-10", icon: "h-5 w-5" },
-  xl: { avatar: "size-14", icon: "h-7 w-7" },
+  "2xs": { box: "size-4", text: "text-micro", mark: "text-micro" },
+  xs: { box: "size-5", text: "text-micro", mark: "text-xs" },
+  sm: { box: "size-6", text: "text-micro", mark: "text-base" },
+  md: { box: "size-8", text: "text-xs", mark: "text-xl" },
+  lg: { box: "size-10", text: "text-sm", mark: "text-2xl" },
+  xl: { box: "size-14", text: "text-xl", mark: "text-4xl" },
 };
 
-/** Pull up to 2 letters out of an agent name: words → first letters; CamelCase → first 2 caps; otherwise → first 2 chars. */
-function initialsOf(name?: string): string {
-  if (!name) return "";
-  const parts = name.trim().split(/[\s_\-/.]+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  const camel = name.match(/[A-Z][a-z]*/g);
-  if (camel && camel.length >= 2) return (camel[0][0] + camel[1][0]).toUpperCase();
-  return name.slice(0, 2).toUpperCase();
+/** "Nina Rossi" → "NR", "foreman" → "F". */
+function initialsOf(name: string): string {
+  return name.split(/[\s\-_]+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
 }
 
+/**
+ * An agent's avatar, the same on every screen and in the iPhone app: its picture in a circle (the
+ * initials while it loads, or when it cannot), else its jelly creature in its colour. The
+ * orchestrator has its octopus.
+ */
 export function AgentAvatar({
   avatar,
   name,
   size = "md",
   className,
-  iconClassName,
-  fallbackVariant = "icon",
-  shape = "square",
   color,
+  working = false,
 }: {
-  /** avatar path from agent.identity?.avatar */
+  /** Path from agent.identity.avatar; default: the one of the agent named `name`. */
   avatar?: string;
-  /** agent name (for alt text + initials fallback) */
+  /** The agent's name, best the technical one: the creature and its colour come from it. */
   name?: string;
   size?: AvatarSize;
   className?: string;
-  /** Extra classes for the fallback Bot icon (in the agent's colour unless they set one) */
-  iconClassName?: string;
-  /** What to render when no avatar is configured.
-   *  - "icon": just the Bot lucide icon (legacy default)
-   *  - "circle": a coloured circle with the agent's initials — looks like a real avatar */
-  fallbackVariant?: "icon" | "circle";
-  /** Box shape — applied both to image and initials fallback so they match.
-   *  - "square": a rounded-lg square (legacy default)
-   *  - "circle": rounded-avatar — use this when the fallback is a circle so visual sizes match */
-  shape?: "square" | "circle";
   /** The agent's colour (identity.color: "agent3"); default: the one it chose, else by its name. */
   color?: unknown;
+  /** It is running something now: the creature bounces, and a dot says so. */
+  working?: boolean;
 }) {
-  const radius = shape === "circle" ? "rounded-avatar" : "rounded-lg";
+  const face = useAgentFace()(name ?? "");
+  const tone = useAgentColor(face.name, color);
   const s = sizeMap[size];
-  const tone = useAgentColor(name, color);
+  const picture = avatar ?? face.avatar;
 
-  if (!avatar) {
-    if (fallbackVariant === "circle") {
-      const initials = initialsOf(name);
-      return (
-        <div className={cn(
-          s.avatar,
-          radius,
-          tone.solid, "flex items-center justify-center font-semibold tabular-nums select-none",
-          // Pick a font size that matches the avatar size — initials only.
-          (size === "2xs" || size === "xs") && "text-micro",
-          size === "sm" && "text-micro",
-          size === "md" && "text-micro",
-          size === "lg" && "text-xs",
-          size === "xl" && "text-sm",
-          className,
-        )}>
-          {initials || <Bot className={cn(s.icon, iconClassName)} />}
-        </div>
-      );
-    }
-    return <Bot className={cn(s.icon, tone.text, iconClassName)} />;
+  if (!picture) {
+    const figure = face.orchestrator
+      ? <span aria-hidden className={cn("flex items-center justify-center leading-none", s.box, s.mark)}>🐙</span>
+      : <JellyAvatar name={face.name} working={working} slow={size === "2xs" || size === "xs"} className={cn(s.box, tone.text)} />;
+    return (
+      // the creature stands on its own: no disc, no ring around it
+      <span className={cn("relative inline-flex shrink-0", className, "bg-transparent ring-0")} data-slot="agent-avatar">
+        {figure}
+        {working && <WorkingDot />}
+      </span>
+    );
   }
 
-  const url = avatarUrl(avatar);
-
-  const avatarEl = (
-    <Avatar className={cn(s.avatar, radius, className)}>
-      <AvatarImage src={url} alt={name ?? "Agent"} className="object-cover" />
-      <AvatarFallback className={cn(radius, tone.solid)}>
-        <Bot className={cn(s.icon, iconClassName)} />
-      </AvatarFallback>
-    </Avatar>
-  );
-
+  const url = avatarUrl(picture);
+  const label = face.label || "Agent";
   return (
     <HoverCard openDelay={300} closeDelay={100}>
       <HoverCardTrigger asChild>
-        {avatarEl}
+        <span className={cn("relative inline-flex shrink-0 rounded-avatar", className, working && "ring-2 ring-info ring-offset-2 ring-offset-background")} data-slot="agent-avatar">
+          <Avatar className={cn(s.box, "rounded-avatar")}>
+            <AvatarImage src={url} alt={label} className="object-cover" />
+            <AvatarFallback className={cn("rounded-avatar bg-muted font-semibold text-muted-foreground select-none", s.text)}>
+              {initialsOf(label)}
+            </AvatarFallback>
+          </Avatar>
+        </span>
       </HoverCardTrigger>
       <HoverCardContent
         side="right"
@@ -113,13 +94,15 @@ export function AgentAvatar({
       >
         <img
           src={url}
-          alt={name ?? "Agent"}
+          alt={label}
           className="rounded-lg w-48 h-48 object-cover"
         />
-        {name && (
-          <p className="text-xs text-center text-muted-foreground mt-1.5 font-medium">{name}</p>
-        )}
+        <p className="text-xs text-center text-muted-foreground mt-1.5 font-medium">{label}</p>
       </HoverCardContent>
     </HoverCard>
   );
+}
+
+function WorkingDot() {
+  return <span aria-hidden className="absolute bottom-0 right-0 size-[26%] rounded-pill border border-background bg-info" data-testid="agent-working-dot" />;
 }

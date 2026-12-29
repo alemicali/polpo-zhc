@@ -37,7 +37,7 @@ function IdentityIcon({ identity, agents }: { identity: ConnectorIdentity; agent
   const p = parseIdentity(identity);
   if (p?.kind === "agent") {
     const agent = agents.find((a) => a.name === p.agent);
-    return <AgentAvatar avatar={agent?.avatar} name={p.agent} size="sm" fallbackVariant="circle" shape="circle" />;
+    return <AgentAvatar avatar={agent?.avatar} name={p.agent} size="sm" />;
   }
   return <span className="text-muted-foreground">{p?.kind === "org" ? <Building2 className="h-4 w-4" /> : <User className="h-4 w-4" />}</span>;
 }

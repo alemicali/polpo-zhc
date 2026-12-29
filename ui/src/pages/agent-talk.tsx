@@ -10,7 +10,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, ArrowLeft, ArrowUpRight, Loader2, MessagesSquare, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AgentBubble, Elapsed, FaceAvatar, FoldedText, LiveAnswer, WhoLine } from "@/components/agent-talk/agent-exchange";
+import { AgentAvatar } from "@/components/shared/agent-avatar";
+import { AgentBubble, Elapsed, FoldedText, LiveAnswer, WhoLine } from "@/components/agent-talk/agent-exchange";
 import { useChatActions } from "@/hooks/chat-context";
 import { setActiveChatRoom } from "@/hooks/use-chat-room";
 import { useLayoutMode } from "@/hooks/use-layout-mode";
@@ -73,9 +74,10 @@ const VERBS: Record<AgentExchange["kind"], string> = { question: "asks", handoff
 // ── The list ────────────────────────────────────────────────────────────────
 
 function CouplePictures({ couple }: { couple: AgentCouple }) {
+  const busy = couple.exchanges.filter((x) => x.status === "working").map((x) => x.to);
   return (
-    <span className="flex shrink-0 -space-x-1">
-      {[couple.a, couple.b].map((name) => <FaceAvatar key={name} agent={name} size="md" className="ring-2 ring-card" />)}
+    <span className="flex shrink-0 gap-0.5">
+      {[couple.a, couple.b].map((name) => <AgentAvatar key={name} name={name} size="md" working={busy.includes(name)} />)}
     </span>
   );
 }
@@ -241,7 +243,7 @@ function Conversation({
                   <ul><TalkMessage item={{ id: `${x.id}-ask`, from: x.from, to: x.to, ts: x.startedAt, text: x.message, kind: x.kind, exchange: x }} right={x.from === couple.b} onOpenChat={onOpenChat} /></ul>
                 )}
                 <div className={cn("flex flex-col gap-1.5", x.to === couple.b ? "items-end" : "items-start")}>
-                  <WhoLine from={x.to} verb={x.kind === "handoff" ? "is working for" : "is answering"} to={x.from}><Elapsed since={x.startedAt} /></WhoLine>
+                  <WhoLine from={x.to} verb={x.kind === "handoff" ? "is working for" : "is answering"} to={x.from} working><Elapsed since={x.startedAt} /></WhoLine>
                   <AgentBubble agent={x.to} className="w-full sm:w-[80%]"><LiveAnswer exchange={x} onEnd={onEnd} /></AgentBubble>
                 </div>
               </li>

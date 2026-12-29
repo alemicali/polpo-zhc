@@ -85,7 +85,7 @@ function ChatHeaderCenter() {
           ) : agentConfig ? (
             <AgentAvatar
               avatar={agentConfig.identity?.avatar}
-              name={agentName}
+              name={agentConfig.name}
               size="xs"
             />
           ) : (
