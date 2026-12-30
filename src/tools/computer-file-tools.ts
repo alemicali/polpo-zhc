@@ -15,7 +15,7 @@ import { nanoid } from "nanoid";
 import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { FileSystem } from "@polpo-ai/core/filesystem";
-import { isPathAllowed, isRemoteRoots } from "./path-sandbox.js";
+import { isPathAllowed, isRemoteRoots, remoteAllowedRoots, withAllowedPaths } from "./path-sandbox.js";
 import { readBytes, writeBytes } from "./tool-fs.js";
 
 /** Largest file moved in one call. */
@@ -63,6 +63,20 @@ export function serverOutputsDir(polpoDir: string): string {
  */
 export function defaultComputerRoots(roots: ServerFileRoots): string[] {
   return [...DEFAULT_COMPUTER_ROOTS, roots.cwd, ...(roots.outputsDir ? [roots.outputsDir] : [])];
+}
+
+/**
+ * Where a chat's file tools (image_analyze, pdf_*, excel_*, audio_*, read, write…) reach on the
+ * agent's remote computer: the same folders as copy_to_computer and browser_upload there, marked as
+ * the computer's (`outputs: false` for an agent limited by its own allowedPaths). A task run has its
+ * own (remoteRunRoots in adapters/engine.ts).
+ */
+export function chatComputerRoots(cwd: string, polpoDir: string | undefined, o: { outputs?: boolean } = {}): string[] {
+  const roots = defaultComputerRoots({
+    cwd, attachmentsDir: serverAttachmentsDir(cwd, polpoDir),
+    ...(polpoDir && o.outputs !== false ? { outputsDir: serverOutputsDir(polpoDir) } : {}),
+  });
+  return withAllowedPaths(remoteAllowedRoots({ cwd }), ...roots);
 }
 
 /** The attachments folder of a project: <workDir>/workspace/attachments, workDir being .polpo's parent. */

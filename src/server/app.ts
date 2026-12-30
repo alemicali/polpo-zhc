@@ -896,11 +896,14 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       // Cowork chats keep their files in the remote VM: every tool that touches files goes there too
       const chatShell = o.chatShell(agentConfig, context?.sessionId);
       const chatFs = o.chatFileSystem(agentConfig, context?.sessionId);
+      // on a remote computer paths are that computer's: its home, /tmp and mounted volumes too, as in tasks
+      const { chatComputerRoots } = await import("../tools/computer-file-tools.js");
+      const chatRoots = chatRemote ? chatComputerRoots(o.getAgentWorkDir(), polpoDir, { outputs: !agentConfig.allowedPaths }) : undefined;
       const tools: any[] = await createAllTools({
         cwd: o.getAgentWorkDir(),
         ...(agentConfig.imageModel ? { imageModel: agentConfig.imageModel } : {}),
         allowedTools: agentConfig.allowedTools,
-        allowedPaths: undefined,
+        allowedPaths: chatRoots,
         ...(agentConfig.allowedPaths ? { browseServerFiles: false } : {}),
         // its skills' bundled files (references/, scripts/) and the playbooks, read-only: the chat
         // workspace makes the same folders readable to commands
@@ -970,7 +973,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         emit: (payload) => o.emit("artifact:changed", payload),
         // artifact_from_file: a file of its chat workspace (the Cowork VM's or this machine's), copied out
         readFile: workspaceFileReader({
-          cwd: o.getAgentWorkDir(), tempDir: join(polpoDir, "tmp"),
+          cwd: o.getAgentWorkDir(), tempDir: join(polpoDir, "tmp"), ...(chatRoots ? { allowedPaths: chatRoots } : {}),
           remote: { readFileBuffer: async (p: string) => chatFs.readFileBuffer ? chatFs.readFileBuffer(p) : Buffer.from(await chatFs.readFile(p)) },
         }),
       })));
@@ -978,6 +981,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       tools.push(...createStorageAgentTools(polpoDir, agentConfig.name, agentConfig.allowedTools, {
         vaultStore: o.getVaultStore(),
         cwd: o.getAgentWorkDir(),
+        ...(chatRoots ? { allowedPaths: chatRoots } : {}),
         emit: (payload) => o.emit("storage:changed", payload),
         emitFileChanged: (payload) => o.emit("file:changed", payload),
         fs: chatFs,

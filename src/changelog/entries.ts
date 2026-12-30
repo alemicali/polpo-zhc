@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-30-chat-computer-files",
+    date: "2026-12-30",
+    kind: "fixed",
+    title: "In chat gli agenti aprono tutti i file del loro computer",
+    summary: "Foto, PDF ed Excel si aprono anche dalle cartelle condivise, non solo dalla cartella di lavoro.",
+    body: "Quando scrivevi in chat a un agente con un suo computer, o quando un altro agente gli chiedeva qualcosa, gli strumenti per immagini, PDF, Excel, Word e audio aprivano solo i file della sua cartella di lavoro. Una foto in una cartella condivisa tra agenti, o appena scaricata, veniva rifiutata. Nelle attività invece funzionava. Ora vale lo stesso dappertutto: la cartella di lavoro, la sua cartella personale, quella temporanea e i bucket collegati al suo computer.",
+  },
+  {
     id: "2026-12-30-agents-hand-files",
     date: "2026-12-30",
     kind: "fixed",
