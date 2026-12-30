@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-30-agent-chip",
+    date: "2026-12-30",
+    kind: "improved",
+    title: "Un'etichetta per ogni agente al lavoro per te",
+    summary: "Sopra la casella di scrittura vedi chi sta rispondendo; un clic lo apre.",
+    body: "Quando in una chat un agente chiede qualcosa a un altro, sopra la casella di scrittura compare una piccola etichetta con la sua faccia, per esempio «WhatsApp is answering», e da quanto lavora. Un clic mostra la domanda e la risposta mentre la scrive, un altro clic la richiude. Se lavorano più agenti c'è un'etichetta per ciascuno. Prima tutto questo stava sempre aperto in fondo alla chat e prendeva molto spazio. La risposta finita arriva come sempre tra i messaggi.",
+  },
+  {
     id: "2026-12-29-jelly-avatars",
     date: "2026-12-29",
     kind: "improved",

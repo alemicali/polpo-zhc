@@ -7,6 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEvents } from "@polpo-ai/react";
 import { agentTalkApi, isAgentExchange, type AgentExchange } from "@/lib/agent-talk-api";
 
+const RECHECK_MS = 30_000;
+
 export function useWaitingAgents(sessionId: string | null | undefined): { waiting: AgentExchange[]; refresh: () => void } {
   const { events } = useEvents(["agent:message"], 100);
   const [fetched, setFetched] = useState<{ after?: string; list: AgentExchange[] }>({ list: [] });
@@ -38,5 +40,12 @@ export function useWaitingAgents(sessionId: string | null | undefined): { waitin
     });
     return [...latest.values()].filter((x) => x.fromSessionId === sessionId && x.status === "working");
   }, [events, fetched, sessionId]);
+  // the event that says it is over may be missed (a dropped connection): look again now and then
+  const busy = waiting.length > 0;
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(refresh, RECHECK_MS);
+    return () => window.clearInterval(timer);
+  }, [busy, refresh]);
   return { waiting, refresh };
 }
