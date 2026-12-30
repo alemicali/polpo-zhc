@@ -242,6 +242,20 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     return roots;
   }
 
+  /**
+   * Where a new file or folder with a relative path goes: the agents' workspace, unless the path
+   * starts in a folder of the project ("workspace/…", ".polpo/…"). Files shows the workspace and
+   * agents reach only it: in the project folder above it a file would be seen by nobody.
+   */
+  async function homeOfNew(relativePath: string): Promise<string> {
+    const { workDir, agentWorkDir, fs } = getDeps();
+    if (agentWorkDir === workDir) return workDir;
+    const [first, ...rest] = relativePath.split("/");
+    if (rest.length === 0) return agentWorkDir;
+    const info = await fs.stat(resolve(workDir, first!)).catch(() => null);
+    return info?.isDirectory ? workDir : agentWorkDir;
+  }
+
   /** A task output that is in the bucket now, not on disk (same sandboxing as resolveSandboxed), or null. */
   async function movedFor(requestPath: string): Promise<{ path: string; size: number } | null> {
     const outputs = getDeps().outputs;
@@ -725,6 +739,8 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
     const destPath = (body.path as string | undefined) ?? ".";
     const roots = getAllowedRoots();
     const direct = await directFor(destPath);
+    // no destination: each file goes where homeOfNew says
+    const anywhere = !direct && (destPath === "" || destPath === "." || destPath === "./");
     let resolvedDir: string;
     if (direct) {
       if (direct.readOnly) return c.json({ ok: false, error: `${direct.name} is read-only` }, 403);
@@ -764,8 +780,9 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
         return c.json({ ok: false, error: "Invalid or duplicate relative upload path" }, 400);
       }
 
-      const filePath = resolve(resolvedDir, relativePath);
-      const rel = relative(resolvedDir, filePath);
+      const base = anywhere ? await homeOfNew(relativePath) : resolvedDir;
+      const filePath = resolve(base, relativePath);
+      const rel = relative(base, filePath);
       if (rel.startsWith("..") || isAbsolute(rel) || rel === "") {
         return c.json({ ok: false, error: "Invalid relative upload path" }, 400);
       }
@@ -778,7 +795,7 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       candidates.push({ file, filePath, relativePath });
     }
 
-    const uploaded: { name: string; path: string; size: number }[] = [];
+    const uploaded: { name: string; path: string; size: number; absolutePath: string }[] = [];
     for (const { file, filePath, relativePath } of candidates) {
       const data = new Uint8Array(await file.arrayBuffer());
       if (direct) {
@@ -788,7 +805,7 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
           if (uploaded.length === 0) return directFailure(c, error);
           break;
         }
-        uploaded.push({ name: file.name, path: relativePath, size: data.byteLength });
+        uploaded.push({ name: file.name, path: relativePath, size: data.byteLength, absolutePath: filePath });
         continue;
       }
       await fs.mkdir(dirname(filePath));
@@ -797,11 +814,11 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
       } else {
         await fs.writeFile(filePath, new TextDecoder().decode(data));
       }
-      uploaded.push({ name: file.name, path: relativePath, size: data.byteLength });
+      uploaded.push({ name: file.name, path: relativePath, size: data.byteLength, absolutePath: filePath });
     }
 
     for (const u of uploaded) {
-      const uploadedPath = resolve(resolvedDir, u.path);
+      const uploadedPath = u.absolutePath;
       deps.emit("file:changed", { path: uploadedPath, dir: dirname(uploadedPath), action: "created", source: "server" });
     }
 
@@ -840,11 +857,11 @@ export function fileRoutes(getDeps: () => FileRouteDeps): OpenAPIHono {
 
     const roots = getAllowedRoots();
     const parent = dirname(body.path);
-    const resolvedParent = await resolveSandboxed(parent === "." ? "." : parent, roots, fs);
-    if (!resolvedParent) return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
+    const resolvedParent = parent === "." ? await homeOfNew(basename(body.path)) : await resolveSandboxed(parent, roots, fs);
+    if (!resolvedParent || basename(body.path) === "..") return c.json({ ok: false, error: "Invalid or disallowed path" }, 400);
 
     const newDir = resolve(resolvedParent, basename(body.path));
-    if (await fs.exists(newDir)) return c.json({ ok: false, error: "Directory already exists" }, 400);
+    if (await fs.exists(newDir) || (parent === "." && await fs.exists(resolve(deps.workDir, basename(body.path))))) return c.json({ ok: false, error: "Directory already exists" }, 400);
 
     await fs.mkdir(newDir);
     deps.emit("file:changed", { path: newDir, dir: resolvedParent, action: "created", source: "server" });
