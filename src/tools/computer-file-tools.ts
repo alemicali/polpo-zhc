@@ -43,6 +43,26 @@ export interface ServerFileRoots {
   cwd: string;
   /** Where chat and channel attachments are saved (workspace/attachments): files from the computer land here. */
   attachmentsDir: string;
+  /**
+   * What agents delivered (register_outcome, task outputs: <.polpo>/output). Only this part of
+   * .polpo: it is how an agent takes a file another one handed over. Absent: not reachable.
+   */
+  outputsDir?: string;
+}
+
+const serverRoots = (roots: ServerFileRoots): string[] => [roots.cwd, roots.attachmentsDir, ...(roots.outputsDir ? [roots.outputsDir] : [])];
+
+/** <.polpo>/output: the files agents delivered, in chats and tasks. */
+export function serverOutputsDir(polpoDir: string): string {
+  return join(polpoDir, "output");
+}
+
+/**
+ * Folders of a remote computer for an agent without limits of its own: the usual ones, and the same
+ * working directory (and deliveries folder) it has on the server, where its shell and tools work.
+ */
+export function defaultComputerRoots(roots: ServerFileRoots): string[] {
+  return [...DEFAULT_COMPUTER_ROOTS, roots.cwd, ...(roots.outputsDir ? [roots.outputsDir] : [])];
 }
 
 /** The attachments folder of a project: <workDir>/workspace/attachments, workDir being .polpo's parent. */
@@ -59,14 +79,14 @@ function formatSize(bytes: number): string {
   return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** Inside the working directory or the attachments, and not Polpo's own data (.polpo). */
+/** Inside the working directory, the attachments or what agents delivered, and not Polpo's own data (the rest of .polpo). */
 function isServerPathAllowed(roots: ServerFileRoots, full: string): boolean {
-  return [roots.cwd, roots.attachmentsDir].some((root) => isPathAllowed(full, [root])
+  return serverRoots(roots).some((root) => isPathAllowed(full, [root])
     && !relative(resolve(root), full).split(sep).some((part) => PRIVATE_DIRS.has(part)));
 }
 
 function refuseServerPath(roots: ServerFileRoots, path: string): Error {
-  return new Error(`"${path}" is not a file on Polpo's server you can use: they are the files people sent (chat attachments, under ${roots.attachmentsDir}) and your working directory ${roots.cwd}.`);
+  return new Error(`"${path}" is not a file on Polpo's server you can use: they are the files people sent (chat attachments, under ${roots.attachmentsDir}), your working directory ${roots.cwd}${roots.outputsDir ? ` and what agents delivered (${roots.outputsDir})` : ""}.`);
 }
 
 /**
@@ -77,7 +97,7 @@ function refuseServerPath(roots: ServerFileRoots, path: string): Error {
 export async function findServerPath(roots: ServerFileRoots, path: string): Promise<string | undefined> {
   const full = resolve(roots.cwd, path);
   if (!isServerPathAllowed(roots, full)) return undefined;
-  const root = [roots.cwd, roots.attachmentsDir].map((r) => resolve(r)).find((r) => isPathAllowed(full, [r]))!;
+  const root = serverRoots(roots).map((r) => resolve(r)).find((r) => isPathAllowed(full, [r]))!;
   let current = root;
   for (const part of relative(root, full).split(sep).filter(Boolean)) {
     const exact = join(current, part);
@@ -96,10 +116,13 @@ async function staysInside(roots: ServerFileRoots, full: string): Promise<boolea
   const real = await realpath(full).catch(() => undefined);
   if (!real) return false;
   const realRoot = async (dir: string) => realpath(dir).catch(() => resolve(dir));
-  return isServerPathAllowed({ cwd: await realRoot(roots.cwd), attachmentsDir: await realRoot(roots.attachmentsDir) }, real);
+  return isServerPathAllowed({
+    cwd: await realRoot(roots.cwd), attachmentsDir: await realRoot(roots.attachmentsDir),
+    ...(roots.outputsDir ? { outputsDir: await realRoot(roots.outputsDir) } : {}),
+  }, real);
 }
 
-/** A file on this server the agent may use: inside its working directory or the attachments. */
+/** A file on this server the agent may use (see ServerFileRoots). */
 export async function readServerFile(roots: ServerFileRoots, path: string): Promise<{ path: string; bytes: Buffer }> {
   if (!isServerPathAllowed(roots, resolve(roots.cwd, path))) throw refuseServerPath(roots, path);
   const full = await findServerPath(roots, path);
@@ -205,13 +228,14 @@ const CopyFromComputerSchema = Type.Object({
 
 export function createComputerFileTools(o: { fs: FileSystem; roots: ServerFileRoots; computerRoots?: readonly string[]; allowedTools?: string[]; /** false: an agent limited to some folders (allowedPaths) does not browse the workspace. */ browse?: boolean }): AgentTool<any>[] {
   const allowed = (name: string) => !o.allowedTools || o.allowedTools.some((a) => a.toLowerCase() === name);
+  const computerRoots = o.computerRoots ?? defaultComputerRoots(o.roots);
   const tools: AgentTool<any>[] = [];
   // who may copy a server file may find it: the grant is the same
   if (o.browse !== false && (allowed("server_files") || allowed("copy_to_computer"))) {
     tools.push({
       name: "server_files",
       label: "Server Files",
-      description: "See the files on Polpo's server: the workspace people see in Files (what they put there or name in chat) and the chat attachments. "
+      description: "See the files on Polpo's server: the workspace people see in Files (what they put there or name in chat), the chat attachments and what agents delivered. "
         + "Your computer has its own disk: read, ls and bash never show these. Lists a folder, or finds files by name in every subfolder with query. "
         + "Then copy_to_computer copies the file or folder you need.",
       parameters: ServerFilesSchema,
@@ -224,6 +248,10 @@ export function createComputerFileTools(o: { fs: FileSystem; roots: ServerFileRo
           const info = await stat(dir);
           if (!info.isDirectory()) return text(`${dir} (${formatSize(info.size)}) is a file: copy_to_computer copies it to your computer.`);
           const { entries, partial } = await listServerFiles(o.roots, dir, { ...(params.query ? { query: params.query } : {}) });
+          // a search of the whole workspace looks among the agents' deliveries too
+          if (params.query && !params.path?.trim() && o.roots.outputsDir && !partial) {
+            entries.push(...(await listServerFiles(o.roots, o.roots.outputsDir, { query: params.query })).entries);
+          }
           const more = partial ? `\n\n[The search stopped after ${MAX_SEARCH_ENTRIES} entries: give a narrower path]` : "";
           if (entries.length === 0) return text((params.query ? `Nothing named "${params.query}" in ${dir} on Polpo's server.` : `${dir} on Polpo's server is empty.`) + more);
           // a search: the latest first (what somebody just put there); a folder: folders, then names
@@ -245,17 +273,17 @@ export function createComputerFileTools(o: { fs: FileSystem; roots: ServerFileRo
       name: "copy_to_computer",
       label: "Copy To Computer",
       description: "Copy a file or a folder from Polpo's server to your computer: what people send you (chat and channel attachments, [file: …] in their messages) "
-        + "and the workspace's files (server_files finds them) are on Polpo's server, not on your computer. Copy it here before using it with programs or scripts on the computer. "
+        + "the workspace's files (server_files finds them) and the files other agents hand you (the server path in their message) are on Polpo's server, not on your computer. Copy it here before using it with programs or scripts on the computer. "
         + "To attach files in a web page, browser_upload copies them itself.",
       parameters: CopyToComputerSchema,
       async execute(_id, params) {
         try {
           const folder = await findServerPath(o.roots, params.path);
           if (folder && (await stat(folder)).isDirectory()) {
-            const done = await copyServerFolderToComputer(o.fs, o.roots, folder, params.to, o.computerRoots);
+            const done = await copyServerFolderToComputer(o.fs, o.roots, folder, params.to, computerRoots);
             return text(`Copied to your computer: ${done.path} (${done.files.length} file${done.files.length === 1 ? "" : "s"}).\n${done.files.map((f) => `${f.path} (${formatSize(f.size)})`).join("\n")}`);
           }
-          const done = await copyServerFileToComputer(o.fs, o.roots, params.path, params.to, o.computerRoots);
+          const done = await copyServerFileToComputer(o.fs, o.roots, params.path, params.to, computerRoots);
           return text(`Copied to your computer: ${done.path} (${formatSize(done.size)}).`);
         } catch (err) {
           return text(`Error: ${err instanceof Error ? err.message : String(err)}`, true);
@@ -268,12 +296,12 @@ export function createComputerFileTools(o: { fs: FileSystem; roots: ServerFileRo
       name: "copy_from_computer",
       label: "Copy From Computer",
       description: "Copy a file from your computer to Polpo's server (saved with the attachments). Use the server path it returns "
-        + "where a server file is needed: `$file:<path>` in a connector call's argument, or to hand the file to someone in the chat. "
+        + "where a server file is needed: `$file:<path>` in a connector call's argument, or to hand the file to another agent (they take it with copy_to_computer). "
         + "Tools that run on your computer (whatsapp_send_file, email attachments, read) take the computer's path directly.",
       parameters: CopyFromComputerSchema,
       async execute(_id, params) {
         try {
-          const source = computerPath(params.path, o.computerRoots);
+          const source = computerPath(params.path, computerRoots);
           const bytes = await readBytes(o.fs, source);
           if (bytes.byteLength > MAX_TRANSFER_BYTES) return text(`Error: "${source}" is ${formatSize(bytes.byteLength)}: at most ${formatSize(MAX_TRANSFER_BYTES)} per file.`, true);
           const target = join(o.roots.attachmentsDir, "computer", nanoid(10), fileName(source));
@@ -322,5 +350,7 @@ export function serverFilesPromptNote(): string {
     "- Your computer has its own disk. The workspace people see in Polpo (Files) and what they send in chat are on Polpo's server: the paths look the same, the files are not.",
     "- When somebody names a file or a folder you do not have, look for it with server_files before saying it does not exist; copy_to_computer then copies it (a whole folder too). "
       + "Your copy does not follow later changes: copy again when the file may have changed.",
+    "- Other agents work on computers of their own. To hand one a file, put it on Polpo's server (register_outcome or copy_from_computer) and give them the server path; "
+      + "when one gives you a server path, copy_to_computer (or browser_upload, for a web page) takes the file from there.",
   ].join("\n");
 }

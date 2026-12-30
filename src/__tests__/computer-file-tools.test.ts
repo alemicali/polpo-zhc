@@ -128,6 +128,53 @@ describe("copy_to_computer / copy_from_computer", () => {
   });
 });
 
+describe("a file from one agent to another, each on its own computer", () => {
+  const shared = () => ({ cwd: workDir, attachmentsDir: attachments, outputsDir: join(root, ".polpo", "output") });
+  let delivered: string;
+  beforeEach(() => {
+    mkdirSync(join(root, ".polpo", "output", "chat", "whatsapp"), { recursive: true });
+    delivered = join(root, ".polpo", "output", "chat", "whatsapp", "suole.jpg");
+    writeFileSync(delivered, "sole");
+    writeFileSync(join(root, ".polpo", "vault-suole.json"), "secret");
+  });
+
+  test("the path of a registered outcome can be copied, and a search finds it", async () => {
+    const fs = new MemoryFs();
+    const tools = createComputerFileTools({ fs, roots: shared() });
+    const to = join(workDir, "annunci", "suole.jpg");
+    expect(text(await tool(tools, "copy_to_computer").execute("1", { path: delivered, to }))).toContain(`Copied to your computer: ${to}`);
+    expect(await fs.readFile(to)).toBe("sole");
+    const found = text(await tool(tools, "server_files").execute("2", { query: "suole" }));
+    expect(found).toContain(delivered);
+    expect(found).not.toContain("vault");
+  });
+
+  test("the rest of .polpo stays out of reach, links included", async () => {
+    symlinkSync(join(root, ".polpo", "vault-suole.json"), join(root, ".polpo", "output", "link-suole.json"));
+    const fs = new MemoryFs();
+    const tools = createComputerFileTools({ fs, roots: shared() });
+    for (const path of [join(root, ".polpo", "vault-suole.json"), join(root, ".polpo", "output", "..", "vault-suole.json"), join(root, ".polpo", "output", "link-suole.json"), join(root, ".polpo")]) {
+      expect(text(await tool(tools, "copy_to_computer").execute("1", { path }))).toMatch(/^Error/);
+    }
+    expect(text(await tool(tools, "server_files").execute("2", { query: "suole" }))).not.toMatch(/link-suole|vault/);
+    expect(fs.files.size).toBe(0);
+  });
+
+  test("copy_from_computer takes a file of the agent's working directory on the computer", async () => {
+    const fs = new MemoryFs();
+    await fs.mkdir(workDir);
+    await fs.writeFileBuffer(join(workDir, "suole.jpg"), new Uint8Array([1, 2]));
+    const tools = createComputerFileTools({ fs, roots: shared() });
+    expect(text(await tool(tools, "copy_from_computer").execute("1", { path: join(workDir, "suole.jpg") }))).toContain("Copied to Polpo's server: ");
+  });
+
+  test("an agent limited to some folders does not reach the others' deliveries", async () => {
+    const make = (extra: object) => createAllTools({ cwd: workDir, polpoDir: join(root, ".polpo"), allowedTools: ["copy_to_computer"], shell: new FakeVmShell(), fs: new MemoryFs(), ...extra } as any);
+    expect(text(await tool(await make({}), "copy_to_computer").execute("1", { path: delivered }))).toContain("Copied to your computer");
+    expect(text(await tool(await make({ browseServerFiles: false }), "copy_to_computer").execute("2", { path: delivered }))).toMatch(/^Error/);
+  });
+});
+
 describe("server_files", () => {
   const make = (extra: object = {}) => {
     const fs = new MemoryFs();

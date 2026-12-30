@@ -33,7 +33,7 @@ import type { Shell } from "@polpo-ai/core/shell";
 import { withHostTempDir, writeBytes } from "./tool-fs.js";
 import { assertWebUrl } from "./browser-url-guard.js";
 import { assertPathAllowed, isPathAllowed, resolveAllowedPaths, TOOL_PATH_HINT } from "./path-sandbox.js";
-import { computerPath, copyServerFileToComputer, type ServerFileRoots } from "./computer-file-tools.js";
+import { computerPath, copyServerFileToComputer, defaultComputerRoots, type ServerFileRoots } from "./computer-file-tools.js";
 import { Type } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { resolveToolOutputDir, withToolOutputOffload } from "./tool-output.js";
@@ -1385,7 +1385,7 @@ export function createBrowserTools(
         if (!fs) throw new Error("This computer's files cannot be reached from here.");
         // a file of the computer: as it is
         if (posix.isAbsolute(file) && await fs.exists(file).catch(() => false)) {
-          staged.push(computerPath(file, allowedPaths));
+          staged.push(computerPath(file, allowedPaths ?? (serverFiles ? defaultComputerRoots(serverFiles) : undefined)));
           continue;
         }
         if (!serverFiles) throw new Error(`There is no file "${file}" on your computer.`);
@@ -1394,7 +1394,7 @@ export function createBrowserTools(
       }
       // the browser runs on this server
       const full = resolve(cwd, file);
-      const roots = [...(allowedPaths ?? [cwd]), ...(serverFiles ? [serverFiles.cwd, serverFiles.attachmentsDir] : [])];
+      const roots = [...(allowedPaths ?? [cwd]), ...(serverFiles ? [serverFiles.cwd, serverFiles.attachmentsDir, ...(serverFiles.outputsDir ? [serverFiles.outputsDir] : [])] : [])];
       if (!isPathAllowed(full, roots)) throw new Error(`"${file}" is outside the files you can attach (${roots.join(", ")}).`);
       if (!existsSync(full)) throw new Error(`There is no file "${file}".`);
       staged.push(full);
