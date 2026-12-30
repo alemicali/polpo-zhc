@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-30-agents-hand-files",
+    date: "2026-12-30",
+    kind: "fixed",
+    title: "Gli agenti si passano i file tra loro",
+    summary: "Se WhatsApp recupera una foto, Atlas ora può prenderla e usarla, anche se lavorano su computer diversi.",
+    body: "Due agenti che lavorano su computer diversi non riuscivano a passarsi un file: chi lo aveva trovato lo consegnava su Polpo, ma l'altro non poteva prenderlo e te lo chiedeva in chat. Ora un agente può copiare sul suo computer, o allegare direttamente a una pagina web, tutto quello che un altro ha consegnato; può anche cercarlo per nome. Il resto dei dati interni di Polpo resta fuori portata, e un agente limitato ad alcune cartelle non vede le consegne degli altri.",
+  },
+  {
     id: "2026-12-30-agent-chip",
     date: "2026-12-30",
     kind: "improved",

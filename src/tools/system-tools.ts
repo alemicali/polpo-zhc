@@ -13,7 +13,7 @@ import { NodeFileSystem } from "../adapters/node-filesystem.js";
 import { NodeShell } from "../adapters/node-shell.js";
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { resolveAllowedPaths, assertPathAllowed, isPathAllowed, withAllowedPaths } from "./path-sandbox.js";
+import { resolveAllowedPaths, assertPathAllowed, isPathAllowed, withAllowedPaths, isRemoteRoots } from "./path-sandbox.js";
 import { offloadToolOutput, offloadHint, resolveToolOutputDir, saveToolOutput } from "./tool-output.js";
 import { createOutcomeTools as createOutcomeToolsCore, type OutcomeVolume } from "./outcome-tools.js";
 import { createHttpTools as createHttpToolsCore, ALL_HTTP_TOOL_NAMES as CORE_HTTP_TOOL_NAMES } from "./http-tools.js";
@@ -889,7 +889,7 @@ import { createSearchTools, ALL_SEARCH_TOOL_NAMES } from "./search-tools.js";
 import { createWhatsAppTools, ALL_WHATSAPP_TOOL_NAMES } from "./whatsapp-tools.js";
 import { createPhoneTools, ALL_PHONE_TOOL_NAMES } from "./phone-tools.js";
 import { createAttachmentTools, ALL_ATTACHMENT_TOOL_NAMES } from "./attachment-tools.js";
-import { createComputerFileTools, serverAttachmentsDir, withServerFileHints, ALL_COMPUTER_FILE_TOOL_NAMES } from "./computer-file-tools.js";
+import { createComputerFileTools, serverAttachmentsDir, serverOutputsDir, withServerFileHints, ALL_COMPUTER_FILE_TOOL_NAMES } from "./computer-file-tools.js";
 import { ALL_OUTCOME_TOOL_NAMES } from "./outcome-tools.js";
 
 export type { BrowserToolName } from "./browser-tools.js";
@@ -1094,7 +1094,11 @@ export async function createAllTools(options: CreateAllToolsOptions): Promise<Ag
   }
 
   // Files people send (chat and channel attachments) and connector downloads are saved on this server
-  const serverFiles = { cwd, attachmentsDir: options.attachmentsDir ?? serverAttachmentsDir(cwd, options.polpoDir) };
+  // what agents delivered too, unless this agent is limited to some folders
+  const serverFiles = {
+    cwd, attachmentsDir: options.attachmentsDir ?? serverAttachmentsDir(cwd, options.polpoDir),
+    ...(options.polpoDir && options.browseServerFiles !== false && (!options.allowedPaths || isRemoteRoots(options.allowedPaths)) ? { outputsDir: serverOutputsDir(options.polpoDir) } : {}),
+  };
   const onRemoteComputer = !!options.fs && await shellIsRemote(options.shell);
 
   // Browser tools — activated when any browser_* tool is in allowedTools

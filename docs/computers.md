@@ -335,10 +335,13 @@ Everywhere:
   on the server. Other paths are refused with these folders listed.
 - The computer has its own disk: the server's workspace (what people see in **Files**) and the chat
   attachments are **not** on it, although the paths look the same. Every agent on a remote computer
-  has `server_files` (list a workspace folder, or find files by words of their name; never `.polpo`),
+  has `server_files` (list a workspace folder, or find files by words of their name; of `.polpo` only `output/`, what agents delivered),
   `copy_to_computer` (a file, or a folder up to 200 files and 300 MB) and `copy_from_computer`; when
   `read` or `ls` does not find a path that exists on the server, the error says so. An agent limited
   by `allowedPaths` does not get `server_files`. Copies do not follow later changes.
+- **A file from one agent to another**, each on its own computer: the first puts it on the server
+  (`register_outcome`, or `copy_from_computer`) and gives the server path; the other takes it with
+  `copy_to_computer`, or attaches it to a web page directly with `browser_upload`.
 - Skills and playbooks are copied in when a chat's workspace opens. While it stays open (frequent
   scheduled checks can keep it open for days) what is published meanwhile is copied in at the next
   tool call, looked for at most every 5 seconds; files dropped by the new version are removed. A

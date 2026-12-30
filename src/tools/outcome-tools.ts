@@ -269,7 +269,7 @@ function createRegisterOutcomeTool(cwd: string, sandbox: string[], fs: FileSyste
       const parts = [`Outcome registered: "${label}" (${type})`];
       if (filePath) parts.push(`  Path: ${filePath}`);
       if (copiedFrom) parts.push(storedInVolume ? `  In a mounted volume: ${copiedFrom} (opened from there, not copied)` : `  Copied from your computer: ${copiedFrom}`);
-      if (copiedFrom) parts.push(`  In your reply, link the file by the Path above: people open it from the Polpo server, where ${copiedFrom} does not exist.`);
+      if (copiedFrom) parts.push(`  In your reply, link the file by the Path above: people open it from the Polpo server${copiedFrom === filePath ? "" : `, where ${copiedFrom} does not exist`}. Another agent takes it from the same Path with copy_to_computer.`);
       if (mimeType) parts.push(`  MIME: ${mimeType}`);
       if (fileSize !== undefined) parts.push(`  Size: ${formatBytes(fileSize)}`);
       if (params.url) parts.push(`  URL: ${params.url}`);
