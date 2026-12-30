@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2026-12-30-files-into-workspace",
+    date: "2026-12-30",
+    kind: "fixed",
+    title: "I file caricati da Claude finiscono dove li vedono tutti",
+    summary: "Quello che un assistente collegato carica su Polpo ora compare in File e gli agenti lo trovano.",
+    body: "Quando un assistente collegato a Polpo, per esempio Claude, caricava un file in una cartella nuova, il file finiva fuori dallo spazio di lavoro: non compariva nella pagina File e gli agenti rispondevano che non c'era. Ora va nello spazio di lavoro, e chi lo carica riceve il percorso completo da dare agli agenti.",
+  },
+  {
     id: "2026-12-30-chat-computer-files",
     date: "2026-12-30",
     kind: "fixed",

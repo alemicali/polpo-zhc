@@ -608,7 +608,7 @@ export function registerFileTools(tool: Register, deps: McpDeps): void {
 
   tool("files", "polpo_file_write", {
     title: "Write a file",
-    description: "Create a file of the instance (folders are created), text as is or base64 for binary files. "
+    description: "Create a file of the instance (folders are created), text as is or base64 for binary files. A relative path goes in the agents' workspace, which people see in Files. "
       + "An existing file is replaced only with overwrite: true.",
     inputSchema: {
       path: z.string().min(1).describe("e.g. reports/summary.md"),
@@ -626,7 +626,13 @@ export function registerFileTools(tool: Register, deps: McpDeps): void {
     if (!name || name === "." || name === "..") return fail("The path must name a file, e.g. reports/summary.md.");
     const data = encoding === "base64" ? Buffer.from(content, "base64") : Buffer.from(content, "utf8");
     // into its folder when it exists (absolute paths of volumes too), else from the workspace, creating the folders
-    const listing = dir === "." ? await deps.api("GET", "/api/v1/files/list?path=.") : await deps.api("GET", `/api/v1/files/list${qs({ path: dir })}`);
+    let listed = dir;
+    if (dir === ".") {
+      // a file without a folder goes in the agents' workspace
+      const roots = await apiGet(deps, "/files/roots");
+      listed = (roots.ok ? (roots.data as { roots?: Array<{ id?: string; path: string }> })?.roots?.find((x) => x.id === "workspace")?.path : undefined) ?? ".";
+    }
+    const listing = await deps.api("GET", `/api/v1/files/list${qs({ path: listed })}`);
     const dirExists = dir === "." || listing.status === 200;
     if (!dirExists && path.startsWith("/")) return fail(`Folder ${dir} not found: absolute paths must be inside an existing volume.`);
     const existing = listing.status === 200 ? (unwrap(listing) as { ok: true; data: { entries?: Array<{ name: string; type: string }> } }).data?.entries?.find((e) => e.name === name) : undefined;
@@ -638,9 +644,10 @@ export function registerFileTools(tool: Register, deps: McpDeps): void {
     form.append("relativePath", dirExists ? name : clean);
     const r = await apiSend(deps, "POST", "/files/upload", form);
     if (!r.ok) return apiError(r, `Writing ${clean}`);
-    const done = r.data as { count?: number; excluded?: { count: number; reasons: string[] } };
+    const done = r.data as { uploaded?: Array<{ absolutePath?: string }>; count?: number; excluded?: { count: number; reasons: string[] } };
     if (!done.count) return fail(`Not written: ${done.excluded?.reasons?.join(", ") || "excluded"}. Choose another path.`);
-    return ok(`Wrote ${clean} (${formatBytes(data.byteLength)})${existing ? ", replacing the old file" : ""}.`, { path: clean, bytes: data.byteLength, replaced: !!existing });
+    const at = done.uploaded?.[0]?.absolutePath;
+    return ok(`Wrote ${clean} (${formatBytes(data.byteLength)})${existing ? ", replacing the old file" : ""}.${at ? ` On the server: ${at}` : ""}`, { path: clean, bytes: data.byteLength, replaced: !!existing });
   });
 
   tool("files", "polpo_file_manage", {
