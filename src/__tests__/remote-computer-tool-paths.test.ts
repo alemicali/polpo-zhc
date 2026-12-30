@@ -18,6 +18,7 @@ import { createAllTools } from "../tools/system-tools.js";
 import { NodeFileSystem } from "../adapters/node-filesystem.js";
 import { isPathAllowed, isRemoteRoots, remoteAllowedRoots, resolveAllowedPaths, withAllowedPaths } from "../tools/path-sandbox.js";
 import { buildSystemPrompt, outcomeVolumesOf, remoteRunRoots } from "../adapters/engine.js";
+import { chatComputerRoots } from "../tools/computer-file-tools.js";
 import { buildHarnessInstructions } from "../adapters/harness-engine.js";
 
 class MemoryFs implements FileSystem {
@@ -101,6 +102,16 @@ describe("the roots of a remote computer", () => {
     expect(user).not.toContain("/data/p/.polpo/skills");
   });
 
+  test("a chat's file tools reach the computer's home, /tmp and mounted volumes, and what agents delivered unless limited", () => {
+    const roots = chatComputerRoots(CWD, "/data/p/.polpo");
+    expect(isRemoteRoots(roots)).toBe(true);
+    for (const path of [`${CWD}/a.png`, "/tmp/a.png", "/root/a.png", "/home/daytona/a.png", "/volumes/team/da-whatsapp/a.png", "/data/p/.polpo/output/t1/a.png"]) {
+      expect(isPathAllowed(path, roots), path).toBe(true);
+    }
+    for (const path of ["/etc/passwd", "/data/p/.polpo/polpo.json", "/volumes/../etc/passwd"]) expect(isPathAllowed(path, roots), path).toBe(false);
+    expect(isPathAllowed("/data/p/.polpo/output/t1/a.png", chatComputerRoots(CWD, "/data/p/.polpo", { outputs: false }))).toBe(false);
+  });
+
   test("this server's runs keep their rules: the working directory only, symlinks resolved", () => {
     const sandbox = resolveAllowedPaths(CWD);
     expect(isRemoteRoots(sandbox)).toBe(false);
@@ -129,6 +140,14 @@ describe("image tools on a remote computer", () => {
     expect(text(await tool(tools, "image_analyze").execute("2", { path: "/home/daytona/shot.png" }))).toContain("a tiny png");
     expect(visionTurn).toHaveBeenCalledWith(expect.objectContaining({ image: { data: Buffer.from(PNG).toString("base64"), mimeType: "image/png" } }));
     expect(existsSync("/volumes/research/pic.png")).toBe(false);
+  });
+
+  test("in a chat, image_analyze opens the picture another agent left in the shared volume", async () => {
+    const fs = new MemoryFs();
+    await fs.writeFileBuffer("/volumes/team/da-whatsapp/pic.png", PNG);
+    const { polpoDir } = media();
+    const tools = createImageTools(CWD, chatComputerRoots(CWD, polpoDir), ["image_analyze"], undefined, fs, { polpoDir, agent: "casa" });
+    expect(text(await tool(tools, "image_analyze").execute("1", { path: "/volumes/team/da-whatsapp/pic.png" }))).toContain("a tiny png");
   });
 
   test("image_analyze and image_edit refuse a path outside the computer's folders, listing them", async () => {

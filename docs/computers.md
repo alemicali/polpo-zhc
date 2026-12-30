@@ -331,7 +331,8 @@ Everywhere:
   `register_outcome`, `pdf_*`, `excel_*`…) take **the computer's paths**, whatever the engine
   (Polpo's, an agent harness, a CLI): its working directory, the output directory, `/home`, `/tmp`
   and the volumes attached to the run (`/volumes/<name>`). Their files are read and written on the
-  computer; `register_outcome` copies a registered file (one on a volume too) into the task output
+  computer. In a chat, and when another agent asks it something, the same folders plus `/root` and
+  `.polpo/output` (what agents delivered). `register_outcome` copies a registered file (one on a volume too) into the task output
   on the server. Other paths are refused with these folders listed.
 - The computer has its own disk: the server's workspace (what people see in **Files**) and the chat
   attachments are **not** on it, although the paths look the same. Every agent on a remote computer
