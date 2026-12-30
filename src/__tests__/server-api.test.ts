@@ -125,8 +125,8 @@ describe("Files API recursive uploads", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.data.uploaded).toEqual([
-      { name: "root.txt", path: "project/root.txt", size: 4 },
-      { name: "child.txt", path: "project/docs/child.txt", size: 6 },
+      { name: "root.txt", path: "project/root.txt", size: 4, absolutePath: join(tmpDir, destination, "project", "root.txt") },
+      { name: "child.txt", path: "project/docs/child.txt", size: 6, absolutePath: join(tmpDir, destination, "project", "docs", "child.txt") },
     ]);
     expect(await readFile(join(tmpDir, destination, "project", "root.txt"), "utf8")).toBe("root");
     expect(await readFile(join(tmpDir, destination, "project", "docs", "child.txt"), "utf8")).toBe("nested");
