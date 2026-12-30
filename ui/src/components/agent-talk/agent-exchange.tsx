@@ -1,12 +1,12 @@
 /**
  * How agents talk to each other, drawn so it is clear at a glance who writes to whom: the agent's
  * picture, its name, what it does (asks, hands work, escalates, answers) and to whom, in its colour.
- * Used in the chats (what the agent asked, the answer being written, the answer that came back) and
+ * Used in the chats (what the agent asked, the answer being written — see waiting-agents.tsx —, the
+ * answer that came back) and
  * in the Agent conversations page.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { AssistantSegments } from "@/components/chat/chat-message-parts";
 import { WorkingIndicator } from "@/components/chat/working-indicator";
@@ -19,7 +19,6 @@ import type { AgentAsk, AgentExchange, AgentReply } from "@/lib/agent-talk-api";
 import { cn } from "@/lib/utils";
 
 const ASKS: Record<AgentExchange["kind"], string> = { question: "asks", handoff: "hands work to", escalation: "escalates to" };
-const ASKED: Record<AgentExchange["kind"], string> = { question: "asked", handoff: "handed work to", escalation: "escalated to" };
 
 /** "Atlas asks WhatsApp" with Atlas's picture: the first name is who writes. */
 export function WhoLine({ from, verb, to, working, children }: { from: string; verb: string; to: string; working?: boolean; children?: ReactNode }) {
@@ -90,49 +89,6 @@ export function LiveAnswer({ exchange, onEnd }: { exchange: AgentExchange; onEnd
     <div className="min-w-0 space-y-1.5" data-testid="agent-live-answer">
       {segments.length > 0 && <AssistantSegments segments={segments} isStreaming={live} />}
       {live && <WorkingIndicator label={segments.length > 0 ? "Writing…" : "Reading the message…"} />}
-    </div>
-  );
-}
-
-/** In the chat of who asked: what it asked, and the other agent's answer as it is written. */
-export function WaitingExchange({ exchange, onEnd, onGrow }: {
-  exchange: AgentExchange;
-  onEnd?: () => void;
-  /** It got taller: a chat at its end stays there. */
-  onGrow?: () => void;
-}) {
-  const face = useAgentFace();
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!box.current || !onGrow) return;
-    const observer = new ResizeObserver(() => onGrow());
-    observer.observe(box.current);
-    return () => observer.disconnect();
-  }, [onGrow]);
-  return (
-    <div ref={box} className="space-y-2.5" data-testid="agent-waiting">
-      <div className="space-y-1.5">
-        <WhoLine from={exchange.from} verb={ASKED[exchange.kind]} to={exchange.to}>
-          <Link
-            to={`/agent-talk?with=${encodeURIComponent(exchange.from)}&and=${encodeURIComponent(exchange.to)}`}
-            className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-caption text-muted-foreground hover:text-foreground"
-          >
-            Their conversation<ArrowUpRight className="h-3 w-3" />
-          </Link>
-        </WhoLine>
-        <AgentBubble agent={exchange.from}><FoldedText text={exchange.message} /></AgentBubble>
-      </div>
-      <div className="space-y-1.5">
-        <div className="flex items-center gap-1.5 text-small">
-          <AgentAvatar name={exchange.to} size="sm" working />
-          <span className="min-w-0 truncate">
-            <span className="font-semibold text-foreground">{face(exchange.to).label}</span>
-            <span className="text-muted-foreground">{exchange.kind === "handoff" ? " is working on it" : " is answering"}</span>
-          </span>
-          <Elapsed since={exchange.startedAt} />
-        </div>
-        <AgentBubble agent={exchange.to}><LiveAnswer exchange={exchange} onEnd={onEnd} /></AgentBubble>
-      </div>
     </div>
   );
 }

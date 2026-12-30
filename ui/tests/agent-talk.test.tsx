@@ -38,6 +38,8 @@ import { groupCouples, mergeExchanges, mergePairs, parseAgentAsk, parseAgentRepl
 import { applyLiveChunk } from "../src/hooks/use-live-turn";
 import { setAgentFaces } from "../src/lib/agent-faces";
 import { AgentTalkPage } from "../src/pages/agent-talk";
+import { WaitingAgents } from "../src/components/agent-talk/waiting-agents";
+import { useWaitingAgents } from "../src/hooks/use-waiting-agents";
 
 const exchange = (id: string, startedAt: string, extra: Partial<AgentExchange> = {}): AgentExchange => ({
   id, from: "health-coach", to: "wealth-coach", kind: "question", message: `q ${id}`, status: "working", startedAt, ...extra,
@@ -215,4 +217,49 @@ test("an exchange that failed says so, in the list and in the conversation", asy
   await flush();
   expect(container.querySelector("[data-testid=agent-couple]")!.textContent).toContain("wealth-coach did not answer health-coach");
   expect(container.querySelector("[data-testid=agent-transcript]")!.textContent).toContain("No answer: no computer");
+});
+
+test("in the chat, one chip per agent at work: a click shows what it is writing, and it goes away when done", async () => {
+  setAgentFaces([{ name: "casa", identity: { displayName: "Atlas" } }, { name: "whatsapp", identity: { displayName: "WhatsApp" } }]);
+  const asked = exchange("x1", "2026-11-19T10:00:00Z", { from: "casa", to: "whatsapp", message: "which photos?", fromSessionId: "chat-1", turnId: "turn-1" });
+  const handed = exchange("x2", "2026-11-19T10:00:01Z", { from: "casa", to: "qa", kind: "handoff", message: "check the site", fromSessionId: "chat-1", turnId: "turn-2" });
+  const elsewhere = exchange("x3", "2026-11-19T10:00:02Z", { to: "ops", fromSessionId: "chat-2" });
+  const live = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = live.writable.getWriter();
+  const fetchMock = vi.fn((input: RequestInfo | URL) => String(input).includes("/resume/")
+    ? Promise.resolve(new Response(live.readable, { status: 200 }))
+    : respond({ conversations: [], recent: [asked, handed, elsewhere] }));
+  vi.stubGlobal("fetch", fetchMock);
+  function Chat() {
+    const { waiting, refresh } = useWaitingAgents("chat-1");
+    return <WaitingAgents waiting={waiting} onEnd={refresh} />;
+  }
+  await act(async () => root.render(<MemoryRouter><Chat /></MemoryRouter>));
+  await flush();
+
+  const chips = () => [...container.querySelectorAll<HTMLButtonElement>("[data-testid=agent-waiting-chip]")];
+  const panel = () => container.querySelector("[data-testid=agent-waiting-panel]");
+  expect(chips().map((c) => c.textContent)).toEqual([expect.stringContaining("WhatsApp is answering"), expect.stringContaining("qa is working on it")]);
+  // closed: nothing of the answer is shown, nor read from the server
+  expect(panel()).toBeNull();
+  expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/resume/"))).toBe(false);
+
+  await act(async () => { chips()[0]!.click(); });
+  expect(chips()[0]!.getAttribute("aria-expanded")).toBe("true");
+  expect(panel()!.textContent).toContain("Atlas asked WhatsApp");
+  expect(panel()!.textContent).toContain("which photos?");
+  await act(async () => {
+    await writer.write(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "Three of the chair" } }] })}\n\n`));
+    await new Promise((r) => setTimeout(r, 150));
+  });
+  expect(panel()!.textContent).toContain("Three of the chair");
+
+  await act(async () => { chips()[0]!.click(); });
+  expect(panel()).toBeNull();
+
+  await act(async () => { sse.push("agent:message", { ...asked, turnId: undefined, status: "answered", answer: "Three" }); });
+  expect(chips()).toHaveLength(1);
+  await act(async () => { sse.push("agent:message", { ...handed, turnId: undefined, status: "failed", error: "x" }); });
+  expect(container.querySelector("[data-testid=agent-waiting]")).toBeNull();
+  setAgentFaces([]);
 });

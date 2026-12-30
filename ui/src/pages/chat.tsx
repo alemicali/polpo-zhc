@@ -128,9 +128,10 @@ import { useFilePreview } from "@/components/shared/use-file-preview";
 import { mimeFromPath } from "@/components/shared/file-preview-utils";
 import { AssistantSegments, ChatAssistantAvatar, ChatUserBubble } from "@/components/chat/chat-message-parts";
 import { chatTimeAgo } from "@/lib/chat-time";
-import { AgentAskCard, AgentReplyCard, WaitingExchange } from "@/components/agent-talk/agent-exchange";
+import { AgentAskCard, AgentReplyCard } from "@/components/agent-talk/agent-exchange";
+import { WaitingAgents } from "@/components/agent-talk/waiting-agents";
 import { useWaitingAgents } from "@/hooks/use-waiting-agents";
-import { parseAgentAsk, parseAgentReply, type AgentExchange } from "@/lib/agent-talk-api";
+import { parseAgentAsk, parseAgentReply } from "@/lib/agent-talk-api";
 import { CHAT_COMPOSER_CLASS } from "@/lib/chat-composer";
 import { ToolCallList } from "@/components/ai-elements/tool";
 import { ChatSandboxContext, type ChatSandboxInfo } from "@/components/sandbox/sandbox-context";
@@ -2727,16 +2728,25 @@ function ChatMessages() {
   } : undefined, [currentSession?.id, currentSession?.parentSessionId, parentSession?.title]);
 
   // Stable identities: a new components object each render makes Virtuoso rebuild its parts
-  // Agents this chat is waiting on (ask_agent / message_agent): live, from agent:message events
-  const { waiting: waitingOn, refresh: refreshWaiting } = useWaitingAgents(sessionId);
-  // the list follows new messages by itself, not a footer that grows (an answer being written)
-  const followFooter = useCallback(() => virtuosoRef.current?.autoscrollToBottom(), []);
-  const virtuosoContext = useMemo(() => ({ isLoading, waitingOn, onAgentAnswered: refreshWaiting, onGrow: followFooter }), [isLoading, waitingOn, refreshWaiting, followFooter]);
+  const virtuosoContext = useMemo(() => ({ isLoading }), [isLoading]);
+
+  // The composer grows over the list (an agent's chip, the queue, a long draft): a list at its end stays there
+  const listRef = useRef<HTMLDivElement>(null);
+  const atBottomRef = useRef(atBottom);
+  useEffect(() => { atBottomRef.current = atBottom; }, [atBottom]);
+  useEffect(() => {
+    if (!listRef.current) return;
+    const observer = new ResizeObserver(() => {
+      if (atBottomRef.current) virtuosoRef.current?.scrollTo({ top: Number.MAX_SAFE_INTEGER });
+    });
+    observer.observe(listRef.current);
+    return () => observer.disconnect();
+  }, []);
   const virtuosoAllComponents = useMemo(() => ({ ...virtuosoComponents, Footer: ChatWorkingFooter }), [virtuosoComponents]);
 
   return (
     <ChatSandboxContext.Provider value={chatSandbox}>
-    <div className="relative flex-1 min-h-0">
+    <div ref={listRef} className="relative flex-1 min-h-0">
       {messagesLoading ? (
         <div className="flex-1 overflow-hidden">
           <ChatMessagesSkeleton />
@@ -3059,6 +3069,8 @@ function ChatInput({ embedded = false }: { embedded?: boolean } = {}) {
   // on, the server sends the head when a turn completes. The list renders above the composer.
   const queue = useChatQueue(sessionId ?? NEW_SESSION_QUEUE_KEY);
   const backgroundWaits = useBackgroundWaits(sessionId);
+  // Agents doing something for this chat (ask_agent / message_agent / escalate)
+  const { waiting: waitingOn, refresh: refreshWaiting } = useWaitingAgents(sessionId);
   const [backgroundWaitsOpen, setBackgroundWaitsOpen] = useState(false);
   // Clear confirmation modal (avoid accidental wipes of queued prompts).
   const [queueClearConfirm, setQueueClearConfirm] = useState(false);
@@ -3433,6 +3445,7 @@ function ChatInput({ embedded = false }: { embedded?: boolean } = {}) {
           <Button size="icon-xs" variant="ghost" aria-label="Remove selected text" onClick={() => clearArtifactQuote(quote)}><X /></Button>
         </div>}
         {mobileId && artifactId && <Link to={`/artifacts/${artifactId}`} className="mb-1 inline-block text-xs text-muted-foreground underline">Return to artifact</Link>}
+        <WaitingAgents className="mb-2" waiting={waitingOn} onEnd={refreshWaiting} />
         {/* Messages joining the running response, then prompts queued after it. */}
         <PendingSteers className="mb-2" steers={steersPending} onCancel={(id) => { void cancelSteer(id); }} />
         {queue.items.length > 0 && (
@@ -4241,21 +4254,9 @@ function RenameSessionDialog({
   );
 }
 
-/** Footer of the message list while the agent works, or waits for other agents (from the Virtuoso context). */
-function ChatWorkingFooter({ context }: { context?: { isLoading: boolean; waitingOn?: AgentExchange[]; onAgentAnswered?: () => void; onGrow?: () => void } }) {
-  const waiting = context?.waitingOn ?? [];
-  return (
-    <>
-      {waiting.length > 0 && (
-        <div className="w-full px-4 py-3">
-          <div className="mx-auto max-w-3xl space-y-5">
-            {waiting.map((x) => <WaitingExchange key={x.id} exchange={x} onEnd={context?.onAgentAnswered} onGrow={context?.onGrow} />)}
-          </div>
-        </div>
-      )}
-      <ChatWorkingIndicator isLoading={!!context?.isLoading} />
-    </>
-  );
+/** Footer of the message list while the agent works (from the Virtuoso context). */
+function ChatWorkingFooter({ context }: { context?: { isLoading: boolean } }) {
+  return <ChatWorkingIndicator isLoading={!!context?.isLoading} />;
 }
 
 function ChatWorkingIndicator({ isLoading }: { isLoading: boolean }) {
