@@ -8,7 +8,7 @@
  * vault via PolpoClient — values are never echoed back from the server.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1002,13 +1002,17 @@ export function CredentialDialog({
     setSubmitError(null);
   };
 
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(resetTimer.current), []);
+
   // When dialog opens, reset internal state from props.
   // Using a key on the parent ensures fresh mount, but keep this safe regardless.
   const handleOpenChange = (v: boolean) => {
     if (!v) {
       onOpenChange(false);
       // delay reset so the close animation runs cleanly
-      setTimeout(() => resetTo(null), 150);
+      clearTimeout(resetTimer.current);
+      resetTimer.current = setTimeout(() => resetTo(null), 150);
     } else {
       onOpenChange(true);
     }
