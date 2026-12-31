@@ -15,6 +15,7 @@ import { AutonomyService, registerAutonomy } from "../autonomy/service.js";
 import { directAutonomy, handleAutonomyWire } from "../autonomy/bridge.js";
 import { wrapToolsWithGate } from "../autonomy/gate.js";
 import { gateChatCall } from "../autonomy/chat-gate.js";
+import { autonomySession } from "../autonomy/check-runs.js";
 import { currentApprovedCall } from "../mcp/elicitation.js";
 import { approvalMessage, chatToContinue } from "../autonomy/chat-resume.js";
 import { intentRoutes } from "../server/routes/intents.js";
@@ -186,6 +187,32 @@ describe("intents in the service and the gates", () => {
     expect(again.reason).toMatch(/outside the intent "Publish the lamp on Vinted": the intent's 1 irreversible actions are used up/);
     // another thread is not covered
     expect((await service.decide(click, { agent: "atlas", context: "task", thread: { kind: "task", id: "t2" } })).source.layer).not.toBe("intent");
+  });
+
+  it("a scheduled check works under the intent approved in its chat; what it asks belongs to the chat", async () => {
+    const { dir, service, resolve } = await setup({ level: "L2" });
+    const sessions = new Map<string, { scope?: string }>([["chat", {}], ["runs", { scope: "check-runs:chat" }], ["orphan", { scope: "check-runs:deleted" }], ["other", {}]]);
+    const store = { getSession: async (id: string) => sessions.get(id) };
+    expect(await autonomySession(store, "runs")).toBe("chat");
+    expect(await autonomySession(store, "chat")).toBe("chat");
+    expect(await autonomySession(store, "orphan")).toBe("orphan");
+    expect(await autonomySession(store, "missing")).toBe("missing");
+    expect(await autonomySession(store, undefined)).toBeUndefined();
+
+    const mail = { goal: "New year wishes at midnight", outcome: "one email sent", scope: { tools: ["mcp__gmail__send_message"], effects: ["communicate"], maxIrreversible: 1 } };
+    await service.intentTool("intent_propose", mail, { agent: "atlas", context: "chat", thread: { kind: "session", id: "chat" }, origin: { sessionId: "chat" } });
+    await resolve("apr_1", "approved");
+
+    const run = (await autonomySession(store, "runs"))!;
+    expect(await service.intentTool("intent_list", {}, { agent: "atlas", context: "chat", thread: { kind: "session", id: run }, origin: { sessionId: run } })).toContain("ACTIVE: New year wishes at midnight");
+    const call = { agent: "atlas", tool: "mcp__gmail__send_message", args: { to: ["fabio@example.com"], body: "Auguri" }, meta: { ask: true } };
+    expect(await gateChatCall(dir, { ...call, sessionId: run })).toEqual({ run: true, approvalId: "apr_1" });
+    // used up: the run asks, in the chat
+    const asked = await gateChatCall(dir, { ...call, sessionId: run });
+    expect(asked).toMatchObject({ run: false });
+    expect((await service.findChatRequest("chat", call.tool, call.args))?.id).toBe((asked as { approvalId?: string }).approvalId);
+    // another chat's approvals are not touched
+    expect(await gateChatCall(dir, { ...call, sessionId: (await autonomySession(store, "other"))! })).toMatchObject({ run: false });
   });
 
   it("a call inside an intent the person approved carries that approval: a connector that asks to confirm it (Gmail) is answered for them", async () => {
