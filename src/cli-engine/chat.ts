@@ -53,6 +53,8 @@ export interface CliChatRunnerDeps {
   chatSandbox?: (agent: AgentConfig) => Promise<{ sandbox: EffectiveSandbox; volumes: ResolvedSandboxVolume[] }>;
   chatOutputDir?: (agent: string) => string;
   instanceAuth: () => boolean;
+  /** The chat a session's approvals and intents belong to (a scheduled check's run: the chat it reports to). */
+  approvalSession?: (sessionId: string) => Promise<string | undefined>;
   /** Tests: fake CLIs, injected tools, a fake remote computer. */
   launch?: CliLauncher;
   hostTools?: (agent: AgentConfig) => Promise<{ tools: HarnessHostTool[]; connectorNote?: string; remoteRoots?: string[]; cleanup?: () => Promise<void> }>;
@@ -124,9 +126,10 @@ export function cliChatRunner(agent: AgentConfig, deps: CliChatRunnerDeps) {
         if (computerId !== HOST_COMPUTER_ID && !deps.launch) {
           opened = await (deps.openRemote ?? ((x) => defaultOpenCliRemote({ ...x, scope: "chat", ...(i.sessionId ? { sessionKey: i.sessionId } : {}) })))({ agent, cwd, ctx });
         }
+        const origin = i.sessionId ? await deps.approvalSession?.(i.sessionId) ?? i.sessionId : undefined;
         const host = deps.hostTools
           ? await deps.hostTools(agent)
-          : await cliRunHostTools({ agent, cwd, ctx, workspace: opened?.workspace, interactive: true, log: () => {}, ...(i.sessionId ? { notifyOrigin: { sessionId: i.sessionId } } : {}) });
+          : await cliRunHostTools({ agent, cwd, ctx, workspace: opened?.workspace, interactive: true, log: () => {}, ...(origin ? { notifyOrigin: { sessionId: origin } } : {}) });
         cleanup = host.cleanup;
         await status({ state: "starting", pid: process.pid, ...(opened?.remoteId?.() ? { remoteId: opened.remoteId!() } : {}), lastError: undefined });
         conv = await openCliConversation({

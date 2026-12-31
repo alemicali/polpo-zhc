@@ -1,5 +1,6 @@
 import { readCompletionStream } from "./completion-stream.js";
 import { autonomyRoutes } from "./routes/autonomy.js";
+import { autonomySession } from "../autonomy/check-runs.js";
 import { intentRoutes } from "./routes/intents.js";
 import { cardSpendingFor } from "../vault/card-payments.js";
 import { readFile, unlink } from "node:fs/promises";
@@ -679,6 +680,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       chatSandbox: (agent) => o.chatSandbox(agent),
       chatOutputDir: (name) => o.chatOutputDir(name),
       instanceAuth: () => isInstanceAuthEnabled(),
+      approvalSession: (id) => autonomySession(o.getSessionStore(), id),
     }) ?? harnessAnswerRunner(agentConfig, {
       polpoDir: o.getPolpoDir(),
       workDir: () => o.getAgentWorkDir(),
@@ -1071,7 +1073,8 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         tools.push(...createIntentTools(async (name, args, toolCallId) => {
           const service = autonomyFor(o.getPolpoDir());
           if (!service) return "Error: intents are not available on this server.";
-          const sessionId = context?.sessionId?.();
+          // a scheduled check's run works under the plans approved in its chat
+          const sessionId = await autonomySession(o.getSessionStore(), context?.sessionId?.());
           return service.intentTool(name, args, {
             agent: agentConfig.name, context: "chat",
             ...(sessionId ? { thread: { kind: "session" as const, id: sessionId } } : {}),
@@ -1246,7 +1249,7 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
       const attributed = (name: string, args: Record<string, unknown>, exec?: { sessionId?: string; toolCallId?: string; onImages?: (images: ChatToolImage[]) => void }) =>
         withEventOrigin({ source: "agent", by: agentConfig.name }, async () => {
           const { gateChatCall } = await import("../autonomy/chat-gate.js");
-          const sessionId = exec?.sessionId ?? context?.sessionId?.();
+          const sessionId = await autonomySession(o.getSessionStore(), exec?.sessionId ?? context?.sessionId?.());
           const verdict = await gateChatCall(o.getPolpoDir(), {
             agent: agentConfig.name, ...(sessionId ? { sessionId } : {}), ...(exec?.toolCallId ? { toolCallId: exec.toolCallId } : {}), tool: name, args, meta: metaByTool.get(name),
             ...(classifierByTool.has(name) ? { classifier: classifierByTool.get(name) } : {}),
@@ -1305,9 +1308,10 @@ export function createApp(orchestrator: Orchestrator, sseBridge: SSEBridge, opts
         const { gateChatCall } = await import("../autonomy/chat-gate.js");
         const { chatTargetClassifier, isChatMessagingTool } = await import("../autonomy/chat-target.js");
         const tgOrigin = telegramOrigin(context?.origin);
+        const approvalSession = await autonomySession(o.getSessionStore(), context?.sessionId);
         const verdict = await gateChatCall(o.getPolpoDir(), {
           ...(isChatMessagingTool(name) ? { classifier: chatTargetClassifier(name, { ...(tgOrigin ? { origin: tgOrigin } : {}), ownerChatIds: () => o.telegramOwnerChatIds(), resolve: (to) => o.resolveChatTarget(to) }) } : {}),
-          ...(context?.sessionId ? { sessionId: context.sessionId } : {}), ...(context?.toolCallId ? { toolCallId: context.toolCallId } : {}), tool: name, args, meta: (connectorTool as any)?.autonomyMeta,
+          ...(approvalSession ? { sessionId: approvalSession } : {}), ...(context?.toolCallId ? { toolCallId: context.toolCallId } : {}), tool: name, args, meta: (connectorTool as any)?.autonomyMeta,
         });
         if (!verdict.run) return verdict.text;
         args = verdict.args ?? args;

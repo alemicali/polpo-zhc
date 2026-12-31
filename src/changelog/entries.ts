@@ -33,6 +33,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: "2027-01-01-checks-see-approvals",
+    date: "2027-01-01",
+    kind: "fixed",
+    title: "Quello che approvi in chat vale anche per i controlli programmati",
+    summary: "Se approvi «manda gli auguri a mezzanotte», a mezzanotte l'agente trova la tua autorizzazione e procede.",
+    body: "Quando un agente programmava un lavoro per più tardi, all'ora stabilita lavorava in una conversazione separata e non vedeva l'autorizzazione che gli avevi dato in chat: si fermava e te lo diceva, senza fare nulla. Ora un controllo programmato lavora con le autorizzazioni della chat da cui è partito, con gli stessi limiti e la stessa scadenza. Se gli serve un altro permesso, la richiesta compare in quella chat e il lavoro continua lì dopo la tua risposta.",
+  },
+  {
     id: "2026-12-30-files-into-workspace",
     date: "2026-12-30",
     kind: "fixed",

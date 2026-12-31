@@ -243,6 +243,8 @@ interface IntentScope {
 - Missions/playbooks may carry a composite intent approved at start.
 - The gate checks each call against the active intents of its thread: inside → `auto` (counted);
   outside but in the same domain/tool family → `deviated` → ask.
+- A chat's scheduled checks run in a session of their own but belong to the chat: they work under the
+  intents approved there, and what they ask is a request of the chat (`src/autonomy/check-runs.ts`).
 
 ## 6. Enforcement
 
